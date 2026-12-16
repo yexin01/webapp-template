@@ -16,6 +16,7 @@ from app.modules.llm.module import _provider, describe
 from app.modules.llm.probe import LLMProbe
 from app.modules.llm.service import LLMService
 from tests.conftest import Harness, make_settings
+from tests.integration.test_diagnostics import audit_rows
 from tests.unit.test_platform_config import PREVIEW, PRODUCTION, refusal, settings
 
 CHECK = "/api/v1/llm/check"
@@ -99,6 +100,15 @@ def test_a_disabled_check_uses_no_quota_and_sends_no_event(disabled: Callable[..
 
 
 @pytest.mark.db
+def test_a_disabled_check_writes_no_audit_entry(disabled: Callable[..., Harness]) -> None:
+    """It calls nothing and uses no limit, so there is no run to audit, and nothing would bound the entries."""
+    h = disabled()
+    headers = {**h.login("user_a"), "X-Request-ID": "req-llm-off-01"}
+    assert [h.client.post(CHECK, headers=headers).json() for _ in range(3)] == [NOT_CONFIGURED] * 3
+    assert audit_rows(h) == []
+
+
+@pytest.mark.db
 def test_diagnostics_report_disabled_as_skipped_not_passed(disabled: Callable[..., Harness]) -> None:
     h = disabled({"diagnostics_operator_ids": "user_a"})
     headers = h.login("user_a")
@@ -118,7 +128,7 @@ def test_the_description_names_no_provider_while_disabled() -> None:
 
 def test_the_probe_reports_skipped_should_it_ever_run() -> None:
     """The diagnostics service skips a disabled integration before it asks the probe; a probe asked anyway agrees."""
-    service = LLMService(None, None, None, checks_per_user_per_minute=1, checks_global_per_day=1)  # type: ignore[arg-type]
+    service = LLMService(None, None, None, transactions=None, checks_per_user_per_minute=1, checks_global_per_day=1)  # type: ignore[arg-type]
     verdict = LLMProbe(describe(make_settings(llm_mode="disabled")), service).check(
         TenantContext(uuid.uuid4(), "user_a", ContextKind.PERSONAL)
     )

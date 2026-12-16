@@ -45,6 +45,7 @@ from tests.conftest import (
 )
 from tests.lock_waits import wait_for_lock_wait
 from tests.stub_server import Recorded, stub_server
+from tests.waiting import wait_until
 
 pytestmark = pytest.mark.db
 
@@ -1689,29 +1690,45 @@ def test_webhook_never_adopts_a_customer_for_a_user_linked_elsewhere(harness: Ha
 def test_webhook_bursts_leave_worker_connections_for_other_work(harness: Harness) -> None:
     """Synchronization holds a worker connection across Stripe calls, so it is
     admitted through fewer slots than the worker pool has connections."""
-    customer = make_pro(harness, "user_a")
+    deliveries = 5
+    # One customer per delivery: syncs for one customer take turns on its lock, and only one at a time reaches Stripe.
+    customers = [make_pro(harness, f"user_{i}") for i in range(deliveries)]
+    held = min(deliveries, harness.container.billing.service.sync_slots)  # as many syncs as can be inside at once
     provider = harness.billing
     original = InMemoryBillingProvider.list_customer_subscriptions
+    release = threading.Event()
+    lock = threading.Lock()
+    reads = 0
 
-    def slow_list(self: InMemoryBillingProvider, customer_id: str) -> list[SubscriptionSnapshot]:
-        time.sleep(1.5)
+    def held_list(self: InMemoryBillingProvider, customer_id: str) -> list[SubscriptionSnapshot]:
+        nonlocal reads
+        with lock:
+            reads += 1
+            first_round = reads <= held
+        if first_round:
+            release.wait(10)  # Stripe answers the first round only once the test lets it; later reads are not held
         return original(self, customer_id)
 
-    provider.list_customer_subscriptions = slow_list.__get__(provider)  # type: ignore[method-assign]
+    provider.list_customer_subscriptions = held_list.__get__(provider)  # type: ignore[method-assign]
     codes: list[int] = []
-    threads = [
-        threading.Thread(target=lambda: codes.append(send_webhook(harness, event_payload(customer)).status_code))
-        for _ in range(5)
-    ]
+
+    def deliver(customer: str) -> None:
+        codes.append(send_webhook(harness, event_payload(customer)).status_code)
+
+    threads = [threading.Thread(target=deliver, args=(customer,)) for customer in customers]
     for t in threads:
         t.start()
-    time.sleep(0.3)
-    started = time.monotonic()
-    ready = harness.client.get("/api/v1/ready")
+    try:
+        wait_until(lambda: reads >= held, f"fewer than {held} syncs reached Stripe's read")
+        started = time.monotonic()
+        ready = harness.client.get("/api/v1/ready")  # the syncs hold every slot but one worker connection is left
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+        for t in threads:
+            t.join(30)
     assert ready.status_code == 200
-    assert time.monotonic() - started < 1.0
-    for t in threads:
-        t.join(30)
+    assert elapsed < 1.0
     # Deliveries that found no slot in time asked Stripe to retry; none failed otherwise.
     assert set(codes) <= {200, 503}
     assert codes.count(200) >= 2
@@ -2366,18 +2383,36 @@ def test_a_webhook_burst_waits_in_the_event_loop_not_on_threads(make_harness: An
     from app.bootstrap import create_app
 
     h = make_harness()
-    customer = make_pro(h, "user_a")
     service = h.container.billing.service
+    deliveries = 6
+    # One customer per delivery: syncs for one customer take turns on its lock, and only one at a time reaches Stripe.
+    customers = [make_pro(h, f"user_{i}") for i in range(deliveries)]
+    held = min(deliveries, service.sync_slots)  # as many syncs as can be inside at once
     original_list = InMemoryBillingProvider.list_customer_subscriptions
+    release = threading.Event()
+    lock = threading.Lock()
+    reads = 0
 
-    def slow_list(self: InMemoryBillingProvider, customer_id: str) -> list[SubscriptionSnapshot]:
-        time.sleep(0.5)
+    def held_list(self: InMemoryBillingProvider, customer_id: str) -> list[SubscriptionSnapshot]:
+        nonlocal reads
+        with lock:
+            reads += 1
+            first_round = reads <= held
+        if first_round:
+            release.wait(10)  # Stripe answers the first round only once the test lets it; later reads are not held
         return original_list(self, customer_id)
 
-    h.billing.list_customer_subscriptions = slow_list.__get__(h.billing)  # type: ignore[method-assign]
+    h.billing.list_customer_subscriptions = held_list.__get__(h.billing)  # type: ignore[method-assign]
+    original_verify = service.verify_webhook
     original_process = service.process_webhook
-    lock = threading.Lock()
-    inside, peak = 0, 0
+    verified, inside, peak = 0, 0, 0
+
+    def counting_verify(payload: bytes, signature_header: str | None) -> Any:
+        nonlocal verified
+        event = original_verify(payload, signature_header)
+        with lock:
+            verified += 1
+        return event
 
     def counting(event: Any) -> Any:
         nonlocal inside, peak
@@ -2390,25 +2425,32 @@ def test_a_webhook_burst_waits_in_the_event_loop_not_on_threads(make_harness: An
             with lock:
                 inside -= 1
 
+    service.verify_webhook = counting_verify  # type: ignore[method-assign]
     service.process_webhook = counting  # type: ignore[method-assign]
     with TestClient(create_app(h.container), raise_server_exceptions=False) as client:  # one event loop
         codes: list[int] = []
 
-        def deliver() -> None:
+        def deliver(customer: str) -> None:
             payload = event_payload(customer)
             headers = {"Stripe-Signature": sign(payload), "Content-Type": "application/json"}
             codes.append(client.post("/api/v1/webhooks/stripe", content=payload, headers=headers).status_code)
 
-        threads = [threading.Thread(target=deliver) for _ in range(6)]
+        threads = [threading.Thread(target=deliver, args=(customer,)) for customer in customers]
         for t in threads:
             t.start()
-        time.sleep(0.2)
-        started = time.monotonic()
-        assert client.get("/api/v1/ready").status_code == 200
-        assert time.monotonic() - started < 1.0
-        for t in threads:
-            t.join(30)
-    assert codes == [200] * 6  # the burst was absorbed, not refused
+        try:
+            # Every delivery is verified, so each has a slot or is queued for one; a full round is in Stripe's read.
+            wait_until(lambda: verified == deliveries and reads >= held, "the burst never reached the slots")
+            started = time.monotonic()
+            ready = client.get("/api/v1/ready")  # the syncs hold every slot but one worker connection is left
+            elapsed = time.monotonic() - started
+        finally:
+            release.set()
+            for t in threads:
+                t.join(30)
+    assert ready.status_code == 200
+    assert elapsed < 1.0
+    assert codes == [200] * deliveries  # the burst was absorbed, not refused
     assert peak <= service.sync_slots  # the others waited without a thread
 
 

@@ -4,6 +4,9 @@ The check spends a daily budget that every account shares, so it is an operator 
 whoever may not use diagnostics gets the 404 the diagnostics routes give, and a refused call spends neither that
 person's limit nor the shared budget. The policy itself is tests/unit/test_diagnostics_access.py; here it is
 shown to be the same one.
+
+An operator's run is audited as a run from the Integrations page is (ADM-01): one entry once the check is over, with
+the outcome and the request ID. A call a limit or the operator policy refuses is no run, and writes nothing.
 """
 
 from __future__ import annotations
@@ -13,13 +16,26 @@ from typing import Any
 
 import pytest
 
+from app.modules.llm.adapters import MockLLMProvider
 from tests.conftest import Harness, superuser_query
+from tests.integration.test_diagnostics import audit_rows
 from tests.integration.test_diagnostics_access import LOCAL, OPERATORS, asked
 
 pytestmark = pytest.mark.db
 
 CHECK = "/api/v1/llm/check"
 INTEGRATIONS = "/api/v1/diagnostics/integrations"
+# The integration's own check runs only in sandbox or live mode; the provider is still the harness's mock.
+SANDBOX_LLM = {"llm_mode": "sandbox", "llm_model": "test-model", "llm_api_key": "llm-" + "k" * 30}
+
+
+class Exploding:
+    """A provider whose check raises, as a bug in an adapter would."""
+
+    name = "boom"
+
+    def check(self) -> Any:
+        raise RuntimeError("the adapter broke")
 
 
 def test_an_operator_runs_the_check(make_harness: Callable[..., Harness]) -> None:
@@ -98,3 +114,67 @@ def test_the_check_still_needs_a_session(make_harness: Callable[..., Harness]) -
     h = make_harness(OPERATORS)
     assert h.client.post(CHECK).status_code == 401
     assert h.client.post(CHECK, headers={"Authorization": "Bearer not-a-token"}).status_code == 401
+
+
+# --- An operator's run is audited (ADM-01) -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("provider", "status", "outcome"),
+    [
+        (MockLLMProvider(), 200, "succeeded"),
+        (MockLLMProvider(ok=False, error_code="auth_failed"), 200, "failed"),  # the provider answers: not ok
+        (Exploding(), 500, "failed"),  # the call raises
+    ],
+    ids=["ok", "provider says no", "raised"],
+)
+def test_an_operators_run_is_audited_once_with_its_outcome_and_the_request_id(
+    make_harness: Callable[..., Harness], provider: Any, status: int, outcome: str
+) -> None:
+    h = make_harness(OPERATORS, llm_provider=provider)
+    response = h.client.post(CHECK, headers={**h.login("user_ops"), "X-Request-ID": "req-llm-0001"})
+    assert response.status_code == status
+    assert response.headers["x-request-id"] == "req-llm-0001"
+    assert audit_rows(h) == [("user_ops", None, "llm:check", "integration", "llm", outcome, "req-llm-0001")]
+
+
+def test_a_run_a_limit_refuses_writes_nothing(make_harness: Callable[..., Harness]) -> None:
+    """The limits come before the audited part, as in diagnostics: a 429 is no run, so it is no entry."""
+    h = make_harness({**OPERATORS, "llm_checks_per_user_per_minute": 1, "llm_checks_global_per_day": 2})
+    headers = h.login("user_ops")
+    assert h.client.post(CHECK, headers=headers).status_code == 200
+    own = h.client.post(CHECK, headers=headers)
+    assert (own.status_code, own.json()["code"]) == (429, "RATE_LIMITED")
+    h.clock.advance(minutes=1)
+    assert h.client.post(CHECK, headers=headers).status_code == 200  # the second run of the day
+    h.clock.advance(minutes=1)
+    spent = h.client.post(CHECK, headers=headers)
+    assert (spent.status_code, spent.json()["code"]) == (429, "BUDGET_EXCEEDED")
+    assert [row[5] for row in audit_rows(h)] == ["succeeded", "succeeded"]
+
+
+def test_a_run_the_concurrency_bound_refuses_writes_nothing(make_harness: Callable[..., Harness]) -> None:
+    h = make_harness({**OPERATORS, "llm_max_concurrent_checks": 1})
+    service = h.container.llm.service
+    assert service._in_flight.acquire(blocking=False)  # another check is in flight
+    try:
+        assert h.client.post(CHECK, headers=h.login("user_ops")).status_code == 429
+    finally:
+        service._in_flight.release()
+    assert audit_rows(h) == []
+
+
+def test_a_run_from_the_integrations_page_is_one_diagnostics_entry_and_the_direct_route_adds_its_own(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """The probe runs the check without the route's entry, so the page's run is not audited twice."""
+    h = make_harness({**OPERATORS, **SANDBOX_LLM})
+    operator = h.login("user_ops")
+    page = h.client.post(f"{INTEGRATIONS}/llm/check", headers={**operator, "X-Request-ID": "req-page-0001"})
+    assert (page.status_code, page.json()["outcome"]) == (200, "passed")  # the check ran: it was not skipped
+    assert audit_rows(h) == [("user_ops", None, "diagnostics:run", "integration", "llm", "succeeded", "req-page-0001")]
+    assert h.client.post(CHECK, headers={**operator, "X-Request-ID": "req-llm-0002"}).status_code == 200
+    assert audit_rows(h) == [
+        ("user_ops", None, "diagnostics:run", "integration", "llm", "succeeded", "req-page-0001"),
+        ("user_ops", None, "llm:check", "integration", "llm", "succeeded", "req-llm-0002"),
+    ]

@@ -10,7 +10,7 @@ from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationM
 from app.kernel.http.auth import AuthDeps
 from app.kernel.infrastructure.config import AppEnv, CoreSettings, Mode
 from app.kernel.jobs import Job
-from app.kernel.wiring import Contribution, Kernel, pick
+from app.kernel.wiring import Contribution, Kernel, Subscription, pick
 from app.modules.billing.adapters.fakes import InMemoryBillingProvider
 from app.modules.billing.adapters.repository import PgBillingRepository
 from app.modules.billing.adapters.stripe import StripeBillingProvider, StripeWebhookVerifier
@@ -75,11 +75,11 @@ def build_billing(
         cancel_on_user_deleted=cancels_on_user_deleted(settings),
     )
 
-    kernel.handlers.subscribe(EntitlementChanged, "billing.analytics", service.capture_entitlement_change)
-    kernel.handlers.subscribe(
-        UserDeleted, "billing.end_deleted_users_subscription", service.end_deleted_users_subscription
-    )
-    kernel.jobs.register(
+    contribution.subscriptions += [
+        Subscription(EntitlementChanged, "billing.analytics", service.capture_entitlement_change),
+        Subscription(UserDeleted, "billing.end_deleted_users_subscription", service.end_deleted_users_subscription),
+    ]
+    contribution.jobs.append(
         Job(
             "reconcile-billing",
             "Compare billing records with Stripe and apply Stripe's state "

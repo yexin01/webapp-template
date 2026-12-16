@@ -10,7 +10,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
+from app.kernel.http.agent_tools import AgentTool
 from app.kernel.http.auth import AuthDeps, requires
+from app.kernel.http.idempotency import IdempotentCreate, IdempotentCreates, idempotency_responses
 from app.kernel.http.schemas import StrictInput, errors
 from app.kernel.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, decode_cursor, encode_cursor
 from app.kernel.request_context import request_id_var
@@ -21,12 +23,16 @@ from app.modules.projects.service import ProjectService
 
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 Cursor = Annotated[str | None, Query(max_length=200)]
-ERRORS = errors(401, 403, 404, 503)
-# A cursor or a name the domain refuses is a 400 (the request body and query are validated first, as 422).
-REFUSABLE_ERRORS = errors(400, 401, 403, 404, 503)
-# A write is also refused when its user sent too many (SEC-09).
-WRITE_ERRORS = errors(401, 403, 404, 429, 503)
-REFUSABLE_WRITE_ERRORS = errors(400, 401, 403, 404, 429, 503)
+# The errors each operation can answer (besides 422, and the 413 and 500 of any operation), and no others, so a client
+# generated from the document handles only what can happen. A cursor or a name the domain refuses is a 400 (the
+# request body and query are validated first, as 422). A write is also refused when its user sent too many (SEC-09).
+# Only a project to delete can be missing in the personal context; an organization route also answers 404 to a
+# caller who is not a member (TEN-05). A create also answers what its optional Idempotency-Key adds: the replay header
+# on its 201, and a 409 while the same key is still in flight (idempotency_responses).
+PAGE_ERRORS = errors(400, 401, 403, 503)
+CREATE_ERRORS = errors(400, 401, 403, 429, 503)
+DELETE_ERRORS = errors(401, 403, 404, 429, 503)
+NOT_A_MEMBER = errors(404)
 
 
 class Project(BaseModel):
@@ -61,7 +67,62 @@ class ProjectCreate(StrictInput):
     name: str = Field(min_length=1, max_length=MAX_NAME_LENGTH)
 
 
-def build_router(projects: ProjectService, auth: AuthDeps, request_transaction: Any, write_limit: Any) -> APIRouter:
+def page(projects: ProjectService, ctx: TenantContext, limit: int, cursor: str | None) -> ProjectPage:
+    """One page of the context's projects, newest first, and what the caller may do there.
+
+    The answer of the list routes and of the agent tool (``build_tools``)."""
+    records = projects.list(ctx, limit, decode_cursor(cursor))
+    last = records[-1] if len(records) == limit else None
+    can = projects.capabilities(ctx)
+    return ProjectPage(
+        items=[Project.from_record(r) for r in records],
+        next_cursor=encode_cursor(last.created_at, last.id) if last else None,
+        can=ProjectCapabilities(create=can.create, delete=can.delete),
+    )
+
+
+class ListProjectsArguments(StrictInput):
+    # The bounds of the list routes: the {org_id} path parameter (identity's AuthDeps), limit and cursor.
+    org_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="An organization ID (list_organizations); without it, your own projects",
+    )
+    limit: int = Field(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE, description="The most projects to return")
+    cursor: str | None = Field(default=None, max_length=200, description="next_cursor from the previous page")
+
+
+def build_tools(projects: ProjectService) -> list[AgentTool]:
+    """What this module offers to AI agents (DEC-016): the read of its list routes, through the same use case."""
+
+    def list_projects(ctx: TenantContext, args: ListProjectsArguments) -> ProjectPage:
+        return page(projects, ctx, args.limit, args.cursor)
+
+    return [
+        AgentTool(
+            name="list_projects",
+            title="List projects",
+            description=(
+                "Projects, newest first, one page at a time: your personal ones without org_id, an organization's "
+                "with one. Pass next_cursor as cursor for the next page."
+            ),
+            input=ListProjectsArguments,
+            output=ProjectPage,
+            requirement=PROJECT_READ,  # its scope defaults to the permission's name, project:read
+            run=list_projects,
+            basic=True,
+        )
+    ]
+
+
+def build_router(
+    projects: ProjectService,
+    auth: AuthDeps,
+    request_transaction: Any,
+    write_limit: Any,
+    idempotent_creates: IdempotentCreates,
+) -> APIRouter:
     # Database-only: each request is one request-scoped transaction. The token is verified before the request
     # takes an admission place, and a write is counted once it has one: a burst queues at the gate, not on threads.
     router = APIRouter(
@@ -70,66 +131,63 @@ def build_router(projects: ProjectService, auth: AuthDeps, request_transaction: 
     )
     Personal = Annotated[TenantContext, Depends(auth.personal)]
     Organization = Annotated[TenantContext, Depends(auth.organization)]
+    # A create sent again with the same Idempotency-Key takes effect once (API-05).
+    Idempotent = Annotated[IdempotentCreate, Depends(idempotent_creates.dependency)]
 
-    def page(ctx: TenantContext, limit: int, cursor: str | None) -> ProjectPage:
-        records = projects.list(ctx, limit, decode_cursor(cursor))
-        last = records[-1] if len(records) == limit else None
-        can = projects.capabilities(ctx)
-        return ProjectPage(
-            items=[Project.from_record(r) for r in records],
-            next_cursor=encode_cursor(last.created_at, last.id) if last else None,
-            can=ProjectCapabilities(create=can.create, delete=can.delete),
-        )
-
-    @router.get(
-        "/projects", response_model=ProjectPage, responses=REFUSABLE_ERRORS, dependencies=[requires(PROJECT_READ)]
-    )
-    def list_personal(ctx: Personal, limit: Limit = DEFAULT_PAGE_SIZE, cursor: Cursor = None) -> ProjectPage:
-        return page(ctx, limit, cursor)
+    # Each handler's name is its operation ID in the OpenAPI document, and its docstring the operation's description.
+    @router.get("/projects", response_model=ProjectPage, responses=PAGE_ERRORS, dependencies=[requires(PROJECT_READ)])
+    def list_projects(ctx: Personal, limit: Limit = DEFAULT_PAGE_SIZE, cursor: Cursor = None) -> ProjectPage:
+        """List the caller's personal projects, newest first, one page at a time."""
+        return page(projects, ctx, limit, cursor)
 
     @router.post(
         "/projects",
         response_model=Project,
         status_code=201,
-        responses=REFUSABLE_WRITE_ERRORS,
+        responses={**CREATE_ERRORS, **idempotency_responses()},
         dependencies=[requires(PROJECT_CREATE)],
     )
-    def create_personal(body: ProjectCreate, ctx: Personal) -> Project:
-        return Project.from_record(projects.create(ctx, body.name))
+    def create_project(body: ProjectCreate, ctx: Personal, idempotent: Idempotent) -> Project | Response:
+        """Create a personal project."""
+        return idempotent.run(ctx, lambda: Project.from_record(projects.create(ctx, body.name)))
 
     @router.delete(
-        "/projects/{project_id}", status_code=204, responses=WRITE_ERRORS, dependencies=[requires(PROJECT_DELETE)]
+        "/projects/{project_id}", status_code=204, responses=DELETE_ERRORS, dependencies=[requires(PROJECT_DELETE)]
     )
-    def delete_personal(project_id: UUID, ctx: Personal) -> Response:
+    def delete_project(project_id: UUID, ctx: Personal) -> Response:
+        """Delete one of the caller's personal projects."""
         projects.delete(ctx, project_id, request_id_var.get())
         return Response(status_code=204)
 
     @router.get(
         "/orgs/{org_id}/projects",
         response_model=ProjectPage,
-        responses=REFUSABLE_ERRORS,
+        responses={**PAGE_ERRORS, **NOT_A_MEMBER},
         dependencies=[requires(PROJECT_READ)],
     )
-    def list_org(ctx: Organization, limit: Limit = DEFAULT_PAGE_SIZE, cursor: Cursor = None) -> ProjectPage:
-        return page(ctx, limit, cursor)
+    def list_org_projects(ctx: Organization, limit: Limit = DEFAULT_PAGE_SIZE, cursor: Cursor = None) -> ProjectPage:
+        """List the organization's projects, newest first, one page at a time."""
+        return page(projects, ctx, limit, cursor)
 
     @router.post(
         "/orgs/{org_id}/projects",
         response_model=Project,
         status_code=201,
-        responses=REFUSABLE_WRITE_ERRORS,
+        responses={**CREATE_ERRORS, **idempotency_responses(), **NOT_A_MEMBER},
         dependencies=[requires(PROJECT_CREATE)],
     )
-    def create_org(body: ProjectCreate, ctx: Organization) -> Project:
-        return Project.from_record(projects.create(ctx, body.name))
+    def create_org_project(body: ProjectCreate, ctx: Organization, idempotent: Idempotent) -> Project | Response:
+        """Create a project in the organization."""
+        return idempotent.run(ctx, lambda: Project.from_record(projects.create(ctx, body.name)))
 
     @router.delete(
         "/orgs/{org_id}/projects/{project_id}",
         status_code=204,
-        responses=WRITE_ERRORS,
+        responses=DELETE_ERRORS,
         dependencies=[requires(PROJECT_DELETE)],
     )
-    def delete_org(project_id: UUID, ctx: Organization) -> Response:
+    def delete_org_project(project_id: UUID, ctx: Organization) -> Response:
+        """Delete one of the organization's projects (admins only: see `can.delete`)."""
         projects.delete(ctx, project_id, request_id_var.get())
         return Response(status_code=204)
 

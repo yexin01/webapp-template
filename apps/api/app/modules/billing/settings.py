@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, SecretStr
 
 from app.kernel.infrastructure.config import CoreSettings, Mode, mode_problems, secret
+from app.kernel.infrastructure.reservations import Reservation
 
 # A bare lowercase hostname with at least one dot: no scheme, port, path, or wildcard.
 _HOSTNAME = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
@@ -88,3 +89,20 @@ def billing_problems(s: BillingSettings, core: CoreSettings) -> list[str]:
     if not s.stripe_product_pro or not s.stripe_product_pro.startswith("prod_"):
         problems.append("STRIPE_PRODUCT_PRO is required and must be a Stripe product ID")
     return problems
+
+
+def billing_reservations(s: BillingSettings, core: CoreSettings) -> list[Reservation]:
+    """The request threads Stripe calls may hold until Stripe answers."""
+    return [
+        Reservation(
+            "BILLING_MAX_CONCURRENT_STRIPE_CALLS",
+            s.billing_max_concurrent_stripe_calls,
+            "checkout and portal calls to Stripe",
+        ),
+        # ``sync_slots`` in ``build_billing`` is the same count: all but one worker connection.
+        Reservation(
+            "DATABASE_WORKER_POOL_MAX_SIZE",
+            core.database_worker_pool_max_size - 1,
+            "billing synchronizations, which hold all but one worker connection across Stripe calls (BILL-10)",
+        ),
+    ]

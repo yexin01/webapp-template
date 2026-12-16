@@ -7,6 +7,7 @@ from enum import StrEnum
 from pydantic import BaseModel, Field, SecretStr
 
 from app.kernel.infrastructure.config import CoreSettings, Mode, mode_problems
+from app.kernel.infrastructure.reservations import Reservation
 
 
 class LLMProviderName(StrEnum):
@@ -36,3 +37,8 @@ def llm_problems(s: LLMSettings, core: CoreSettings) -> list[str]:
         if not s.llm_model:
             problems.append("LLM_MODEL is required when LLM_MODE is sandbox or live")
     return problems
+
+
+def llm_reservations(s: LLMSettings) -> list[Reservation]:
+    """The request threads LLM checks may hold until the provider answers."""
+    return [Reservation("LLM_MAX_CONCURRENT_CHECKS", s.llm_max_concurrent_checks, "LLM checks")]

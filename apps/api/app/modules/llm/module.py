@@ -11,7 +11,7 @@ from app.kernel.http.auth import AuthDeps
 from app.kernel.infrastructure.config import Mode
 from app.kernel.tenancy import TenantContext
 from app.kernel.wiring import Contribution, Kernel, pick
-from app.modules.llm.adapters import AnthropicProvider, MockLLMProvider, OpenAIProvider
+from app.modules.llm.adapters import AnthropicProvider, HttpModelCheck, MockLLMProvider, OpenAIProvider
 from app.modules.llm.ports import LLMProvider
 from app.modules.llm.probe import LLMProbe
 from app.modules.llm.routes import build_router
@@ -35,10 +35,14 @@ def build_llm(
     """``may_use_operator_tools`` is the diagnostics policy, passed in by the composition root: the route is
     refused (404) to every caller it says no to."""
     provider: LLMProvider | None = pick(overrides, "llm_provider", lambda: _provider(settings))
+    closers: list[Callable[[], None]] = []
+    if isinstance(provider, HttpModelCheck):  # the mock and a disabled provider hold nothing to close
+        closers.append(provider.close)
     service = LLMService(
         provider,
         kernel.rate_limiter,
         kernel.analytics,
+        transactions=kernel.store,
         checks_per_user_per_minute=settings.llm_checks_per_user_per_minute,
         checks_global_per_day=settings.llm_checks_global_per_day,
         max_concurrent_checks=settings.llm_max_concurrent_checks,
@@ -46,6 +50,7 @@ def build_llm(
     contribution = Contribution(
         routers=[build_router(service, auth, may_use_operator_tools)],
         probes=[LLMProbe(describe(settings), service)],
+        closers=closers,
     )
     return LLMModule(service, contribution)
 

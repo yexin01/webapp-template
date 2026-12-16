@@ -461,9 +461,6 @@ class BillingService:
 
     # -- Webhooks and synchronization ----------------------------------------
 
-    def handle_webhook(self, payload: bytes, signature_header: str | None) -> EventStatus:
-        return self.process_webhook(self.verify_webhook(payload, signature_header))
-
     def verify_webhook(self, payload: bytes, signature_header: str | None) -> BillingWebhookEvent:
         """Check the signature on the raw body (BILL-08). No I/O."""
         if self._verifier is None:

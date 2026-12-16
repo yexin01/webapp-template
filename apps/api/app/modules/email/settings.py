@@ -7,6 +7,7 @@ import re
 from pydantic import BaseModel, Field, SecretStr
 
 from app.kernel.infrastructure.config import CoreSettings, Mode, mode_problems, secret
+from app.kernel.infrastructure.reservations import Reservation
 
 # Resend issues keys as "re_" and letters, digits and underscores (its API reference shows no other form).
 _RESEND_KEY = re.compile(r"re_[A-Za-z0-9_]{8,}")
@@ -62,3 +63,15 @@ def email_problems(s: EmailSettings, core: CoreSettings) -> list[str]:
     if any(not _RECIPIENT_ENTRY.fullmatch(e) for e in sandbox_recipient_entries(s.email_sandbox_recipients)):
         problems.append("EMAIL_SANDBOX_RECIPIENTS must list addresses or @domains, separated by commas")
     return problems
+
+
+def email_reservations(s: EmailSettings) -> list[Reservation]:
+    """The request threads email sends may hold: none are counted, as the reason says."""
+    return [
+        Reservation(
+            "EMAIL_MAX_CONCURRENT_SENDS",
+            0,
+            "sends belong in outbox handlers, which run on threads of their own (EmailService); "
+            "a send made from a request is capped by this setting but holds a thread that is not counted",
+        )
+    ]

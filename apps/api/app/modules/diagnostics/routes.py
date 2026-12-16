@@ -71,7 +71,9 @@ def build_router(diagnostics: DiagnosticsService, environment: Environment, auth
     # Checks call external services, so no request-scoped transaction.
     router = APIRouter(tags=["diagnostics"])
     Personal = Annotated[TenantContext, Depends(auth.personal)]
-    responses = errors(401, 403, 404, 429, 503)
+    # A caller who may not use the operator routes gets the 404 a missing route gets. Only a check run is limited.
+    listing = errors(401, 403, 404, 503)
+    running = errors(401, 403, 404, 429, 503)
 
     @router.get(
         "/diagnostics/access",
@@ -79,7 +81,7 @@ def build_router(diagnostics: DiagnosticsService, environment: Environment, auth
         responses=errors(401, 403, 503),
         dependencies=[requires(Access.OWN_ACCOUNT)],
     )
-    def diagnostics_access(ctx: Personal) -> DiagnosticsAccess:
+    def get_diagnostics_access(ctx: Personal) -> DiagnosticsAccess:
         """Whether the caller may use the diagnostics routes. Any signed-in caller gets an answer, never a 404;
         the routes themselves decide again on every request."""
         return DiagnosticsAccess(available=diagnostics.may_use(ctx))
@@ -87,10 +89,11 @@ def build_router(diagnostics: DiagnosticsService, environment: Environment, auth
     @router.get(
         "/diagnostics/integrations",
         response_model=IntegrationsReport,
-        responses=responses,
+        responses=listing,
         dependencies=[requires(Access.OPERATOR)],
     )
     def list_integrations(ctx: Personal) -> IntegrationsReport:
+        """The integrations this deployment has, and the mode of each. Operators only: 404 for anyone else."""
         infos = diagnostics.integrations(ctx)
         return IntegrationsReport(
             environment=environment, integrations=[IntegrationStatus.from_info(info) for info in infos]
@@ -99,10 +102,11 @@ def build_router(diagnostics: DiagnosticsService, environment: Environment, auth
     @router.post(
         "/diagnostics/integrations/{key}/check",
         response_model=IntegrationCheck,
-        responses=responses,
+        responses=running,
         dependencies=[requires(Access.OPERATOR)],
     )
-    def run_check(key: IntegrationKey, ctx: Personal) -> IntegrationCheck:
+    def run_integration_check(key: IntegrationKey, ctx: Personal) -> IntegrationCheck:
+        """Run one integration's live check and report its outcome. Operators only: 404 for anyone else."""
         return IntegrationCheck.from_result(diagnostics.run(ctx, key, request_id_var.get()))
 
     return router

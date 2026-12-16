@@ -31,7 +31,11 @@ from app.modules.billing.domain import (
 )
 from app.modules.billing.service import BillingService
 
-ERRORS = errors(401, 403, 409, 429, 503)
+# A sync: each user's syncs are limited. It declares no 409: the one ConflictError below it (``link_customer``, which
+# ``BillingService._adopt_customer`` calls) needs the caller's customer replaced meanwhile, which happens only to a
+# customer Stripe deleted or lost, and adoption reads such a customer as no one's or cannot read it. The reads answer
+# only their router's 401, 403 and 503 (and 404 in an organization).
+ERRORS = errors(401, 403, 429, 503)
 # Checkout and the portal can also be refused as a bad request (a key the service rejects, a customer Stripe lost).
 REFUSABLE_ERRORS = errors(400, 401, 403, 409, 429, 503)
 
@@ -91,7 +95,8 @@ def build_read_router(billing: BillingService, clock: Clock, auth: AuthDeps, req
     @router.get(
         "/entitlement", response_model=Entitlement, tags=["account"], dependencies=[requires(Access.OWN_ACCOUNT)]
     )
-    def personal_entitlement(ctx: Personal) -> Entitlement:
+    def get_entitlement(ctx: Personal) -> Entitlement:
+        """The caller's plan, in the personal context."""
         return Entitlement(plan=billing.entitlement(ctx).plan, context="personal")
 
     @router.get(
@@ -101,38 +106,32 @@ def build_read_router(billing: BillingService, clock: Clock, auth: AuthDeps, req
         tags=["account"],
         dependencies=[requires(Access.ANY_MEMBER)],
     )
-    def organization_entitlement(ctx: Organization) -> Entitlement:
+    def get_org_entitlement(ctx: Organization) -> Entitlement:
+        """The caller's plan in an organization the caller belongs to: the caller's own subscription decides."""
         return Entitlement(plan=billing.entitlement(ctx).plan, context="organization")
 
     @router.get(
-        "/billing/status",
-        response_model=BillingStatus,
-        responses=ERRORS,
-        tags=["billing"],
-        dependencies=[requires(BILLING_MANAGE)],
+        "/billing/status", response_model=BillingStatus, tags=["billing"], dependencies=[requires(BILLING_MANAGE)]
     )
-    def billing_status(ctx: Personal) -> BillingStatus:
+    def get_billing_status(ctx: Personal) -> BillingStatus:
+        """The caller's subscription: plan, state, period, and whether a new checkout is allowed."""
         return _status(billing, billing.summary(ctx))
 
-    @router.get(
-        "/pro/insight",
-        response_model=ProInsight,
-        responses=ERRORS,
-        tags=["billing"],
-        dependencies=[requires(PRO_FEATURE_USE)],
-    )
-    def pro_insight(ctx: Personal) -> ProInsight:
+    @router.get("/pro/insight", response_model=ProInsight, tags=["billing"], dependencies=[requires(PRO_FEATURE_USE)])
+    def get_pro_insight(ctx: Personal) -> ProInsight:
+        """An example of a Pro feature: 403 `ENTITLEMENT_REQUIRED` for a caller without the Pro plan."""
         billing.require_feature(ctx, PRO_INSIGHT)
         return ProInsight(message="This content is only available on the Pro plan.", generated_at=clock.now())
 
     @router.get(
         "/orgs/{org_id}/pro/insight",
         response_model=ProInsight,
-        responses={**ERRORS, **errors(404)},
+        responses=errors(404),
         tags=["billing"],
         dependencies=[requires(PRO_FEATURE_USE)],
     )
-    def org_pro_insight(ctx: Organization) -> ProInsight:
+    def get_org_pro_insight(ctx: Organization) -> ProInsight:
+        """The example Pro feature in an organization the caller belongs to."""
         # The caller's own subscription decides, as in the personal context (DEC-002, ADR-0002).
         billing.require_feature(ctx, PRO_INSIGHT)
         return ProInsight(message="This content is only available on the Pro plan.", generated_at=clock.now())
@@ -156,6 +155,7 @@ def build_action_router(billing: BillingService, auth: AuthDeps) -> APIRouter:
         ctx: Personal,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=64)],
     ) -> Redirect:
+        """Start a Stripe Checkout session for a Pro plan and return its URL."""
         return Redirect(url=billing.start_checkout(ctx, PlanKey(body.plan), idempotency_key))
 
     @router.post(
@@ -164,7 +164,8 @@ def build_action_router(billing: BillingService, auth: AuthDeps) -> APIRouter:
         responses=REFUSABLE_ERRORS,
         dependencies=[requires(BILLING_MANAGE)],
     )
-    def open_portal(ctx: Personal) -> Redirect:
+    def open_billing_portal(ctx: Personal) -> Redirect:
+        """Open a Stripe customer portal session and return its URL."""
         return Redirect(url=billing.open_portal(ctx))
 
     @router.post(
@@ -192,8 +193,21 @@ def build_webhook_router(billing: BillingService) -> APIRouter:
             gates.set(created)
             return created
 
-    @router.post("/webhooks/stripe", response_model=WebhookAck, responses=errors(400, 503))
-    async def stripe_webhook(request: Request) -> WebhookAck:
+    @router.post(
+        "/webhooks/stripe",
+        response_model=WebhookAck,
+        responses=errors(400, 503),
+        # The handler reads the raw bytes, which the signature covers, so FastAPI sees no body to document.
+        openapi_extra={
+            "requestBody": {
+                "description": "A Stripe event. The `Stripe-Signature` header signs these exact bytes.",
+                "required": True,
+                "content": {"application/json": {"schema": {"type": "object", "additionalProperties": True}}},
+            }
+        },
+    )
+    async def receive_stripe_webhook(request: Request) -> WebhookAck:
+        """Receive a Stripe event, authenticated by its `Stripe-Signature` header over the raw body (no session)."""
         payload = await request.body()  # unmodified bytes, as Stripe signed them
         # Verified first, so forged requests get 400 at once and never queue for a slot.
         event = await run_in_threadpool(billing.verify_webhook, payload, request.headers.get("stripe-signature"))

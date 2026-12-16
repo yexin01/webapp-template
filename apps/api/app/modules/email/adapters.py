@@ -10,12 +10,15 @@ second per team, with ``retry-after`` on a 429.
 Attempts share the timeout. A send is retried at most twice, and only when a repeat cannot send a second email:
 the idempotency key makes Resend return the first email for a repeat, so a lost connection, a read timeout,
 a rate limit with short guidance, a concurrent request with the same key, and a 5xx are retried; a refusal
-never is. Logs carry the HTTP status and Resend's error name, never an address, a subject or a body.
+never is. A wait with no guidance from Resend is exponential, spread by jitter (spec §15.3); Resend's own
+``retry-after`` is waited as given. Logs carry the HTTP status and Resend's error name, never an address, a subject
+or a body.
 """
 
 from __future__ import annotations
 
 import logging
+import random
 import re
 import threading
 import time
@@ -41,6 +44,14 @@ _QUOTA_ERRORS = frozenset({"daily_quota_exceeded", "monthly_quota_exceeded"})
 _ERROR_NAME = re.compile(r"[a-z_]{1,64}")
 # A domain's status as Resend words it (``verified``, ``not_started``, ...): the check quotes it to the operator.
 _DOMAIN_STATUS = re.compile(r"[a-z_]{1,40}")
+# Not a secret: the system's source needs no seed, and a retry's spread has no use for a reproducible one.
+_RANDOM = random.SystemRandom()
+
+
+def _equal_jitter(delay: float) -> float:
+    """Between half of ``delay`` and all of it, so the exponential delay stays the upper bound and the deadline
+    logic does not move."""
+    return _RANDOM.uniform(delay / 2, delay)
 
 
 def _error_name(response: httpx.Response) -> str:
@@ -54,18 +65,20 @@ def _error_name(response: httpx.Response) -> str:
     return name if isinstance(name, str) and _ERROR_NAME.fullmatch(name) else "unknown"
 
 
-def _retry_delay(response: httpx.Response, name: str, attempt: int) -> float | None:
-    """How long to wait before repeating a request Resend did not complete; ``None`` when a repeat cannot help."""
+def _retry_delay(response: httpx.Response, name: str, attempt: int, backoff: Callable[[int], float]) -> float | None:
+    """How long to wait before repeating a request Resend did not complete; ``None`` when a repeat cannot help.
+
+    Resend's own ``retry-after`` is used as it is. ``backoff`` gives the wait for every other case."""
     status = response.status_code
     if status not in _RETRIED_STATUSES or name in _QUOTA_ERRORS:
         return None
     if status == 409:
         # Only a request still in progress with the same key; another payload under it is the caller's mistake.
-        return 0.5 * 2.0**attempt if name == "concurrent_idempotent_requests" else None
+        return backoff(attempt) if name == "concurrent_idempotent_requests" else None
     retry_after = response.headers.get("retry-after", "")
     if retry_after.isascii() and retry_after.isdigit():
         return float(retry_after) if float(retry_after) <= _MAX_BACKOFF_SECONDS else None
-    return min(0.5 * 2.0**attempt, _MAX_BACKOFF_SECONDS)
+    return backoff(attempt)
 
 
 def _refusal(action: str, response: httpx.Response, name: str) -> Exception:
@@ -100,9 +113,11 @@ class ResendEmailSender:
         timeout_seconds: float,
         base_url: str = RESEND_API,
         sleep: Callable[[float], None] = time.sleep,
+        jitter: Callable[[float], float] = _equal_jitter,
     ) -> None:
         self._timeout = timeout_seconds
         self._sleep = sleep
+        self._jitter = jitter
         self._client = httpx.Client(
             base_url=base_url,
             headers={"Authorization": f"Bearer {api_key}", "User-Agent": USER_AGENT},
@@ -112,6 +127,10 @@ class ResendEmailSender:
 
     def close(self) -> None:
         self._client.close()
+
+    def _backoff(self, attempt: int) -> float:
+        """The wait before a retry when Resend gave no guidance: exponential, with jitter."""
+        return self._jitter(min(0.5 * 2.0**attempt, _MAX_BACKOFF_SECONDS))
 
     def send(self, sender: str, message: EmailMessage, *, idempotency_key: str) -> str:
         body: dict[str, Any] = {
@@ -167,7 +186,7 @@ class ResendEmailSender:
                 # Nothing came back. The idempotency key makes a repeated send return the first email, and a
                 # read repeats safely, so both are retried within the deadline.
                 logger.warning("resend_request_failed", extra={"action": action, "error_type": type(exc).__name__})
-                delay = min(0.5 * 2.0**attempt, _MAX_BACKOFF_SECONDS)
+                delay = self._backoff(attempt)
             else:
                 if response.is_success:
                     return response
@@ -176,7 +195,7 @@ class ResendEmailSender:
                 # may only send (restricted_api_key), also when the body names no error.
                 if sending_only_ok and response.status_code == 401 and name in ("restricted_api_key", "unknown"):
                     return response
-                delay = _retry_delay(response, name, attempt)
+                delay = _retry_delay(response, name, attempt, self._backoff)
                 if delay is None:
                     raise _refusal(action, response, name)
                 refused = _refusal(action, response, name)

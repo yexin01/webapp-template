@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from app.kernel.errors import NotFoundError
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.schemas import errors
+from app.kernel.request_context import request_id_var
 from app.kernel.tenancy import TenantContext
 from app.modules.llm.domain import LLM_CHECK
 from app.modules.llm.service import LLMService
@@ -32,16 +33,18 @@ def build_router(llm: LLMService, auth: AuthDeps, may_use_operator_tools: Callab
 
     @router.post(
         "/llm/check",
+        summary="Run LLM Check",
         response_model=LLMCheck,
         responses=errors(401, 403, 404, 429, 503),
         dependencies=[requires(LLM_CHECK)],
     )
-    def llm_check(ctx: Personal) -> LLMCheck:
+    def run_llm_check(ctx: Personal) -> LLMCheck:
+        """Check that the configured LLM provider answers, generating no tokens. Operators only: 404 for others."""
         # Every account shares the daily budget, so only operators may spend it. Anyone else gets the 404 the
         # diagnostics routes give, before a limit is touched.
         if not may_use_operator_tools(ctx):
             raise NotFoundError()
-        result = llm.check(ctx)
+        result = llm.check_as_operator(ctx, request_id_var.get())
         return LLMCheck(
             ok=result.ok,
             provider=result.provider,

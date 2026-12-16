@@ -14,7 +14,7 @@ import pytest
 from app.kernel.application.probes import DatabaseProbe
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode, Outcome, Verdict
-from app.kernel.errors import NotFoundError
+from app.kernel.errors import BudgetExceededError, NotFoundError, RateLimitedError
 from app.kernel.ports import AuditEntry, ConnectionDescription, LoginRole
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.diagnostics.domain import OperatorPolicy
@@ -24,12 +24,14 @@ from app.modules.diagnostics.service import DiagnosticsService
 class _Store:
     def __init__(self, description: ConnectionDescription) -> None:
         self.description = description
+        # What a bucket's counter reads after the hit: 1 (far from every limit) unless a test sets it.
+        self.counts: dict[str, int] = {}
 
     def describe_connection(self) -> ConnectionDescription:
         return self.description
 
     def increment_counter(self, bucket_key: str, window_start: datetime) -> int:
-        return 1
+        return self.counts.get(bucket_key, 1)
 
 
 class _Tx:
@@ -271,6 +273,40 @@ def test_nothing_is_audited_where_diagnostics_do_not_exist() -> None:
     with pytest.raises(NotFoundError):
         service(tx=tx).integrations(OUTSIDER)
     assert service(tx=tx).integrations(PERSONAL)
+    assert tx.tx.audits == []
+
+
+# -- Limits ---------------------------------------------------------------------
+# The frozen clock stands at the start of a day, so a refusal names a whole window to wait: 60 s, or 86,400 s.
+
+
+def test_the_shared_daily_cap_answers_budget_exceeded_apart_from_the_callers_own_limit() -> None:
+    """A client tells "today's allowance is gone" from "wait a minute" by the code, as the LLM check's cap does."""
+    tx = _Transactions(SAFE)
+    tx.tx.repo.counts["diagnostics:global"] = 11  # the 11th run of the day, against a cap of 10
+    probe = _ProviderProbe(tx)
+    with pytest.raises(BudgetExceededError) as refused:
+        service(tx=tx, probes=(probe,)).run(PERSONAL, IntegrationKey.LLM, "req-1")
+    assert (refused.value.code, refused.value.status, refused.value.retry_after_seconds) == (
+        "BUDGET_EXCEEDED",
+        429,
+        86_400,
+    )
+    assert isinstance(refused.value.__cause__, RateLimitedError)  # the refused hit, as in the LLM service
+    # A limit refuses before the audited part: nothing ran, and nothing is written.
+    assert probe.seen == []
+    assert tx.tx.audits == []
+
+
+def test_a_users_own_limit_stays_rate_limited() -> None:
+    tx = _Transactions(SAFE)
+    tx.tx.repo.counts[f"diagnostics:user:{PERSONAL.user_id}"] = 11  # the 11th run this minute, against a cap of 10
+    probe = _ProviderProbe(tx)
+    with pytest.raises(RateLimitedError) as refused:
+        service(tx=tx, probes=(probe,)).run(PERSONAL, IntegrationKey.LLM, "req-1")
+    assert not isinstance(refused.value, BudgetExceededError)
+    assert (refused.value.code, refused.value.status, refused.value.retry_after_seconds) == ("RATE_LIMITED", 429, 60)
+    assert probe.seen == []
     assert tx.tx.audits == []
 
 

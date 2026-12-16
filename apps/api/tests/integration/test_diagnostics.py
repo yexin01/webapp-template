@@ -566,10 +566,26 @@ def test_checks_are_rate_limited_per_user(make_harness: Callable[..., Harness]) 
     assert h.client.post(f"{BASE}/database/check", headers=headers).status_code == 200
     assert h.client.post(f"{BASE}/database/check", headers=headers).status_code == 200
     limited = h.client.post(f"{BASE}/database/check", headers=headers)
-    assert limited.status_code == 429
-    assert limited.headers["retry-after"]
+    assert (limited.status_code, limited.json()["code"]) == (429, "RATE_LIMITED")
+    assert 0 < int(limited.headers["retry-after"]) <= 60  # the rest of the minute
     # Another user is unaffected.
     assert h.client.post(f"{BASE}/database/check", headers=h.login("user_b")).status_code == 200
+
+
+def test_the_shared_daily_cap_answers_budget_exceeded_apart_from_a_users_own_limit(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """Every account shares the day's runs: a client tells that from its own limit by the code, as it does for the
+    LLM check's budget."""
+    h = make_harness({**OPERATORS, "diagnostics_runs_global_per_day": 2})
+    first, second = h.login("user_a"), h.login("user_b")
+    assert h.client.post(f"{BASE}/database/check", headers=first).status_code == 200
+    assert h.client.post(f"{BASE}/database/check", headers=second).status_code == 200
+    spent = h.client.post(f"{BASE}/database/check", headers=first)
+    assert (spent.status_code, spent.json()["code"]) == (429, "BUDGET_EXCEEDED")
+    assert int(spent.headers["retry-after"]) > 60  # the rest of the day, not of a minute
+    # A refusal by a limit is not a run: it writes no audit entry.
+    assert [row[5] for row in audit_rows(h)] == ["succeeded", "succeeded"]
 
 
 def test_disabled_diagnostics_are_not_found(make_harness: Callable[..., Harness]) -> None:
@@ -678,4 +694,7 @@ def test_the_sandbox_check_never_reaches_a_real_inbox(sandbox: Callable[..., Har
     sender = FakeEmailSender()
     h = sandbox({"email_sandbox_recipients": ""}, email_sender=sender)
     assert check(h, "email")["outcome"] == "passed"
-    assert all(address.endswith("@resend.dev") for _, message, _ in sender.sent for address in message.to)
+    # all() over nothing is true: first make sure the check sent an email, to someone.
+    recipients = [address for _, message, _ in sender.sent for address in message.to]
+    assert recipients
+    assert all(address.endswith("@resend.dev") for address in recipients)

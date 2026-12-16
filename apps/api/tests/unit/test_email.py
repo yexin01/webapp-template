@@ -57,7 +57,8 @@ SENDERS = [
     ("no reply@example.com", None),
     ('"Ex" <noreply@example.com>', None),  # quotes are refused rather than half-understood
     ("Example <noreply@example.com>\r\nBcc: x@evil.example", None),  # header injection
-    ("", None),
+    ("", None),  # blank
+    ("  \t", None),
 ]
 
 
@@ -70,8 +71,11 @@ def test_the_sender_forms_resend_accepts(sender: str, address: str | None) -> No
 def test_the_settings_accept_exactly_the_senders_the_runtime_parses(sender: str, address: str | None) -> None:
     """settings.py keeps its own copy of the grammar (a module's settings import only kernel config)."""
     if not sender.strip():
-        return
-    if address is None:
+        # `EMAIL_FROM=` in .env means "not set", never a malformed address: a mode that sends a real email asks for one.
+        assert make_settings(email_from=sender).email_from is None
+        with pytest.raises(ConfigError, match="EMAIL_FROM is required when EMAIL_MODE is sandbox or live"):
+            make_settings(email_mode="sandbox", resend_api_key=KEY, email_from=sender)
+    elif address is None:
         with pytest.raises(ConfigError, match="EMAIL_FROM must be an address"):
             make_settings(email_from=sender)
     else:
@@ -292,15 +296,21 @@ Handler = Callable[[httpx.Request], httpx.Response]
 
 
 @pytest.fixture
-def resend(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[Handler], tuple[ResendEmailSender, list[float]]]]:
-    """A ResendEmailSender whose client answers through ``handler``; the second item lists the waits it made."""
+def resend(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., tuple[ResendEmailSender, list[float]]]]:
+    """A ResendEmailSender whose client answers through ``handler``; the second item lists the waits it made.
+
+    Its waits are the exact exponential ones, with no jitter, unless a test passes its own ``jitter``
+    (``None`` keeps the adapter's own)."""
     real_client = httpx.Client
     made: list[ResendEmailSender] = []
 
-    def build(handler: Handler, timeout: float = 10.0) -> tuple[ResendEmailSender, list[float]]:
+    def build(
+        handler: Handler, timeout: float = 10.0, *, jitter: Callable[[float], float] | None = lambda delay: delay
+    ) -> tuple[ResendEmailSender, list[float]]:
         monkeypatch.setattr(httpx, "Client", lambda **kw: real_client(**kw, transport=httpx.MockTransport(handler)))
         waits: list[float] = []
-        sender = ResendEmailSender(api_key=KEY, timeout_seconds=timeout, sleep=waits.append)
+        options = {} if jitter is None else {"jitter": jitter}
+        sender = ResendEmailSender(api_key=KEY, timeout_seconds=timeout, sleep=waits.append, **options)
         made.append(sender)
         return sender, waits
 
@@ -377,6 +387,52 @@ def test_a_lost_connection_or_a_read_timeout_is_repeated_because_the_key_makes_i
     sender, waits = resend(handler)
     assert sender.send(FROM, MESSAGE, idempotency_key="k") == "e2"
     assert waits == [0.5, 1.0]
+
+
+def test_the_default_backoff_has_jitter_between_half_and_all_of_the_exponential_delay(resend: Any) -> None:
+    """Spec 15.3: exponential backoff with jitter. The exponential delay stays the upper bound, so the deadline
+    logic and the longest wait are where they were."""
+    sender, waits = resend(lambda request: error(500, "application_error"), jitter=None)
+    for _ in range(40):
+        with pytest.raises(DependencyUnavailableError):
+            sender.send(FROM, MESSAGE, idempotency_key="k")
+    first, second = waits[0::2], waits[1::2]  # two retries a send
+    assert len(first) == len(second) == 40
+    assert all(0.25 <= wait <= 0.5 for wait in first)
+    assert all(0.5 <= wait <= 1.0 for wait in second)
+    assert len(set(first)) > 1  # spread, not one fixed delay
+
+
+@pytest.mark.parametrize(
+    ("first", "waited"),
+    [
+        (error(429, "rate_limit_exceeded", **{"retry-after": "2"}), [2.0]),  # Resend's own guidance: as given
+        (error(429, "rate_limit_exceeded"), [0.25]),  # without guidance: the exponential delay, with jitter
+        (error(409, "concurrent_idempotent_requests"), [0.25]),
+        (error(500, "application_error"), [0.25]),
+        (error(503, "service_unavailable"), [0.25]),
+    ],
+)
+def test_the_jitter_is_applied_to_the_exponential_delay_and_never_to_resends_own_retry_after(
+    resend: Any, first: httpx.Response, waited: list[float]
+) -> None:
+    answers = iter([first, httpx.Response(200, json={"id": "e1"})])
+    sender, waits = resend(lambda request: next(answers), jitter=lambda delay: delay / 2)
+    assert sender.send(FROM, MESSAGE, idempotency_key="k") == "e1"
+    assert waits == waited
+
+
+def test_a_lost_connection_waits_with_jitter_too(resend: Any) -> None:
+    failures: list[Exception] = [httpx.ConnectError("refused"), httpx.ReadTimeout("slow")]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if failures:
+            raise failures.pop(0)
+        return httpx.Response(200, json={"id": "e2"})
+
+    sender, waits = resend(handler, jitter=lambda delay: delay / 2)
+    assert sender.send(FROM, MESSAGE, idempotency_key="k") == "e2"
+    assert waits == [0.25, 0.5]
 
 
 @pytest.mark.parametrize(

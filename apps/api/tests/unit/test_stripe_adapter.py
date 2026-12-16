@@ -434,6 +434,51 @@ class TestErrors:
         with pytest.raises(DependencyUnavailableError):
             provider(f"http://127.0.0.1:{port}").list_customer_subscriptions("cus_1")
 
+    @pytest.mark.parametrize(
+        ("make_error", "line", "mapped"),
+        [
+            (
+                lambda message, headers: stripe.InvalidRequestError(
+                    message, "line_items", code="x_code", http_status=400, headers=headers
+                ),
+                "stripe_invalid_request",
+                InvalidRequestError,
+            ),
+            (
+                lambda message, headers: stripe.APIError(message, http_status=500, headers=headers),
+                "stripe_error",
+                DependencyUnavailableError,
+            ),
+        ],
+        ids=["a rejected request", "any other Stripe error"],
+    )
+    @pytest.mark.parametrize("request_id", ["req_CANARYSTRIPE2", None], ids=["with an id", "without one"])
+    def test_each_failure_line_carries_stripes_request_id_when_there_is_one(
+        self,
+        make_error: Callable[[str, dict[str, str]], stripe.StripeError],
+        line: str,
+        mapped: type[Exception],
+        request_id: str | None,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """What Stripe's support asks for, as the line of a rejected key has it. Stripe's message stays out."""
+        error = make_error(
+            "secret detail: price_attacker for cus_victim", {} if request_id is None else {"request-id": request_id}
+        )
+
+        def call() -> None:
+            raise error
+
+        with caplog.at_level(logging.WARNING), pytest.raises(mapped):
+            provider("http://127.0.0.1:1")._call(call)
+        [record] = [r for r in caplog.records if r.getMessage() == line]
+        logged = JsonFormatter().format(record)  # the line as production writes it: ``extra`` too, unlike caplog.text
+        assert record.stripe_request_id == request_id  # type: ignore[attr-defined]
+        assert json.loads(logged)["stripe_request_id"] == request_id
+        assert "price_attacker" not in caplog.text
+        assert "price_attacker" not in logged
+        assert "cus_victim" not in logged
+
 
 class TestCustomerExists:
     """A customer Stripe deleted answers 200 with ``deleted: true``, or is missing: both mean it no longer exists."""
@@ -532,6 +577,9 @@ class TestConfigurationErrors:
         assert errors[0].levelno == logging.WARNING
         assert "price_attacker" not in caplog.text
         assert "cus_victim" not in caplog.text
+        logged = JsonFormatter().format(errors[0])  # the line as production writes it, with its ``extra`` fields
+        assert "price_attacker" not in logged
+        assert "cus_victim" not in logged
         assert errors[0].http_status == status  # type: ignore[attr-defined]
 
     def test_stripes_request_id_is_logged_under_its_own_name(self, caplog: pytest.LogCaptureFixture) -> None:

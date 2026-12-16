@@ -21,14 +21,14 @@ from sentry_sdk.transport import Transport
 from svix.webhooks import Webhook
 
 from app.kernel.errors import InvalidRequestError, WebhookSignatureError
-from app.kernel.infrastructure.observability import scrub_event, sentry_options
+from app.kernel.infrastructure.observability import JsonFormatter, scrub_event, sentry_options
 from app.kernel.infrastructure.redaction import REDACTED, redact, redact_text
 from app.modules.billing.adapters.stripe import StripeWebhookVerifier, to_snapshot
 from app.modules.billing.domain import PlanKey, PriceCatalog
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.llm import adapters as llm_adapters
-from app.modules.llm.adapters import AnthropicProvider, OpenAIProvider
-from app.modules.llm.module import _provider
+from app.modules.llm.adapters import AnthropicProvider, MockLLMProvider, OpenAIProvider
+from app.modules.llm.module import _provider, build_llm
 from tests.conftest import make_settings
 
 SECRET = "whsec_test_only_not_a_real_secret_000000"
@@ -99,6 +99,35 @@ class TestStripeWebhookVerifier:
         payload = event()
         with pytest.raises(WebhookSignatureError):
             StripeWebhookVerifier(SECRET).verify(payload, header_factory(payload))
+
+    @pytest.mark.parametrize(
+        "header_factory",
+        [
+            lambda p: f"t={int(time.time())},v1=" + "é" * 64,
+            # after a signature that is only wrong:
+            lambda p: sign(p, secret="whsec_wrong_secret_000000000000") + ",v1=é",
+            # the rest of Latin-1, C1 controls and ÿ:
+            lambda p: f"t={int(time.time())},v1=\x80\x9f\xff",
+        ],
+        ids=["a signature of non-ASCII text", "a second signature of non-ASCII text", "bytes 0x80 to 0xFF"],
+    )
+    def test_a_signature_header_that_is_not_ascii_is_a_forgery_not_a_crash(
+        self, header_factory: Any, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """BILL-08, SEC-13: Starlette decodes header bytes as Latin-1, so any byte reaches the verifier, and the SDK compares
+        signatures with hmac.compare_digest, which raises TypeError for text that is not ASCII: a 500 and an error log for
+        anyone who sends the header. It is refused like any other forgery: a warning, never the header."""
+        payload = event()
+        header = header_factory(payload)
+        with caplog.at_level(logging.WARNING), pytest.raises(WebhookSignatureError):
+            StripeWebhookVerifier(SECRET).verify(payload, header)
+        [record] = [r for r in caplog.records if r.name == "app.modules.billing.adapters.stripe"]
+        assert (record.levelno, record.getMessage(), record.reason) == (  # type: ignore[attr-defined]
+            logging.WARNING,
+            "stripe_webhook_rejected",
+            "malformed_signature",
+        )
+        assert not any(header in str(value) for value in vars(record).values())  # never the header
 
     def test_a_signed_thin_payload_is_named_not_called_forged(self, caplog: pytest.LogCaptureFixture) -> None:
         """A destination created with the Thin payload format delivers v2 notifications this API cannot read."""
@@ -309,10 +338,13 @@ class TestSubscriptionMapping:
 
 
 class TestLLMProviders:
-    def make(self, cls: Any, handler: Any, timeout: float = 30.0) -> Any:
-        provider = cls(
-            api_key="sk-test-key-not-real-000", model="model-x", timeout_seconds=timeout, sleep=lambda _s: None
-        )
+    def make(self, cls: Any, handler: Any, timeout: float = 30.0, **options: Any) -> Any:
+        """A provider whose client answers through ``handler``. It waits for nothing, and its delays are the exact
+        exponential ones unless ``options`` say otherwise (``jitter=None`` keeps the provider's own jitter)."""
+        options = {"sleep": lambda _s: None, "jitter": lambda delay: delay, **options}
+        if options["jitter"] is None:
+            del options["jitter"]
+        provider = cls(api_key="sk-test-key-not-real-000", model="model-x", timeout_seconds=timeout, **options)
         provider._client = httpx.Client(base_url="https://llm.invalid", transport=httpx.MockTransport(handler))
         return provider
 
@@ -396,7 +428,7 @@ class TestLLMProviders:
             now[0] += seconds
 
         provider = OpenAIProvider(
-            api_key="sk-test-key-not-real-000", model="model-x", timeout_seconds=30.0, sleep=sleep
+            api_key="sk-test-key-not-real-000", model="model-x", timeout_seconds=30.0, sleep=sleep, jitter=lambda d: d
         )
         provider._client = httpx.Client(base_url="https://llm.invalid", transport=httpx.MockTransport(handler))
         assert provider.check().ok
@@ -438,6 +470,160 @@ class TestLLMProviders:
 
         assert self.make(AnthropicProvider, handler).check().error_code == "timeout"
         assert seen == 1
+
+    @staticmethod
+    def refused(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
+
+    @staticmethod
+    def connect_timed_out(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("no answer to the connection", request=request)
+
+    @pytest.mark.parametrize(
+        ("failure", "error"),
+        [("refused", "unavailable"), ("connect_timed_out", "timeout")],
+        ids=["a refused connection", "a connection that timed out"],
+    )
+    @pytest.mark.parametrize("cls", [AnthropicProvider, OpenAIProvider])
+    def test_the_default_backoff_has_jitter_between_half_and_all_of_the_exponential_delay(
+        self, cls: Any, failure: str, error: str
+    ) -> None:
+        """Spec 15.3: exponential backoff with jitter, for both failures that are retried without the provider's
+        guidance (nothing was sent). The exponential delay stays the upper bound, so the deadline logic and the
+        longest wait are where they were."""
+        waits: list[float] = []
+        provider = self.make(cls, getattr(self, failure), sleep=waits.append, jitter=None)
+        for _ in range(40):
+            assert provider.check().error_code == error
+        first, second = waits[0::2], waits[1::2]  # two retries a check
+        assert len(first) == len(second) == 40
+        assert all(0.25 <= wait <= 0.5 for wait in first)
+        assert all(0.5 <= wait <= 1.0 for wait in second)
+        assert len(set(first)) > 1  # spread, not one fixed delay
+
+    def test_the_jitter_is_applied_to_the_exponential_delay_and_never_to_the_providers_own_retry_after(self) -> None:
+        def halved(delay: float) -> float:
+            return delay / 2
+
+        guided: list[float] = []
+        provider = self.make(
+            OpenAIProvider,
+            lambda request: httpx.Response(503, headers={"retry-after": "1"}),
+            sleep=guided.append,
+            jitter=halved,
+        )
+        assert provider.check().error_code == "unavailable"
+        assert guided == [1.0, 1.0]  # the provider's own guidance, as given
+
+        exponential: list[float] = []
+        assert self.make(OpenAIProvider, self.refused, sleep=exponential.append, jitter=halved).check().ok is False
+        assert exponential == [0.25, 0.5]
+
+    @pytest.mark.parametrize("cls", [AnthropicProvider, OpenAIProvider])
+    def test_close_closes_the_http_client(self, cls: Any) -> None:
+        provider = self.make(cls, lambda request: httpx.Response(200))
+        assert not provider._client.is_closed
+        provider.close()
+        assert provider._client.is_closed
+
+    @staticmethod
+    def failed_record(caplog: pytest.LogCaptureFixture) -> logging.LogRecord:
+        [record] = [r for r in caplog.records if r.getMessage() == "llm_check_failed"]
+        return record
+
+    @pytest.mark.parametrize(
+        ("cls", "header"),
+        [(AnthropicProvider, "request-id"), (OpenAIProvider, "x-request-id")],
+        ids=["anthropic", "openai"],
+    )
+    def test_a_failed_check_logs_the_request_id_the_provider_gave(
+        self, cls: Any, header: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Its support asks for it. Each provider's own header: a class attribute, not a guess."""
+        with caplog.at_level(logging.WARNING):
+            result = self.make(
+                cls, lambda request: httpx.Response(401, headers={header: "req_011CSdemo-Request.01"})
+            ).check()
+        assert result.error_code == "auth_failed"
+        record = self.failed_record(caplog)
+        assert record.provider_request_id == "req_011CSdemo-Request.01"  # type: ignore[attr-defined]
+        line = json.loads(JsonFormatter().format(record))
+        assert (line["msg"], line["provider"], line["error_code"]) == ("llm_check_failed", cls.name, "auth_failed")
+        assert line["provider_request_id"] == "req_011CSdemo-Request.01"
+
+    @pytest.mark.parametrize(
+        ("cls", "header"),
+        [(AnthropicProvider, "x-request-id"), (OpenAIProvider, "request-id")],
+        ids=["anthropic reads no x-request-id", "openai reads no request-id"],
+    )
+    def test_a_request_id_in_the_other_providers_header_is_not_read(
+        self, cls: Any, header: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING):
+            self.make(cls, lambda request: httpx.Response(401, headers={header: "req_other"})).check()
+        assert "provider_request_id" not in vars(self.failed_record(caplog))
+
+    def test_a_response_without_a_request_id_leaves_the_key_out(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.WARNING):
+            self.make(AnthropicProvider, lambda request: httpx.Response(401)).check()
+        assert "provider_request_id" not in vars(self.failed_record(caplog))
+
+    def test_a_failure_with_no_response_leaves_the_key_out(self, caplog: pytest.LogCaptureFixture) -> None:
+        with caplog.at_level(logging.WARNING):
+            self.make(AnthropicProvider, self.refused).check()
+        assert "provider_request_id" not in vars(self.failed_record(caplog))
+
+    def test_the_request_id_is_that_of_the_attempt_the_error_code_describes(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        answers = iter(
+            [
+                httpx.Response(503, headers={"retry-after": "1", "request-id": "req_first"}),
+                httpx.Response(503, headers={"retry-after": "1", "request-id": "req_second"}),
+                httpx.Response(503, headers={"request-id": "req_last"}),
+            ]
+        )
+        with caplog.at_level(logging.WARNING):
+            assert self.make(AnthropicProvider, lambda request: next(answers)).check().error_code == "unavailable"
+        assert self.failed_record(caplog).provider_request_id == "req_last"  # type: ignore[attr-defined]
+
+    def test_an_earlier_attempts_request_id_is_not_put_on_a_later_failure_that_had_no_response(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        calls = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return httpx.Response(503, headers={"retry-after": "1", "request-id": "req_first"})
+            raise httpx.ConnectError("refused", request=request)
+
+        with caplog.at_level(logging.WARNING):
+            assert self.make(AnthropicProvider, handler).check().error_code == "unavailable"
+        assert calls == 3
+        assert "provider_request_id" not in vars(self.failed_record(caplog))  # req_first is another request's
+
+    @pytest.mark.parametrize(
+        ("value", "logged"),
+        [
+            ("r" * 128, True),
+            ("r" * 129, False),  # at most 128 characters
+            ("req \x07", False),  # a control character
+            ("req_\u00e9", False),  # not ASCII
+            ("", False),
+        ],
+        ids=["128 characters", "129 characters", "control character", "not ASCII", "empty"],
+    )
+    def test_the_request_id_is_logged_only_when_it_is_printable_ascii_of_at_most_128_characters(
+        self, value: str, logged: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.WARNING):
+            self.make(
+                AnthropicProvider, lambda request: httpx.Response(401, headers=[(b"request-id", value.encode())])
+            ).check()
+        record = vars(self.failed_record(caplog))
+        assert record.get("provider_request_id") == (value if logged else None)
 
 
 LLM_KEY = "llm-key-not-real-" + "k" * 12
@@ -497,6 +683,42 @@ class TestLLMProvidersOnTheWire:
         [request] = llm_wire
         assert (request.url.host, request.url.path) == (host, "/v1/models/model-y")
         assert request.headers[auth_header] == expected
+
+
+class TestLLMClosers:
+    """A provider that holds an HTTP client is closed with the container, as Clerk's and Resend's are."""
+
+    @staticmethod
+    def build(settings: Any, **overrides: Any) -> Any:
+        kernel = SimpleNamespace(rate_limiter=None, analytics=None, store=None)  # only handed on to the service
+        auth = SimpleNamespace(personal=lambda: None)
+        return build_llm(settings, kernel, auth, overrides, lambda ctx: True)
+
+    @pytest.mark.parametrize("name", ["anthropic", "openai"])
+    def test_an_http_providers_client_is_closed_by_the_container(self, name: str) -> None:
+        module = self.build(make_settings(llm_mode="sandbox", llm_provider=name, llm_api_key=LLM_KEY, llm_model="m"))
+        provider = module.service._provider
+        assert provider.name == name
+        assert module.contribution.closers == [provider.close]
+        for closer in module.contribution.closers:
+            closer()
+        assert provider._client.is_closed
+
+    @pytest.mark.parametrize(
+        "settings",
+        [make_settings(llm_mode="mock"), make_settings(llm_mode="disabled")],
+        ids=["mock", "disabled"],
+    )
+    def test_the_mock_and_a_disabled_provider_hold_nothing_to_close(self, settings: Any) -> None:
+        assert self.build(settings).contribution.closers == []
+
+    def test_a_provider_a_test_hands_in_is_closed_only_when_it_holds_a_client(self) -> None:
+        settings = make_settings(llm_mode="sandbox", llm_api_key=LLM_KEY, llm_model="m")
+        http = AnthropicProvider(api_key=LLM_KEY, model="m", timeout_seconds=30.0)
+        assert self.build(settings, llm_provider=http).contribution.closers == [http.close]
+        http.close()
+        assert self.build(settings, llm_provider=MockLLMProvider()).contribution.closers == []
+        assert self.build(settings, llm_provider=None).contribution.closers == []
 
 
 class _EventCapture(Transport):
@@ -597,9 +819,8 @@ def test_sentry_collects_no_personal_or_request_data() -> None:
     from app.kernel.infrastructure.observability import scrub_breadcrumb, sentry_options
     from tests.conftest import make_settings
 
-    options = sentry_options(
-        make_settings(error_reporting_mode="sandbox", sentry_dsn="https://public@o0.ingest.example/0")
-    )
+    settings = make_settings(error_reporting_mode="sandbox", sentry_dsn="https://public@o0.ingest.example/0")
+    options = sentry_options(settings)
     collection = options["data_collection"]
     assert collection["user_info"] is False
     assert collection["http_bodies"] == []
@@ -607,5 +828,8 @@ def test_sentry_collects_no_personal_or_request_data() -> None:
         assert collection[key] == {"mode": "off"}
     assert collection["http_headers"] == {"request": {"mode": "off"}}
     assert collection["stack_frame_variables"] is False
-    assert options["before_send"] is scrub_event
+    # before_send is scrub_event behind the log-event throttle (OBS-07), which each client gets afresh.
+    scrubbed = options["before_send"]({"user": {"id": "user_1"}, "extra": {"api_key": CANARIES[0]}}, {})
+    assert scrubbed == {"extra": {"api_key": REDACTED}}
+    assert options["before_send"] is not sentry_options(settings)["before_send"]
     assert options["before_breadcrumb"] is scrub_breadcrumb

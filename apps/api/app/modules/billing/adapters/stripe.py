@@ -156,10 +156,20 @@ class StripeBillingProvider:
         except stripe.InvalidRequestError as exc:
             if server_built and exc.param != "customer":
                 raise _configuration_error(exc) from exc
-            logger.warning("stripe_invalid_request", extra={"code": exc.code, "http_status": exc.http_status})
+            logger.warning(
+                "stripe_invalid_request",
+                extra={"code": exc.code, "http_status": exc.http_status, "stripe_request_id": exc.request_id},
+            )
             raise InvalidRequestError("The billing request was rejected.") from exc
         except stripe.StripeError as exc:
-            logger.warning("stripe_error", extra={"error_type": type(exc).__name__, "http_status": exc.http_status})
+            logger.warning(
+                "stripe_error",
+                extra={
+                    "error_type": type(exc).__name__,
+                    "http_status": exc.http_status,
+                    "stripe_request_id": exc.request_id,
+                },
+            )
             raise DependencyUnavailableError("Billing is temporarily unavailable.") from exc
 
     def create_customer(self, user_id: UUID, *, replaces: str | None = None) -> str:
@@ -381,6 +391,11 @@ class StripeWebhookVerifier:
     def verify(self, payload: bytes, signature_header: str | None) -> BillingWebhookEvent:
         if not signature_header:
             logger.warning("stripe_webhook_rejected", extra={"reason": "missing_signature"})
+            raise WebhookSignatureError()
+        # Starlette decodes header bytes as Latin-1, and the SDK compares signatures with hmac.compare_digest, which
+        # raises TypeError for text that is not ASCII: a 500 for anyone. So refuse such a header here, as a forgery.
+        if not signature_header.isascii():
+            logger.warning("stripe_webhook_rejected", extra={"reason": "malformed_signature"})
             raise WebhookSignatureError()
         try:
             stripe.WebhookSignature.verify_header(

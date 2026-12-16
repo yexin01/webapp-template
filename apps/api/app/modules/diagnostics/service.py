@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable, Sequence
 
 from app.kernel.application.rate_limit import RateLimiter
+from app.kernel.authorization import note_operator_grant
 from app.kernel.diagnostics import (
     CheckResult,
     IntegrationInfo,
@@ -15,7 +16,7 @@ from app.kernel.diagnostics import (
     Outcome,
     Verdict,
 )
-from app.kernel.errors import DomainError, NotFoundError, RateLimitedError
+from app.kernel.errors import BudgetExceededError, DomainError, NotFoundError, RateLimitedError
 from app.kernel.ports import AuditEntry, KernelStore, Transactions
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.diagnostics.domain import OperatorPolicy
@@ -57,21 +58,25 @@ class DiagnosticsService:
     def may_use(self, ctx: TenantContext) -> bool:
         """Whether the diagnostics routes answer this caller: the one policy they all apply, asked without
         effect (no audit entry, no rate-limit counter)."""
-        return self._available(ctx) and self._operators.permits(ctx.external_user_id)
+        return note_operator_grant(self._available(ctx) and self._operators.permits(ctx.external_user_id))
 
     def run(self, ctx: TenantContext, key: IntegrationKey, request_id: str | None) -> CheckResult:
         """Run one check (ADM-01). Each run is audited once it is over, in its own short
         transaction, so none is held open while a provider is called. Each attempt refused
         because the caller is not an operator is audited too, up to the per-user run limit."""
         self._require_available(ctx)
-        if not self._operators.permits(ctx.external_user_id):
+        if not note_operator_grant(self._operators.permits(ctx.external_user_id)):
             self._audit_refusal(ctx, key, request_id)
             raise NotFoundError()
         probe = self._probes.get(key)
         if probe is None:
             raise NotFoundError()
         self._rate_limiter.hit(f"diagnostics:user:{ctx.user_id}", self._per_user, 60)
-        self._rate_limiter.hit("diagnostics:global", self._global, _DAY)
+        try:
+            self._rate_limiter.hit("diagnostics:global", self._global, _DAY)
+        except RateLimitedError as exc:
+            # A budget every account shares, not the caller's own limit: the code says which, as the LLM check's does.
+            raise BudgetExceededError(exc.retry_after_seconds) from exc
         try:
             result = self._check(ctx, key, probe)
         except Exception:
