@@ -12,13 +12,14 @@ The authoritative engineering specification is [`dev-docs/engineering-implementa
 
 ## Quick start
 
-Prerequisites: Node.js 24 LTS (22.12 or newer works), pnpm 9.15, [uv](https://docs.astral.sh/uv/) 0.11 or newer, and Docker. Versions, install notes and what to do on Node 25: [docs/setup.md](docs/setup.md#prerequisites).
+Prerequisites: Node.js 24 LTS (22.12 or newer works), pnpm 10.34.9 (any pnpm from 9.7 on fetches and runs it), [uv](https://docs.astral.sh/uv/) 0.11 or newer, and Docker. Versions, install notes and what to do on Node 25: [docs/setup.md](docs/setup.md#prerequisites).
 
 ```bash
 git clone <repository-url> your-product && cd your-product
 pnpm init-template --name "Your Product" --slug your-product \
   --security-contact security@your-product.example \
-  --conduct-contact conduct@your-product.example   # renames the template and creates .env
+  --conduct-contact conduct@your-product.example \
+  --code-owners "@your-org/your-team"   # renames the template and creates .env
                            # add --db-port 54330 to run several projects side by side
 pnpm bootstrap             # install JavaScript and Python dependencies from the lockfiles
 pnpm db:up && pnpm db:migrate   # local PostgreSQL in Docker (127.0.0.1:54329), then the schema
@@ -42,7 +43,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm api:lock` | Update `apps/api/uv.lock` after you edit a Python dependency (`pnpm install` updates the JavaScript lockfile) |
 | `pnpm dev` | Check the configuration, then run the API and web app with reload (starts the Stripe CLI listener when billing is in sandbox mode). macOS and Linux only: on Windows use WSL, or run `pnpm dev:api` and `pnpm dev:web` in separate terminals |
 | `pnpm build` | Production build of the web app from your `.env`. The placeholder Clerk keys of `.env.example` build; a build you deploy needs your own |
-| `pnpm build:check` | Account-free production build (it gets a minimal environment, not your shell's, and reads no `.env`; the scan reads both, to look for their values) plus the bundle secret scan: what CI runs |
+| `pnpm build:check` | Account-free production build (it gets a minimal environment, not your shell's, and reads no `.env`; the scan reads both, to look for their values), a check that the build prerendered every page (only the Clerk sign-in and sign-up pages render on demand), plus the bundle secret scan: what CI runs |
 | `pnpm format` | Format the web app (Prettier) and the API and perf code (Ruff) |
 | `pnpm contracts` | Regenerate the OpenAPI document and the TypeScript API types |
 | `pnpm new:module <name>` | Scaffold a tenant-scoped feature module end to end ([docs/architecture.md](docs/architecture.md#adding-a-feature)) |
@@ -63,6 +64,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm test:stripe-sandbox` | The Stripe lifecycle suite against your sandbox (needs keys; changes the sandbox) |
 | `pnpm lint` / `pnpm typecheck` | ESLint, the Prettier check, Ruff (lint and format check), import contracts and migration lint / `tsc` and mypy (strict) |
 | `pnpm contracts:check` | Fail if the generated contracts are stale |
+| `pnpm contracts:compat` | Fail if the OpenAPI document breaks a client of the previous one without raising `info.version` (compared with the merge base of HEAD and `CONTRACT_BASE`, else `origin/HEAD`, `origin/main` or `main`) |
 | `pnpm check:bundle-secrets` | Fail if server-only values appear in the browser bundle (after `pnpm build`) |
 | `pnpm check:links` | Fail if a relative Markdown link, its `#heading` fragment, or a `docs/…#heading` pointer in code does not resolve |
 | `pnpm test:scripts` | The tests of the scripts in `scripts/` |
@@ -92,22 +94,22 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 |---|---|
 | `pnpm test:vercel-build` | Build the root `vercel.json` with the pinned Vercel CLI and assert the output; deploys nothing |
 | `pnpm test:supabase` | Run the API tests on Supabase's PostgreSQL image (needs Docker) |
-| `pnpm security:audit` | Dependency vulnerability audit: the web production tree and the API lockfile fail on any advisory; the web development tree is report only |
+| `pnpm security:audit` | Dependency vulnerability audit: the web production tree and the API lockfile fail on any advisory; every other package version in `pnpm-lock.yaml` (the development tools) fails on an advisory filed as malware (CWE-506) and reports its other advisories |
 | `pnpm security:licenses` | Fail if a production dependency's license is not on the allowlist in `scripts/check-licenses.mjs` |
 
 **Template**
 
 | Command | Purpose |
 |---|---|
-| `pnpm init-template` | Rename the template, fill in the community contacts, and create `.env` (see [docs/setup.md](docs/setup.md#steps)) |
+| `pnpm init-template` | Rename the template, fill in the community contacts and the code owners, and create `.env` (see [docs/setup.md](docs/setup.md#steps)) |
 | `pnpm test:init-template` | Check that `init-template` leaves no original identifiers (runs on temporary copies of the tracked files; `git add` new files to include them) |
 | `pnpm test:new-module` | Check that freshly generated modules pass every gate, their own tests included (same copy rule, but it stops at any file git does not track yet: `git add -A` first, as after `pnpm new:module`) |
-| `pnpm check:placeholders` | Fail if `SECURITY.md` or `CODE_OF_CONDUCT.md` still has a contact placeholder after the project was renamed |
+| `pnpm check:placeholders` | Fail if `SECURITY.md`, `CODE_OF_CONDUCT.md` or `.github/CODEOWNERS` still has a placeholder after the project was renamed |
 
 ## Repository map
 
 - `apps/web/`: the Next.js app. Routes in `src/app`, feature UI in `src/features/*`, presentational components in `src/ui`, infrastructure in `src/lib`.
-- `apps/api/`: the FastAPI app. A shared kernel (`app/kernel`) and feature modules (`app/modules/{identity,billing,projects,llm,diagnostics}`), each with domain, ports, service, adapters, routes and wiring. Tests in `tests/`.
+- `apps/api/`: the FastAPI app. A shared kernel (`app/kernel`) and feature modules (`app/modules/{identity,billing,projects,email,llm,diagnostics,mcp}`), each with domain, ports, service, adapters, routes and wiring. Tests in `tests/`.
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.
 - `scripts/`: the commands behind the `pnpm` scripts.

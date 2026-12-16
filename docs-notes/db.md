@@ -182,13 +182,15 @@ The old advice "do not pass `--no-owner`" fails on a non-superuser target (`perm
 
 - Validator message for driver-only URL query parameters (`pgbouncer`, `workaround`, `supa`, `connection_limit`,
   `pool_timeout`): name the parameter instead of blaming percent-encoding (config.py `database_url_is_valid`).
+  Done in 2026-12: `database_url_problem` names the part that is wrong ([integrations.md](../docs/integrations.md#supabase-and-postgresql)).
 - Hosted-migration workflow (`.github/workflows/db-migrate.yml`, `workflow_dispatch` only, protected environment): needs the
   owner's decision (DEC-001, OPS-01, MIG-05); not built.
 - A schema-version readiness check was deliberately dropped (nothing consumes `/ready` on Vercel).
 - A second, worker-only login role and pool (see the limit above).
-- `supabase_migrations.schema_migrations` detection in `migrate()` (optional).
+- `supabase_migrations.schema_migrations` detection in `migrate()` (optional). Done in 2026-12: the runner refuses such a database.
 - Catalog lint tests proposed in deploy-ci-schema-lint (SECURITY DEFINER search_path, no PUBLIC grants, primary keys,
-  foreign-key indexes) and a no-transaction migration mode for `CREATE INDEX CONCURRENTLY`: not built.
+  foreign-key indexes): done in 2026-12 (`apps/api/tests/integration/test_schema_invariants.py`). A no-transaction
+  migration mode for `CREATE INDEX CONCURRENTLY`: not built.
 - Run `pnpm test:supabase` with `17.11.0.004` and add it to the CI job as a second matrix entry once someone with network access confirms it.
 
 ## Evidence

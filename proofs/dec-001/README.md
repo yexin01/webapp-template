@@ -56,21 +56,21 @@ Vercel Cron itself invokes **production** deployments only, never previews. Veri
 
 ### First preview: the two-minute check
 
-Whether the Next.js proxy (`apps/web/src/proxy.ts`, Clerk's `auth.protect()`) runs when the web app is a Vercel service is **NOT VERIFIED**: Vercel's Build Output API reference says "Middleware is not supported inside a service", while `vercel build` emits the proxy as a function. The sources are in [the DEC-001 record](../../dev-docs/evidence/dec-001-vercel-python.md#nextjs-proxy-under-services-not-verified). The web app has a second, client-side page gate for that reason, and the API authorizes every operation either way. Run this once on the first preview deployment, which needs the owner's authorization:
+Whether the Next.js proxy (`apps/web/src/proxy.ts`, Clerk's `clerkMiddleware`) runs when the web app is a Vercel service is **NOT VERIFIED**: Vercel's Build Output API reference says "Middleware is not supported inside a service", while `vercel build` emits the proxy as a function. The sources are in [the DEC-001 record](../../dev-docs/evidence/dec-001-vercel-python.md#nextjs-proxy-under-services-not-verified). The web app has a second, client-side page gate for that reason, and the API authorizes every operation either way. Run this once on the first preview deployment, which needs the owner's authorization:
 
 1. Signed out, run `curl -sI https://<preview>/dashboard`. If the preview is behind Deployment Protection, add `-H "x-vercel-protection-bypass: $VERCEL_AUTOMATION_BYPASS_SECRET"` (see the end of this file); without it Vercel answers `401` and the check says nothing.
 2. Read the status line and the `location` header:
-   - `307` with a `location` of `/sign-in?redirect_url=...`: the proxy ran inside the service. On a Clerk development instance a browser-like request (a GET that asks for `text/html`) gets Clerk's own handshake URL instead, which Clerk's middleware also produces; a plain `curl -sI` is a HEAD request and gets `/sign-in` (the rule is read in the installed `@clerk/backend` 3.23.2; the platform's answer is NOT VERIFIED).
+   - `307` with a `location` of `/sign-in?redirect_url=...`: the proxy ran inside the service. On a Clerk development instance a browser-like request (a GET that asks for `text/html`) gets Clerk's own handshake URL instead, which Clerk's middleware also produces; a plain `curl -sI` is a HEAD request and gets `/sign-in` (the rule was read in `@clerk/backend` 3.23.2 and again in 3.28.0, the version installed now; the platform's answer is NOT VERIFIED).
    - `200`: only the client page gate protects pages, and it redirects in the browser. This is acceptable.
    - Anything else (`401` from Vercel, `404`, `5xx`): fix that first.
-3. Open the preview URL in a browser, sign in, and open `/dashboard`. Staying on `/dashboard` means the origins were derived correctly. A loop between `/sign-in` and the page means the origin is not authorized: the API logs `clerk_azp_refused` with the origin to add to `CLERK_AUTHORIZED_PARTIES`. A preview on `*.vercel.app` needs Clerk development keys.
+3. Open the preview URL in a browser, sign in, and open `/dashboard`. Staying on `/dashboard` means the origins were derived correctly. The page "This address is not set up for sign-in." from the proxy (on a preview it names the origin), or a `401` from the API, which logs `clerk_azp_refused` with the origin, means the origin is not authorized: add it to `CLERK_AUTHORIZED_PARTIES` and redeploy. A preview on `*.vercel.app` needs Clerk development keys.
 4. Record the result (`sandbox`, with the date, the commit, and which layer acted) under `dev-docs/evidence/`.
 
 ### Probing a preview
 
 Not run yet: a preview deployment needs the owner's authorization. `proof.py probe` can check a deployment only if that deployment trusts the test-only values of one proof run. `proof.py env` generates them (`proof.json`, next to the generated key pair), and `run.sh` deletes them when it exits:
 
-- session tokens signed with that run's RSA key, for the issuer `https://proof-dec-001.clerk.invalid` and the authorized party in `proof.json`'s `azp`;
+- session tokens signed with that run's RSA key, for the issuer `https://proof-dec-001.clerk.invalid` and the authorized party in `proof.json`'s `azp`, with Clerk's session category in their `cat` header, as the API requires (AUTH-01);
 - the job route called with that run's `CRON_SECRET`, and webhooks signed with its `STRIPE_WEBHOOK_SECRET`.
 
 A preview with its own Clerk instance and secrets therefore fails `auth_rejections`, `cron_job_route`, `stripe_webhook_raw_body`, and `concurrent_isolation` while it works correctly. Such failures say nothing about the platform. To probe a preview, once the owner has authorized it:

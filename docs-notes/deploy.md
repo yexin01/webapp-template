@@ -29,7 +29,7 @@ function whose `.vc-config.json` has `runtime` `python3.12`, `architecture` `x86
 single known region; no `tests/` or tool-cache files in it; every native library is ELF x86-64 by its header (Mach-O fails);
 under 500 MB; the web service built. `check_vercel_build.py self-test` plants eleven defects (a `tests/` file, a cache file, a
 Mach-O library, a missing and an extra cron, a wrong region, swapped routes, one service, Python 3.11, arm64, an unscheduled job) and
-fails unless each is caught. This is **local packaging evidence, not platform evidence** (TEST-04).
+fails unless each is caught; since 2026-12 it plants eighteen, and the table below records this package's run. This is **local packaging evidence, not platform evidence** (TEST-04).
 
 ## New commands, files, variables
 

@@ -50,8 +50,8 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D6 | Choose the Vercel plan (Hobby is non-commercial) | [Set up Vercel](deployment.md#set-up-vercel) |
 | D7 | Add the platform rate-limit rule | [Set up Vercel](deployment.md#set-up-vercel) |
 | D8 | Create the GitHub Environments and their `MIGRATION_DATABASE_URL` secret | [Set up GitHub](deployment.md#set-up-github) |
-| D9 | Create the branch ruleset with the required checks | [Set up GitHub](deployment.md#set-up-github) |
-| D10 | Turn on push protection and private vulnerability reporting | [Set up GitHub](deployment.md#set-up-github) |
+| D9 | Create the branch ruleset with the required checks | [Owner steps that change GitHub settings](#owner-steps-that-change-github-settings) |
+| D10 | Turn on push protection and private vulnerability reporting | [Owner steps that change GitHub settings](#owner-steps-that-change-github-settings) |
 | D11 | Decide on CodeQL (a license for private repositories) | [Set up GitHub](deployment.md#set-up-github) |
 | D12 | Create the Clerk and Stripe webhook endpoints of each deployed environment | [Preview deployments](deployment.md#preview-deployments) |
 | D13 | Set up the Clerk production instance (domain, DNS, certificates, OAuth, Paths, webhook, live keys) | [Clerk production instance](deployment.md#clerk-production-instance) |
@@ -67,11 +67,26 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 |---|---|---|
 | A1 | Push to a remote repository, or change its settings | [Authorizations](deployment.md#authorizations) |
 | A2 | The first preview deployment, with sandbox credentials | [Authorizations](deployment.md#authorizations) |
-| A3 | Commands that change a provider account or a hosted database (`pnpm setup:stripe`, `--send-test-events`, `pnpm test:stripe-sandbox`, `E2E_SANDBOX=1 pnpm test:e2e`, which creates a user in your Clerk development instance, `pnpm verify:sandbox`, which runs both, `--allow-remote`, the Database migrate workflow) | [Authorizations](deployment.md#authorizations) |
+| A3 | Commands that change a provider account or a hosted database (`pnpm setup:stripe`, `--send-test-events`, `pnpm test:stripe-sandbox`, `E2E_SANDBOX=1 pnpm test:e2e`, which creates a user in your Clerk development instance, `pnpm verify:sandbox`, which runs both, `--allow-remote`, the Database migrate workflow), or the same actions through a provider's MCP server or CLI | [Authorizations](deployment.md#authorizations) |
 | A4 | A production release | [Authorizations](deployment.md#authorizations) |
 | A5 | Live verification in production | [Authorizations](deployment.md#authorizations) |
 
 An agent working in this repository must not do an A step on its own (AGENTS.md rule 1). In Parts 1 to 3, a command that needs one says so.
+
+#### Owner steps that change GitHub settings
+
+These steps change settings of the repository on GitHub (A1). The owner applies them, and no agent does (answered by the owner on 2026-12-16, [ADR-0006](../dev-docs/adr/0006-owner-answers-round-adopted-decisions.md)). They are D9 and D10 of the checklist above. Each starts on the repository's main page on GitHub, at **Settings**.
+
+1. **Secret scanning push protection** (D10, [GitHub: push protection](https://docs.github.com/en/code-security/secret-scanning/enabling-secret-scanning-features/enabling-push-protection-for-your-repository)). In the "Security and quality" section of the sidebar, click **Advanced Security**. Push protection requires Secret Protection: if it is not enabled, click **Enable** to the right of "Secret Protection". Then, in the "Secret Protection" section, click **Enable** to the right of "Push protection".
+2. **Private vulnerability reporting** (D10, [GitHub: private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/working-with-repository-security-advisories/configuring-private-vulnerability-reporting-for-a-repository)). On the same **Advanced Security** page, click **Enable** to the right of "Private vulnerability reporting". GitHub offers it to the owners and administrators of public repositories. `SECURITY.md` names it as a good reporting channel, once it is enabled.
+3. **A branch ruleset that requires the checks and, with a second maintainer, the code owners' review** (D9, [GitHub: rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)):
+   1. In the sidebar, under "Code, planning, and automation", click **Rulesets**, then **New ruleset** > **New branch ruleset**.
+   2. Enter a ruleset name, and set "Enforcement status" to **Active** (the default is Disabled). Under "Target branches", add a target: the default branch. Leave the bypass list empty unless someone must be able to skip the rules.
+   3. Select "Require status checks before merging", and add these checks, which are the job names in `ci.yml`: `API — lint, types, tests, audit`, `API — Supabase Postgres image`, `Web — lint, types, tests, build, e2e`, `Deployment configuration — vercel build, no deployment`, `Secret scan`.
+   4. Select "Require a pull request before merging". Its option "Require review from Code Owners" makes the owners that `pnpm init-template --code-owners` wrote into `.github/CODEOWNERS` approve changes to the migrations, the workflows and the scripts CI runs, the dependency files and the security configuration (SEC-12). GitHub's documentation says that with it on, "any pull request that modifies content with a code owner must be approved by that code owner". GitHub does not let the author of a pull request approve it (GitHub's documented behavior, NOT VERIFIED here). With a single maintainer, leave the option off; once a second maintainer exists, edit the ruleset and turn it on.
+   5. Click **Create**.
+
+Nothing in the template changes these settings.
 
 ---
 
@@ -86,13 +101,14 @@ You get: dependencies installed, a migrated local database, a passing test suite
 | Tool | Version | Where it is pinned | Check |
 |---|---|---|---|
 | Node.js | 24 LTS recommended; 22.12 or newer works | `.nvmrc` (`24`), `engines.node` in `package.json` (`>=22.12`) | `node --version` |
-| pnpm | 9.15.0 | `packageManager` in `package.json` | `pnpm --version` |
+| pnpm | 10.34.9 | `packageManager` in `package.json`; `.npmrc` makes pnpm 9.7 or later run it | `pnpm --version` in the repository |
 | [uv](https://docs.astral.sh/uv/) | 0.11 or newer (CI uses 0.11.1) | `.github/workflows/ci.yml` | `uv --version` |
 | Python | 3.12 (`>=3.12,<3.13`); uv installs it | `requires-python` in `apps/api/pyproject.toml`, `apps/api/.python-version` | After `pnpm bootstrap`: `cd apps/api && uv run python --version` |
 | Docker | Recent; runs the local PostgreSQL 17 container | `docker-compose.yml` | `docker compose version` |
 | git | Any recent version | | `git --version` |
 
-- Get pnpm with `corepack enable` on Node 24 and earlier. Node 25 and later no longer distribute Corepack ([Node.js 25.0.0 release notes](https://nodejs.org/en/blog/release/v25.0.0)): run `npm install -g corepack` first, or install pnpm directly with `npm install -g pnpm@9.15.0`.
+- Any pnpm from 9.7 on works: `.npmrc` makes it download the pinned release (10.34.9) once, into pnpm's home folder, and hand every command in the repository to it. `pnpm --version` in the repository prints `10.34.9`; your global pnpm does not change. Without pnpm: on Node 24 and earlier, `corepack enable` (Corepack reads `packageManager`). Node 25 and later no longer distribute Corepack ([Node.js 25.0.0 release notes](https://nodejs.org/en/blog/release/v25.0.0)): run `npm install -g pnpm@10.34.9`, or `npm install -g corepack` first.
+- pnpm installs no dependency version younger than 15 days (`minimumReleaseAge` in `pnpm-workspace.yaml`, SEC-04; decided by the owner on 2026-12-16), and runs no dependency's install script unless `pnpm.onlyBuiltDependencies` in `package.json` allows it (it allows none).
 - Optional, installed when you reach the step that needs them: the Stripe CLI (S7), Playwright's Chromium for the end-to-end tests (`pnpm --filter web exec playwright install chromium`), and `gitleaks` for the pre-commit hook (the hook falls back to a pinned container image when Docker is running).
 - macOS and Linux. On Windows use WSL, or run `pnpm dev:api` and `pnpm dev:web` in two terminals.
 
@@ -111,22 +127,27 @@ You get: dependencies installed, a migrated local database, a passing test suite
    ```bash
    pnpm init-template --name "Your Product" --slug your-product \
      --security-contact security@your-product.example \
-     --conduct-contact conduct@your-product.example
+     --conduct-contact conduct@your-product.example \
+     --code-owners "@your-org/your-team"
    ```
 
    Add `--db-port <port>` to move the local PostgreSQL port (to run several projects side by side). Add `--dry-run` to list what would change.
 
-   Success: it prints a JSON report with `"envCreated": true`. It renamed the product, filled in `SECURITY.md` and `CODE_OF_CONDUCT.md`, named the Docker Compose project after the slug, created `.env` from `.env.example` (no credential is copied), and removed the template's own records (`proofs/`, `docs-notes/`, the template's evidence files). The specification and the ADRs stay as inherited reference. Pass `--keep-template-material` to keep the removed records.
+   `--code-owners` names who must review changes to the migrations, the workflows and the scripts CI runs, the dependency manifests and lockfiles, and the security configuration (`.github/CODEOWNERS` lists the paths): one or more owners separated by single spaces, each a GitHub user (`@name`; an Enterprise Managed User's login ends in an underscore and the enterprise's short code, as in `@mona-cat_octo`), a team (`@org/team-slug`) or an email address. `pnpm init-template` checks only the form of each owner. Whether GitHub accepts an owner, an Enterprise Managed User's login included, is GitHub's verdict, and nothing in the template asks GitHub for it. Once the file is on GitHub, open `.github/CODEOWNERS` there: GitHub highlights the errors it finds, and skips a line whose syntax is invalid. The REST API lists the errors GitHub detects in the file: `GET /repos/{owner}/{repo}/codeowners/errors`, for the default branch unless `ref` names another branch, tag or commit ([GitHub: about code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners), [list CODEOWNERS errors](https://docs.github.com/en/rest/repos/repos#list-codeowners-errors)). A code owner needs write access to the repository, and a team must be visible and have write access. An Enterprise Managed User cannot be named by an email address. The review is required only once a branch ruleset asks for it ([D9](#owner-steps-that-change-github-settings)).
+
+   Success: it prints a JSON report with `"envCreated": true`. It renamed the product, filled in `SECURITY.md`, `CODE_OF_CONDUCT.md` and `.github/CODEOWNERS`, named the Docker Compose project after the slug, created `.env` from `.env.example` (no credential is copied), and removed the template's own records (`proofs/`, `docs-notes/`, the template's evidence files). The specification and the ADRs stay as inherited reference. Pass `--keep-template-material` to keep the removed records.
 
    The rename adds one file, `dev-docs/evidence/README.md`, and stages it (`git add`), because `pnpm verify` stops, naming the file, at any file git does not track yet: its generator check works on a copy of the files git tracks. Commit when you like.
 
-   Otherwise: the error names the option and its rule (a name of up to 60 characters; a lowercase slug; both contacts while the placeholders remain). Re-running with the same values changes nothing; re-running with different values is refused. To try the template without renaming it, run `cp .env.example .env` instead of this step.
+   Otherwise: the error names the option and its rule (a name of up to 60 characters; a lowercase slug; both contacts and the code owners while the placeholders remain). Re-running with the same values changes nothing; re-running with different values is refused. To try the template without renaming it, run `cp .env.example .env` instead of this step.
 
 3. **Install dependencies.**
 
    ```bash
    pnpm bootstrap
    ```
+
+   On a clone that pnpm 9 installed (made before 2026-12-16, when the template moved to pnpm 10), delete `node_modules` and `apps/web/node_modules` once first (`rm -rf node_modules apps/web/node_modules`), then run `pnpm bootstrap`. pnpm 10 keeps its packages in a new store and no longer links eslint and prettier into the root `node_modules`, and installing over pnpm 9's `node_modules` keeps pnpm 9's links there: a mixed tree.
 
    Success: it ends without an error, and `apps/api/.venv` exists. It installs the JavaScript packages from the lockfile (`pnpm install --frozen-lockfile`) and the Python packages with `uv sync --locked`, which also fails when `apps/api/pyproject.toml` has moved past `apps/api/uv.lock`. Otherwise: a version error, or a lockfile-format error from pnpm, means a prerequisite is older than required. After you edit a dependency, a frozen install fails until its lockfile is updated: run `pnpm install` (`pnpm-lock.yaml`) or `pnpm api:lock` (`apps/api/uv.lock`; uv's message says `uv lock`, which must run in `apps/api`), then commit the lockfile. Do not edit the lockfiles by hand.
 
@@ -143,7 +164,7 @@ You get: dependencies installed, a migrated local database, a passing test suite
 
    Optional: `pnpm db:seed --yes` loads deterministic synthetic rows. They are fixtures, not Clerk accounts: signing in creates your own user row, so the seeded users and organizations never appear in the app. `pnpm db:reset --yes` drops the schema `app` and the migration ledger, re-applies the migrations and seeds; objects a migration creates outside `app` survive it. Both refuse unless `APP_ENV` is `local` or `test` and the database is local; `pnpm db:reset` deletes local data, so ask first if it is not yours.
 
-5. **Optional: scan commits for secrets.** `pnpm hooks:install` points git at `scripts/git-hooks`. Its pre-commit hook runs gitleaks on the staged changes with the CI rules (`.gitleaks.toml`), using `gitleaks` on your PATH, else a pinned container image when Docker is running, else it refuses the commit and says so. Undo with `git config --unset core.hooksPath`.
+5. **Optional: scan commits for secrets.** `pnpm hooks:install` points git at `scripts/git-hooks`. Its pre-commit hook runs gitleaks on the staged changes with the CI rules (`.gitleaks.toml`), using `gitleaks` on your PATH, else a pinned container image when Docker is running, else it refuses the commit and says so. Undo with `git config --unset core.hooksPath`. Without gitleaks, `pnpm verify`'s self-test of the secret scan uses the same image, offline and only when Docker already has it (it never pulls it), and is skipped otherwise.
 
 6. **Check the setup.**
 
@@ -151,7 +172,7 @@ You get: dependencies installed, a migrated local database, a passing test suite
    pnpm check:setup
    ```
 
-   Success: exit status 0. It validates the configuration, then prints a result per integration, an evidence block, and "Manual steps still needed". With the shipped values the database passes and everything else is skipped. It names Clerk as not configured: a warning here, a stop for `pnpm dev`. Nothing is sent to a provider in `mock` or `disabled` mode.
+   Success: exit status 0. It validates the configuration, then prints a result per integration, the outbox insert policy check, an evidence block, and "Manual steps still needed". With the shipped values the database and the outbox insert policies pass and everything else is skipped. It names Clerk as not configured: a warning here, a stop for `pnpm dev`. Nothing is sent to a provider in `mock` or `disabled` mode.
 
    Otherwise: it lists each problem by variable name, never its value. Edit `.env` and run it again. The API does not reload `.env`: restart `pnpm dev` after every edit.
 
@@ -181,7 +202,21 @@ You get: dependencies installed, a migrated local database, a passing test suite
 
 ### You are done with Part 1 when
 
-`pnpm check:setup` exits 0 and `pnpm verify:quick` ends without a failed step. For the checks of CI's api, web and secrets jobs (add the account-free end-to-end tests in a browser, the production build, the audits and the secret scan), install Chromium once, run `git add -A` (step 2), and run `pnpm verify`; it takes several minutes, and a step that cannot run (gitleaks not installed) is reported as skipped. CI's other jobs have their own commands: `pnpm test:vercel-build` (the deployment configuration) and `pnpm test:supabase` (Supabase's PostgreSQL image, needs Docker); the CodeQL scan runs only on GitHub. `pnpm verify --help` lists its options.
+`pnpm check:setup` exits 0 and `pnpm verify:quick` ends without a failed step. For the checks of CI's api, web and secrets jobs (add the account-free end-to-end tests in a browser, the production build, the audits and the secret scan), install Chromium once, run `git add -A` (step 2), and run `pnpm verify`; it takes several minutes, and a step that cannot run (gitleaks not installed, or no scanner for the secret scan's self-test) is reported as skipped. CI's other jobs have their own commands: `pnpm test:vercel-build` (the deployment configuration) and `pnpm test:supabase` (Supabase's PostgreSQL image, needs Docker); the CodeQL scan runs only on GitHub. `pnpm verify --help` lists its options.
+
+### Optional: connect a coding agent to the dev server
+
+This repository ships no MCP client configuration, on purpose: a project file can start a server without asking in non-interactive agent runs, and each client trusts it differently. `.mcp.json`, `.vscode/mcp.json` and `.cursor/mcp.json` are ignored by git; keep servers in your own client configuration.
+
+- **Next.js's endpoint.** `next dev` can serve an MCP endpoint, `/_next/mcp`, that gives a coding agent the dev server's routes, errors and logs (guide: `apps/web/node_modules/next/dist/docs/01-app/02-guides/mcp.md`, present once dependencies are installed). It is off in this template: it asks for no sign-in, and `next dev` listens on every network interface, so anyone who can reach port 3000 could use it. To turn it on, set `NEXT_DEV_MCP_ENABLED=true` in `.env`, on a machine whose port 3000 no other machine can reach, and restart `pnpm dev`. It takes `true` or `false`: any other value stops `next dev`, `next build` and `next start`, naming the variable. `next build` and `next start` never serve the endpoint.
+- **The `next-devtools-mcp` bridge.** It talks to that endpoint, so turn it on first. Look up the current version (`npm view next-devtools-mcp version`) and pin it:
+
+  ```bash
+  claude mcp add --env NEXT_TELEMETRY_DISABLED=1 --transport stdio next-devtools -- npx -y next-devtools-mcp@<version>
+  ```
+
+  `claude mcp add` stores the server for you alone; `--scope project` would write `.mcp.json`. Other clients take the same command, arguments and environment in their user-level configuration. Never use `@latest`, the form the package's README shows: it runs whatever was published last, at every client start (a pin does not cover the package's own range dependencies). The bridge sends anonymous usage counts unless `NEXT_TELEMETRY_DISABLED=1` is set, as above.
+- **Provider and database servers.** A server for Stripe, Clerk, Vercel, Supabase or Sentry can change your account: connecting one is an owner-only step ([A3](#authorizations-only-the-owner-can-give)), and having it connected is not an authorization. Do not point a database MCP server at `DATABASE_URL`: the local role is the superuser, and no role in this repository is both read-only and tenant-safe.
 
 ---
 
@@ -207,7 +242,7 @@ Sign-in, sessions and organizations. Use a **development** instance for everythi
    ```
 
    Do not use Clerk's keyless mode: the API verifies tokens against the issuer in the publishable key and reads memberships with the secret key, so both keys are required.
-4. **[YOU S12]** Decide whether users may delete their own account. In the Dashboard open **User & authentication**, find the **User model** section, and set **Allow users to delete their accounts** as you want it ([Clerk: sign-up and sign-in options](https://clerk.com/docs/guides/configure/auth-strategies/sign-up-sign-in-options)). The template's header shows Clerk's `<UserButton />`, whose profile offers deletion when this is on; Clerk does not state the setting's default (NOT VERIFIED), and you can delete a user in the Dashboard whatever it says. However a user is deleted, the template handles it once Clerk reports `user.deleted`: the API revokes the user's memberships and records `identity.user_deleted`, and billing expires the user's open Checkout Sessions and asks Stripe to end each of the user's subscriptions at the end of the period they paid for (one still awaiting its first payment is cancelled at once; `BILLING_ON_USER_DELETED`, default `cancel_at_period_end`; `log` only reports it). That needs the Clerk webhook endpoint (D12), which only a deployed environment has: the API learns of a deletion nowhere else, so in a local sandbox a deleted user's subscription keeps renewing until you end it in the Stripe Dashboard. A restricted Stripe key needs write access to Subscriptions for it, or set `BILLING_ON_USER_DELETED=log`. Refunds, deleting data and exports are your deletion policy (DEC-004), not the template's ([operations.md](operations.md#a-user-deleted-in-clerk), [data-inventory.md](data-inventory.md#adopter-decision-checklist)).
+4. **[YOU S12]** Decide whether users may delete their own account. In the Dashboard open **User & authentication**, find the **User model** section, and set **Allow users to delete their accounts** as you want it ([Clerk: sign-up and sign-in options](https://clerk.com/docs/guides/configure/auth-strategies/sign-up-sign-in-options)). The template's header shows Clerk's `<UserButton />`, whose profile offers deletion when this is on; Clerk does not state the setting's default (NOT VERIFIED), and you can delete a user in the Dashboard whatever it says. However a user is deleted, the template handles it once Clerk reports `user.deleted`: the API revokes the user's memberships, marks the user so that a token they still hold is refused, and records `identity.user_deleted`, and billing expires the user's open Checkout Sessions and asks Stripe to end each of the user's subscriptions at the end of the period they paid for (one still awaiting its first payment is cancelled at once; `BILLING_ON_USER_DELETED`, default `cancel_at_period_end`; `log` only reports it). That needs the Clerk webhook endpoint (D12), which only a deployed environment has: the API learns of a deletion nowhere else, so in a local sandbox a deleted user's subscription keeps renewing until you end it in the Stripe Dashboard. A restricted Stripe key needs write access to Subscriptions for it, or set `BILLING_ON_USER_DELETED=log`. Refunds, deleting data and exports are your deletion policy (DEC-004), not the template's ([operations.md](operations.md#a-user-deleted-in-clerk), [data-inventory.md](data-inventory.md#adopter-decision-checklist)).
 5. Start the apps.
 
    ```bash
@@ -216,7 +251,7 @@ Sign-in, sessions and organizations. Use a **development** instance for everythi
 
    Success: the API on `:8000` and the web app on `:3000`, with the line "dev: the API is up. Web: http://localhost:3000". Open http://localhost:3000, sign up, then open `/dashboard`: the heading is "Personal workspace" with an empty project list. `/billing` shows the Free plan. `/integrations` shows each service's mode.
 
-   Otherwise: the preflight lists the problem by variable name and nothing starts. A sign-in loop or `401` after signing in: open the app at the origin in `APP_BASE_URL`; see [Troubleshooting](#troubleshooting).
+   Otherwise: the preflight lists the problem by variable name and nothing starts. "This address is not set up for sign-in." or `401` after signing in: open the app at the origin in `APP_BASE_URL`; see [Troubleshooting](#troubleshooting).
 6. Check: `pnpm check:setup` shows Clerk with the secret key accepted ("no session token was verified"). With the app running, select **Run all server checks** on `/integrations`: with a session, the Clerk check shows the session token verified. With `APP_ENV=local` and no operators listed, any signed-in user may use the page.
 
 The membership webhook (instant removal of a member's access) needs a public URL, so it belongs to a deployed environment ([D12](deployment.md#preview-deployments)). Locally, memberships are re-verified every 300 s.
@@ -352,7 +387,7 @@ You are done with Part 3 when checks 1 to 8 under [Verify the first preview](dep
 | `pnpm test` or `pnpm verify` stops with "The database tests are required here", or a bare `uv run pytest` skips them ("PostgreSQL is not available") | `pnpm db:up`; or set `TEST_DATABASE_URL` to a **local** server. `pnpm verify --no-db` is the explicit exception |
 | `/api/v1/*` returns 500 in the browser | The API is not running or stopped at start. Look for `Invalid configuration` in the `pnpm dev` output; run `pnpm check:setup`; fix `.env`; restart `pnpm dev` (the API does not reload `.env`) |
 | Every sign-in asks you to create an organization, or there is no "Personal workspace" | Membership required: set **Membership optional** (S2) |
-| Signed in, but a loop between `/sign-in` and a page, or `401` from the API | Open the app at the origin in `APP_BASE_URL` (`localhost` is not `127.0.0.1`), or add the origin to `CLERK_AUTHORIZED_PARTIES` and restart or redeploy. The API logs `clerk_azp_refused` with the origin |
+| "This address is not set up for sign-in." (403), or `401` from the API after signing in | Open the app at the origin in `APP_BASE_URL` (`localhost` is not `127.0.0.1`), or add the origin to `CLERK_AUTHORIZED_PARTIES` and restart or redeploy (outside production the page names the origin to add). The API logs `clerk_azp_refused` with the origin. A token that is not a session token logs `clerk_token_refused` with its cause instead (`token_category_missing`: the token has no `cat` header, which Clerk's session tokens carry) |
 | The preview's build fails with `APP_BASE_URL is required when APP_ENV=preview`, or its function logs show `Invalid configuration` | A variable of the Preview scope is missing, and the message names it. For the first deployment set `APP_BASE_URL` to the branch URL and use `BILLING_MODE=mock`, so no Stripe endpoint is needed yet ([the first preview](deployment.md#the-first-preview-in-order)) |
 | On a protected preview, signing in works but every panel says "Something went wrong" | Vercel answered the app's `/api/v1` calls with `401`: the cookie that proves your Vercel session did not travel with them. The client sends same-origin cookies, which should carry it (NOT VERIFIED on a deployment). To test in a browser meanwhile, open the preview once with `?x-vercel-protection-bypass=<the tools secret>&x-vercel-set-bypass-cookie=true`, or change the protection ([Deployment Protection](deployment.md#preview-details)) |
 | Organization pages return `404` | You are not a member, or `CLERK_SECRET_KEY` belongs to another Clerk instance than the publishable key. A `503` "Organization directory is unavailable" means Clerk is unreachable or rejected the key |
@@ -360,7 +395,11 @@ You are done with Part 3 when checks 1 to 8 under [Verify the first preview](dep
 | "Integrations page: diagnostics are not available" | Add your Clerk user ID to `DIAGNOSTICS_OPERATOR_IDS`, or use `APP_ENV=local`. In production also set `DIAGNOSTICS_ENABLED=true` |
 | A check is "Skipped" | That integration is in `mock` or `disabled` mode: set it to `sandbox` in `.env` |
 | `pnpm verify:sandbox` or `E2E_SANDBOX=1 pnpm test:e2e` stops "pending ... choose-organization" | Membership required: set **Membership optional** (S2) |
-| `corepack: command not found` | Node 25 and later: `npm install -g corepack`, or `npm install -g pnpm@9.15.0` |
+| `corepack: command not found` | Node 25 and later: `npm install -g pnpm@10.34.9`, or `npm install -g corepack` |
+| `pnpm --version` in the repository prints 9.x or older | Your pnpm is older than 9.7, or `.npmrc` is missing: install pnpm 10.34.9 ([Prerequisites](#prerequisites)) |
+| `ERR_PNPM_NO_MATURE_MATCHING_VERSION` ... does not meet the minimumReleaseAge constraint | The version asked for is younger than 15 days (`minimumReleaseAge` in `pnpm-workspace.yaml`, SEC-04). Ask for an older one, or wait. A security fix that cannot wait goes into `minimumReleaseAgeExclude` as `name@version`, with its reason, recorded as a decision |
+| `pnpm install` warns `Ignored build scripts: <name>@<version>` | A dependency has an install script nobody decided about (pnpm 10 runs none by default). Decide: add it to `pnpm.ignoredBuiltDependencies`, or, if it must run, to `pnpm.onlyBuiltDependencies`, with its reason in `scripts/tests/install-scripts.test.mjs` |
+| `401` on every request after a user was deleted in Clerk; the API logs `identity_refused` with cause `user_deleted` | The user was deleted: their remaining tokens are refused (AUTH-07). Sign in as a user that exists |
 | The migration cannot connect to Supabase | The direct host is IPv6-only: use the Session pooler string |
 | `Migration ... was modified after being applied` | A local database that applied an older first migration: `pnpm db:reset --yes` (deletes local data; ask first if it is not yours) |
 | `Migration ...: line endings changed since it was applied` | A tool rewrote the file's line endings; the text is the same. Restore the ones the message names ([operations.md](operations.md#migrations)) |

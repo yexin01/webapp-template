@@ -1,0 +1,128 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { PLACEHOLDERS } from "../lib/template.mjs";
+
+/**
+ * The quick start of README.md and step 2 of docs/setup.md tell a new adopter to run `pnpm init-template` with a set
+ * of options. The script refuses to run while a placeholder it fills has no option (SEC-12 made `--code-owners`
+ * required, and the documented command then stopped with exit 2 while no check ran it). This test runs each
+ * documented command, as written, with `--dry-run` against a folder that holds the placeholder files as the template
+ * ships them, so a missing, misspelled or invalid option fails here. A dry run writes nothing.
+ */
+const repo = path.resolve(import.meta.dirname, "../..");
+const DOCUMENTS = ["README.md", "docs/setup.md"];
+
+/**
+ * The words of a shell command, as a POSIX shell splits them: double and single quotes group, a backslash before a
+ * line break continues the command, `#` at the start of a word begins a comment, and a line break ends the command.
+ */
+function shellWords(text) {
+  const words = [];
+  let word = null;
+  let quote = null;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (quote) {
+      if (char === quote) quote = null;
+      else word += char;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      word ??= "";
+    } else if (char === "\\" && text[index + 1] === "\n") {
+      index += 1;
+      if (word !== null) words.push(word);
+      word = null;
+    } else if (char === "\n") {
+      break;
+    } else if (/\s/.test(char)) {
+      if (word !== null) words.push(word);
+      word = null;
+    } else if (char === "#" && word === null) {
+      const end = text.indexOf("\n", index);
+      index = (end === -1 ? text.length : end) - 1;
+    } else {
+      word = (word ?? "") + char;
+    }
+  }
+  assert.equal(quote, null, `an unterminated ${quote} quote in: ${text.split("\n")[0]}`);
+  if (word !== null) words.push(word);
+  return words;
+}
+
+/** The options of the one `pnpm init-template` command that starts a line of `file`. */
+function documentedOptions(file) {
+  const text = readFileSync(path.join(repo, file), "utf8");
+  const starts = [...text.matchAll(/^[ \t]*pnpm init-template\b/gm)].map((match) => match.index);
+  assert.equal(starts.length, 1, `${file}: expected one line that starts with "pnpm init-template", found ${starts.length}`);
+  const words = shellWords(text.slice(starts[0]).trimStart());
+  assert.deepEqual(words.slice(0, 2), ["pnpm", "init-template"]);
+  return words.slice(2);
+}
+
+/** A folder holding each file init-template fills, with nothing in it but its placeholder, as in the template. */
+function placeholderRoot() {
+  const root = mkdtempSync(path.join(tmpdir(), "quick-start-"));
+  for (const { file, token } of PLACEHOLDERS) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), `${token}\n`);
+  }
+  return root;
+}
+
+const files = (root, directory = root) =>
+  readdirSync(directory, { withFileTypes: true }).flatMap((entry) =>
+    entry.isDirectory() ? files(root, path.join(directory, entry.name)) : [path.relative(root, path.join(directory, entry.name))],
+  );
+const contents = (root) => Object.fromEntries(files(root).sort().map((rel) => [rel, readFileSync(path.join(root, rel), "utf8")]));
+
+/** Runs init-template with `options` and `--dry-run` on a fresh placeholder folder; the folder is removed after. */
+function dryRun(options) {
+  const root = placeholderRoot();
+  try {
+    const before = contents(root);
+    const result = spawnSync(process.execPath, [path.join(repo, "scripts/init-template.mjs"), ...options, "--dry-run"], {
+      env: { PATH: process.env.PATH, TEMPLATE_ROOT: root },
+      encoding: "utf8",
+    });
+    return { ...result, unchanged: JSON.stringify(contents(root)) === JSON.stringify(before) };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const report = (stdout) => JSON.parse(stdout.slice(0, stdout.lastIndexOf("}") + 1));
+
+for (const file of DOCUMENTS) {
+  test(`the init-template command of ${file} runs as written (dry run) and fills every placeholder`, () => {
+    const options = documentedOptions(file);
+    const result = dryRun(options);
+    assert.equal(result.status, 0, `${file}: pnpm init-template ${options.join(" ")} --dry-run exited ${result.status}: ${result.stderr}`);
+    const { dryRun: dry, updated } = report(result.stdout);
+    assert.equal(dry, true);
+    assert.deepEqual(updated, PLACEHOLDERS.map(({ file: target }) => target).sort(), `${file}: the command does not fill every placeholder`);
+    assert.ok(result.unchanged, "a dry run changed a file");
+  });
+}
+
+// The control: the check sees a command that lacks an option the script requires, and one it does not know.
+test("a documented command without --code-owners, or with an unknown option, fails the check", () => {
+  const options = documentedOptions("README.md");
+  const at = options.indexOf("--code-owners");
+  assert.ok(at >= 0, "README.md's command has no --code-owners");
+  const without = dryRun([...options.slice(0, at), ...options.slice(at + 2)]);
+  assert.equal(without.status, 2);
+  assert.match(without.stderr, /--code-owners is required: \.github\/CODEOWNERS still contains \{\{CODE_OWNERS\}\}/);
+  assert.notEqual(dryRun([...options, "--code-owner", "@a"]).status, 0);
+});
+
+test("shellWords reads the documented form: quotes, continued lines, and a comment after the command", () => {
+  const command = 'pnpm init-template --name "Your Product" \\\n  --code-owners "@org/team a@b.example"   # comment\n  # a second comment\nnext';
+  assert.deepEqual(shellWords(command), ["pnpm", "init-template", "--name", "Your Product", "--code-owners", "@org/team a@b.example"]);
+  assert.deepEqual(shellWords("a 'b c'd\ne"), ["a", "b cd"]);
+  assert.throws(() => shellWords('a "b'), /unterminated " quote/);
+});

@@ -15,13 +15,14 @@ inherits a caller's decision, so `SENTRY_TRACES_SAMPLE_RATE` never traced a requ
 hardening (rate 0 on the API keeps a caller's trace ID and never traces) did not change this: it concerns the API's own
 rate. Fixed:
 
-- `instrumentation-client.ts` sets neither `tracesSampleRate` nor `tracesSampler`. The browser records no spans, sends
+- The browser's Sentry options (in `lib/error-reporting.ts` since 2026-12; `instrumentation-client.ts` starts the SDK)
+  set neither `tracesSampleRate` nor `tracesSampler`. The browser records no spans, sends
   no decision, and the API samples at `SENTRY_TRACES_SAMPLE_RATE`; browser errors still share the API's trace ID.
   `beforeSendSpan` and the `createDsc`/`beforeEnvelope` hooks stay. It also exports
-  `onRouterTransitionStart = Sentry.captureRouterTransitionStart` (Sentry's App Router hook; a no-op while Sentry is
-  disabled).
+  `onRouterTransitionStart`, Sentry's App Router hook: it hands navigations to `captureRouterTransitionStart` once the
+  SDK has started, and until then a navigation starts the SDK; it does nothing while Sentry is disabled.
 - `sentry-config.test.ts`: the options have no `tracesSampleRate`, `tracesSampler`, or `tracePropagationTargets`; the
-  navigation hook is the SDK's. `test_sentry_tracing.py`: the API samples a request with no trace or no decision at its
+  navigation hook hands navigations to the SDK once it has started. `test_sentry_tracing.py`: the API samples a request with no trace or no decision at its
   rate and inherits "not sampled" (`-0`).
 - `.env.example`: one sentence on `SENTRY_TRACES_SAMPLE_RATE`.
 
