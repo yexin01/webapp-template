@@ -6,17 +6,20 @@ wrapped so its failures are logged and swallowed.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
 import re
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
@@ -24,7 +27,7 @@ import sentry_sdk
 from posthog import Posthog
 
 from app.kernel.errors import DomainError
-from app.kernel.infrastructure.config import CoreSettings, Mode
+from app.kernel.infrastructure.config import REPO_ROOT, CoreSettings, Mode
 from app.kernel.infrastructure.redaction import (
     MAX_TEXT_LENGTH,
     REDACTED,
@@ -115,6 +118,140 @@ _URL_DATA = frozenset({"url", "http.url", "http.target", "url.full", "url.path"}
 _ID_SEGMENT = re.compile(r"(?<=/)[a-z]{2,6}_(?:(?:test|live)_)?[A-Za-z0-9]{10,}(?![A-Za-z0-9_])")
 # The scheme and host of an absolute URL.
 _ORIGIN = re.compile(r"[a-z][a-z0-9+.-]*://[^/]*", re.IGNORECASE)
+# An ERROR log line becomes a Sentry event (the SDK's logging integration). A failure that repeats at one call site,
+# with every request or outbox attempt, goes to Sentry at most once a minute per instance (OBS-07, ``before_send``).
+LOG_EVENT_INTERVAL_SECONDS = 60.0
+_LOG_EVENT_KEYS = 256
+# Log fields that name internal things an operator searches by: Sentry searches tags, not ``extra``.
+_TAGGED_FIELDS = ("job", "event_type", "handler", "error_code")
+# What a copied value may look like: an internal name (``drain-outbox``, ``billing.entitlement_changed``).
+_TAG_VALUE = re.compile(r"[A-Za-z0-9_.:-]{1,100}")
+# The name of a request no route matched (OBS-02). The SDK names such a request after its URL (source "url"), whose
+# path holds whatever the caller sent: a scanner's probe, a token in a link. Neither redaction nor the {id} rule can
+# recognize all of it, so neither the name nor the request's URL keeps the path. The platform's request log has it.
+UNMATCHED_TRANSACTION = "unmatched"
+# The folders dependencies are installed in. A frame's file outside the frame root keeps the part from the first on.
+_PACKAGE_FOLDERS = frozenset({"site-packages", "dist-packages", "node_modules"})
+# The API's folder in the repository: the root of the API's Vercel service (vercel.json), which is a deployed
+# bundle's root. A deployed frame's path starts with it, as a checkout's does, so one code mapping serves both.
+API_FOLDER = "apps/api"
+# The folders that hold home folders, as the first folder of an absolute path (Linux's and macOS's), and root's home.
+_HOME_PARENTS = frozenset({"home", "Users"})
+_ROOT_HOME = "root"
+
+
+def _normalized(path: str) -> str:
+    """``path`` without ``.`` or ``..`` segments and doubled separators. The SDK normalizes ``abs_path``; the code's
+    own path, which ``filename`` falls back to, it takes as compiled (``/a/../b``, ``/a//b``)."""
+    normal = os.path.normpath(path)
+    # POSIX keeps a leading "//" (one "/" on Linux and macOS); Windows keeps "\\" in front of a network path.
+    return normal[1:] if os.sep == "/" and normal.startswith("//") else normal
+
+
+def _frame_root() -> str | None:
+    """What stack frame paths are sent relative to (OBS-02), with a separator at its end: the repository in a checkout,
+    else the deployed bundle's root (which holds ``index.py`` and ``app/``). None if that is the filesystem's root,
+    which holds every home folder. Normalized, as the paths compared with it are."""
+    root = Path(_normalized(str(REPO_ROOT if REPO_ROOT is not None else Path(__file__).absolute().parents[3])))
+    return f"{root}{os.sep}" if root.name else None
+
+
+def _frame_prefix() -> str:
+    """What a frame path relative to the frame root starts with: nothing in a checkout, whose root is the repository;
+    ``API_FOLDER`` in a deployed bundle, whose root is the API's folder. Both send ``apps/api/app/...``."""
+    return "" if REPO_ROOT is not None else f"{API_FOLDER}/"
+
+
+_FRAME_ROOT = _frame_root()
+_FRAME_PREFIX = _frame_prefix()
+
+
+def _home_folder() -> str | None:
+    """The home folder of the account this process runs as, normalized and without a drive, with a separator at its
+    end. None where there is none to find, or where it is the filesystem's root, which holds every file."""
+    try:
+        home = os.path.splitdrive(_normalized(str(Path.home())))[1]
+    except (RuntimeError, KeyError, OSError):  # no HOME and no account entry: nothing to compare with
+        return None
+    return f"{home}{os.sep}" if home.strip(os.sep) else None
+
+
+_HOME_FOLDER = _home_folder()
+
+
+def _in_home_folder(path: str) -> bool:
+    """Whether ``path``, absolute and normalized, lies in a home folder: the account's own (``_HOME_FOLDER``), one in
+    ``/home`` or ``/Users``, or root's (``/root``)."""
+    path = os.path.splitdrive(path)[1]
+    if _HOME_FOLDER is not None and path.startswith(_HOME_FOLDER):
+        return True
+    parts = path.split(os.sep)
+    return (len(parts) > 3 and parts[1] in _HOME_PARENTS) or (len(parts) > 2 and parts[1] == _ROOT_HOME)
+
+
+def _names_home_folder(filename: str, module: object) -> bool:
+    """Whether ``filename``, a relative path, names a home folder: read from the filesystem's root, it lies in one.
+    The SDK makes such a path of the code's own path when that is in a home folder and is not ``abs_path`` (code
+    compiled to a ``.pyc``, or under a relative path). The path relative to the module's package, which starts with
+    the package's folder, names its package even when the package is called ``home``."""
+    package, dot, _ = module.partition(".") if isinstance(module, str) else ("", "", "")
+    if dot and filename.startswith(f"{package}{os.sep}"):
+        return False
+    return _in_home_folder(_normalized(os.sep + filename))
+
+
+def _frame_path(path: str) -> str | None:
+    """``path``, a stack frame's absolute file path, without a home folder (OBS-02): relative to the frame root, after
+    ``_FRAME_PREFIX``, when the file is under it; from the file's first ``_PACKAGE_FOLDERS`` folder on when it is in
+    one; else None. Normalized first, so that no ``..`` climbs back out of either."""
+    path = _normalized(path)
+    if _FRAME_ROOT is not None and path.startswith(_FRAME_ROOT):
+        return _FRAME_PREFIX + path[len(_FRAME_ROOT) :].replace(os.sep, "/")
+    parts = path.replace(os.sep, "/").split("/")
+    for index, part in enumerate(parts[:-1]):
+        if part in _PACKAGE_FOLDERS:
+            return "/".join(parts[index:])
+    return None
+
+
+def _scrub_frame_paths(frame: dict[str, Any]) -> None:
+    """Rewrites a stack frame's file paths in place so that neither names a home folder (OBS-02).
+
+    ``abs_path`` becomes ``_frame_path``'s value, or goes. ``filename`` is the file relative to its module's package
+    and stays, unless it is absolute, or is ``abs_path`` without its leading separators (compared normalized: the SDK
+    takes the code's own path as compiled), or names a home folder (``_names_home_folder``): then it gets the same
+    rewrite, or keeps the file's name. A second pass leaves a rewritten path as it is, unless the repository itself
+    has a top-level ``home``, ``Users`` or ``root`` folder.
+    """
+    path = frame.get("abs_path")
+    absolute = path if isinstance(path, str) and os.path.isabs(path) else None
+    if absolute is not None:
+        kept = _frame_path(absolute)
+        if kept is None:
+            del frame["abs_path"]
+        else:
+            frame["abs_path"] = kept
+    filename = frame.get("filename")
+    if isinstance(filename, str):
+        full = filename if os.path.isabs(filename) else os.sep + filename
+        if (
+            full == filename
+            or (absolute is not None and _normalized(full) == _normalized(absolute))
+            or _names_home_folder(filename, frame.get("module"))
+        ):
+            frame["filename"] = _frame_path(full) or os.path.basename(full)
+
+
+def _stack_frames(event: Any) -> Iterator[dict[str, Any]]:
+    """Every frame of the event's stack traces: its exceptions', its threads' (a log line's stack), and its own."""
+    stacks = [event.get("stacktrace")]
+    for key in ("exception", "threads"):
+        container = event.get(key)
+        values = container.get("values") if isinstance(container, dict) else None
+        stacks += [value.get("stacktrace") for value in values or [] if isinstance(value, dict)]
+    for stack in stacks:
+        frames = stack.get("frames") if isinstance(stack, dict) else None
+        yield from (frame for frame in frames or [] if isinstance(frame, dict))
 
 
 def _scrub_trace_text(value: str, max_length: int = MAX_TEXT_LENGTH) -> str:
@@ -170,8 +307,16 @@ def _matched_route(event: Any) -> str | None:
     return None
 
 
-def _scrub_request(request: dict[str, Any], route: str | None) -> None:
-    """Scrubs a request in place. ``route`` is the template of the route that matched, if any."""
+def _unmatched(event: Any) -> bool:
+    """Whether the event belongs to a request no route matched (OBS-02): the SDK names a request after its URL
+    (source "url") until a framework names the route that matched it, and at the end when none did."""
+    info = event.get("transaction_info")
+    return isinstance(info, dict) and info.get("source") == "url"
+
+
+def _scrub_request(request: dict[str, Any], route: str | None, *, unmatched: bool = False) -> None:
+    """Scrubs a request in place. ``route`` is the template of the route that matched, if any; ``unmatched`` says
+    that none did (OBS-02)."""
     headers = request.get("headers")
     if isinstance(headers, dict):
         request["headers"] = {
@@ -185,34 +330,82 @@ def _scrub_request(request: dict[str, Any], route: str | None) -> None:
         request.pop(key, None)
     if isinstance(request.get("url"), str):
         url = strip_query(request["url"])
-        if route is not None:
+        origin = _ORIGIN.match(url)
+        if unmatched:
+            # The origin only: the path is whatever the caller sent. Without an origin nothing is left to send.
+            if origin is None:
+                del request["url"]
+                return
+            url = origin[0]
+        elif route is not None:
             # The path of a matched route is its template: the IDs the caller put in the path stay out.
-            origin = _ORIGIN.match(url)
             url = (origin[0] if origin else "") + route
         request["url"] = _scrub_trace_text(url)
+
+
+def _request_tags() -> dict[str, str]:
+    """The tags of the current request: its ID and, once it is authenticated, the internal user and organization IDs.
+
+    Empty outside a request.
+    """
+    request_id = request_id_var.get()
+    if not request_id:
+        return {}
+    # Lets an operator go from a user's X-Request-ID to the event (OBS-05).
+    tags = {"request_id": request_id}
+    telemetry = request_telemetry_var.get()
+    if telemetry is not None:
+        # Internal, pseudonymous IDs: which user and tenant an error affects (OBS-04). Never the ``user`` field.
+        ids = {"user_id": telemetry.user_id, "org_id": telemetry.org_id}
+        tags.update({name: str(value) for name, value in ids.items() if value is not None})
+    return tags
+
+
+def tag_transaction() -> None:
+    """Puts the request's tags (``_request_tags``) on the request's own transaction, as error events get them.
+
+    The request middleware calls it before it resets the request's context: Sentry's ASGI middleware is the
+    outermost layer and ends the transaction after that, when ``_scrub_common`` no longer finds the IDs. Only the
+    transaction is tagged, never a scope, which outlives the request. The tags are scrubbed with the rest of the
+    transaction. Does nothing while Sentry is off or outside a transaction (there is no current span then), and
+    never raises (OBS-06).
+    """
+    try:
+        span = sentry_sdk.get_current_span()
+        transaction = span.containing_transaction if span is not None else None
+        if transaction is not None:
+            for name, value in _request_tags().items():
+                transaction.set_tag(name, value)
+    except Exception:  # noqa: BLE001 - telemetry must never break requests
+        logger.warning("transaction_tag_failed")
 
 
 def _scrub_common(event: Any, *, keep_trace_data: bool) -> None:
     """Scrubs what error events and transactions share, and tags the request ID.
 
-    The trace context's ``data`` goes, like any other context's, unless
-    ``keep_trace_data``: a transaction's is its root span's, scrubbed like a span's.
+    A request no route matched is named ``UNMATCHED_TRANSACTION`` and keeps its URL's origin only (OBS-02). The
+    trace context's ``data`` goes, like any other context's, unless ``keep_trace_data``: a transaction's is its root
+    span's, scrubbed like a span's.
     """
-    request_id = request_id_var.get()
-    if request_id:
-        # Lets an operator go from a user's X-Request-ID to the event (OBS-05).
-        tags = event.get("tags")
-        event["tags"] = {**(tags if isinstance(tags, dict) else {}), "request_id": request_id}
-        telemetry = request_telemetry_var.get()
-        if telemetry is not None:
-            # Internal, pseudonymous IDs: which user and tenant an error affects (OBS-04). Never the ``user`` field.
-            ids = {"user_id": telemetry.user_id, "org_id": telemetry.org_id}
-            event["tags"].update({name: str(value) for name, value in ids.items() if value is not None})
-    if isinstance(event.get("transaction"), str):
+    if tags := _request_tags():
+        existing = event.get("tags")
+        event["tags"] = {**(existing if isinstance(existing, dict) else {}), **tags}
+    # The machine's name and the process's arguments, which the SDK adds to every event and transaction: a
+    # developer's host name often names a person, and the arguments can hold paths in a home directory.
+    event.pop("server_name", None)
+    extra = event.get("extra")
+    if isinstance(extra, dict):
+        extra.pop("sys.argv", None)
+    unmatched = _unmatched(event)
+    if unmatched:
+        # A name of the application's own, as Sentry's "custom" source says: no longer a URL to group by its path.
+        event["transaction"] = UNMATCHED_TRANSACTION
+        event["transaction_info"] = {"source": "custom"}
+    elif isinstance(event.get("transaction"), str):
         event["transaction"] = _scrub_trace_text(event["transaction"])
     request = event.get("request")
     if isinstance(request, dict):
-        _scrub_request(request, _matched_route(event))
+        _scrub_request(request, _matched_route(event), unmatched=unmatched)
     event.pop("user", None)
     contexts = event.get("contexts")
     trace = contexts.pop("trace", None) if isinstance(contexts, dict) else None
@@ -227,15 +420,39 @@ def _scrub_common(event: Any, *, keep_trace_data: bool) -> None:
         event["contexts"]["trace"] = trace
 
 
+def _copy_tagged_fields(event: Any) -> None:
+    """Copies the ``_TAGGED_FIELDS`` of the event's ``extra`` into its tags, keeping a tag already set.
+
+    Only a value shaped like an internal name is copied: Sentry indexes tags for search.
+    """
+    extra = event.get("extra")
+    if not isinstance(extra, dict):
+        return
+    fields = {
+        name: value
+        for name in _TAGGED_FIELDS
+        if isinstance(value := extra.get(name), str) and _TAG_VALUE.fullmatch(value)
+    }
+    if fields:
+        tags = event.get("tags")
+        event["tags"] = {**fields, **(tags if isinstance(tags, dict) else {})}
+
+
 def scrub_event(event: Any, _hint: Any) -> Any:
-    """Sentry ``before_send``: remove secrets, bodies, and personal data; tag the request ID."""
+    """Removes secrets, bodies, and personal data; tags the request ID and the log line's ``_TAGGED_FIELDS``.
+
+    Stack frames keep no local variables and no home folder in their file paths (``_scrub_frame_paths``). It is the
+    scrubbing half of the hook that ``before_send`` builds for Sentry.
+    """
     note_unsent_telemetry()  # the SDK sends in the background: the middleware flushes before the instance idles
+    _copy_tagged_fields(event)
     _scrub_common(event, keep_trace_data=False)
     for exc in (event.get("exception") or {}).get("values", []) or []:
         if isinstance(exc.get("value"), str):
             exc["value"] = redact_text(exc["value"])
-        for frame in (exc.get("stacktrace") or {}).get("frames", []) or []:
-            frame.pop("vars", None)
+    for frame in _stack_frames(event):
+        frame.pop("vars", None)
+        _scrub_frame_paths(frame)
     if isinstance(event.get("message"), str):
         event["message"] = redact_text(event["message"])
     logentry = event.get("logentry")
@@ -246,6 +463,42 @@ def scrub_event(event: Any, _hint: Any) -> Any:
                 logentry[key] = redact_text(logentry[key])
         logentry.pop("params", None)
     return event
+
+
+def _log_event_key(record: logging.LogRecord) -> tuple[str, ...]:
+    """Where an event made from a log line comes from: the logging call (logger, file and line) and, when the line
+    reports an exception, the exception's type and the way it was raised: each line of its traceback, from the one
+    that caught it to the one that raised it. Two bugs that fail in the same line of a library come to it through
+    different lines of the application, so they stay apart. The message and its arguments do not count, so a line
+    that quotes what it handled is still one call site."""
+    error_type = raised_by = ""
+    if record.exc_info and record.exc_info[0] is not None:
+        error_type = f"{record.exc_info[0].__module__}.{record.exc_info[0].__qualname__}"
+        lines = hashlib.blake2b(digest_size=16)  # a key of one size, however deep the traceback
+        trace = record.exc_info[2]
+        while trace is not None:
+            lines.update(f"{trace.tb_frame.f_code.co_filename}:{trace.tb_lineno}\n".encode(errors="surrogatepass"))
+            trace = trace.tb_next
+        raised_by = lines.hexdigest()
+    return (record.name, f"{record.pathname}:{record.lineno}", error_type, raised_by)
+
+
+def before_send(log_events: ErrorThrottle) -> Callable[[Any, Any], Any]:
+    """Sentry's ``before_send``: drops an event made from a log line when its key (``_log_event_key``) was sent
+    within ``log_events``' interval (OBS-07), and scrubs every other event (``scrub_event``).
+
+    Every line still reaches the logs. A dropped event is not marked unsent, so it costs its request no flush.
+    A 5xx the API chose (``report_server_error``) and the Integrations test event come from no log line: they are
+    only scrubbed. ``sentry_options`` gives each client a throttle of its own.
+    """
+
+    def drop_repeats_then_scrub(event: Any, hint: Any) -> Any:
+        record = hint.get("log_record") if isinstance(hint, dict) else None
+        if isinstance(record, logging.LogRecord) and not log_events.allow(_log_event_key(record)):
+            return None
+        return scrub_event(event, hint)
+
+    return drop_repeats_then_scrub
 
 
 def scrub_transaction(event: Any, _hint: Any) -> Any:
@@ -307,7 +560,7 @@ def sentry_options(settings: CoreSettings) -> dict[str, Any]:
         # No outgoing call (Clerk, Stripe, the LLM provider, PostHog) carries sentry-trace or baggage: they hold the
         # release, environment, trace ID and route names, and no provider has a use for them.
         "trace_propagation_targets": [],
-        "before_send": scrub_event,
+        "before_send": before_send(ErrorThrottle(LOG_EVENT_INTERVAL_SECONDS, _LOG_EVENT_KEYS)),
         "before_send_transaction": scrub_transaction,
         "before_breadcrumb": scrub_breadcrumb,
         "max_breadcrumbs": 50,

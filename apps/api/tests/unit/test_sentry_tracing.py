@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import time
+import uuid
 from typing import Any
 
 import pytest
@@ -19,6 +21,7 @@ from sentry_sdk.envelope import Envelope
 from sentry_sdk.integrations.asgi import SentryAsgiMiddleware
 from sentry_sdk.transport import Transport
 
+from app.kernel.http.middleware import RequestContextMiddleware
 from app.kernel.infrastructure import observability
 from app.kernel.infrastructure.observability import (
     MAX_SPAN_TEXT,
@@ -26,8 +29,10 @@ from app.kernel.infrastructure.observability import (
     scrub_event,
     scrub_transaction,
     sentry_options,
+    tag_transaction,
 )
 from app.kernel.infrastructure.redaction import MAX_TEXT_LENGTH, REDACTED, TRUNCATED, redact_text
+from app.kernel.request_context import bind_tenant
 from tests.conftest import make_settings
 
 DSN = "https://public@o0.ingest.example/0"
@@ -44,12 +49,15 @@ def assert_clean(value: Any) -> None:
     assert not [canary for canary in CANARIES if canary in text], text
 
 
-def transaction_event() -> dict[str, Any]:
-    """A transaction as sentry-sdk 2.72 builds it, with tokens wherever they can appear."""
+def transaction_event(source: str = "url") -> dict[str, Any]:
+    """A transaction as sentry-sdk 2.72 builds it, with tokens wherever they can appear.
+
+    Its name is the request's URL (``source`` "url"), as the SDK names a request no route matched, unless ``source``
+    says the name came from elsewhere ("custom": a name the application set)."""
     return {
         "type": "transaction",
         "transaction": f"GET /api/v1/invites/{EMAIL}?__clerk_ticket={TICKET}",
-        "transaction_info": {"source": "url"},
+        "transaction_info": {"source": source},
         "contexts": {
             "trace": {
                 "trace_id": TRACE_ID,
@@ -159,7 +167,8 @@ class TestScrubTransaction:
         assert_clean(scrub_transaction(transaction_event(), {}))
 
     def test_urls_keep_only_their_origin_and_path(self) -> None:
-        scrubbed = scrub_transaction(transaction_event(), {})
+        """A name the application set (source "custom") is kept, as its request's path is, without what follows."""
+        scrubbed = scrub_transaction(transaction_event("custom"), {})
         assert scrubbed["transaction"] == f"GET /api/v1/invites/{REDACTED}"
         assert scrubbed["request"] == {
             "method": "GET",
@@ -172,6 +181,26 @@ class TestScrubTransaction:
         assert trace["dynamic_sampling_context"]["transaction"] == "GET /sign-up"
         assert trace["dynamic_sampling_context"]["release"] == "web@1 https://app.example.com/sign-up"
         assert trace["data"]["url"] == "https://api.example.com/api/v1/x"
+
+    def test_a_request_no_route_matched_is_unmatched_and_keeps_only_its_origin(self) -> None:
+        """OBS-02: a name that is the request's URL (no route matched) becomes ``unmatched``, and its request's URL
+        keeps no path: a scanner's probe or a token in a path never reaches Sentry. The URLs of the trace context
+        and the spans are scrubbed as before."""
+        scrubbed = scrub_transaction(transaction_event(), {})
+        assert scrubbed["transaction"] == "unmatched"
+        assert scrubbed["transaction_info"] == {"source": "custom"}
+        assert scrubbed["request"] == {
+            "method": "GET",
+            "url": "https://api.example.com",
+            "headers": {"Authorization": REDACTED, "Accept": "application/json"},
+            "cookies": REDACTED,
+            "env": REDACTED,
+        }
+        assert "invites" not in json.dumps({k: scrubbed[k] for k in ("transaction", "request")})
+        trace = scrubbed["contexts"]["trace"]
+        assert trace["dynamic_sampling_context"]["transaction"] == "GET /sign-up"
+        assert trace["data"]["url"] == "https://api.example.com/api/v1/x"
+        assert scrubbed["spans"][0]["description"] == "GET https://api.clerk.com/v1/users"
 
     def test_spans_drop_query_strings_fragments_and_user_fields(self) -> None:
         client, server, db = scrub_transaction(transaction_event(), {})["spans"]
@@ -195,11 +224,14 @@ class TestScrubTransaction:
         assert db["description"] == f"SELECT id FROM users WHERE email = '{REDACTED}'"
         assert db["data"] == {"db.system": "postgresql", "db.params": [REDACTED, REDACTED], "token": REDACTED}
 
-    def test_everything_else_is_kept(self) -> None:
-        event, scrubbed = transaction_event(), scrub_transaction(transaction_event(), {})
+    @pytest.mark.parametrize("source", ["url", "custom"])
+    def test_everything_else_is_kept(self, source: str) -> None:
+        event, scrubbed = transaction_event(source), scrub_transaction(transaction_event(source), {})
         assert "user" not in scrubbed
-        for key in ("type", "transaction_info", "measurements", "environment"):
+        for key in ("type", "measurements", "environment"):
             assert scrubbed[key] == event[key]
+        # A name the application set stays its own; an unmatched request's name is now one too (OBS-02).
+        assert scrubbed["transaction_info"] == {"source": "custom"}
         trace = scrubbed["contexts"]["trace"]
         for key in ("trace_id", "span_id", "parent_span_id", "op", "description", "origin", "status"):
             assert trace[key] == event["contexts"]["trace"][key]
@@ -210,18 +242,20 @@ class TestScrubTransaction:
         for key in ("trace_id", "span_id", "parent_span_id", "same_process_as_parent", "op", "origin", "status"):
             assert span[key] == event["spans"][0][key]
 
-    def test_megabyte_values_are_scrubbed_in_well_under_100_ms(self) -> None:
+    @pytest.mark.parametrize(("source", "name"), [("custom", "GET /a/"), ("url", "unmatched")])
+    def test_megabyte_values_are_scrubbed_in_well_under_100_ms(self, source: str, name: str) -> None:
         """OBS-06: the scrubber's work stays bounded whatever a span holds."""
         # Without the cap, a quadratic pattern would take minutes on these values rather than fail.
         assert redact_text("x " * MAX_TEXT_LENGTH).endswith(TRUNCATED)
-        event = transaction_event()
+        event = transaction_event(source)
         event["transaction"] = "GET /" + "a/?#" * 250_000
+        event["request"]["url"] = "https://api.example.com/" + "a/?#" * 250_000
         description, url = "GET /" + "eyJ-" * 250_000, "https://h/?" + "a@" * 500_000
         event["spans"] = [{"description": description, "data": {"url": url, "note": url[8:]}} for _ in range(10)]
         started = time.thread_time()  # CPU time, which a busy machine does not inflate
         scrubbed = scrub_transaction(event, {})
         assert time.thread_time() - started < 0.1
-        assert scrubbed["transaction"] == "GET /a/"
+        assert scrubbed["transaction"] == name
         assert scrubbed["spans"][0]["data"]["url"] == "https://h/"
 
 
@@ -327,10 +361,10 @@ class TestProviderIds:
         [
             pytest.param(
                 f"/api/v1/orgs/{CLERK_ORG}/nothing",
-                "url",
+                "custom",
                 f"https://api.example.com/api/v1/orgs/{CLERK_ORG}/nothing",
                 "https://api.example.com/api/v1/orgs/{id}/nothing",
-                id="no route matched: the path stays, without its IDs",
+                id="a name the application set: the path stays, without its IDs",
             ),
             pytest.param(
                 "GET /api/v1/other",
@@ -341,7 +375,7 @@ class TestProviderIds:
             ),
             pytest.param(
                 "/api/v1/other",
-                "url",
+                "component",
                 "https://api.example.com/api/v1/real",
                 "https://api.example.com/api/v1/real",
                 id="a name that is not a route's",
@@ -358,12 +392,85 @@ class TestProviderIds:
         assert scrubbed["request"]["url"] == kept
         assert "user_ABCDEFGHIJ" not in json.dumps(scrubbed)
 
-    def test_ids_in_the_transaction_name_and_the_trace_context_are_replaced(self) -> None:
-        event = self.request_event(f"/api/v1/orgs/{CLERK_ORG}/nothing", "url", "https://h/x")
+    @pytest.mark.parametrize(
+        ("source", "name"),
+        [("custom", "/api/v1/orgs/{id}/nothing"), ("url", "unmatched")],
+        ids=["a name the application set", "a request no route matched"],
+    )
+    def test_ids_in_the_transaction_name_and_the_trace_context_are_replaced(self, source: str, name: str) -> None:
+        event = self.request_event(f"/api/v1/orgs/{CLERK_ORG}/nothing", source, "https://h/x")
         event["contexts"]["trace"]["dynamic_sampling_context"] = {"transaction": f"/api/v1/orgs/{CLERK_ORG}/nothing"}
         scrubbed = scrub_event(event, {})
-        assert scrubbed["transaction"] == "/api/v1/orgs/{id}/nothing"
+        assert scrubbed["transaction"] == name
         assert scrubbed["contexts"]["trace"]["dynamic_sampling_context"]["transaction"] == "/api/v1/orgs/{id}/nothing"
+
+
+# What a scanner tries, and what a careless link puts in a path: none of it is a route.
+PROBES = [
+    pytest.param("/.env", id="a probe for a file"),
+    pytest.param("/wp-login.php?redirect_to=%2Fadmin", id="a probe with a query"),
+    pytest.param("/api/v1/reset/CANARYRESETTOKEN7", id="an opaque token in a path"),
+    pytest.param(f"/api/v1/orgs/{CLERK_ORG}/nothing", id="a provider's ID in a path"),
+    pytest.param(f"/api/v1/invites/{EMAIL}#{TICKET}", id="an email address in a path, and a fragment"),
+    pytest.param("/api/v1/projects/", id="a trailing slash"),
+]
+
+
+class TestUnmatchedRequests:
+    """OBS-02: a request no route matched reaches Sentry as ``unmatched``, with its origin and no path.
+
+    The SDK names a request's transaction after its URL (source "url") only when no route matched it: a matched
+    route's transaction carries the route's template (``TestProviderIds``). The ``{id}`` rule and redaction cannot
+    recognize every token a path can hold, so the path goes. The platform's request log keeps it.
+    """
+
+    @pytest.mark.parametrize("path", PROBES)
+    @pytest.mark.parametrize("scrub", [scrub_event, scrub_transaction], ids=["error event", "transaction"])
+    def test_its_name_is_unmatched_and_its_url_its_origin(self, scrub: Any, path: str) -> None:
+        origin = "https://api.example.com"
+        trace = {"trace_id": TRACE_ID, "span_id": "bf25ad57950b5e81", "op": "http.server"}
+        event = {
+            "transaction": f"{origin}{path}",
+            "transaction_info": {"source": "url"},
+            "request": {"method": "GET", "url": f"{origin}{path}", "query_string": path.partition("?")[2]},
+            "contexts": {"trace": trace},
+            "spans": [],
+        }
+        scrubbed = scrub(event, {})
+        assert scrubbed["transaction"] == "unmatched"
+        assert scrubbed["transaction_info"] == {"source": "custom"}
+        assert scrubbed["request"] == {"method": "GET", "url": origin}
+        sent = json.dumps(scrubbed)
+        assert path.strip("/").split("/")[-1].partition("?")[0] not in sent
+        assert_clean(scrubbed)
+
+    def test_a_url_without_an_origin_is_dropped(self) -> None:
+        event = {"transaction": "/x/CANARYPATH", "transaction_info": {"source": "url"}, "request": {"url": "/x/y"}}
+        scrubbed = scrub_event(event, {})
+        assert scrubbed["transaction"] == "unmatched"
+        assert scrubbed["request"] == {}
+
+    def test_the_real_sdk_names_a_request_no_route_matched_unmatched(self) -> None:
+        """Through Sentry's ASGI middleware, which names a request after its URL until a framework names its route
+        (none does here): the transaction and an error event of the request alike."""
+
+        async def fails_on_boom(scope: dict[str, Any], receive: Any, send: Any) -> None:
+            if scope["path"].endswith("/boom"):
+                sentry_sdk.capture_exception(ValueError("probe failed"))
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok"})
+
+        items = _traced(
+            RequestContextMiddleware(fails_on_boom), "/api/v1/reset/CANARYRESETTOKEN7?token=x", "/.git/CANARYPROBE/boom"
+        )
+        transactions = [item for item in items if item.get("type") == "transaction"]
+        [event] = [item for item in items if "exception" in item]
+        assert len(transactions) == 2
+        for item in [*transactions, event]:
+            assert item["transaction"] == "unmatched"
+            assert item["request"]["url"] == "http://testserver"
+            assert item["tags"]["request_id"].startswith("req-tagged-")
+        assert "CANARY" not in json.dumps(items)
 
 
 class TestScrubbingCost:
@@ -438,15 +545,23 @@ class TestScrubbingCost:
         assert read.count(query) == 1
 
 
-def test_error_events_scrub_urls_and_the_trace_context_like_transactions() -> None:
-    event = transaction_event()
+@pytest.mark.parametrize(
+    ("source", "name", "url"),
+    [
+        ("custom", f"GET /api/v1/invites/{REDACTED}", "https://api.example.com/api/v1/invites"),
+        ("url", "unmatched", "https://api.example.com"),
+    ],
+    ids=["a name the application set", "a request no route matched"],
+)
+def test_error_events_scrub_urls_and_the_trace_context_like_transactions(source: str, name: str, url: str) -> None:
+    event = transaction_event(source)
     for key in ("type", "spans"):
         event.pop(key)
     event["exception"] = {"values": [{"type": "ValueError", "value": f"failed for {EMAIL}"}]}
     scrubbed = scrub_event(event, {})
     assert_clean(scrubbed)
-    assert scrubbed["transaction"] == f"GET /api/v1/invites/{REDACTED}"
-    assert scrubbed["request"]["url"] == "https://api.example.com/api/v1/invites"
+    assert scrubbed["transaction"] == name
+    assert scrubbed["request"]["url"] == url
     assert scrubbed["contexts"]["trace"]["dynamic_sampling_context"]["transaction"] == "GET /sign-up"
 
 
@@ -587,7 +702,7 @@ def test_at_a_rate_of_0_no_caller_can_have_a_request_traced() -> None:
     ],
 )
 def test_the_api_samples_a_request_unless_its_caller_declined(headers: dict[str, str], traced: bool) -> None:
-    """The browser sends no decision (no tracesSampleRate in apps/web/src/instrumentation-client.ts), so
+    """The browser sends no decision (no tracesSampleRate in apps/web/src/lib/error-reporting.ts), so
     SENTRY_TRACES_SAMPLE_RATE applies to the requests pages make. A browser rate of 0 would send "-0",
     which no API rate overrides (sentry-sdk inherits the caller's decision)."""
     sent, _ = _send_requests(1.0, headers)
@@ -606,7 +721,119 @@ def test_a_traced_request_reaches_sentry_scrubbed(sample_rate: float, headers: d
     assert {"event", "transaction"} <= {kind for _, kind, _ in sent}
     assert_clean(sent)
     [transaction] = [payload for _, kind, payload in sent if kind == "transaction"]
-    assert transaction["transaction"] == f"http://testserver/invites/{REDACTED}"
+    # No framework names a route here, so the request is one no route matched (OBS-02).
+    assert transaction["transaction"] == "unmatched"
+    assert transaction["request"]["url"] == "http://testserver"
     assert "user" not in transaction
     assert transaction["spans"][0]["data"]["url"] == "https://api.clerk.com/v1/users"
     assert "http.query" not in transaction["spans"][0]["data"]
+
+
+# -- The machine and the process: neither is named (OBS-02) -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("scrub", [scrub_event, scrub_transaction], ids=["error event", "transaction"])
+def test_no_event_names_the_machine_or_the_process_arguments(scrub: Any) -> None:
+    """sentry-sdk puts the host name on every event and transaction (``server_name``, ``socket.gethostname()``), and
+    its argv integration the process's arguments (``extra["sys.argv"]``). On a developer's machine the first often
+    names a person and the second holds paths in a home directory. The rest of ``extra`` stays."""
+    event = {
+        "server_name": "janes-laptop.local",
+        "extra": {"sys.argv": ["/home/jane/app/.venv/bin/uvicorn", "--port", "8000"], "job": "drain-outbox"},
+        "contexts": {"trace": {"trace_id": TRACE_ID, "span_id": "bf25ad57950b5e81"}},
+        "spans": [],
+    }
+    scrubbed = scrub(event, {})
+    assert "server_name" not in scrubbed
+    assert scrubbed["extra"] == {"job": "drain-outbox"}
+    assert "jane" not in json.dumps(scrubbed)
+
+
+# -- A request's transaction carries its IDs, as its error events do (ADR-0004, OBS-04, OBS-05) -----------------------
+
+USER_ID, ORG_ID = uuid.UUID(int=1), uuid.UUID(int=2)
+
+
+def _traced(app: Any, *paths: str) -> list[dict[str, Any]]:
+    """What Sentry receives for one request to each path, with Sentry's middleware outermost, as in production."""
+    transport = _Capture()
+    options = sentry_options(make_settings(error_reporting_mode="sandbox", sentry_dsn=DSN, sentry_traces_sample_rate=1))
+    sentry_sdk.init(**options, transport=transport, default_integrations=False, integrations=[])
+    try:
+        client = TestClient(SentryAsgiMiddleware(app, transaction_style="url"))
+        for number, path in enumerate(paths):
+            assert client.get(path, headers={"X-Request-ID": f"req-tagged-{number:04d}"}).status_code == 200
+        sentry_sdk.flush(timeout=2)
+    finally:
+        sentry_sdk.get_client().close()
+        sentry_sdk.get_global_scope().set_client(None)
+    return [item.payload.json for envelope in transport.envelopes for item in envelope.items]
+
+
+async def _signs_in_on_org_paths(scope: dict[str, Any], receive: Any, send: Any) -> None:
+    """Binds the request to a user, and to an organization on ``/orgs`` paths, as the auth dependencies do."""
+    if scope["path"].startswith("/orgs"):
+        bind_tenant(USER_ID, ORG_ID)
+    elif scope["path"].startswith("/me"):
+        bind_tenant(USER_ID, None)
+    await send({"type": "http.response.start", "status": 200, "headers": []})
+    await send({"type": "http.response.body", "body": b"ok"})
+
+
+def test_a_transaction_carries_the_request_id_and_the_internal_ids_of_its_request() -> None:
+    """Sentry's middleware ends the transaction after the request's context is gone, so the request middleware tags
+    it first. A request that never had a tenant context carries its request ID only."""
+    items = _traced(RequestContextMiddleware(_signs_in_on_org_paths), "/orgs/1/projects", "/me", "/health")
+    tags = [item.get("tags", {}) for item in items if item.get("type") == "transaction"]
+    assert [{k: v for k, v in t.items() if k in ("request_id", "user_id", "org_id")} for t in tags] == [
+        {"request_id": "req-tagged-0000", "user_id": str(USER_ID), "org_id": str(ORG_ID)},
+        {"request_id": "req-tagged-0001", "user_id": str(USER_ID)},
+        {"request_id": "req-tagged-0002"},
+    ]
+
+
+def test_the_ids_go_on_the_transaction_never_on_a_scope_an_event_outlives_the_request_with() -> None:
+    """An event captured once the request's context is gone, still inside Sentry's request scope, carries none of the
+    request's IDs: a scope tag would have put them there."""
+
+    async def reports_after_the_request(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        await RequestContextMiddleware(_signs_in_on_org_paths)(scope, receive, send)
+        sentry_sdk.capture_message("after the request's context")
+
+    items = _traced(reports_after_the_request, "/orgs/1/projects")
+    [late] = [item for item in items if item.get("message") == "after the request's context"]
+    assert not {"request_id", "user_id", "org_id"} & set(late.get("tags", {}))
+    [transaction] = [item for item in items if item.get("type") == "transaction"]
+    assert transaction["tags"]["org_id"] == str(ORG_ID)
+
+
+def test_tagging_a_transaction_does_nothing_while_sentry_is_off_or_outside_a_transaction(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    assert not sentry_sdk.is_initialized()
+    tag_transaction()
+    sentry_sdk.init(
+        **sentry_options(make_settings(error_reporting_mode="sandbox", sentry_dsn=DSN)),
+        transport=_Capture(),
+        default_integrations=False,
+        integrations=[],
+    )
+    try:
+        with caplog.at_level(logging.WARNING):
+            tag_transaction()  # Sentry is on, but no transaction is running
+    finally:
+        sentry_sdk.get_client().close()
+        sentry_sdk.get_global_scope().set_client(None)
+    assert caplog.records == []
+
+
+def test_tagging_a_transaction_never_raises(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """It runs in the request middleware's ``finally``, before the request's context is reset (OBS-06)."""
+
+    def broken() -> None:
+        raise RuntimeError("the SDK broke")
+
+    monkeypatch.setattr(observability.sentry_sdk, "get_current_span", broken)
+    with caplog.at_level(logging.WARNING):
+        tag_transaction()
+    assert [r.getMessage() for r in caplog.records] == ["transaction_tag_failed"]

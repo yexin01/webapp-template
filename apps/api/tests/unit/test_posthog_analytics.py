@@ -179,6 +179,7 @@ def test_a_posthog_that_does_not_answer_holds_one_handler_per_cooldown() -> None
     after-response dispatch waits for a slot (DATABASE_CONNECT_TIMEOUT_SECONDS, 5 s by default).
     The handlers after it, until the cooldown is over, are not held at all: their events are
     reported unconfirmed without being sent."""
+    confirm_timeout = 2.0  # the adapter's default, set here so that the bound below follows from it
     arrived, answer = threading.Event(), threading.Event()
 
     def stalled(_request: Recorded) -> tuple[int, Any]:
@@ -187,7 +188,7 @@ def test_a_posthog_that_does_not_answer_holds_one_handler_per_cooldown() -> None
         return 200, {"status": 1}
 
     with stub_server(stalled) as stub:
-        analytics = PostHogAnalytics(api_key="phc_test_only", host=stub.url)
+        analytics = PostHogAnalytics(api_key="phc_test_only", host=stub.url, confirm_timeout_seconds=confirm_timeout)
         started = time.monotonic()
         try:
             confirmed = [handle(analytics) for _ in range(3)]
@@ -197,7 +198,14 @@ def test_a_posthog_that_does_not_answer_holds_one_handler_per_cooldown() -> None
             answer.set()
             analytics.shutdown()
     assert confirmed == [False] * 3
-    assert elapsed < 3, f"the handlers waited {elapsed:.1f} s"
+    # The design allows one confirmation wait in all: the first handler's. The other two find the cooldown running
+    # and return at once. This stub never answers, so a handler that sends waits the whole confirm timeout: had a
+    # second one sent too, the total would be 2 x the timeout or more (3 x with all three). "Less than 2 x" is
+    # therefore exactly "at most one waited", and it leaves a whole timeout of slack for a loaded machine (a bound
+    # of 1.5 x would leave half of one).
+    assert elapsed < 2 * confirm_timeout, (
+        f"the handlers waited {elapsed:.1f} s; the confirm timeout is {confirm_timeout} s"
+    )
     assert len(stub.requests) == 1
 
 

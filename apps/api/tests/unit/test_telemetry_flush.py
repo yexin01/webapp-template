@@ -97,6 +97,10 @@ def application(journal: Journal, flush: Any = None) -> ASGIApp:
     async def boom() -> dict[str, str]:
         raise RuntimeError("unhandled")
 
+    @router.get("/boom-elsewhere")
+    async def boom_elsewhere() -> dict[str, str]:
+        raise RuntimeError("unhandled elsewhere")  # another line: Sentry gets a repeat of one failure once a minute
+
     @router.get("/queues-analytics")
     async def queues_analytics() -> dict[str, str]:
         note_unsent_telemetry()
@@ -160,7 +164,7 @@ def test_a_flush_that_does_not_return_cannot_hold_the_request_past_the_budget(
     started = time.monotonic()
     with caplog.at_level(logging.WARNING), TestClient(application(journal), raise_server_exceptions=False) as client:
         first = client.get("/api/v1/boom")
-        second = client.get("/api/v1/boom")  # the first flush is still sending, so this one does not start another
+        second = client.get("/api/v1/boom-elsewhere")  # the first flush is still sending: this one starts no other
     elapsed = time.monotonic() - started
     assert first.status_code == second.status_code == 500
     assert elapsed < BUDGET + 1.0

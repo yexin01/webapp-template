@@ -45,6 +45,8 @@ CLERK_USER = "user_" + "CANARYCLERKUSER1"
 CLERK_ORG = "org_" + "CANARYCLERKORG1"
 STRIPE_CUSTOMER = "cus_" + "CANARYCUSTOMER1"
 CANARIES = [SECRET, WEBHOOK_SECRET, EMAIL, TOKEN, TICKET, PROMPT, CLERK_USER, CLERK_ORG, STRIPE_CUSTOMER, "CANARY"]
+# An opaque token in a path no route matches (OBS-08); the "CANARY" canary finds it.
+PROBE_TOKEN = "CANARYPROBE" + "7Q2"
 ORIGIN = "http://localhost:3000"
 FRONTEND_HOST = "canary-app.clerk.accounts.dev"
 
@@ -106,10 +108,10 @@ def seen(telemetry_url: str, marker: str) -> bool:
 
 
 def clerk_session(private: rsa.RSAPrivateKey) -> str:
-    """A session token of ``CLERK_USER`` that the production verifier accepts."""
+    """A session token of ``CLERK_USER`` that the production verifier accepts: Clerk's session category included."""
     now = int(time.time())
     claims = {"sub": CLERK_USER, "iss": f"https://{FRONTEND_HOST}", "azp": ORIGIN, "iat": now, "exp": now + 300, "v": 2}
-    return jwt.encode(claims, private, algorithm="RS256")
+    return jwt.encode({**claims, "sid": "sess_1"}, private, algorithm="RS256", headers={"cat": "cl_B7d4PD111AAA"})
 
 
 def main(telemetry_url: str, provider_url: str, database_url: str, result: Path) -> None:
@@ -146,6 +148,8 @@ def main(telemetry_url: str, provider_url: str, database_url: str, result: Path)
     statuses["unmatched"] = client.get(f"/api/v1/orgs/{EMAIL}/nothing{query}", headers=auth).status_code
     statuses["organization"] = client.get(f"/api/v1/orgs/{CLERK_ORG}/projects{query}", headers=session).status_code
     statuses["unmatched_organization"] = client.get(f"/api/v1/orgs/{CLERK_ORG}/nothing", headers=session).status_code
+    # What a scanner tries: a path no route matches, holding a token neither redaction nor the {id} rule recognizes.
+    statuses["probe"] = client.get(f"/api/v1/reset/{PROBE_TOKEN}", headers=auth).status_code
     statuses["organization_boom"] = client.get(f"/api/v1/_canary/orgs/{CLERK_ORG}/boom", headers=session).status_code
     arrived["organization_boom"] = seen(telemetry_url, "an organization route failed")
     statuses["boom"] = client.get(f"/api/v1/_canary/boom{query}", headers=auth).status_code

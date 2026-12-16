@@ -10,7 +10,8 @@ transactions, spans, breadcrumbs, log events, the 5xx the API chose, and PostHog
 The scrubber unit tests prove the hooks work on dicts built by hand; this proves the process sends nothing
 around them. A signed-in user's request runs through the production Clerk verifier and directory against a stub
 provider, in a database of its own: the Clerk IDs travel in the request path and in the path of the call to the
-provider, which must receive no trace header. Mocked: loopback only, no network access; the database is local.
+provider, which must receive no trace header. Nothing names the machine or holds the child's arguments, and each
+transaction carries the IDs of its request (OBS-02). Mocked: loopback only, no network access; the database is local.
 """
 
 from __future__ import annotations
@@ -18,10 +19,11 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import socket
 import subprocess
 import sys
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse, urlunparse
@@ -57,14 +59,14 @@ def forms(canary: str) -> set[bytes]:
     }
 
 
-def leaks(wire: list[Recorded]) -> list[str]:
+def leaks(wire: list[Recorded], canaries: Iterable[str] = CANARIES) -> list[str]:
     found = []
     for request in wire:
         headers = "\n".join(f"{k}: {v}" for k, v in request.headers.items()).encode()
         for where, data in (("body", body_of(request)), ("headers", headers), ("path", request.path.encode())):
             found += [
                 f"{request.path} {where}: {form.decode()}"
-                for canary in CANARIES
+                for canary in canaries
                 for form in forms(canary)
                 if form in data
             ]
@@ -139,6 +141,9 @@ def run(tmp_path_factory: pytest.TempPathFactory, wire_database: str) -> tuple[d
         wire = [r for r in received.requests if not r.path.startswith("/__seen")]
         provider_requests = list(provider.requests)
     outcome = json.loads(result.read_text())
+    # Arguments of the child that no payload has a use for: its database's URL and a path in this run's temporary
+    # directory, which is often in a home directory or names the user.
+    outcome["arguments"] = [wire_database, str(result)]
     outcome["provider_calls"] = [r.path for r in provider_requests]
     outcome["provider_headers"] = [set(r.headers) for r in provider_requests]
     return outcome, wire, child.stdout + child.stderr
@@ -152,6 +157,7 @@ def test_the_run_exercised_what_it_claims_to(run: tuple[dict[str, Any], list[Rec
         "unmatched": 404,
         "organization": 200,
         "unmatched_organization": 404,
+        "probe": 404,
         "organization_boom": 500,
         "boom": 500,
         "unavailable": 503,
@@ -196,8 +202,47 @@ def test_ids_in_paths_are_replaced_not_dropped(run: tuple[dict[str, Any], list[R
     assert any(u and u.endswith("/v1/customers/{id}") for u in crumbs)
     assert "http://testserver/api/v1/orgs/{org_id}/projects" in {t["request"]["url"] for t in transactions}
     assert "http://testserver/api/v1/_canary/orgs/{org_id}/boom" in {e["request"]["url"] for e in events}
-    unmatched = {t["transaction"] for t in transactions if t["transaction_info"] == {"source": "url"}}
-    assert "http://testserver/api/v1/orgs/{id}/nothing" in unmatched, "no route matched: the path stays"
+
+
+def test_a_request_no_route_matched_is_unmatched_with_its_origin_only(
+    run: tuple[dict[str, Any], list[Recorded], str],
+) -> None:
+    """OBS-08: the three requests no route matched (two with IDs in their paths, one with an opaque token) are named
+    ``unmatched``, and their URL keeps its origin only; the routes that matched keep their templates."""
+    _, wire, _ = run
+    transactions = Telemetry(wire).items("transaction")
+    unmatched = [t for t in transactions if t["transaction"] == "unmatched"]
+    assert len(unmatched) == 3
+    assert [(t["transaction_info"], t["request"]["url"]) for t in unmatched] == [
+        ({"source": "custom"}, "http://testserver")
+    ] * 3
+    assert [t["transaction"] for t in transactions if t["transaction_info"]["source"] == "url"] == []
+    assert "/api/v1/orgs/{org_id}/projects" in {t["transaction"] for t in transactions}
+    sent = json.dumps(unmatched)
+    assert "/nothing" not in sent
+    assert "/reset/" not in sent
+
+
+def test_no_payload_holds_a_home_or_repository_path(run: tuple[dict[str, Any], list[Recorded], str]) -> None:
+    """OBS-08: a stack frame's file path is sent relative to the repository, from its package folder on, or not at all:
+    the absolute path of the API's folder, which holds every file of this process's own, and the home folder that
+    usually holds it and this interpreter, never leave."""
+    _, wire, _ = run
+    events = Telemetry(wire).items("event")
+    # A cause that was never raised (``raise ... from ValueError(...)``) has no stack trace.
+    stacks = [v["stacktrace"] for e in events for v in e.get("exception", {}).get("values", []) if "stacktrace" in v]
+    frames = [frame for stack in stacks for frame in stack["frames"]]
+    assert frames, "Sentry received no stack frame"
+    # Not vacuous: the canary routes' own frames are there, relative to the repository.
+    assert "apps/api/tests/telemetry_child.py" in {f.get("abs_path") for f in frames}
+    assert [f["abs_path"] for f in frames if f.get("abs_path", "").startswith("/")] == []
+    # The API's folder, not the repository root alone: a short root (``/app``, a usual container folder) occurs by
+    # chance in the relative paths sent (``apps/api/app/...``) and in route names (``/projects`` for ``/project``).
+    assert leaks(wire, [str(API_DIR)]) == []
+    home = str(Path.home())
+    # A short or root home folder can occur in a payload by chance: the repository check above stands alone then.
+    if len(home) >= 8:
+        assert leaks(wire, [home]) == []
 
 
 def test_no_trace_header_reaches_a_provider(run: tuple[dict[str, Any], list[Recorded], str]) -> None:
@@ -231,8 +276,61 @@ def test_the_events_carry_the_request_id_and_no_user(
 ) -> None:
     _, wire, _ = run
     events = Telemetry(wire).items("event")
+    assert events, "Sentry received no event"
     assert all(e.get("tags", {}).get("request_id") for e in events)
     assert not [e for e in events if "user" in e]
+
+
+def test_no_payload_names_the_machine_or_holds_the_process_arguments(
+    run: tuple[dict[str, Any], list[Recorded], str],
+) -> None:
+    """OBS-02: the SDK names the machine (``server_name``) on every event and transaction, and copies the process's
+    arguments into ``extra``. On a developer's laptop the host name often names a person, and the arguments hold
+    paths in a home directory."""
+    outcome, wire, _ = run
+    telemetry = Telemetry(wire)
+    items = telemetry.items("event") + telemetry.items("transaction")
+    assert items, "Sentry received nothing"
+    assert [i["server_name"] for i in items if "server_name" in i] == []
+    assert [i["extra"]["sys.argv"] for i in items if "sys.argv" in i.get("extra", {})] == []
+    assert leaks(wire, outcome["arguments"]) == []
+    host = socket.gethostname()
+    # The host name wherever it might be put. A name the run uses itself (the stubs answer at localhost) or a short
+    # one can occur in a payload by chance: for those, the check of ``server_name`` above stands alone.
+    if len(host) >= 8 and host not in ("localhost", "testserver"):
+        assert leaks(wire, [host]) == []
+
+
+def test_a_transaction_carries_the_ids_of_its_request(
+    run: tuple[dict[str, Any], list[Recorded], str], wire_database: str
+) -> None:
+    """OBS-02: the request ID on every transaction, and the internal user and organization IDs on a signed-in one,
+    although Sentry ends the transaction after the request's context is gone. The request ID leads an operator from
+    an event to the transaction of its request."""
+    _, wire, _ = run
+    telemetry = Telemetry(wire)
+    events, transactions = telemetry.items("event"), telemetry.items("transaction")
+    tags = [t.get("tags", {}) for t in transactions]
+    request_ids = [t.get("request_id") for t in tags]
+    assert transactions, "Sentry received no transaction"
+    assert all(request_ids), "a transaction without its request ID"
+    assert len(set(request_ids)) == len(request_ids), "each transaction has a request of its own"
+    assert {e["tags"]["request_id"] for e in events} <= set(request_ids)
+    [(user_id,)] = superuser_query(
+        wire_database, "SELECT id::text FROM app.users WHERE clerk_user_id = %s", (CLERK_USER,)
+    )
+    [(org_id,)] = superuser_query(
+        wire_database, "SELECT id::text FROM app.organizations WHERE clerk_org_id = %s", (CLERK_ORG,)
+    )
+    signed_in = [
+        {name: t[name] for name in ("user_id", "org_id") if name in t} | {"url": transaction["request"]["url"]}
+        for transaction, t in zip(transactions, tags, strict=True)
+        if "user_id" in t or "org_id" in t
+    ]
+    # Only the signed-in request's route signs anyone in; the others name no one.
+    assert signed_in == [
+        {"user_id": user_id, "org_id": org_id, "url": "http://testserver/api/v1/orgs/{org_id}/projects"},
+    ]
 
 
 def test_events_were_at_sentry_and_posthog_when_the_request_returned(
