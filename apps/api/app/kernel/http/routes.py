@@ -74,11 +74,13 @@ def build_health_router(tx: Transactions[KernelStore]) -> APIRouter:
         return current.ready
 
     @router.get("/health", response_model=Health)
-    async def health() -> Health:
+    async def get_health() -> Health:
+        """Liveness: the process serves requests. Checks no dependency."""
         return Health(status="ok")
 
     @router.get("/ready", response_model=Readiness, responses={503: {"model": Readiness}})
-    async def ready() -> JSONResponse:
+    async def get_readiness() -> JSONResponse:
+        """Readiness: whether the database answers. 503 while it does not."""
         if await check_database():
             body = Readiness(status="ready", checks={"database": "ok"})
             return JSONResponse(body.model_dump(), status_code=200)

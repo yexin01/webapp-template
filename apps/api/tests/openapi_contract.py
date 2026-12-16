@@ -2,11 +2,14 @@
 
 DEC-007 makes that document the frontend's source of truth, so a response is right only if the document
 says it can happen: its status is declared for the operation, its content type is the declared one, and its
-body validates against the declared schema. Standard library only: the validator below understands exactly
+body validates against the declared schema, and it carries the headers declared required, each matching its
+schema. Standard library only: the validator below understands exactly
 the keywords the document uses and raises for any other, so a new keyword cannot be silently ignored.
 
 Test code only. ``Recorder`` is an ASGI middleware that the test harness puts around every app it builds;
-``tests/conftest.py`` checks everything it saw when the session ends.
+``tests/conftest.py`` checks everything it saw when the session ends. The check also runs the other way at the end of
+a full run (``Contract.coverage``): every (operation, status) pair the document declares was answered by some test,
+apart from the pairs ``STATUS_EXEMPTIONS`` lists with a reason.
 """
 
 from __future__ import annotations
@@ -14,13 +17,25 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 CONTRACT_PATH = Path(__file__).resolve().parents[3] / "packages" / "contracts" / "openapi.json"
 MAX_BODY_BYTES = 1_000_000
+
+# A declared response of an operation: (method, path template, status key as the document writes it: "404", "4XX" or
+# "default"). The reverse check compares the pairs the tests answered with the pairs the document declares.
+Pair = tuple[str, str, str]
+
+# Declared pairs that no test has to answer, each with the reason. Empty: every declared pair is answered by a test.
+# Prefer a test that answers a pair (tests/integration/test_contract_conformance.py drives each status class across
+# every operation that declares it), and remove a declaration that no code path can answer from the route's
+# errors(...). An entry with no reason exempts nothing, and it fails the run, as does one that the document no longer
+# declares or that a test answers after all.
+STATUS_EXEMPTIONS: dict[Pair, str] = {}
 
 # Statuses the platform answers outside any operation's own logic: the body-size limit and the
 # last-resort handler. They are not declared per operation, but their bodies are still a Problem.
@@ -30,7 +45,9 @@ PROBLEM_MEDIA_TYPE = "application/problem+json"
 
 VALIDATING = {"$ref", "type", "properties", "required", "additionalProperties", "items", "enum", "const", "anyOf"}
 STRING_RULES = {"format", "minLength", "maxLength"}
+NUMBER_RULES = {"minimum"}
 ANNOTATIONS = {"title", "description", "default", "examples", "example", "deprecated", "readOnly", "writeOnly"}
+HEADER_KEYWORDS = {"description", "required", "schema"}
 
 
 class UnsupportedSchemaError(AssertionError):
@@ -90,7 +107,7 @@ def validate(schema: dict[str, Any], value: Any, document: dict[str, Any], path:
         for part in schema["$ref"].removeprefix("#/").split("/"):
             target = target[part.replace("~1", "/").replace("~0", "~")]
         errors += validate(target, value, document, path)
-    unknown = set(schema) - VALIDATING - STRING_RULES - ANNOTATIONS
+    unknown = set(schema) - VALIDATING - STRING_RULES - NUMBER_RULES - ANNOTATIONS
     if unknown:
         raise UnsupportedSchemaError(
             f"{path}: keyword(s) {sorted(unknown)} are not understood by tests/openapi_contract.py"
@@ -135,7 +152,20 @@ def validate(schema: dict[str, Any], value: Any, document: dict[str, Any], path:
             errors.append(f"{path}: longer than {schema['maxLength']}")
         if "format" in schema and (problem := _format_problem(schema["format"], value)):
             errors.append(f"{path}: {problem}")
+    elif isinstance(value, int | float) and not isinstance(value, bool):
+        if value < schema.get("minimum", value):
+            errors.append(f"{path}: less than {schema['minimum']}")
     return errors
+
+
+def _header_value(name: str, value: str, schema: dict[str, Any]) -> Any:
+    """A header is text: an integer schema takes the ASCII digits of a non-negative integer, as Retry-After."""
+    kind = schema.get("type")
+    if kind == "integer":
+        return int(value) if re.fullmatch(r"[0-9]+", value) else value
+    if kind != "string":
+        raise UnsupportedSchemaError(f"header {name}: type {kind!r} is not understood by tests/openapi_contract.py")
+    return value
 
 
 @dataclass(frozen=True)
@@ -145,6 +175,8 @@ class Record:
     status: int
     content_type: str
     body: bytes
+    # Names in lower case. A record made without them has none, so a required header is then missing.
+    headers: dict[str, str] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True)
@@ -192,19 +224,38 @@ class Contract:
             if record.status not in PLATFORM_STATUSES:
                 return [f"{label}: the document declares only {', '.join(sorted(responses))}"]
             declared = {"content": {PROBLEM_MEDIA_TYPE: {"schema": {"$ref": PROBLEM}}}}
+        found = self._header_problems(declared, record.headers) + self._body_problems(declared, record)
+        return [f"{label}: {problem}" for problem in found]
+
+    def _header_problems(self, declared: dict[str, Any], headers: dict[str, str]) -> list[str]:
+        problems: list[str] = []
+        for name, header in sorted(declared.get("headers", {}).items()):
+            unknown = set(header) - HEADER_KEYWORDS
+            if unknown:
+                raise UnsupportedSchemaError(
+                    f"header {name}: keyword(s) {sorted(unknown)} are not understood by tests/openapi_contract.py"
+                )
+            value = headers.get(name.lower())
+            if value is None:
+                if header.get("required", False):
+                    problems.append(f"the required header {name} is missing")
+                continue
+            schema = header.get("schema", {})
+            problems += validate(schema, _header_value(name, value, schema), self.document, f"header {name}")
+        return problems
+
+    def _body_problems(self, declared: dict[str, Any], record: Record) -> list[str]:
         content = declared.get("content")
         if not content:
-            return [f"{label}: the document declares no body, but one was sent"] if record.body else []
+            return ["the document declares no body, but one was sent"] if record.body else []
         media = record.content_type.split(";")[0].strip().lower()
         if media not in content:
-            return [
-                f"{label}: sent as {media or 'no content type'}, the document declares {', '.join(sorted(content))}"
-            ]
+            return [f"sent as {media or 'no content type'}, the document declares {', '.join(sorted(content))}"]
         try:
             body = json.loads(record.body)
         except ValueError:
-            return [f"{label}: the body is not JSON"]
-        return [f"{label}: {problem}" for problem in validate(content[media]["schema"], body, self.document)]
+            return ["the body is not JSON"]
+        return validate(content[media]["schema"], body, self.document)
 
     def check(self, records: list[Record]) -> list[str]:
         """Every distinct problem of ``records``, with how many responses had it."""
@@ -213,6 +264,50 @@ class Contract:
             for problem in self.conformance(record):
                 counts[problem] = counts.get(problem, 0) + 1
         return [f"{problem} (x{count})" if count > 1 else problem for problem, count in sorted(counts.items())]
+
+    def declared(self) -> set[Pair]:
+        """Every (operation, status) pair the document declares."""
+        return {(op.method, op.template, status) for op in self.operations for status in op.spec["responses"]}
+
+    def answered(self, records: Iterable[Record]) -> set[Pair]:
+        """The declared pairs that ``records`` answered: each response counts for the entry of its operation that
+        ``conformance`` checks it against. A response of no operation, or of a status the operation does not declare
+        (a platform 413 or 500), answers none."""
+        found: set[Pair] = set()
+        for record in records:
+            operation = self.operation(record.method, record.path)
+            if operation is None:
+                continue
+            responses = operation.spec["responses"]
+            status = next(
+                (key for key in (str(record.status), f"{record.status // 100}XX", "default") if key in responses), None
+            )
+            if status is not None:
+                found.add((operation.method, operation.template, status))
+        return found
+
+    def coverage(self, answered: Iterable[Pair], exemptions: Mapping[Pair, str]) -> tuple[list[str], list[str]]:
+        """The declared pairs that nothing answered and no exemption covers, and the exemptions that do not apply (no
+        reason given: it exempts nothing; the pair is not declared; or a test answered it): each as
+        ``METHOD /path -> status``, sorted."""
+        declared, seen = self.declared(), set(answered)
+        reasoned = {pair for pair, reason in exemptions.items() if reason.strip()}
+        unanswered = sorted(declared - seen - reasoned)
+
+        def why(pair: Pair) -> str | None:
+            if pair not in reasoned:
+                return "no reason given"
+            if pair not in declared:
+                return f"not declared ({exemptions[pair]})"
+            return f"answered ({exemptions[pair]})" if pair in seen else None
+
+        stale = [f"{_label(pair)}: {reason}" for pair in sorted(exemptions) if (reason := why(pair)) is not None]
+        return [_label(pair) for pair in unanswered], stale
+
+
+def _label(pair: Pair) -> str:
+    method, template, status = pair
+    return f"{method} {template} -> {status}"
 
 
 class Recorder:
@@ -253,6 +348,7 @@ class Recorder:
                         started["status"],
                         started["headers"].get("content-type", ""),
                         b"".join(chunks),
+                        started["headers"],
                     )
                 )
 

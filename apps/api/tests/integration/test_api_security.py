@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
+import uuid
 from typing import Any
 
 import jwt
@@ -86,6 +87,55 @@ def test_nt04_member_of_one_org_cannot_use_another_orgs_id(harness: Harness, wor
 def test_nt04_personal_endpoints_never_return_org_rows(harness: Harness, world: dict[str, Any]) -> None:
     ids = [p["id"] for p in harness.client.get("/api/v1/projects", headers=world["alice"]).json()["items"]]
     assert ids == [world["alice_project"]]
+
+
+def test_ten05_a_low_role_is_refused_alike_whether_the_project_exists_or_not(
+    harness: Harness, world: dict[str, Any]
+) -> None:
+    """A member who may not delete learns nothing from the answer: Acme's project, a missing one, and another
+    organization's (one the member administers) all get the same 403."""
+    for project in (world["acme_project"], str(uuid.uuid4()), world["globex_project"]):
+        r = harness.client.delete(f"/api/v1/orgs/{ACME}/projects/{project}", headers=world["bob"])
+        assert r.status_code == 403, project
+        assert r.json()["code"] == "FORBIDDEN"
+    assert world["acme_project"] in [
+        p["id"] for p in harness.client.get(f"/api/v1/orgs/{ACME}/projects", headers=world["alice"]).json()["items"]
+    ]
+
+
+def test_ten05_an_organizations_project_is_not_found_on_the_personal_path(
+    harness: Harness, world: dict[str, Any]
+) -> None:
+    """``DELETE /projects/{id}`` acts in the personal context, where no organization's project exists, for its admin
+    as for its member."""
+    for caller in ("alice", "bob"):
+        r = harness.client.delete(f"/api/v1/projects/{world['acme_project']}", headers=world[caller])
+        assert r.status_code == 404, caller
+        assert r.json()["code"] == "NOT_FOUND"
+    assert world["acme_project"] in [
+        p["id"] for p in harness.client.get(f"/api/v1/orgs/{ACME}/projects", headers=world["alice"]).json()["items"]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("org_id", "status", "code"),
+    [
+        pytest.param("org_" + "a" * 64, 404, "NOT_FOUND", id="well formed, unknown"),
+        pytest.param("org_" + "a" * 65, 404, "NOT_FOUND", id="malformed, within the path's bound"),
+        pytest.param("org_" + "a" * 76, 404, "NOT_FOUND", id="malformed, at the path's bound of 80"),
+        pytest.param("org_" + "a" * 77, 422, "VALIDATION_FAILED", id="past the path's bound"),
+        pytest.param("x" * 81, 422, "VALIDATION_FAILED", id="past the bound, not an organization ID at all"),
+    ],
+)
+def test_ten05_an_organization_id_reads_as_unknown_within_the_paths_bound(
+    harness: Harness, world: dict[str, Any], org_id: str, status: int, code: str
+) -> None:
+    """Within the path's length bound a malformed organization ID answers as an unknown one does; past it, the
+    request is invalid whatever the organization."""
+    for caller in ("alice", "carol"):
+        r = harness.client.get(f"/api/v1/orgs/{org_id}/projects", headers=world[caller])
+        assert r.status_code == status, caller
+        assert r.json()["code"] == code
 
 
 def test_nt05_removed_member_loses_access_after_staleness_bound(harness: Harness, world: dict[str, Any]) -> None:
@@ -325,27 +375,30 @@ def test_real_verifier_end_to_end(make_harness: Any) -> None:
     )
     h = make_harness(verifier=verifier)
     now = int(time.time())
-    good = jwt.encode(
-        {
-            "sub": "user_real",
-            "iss": "https://issuer.example",
-            "azp": "http://localhost:3000",
-            "iat": now,
-            "exp": now + 60,
-        },
-        private,
-        algorithm="RS256",
-    )
+    claims = {
+        "sub": "user_real",
+        "sid": "sess_real",
+        "iss": "https://issuer.example",
+        "azp": "http://localhost:3000",
+        "iat": now,
+        "exp": now + 60,
+    }
+    session_header = {"cat": "cl_B7d4PD111AAA"}  # Clerk's session token category, which the API requires (AUTH-01)
+    good = jwt.encode(claims, private, algorithm="RS256", headers=session_header)
     expired = jwt.encode(
-        {
-            "sub": "user_real",
-            "iss": "https://issuer.example",
-            "azp": "http://localhost:3000",
-            "iat": now - 600,
-            "exp": now - 300,
-        },
-        private,
-        algorithm="RS256",
+        {**claims, "iat": now - 600, "exp": now - 300}, private, algorithm="RS256", headers=session_header
     )
+    no_category = jwt.encode(claims, private, algorithm="RS256")  # the good token without its `cat`: no session token
+    # Decided by the owner on 2026-12-16 (AUTH-01): a token that expires as it is issued, and one whose expiry is the
+    # string of a time, which PyJWT alone would read as that time.
+    as_issued = jwt.encode({**claims, "exp": now}, private, algorithm="RS256", headers=session_header)
+    string_expiry = jwt.encode({**claims, "exp": str(now + 60)}, private, algorithm="RS256", headers=session_header)
     assert h.client.get("/api/v1/me", headers={"Authorization": f"Bearer {good}"}).status_code == 200
-    assert h.client.get("/api/v1/me", headers={"Authorization": f"Bearer {expired}"}).status_code == 401
+    tokens = (expired, no_category, as_issued, string_expiry)
+    refused = [h.client.get("/api/v1/me", headers={"Authorization": f"Bearer {t}"}) for t in tokens]
+    assert [r.status_code for r in refused] == [401, 401, 401, 401]
+    # One answer whatever the cause (AUTH-03): the same problem document, but for the request's own ID.
+    expired_problem, no_category_problem, *time_problems = ({**r.json(), "request_id": None} for r in refused)
+    assert no_category_problem == expired_problem
+    assert time_problems == [expired_problem, expired_problem]
+    assert no_category_problem["code"] == "UNAUTHENTICATED"

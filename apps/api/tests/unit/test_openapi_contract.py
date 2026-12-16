@@ -26,7 +26,26 @@ DOCUMENT: dict[str, Any] = {
                     },
                 }
             },
-            "post": {"responses": {"201": {"content": {"application/json": {"schema": {"type": "object"}}}}}},
+            "post": {
+                "responses": {
+                    "201": {"content": {"application/json": {"schema": {"type": "object"}}}},
+                    "401": {
+                        "headers": {"WWW-Authenticate": {"required": True, "schema": {"type": "string"}}},
+                        "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}},
+                    },
+                    "429": {
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Seconds",
+                                "required": True,
+                                "schema": {"type": "integer", "minimum": 1},
+                            },
+                            "X-Remaining": {"schema": {"type": "integer"}},
+                        },
+                        "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}},
+                    },
+                }
+            },
         },
         "/api/v1/projects/{project_id}": {
             "delete": {"responses": {"204": {"description": "gone"}}},
@@ -111,13 +130,16 @@ def test_scalars_are_checked_strictly() -> None:
         "$: a date-time needs a UTC offset"
     ]
     assert problems({"type": "string", "format": "date-time"}, "yesterday") == ["$: not a valid date-time"]
+    assert problems({"type": "integer", "minimum": 1}, 1) == []
+    assert problems({"type": "integer", "minimum": 1}, 0) == ["$: less than 1"]
+    assert problems({"type": "number", "minimum": 0.5}, 0.25) == ["$: less than 0.5"]
 
 
 def test_a_keyword_the_checker_does_not_know_is_an_error_not_a_pass() -> None:
     for schema in (
         {"oneOf": []},
         {"type": "string", "pattern": "^a"},
-        {"type": "integer", "minimum": 1},
+        {"type": "integer", "maximum": 1},
         {"allOf": []},
     ):
         with pytest.raises(UnsupportedSchemaError, match="not understood"):
@@ -209,6 +231,45 @@ def test_the_platform_answers_413_and_500_as_problems_without_declaring_them_eve
     )
 
 
+def test_a_declared_header_is_sent_when_required_and_matches_its_schema() -> None:
+    """A header is text: an integer schema takes ASCII digits only, so "-5", "1.5" or "soon" is not an integer."""
+
+    def sent(status: int, headers: dict[str, str]) -> list[str]:
+        body = json.dumps({"status": status, "code": "X"}).encode()
+        return contract.conformance(
+            Record("POST", "/api/v1/projects", status, "application/problem+json", body, headers)
+        )
+
+    assert sent(429, {"retry-after": "120"}) == []
+    assert sent(429, {"retry-after": "120", "x-remaining": "0"}) == []
+    assert sent(429, {}) == ["POST /api/v1/projects -> 429: the required header Retry-After is missing"]
+    assert sent(429, {"retry-after": "0"}) == ["POST /api/v1/projects -> 429: header Retry-After: less than 1"]
+    for value in ("soon", "-5", "1.5", " 5", "\u0661\u0662"):
+        assert sent(429, {"retry-after": value}) == [
+            "POST /api/v1/projects -> 429: header Retry-After: expected integer, got str"
+        ], value
+    assert sent(429, {"retry-after": "1", "x-remaining": "many"}) == [
+        "POST /api/v1/projects -> 429: header X-Remaining: expected integer, got str"
+    ]
+    # A challenge may carry parameters.
+    assert sent(401, {"www-authenticate": 'Bearer realm="api"'}) == []
+    assert sent(401, {}) == ["POST /api/v1/projects -> 401: the required header WWW-Authenticate is missing"]
+    # The headers and the body are both checked.
+    broken = Record("POST", "/api/v1/projects", 401, "application/problem+json", b"{}", {})
+    assert contract.conformance(broken) == [
+        "POST /api/v1/projects -> 401: the required header WWW-Authenticate is missing",
+        "POST /api/v1/projects -> 401: $: missing required property 'status'",
+        "POST /api/v1/projects -> 401: $: missing required property 'code'",
+    ]
+
+
+def test_a_header_declaration_the_checker_does_not_know_is_an_error_not_a_pass() -> None:
+    for header in ({"schema": {"type": "string"}, "style": "simple"}, {"schema": {"type": "boolean"}}):
+        document = {"paths": {"/x": {"get": {"responses": {"200": {"headers": {"X-Thing": header}}}}}}}
+        with pytest.raises(UnsupportedSchemaError, match="header X-Thing"):
+            Contract(document).conformance(Record("GET", "/x", 200, "", b"", {"x-thing": "true"}))
+
+
 def test_distinct_problems_are_counted() -> None:
     bad = record("GET", "/api/v1/projects", 503, {"status": 503, "code": "X"}, "application/problem+json")
     other = record("GET", "/api/v1/projects", 401, {"status": 401, "code": "X"}, "application/problem+json")
@@ -232,18 +293,26 @@ def run_asgi(app: Any, scope: dict[str, Any]) -> list[dict[str, Any]]:
     return sent
 
 
-def test_the_recorder_keeps_method_path_status_type_and_body_and_changes_nothing() -> None:
+def test_the_recorder_keeps_method_path_status_type_body_and_headers_and_changes_nothing() -> None:
     async def inner(scope: dict[str, Any], receive: Any, send: Any) -> None:
-        await send(
-            {"type": "http.response.start", "status": 400, "headers": [(b"Content-Type", b"application/problem+json")]}
-        )
+        headers = [(b"Content-Type", b"application/problem+json"), (b"Retry-After", b"7")]
+        await send({"type": "http.response.start", "status": 400, "headers": headers})
         await send({"type": "http.response.body", "body": b'{"status"', "more_body": True})
         await send({"type": "http.response.body", "body": b": 400}", "more_body": False})
 
     sink: list[Record] = []
     sent = run_asgi(Recorder(inner, sink), {"type": "http", "method": "GET", "path": "/api/v1/projects"})
     assert [m["type"] for m in sent] == ["http.response.start", "http.response.body", "http.response.body"]
-    assert sink == [Record("GET", "/api/v1/projects", 400, "application/problem+json", b'{"status": 400}')]
+    assert sink == [
+        Record(
+            "GET",
+            "/api/v1/projects",
+            400,
+            "application/problem+json",
+            b'{"status": 400}',
+            {"content-type": "application/problem+json", "retry-after": "7"},
+        )
+    ]
 
 
 def test_the_recorder_ignores_other_scopes_and_a_response_that_never_started() -> None:
@@ -281,7 +350,13 @@ def test_the_committed_document_declares_what_every_authenticated_operation_can_
     """Every operation behind a session can answer 401 (no or a bad token) and 503 (the database or the identity
     provider is unavailable); an organization route also 404 (not a member: TEN-05)."""
     real = Contract()
-    open_routes = {"/api/v1/health", "/api/v1/ready", "/api/v1/webhooks/stripe", "/api/v1/webhooks/clerk"}
+    open_routes = {
+        "/api/v1/health",
+        "/api/v1/ready",
+        "/api/v1/webhooks/stripe",
+        "/api/v1/webhooks/clerk",
+        "/api/v1/csp-reports",
+    }
     missing: list[str] = []
     for operation in real.operations:
         if operation.template in open_routes:
@@ -291,6 +366,63 @@ def test_the_committed_document_declares_what_every_authenticated_operation_can_
         if absent:
             missing.append(f"{operation.method} {operation.template}: {', '.join(absent)}")
     assert missing == []
+
+
+def test_the_committed_document_declares_no_conflict_for_a_billing_sync() -> None:
+    """Nothing on the path of ``POST /billing/sync`` answers 409. Its one ``ConflictError`` is in ``link_customer``,
+    behind ``BillingService._adopt_customer``, which a sync reaches only once its customer was replaced: Stripe had
+    reported that customer missing or deleted, and then reads it as no one's (deleted) or refuses the read (missing,
+    which the sync catches). The session check fails a status the document omits, never a declared one that nothing
+    answers, so this pins what that check cannot see (the owner's decision of 2026-12-12, ADR-0005)."""
+    responses = Contract().document["paths"]["/api/v1/billing/sync"]["post"]["responses"]
+    assert sorted(responses) == ["200", "401", "403", "429", "503"]
+
+
+def test_the_committed_document_declares_the_header_every_401_and_429_carries() -> None:
+    """problem.py sends ``WWW-Authenticate`` with every 401 and ``Retry-After`` with every 429 (API-05)."""
+    real = Contract()
+    expected = {
+        "401": ("WWW-Authenticate", {"type": "string"}),
+        "429": ("Retry-After", {"type": "integer", "minimum": 1}),
+    }
+    declared = dict.fromkeys(expected, 0)
+    wrong: list[str] = []
+    for operation in real.operations:
+        for status, (name, schema) in expected.items():
+            if (response := operation.spec["responses"].get(status)) is None:
+                continue
+            declared[status] += 1
+            header = response.get("headers", {}).get(name, {})
+            if header.get("required") is not True or header.get("schema") != schema:
+                wrong.append(f"{operation.method} {operation.template} -> {status}: {name} {header}")
+    assert wrong == []
+    assert declared["401"] >= 15
+    assert declared["429"] >= 5
+
+
+def test_a_problem_with_a_code_the_committed_document_does_not_list_fails() -> None:
+    """The document lists every code (``ErrorCode``), so a response with a code it does not list, from a new error
+    whose module ran no ``pnpm contracts``, fails the session; a 422 carries VALIDATION_FAILED only."""
+    real = Contract()
+
+    def sent(status: int, code: str, path: str = "/api/v1/orgs/org_x/projects") -> list[str]:
+        body = {"type": "about:blank", "title": "t", "status": status, "code": code, "detail": "d", "request_id": None}
+        return real.conformance(record("GET", path, status, body, "application/problem+json"))
+
+    assert sent(404, "NOT_FOUND") == []
+    # The codes come from the document, so a module that declares a code sorting first (ACCOUNT_LOCKED) changes
+    # the message, not the test.
+    codes = real.document["components"]["schemas"]["ErrorCode"]["enum"]
+    assert sent(404, "NOT_A_LISTED_CODE") == [
+        f"GET /api/v1/orgs/{{org_id}}/projects -> 404: $.code: 'NOT_A_LISTED_CODE' is not one of {codes}"
+    ]
+    assert sent(500, "NOT_A_LISTED_CODE")[0].startswith("GET /api/v1/orgs/{org_id}/projects -> 500: $.code:")
+    for code, expected in (("VALIDATION_FAILED", []), ("NOT_FOUND", ["$.code: must be 'VALIDATION_FAILED'"])):
+        body = {"type": "about:blank", "title": "t", "status": 422, "code": code, "detail": "d", "request_id": None}
+        got = real.conformance(
+            record("GET", "/api/v1/projects", 422, {**body, "errors": []}, "application/problem+json")
+        )
+        assert [line.split(" -> 422: ")[1] for line in got] == expected
 
 
 API_DIR = Path(__file__).resolve().parents[2]

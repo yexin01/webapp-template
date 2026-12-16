@@ -4,6 +4,7 @@ generated OpenAPI document is the frontend's source of truth (DEC-007)."""
 
 from __future__ import annotations
 
+import copy
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -92,6 +93,31 @@ class WebhookAck(BaseModel):
     status: str
 
 
+# The headers a problem of a status always carries (problem.py sets them), declared so a client can rely on them.
+# A challenge is a plain string: a deployment may add parameters to it.
+_PROBLEM_HEADERS: dict[int, dict[str, object]] = {
+    401: {
+        "WWW-Authenticate": {
+            "description": "The authentication scheme to use: `Bearer`.",
+            "required": True,
+            "schema": {"type": "string"},
+        }
+    },
+    429: {
+        "Retry-After": {
+            "description": "How many seconds to wait before trying again.",
+            "required": True,
+            "schema": {"type": "integer", "minimum": 1},
+        }
+    },
+}
+
+
 def errors(*statuses: int) -> dict[int | str, dict[str, object]]:
-    """OpenAPI ``responses`` entries for problem-details errors."""
-    return {status: {"model": Problem} for status in statuses}
+    """OpenAPI ``responses`` entries for problem-details errors, with the headers some statuses always carry."""
+    responses: dict[int | str, dict[str, object]] = {}
+    for status in statuses:
+        responses[status] = {"model": Problem}
+        if status in _PROBLEM_HEADERS:
+            responses[status]["headers"] = copy.deepcopy(_PROBLEM_HEADERS[status])  # FastAPI keeps it by reference
+    return responses

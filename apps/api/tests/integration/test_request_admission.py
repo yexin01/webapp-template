@@ -7,11 +7,12 @@ and left with the handler's exception, if any.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import socket
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager, nullcontext, suppress
 from typing import Any
 from unittest import mock
@@ -101,6 +102,38 @@ async def peak_inside(scope: Scope, requests: int) -> int:
             await anyio.sleep(0.2)
             leave.set()
     return peak
+
+
+def run_watched[T](main: Callable[[], Awaitable[T]], seconds: float = 10) -> T:
+    """``anyio.run(main)`` on a thread of its own, for tests that run blocks on the event loop's thread.
+
+    Were that thread ever to wait for its own loop, it would wait for good, and no ``anyio.fail_after`` could fire:
+    the test then fails here instead of stalling the session (the blocked thread is left behind, as a daemon).
+    """
+    outcome: list[tuple[bool, Any]] = []
+
+    def run() -> None:
+        try:
+            outcome.append((True, anyio.run(main)))
+        except BaseException as exc:  # noqa: BLE001 - raised again in the test's thread
+            outcome.append((False, exc))
+
+    loop = threading.Thread(target=run, daemon=True)
+    loop.start()
+    loop.join(seconds)
+    assert not loop.is_alive(), f"the event loop's thread was still blocked after {seconds:g} s"
+    finished, result = outcome[0]
+    if not finished:
+        raise result
+    return result
+
+
+def release_on_a_plain_thread(database: Database) -> None:
+    """``release()`` on a thread the route started, carrying the request's context: neither the event loop's thread
+    nor an AnyIO worker thread, so it cannot reach the loop to give the request's place back."""
+    thread = threading.Thread(target=contextvars.copy_context().run, args=(database.release_request_transaction,))
+    thread.start()
+    thread.join(5)
 
 
 def test_at_most_pool_size_scoped_requests_run_at_once(db: str) -> None:
@@ -214,6 +247,337 @@ def test_release_gives_the_place_back_before_the_request_ends(db: str) -> None:
         assert anyio.run(main)
         assert users(db, "user_first") == 1
     finally:
+        database.close()
+
+
+def test_a_released_request_takes_a_place_again_before_its_next_block(db: str) -> None:
+    """With one place: after the first request's ``release()``, a second request is admitted, and the first's next
+    block waits until the second has left. It then writes in a new request transaction, which commits when the
+    request ends (ARCH-14). Running that block beside the second request, as an unscoped transaction, would hold a
+    second request connection where the admission gate allows one."""
+    database = make_database(db, pool=1)
+    scope = asynccontextmanager(request_transaction(database))
+    order: list[str] = []
+
+    async def main() -> int:
+        released, second_inside = anyio.Event(), anyio.Event()
+
+        async def first() -> None:
+            async with scope():
+                await anyio.to_thread.run_sync(insert, database, "user_first_1")
+                await anyio.to_thread.run_sync(database.release_request_transaction)
+                released.set()
+                await second_inside.wait()
+                await anyio.to_thread.run_sync(insert, database, "user_first_2")  # waits for the second to leave
+                order.append("first wrote again")
+                assert users(db, "user_first_") == 1  # the new transaction is open, not committed
+
+        async def second() -> None:
+            await released.wait()
+            async with scope():
+                second_inside.set()
+                await anyio.sleep(0.3)
+                order.append("second leaves")
+
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(first)
+                tg.start_soon(second)
+        return await peak_inside(scope, 2)
+
+    try:
+        assert anyio.run(main) == 1  # every place came back, and none twice
+        assert order == ["second leaves", "first wrote again"]
+        assert users(db, "user_first_") == 2
+    finally:
+        database.close()
+
+
+def test_a_released_request_waits_for_a_place_again_no_longer_than_the_connect_timeout(
+    db: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The wait for a place again is bounded like the first one: past the connect timeout the block fails with 503,
+    having opened nothing. What the request wrote before ``release()`` stays committed."""
+    connect_timeout = 0.5
+    database = make_database(db, pool=1, connect_timeout=connect_timeout)
+    scope = asynccontextmanager(request_transaction(database))
+    waited: list[float] = []
+
+    async def main() -> int:
+        released, second_inside, first_done = anyio.Event(), anyio.Event(), anyio.Event()
+
+        async def first() -> None:
+            async with scope():
+                await anyio.to_thread.run_sync(insert, database, "user_first_1")
+                await anyio.to_thread.run_sync(database.release_request_transaction)
+                released.set()
+                await second_inside.wait()
+                started = time.monotonic()
+                with pytest.raises(DependencyUnavailableError):
+                    await anyio.to_thread.run_sync(insert, database, "user_first_2")
+                waited.append(time.monotonic() - started)
+            first_done.set()
+
+        async def second() -> None:
+            await released.wait()
+            async with scope():
+                second_inside.set()
+                await first_done.wait()  # holds the only place for longer than the first may wait
+
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(first)
+                tg.start_soon(second)
+        return await peak_inside(scope, 2)
+
+    try:
+        with caplog.at_level(logging.WARNING):
+            assert anyio.run(main) == 1  # every place came back, and none twice
+        assert connect_timeout <= waited[0] < connect_timeout + 1, f"waited {waited[0]:.2f} s"
+        assert users(db, "user_first_") == 1
+        assert [r.getMessage() for r in caplog.records].count("database_admission_timeout") == 1
+    finally:
+        database.close()
+
+
+def test_a_request_cancelled_while_it_waits_for_a_place_again_leaks_none(db: str) -> None:
+    """The client disconnects while its request waits to be admitted again: the wait ends with the request, well
+    before the connect timeout, the request writes nothing more, and every place comes back once, none lost and none
+    given twice."""
+    database = make_database(db, pool=1)  # connect timeout: 3 s
+    scope = asynccontextmanager(request_transaction(database))
+    wrote: list[str] = []
+    lasted: list[float] = []
+
+    async def main() -> int:
+        released, second_inside, first_gone = anyio.Event(), anyio.Event(), anyio.Event()
+
+        async def first() -> None:
+            try:
+                with anyio.move_on_after(0.5):  # the client disconnects meanwhile
+                    async with scope():
+                        await anyio.to_thread.run_sync(insert, database, "user_first_1")
+                        await anyio.to_thread.run_sync(database.release_request_transaction)
+                        released.set()
+                        await second_inside.wait()
+                        started = time.monotonic()
+                        try:
+                            await anyio.to_thread.run_sync(insert, database, "user_first_2")  # waits for a place
+                            wrote.append("user_first_2")
+                        finally:
+                            lasted.append(time.monotonic() - started)
+            finally:
+                first_gone.set()
+
+        async def second() -> None:
+            await released.wait()
+            async with scope():
+                second_inside.set()
+                await first_gone.wait()  # holds the only place until the first request is gone
+
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(first)
+                tg.start_soon(second)
+        return await peak_inside(scope, 2)
+
+    try:
+        assert anyio.run(main) == 1  # every place came back, and none twice
+        assert wrote == []
+        assert lasted[0] < 2, f"the wait lasted {lasted[0]:.2f} s"
+        assert users(db, "user_first_") == 1
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize("free", [True, False], ids=["a place is free", "no place is free"])
+def test_a_block_on_the_event_loops_own_thread_takes_a_place_again_without_waiting(
+    db: str, free: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The event loop's own thread cannot wait for the loop: after ``release()`` there, the next block takes a free
+    place at once, or fails with 503 at once, logged as the other admission timeouts are. The loop runs on a watched
+    thread, so a block that waited for its own loop would fail the test instead of stalling the session."""
+    database = make_database(db, pool=1)
+    scope = asynccontextmanager(request_transaction(database))
+    outcome: list[str] = []
+
+    async def main() -> int:
+        released, second_inside, first_done = anyio.Event(), anyio.Event(), anyio.Event()
+
+        async def first() -> None:
+            async with scope():
+                insert(database, "user_loop_1")  # blocking calls on the loop's thread, as a careless route would
+                database.release_request_transaction()
+                released.set()
+                if not free:
+                    await second_inside.wait()
+                try:
+                    insert(database, "user_loop_2")
+                    outcome.append("wrote")
+                except DependencyUnavailableError:
+                    outcome.append("503")
+            first_done.set()
+
+        async def second() -> None:
+            await released.wait()
+            if free:
+                return
+            async with scope():
+                second_inside.set()
+                await first_done.wait()
+
+        with anyio.fail_after(5):
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(first)
+                tg.start_soon(second)
+        return await peak_inside(scope, 2)
+
+    try:
+        with caplog.at_level(logging.WARNING):
+            assert run_watched(main) == 1  # every place came back, and none twice
+        assert outcome == (["wrote"] if free else ["503"])
+        assert users(db, "user_loop_") == (2 if free else 1)
+        assert [r.getMessage() for r in caplog.records].count("database_admission_timeout") == (0 if free else 1)
+    finally:
+        database.close()
+
+
+def test_a_release_on_a_thread_that_cannot_reach_the_loop_keeps_the_place(db: str) -> None:
+    """``release()`` still commits on such a thread, but cannot give the place back, so the request keeps it: its next
+    block takes no second place, and the end of the request gives the one back."""
+    database = make_database(db, pool=2)
+    scope = asynccontextmanager(request_transaction(database))
+
+    async def main() -> int:
+        async with scope():
+            await anyio.to_thread.run_sync(insert, database, "user_kept_1")
+            await anyio.to_thread.run_sync(release_on_a_plain_thread, database)
+            assert users(db, "user_kept_1") == 1  # the release committed it
+            await anyio.to_thread.run_sync(insert, database, "user_kept_2")
+        return await peak_inside(scope, POOL + 1)
+
+    try:
+        assert anyio.run(main) == POOL  # every place came back, none twice and none lost
+        assert users(db, "user_kept_") == 2
+    finally:
+        database.close()
+
+
+def test_a_block_after_release_on_a_thread_that_cannot_reach_the_loop_fails_and_leaks_nothing(db: str) -> None:
+    """After ``release()`` the next block must take a place again, which only the event loop's thread and AnyIO worker
+    threads can do. On a thread the route started, carrying the request's context, it fails before it opens anything:
+    nothing more is written, and every place comes back once."""
+    database = make_database(db, pool=2)
+    scope = asynccontextmanager(request_transaction(database))
+    errors: list[BaseException] = []
+
+    def insert_on_a_plain_thread(user: str) -> None:
+        carried = contextvars.copy_context()
+
+        def run() -> None:
+            try:
+                carried.run(insert, database, user)
+            except BaseException as exc:  # noqa: BLE001 - reported to the test
+                errors.append(exc)
+
+        thread = threading.Thread(target=run)
+        thread.start()
+        thread.join(5)
+
+    async def main() -> int:
+        async with scope():
+            await anyio.to_thread.run_sync(insert, database, "user_plain_1")
+            await anyio.to_thread.run_sync(database.release_request_transaction)
+            await anyio.to_thread.run_sync(insert_on_a_plain_thread, "user_plain_2")
+        return await peak_inside(scope, POOL + 1)
+
+    try:
+        assert anyio.run(main) == POOL  # every place came back, and none twice
+        assert len(errors) == 1
+        assert isinstance(errors[0], RuntimeError)
+        assert "AnyIO worker thread" in str(errors[0])
+        assert users(db, "user_plain_") == 1
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize("path", ["on the event loop's thread", "after a release that kept the place"])
+def test_a_block_that_need_not_wait_for_a_place_holds_no_waiters_place(db: str, path: str) -> None:
+    """Only a thread that waits for a place counts as a connection waiter. With every waiter place taken (a worker call
+    waits for the only worker connection), a block after ``release()`` that takes its place back at once still runs:
+    on the event loop's own thread, with a place free, or after a release that could not give the place back."""
+    database = Database(
+        db, api_pool_size=1, worker_pool_size=1, connect_timeout=3, statement_timeout_ms=5000, request_threads=2
+    )
+    assert database.waiters_limit == 1
+    scope = asynccontextmanager(request_transaction(database))
+    workers = database._pool(WORKER_ROLE)
+    held = workers.getconn()
+    refused: list[str] = []
+    waiter = threading.Thread(target=unscoped_call, args=(database, WORKER_ROLE, refused))
+
+    def take_every_waiter_place() -> None:
+        waiter.start()
+        wait_until(lambda: waiting(database, WORKER_ROLE) == 1, "the worker call did not wait for a connection")
+
+    async def main() -> int:
+        async with scope():
+            if path == "on the event loop's thread":
+                insert(database, "user_nowait_1")
+                database.release_request_transaction()  # gives the place back: it is free now
+                take_every_waiter_place()
+                insert(database, "user_nowait_2")
+            else:
+                await anyio.to_thread.run_sync(insert, database, "user_nowait_1")
+                await anyio.to_thread.run_sync(release_on_a_plain_thread, database)  # the request keeps its place
+                await anyio.to_thread.run_sync(take_every_waiter_place)
+                await anyio.to_thread.run_sync(insert, database, "user_nowait_2")
+        workers.putconn(held)
+        await anyio.to_thread.run_sync(waiter.join, 5)
+        return await peak_inside(scope, 2)
+
+    try:
+        assert run_watched(main) == 1  # every place came back, and none twice
+        assert users(db, "user_nowait_") == 2
+        assert refused == []
+    finally:
+        if waiter.is_alive():
+            workers.putconn(held)
+            waiter.join(10)
+        database.close()
+
+
+@pytest.mark.parametrize("released", [True, False], ids=["released", "never released"])
+def test_a_block_that_still_sees_an_ended_request_runs_on_its_own(db: str, released: bool) -> None:
+    """A task or thread started in a request carries its context, request scope included. A block it runs once the
+    request has ended is no part of the request: it commits on its own, takes no admission place, and leaves no
+    transaction open. Joining the ended scope would take a place that nobody gives back (after a release), or open a
+    transaction that nobody ends, holding a connection."""
+    database = make_database(db, pool=1, connect_timeout=1)
+    scope = asynccontextmanager(request_transaction(database))
+    seen: list[RequestScope | None] = []
+
+    async def main() -> int:
+        async with scope():
+            await anyio.to_thread.run_sync(insert, database, "user_in")
+            if released:
+                await anyio.to_thread.run_sync(database.release_request_transaction)
+            carried = contextvars.copy_context()  # what a task or thread started here carries
+            seen.append(carried.run(database._scope.get))
+        await anyio.to_thread.run_sync(carried.run, insert, database, "user_late")
+        assert users(db, "user_late") == 1  # committed on its own
+        async with scope():  # the next request finds the place and the only connection free
+            await anyio.to_thread.run_sync(insert, database, "user_next")
+        return await peak_inside(scope, 2)
+
+    try:
+        assert anyio.run(main) == 1  # every place came back, and none twice
+        assert users(db, "user_") == 3
+    finally:
+        for ended in seen:  # a failing test must not leave a transaction open: the cleanup would wait for it for good
+            if ended is not None and ended.is_open:
+                with suppress(DependencyUnavailableError):
+                    ended.rollback(RuntimeError("the test ended"))
         database.close()
 
 

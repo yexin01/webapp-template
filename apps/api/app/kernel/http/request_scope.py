@@ -4,8 +4,9 @@ request's events after its response.
 
 ``request_transaction`` is opt-in per router. Use it only for routes that
 touch nothing but the database. A route that calls an external service must
-not use it, or must call ``Transactions.release()`` before the call, so a
-pooled connection is never held idle in a transaction.
+not use it, or must call ``Transactions.release()`` before each such call, so
+a pooled connection is never held idle in a transaction. A release lasts
+until the request's next database block, which opens a new transaction.
 """
 
 from __future__ import annotations
@@ -55,11 +56,17 @@ def request_transaction(database: Database) -> Callable[[], AsyncIterator[None]]
     - **Admission:** at most ``api_pool_size`` scoped requests run at once.
       Others wait asynchronously, holding neither a thread nor a connection,
       for at most the connect timeout; then they get a 503, so a backlog
-      during an outage cannot grow without bound. ``release()`` ends the
-      scope and gives the place back at once, so a request waiting on an
-      external service never blocks other requests. The gate belongs to the
-      event loop (an ASGI server runs one per process): an AnyIO semaphore
-      cannot wake a waiter on another loop.
+      during an outage cannot grow without bound. ``release()`` commits and
+      gives the place back at once, so a request waiting on an external
+      service never blocks other requests. Its next block takes a place
+      again, waiting on its thread for at most the connect timeout (a 503
+      after that), and opens a new transaction that commits or rolls back
+      with the request. That block runs on an AnyIO worker thread, as
+      FastAPI runs sync code, or on the event loop's own thread, which
+      takes a free place or fails at once; on any other thread it cannot
+      reach the loop, and fails with a ``RuntimeError``. The gate belongs
+      to the event loop (an ASGI server runs one per process): an AnyIO
+      semaphore cannot wake a waiter on another loop.
     - **Commit or rollback:** runs on its own one-off thread limiter, the
       pattern FastAPI uses for dependency exits, so it never queues behind the
       shared threadpool. It is shielded from cancellation, so a client that
@@ -75,17 +82,20 @@ def request_transaction(database: Database) -> Callable[[], AsyncIterator[None]]
             admission.set(gate)
             return gate
 
-    async def dependency() -> AsyncIterator[None]:
-        gate = current_gate()
-        admitted = False
+    async def admitted(gate: anyio.Semaphore) -> bool:
+        """Take a place, waiting at most the connect timeout; False (logged) when none came free."""
         with anyio.move_on_after(database.connect_timeout):
             await gate.acquire()
-            admitted = True
-        if not admitted:
-            logger.warning("database_admission_timeout", extra={"limit": database.api_pool_size})
+            return True
+        logger.warning("database_admission_timeout", extra={"limit": database.api_pool_size})
+        return False
+
+    async def dependency() -> AsyncIterator[None]:
+        gate = current_gate()
+        if not await admitted(gate):
             raise DependencyUnavailableError(DATABASE_UNAVAILABLE)
         loop_thread = threading.get_ident()
-        given_back = threading.Event()
+        given_back = threading.Event()  # set while the request holds no place
 
         def give_back() -> None:
             # Called by ``release()``: from a worker thread, or from the event loop.
@@ -100,7 +110,35 @@ def request_transaction(database: Database) -> Callable[[], AsyncIterator[None]]
                 return  # not an anyio worker thread: the teardown below gives the place back
             given_back.set()
 
-        token = database.begin_request_scope(on_release=give_back)
+        async def take_again() -> bool:
+            if not await admitted(gate):
+                return False
+            given_back.clear()
+            return True
+
+        def wait_for_a_place() -> None:
+            # An AnyIO worker thread reaches the loop without a token (which would need anyio 4.11); any other
+            # thread cannot reach it, and fails here with a RuntimeError.
+            if not anyio.from_thread.run(take_again):
+                raise DependencyUnavailableError(DATABASE_UNAVAILABLE)
+
+        def take_back() -> Callable[[], None] | None:
+            # Called before the first block after ``release()``, on that block's thread: takes the place back at
+            # once, or returns the wait for one, which the scope runs as a connection waiter (only a thread that
+            # waits is one).
+            if not given_back.is_set():
+                return None  # ``release()`` could not give the place back, so the request still holds it
+            if threading.get_ident() != loop_thread:
+                return wait_for_a_place
+            try:  # the loop's own thread cannot wait for the loop: a free place, or none
+                gate.acquire_nowait()
+            except anyio.WouldBlock:
+                logger.warning("database_admission_timeout", extra={"limit": database.api_pool_size})
+                raise DependencyUnavailableError(DATABASE_UNAVAILABLE) from None
+            given_back.clear()
+            return None
+
+        token = database.begin_request_scope(on_release=give_back, on_reopen=take_back)
         error: BaseException | None = None
         try:
             yield

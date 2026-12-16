@@ -9,27 +9,99 @@ from typing import Any
 
 import anyio
 from fastapi import APIRouter, FastAPI
+from fastapi.dependencies.models import Dependant
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.middleware import Middleware
 
-from app.kernel.http.middleware import BodySizeLimitMiddleware, RequestContextMiddleware
-from app.kernel.http.problem import install_error_handlers
-from app.kernel.http.schemas import ValidationProblem
+from app.kernel.http.auth import Requires
+from app.kernel.http.middleware import BodySizeLimitMiddleware, RequestContextMiddleware, UnhandledExceptionMiddleware
+from app.kernel.http.problem import VALIDATION_FAILED, error_codes, install_error_handlers
+from app.kernel.http.schemas import MAX_VALIDATION_ERRORS, ValidationProblem
 from app.kernel.infrastructure.config import AppEnv, CoreSettings
+from app.kernel.pagination import MAX_PAGE_SIZE
 
 API_PREFIX = "/api/v1"
+# The contract's version (info.version). A change that breaks a client of the previous document raises its leading
+# non-zero component (0.2.0 -> 0.3.0, 1.4.0 -> 2.0.0) in the same diff: scripts/check-contract-compat.mjs refuses
+# a breaking change without it. A compatible change may raise the other components.
+API_VERSION = "0.2.0"
 _SCHEMAS = "#/components/schemas/"
+
+BEARER_AUTH = "bearerAuth"
+_BEARER_SCHEME = {
+    "type": "http",
+    "scheme": "bearer",
+    "bearerFormat": "JWT",
+    "description": "A Clerk session token in the Authorization header. Cookies are not accepted.",
+}
+# The repository's license (LICENSE, pyproject.toml); test_document_metadata.py keeps them the same.
+_LICENSE = {"name": "Apache-2.0", "identifier": "Apache-2.0"}
+_BODY_LIMIT = CoreSettings.model_fields["max_request_body_bytes"].default
+_DESCRIPTION = f"""\
+Every operation lives under `/api/v1`, and every request and response body is JSON.
+
+**Authentication.** An operation with the `bearerAuth` requirement needs `Authorization: Bearer <token>`, where the \
+token is a Clerk session token; cookies are not accepted. Without a valid token it answers 401 with \
+`WWW-Authenticate: Bearer`, except that a body it cannot read is refused first, before the token is checked: 413 \
+when it is larger than the limit, 400 when it is not UTF-8, 422 when its JSON does not parse. The two webhooks are \
+authenticated by their provider's signature on the raw body instead.
+
+**Errors** are problem details (RFC 9457) sent as `application/problem+json`: a stable `code` from `ErrorCode`, a \
+`detail` written for people, and the `request_id`. A 422 also lists the invalid fields in `errors` (at most \
+{MAX_VALIDATION_ERRORS}; `errors_truncated` is then true). Codes may be added within `/api/v1`: treat a code you do \
+not know by the status.
+
+**Request IDs.** Every response carries `X-Request-ID`. A request may send its own (8 to 64 letters, digits, `.`, \
+`_` or `-`); otherwise the API assigns one. Quote it when you report a problem.
+
+**Pages.** An operation that pages its results answers `items` and `next_cursor`: send that value as `cursor` for \
+the next page, until it is null. `limit` is 1 to {MAX_PAGE_SIZE}.
+
+**Limits.** A 429 carries `Retry-After`, in seconds. Any operation may answer 413 for a body larger than the \
+configured limit ({_BODY_LIMIT:,} bytes by default) and 500 for an unexpected failure, both as problems.
+
+**Versioning.** `info.version` raises its leading non-zero component when a change breaks a client of the previous \
+version. Operations, optional inputs, and response fields may be added within `/api/v1`."""
 
 
 class _Application(FastAPI):
     """Documents the 422 body the API returns (``ValidationProblem``, see ``problem.py``)
     in place of FastAPI's default ``HTTPValidationError``, for every route that can fail validation,
-    and every problem response under the content type the API sends it with (``application/problem+json``)."""
+    every problem response under the content type the API sends it with (``application/problem+json``),
+    the codes a problem can carry (``ErrorCode``), and who may call each operation (``bearerAuth``)."""
 
     def openapi(self) -> dict[str, Any]:
         if not self.openapi_schema:
-            self.openapi_schema = _document_problem_media_types(_document_validation_problems(super().openapi()))
+            document = _document_validation_problems(super().openapi())
+            document = _document_error_codes(_document_problem_media_types(document))
+            self.openapi_schema = _document_security(document, self.routes)
         return self.openapi_schema
+
+
+def _declares_requirement(dependant: Dependant) -> bool:
+    return any(isinstance(d.call, Requires) or _declares_requirement(d) for d in dependant.dependencies)
+
+
+def _document_security(document: dict[str, Any], routes: Sequence[Any]) -> dict[str, Any]:
+    """An operation whose route declares what authorizes it (``requires``, which the route manifest ties to
+    authentication: TEN-02) needs a session token; every other one is open, and says so with an empty list. Derived
+    from the routes, so a route declares its access once."""
+    protected = {
+        (method.lower(), context.path_format)
+        for context in iter_route_contexts(routes)
+        # The route as included, so a requirement added where its router is included counts too.
+        if isinstance(context.original_route, APIRoute)
+        and context.dependant is not None
+        and _declares_requirement(context.dependant)
+        for method in context.methods or ()
+    }
+    for path, item in document.get("paths", {}).items():
+        for method, operation in item.items():
+            operation["security"] = [{BEARER_AUTH: []}] if (method, path) in protected else []
+    if protected:
+        document.setdefault("components", {})["securitySchemes"] = {BEARER_AUTH: dict(_BEARER_SCHEME)}
+    return document
 
 
 _PROBLEM_SCHEMAS = {f"{_SCHEMAS}Problem", f"{_SCHEMAS}ValidationProblem"}
@@ -46,6 +118,26 @@ def _document_problem_media_types(document: dict[str, Any]) -> dict[str, Any]:
                     and content.get("application/json", {}).get("schema", {}).get("$ref") in _PROBLEM_SCHEMAS
                 ):
                     response["content"] = {"application/problem+json": content["application/json"]}
+    return document
+
+
+def _document_error_codes(document: dict[str, Any]) -> dict[str, Any]:
+    """A problem's ``code`` is one of the codes the API answers with, so a client can tell outcomes apart by
+    name and a typo in a comparison does not compile. The list grows as modules declare errors."""
+    schemas = document.get("components", {}).get("schemas", {})
+    if "Problem" not in schemas:
+        return document
+    schemas["ErrorCode"] = {
+        "type": "string",
+        "enum": error_codes(),
+        "title": "ErrorCode",
+        "description": "What went wrong, stable and machine-readable. A new code may be added within /api/v1: "
+        "treat a code you do not know by the response's status.",
+    }
+    schemas["Problem"]["properties"]["code"] = {"$ref": f"{_SCHEMAS}ErrorCode"}
+    if "ValidationProblem" in schemas:
+        schemas["ValidationProblem"]["properties"]["code"] = {"type": "string", "const": VALIDATION_FAILED}
+    document["components"]["schemas"] = dict(sorted(schemas.items()))
     return document
 
 
@@ -83,7 +175,7 @@ def build_fastapi(
     flush_telemetry: Callable[[float], None] | None = None,
 ) -> FastAPI:
     """``inner_middleware`` wraps the routes, inside the platform middleware (request
-    context, body-size limit, CORS), in Starlette's order: the first entry is the outermost.
+    context, CORS, the 500 problem, body-size limit), in Starlette's order: the first entry is the outermost.
 
     ``flush_telemetry(seconds)`` sends the telemetry queued in the background; the request
     context middleware calls it after the response of a request that queued some."""
@@ -98,12 +190,22 @@ def build_fastapi(
 
     app = _Application(
         title=title,
-        version="0.1.0",
+        version=API_VERSION,
+        description=_DESCRIPTION,
+        license_info=_LICENSE,
+        # The handler's name, such as ``list_projects``: a name a generated client or tool can use, and one that
+        # stays when a path changes. FastAPI only warns about a duplicate; tests/integration/test_document_metadata.py
+        # refuses one.
+        generate_unique_id_function=lambda route: route.name,
         docs_url=None,
         redoc_url=None,
         openapi_url=None if settings.app_env is AppEnv.PRODUCTION else f"{API_PREFIX}/openapi.json",
         lifespan=lifespan,
         dependencies=list(dependencies),
+        # A path is matched exactly, so one with a trailing slash is unknown: the 404 problem. FastAPI's default
+        # answered an empty 307 to the path without it, built with the scheme the server saw (http behind a proxy that
+        # ends TLS). This router is the only one that could redirect: an included router only matches and dispatches.
+        redirect_slashes=False,
     )
 
     install_error_handlers(app)
@@ -112,6 +214,12 @@ def build_fastapi(
 
     for cls, args, kwargs in reversed(inner_middleware):
         app.add_middleware(cls, *args, **kwargs)
+    # Inside CORS, so the 413 it sends itself for a declared length carries the CORS headers, as the one the app
+    # sends for a streamed body does (SEC-09). CORS reads headers only: no body is read before the limit applies.
+    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
+    # Directly inside CORS, so the 500 for an exception no handler answered carries the CORS headers of any other
+    # response, and an origin that may read the API's errors reads that one too (API-02, API-04).
+    app.add_middleware(UnhandledExceptionMiddleware)
     # Browsers reach the API same-origin through the web app's rewrites; CORS
     # is limited to the configured app origin for direct calls (API-04).
     app.add_middleware(
@@ -122,7 +230,6 @@ def build_fastapi(
         allow_credentials=False,
         max_age=600,
     )
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
     app.add_middleware(RequestContextMiddleware, flush_telemetry=flush_telemetry)  # outermost: wraps every response
     return app
 

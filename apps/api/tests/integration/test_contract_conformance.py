@@ -5,13 +5,21 @@ every response must match packages/contracts/openapi.json: a declared status, th
 (errors are application/problem+json), a body that validates against the declared schema. The same check
 runs on every response of the whole test session (tests/conftest.py), so a status or error code that a
 test provokes anywhere and the document does not declare also fails the run.
+
+At the end of a full run the session also fails a declared (operation, status) pair that no response answered
+(API-08). The tests at the end of this file answer the statuses every operation of a kind can give, across every
+operation of the document that declares them, a generated module's included: 403 to a session someone else started,
+503 while the identity provider's keys cannot be read, 422 for input the operation cannot accept, 400 for a cursor a
+list cannot read, and 429 past the user's write limit.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -20,13 +28,15 @@ import httpx
 import pytest
 from svix.webhooks import Webhook
 
-from app.kernel.tenancy import Role
+from app.kernel.errors import DependencyUnavailableError
+from app.kernel.tenancy import Role, VerifiedIdentity
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.identity.domain import ExternalMembership
-from tests.conftest import Harness
+from tests.conftest import Harness, TokenTableVerifier
 from tests.integration.test_billing import event_payload, make_pro, sign
 from tests.integration.test_platform import SVIX_SECRET
-from tests.openapi_contract import RECORDS, Contract, Record
+from tests.integration.test_write_limit import NOT_COUNTED
+from tests.openapi_contract import RECORDS, Contract, Operation, Record
 
 pytestmark = pytest.mark.db
 
@@ -54,6 +64,7 @@ class Sweep:
             response.status_code,
             response.headers.get("content-type", ""),
             response.content,
+            {name.lower(): value for name, value in response.headers.items()},
         )
         assert CONTRACT.conformance(record) == [], (method, path, response.status_code, response.text[:300])
         assert response.status_code == expect, (method, path, response.status_code, response.text[:300])
@@ -134,6 +145,8 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     signed = _clerk_signed(organization)
     sweep("POST", f"{api}/webhooks/clerk", 200, content=organization, headers=signed)
     sweep("POST", f"{api}/webhooks/clerk", 400, content=organization, headers={**signed, "svix-signature": "v1,AAAA"})
+    report = json.dumps([{"type": "csp-violation", "body": {"effectiveDirective": "script-src-elem"}}]).encode()
+    sweep("POST", f"{api}/csp-reports", 204, content=report, headers={"Content-Type": "application/reports+json"})
 
     # Errors a client must be able to type: 404 for an organization the caller is not in, 422, 400, 403, 409.
     sweep("GET", f"{api}/orgs/{OTHER_ORG}/projects", 404, headers=a)
@@ -169,7 +182,13 @@ def _clerk_signed(payload: bytes) -> dict[str, str]:
 
 
 def test_every_operation_that_needs_a_session_answers_401_as_a_problem(sweep: Sweep) -> None:
-    open_routes = {"/api/v1/health", "/api/v1/ready", "/api/v1/webhooks/stripe", "/api/v1/webhooks/clerk"}
+    open_routes = {
+        "/api/v1/health",
+        "/api/v1/ready",
+        "/api/v1/webhooks/stripe",
+        "/api/v1/webhooks/clerk",
+        "/api/v1/csp-reports",
+    }
     for operation in CONTRACT.operations:
         if operation.template in open_routes:
             continue
@@ -206,3 +225,137 @@ def test_the_harness_records_every_response_for_the_check_at_the_end_of_the_sess
         ("GET", "/api/v1/me", 200, "application/json")
     ]
     assert RECORDS[-1].body == response.content
+
+
+# -- The statuses every operation of a kind can give, across the document ------------------------------------------
+# Each test below takes its operations from the committed document, so an operation a module adds is requested too.
+
+
+def _schema(schema: Mapping[str, Any]) -> Mapping[str, Any]:
+    """A parameter's schema, its reference followed."""
+    while "$ref" in schema:
+        target: Any = CONTRACT.document
+        for part in schema["$ref"].removeprefix("#/").split("/"):
+            target = target[part]
+        schema = target
+    return schema
+
+
+def _parameters(operation: Operation, where: str) -> dict[str, Mapping[str, Any]]:
+    """The operation's parameters in the path, the query or the headers, with their schemas."""
+    return {p["name"]: _schema(p.get("schema", {})) for p in operation.spec.get("parameters", []) if p["in"] == where}
+
+
+def _accepted(name: str, schema: Mapping[str, Any]) -> str:
+    """A path value the parameter accepts: the organization of the sweep's users, an item no one has, or the first
+    value of a list."""
+    if name == "org_id":
+        return ORG
+    if schema.get("format") == "uuid":
+        return UNKNOWN
+    if "enum" in schema:
+        return str(schema["enum"][0])
+    return "x"
+
+
+def _refused(schema: Mapping[str, Any]) -> Any:
+    """A value the parameter's schema refuses, or None when none can be written in a URL."""
+    for branch in schema.get("anyOf", [schema]):
+        if branch.get("format") == "uuid":
+            return "not-a-uuid"
+        if "enum" in branch:
+            return "not-one-of-them"
+        if "maxLength" in branch:
+            return "x" * (branch["maxLength"] + 1)
+        if "minimum" in branch:
+            return branch["minimum"] - 1
+    return None
+
+
+def _refusals(operation: Operation, where: str) -> dict[str, Any]:
+    """A refused value for each of the operation's parameters in ``where`` whose schema refuses one."""
+    found = {name: _refused(schema) for name, schema in _parameters(operation, where).items()}
+    return {name: value for name, value in found.items() if value is not None}
+
+
+def _path(operation: Operation, values: Mapping[str, Any] | None = None) -> str:
+    """The operation's path, each parameter given its value in ``values`` or one it accepts."""
+    accepted = {name: _accepted(name, schema) for name, schema in _parameters(operation, "path").items()}
+    given = {**accepted, **(values or {})}
+    return re.sub(r"\{([^}]+)\}", lambda found: str(given[found.group(1)]), operation.template)
+
+
+def _body(operation: Operation) -> dict[str, Any]:
+    """A JSON body that no schema of the document accepts when the operation needs one (every request schema has a
+    required property), and none otherwise."""
+    return {"json": {}} if operation.spec.get("requestBody", {}).get("required") else {}
+
+
+def _declaring(status: str) -> list[Operation]:
+    """The operations that need a session and declare ``status``."""
+    return [op for op in CONTRACT.operations if op.spec.get("security") and status in op.spec["responses"]]
+
+
+def test_every_operation_that_needs_a_session_refuses_one_someone_else_started_with_403(sweep: Sweep) -> None:
+    """An impersonation or an actor token carries a valid token, so it is refused as a decision about the caller, before
+    any route of its own runs, unless CLERK_ALLOW_IMPERSONATION is true."""
+    started_by_support = sweep.harness.login("user_a", actor="user_support")
+    protected = [op for op in CONTRACT.operations if op.spec.get("security")]
+    assert protected
+    for operation in protected:
+        response = sweep(operation.method, _path(operation), 403, **_body(operation), headers=started_by_support)
+        assert response.json()["code"] == "FORBIDDEN"
+
+
+class UnreadableSigningKeys(TokenTableVerifier):
+    """Clerk's signing keys cannot be read (an outage): ``ClerkSessionVerifier`` then refuses to judge any token."""
+
+    def verify(self, token: str) -> VerifiedIdentity:
+        raise DependencyUnavailableError("Authentication is temporarily unavailable.")
+
+
+def test_every_operation_that_needs_a_session_answers_503_while_tokens_cannot_be_verified(make_harness: Any) -> None:
+    h: Harness = make_harness(SETTINGS, verifier=UnreadableSigningKeys())
+    outage = Sweep(h)
+    protected = [op for op in CONTRACT.operations if op.spec.get("security")]
+    assert protected
+    for operation in protected:
+        response = outage(operation.method, _path(operation), 503, **_body(operation), headers=h.login("user_a"))
+        assert response.json()["code"] == "DEPENDENCY_UNAVAILABLE"
+
+
+def test_every_operation_that_takes_input_answers_422_for_input_it_cannot_accept(sweep: Sweep) -> None:
+    """Each parameter a URL can carry gets a value its schema refuses, a required header is left out, and a required
+    body is an empty object, from a caller every other check lets through."""
+    a = sweep.harness.login("user_a")
+    validated = _declaring("422")
+    assert validated
+    for operation in validated:
+        path, query = _path(operation, _refusals(operation, "path")), _refusals(operation, "query")
+        response = sweep(operation.method, path, 422, params=query, **_body(operation), headers=a)
+        assert response.json()["code"] == "VALIDATION_FAILED"
+
+
+def test_every_list_answers_400_for_a_cursor_it_cannot_read(sweep: Sweep) -> None:
+    a = sweep.harness.login("user_a")
+    lists = [op for op in _declaring("400") if "cursor" in _parameters(op, "query")]
+    assert lists
+    for operation in lists:
+        response = sweep(operation.method, _path(operation), 400, params={"cursor": "!!!"}, headers=a)
+        assert response.json()["code"] == "INVALID_REQUEST"
+
+
+def test_every_counted_write_answers_429_past_the_users_write_limit(make_harness: Any) -> None:
+    """WRITES_PER_USER_PER_MINUTE counts every write of a user, whatever its outcome, before the route resolves a
+    context or reads its body (test_write_limit.py lists the writes it does not count)."""
+    h: Harness = make_harness({**SETTINGS, "writes_per_user_per_minute": 1})
+    h.directory.set("user_a", [ExternalMembership(ORG, Role.ADMIN)])
+    limited = Sweep(h)
+    a = h.login("user_a")
+    counted = [op for op in _declaring("429") if op.method != "GET" and (op.method, op.template) not in NOT_COUNTED]
+    assert counted
+    first = counted[0]
+    assert h.client.request(first.method, _path(first), **_body(first), headers=a).status_code != 429  # spends it
+    for operation in counted:
+        response = limited(operation.method, _path(operation), 429, **_body(operation), headers=a)
+        assert response.json()["code"] == "RATE_LIMITED"

@@ -1,4 +1,4 @@
-"""Pure ASGI middleware: request correlation, security headers, body-size limit."""
+"""Pure ASGI middleware: request correlation, security headers, the 500 problem, body-size limit."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ import anyio
 from anyio.lowlevel import RunVar
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.kernel.http.problem import PayloadTooLargeError, internal_error_response
+from app.kernel.http.problem import PayloadTooLargeError, internal_error_response, payload_too_large_response
+from app.kernel.infrastructure.observability import tag_transaction
 from app.kernel.request_context import RequestTelemetry, request_id_var, request_telemetry_var
 
 logger = logging.getLogger("app.access")
@@ -34,17 +35,57 @@ SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
 )
 
 
+async def _answer_unhandled_exceptions(app: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
+    """Calls ``app``. An exception it raises is logged once and, while no response has started, answered with the
+    problem-details ``500`` through ``send``; it does not propagate. A response that already started cannot be
+    replaced: the server closes the connection when the app returns without finishing it."""
+    response_started = False
+
+    async def tracking_send(message: Message) -> None:
+        nonlocal response_started
+        if message["type"] == "http.response.start":
+            response_started = True
+        await send(message)
+
+    try:
+        await app(scope, receive, tracking_send)
+    except Exception as exc:
+        # The log record holds the exception type only (JsonFormatter), and
+        # error reporting scrubs the event; the message never reaches stdout.
+        errors_logger.error("unhandled_exception", exc_info=exc)
+        if not response_started:
+            await internal_error_response()(scope, receive, send)
+
+
+class UnhandledExceptionMiddleware:
+    """Turns an exception that no handler answered into the problem-details ``500`` (API-02).
+
+    The factory puts it directly inside CORS, so the ``500`` carries the CORS headers that any other response to the
+    same request carries: the app's origin may read it, and another origin gets no ``Access-Control-Allow-Origin``
+    (API-04). The request context middleware, outside CORS, adds the request ID and the security headers to it, and
+    converts what is raised outside this middleware, without the CORS headers."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        await _answer_unhandled_exceptions(self.app, scope, receive, send)
+
+
 class RequestContextMiddleware:
     """Assigns a request ID, adds security headers, and writes an access log line.
 
     The access log records method, route path, status, and duration only:
     no query strings, headers, or bodies.
 
-    It also turns an unhandled exception into the problem-details ``500``
-    here, inside the request context, so the response carries the request ID
-    and security headers. Starlette's own last-resort handler runs outside
-    every middleware, and the ASGI server would then print the raw exception
-    message, unredacted.
+    It also turns an exception raised outside ``UnhandledExceptionMiddleware``
+    into the problem-details ``500``, inside the request context, so the
+    response still carries the request ID and security headers. Starlette's
+    own last-resort handler runs outside every middleware, and the ASGI server
+    would then print the raw exception message, unredacted.
 
     Logs and error reports carry the request ID and, once the request is
     authenticated, the internal user and organization IDs (OBS-04, OBS-05).
@@ -89,24 +130,8 @@ class RequestContextMiddleware:
                 message["headers"] = headers
             await send(message)
 
-        response_started = False
-
-        async def tracking_send(message: Message) -> None:
-            nonlocal response_started
-            if message["type"] == "http.response.start":
-                response_started = True
-            await send_wrapper(message)
-
         try:
-            await self.app(scope, receive, tracking_send)
-        except Exception as exc:
-            # The log record holds the exception type only (JsonFormatter), and
-            # error reporting scrubs the event; the message never reaches stdout.
-            errors_logger.error("unhandled_exception", exc_info=exc)
-            if not response_started:
-                await internal_error_response()(scope, receive, send_wrapper)
-            # A response that already started cannot be replaced; the server
-            # closes the connection when the app returns without finishing it.
+            await _answer_unhandled_exceptions(self.app, scope, receive, send_wrapper)
         finally:
             route = scope.get("route")
             logger.info(
@@ -120,6 +145,7 @@ class RequestContextMiddleware:
             )
             if telemetry.unsent_telemetry and self._flush_telemetry is not None:
                 await self._flush(self._flush_telemetry)
+            tag_transaction()  # Sentry ends the request's transaction after the resets below, outside this middleware
             request_telemetry_var.reset(telemetry_token)
             request_id_var.reset(token)
 
@@ -151,7 +177,11 @@ class RequestContextMiddleware:
 
 
 class BodySizeLimitMiddleware:
-    """Rejects bodies above ``max_bytes`` using Content-Length and a streaming count (SEC-09)."""
+    """Rejects bodies above ``max_bytes`` using Content-Length and a streaming count (SEC-09).
+
+    Both arms answer the same 413 problem (``payload_too_large_response``): a declared length gets it from here,
+    before the app is called; a count that passes the limit raises ``PayloadTooLargeError`` into the app, whose
+    handler sends it. The factory puts CORS around this middleware, so either way it carries the CORS headers."""
 
     def __init__(self, app: ASGIApp, max_bytes: int) -> None:
         self.app = app
@@ -169,7 +199,7 @@ class BodySizeLimitMiddleware:
             except ValueError:
                 too_large = True
             if too_large:
-                await _reject(send)
+                await payload_too_large_response()(scope, receive, send)
                 return
 
         received = 0
@@ -184,20 +214,3 @@ class BodySizeLimitMiddleware:
             return message
 
         await self.app(scope, limited_receive, send)
-
-
-async def _reject(send: Send) -> None:
-    body = (
-        b'{"type":"about:blank","title":"Content Too Large","status":413,'
-        b'"code":"PAYLOAD_TOO_LARGE","detail":"The request body is too large.","request_id":'
-        + (f'"{request_id_var.get()}"' if request_id_var.get() else "null").encode()
-        + b"}"
-    )
-    await send(
-        {
-            "type": "http.response.start",
-            "status": 413,
-            "headers": [(b"content-type", b"application/problem+json"), (b"content-length", str(len(body)).encode())],
-        }
-    )
-    await send({"type": "http.response.body", "body": body})
