@@ -52,13 +52,14 @@ def seed_tenants(url: str, table: str) -> None:
 
     Each organization, and each user's personal space, gets ROWS rows. The rows
     are interleaved, so every heap page holds many tenants. Written as a
-    superuser, then analyzed. Deterministic (DB-09).
+    superuser, with the membership flag the application keeps, then analyzed.
+    Deterministic (DB-09).
     """
     target = sql.Identifier("app", table)
     with psycopg.connect(url, autocommit=True) as conn:
         conn.execute(
-            "INSERT INTO app.users (id, clerk_user_id) "
-            "SELECT id, 'user_plan_' || n FROM unnest(%s::uuid[]) WITH ORDINALITY AS t(id, n)",
+            "INSERT INTO app.users (id, clerk_user_id, has_memberships) "
+            "SELECT id, 'user_plan_' || n, true FROM unnest(%s::uuid[]) WITH ORDINALITY AS t(id, n)",
             (USERS,),
         )
         conn.execute(
@@ -110,13 +111,18 @@ def page_plan(
     The statement is the one the repository sends, recorded through a stand-in
     connection; the subplans left out are the policy's membership check.
     """
-    recorder = _StatementRecorder()
-    repository(cast(psycopg.Connection, recorder)).list(ctx, DEFAULT_PAGE_SIZE, after)
-    ((query, params),) = recorder.statements
+    ((query, params),) = sent_statements(lambda conn: repository(conn).list(ctx, DEFAULT_PAGE_SIZE, after))
     with transactions.as_tenant(ctx) as t:
         explained = t.repo.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query, params).fetchone()
     assert explained is not None
     return _main_path(explained[0][0]["Plan"])
+
+
+def sent_statements(send: Callable[[psycopg.Connection], object]) -> list[tuple[str, list[Any]]]:
+    """The statements ``send`` sends through the connection it is given, recorded, not run: each reads no rows."""
+    recorder = _StatementRecorder()
+    send(cast(psycopg.Connection, recorder))
+    return recorder.statements
 
 
 def _main_path(plan: dict[str, Any]) -> list[dict[str, Any]]:
@@ -129,6 +135,8 @@ def _main_path(plan: dict[str, Any]) -> list[dict[str, Any]]:
 
 class _StatementRecorder:
     """Stands in for a repository's connection and records the statements it sends."""
+
+    rowcount = 0  # recorded, not run: no row changed
 
     def __init__(self) -> None:
         self.statements: list[tuple[str, list[Any]]] = []

@@ -26,8 +26,9 @@ from tests.conftest import superuser_query
 
 pytestmark = pytest.mark.db
 
-# The tables PgKernelStore itself reads and writes: health, rate limits, the outbox, and job runs.
-KERNEL_TABLES = ("job_runs", "outbox", "rate_limit_counters")
+# The tables PgKernelStore itself reads and writes (health, rate limits, the outbox, and job runs), and the stored
+# responses of keyed creates.
+KERNEL_TABLES = ("idempotency_keys", "job_runs", "outbox", "rate_limit_counters")
 
 
 @pytest.fixture
@@ -58,9 +59,10 @@ def test_the_connection_description_lists_the_kernel_tables_a_database_lacks(db:
 def test_a_database_with_one_kernel_table_missing_lists_just_that_one(db: str, empty_url: str) -> None:
     """Every migration applied but the newest kernel one: what a deployment that skipped the last migration has."""
     superuser_query(empty_url, "CREATE SCHEMA app")
+    superuser_query(empty_url, "CREATE TABLE app.job_runs (id int)")
     superuser_query(empty_url, "CREATE TABLE app.outbox (id int)")
     superuser_query(empty_url, "CREATE TABLE app.rate_limit_counters (id int)")
-    assert describe_as(empty_url, "app_api").missing_tables == ("job_runs",)
+    assert describe_as(empty_url, "app_api").missing_tables == ("idempotency_keys",)
 
 
 def test_a_view_or_a_table_of_another_schema_does_not_stand_in_for_a_kernel_table(db: str, empty_url: str) -> None:

@@ -11,14 +11,24 @@ only transaction-local settings.
 A migration statement that waits for a table lock (held by running traffic)
 gives up after ``_LOCK_TIMEOUT`` instead of queueing every later query on that
 table behind it. Waiting for a concurrent run's advisory lock is not limited.
+
+``plan`` shows what ``migrate`` would do, and what would make it refuse, without
+taking the lock or writing anything. ``migrate`` also refuses two states that would
+otherwise go through without a word: a database the Supabase CLI migrated (its ledger
+is not ours, so every file would be applied again), and a migration that names an index
+a failed ``CREATE INDEX CONCURRENTLY`` left INVALID (``IF NOT EXISTS`` skips it, and the
+migration is recorded as applied).
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import re
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 import psycopg
 from psycopg import sql
@@ -69,6 +79,13 @@ END $$;
 _LOCK = "SELECT pg_advisory_xact_lock(hashtextextended('app_schema_migrations', 0))"
 _LOCK_TIMEOUT = "5s"
 _CONNECT_TIMEOUT_SECONDS = 10
+
+# The ledger of the Supabase CLI (``supabase db push``), which supabase/README.md forbids. Only its ``version``
+# column is read: the others vary with the CLI's version.
+_CLI_LEDGER_SCHEMA = "supabase_migrations"
+_CLI_LEDGER_TABLE = "schema_migrations"
+# How this role finds it: not there, there but unreadable (no privilege), or read.
+CliLedgerState = Literal["absent", "unreadable", "read"]
 
 
 class MigrationError(RuntimeError):
@@ -183,43 +200,296 @@ def discover(directory: Path | None = None) -> list[Migration]:
     return migrations
 
 
+def _read_ledger(conn: psycopg.Connection) -> dict[str, str]:
+    """The ledger as ``{version: checksum}``."""
+    rows = conn.execute("SELECT version, checksum FROM public.app_schema_migrations").fetchall()
+    return {str(version): str(checksum) for version, checksum in rows}
+
+
+def _table_exists(conn: psycopg.Connection, schema: str, table: str) -> bool:
+    # The catalog, not to_regclass(): that raises "permission denied" for a schema the role has no USAGE on.
+    row = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname = %s AND c.relname = %s AND c.relkind IN ('r', 'p'))",
+        (schema, table),
+    ).fetchone()
+    return bool(row and row[0])
+
+
+def _is_applied(migration: Migration, ledger: Mapping[str, str]) -> bool:
+    """True if ``migration`` is in ``ledger`` (version to checksum) unchanged, False if it is pending.
+
+    Raises ``MigrationError`` for a file the ledger contradicts: edited after it was applied (with its own message
+    when only the line endings changed), or new but numbered before the latest applied version. ``migrate`` asks it
+    under the lock for each file, and ``plan`` for each file in turn, so what one refuses the other reports.
+    """
+    known = ledger.get(migration.version)
+    if known is not None:
+        if known == migration.checksum:
+            return True
+        if ending := _line_endings_applied(migration.path, known):
+            raise MigrationError(
+                f"Migration {migration.path.name}: line endings changed since it was applied with "
+                f"{ending} (the text is the same, so it is not a new migration). Restore the {ending} "
+                "line endings, or set its checksum in public.app_schema_migrations to "
+                f"{migration.checksum} to keep the new ones."
+            )
+        raise MigrationError(
+            f"Migration {migration.path.name} was modified after being applied. "
+            "Create a new migration instead of editing an applied one."
+        )
+    latest = max(ledger, key=int, default=None)
+    if latest is not None and int(migration.version) < int(latest):
+        raise MigrationError(
+            f"Migration {migration.path.name} is numbered before {latest}, which is already applied. "
+            "Give it a version after the latest applied migration."
+        )
+    return False
+
+
+def _read_cli_ledger(conn: psycopg.Connection) -> tuple[CliLedgerState, frozenset[str]]:
+    """The versions in the Supabase CLI's ledger, or why there are none: it is absent, or this role cannot read it.
+
+    An unreadable ledger is not an error: this is a guard against a mistake, and a role that cannot see the CLI's
+    schema has not been shown to have made it.
+    """
+    if not _table_exists(conn, _CLI_LEDGER_SCHEMA, _CLI_LEDGER_TABLE):
+        return "absent", frozenset()
+    try:
+        with conn.transaction():  # a savepoint inside the caller's transaction: a refused read must not abort it
+            rows = conn.execute("SELECT version FROM supabase_migrations.schema_migrations").fetchall()
+    except (psycopg.errors.InsufficientPrivilege, psycopg.errors.UndefinedColumn):
+        return "unreadable", frozenset()
+    return "read", frozenset(str(version) for (version,) in rows)
+
+
+def _cli_overlap(files: Sequence[Migration], ledger: Collection[str], cli_versions: Collection[str]) -> tuple[str, ...]:
+    """The versions of ``files`` that the Supabase CLI's ledger lists and ``ledger`` (ours) lacks, in file order."""
+    return tuple(m.version for m in files if m.version in cli_versions and m.version not in ledger)
+
+
+def _cli_refusal(versions: Sequence[str]) -> str:
+    return (
+        f"The Supabase CLI's ledger ({_CLI_LEDGER_SCHEMA}.{_CLI_LEDGER_TABLE}) lists {len(versions)} of this "
+        f"repository's migrations that public.app_schema_migrations lacks: {', '.join(versions)}. The CLI recorded "
+        "them as applied to this database, so applying them again would fail on objects that already exist, or "
+        "create them twice. supabase/README.md forbids `supabase db push`: apply migrations only with "
+        "`pnpm db:migrate`. To keep this database, check that it holds what those files create and record each in "
+        "public.app_schema_migrations (its version and the SHA-256 of the file's bytes); otherwise start from an "
+        "empty one."
+    )
+
+
+def _invalid_indexes(conn: psycopg.Connection) -> list[str]:
+    """The names of the indexes in schema ``app`` that PostgreSQL marks invalid, in name order.
+
+    A ``CREATE INDEX CONCURRENTLY`` that fails (a duplicate under a unique index, a deadlock) leaves its index
+    behind, invalid: queries ignore it, writes still pay for it, and ``CREATE INDEX IF NOT EXISTS`` skips it. One
+    still being built shows here too. A partitioned table's own index is invalid until its partitions are attached,
+    by design (relkind ``I``), so only ordinary indexes count.
+    """
+    rows = conn.execute(
+        "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+        "JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname = 'app' AND c.relkind = 'i' AND NOT i.indisvalid ORDER BY c.relname"
+    ).fetchall()
+    return [str(name) for (name,) in rows]
+
+
+def _qualified(index: str) -> str:
+    """``app.<index>``, quoted where the name needs it: the message tells the owner to paste it into a DROP INDEX."""
+    if re.fullmatch(r"[a-z_][a-z0-9_]*", index):
+        return f"app.{index}"
+    return 'app."' + index.replace('"', '""') + '"'
+
+
+def _names_index(text: str, index: str) -> bool:
+    """True if ``text`` names the index ``app.<index>``: as a whole identifier, in any letter case, quoted or not,
+    with ``app.`` before it or without. ``public.<index>`` is another index, and ``<index>_2`` another name.
+
+    Comments and string literals count: a migration that mentions the index is one to look at.
+    """
+    pattern = rf'(?<![\w$])(?:(?P<schema>"[^"]*"|[\w$]+)\s*\.\s*)?"?{re.escape(index)}"?(?![\w$])'
+    return any(
+        (found["schema"] or "app").strip('"').lower() == "app" for found in re.finditer(pattern, text, re.IGNORECASE)
+    )
+
+
+def _refuse_invalid_index(migration: Migration, text: str, invalid: Sequence[str]) -> None:
+    """Raise ``MigrationError`` if ``text``, the pending ``migration``, names an index of ``invalid``.
+
+    Its ``CREATE INDEX IF NOT EXISTS`` would skip the broken index and the migration would be recorded as applied,
+    with a table that has no index the planner can use.
+    """
+    for index in invalid:
+        if _names_index(text, index):
+            qualified = _qualified(index)
+            raise MigrationError(
+                f"Migration {migration.path.name} names the index {qualified}, which is INVALID in this database: an "
+                "earlier CREATE INDEX CONCURRENTLY failed and left it behind, so queries ignore it while writes "
+                "still pay for it, and CREATE INDEX IF NOT EXISTS would skip it and record this migration as "
+                f"applied. Drop it with `DROP INDEX CONCURRENTLY {qualified};`, build it again, and run the "
+                "migrations again. A CREATE INDEX CONCURRENTLY that is still running shows as INVALID too: let a "
+                "running build finish first."
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class MigrationPlan:
+    """What ``migrate`` would do, as ``plan`` found the database: a snapshot, not a promise.
+
+    ``problems`` are the messages ``migrate`` would raise, in the order it would meet them (it stops at the first,
+    the plan lists them all), and ``migrate`` refuses exactly when there is one: first the Supabase CLI's ledger, then
+    the files in turn, each one the ledger contradicts or one that is pending and names an INVALID index.
+
+    ``applied`` counts the files the ledger holds with their checksum, and ``pending`` names the files it has no
+    row for, in the order ``migrate`` applies them. A file with a problem of its own (edited after it was applied,
+    numbered before the latest applied one) is in neither.
+
+    ``orphans`` (ledger versions with no file here) and ``invalid_indexes`` (every invalid index in schema ``app``,
+    as ``app.<name>``) are warnings: they do not stop ``migrate``. ``cli_ledger`` is how the Supabase CLI's ledger was
+    found, and ``cli_overlap`` the versions it lists that are ours and that our ledger lacks.
+    """
+
+    applied: int
+    pending: tuple[str, ...]
+    problems: tuple[str, ...]
+    orphans: tuple[str, ...]
+    invalid_indexes: tuple[str, ...]
+    cli_ledger: CliLedgerState
+    cli_overlap: tuple[str, ...]
+
+    def report(self) -> str:
+        """The plan as ``migrate --plan`` prints it: counts, file names, versions and index names. Never a URL."""
+        lines = [f"Applied: {self.applied}", f"Pending: {len(self.pending)}", *(f"  {name}" for name in self.pending)]
+        if self.problems:
+            lines += [f"Problems (migrate would refuse): {len(self.problems)}", *(f"  - {p}" for p in self.problems)]
+        warnings = self._warnings()
+        if warnings:
+            lines += [f"Warnings (migrate goes on): {len(warnings)}", *(f"  - {w}" for w in warnings)]
+        lines.append(f"Supabase CLI ledger ({_CLI_LEDGER_SCHEMA}.{_CLI_LEDGER_TABLE}): {self._cli_ledger_line()}")
+        return "\n".join(lines)
+
+    def _warnings(self) -> list[str]:
+        warnings: list[str] = []
+        if self.orphans:
+            warnings.append(
+                f"public.app_schema_migrations has versions with no migration file here: {', '.join(self.orphans)}. "
+                "This checkout is older than the database, or a file was deleted."
+            )
+        if self.invalid_indexes:
+            warnings.append(
+                f"Schema app has INVALID indexes: {', '.join(self.invalid_indexes)}. Queries ignore an invalid index "
+                "and writes still pay for it: drop it with DROP INDEX CONCURRENTLY and build it again, or let the "
+                "CREATE INDEX CONCURRENTLY that is still running finish."
+            )
+        return warnings
+
+    def _cli_ledger_line(self) -> str:
+        if self.cli_ledger == "absent":
+            return "not present."
+        if self.cli_ledger == "unreadable":
+            return "present, but this role cannot read it, so it was not checked."
+        if self.cli_overlap:
+            return (
+                f"present; {len(self.cli_overlap)} of its versions are ours and missing from "
+                "public.app_schema_migrations (see the problems)."
+            )
+        return "present, and it lists nothing of ours that public.app_schema_migrations lacks."
+
+
+def _plan_from(
+    files: Sequence[Migration],
+    ledger: Mapping[str, str],
+    cli_ledger: CliLedgerState,
+    cli_versions: Collection[str],
+    invalid: Sequence[str],
+) -> MigrationPlan:
+    """The plan for ``files`` against a database in this state: ``migrate``'s walk, without its writes.
+
+    It asks each file the questions ``migrate`` asks, in its order, with the ledger as ``migrate`` would have it by
+    then: a file ``migrate`` would apply is in the ledger for the files after it. It does not stop at the first
+    problem, as ``migrate`` does, but lists them all.
+    """
+    problems: list[str] = []
+    overlap = _cli_overlap(files, ledger, cli_versions)
+    if overlap:
+        problems.append(_cli_refusal(overlap))
+    walked = dict(ledger)
+    applied = 0
+    pending: list[str] = []
+    for migration in files:
+        try:
+            done = _is_applied(migration, walked)
+        except MigrationError as problem:
+            problems.append(str(problem))
+            continue
+        if done:
+            applied += 1
+            continue
+        pending.append(migration.path.name)
+        walked[migration.version] = migration.checksum
+        try:
+            _refuse_invalid_index(migration, migration.path.read_text(encoding="utf-8"), invalid)
+        except MigrationError as problem:
+            problems.append(str(problem))
+    versions = {m.version for m in files}
+    return MigrationPlan(
+        applied=applied,
+        pending=tuple(pending),
+        problems=tuple(problems),
+        orphans=tuple(sorted((v for v in ledger if v not in versions), key=int)),
+        invalid_indexes=tuple(_qualified(index) for index in invalid),
+        cli_ledger=cli_ledger,
+        cli_overlap=overlap,
+    )
+
+
+def plan(url: str, directory: Path | None = None) -> MigrationPlan:
+    """What ``migrate`` would do against ``url``, and what would make it refuse, without changing anything.
+
+    One read-only transaction (a single snapshot of the ledger, the Supabase CLI's ledger and the indexes), no
+    advisory lock, and no ledger DDL: a database without the ledger has every migration pending, and none is created.
+    It is a snapshot all the same: a run that starts as this returns changes the answer, and nothing here holds it back.
+    """
+    files = discover(directory)
+    with _connect(url) as conn:
+        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+        conn.read_only = True
+        conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")  # a lock held on the ledger must not hang the plan
+        ledger = _read_ledger(conn) if _table_exists(conn, "public", "app_schema_migrations") else {}
+        cli_ledger, cli_versions = _read_cli_ledger(conn)
+        invalid = _invalid_indexes(conn)
+    return _plan_from(files, ledger, cli_ledger, cli_versions, invalid)
+
+
 def migrate(url: str, directory: Path | None = None) -> list[str]:
-    """Apply pending migrations in order, each in its own transaction."""
+    """Apply pending migrations in order, each in its own transaction.
+
+    Refuses with ``MigrationError``, before it applies anything, when the Supabase CLI's ledger lists a migration of
+    ours that our ledger lacks. Stops at, and does not apply, a file the ledger contradicts (``_is_applied``) and a
+    pending migration that names an INVALID index (``_refuse_invalid_index``). ``plan`` reports all of these.
+    """
+    files = discover(directory)  # the CLI-ledger check below needs the versions before the first migration
     applied_now: list[str] = []
     with _connect(url, autocommit=True) as conn:
         with conn.transaction():
             conn.execute(_LOCK)
             conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
             conn.execute(_LEDGER_DDL)
-        for migration in discover(directory):
+            _, cli_versions = _read_cli_ledger(conn)
+            if overlap := _cli_overlap(files, _read_ledger(conn), cli_versions):
+                raise MigrationError(_cli_refusal(overlap))
+        for migration in files:
             with conn.transaction():
                 # Serializes concurrent runs; the ledger is re-read under the lock.
                 conn.execute(_LOCK)
-                rows = conn.execute("SELECT version, checksum FROM public.app_schema_migrations").fetchall()
-                applied: dict[str, str] = {str(version): str(checksum) for version, checksum in rows}
-                known = applied.get(migration.version)
-                if known is not None:
-                    if known != migration.checksum:
-                        if ending := _line_endings_applied(migration.path, known):
-                            raise MigrationError(
-                                f"Migration {migration.path.name}: line endings changed since it was applied with "
-                                f"{ending} (the text is the same, so it is not a new migration). Restore the {ending} "
-                                "line endings, or set its checksum in public.app_schema_migrations to "
-                                f"{migration.checksum} to keep the new ones."
-                            )
-                        raise MigrationError(
-                            f"Migration {migration.path.name} was modified after being applied. "
-                            "Create a new migration instead of editing an applied one."
-                        )
+                if _is_applied(migration, _read_ledger(conn)):
                     continue
-                latest = max(applied, key=int, default=None)
-                if latest is not None and int(migration.version) < int(latest):
-                    raise MigrationError(
-                        f"Migration {migration.path.name} is numbered before {latest}, which is already applied. "
-                        "Give it a version after the latest applied migration."
-                    )
+                text = migration.path.read_text(encoding="utf-8")
+                _refuse_invalid_index(migration, text, _invalid_indexes(conn))
                 conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")  # after the advisory lock
-                conn.execute(migration.path.read_text(encoding="utf-8"))
+                conn.execute(text)
                 conn.execute(
                     "INSERT INTO public.app_schema_migrations (version, checksum) VALUES (%s, %s)",
                     (migration.version, migration.checksum),

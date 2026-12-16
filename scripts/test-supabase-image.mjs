@@ -13,7 +13,7 @@
  * 2. checks what the migrations must leave behind: the migration ledger and
  *    schema `app` are out of reach of the three client roles, the runtime
  *    roles have the attributes DEC-008 requires, and `lock_my_membership` is
- *    owned by app_worker;
+ *    owned by app_membership_lock, a NOLOGIN role of its own (DB-06);
  * 3. runs `api-login`, then shows that app_login can switch into the runtime
  *    roles but, outside them, reads nothing in schema `app`, that the API's
  *    startup check accepts it, and that it refuses the schema owner `postgres`;
@@ -178,13 +178,13 @@ try {
   ); // fmt: skip
   expect("anon, authenticated, and service_role reach neither the ledger nor schema app", reachable, "");
   expect(
-    "the runtime and login roles have no unsafe attribute",
+    "the runtime, login, and lock owner roles have no unsafe attribute",
     await psql(
       "postgres", password,
       `SELECT string_agg(concat_ws(':', rolname, rolcanlogin, rolinherit, rolsuper, rolbypassrls, rolcreaterole), ',' ORDER BY rolname)
-       FROM pg_roles WHERE rolname IN ('app_api', 'app_worker', 'app_login')`,
+       FROM pg_roles WHERE rolname IN ('app_api', 'app_worker', 'app_login', 'app_membership_lock')`,
     ),
-    "app_api:f:f:f:f:f,app_login:f:f:f:f:f,app_worker:f:f:f:f:f",
+    "app_api:f:f:f:f:f,app_login:f:f:f:f:f,app_membership_lock:f:f:f:f:f,app_worker:f:f:f:f:f",
   ); // fmt: skip
   expect(
     "app_login is a member of app_api and app_worker only",
@@ -195,9 +195,9 @@ try {
     "app_api,app_worker",
   ); // fmt: skip
   expect(
-    "lock_my_membership is owned by app_worker",
+    "lock_my_membership is owned by app_membership_lock",
     await psql("postgres", password, "SELECT pg_get_userbyid(proowner) FROM pg_proc WHERE oid = 'app.lock_my_membership(uuid)'::regprocedure"),
-    "app_worker",
+    "app_membership_lock",
   ); // fmt: skip
 
   console.log("\n== The runtime login");
@@ -241,7 +241,7 @@ finally:
 
   console.log("\n== API database tests on the image");
   const selection = pytestArgs.length ? pytestArgs : ["-m", "db"];
-  const output = await run("uv", ["run", "--frozen", "pytest", "-q", "-p", "no:cacheprovider", ...selection], {
+  const output = await run("uv", ["run", "--frozen", "pytest", "-q", "-p", "no:cacheprovider", "-n", "auto", "--maxprocesses", "4", ...selection], {
     cwd: api,
     env: { TEST_DATABASE_URL: url },
     echo: true,

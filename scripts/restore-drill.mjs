@@ -10,7 +10,7 @@
  * restoring role is not a superuser (Supabase's postgres): without owners
  * (pg_restore --no-owner, so the restoring role owns everything), then
  * supabase/restore/post-restore.sql, which hands the SECURITY DEFINER function
- * back to app_worker. app_login's password is not in a dump: run
+ * back to app_membership_lock. app_login's password is not in a dump: run
  * `pnpm db:api-login` against the restored database.
  * It verifies per-table row counts and content checksums, row-level-security
  * flags, owners, privileges, policies, role attributes, and the migration
@@ -42,10 +42,10 @@ const DUMP = "/tmp/restore-drill.dump";
 const TARGET = `restore-drill-${process.pid}-${randomBytes(4).toString("hex")}`;
 const READY_TIMEOUT_MS = 60_000;
 
-// Mirrors the role blocks of supabase/migrations/20261014000001_core_schema.sql
-// and 20261030000010_app_login_role.sql. Keep them in step; the _roles
-// fingerprint below fails the drill if the attributes or memberships drift
-// from what the migrations produce.
+// Mirrors the role blocks of supabase/migrations/20261014000001_core_schema.sql,
+// 20261030000010_app_login_role.sql, and 20261212000100_narrower_runtime_privileges.sql.
+// Keep them in step; the _roles fingerprint below fails the drill if the
+// attributes or memberships drift from what the migrations produce.
 const ROLES_SQL = `
 DO $$
 BEGIN
@@ -66,6 +66,14 @@ BEGIN
 END
 $$;
 GRANT app_api, app_worker TO app_login;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_membership_lock') THEN
+    CREATE ROLE app_membership_lock NOLOGIN NOINHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION;
+  END IF;
+  EXECUTE format('GRANT app_membership_lock TO %I', current_user);
+END
+$$;
 `;
 
 // Steps run asynchronously, so a signal is handled when it arrives: it aborts
@@ -149,19 +157,23 @@ async function fingerprint(exec) {
     "SELECT string_agg(c.relname || ':' || c.relrowsecurity || ':' || c.relforcerowsecurity, ',' ORDER BY c.relname) " +
       "FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'app' AND c.relkind = 'r'",
   );
-  // Grants on every relation and function in schema app, and on the schema.
+  // Grants on every relation, column, and function in schema app, and on the schema. Column grants count: the
+  // worker may update four columns of app.users, and app.lock_my_membership's owner reads a few columns only.
   const acl = (column) => `coalesce((SELECT string_agg(a::text, ' ' ORDER BY a::text) FROM unnest(${column}) a), '-')`;
   result._privileges = await psql(
     exec,
     "SELECT string_agg(name || '=' || acl, ',' ORDER BY name) FROM (" +
       `SELECT c.relname::text AS name, ${acl("c.relacl")} AS acl FROM pg_class c ` +
       "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'app' " +
+      `UNION ALL SELECT 'column ' || c.relname::text || '.' || a.attname::text, ${acl("a.attacl")} FROM pg_attribute a ` +
+      "JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace " +
+      "WHERE n.nspname = 'app' AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL " +
       `UNION ALL SELECT p.oid::regprocedure::text, ${acl("p.proacl")} FROM pg_proc p ` +
       "JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'app' " +
       `UNION ALL SELECT 'schema app', ${acl("nspacl")} FROM pg_namespace WHERE nspname = 'app') x`,
   );
   // Owners matter: app.lock_my_membership is SECURITY DEFINER and must stay
-  // owned by app_worker, not by whichever role ran the restore (post-restore.sql).
+  // owned by app_membership_lock, not by whichever role ran the restore (post-restore.sql).
   result._owners = await psql(
     exec,
     "SELECT string_agg(name || '=' || owner, ',' ORDER BY name) FROM (" +
@@ -187,7 +199,8 @@ async function fingerprint(exec) {
       "(SELECT string_agg(m.rolname, '+' ORDER BY m.rolname) FROM pg_auth_members a JOIN pg_roles m ON m.oid = a.member " +
       "WHERE a.roleid = r.oid), " +
       "(SELECT string_agg(g.rolname, '+' ORDER BY g.rolname) FROM pg_auth_members a JOIN pg_roles g ON g.oid = a.roleid " +
-      "WHERE a.member = r.oid)), ',' ORDER BY r.rolname) FROM pg_roles r WHERE r.rolname IN ('app_api', 'app_worker', 'app_login')",
+      "WHERE a.member = r.oid)), ',' ORDER BY r.rolname) FROM pg_roles r " +
+      "WHERE r.rolname IN ('app_api', 'app_worker', 'app_login', 'app_membership_lock')",
   );
   result._migrations = await psql(
     exec,
@@ -263,7 +276,7 @@ try {
   await psql(target, ROLES_SQL);
   // The procedure for any target, including one where the restoring role is not a superuser: no owners
   // (everything belongs to the restoring role, as it does at the source), then the hand-over of the one function
-  // that must belong to app_worker. Both in a transaction each, and either failing stops the drill.
+  // that must belong to app_membership_lock. Both in a transaction each, and either failing stops the drill.
   await target(["pg_restore", "-U", "postgres", "-d", DB, "--no-owner", "--exit-on-error", "--single-transaction", DUMP]);
   await target(
     ["psql", "-U", "postgres", "-d", DB, "-v", "ON_ERROR_STOP=1", "--single-transaction", "-q", "-f", "-"],

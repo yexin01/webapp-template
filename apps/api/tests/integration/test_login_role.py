@@ -269,15 +269,18 @@ def test_the_migration_role_can_leave_the_runtime_role_and_read_everything(seede
 
 def test_the_login_role_can_still_switch_to_the_worker_role(seeded: str) -> None:
     """The limit of this design, stated: the worker role's policies let every row through, and SET ROLE is
-    allowed to app_login. Code that runs arbitrary SQL can read across tenants this way; a second login role that
-    is a member of app_worker only (and a second pool) would close it."""
+    allowed to app_login. Code that runs arbitrary SQL can read across tenants this way, every organization's
+    memberships among them; a second login role that is a member of app_worker only (and a second pool) would close
+    it. A tenant's resources are out of that reach: the worker holds no privilege on them (DB-11)."""
     with (
         login_role(seeded) as (role, password),
         psycopg.connect(login_url(seeded, role, password)) as conn,
         conn.transaction(),
     ):
         conn.execute("SET LOCAL ROLE app_worker")
-        assert count_projects(conn) == (4,)
+        assert conn.execute("SELECT count(*) FROM app.organization_memberships").fetchone() == (3,)
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
+            count_projects(conn)
 
 
 # -- Refusing a privileged login ---------------------------------------------------------------

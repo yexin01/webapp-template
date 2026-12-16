@@ -22,6 +22,11 @@ INSERT INTO app.organization_memberships (org_id, user_id, role) VALUES
   ('00000000-0000-4000-8000-0000000a0002', '00000000-0000-4000-8000-0000000000b0', 'admin')
 ON CONFLICT (org_id, user_id) DO NOTHING;
 
+-- The flag the application keeps on every user who holds a membership (the reconcile-memberships job reads it).
+UPDATE app.users u SET has_memberships = true
+WHERE NOT u.has_memberships
+  AND EXISTS (SELECT 1 FROM app.organization_memberships m WHERE m.user_id = u.id);
+
 INSERT INTO app.projects (id, org_id, owner_user_id, created_by, name, created_at) VALUES
   ('00000000-0000-4000-8000-000000000101', NULL, '00000000-0000-4000-8000-00000000a11c', '00000000-0000-4000-8000-00000000a11c', 'Alice personal project', '2026-01-01T00:00:00Z'),
   ('00000000-0000-4000-8000-000000000102', NULL, '00000000-0000-4000-8000-0000000000b0', '00000000-0000-4000-8000-0000000000b0', 'Bob personal project', '2026-01-01T00:00:00Z'),

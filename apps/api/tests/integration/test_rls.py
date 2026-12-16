@@ -6,14 +6,18 @@ prove the database enforces isolation on its own.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
+from app.doctor import WORKER_EVENT_TYPES, declared_event_types, request_event_types
 from app.kernel.infrastructure import migrations
+from app.kernel.infrastructure.store import refused_outbox_event_types
 from tests.conftest import superuser_query
 
 pytestmark = pytest.mark.db
@@ -382,7 +386,7 @@ def test_every_app_table_has_forced_rls(seeded: str) -> None:
         psycopg.connect(seeded)
         .execute(
             "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity FROM pg_class c "
-            "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'app' AND c.relkind = 'r'"
+            "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'app' AND c.relkind IN ('r', 'p')"
         )
         .fetchall()
     )
@@ -396,6 +400,101 @@ def test_membership_lock_only_returns_callers_role(seeded: str) -> None:
         assert conn.execute("SELECT app.lock_my_membership(%s)", (GLOBEX,)).fetchone() == ("admin",)
     with as_role(seeded, "app_api", user_id=ALICE) as conn:
         assert conn.execute("SELECT app.lock_my_membership(%s)", (GLOBEX,)).fetchone() == (None,)
+
+
+# The NOLOGIN role that owns app.lock_my_membership, whose rights the function runs with (DB-06).
+LOCK_OWNER = "app_membership_lock"
+
+
+@pytest.mark.parametrize(
+    ("context", "memberships", "organizations"),
+    [
+        pytest.param({"user_id": BOB}, [(ACME, "member"), (GLOBEX, "admin")], [(ACME,), (GLOBEX,)], id="bob"),
+        pytest.param({"user_id": ALICE}, [(ACME, "admin")], [(ACME,)], id="alice"),
+        pytest.param({"user_id": ALICE, "org_id": GLOBEX}, [(ACME, "admin")], [(ACME,)], id="alice-naming-globex"),
+        pytest.param({}, [], [], id="no-context"),
+    ],
+)
+def test_the_membership_lock_owner_reads_only_the_callers_memberships(
+    seeded: str, context: dict[str, str], memberships: list[tuple[str, str]], organizations: list[tuple[str]]
+) -> None:
+    """DB-07 for the policies of the function's owner: the function locks the caller's own membership, so its owner
+    reads the caller's memberships and their organizations, and nothing of anyone else's."""
+    with as_role(seeded, LOCK_OWNER, **context) as conn:
+        assert conn.execute("SELECT org_id::text, role FROM app.organization_memberships ORDER BY 1").fetchall() == (
+            memberships
+        )
+        assert conn.execute("SELECT id::text FROM app.organizations ORDER BY 1").fetchall() == organizations
+
+
+def test_the_membership_lock_owner_can_lock_a_membership_but_never_change_one(seeded: str) -> None:
+    """FOR SHARE needs UPDATE on a column of the row, so the owner holds one (verified_at); its UPDATE policy lets
+    it lock the caller's own rows and refuses every new row, so no membership can be changed through it."""
+    lock = "SELECT role FROM app.organization_memberships WHERE org_id = %s AND user_id = %s FOR SHARE"
+    with as_role(seeded, LOCK_OWNER, user_id=BOB) as conn:
+        assert conn.execute(lock, (ACME, BOB)).fetchall() == [("member",)]
+        assert conn.execute(lock, (ACME, ALICE)).fetchall() == []  # another user's membership: wrong context
+    with as_role(seeded, LOCK_OWNER) as conn:
+        assert conn.execute(lock, (ACME, BOB)).fetchall() == []  # no context
+    with (
+        pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level security"),
+        as_role(seeded, LOCK_OWNER, user_id=BOB) as conn,
+    ):
+        conn.execute("UPDATE app.organization_memberships SET verified_at = now() WHERE user_id = %s", (BOB,))
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), as_role(seeded, LOCK_OWNER, user_id=BOB) as conn:
+        conn.execute("UPDATE app.organization_memberships SET role = 'admin' WHERE user_id = %s", (BOB,))
+
+
+# What the owner may do to schema app and to its tables, columns and sequences, however it was granted: read the columns
+# the function reads, UPDATE the one column that lets it lock a row FOR SHARE, and use the schema.
+LOCK_OWNER_PRIVILEGES = [
+    ("app.organization_memberships.org_id", "SELECT"),
+    ("app.organization_memberships.role", "SELECT"),
+    ("app.organization_memberships.user_id", "SELECT"),
+    ("app.organization_memberships.verified_at", "UPDATE"),
+    ("app.organizations.deleted_at", "SELECT"),
+    ("app.organizations.id", "SELECT"),
+    ("schema app", "USAGE"),
+]
+
+
+def test_the_membership_lock_owner_holds_only_what_the_function_reads(db: str) -> None:
+    """The policies above limit the rows; this limits the rest, which they do not: row-level security filters none of
+    TRUNCATE, TRIGGER and REFERENCES, CREATE on the schema adds objects, and a default privilege reaches tables made
+    later. The owner is a member of no role, so nothing reaches it through another role either."""
+    held_anywhere = superuser_query(
+        db,
+        """
+        SELECT 'app.' || c.relname::text || '.' || a.attname::text, p.privilege
+        FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+        CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) AS p(privilege)
+        WHERE c.relnamespace = 'app'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+          AND has_column_privilege(%s, c.oid, a.attnum, p.privilege)
+        UNION ALL
+        SELECT 'app.' || c.relname::text, p.privilege
+        FROM pg_class c CROSS JOIN unnest(ARRAY['DELETE', 'TRUNCATE', 'TRIGGER']) AS p(privilege)
+        WHERE c.relnamespace = 'app'::regnamespace AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+          AND has_table_privilege(%s, c.oid, p.privilege)
+        UNION ALL
+        SELECT 'app.' || c.relname::text, p.privilege
+        FROM pg_class c CROSS JOIN unnest(ARRAY['USAGE', 'SELECT', 'UPDATE']) AS p(privilege)
+        WHERE c.relnamespace = 'app'::regnamespace
+          AND CASE WHEN c.relkind = 'S' THEN has_sequence_privilege(%s, c.oid, p.privilege) END
+        UNION ALL
+        SELECT 'schema app', p.privilege FROM unnest(ARRAY['USAGE', 'CREATE']) AS p(privilege)
+        WHERE has_schema_privilege(%s, 'app', p.privilege)
+        UNION ALL
+        SELECT 'default privileges', a.privilege_type
+        FROM pg_default_acl d CROSS JOIN LATERAL aclexplode(d.defaclacl) a WHERE a.grantee = %s::regrole::oid
+        ORDER BY 1, 2
+        """,
+        (LOCK_OWNER,) * 5,
+    )
+    assert held_anywhere == LOCK_OWNER_PRIVILEGES
+    member_of = superuser_query(
+        db, "SELECT roleid::regrole::text FROM pg_auth_members WHERE member = %s::regrole::oid", (LOCK_OWNER,)
+    )
+    assert member_of == []
 
 
 @pytest.mark.parametrize(
@@ -536,24 +635,33 @@ def test_the_runtime_roles_hold_no_privilege_that_row_level_security_does_not_fi
     assert offending == []
 
 
+def public_grants(db: str, schema: str) -> list[tuple[Any, ...]]:
+    """What PUBLIC holds on ``schema`` and on each relation in it."""
+    return superuser_query(
+        db,
+        """
+        SELECT 'relation ' || n.nspname::text || '.' || c.relname::text, a.privilege_type
+        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        CROSS JOIN LATERAL aclexplode(c.relacl) a
+        WHERE n.nspname = %s AND a.grantee = 0
+        UNION ALL
+        SELECT 'schema ' || n.nspname::text, a.privilege_type
+        FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
+        WHERE n.nspname = %s AND a.grantee = 0
+        ORDER BY 1, 2
+        """,
+        (schema, schema),
+    )
+
+
 def test_public_holds_nothing_in_app(db: str) -> None:
     """Granted to PUBLIC, a privilege reaches every role on the server, the client roles of a hosted project among
     them. The schema grants PUBLIC nothing either, which keeps its functions out of reach."""
-    granted = superuser_query(
-        db,
-        """
-        SELECT 'relation app.' || c.relname::text, a.privilege_type
-        FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        CROSS JOIN LATERAL aclexplode(c.relacl) a
-        WHERE n.nspname = 'app' AND a.grantee = 0
-        UNION ALL
-        SELECT 'schema app', a.privilege_type
-        FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
-        WHERE n.nspname = 'app' AND a.grantee = 0
-        ORDER BY 1, 2
-        """,
+    # The control: PUBLIC holds USAGE on pg_catalog and SELECT on its catalogs, so the query sees PUBLIC's grants.
+    assert {("schema pg_catalog", "USAGE"), ("relation pg_catalog.pg_class", "SELECT")} <= set(
+        public_grants(db, "pg_catalog")
     )
-    assert granted == []
+    assert public_grants(db, "app") == []
 
 
 @pytest.mark.parametrize(
@@ -573,3 +681,213 @@ def test_the_audit_trail_and_the_outbox_grant_exactly_what_the_design_needs(
 ) -> None:
     """The worker's policies let every row through, so for these tables the grant is the only limit."""
     assert held(db, role, table) == allowed
+
+
+# -- What the worker role reaches (DB-11) ---------------------------------------------------------------------------
+# No webhook, job, synchronization or outbox handler reads a tenant's resources, and of a user the worker writes three
+# stamps and the deletion mark, and nothing else. The worker's policies let every row through, so its grants are all
+# that limits what SQL run as the worker can reach.
+
+
+def tenant_tables(url: str) -> list[str]:
+    """Tables shaped like app.projects, whose rows belong to one user or one organization: the example module's, and
+    each one the module template makes (a generated module's is in the catalog when `pnpm test:new-module` runs)."""
+    rows = superuser_query(
+        url,
+        """
+        SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'app' AND c.relkind IN ('r', 'p')
+          AND (SELECT count(*) FROM pg_attribute a
+               WHERE a.attrelid = c.oid AND a.attname IN ('org_id', 'owner_user_id') AND NOT a.attisdropped) = 2
+        ORDER BY 1
+        """,
+    )
+    return [str(table) for (table,) in rows]
+
+
+def test_the_worker_role_reaches_no_tenant_resource(db: str) -> None:
+    tables = tenant_tables(db)
+    assert "projects" in tables  # the example module's table: the test cannot pass by finding nothing
+    assert {table: held(db, "app_worker", table) for table in tables} == {table: set() for table in tables}
+    policies = superuser_query(
+        db,
+        """
+        SELECT c.relname::text, p.polname::text FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+        WHERE c.relnamespace = 'app'::regnamespace AND c.relname = ANY (%s::text[])
+          AND 'app_worker'::regrole::oid = ANY (p.polroles)
+        """,
+        (tables,),
+    )
+    assert policies == []
+
+
+def test_the_worker_role_cannot_read_a_tenants_projects(seeded: str) -> None:
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), as_role(seeded, "app_worker") as conn:
+        conn.execute("SELECT count(*) FROM app.projects")
+
+
+# What the worker writes of a user (identity/adapters/repository.py): when a membership read was taken and whether the
+# user then holds a membership (a refresh, a user's deletion), when the reconcile job last tried the user, and when the
+# user was deleted (the mark that refuses the user's remaining tokens, migration 20261216000100).
+WORKER_USER_COLUMNS = ["deleted_at", "has_memberships", "memberships_checked_at", "memberships_verified_at"]
+
+
+def test_the_worker_role_may_change_only_the_users_columns_it_writes(db: str) -> None:
+    updatable = superuser_query(
+        db,
+        """
+        SELECT a.attname::text FROM pg_attribute a
+        WHERE a.attrelid = 'app.users'::regclass AND a.attnum > 0 AND NOT a.attisdropped
+          AND has_column_privilege('app_worker', a.attrelid, a.attnum, 'UPDATE')
+        ORDER BY 1
+        """,
+    )
+    assert [column for (column,) in updatable] == WORKER_USER_COLUMNS
+
+
+def test_the_worker_role_writes_a_users_stamps_but_not_who_the_user_is(seeded: str) -> None:
+    """The permitted case in the shapes the code uses, a refresh's row lock among them, next to the denial: the
+    external user ID ties the row, and every row that references it, to a Clerk account."""
+    with as_role_rolled_back(seeded, "app_worker") as conn:
+        locked = conn.execute("SELECT memberships_verified_at FROM app.users WHERE id = %s FOR NO KEY UPDATE", (BOB,))
+        assert locked.rowcount == 1
+        stamped = conn.execute(
+            "UPDATE app.users SET memberships_verified_at = now(), memberships_checked_at = now(), "
+            "has_memberships = true WHERE id = %s",
+            (BOB,),
+        )
+        assert stamped.rowcount == 1
+    with pytest.raises(psycopg.errors.InsufficientPrivilege), as_role(seeded, "app_worker") as conn:
+        conn.execute("UPDATE app.users SET clerk_user_id = 'user_seed_mallory' WHERE id = %s", (BOB,))
+
+
+# -- Which events a request may append (DB-06) ----------------------------------------------------------------------
+# Handlers act on an event after commit, as the worker: billing ends the subscription of the user an
+# identity.user_deleted names. So app_api may append only the event types requests record: the outbox insert policy
+# for app_api lists them, and each module made with `pnpm new:module` adds a policy that lists its own. The declared
+# types, and those only system work records (WORKER_EVENT_TYPES), come from the doctor, which compares them with the
+# policies too (`pnpm check:setup`, decided by the owner on 2026-12-16).
+
+REQUEST_EVENT_TYPES = sorted(request_event_types())
+
+
+def appends(
+    url: str,
+    event_type: str,
+    *,
+    context: dict[str, str] | None = None,
+    payload: dict[str, Any] | None = None,
+    status: str = "pending",
+    attempts: int = 0,
+) -> bool:
+    """Whether app_api in ``context`` (Alice's personal context unless given) may append this event. Nothing is kept."""
+    with as_role_rolled_back(url, "app_api", **({"user_id": ALICE} if context is None else context)) as conn:
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO app.outbox (id, event_type, payload, status, attempts) "
+                    "VALUES (gen_random_uuid(), %s, %s, %s, %s)",
+                    (event_type, Jsonb(payload or {}), status, attempts),
+                )
+        except psycopg.errors.InsufficientPrivilege:
+            return False
+    return True
+
+
+# What the CHECK on app.outbox.event_type allows. A type outside it is refused by that constraint whatever the
+# policies say, so it would show nothing about them.
+EVENT_TYPE_FORMAT = re.compile(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*")
+
+
+def near_misses(event_type: str) -> set[str]:
+    """Types that a pattern, a prefix, a suffix or a range would let through with ``event_type``: a policy that lists
+    the type refuses each, one written as LIKE 'projects.%' or as an unanchored match does not."""
+    namespace, name = event_type.split(".")
+    return {
+        f"{namespace}.forged",
+        f"forged.{name}",
+        f"{namespace}.{name}x",
+        f"{namespace}.x{name}",
+        f"{namespace}x.{name}",
+        f"x{namespace}.{name}",
+    }
+
+
+def test_a_request_may_append_only_the_event_types_requests_record(db: str) -> None:
+    """Every event type a module declares is either one a request records, which app_api may append, or one only
+    system work records (WORKER_EVENT_TYPES), which it may not; nor may it append a type no module declares, a near
+    miss of a declared one among them, so the policies list types rather than match them. A module that records a new
+    type in a request lists it in its outbox insert policy (the module template's migration shows how); one that
+    records it only in system work lists it in WORKER_EVENT_TYPES (apps/api/app/doctor.py)."""
+    declared = set(declared_event_types())
+    assert set(WORKER_EVENT_TYPES) <= declared, "a type in WORKER_EVENT_TYPES is no longer declared"
+    assert "projects.created" in declared
+    misses = {miss for event_type in declared for miss in near_misses(event_type)}
+    undeclared = {"attacker.forged"} | (misses - declared)
+    assert [t for t in sorted(declared | undeclared) if not EVENT_TYPE_FORMAT.fullmatch(t)] == []
+    accepted = {event_type for event_type in declared | undeclared if appends(db, event_type)}
+    assert accepted == declared - set(WORKER_EVENT_TYPES)
+
+
+def test_the_doctor_finds_refused_exactly_the_types_a_request_may_not_append(db: str) -> None:
+    """The doctor's check (``refused_outbox_event_types``, as app_api in a personal context) agrees with ``appends``
+    on every declared type, every near miss of one, and a type no module declares."""
+    declared = set(declared_event_types())
+    candidates = declared | {"attacker.forged"} | {miss for event_type in declared for miss in near_misses(event_type)}
+    with as_role_rolled_back(db, "app_api", user_id=ALICE) as conn:
+        refused = refused_outbox_event_types(conn, candidates)
+    assert refused == sorted(event_type for event_type in candidates if not appends(db, event_type))
+    assert set(refused) == candidates - set(request_event_types())
+
+
+def test_a_request_cannot_append_another_users_deletion(db: str) -> None:
+    """After commit, billing would end the subscription of the user the event names (BILL-16)."""
+    assert not appends(db, "identity.user_deleted", payload={"user_id": BOB})
+
+
+@pytest.mark.parametrize("event_type", REQUEST_EVENT_TYPES)
+def test_an_event_a_request_records_is_appended_fresh_and_only_while_acting_for_a_user(
+    db: str, event_type: str
+) -> None:
+    """Every policy that lets a request append a type keeps the rest of the rule: a pending event, never attempted,
+    appended while acting for a user."""
+    assert appends(db, event_type)
+    assert not appends(db, event_type, context={})
+    assert not appends(db, event_type, context={"clerk_user_id": "user_alice"})
+    assert not appends(db, event_type, status="processed")
+    assert not appends(db, event_type, attempts=1)
+
+
+# -- Which organization an audit entry names (DB-06) ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("context", "org_id", "accepted"),
+    [
+        pytest.param({"user_id": ALICE, "org_id": ACME}, ACME, True, id="the organization the request resolved"),
+        pytest.param({"user_id": ALICE}, None, True, id="none in a personal request"),
+        pytest.param({"user_id": ALICE, "org_id": GLOBEX}, GLOBEX, True, id="the resolved one after the caller left"),
+        pytest.param({"user_id": BOB, "org_id": ACME}, GLOBEX, False, id="another organization of the caller"),
+        pytest.param({"user_id": ALICE, "org_id": ACME}, GLOBEX, False, id="one the caller is not in"),
+        pytest.param({"user_id": ALICE, "org_id": ACME}, None, False, id="none in an organization request"),
+        pytest.param({"user_id": ALICE}, ACME, False, id="one in a personal request"),
+    ],
+)
+def test_an_audit_entry_names_the_organization_the_request_resolved(
+    seeded: str, context: dict[str, str], org_id: str | None, accepted: bool
+) -> None:
+    """The application files an entry under the context's organization (kernel/application/tenant_writes.py), and the
+    policy holds a request to it. The context binds, not a membership: a write refused because the caller was removed
+    meanwhile is audited under that organization (TEN-05), and the entry must still commit."""
+    with as_role_rolled_back(seeded, "app_api", **context) as conn:
+        try:
+            with conn.transaction():
+                conn.execute(
+                    "INSERT INTO app.audit_log (actor_user_id, org_id, action, target_type, outcome) "
+                    "VALUES (%s, %s, 'project:delete', 'project', 'denied')",
+                    (context["user_id"], org_id),
+                )
+            inserted = True
+        except psycopg.errors.InsufficientPrivilege:
+            inserted = False
+    assert inserted is accepted
