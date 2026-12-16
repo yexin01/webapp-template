@@ -40,8 +40,9 @@ it("masks token query parameters and drops fragments in the URLs it stores", asy
     `/sign-up?__clerk_ticket=${TICKET}&__clerk_status=sign_up&redirect_url=${redirect}#${TICKET}`,
   );
   Object.defineProperty(document, "referrer", { configurable: true, value: "https://mail.example.com/" });
-  const { identify, resetAnalytics, startAnalytics } = await import("./analytics");
+  const { identify, loadAnalytics, resetAnalytics, startAnalytics } = await import("./analytics");
 
+  await loadAnalytics();
   startAnalytics();
   identify("internal-user-1");
   const landing =

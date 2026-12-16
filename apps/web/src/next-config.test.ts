@@ -1,5 +1,8 @@
 // @vitest-environment node
-import { PHASE_PRODUCTION_BUILD } from "next/constants";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import path from "node:path";
+
+import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD, PHASE_PRODUCTION_SERVER } from "next/constants";
 
 import { PROXY_TIMEOUT_MS } from "./lib/api/deadlines";
 import { buildContentSecurityPolicy } from "./lib/csp";
@@ -33,14 +36,15 @@ const serverEnv = {
   clerkAuthorizedParties: ["https://app.example.com", "https://preview.example.com"],
   clerkJwtKey: "",
   stripeCustomDomain: null,
+  devMcpServer: false,
   analytics: { mode: "disabled", enabled: false, host: "https://us.i.posthog.com" },
   errorReporting: { mode: "disabled", enabled: false, dsn: "", tracesSampleRate: 0 },
 };
 
-async function configFor(env: object) {
+async function configFor(env: object, phase: string = PHASE_PRODUCTION_BUILD) {
   loadServerEnv.mockReturnValue(env);
   const { default: nextConfig } = await import("../next.config");
-  return nextConfig(PHASE_PRODUCTION_BUILD);
+  return nextConfig(phase);
 }
 
 describe("next.config.ts", () => {
@@ -86,6 +90,110 @@ describe("Clerk's SDK telemetry (ADR-0004 §29)", () => {
 });
 
 /**
+ * SEC-04 (dependency updates are controlled): the browser loads one exact clerk-js. Left alone, `@clerk/nextjs` loads
+ * the newest release of its major (`@6`) from the Clerk instance the moment Clerk publishes one, untested. The version
+ * is the installed `@clerk/clerk-js`, a development dependency that nothing imports: Dependabot proposes each release
+ * of it in a pull request that CI tests. next.config.ts hands it to Clerk's SDK as NEXT_PUBLIC_CLERK_JS_VERSION, the
+ * variable Clerk documents for it, which the SDK reads as the provider's clerk-js version.
+ * NOT VERIFIED against Clerk: the account-free browser tier blocks clerk-js (e2e/pages.spec.ts checks the address).
+ */
+describe("the clerk-js the browser loads (SEC-04)", () => {
+  const webRoot = path.resolve(import.meta.dirname, "..");
+
+  /** Where Node.js finds the package `name` from `from`: the nearest node_modules up the tree that holds it. */
+  function packageDir(name: string, from: string): string {
+    for (let dir = from; ; dir = path.dirname(dir)) {
+      if (path.basename(dir) !== "node_modules") {
+        const candidate = path.join(dir, "node_modules", name);
+        if (existsSync(path.join(candidate, "package.json"))) return realpathSync(candidate);
+      }
+      if (dir === path.dirname(dir)) throw new Error(`${name} is not installed where ${from} would find it`);
+    }
+  }
+  const manifest = (dir: string) =>
+    JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")) as {
+      version: string;
+      devDependencies?: Record<string, string>;
+    };
+  const installed = manifest(packageDir("@clerk/clerk-js", webRoot)).version;
+  /** The @clerk/shared that the installed @clerk/nextjs loads clerk-js with. */
+  const clerkShared = packageDir("@clerk/shared", packageDir("@clerk/nextjs", webRoot));
+  const semver = (version: string) => version.split(".").map(Number);
+  const notOlder = (version: string, than: string) => {
+    const [a, b] = [semver(version), semver(than)];
+    const diff = a.map((part, i) => part - (b[i] ?? 0)).find((d) => d !== 0) ?? 0;
+    return diff >= 0;
+  };
+
+  it("is the installed @clerk/clerk-js, an exact version where Dependabot bumps it", async () => {
+    const declared = manifest(webRoot).devDependencies?.["@clerk/clerk-js"];
+    expect(declared, "apps/web/package.json must declare @clerk/clerk-js as an exact version").toMatch(
+      /^\d+\.\d+\.\d+$/,
+    );
+    expect(installed, "the installed @clerk/clerk-js is not the declared one: run pnpm install").toBe(
+      declared,
+    );
+    const config = await configFor(serverEnv);
+    expect(
+      config.env?.NEXT_PUBLIC_CLERK_JS_VERSION,
+      "next build must fix the installed @clerk/clerk-js as the clerk-js the browser loads",
+    ).toBe(installed);
+  });
+
+  it("is fixed by next dev as well, and is not looked for by next start, which serves a build that holds it", async () => {
+    expect((await configFor(serverEnv, PHASE_DEVELOPMENT_SERVER)).env?.NEXT_PUBLIC_CLERK_JS_VERSION).toBe(
+      installed,
+    );
+    expect((await configFor(serverEnv, PHASE_PRODUCTION_SERVER)).env).not.toHaveProperty(
+      "NEXT_PUBLIC_CLERK_JS_VERSION",
+    );
+  });
+
+  it("is one the installed @clerk/nextjs works with: its major, and no older than the release it was made with", async () => {
+    const file = path.join(clerkShared, "dist/versionSelector.mjs");
+    const { versionSelector } = (await import(/* @vite-ignore */ file)) as {
+      versionSelector: (clerkJSVersion?: string) => string;
+    };
+    expect(versionSelector(installed), "Clerk's SDK must load the pinned version as it is").toBe(installed);
+    expect(
+      semver(installed)[0],
+      "the pinned clerk-js must be of the major that the installed @clerk/nextjs loads by default",
+    ).toBe(Number(versionSelector(undefined)));
+    const madeWith = /packageVersion = "(\d+\.\d+\.\d+)"/.exec(readFileSync(file, "utf8"))?.[1];
+    expect(
+      madeWith,
+      "the clerk-js release @clerk/shared was made with is no longer where this test reads it",
+    ).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(
+      notOlder(installed, madeWith ?? ""),
+      `clerk-js ${installed} is older than ${madeWith}, the release the installed Clerk SDK was made with: bump @clerk/clerk-js`,
+    ).toBe(true);
+  });
+
+  it("is served from an origin that the policy's script-src allows", async () => {
+    const clerkPublishableKey = `pk_test_${btoa("example-app.clerk.accounts.dev$")}`;
+    const { clerkJSScriptUrl } = (await import(
+      /* @vite-ignore */ path.join(clerkShared, "dist/loadClerkJsScript.mjs")
+    )) as { clerkJSScriptUrl: (options: object) => string };
+    const script = new URL(
+      clerkJSScriptUrl({ publishableKey: clerkPublishableKey, __internal_clerkJSVersion: installed }),
+    );
+    expect(script.pathname).toBe(`/npm/@clerk/clerk-js@${installed}/dist/clerk.browser.js`);
+    for (const isDev of [false, true]) {
+      const policy = buildContentSecurityPolicy({ clerkPublishableKey, isDev });
+      const scriptSrc = policy
+        .split("; ")
+        .find((directive) => directive.startsWith("script-src "))
+        ?.split(" ")
+        .slice(1);
+      expect(scriptSrc, `script-src must allow ${script.origin}, where clerk-js is served`).toContain(
+        script.origin,
+      );
+    }
+  });
+});
+
+/**
  * `next dev` and `next start` serve /api/v1 through a rewrite proxy that gives up after 30 s with a bare 500 unless
  * `experimental.proxyTimeout` says otherwise. The browser waits up to PROVIDER_TIMEOUT_MS for the calls that reach
  * Stripe or the LLM, so the proxy must outlast it (src/lib/api/deadlines.ts; client.test.ts pins the order).
@@ -97,6 +205,26 @@ describe("the /api/v1 rewrite proxy of next dev and next start", () => {
       config.experimental?.proxyTimeout,
       "experimental.proxyTimeout must be PROXY_TIMEOUT_MS: the proxy's 30 s default answers a slow Stripe or LLM call with a bare 500 while the client still waits",
     ).toBe(PROXY_TIMEOUT_MS);
+  });
+});
+
+/**
+ * Next.js serves its own MCP endpoint, /_next/mcp, from `next dev` unless `experimental.mcpServer` is false. It asks for
+ * no credentials, and `next dev` listens on every network interface, so it is off unless NEXT_DEV_MCP_ENABLED turns it
+ * on (env.server.test.ts has the variable's rules). `next build` and `next start` never serve it.
+ */
+describe("Next.js's MCP endpoint in next dev", () => {
+  it("is off unless the configuration turns it on", async () => {
+    const config = await configFor(serverEnv);
+    expect(
+      config.experimental?.mcpServer,
+      "experimental.mcpServer must be false by default: Next.js otherwise serves /_next/mcp to anyone who can reach next dev",
+    ).toBe(false);
+  });
+
+  it("is on when the configuration turns it on", async () => {
+    const config = await configFor({ ...serverEnv, devMcpServer: true });
+    expect(config.experimental?.mcpServer).toBe(true);
   });
 });
 
@@ -133,7 +261,8 @@ describe("the telemetry relay (ADR-0004 §11)", () => {
  * SEC-02: what every response carries. The policy's own content is csp.test.ts; this is the wiring around it
  * (which providers and which build mode it is built for) and the headers that are not the policy. Strict-Transport-Security
  * is sent by production builds only, for the host itself: a sibling subdomain that is still served over plain HTTP
- * keeps working (ADR-0004 §24).
+ * keeps working (ADR-0004 §24). So is the report-only policy that asks for Trusted Types: a development server
+ * evaluates code from strings to reload it, which that policy would report each time.
  */
 describe("the security headers (SEC-02)", () => {
   afterEach(() => {
@@ -170,13 +299,16 @@ describe("the security headers (SEC-02)", () => {
   }
 
   const NOT_THE_POLICY = {
+    // Where the policies' report-to sends violations: the API's endpoint, as a path on the page's own origin.
+    "Reporting-Endpoints": 'csp-endpoint="/api/v1/csp-reports"',
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "X-Frame-Options": "DENY",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+    "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
   };
 
-  it("sends the policy and these headers from a production build, with HSTS for the host alone", async () => {
+  it("sends the policy and these headers from a production build, with HSTS for the host alone and Trusted Types reported", async () => {
     expect(
       await headersOf("production", withoutTelemetry),
       "a security header is missing, added, or has another value (HSTS covers this host only: ADR-0004 §24)",
@@ -184,17 +316,35 @@ describe("the security headers (SEC-02)", () => {
       "Content-Security-Policy": expect.any(String),
       ...NOT_THE_POLICY,
       "Strict-Transport-Security": "max-age=63072000",
+      // Reported, not enforced: it blocks nothing.
+      "Content-Security-Policy-Report-Only":
+        "require-trusted-types-for 'script'; report-uri /api/v1/csp-reports; report-to csp-endpoint",
     });
   });
 
-  it("sends the same without HSTS from a development server, which is served over http", async () => {
+  it("sends the same without HSTS or the report-only policy from a development server, which is served over http", async () => {
     expect(
       await headersOf("development", withoutTelemetry),
-      "a security header is missing, added, or has another value (a development server sends no HSTS)",
+      "a security header is missing, added, or has another value (a development server sends no HSTS and no report-only policy)",
     ).toEqual({
       "Content-Security-Policy": expect.any(String),
       ...NOT_THE_POLICY,
     });
+  });
+
+  it("has both policies report to the endpoint Reporting-Endpoints declares, which the /api/v1 rewrite takes to the API", async () => {
+    const headers = await headersOf("production", withoutTelemetry);
+    const [, name = "", url = ""] = /^([\w-]+)="([^"]+)"$/.exec(headers["Reporting-Endpoints"] ?? "") ?? [];
+    for (const header of ["Content-Security-Policy", "Content-Security-Policy-Report-Only"]) {
+      const directives = (headers[header] ?? "").split("; ");
+      expect(directives, header).toContain(`report-to ${name}`);
+      expect(directives, header).toContain(`report-uri ${url}`);
+    }
+    const rewrites = await (await configFor(withoutTelemetry)).rewrites?.();
+    expect(rewrites, "the rewrite that takes /api/v1 to the API").toEqual([
+      { source: "/api/v1/:path*", destination: "https://api.example.com/api/v1/:path*" },
+    ]);
+    expect(url).toMatch(/^\/api\/v1\/[a-z-]+$/);
   });
 
   it.each([

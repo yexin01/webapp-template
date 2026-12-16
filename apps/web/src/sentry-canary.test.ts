@@ -6,6 +6,7 @@
  * send is captured at the transport and searched for the canary, headers
  * included, as are the trace headers it adds to outgoing requests.
  */
+import type { ErrorEvent } from "@sentry/nextjs";
 import * as Sentry from "@sentry/nextjs";
 
 const TICKET = "CANARYTICKET42";
@@ -57,14 +58,182 @@ const dataEnvelopes = () =>
 const traceHeaders = () => dataEnvelopes().map(([headers]) => headers.trace);
 
 beforeAll(async () => {
+  // As in the server's Node.js runtime, where instrumentation.ts loads the configuration.
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
   await import("./sentry.server.config");
+});
+
+afterAll(() => {
+  vi.unstubAllEnvs();
 });
 
 beforeEach(() => {
   sent.length = 0;
 });
 
+/** The items of every envelope sent, with the envelope's headers. */
+const itemsSent = () =>
+  (sent as Envelope[]).flatMap(([headers, items]) =>
+    items.map(([header, payload]) => ({ headers, header, payload })),
+  );
+
+/** The streamed spans sent, by name. */
+type SentSpan = {
+  name: string;
+  trace_id: string;
+  is_segment: boolean;
+  attributes: Record<string, { value: unknown } | undefined>;
+};
+const spansSent = () =>
+  itemsSent()
+    .filter(({ header }) => header.type === "span")
+    .flatMap(({ payload }) => (payload as { items: SentSpan[] }).items);
+
+/**
+ * Where a request's proxy run is recorded. `segment`: as `next start` (Next.js 16.4.6) records it, a request of its
+ * own in the same trace, before routing, which the SDK names `middleware GET` (seen on a production build, 2026-12-16).
+ * `inside`: within the request span that routing runs in, the other shape the SDK's hooks handle; the SDK then does not
+ * name the request after its route.
+ */
+type Proxy = "none" | "segment" | "inside";
+
+/**
+ * A request as Next.js 16 runs it, through the real SDK: the proxy's run, if any, then the request span the server
+ * starts for routing (`BaseServer.handleRequest`, named after the method), the route Next.js resolves the path to, the
+ * page's own handling, an error the page reports, and the route Next.js names the request after when it ends. The
+ * request arrives as the SDK's HTTP integration records it: named after its method and path, with its URL.
+ */
+function serveRequest(target: string, route: string, { proxy }: { proxy: Proxy }): void {
+  Sentry.withIsolationScope((scope) => {
+    scope.setTransactionName(`GET ${target.split("?")[0] ?? ""}`);
+    scope.setSDKProcessingMetadata({
+      normalizedRequest: { url: `https://app.example.com${target}`, method: "GET" },
+    });
+    const request = {
+      "next.span_type": "BaseServer.handleRequest",
+      "http.method": "GET",
+      "http.target": target,
+    };
+    const runProxy = () =>
+      Sentry.startSpan(
+        {
+          name: "middleware GET",
+          attributes: {
+            ...request,
+            "next.span_type": "Middleware.execute",
+            "next.span_name": "middleware GET",
+          },
+        },
+        () => undefined,
+      );
+    if (proxy === "segment") {
+      Sentry.startSpan(
+        { name: "GET", attributes: { ...request, "url.full": `https://app.example.com${target}` } },
+        runProxy,
+      );
+    }
+    Sentry.startSpan(
+      { name: "GET", attributes: { ...request, "url.full": `https://app.example.com${target}` } },
+      (root) => {
+        if (proxy === "inside") runProxy();
+        Sentry.startSpan(
+          {
+            name: "resolve page components",
+            attributes: { "next.span_type": "NextNodeServer.findPageComponents", "next.route": route },
+          },
+          () => undefined,
+        );
+        Sentry.startSpan({ name: `GET ${route}/page`, attributes: request }, () => {
+          Sentry.captureException(new Error("The page failed"));
+        });
+        // As Next.js names the request when it ends.
+        root.setAttributes({ "next.route": route, "http.route": route, "next.span_name": `GET ${route}` });
+        root.updateName(`GET ${route}`);
+      },
+    );
+  });
+}
+
 describe("Sentry server transport (real SDK)", () => {
+  // OBS-02 (decided by the owner on 2026-12-16): a request no route matched is `unmatched`, with its origin only.
+  it.each<[string, Proxy]>([
+    ["no proxy ran", "none"],
+    ["the proxy ran first as a request of its own, as next start records it", "segment"],
+    ["the proxy ran inside the request's span", "inside"],
+  ])(
+    "names a request Next.js answered with its not-found page `unmatched` when %s, and sends none of its path",
+    async (_case, proxy) => {
+      serveRequest(`/wp-admin/${TICKET}.php?token=${TICKET}`, "/_not-found", { proxy });
+      await Sentry.flush(2000);
+
+      expect(JSON.stringify(sent)).not.toContain(TICKET);
+      const spans = spansSent();
+      const segments = spans.filter((span) => span.is_segment);
+      // Not vacuous: the proxy's own segment was sent, in the request's trace, with its URL's origin.
+      expect(segments.map((span) => span.name).sort()).toEqual(
+        proxy === "segment" ? ["middleware GET", "unmatched"] : ["unmatched"],
+      );
+      expect(new Set(spans.map((span) => span.trace_id)).size).toBe(1);
+      for (const segment of segments) {
+        expect(segment.attributes["url.full"]?.value).toBe("https://app.example.com");
+      }
+      const unmatched = segments.find((span) => span.name === "unmatched");
+      expect(unmatched?.attributes["sentry.segment.name.source"]?.value).toBe("custom");
+      // Not vacuous: the page's own span and the proxy's were sent, without the request's target.
+      expect(spans.map((span) => span.name).sort()).toEqual(
+        [
+          ...{ none: [], segment: ["middleware GET", "middleware GET"], inside: ["middleware GET"] }[proxy],
+          "GET /_not-found/page",
+          "resolve page components",
+          "unmatched",
+        ].sort(),
+      );
+      expect(spans.filter((span) => "http.target" in span.attributes)).toEqual([]);
+      const [event] = itemsSent()
+        .filter(({ header }) => header.type === "event")
+        .map(({ payload }) => payload as ErrorEvent);
+      expect(event).toMatchObject({
+        transaction: "unmatched",
+        transaction_info: { source: "custom" },
+        request: { url: "https://app.example.com" },
+      });
+      // The trace context in each envelope's headers names a segment of the trace as its span is named: the error's,
+      // the request's; the spans', the trace's first segment, which is the proxy's when it ran as a request of its own.
+      expect(
+        traceHeaders()
+          .map((trace) => trace?.transaction)
+          .sort(),
+      ).toEqual(proxy === "segment" ? ["middleware GET", "unmatched"] : ["unmatched", "unmatched"]);
+    },
+  );
+
+  it.each<[string, Proxy]>([
+    ["no proxy ran", "none"],
+    ["the proxy ran first as a request of its own", "segment"],
+    ["the proxy ran inside the request's span", "inside"],
+  ])(
+    "keeps the route a request matched, and its path in the route's segment only, when %s",
+    async (_case, proxy) => {
+      serveRequest("/dashboard/billing?token=abc", "/dashboard/[section]", { proxy });
+      await Sentry.flush(2000);
+
+      const spans = spansSent();
+      const segments = spans.filter((span) => span.is_segment);
+      expect(segments.map((span) => span.name).sort()).toEqual(
+        proxy === "segment" ? ["GET /dashboard/[section]", "middleware GET"] : ["GET /dashboard/[section]"],
+      );
+      const routed = segments.find((span) => span.name === "GET /dashboard/[section]");
+      expect(routed?.attributes["http.target"]?.value).toBe("/dashboard/billing");
+      expect(routed?.attributes["url.full"]?.value).toBe("https://app.example.com/dashboard/billing");
+      // The proxy's segment cannot know whether a route will match: it keeps the origin only, matched or not.
+      const proxied = segments.find((span) => span.name === "middleware GET");
+      expect(proxied?.attributes ?? {}).not.toHaveProperty("http.target");
+      if (proxy === "segment") expect(proxied?.attributes["url.full"]?.value).toBe("https://app.example.com");
+      expect(spans.filter((span) => span !== routed && "http.target" in span.attributes)).toEqual([]);
+      expect(traceHeaders().map((trace) => trace?.transaction)).toContain("GET /dashboard/[section]");
+    },
+  );
+
   it("never sends a request URL's query string or fragment in a span", async () => {
     const target = `/sign-up?__clerk_ticket=${TICKET}&__clerk_status=sign_up`;
     Sentry.startSpan(
@@ -128,5 +297,63 @@ describe("Sentry server transport (real SDK)", () => {
     // Not vacuous: the span was sent under the upstream trace context, its name kept to the path.
     expect(traceHeaders()).toEqual([expect.objectContaining({ transaction: "GET /sign-up" })]);
     expect(JSON.stringify(sent)).not.toContain(TICKET);
+  });
+
+  it("never sends a home folder, or where the checkout lies, in a stack frame (OBS-08)", async () => {
+    const checkout = decodeURIComponent(new URL(import.meta.url).pathname).replace(
+      /\/apps\/web\/src\/[^/]+$/,
+      "",
+    );
+    // A stack as Node.js writes it, with frames in the checkout, in a dependency and a file in a home folder, in two
+    // paths that name a home folder without being absolute (a source path whose `..` climbs out of its project, a path
+    // whose leading separator was cut off), and in Node itself; then an error thrown here, whose frames are this file
+    // and the test runner's.
+    const rendered = new Error("Render failed");
+    rendered.stack = [
+      "Error: Render failed",
+      `    at Page (${checkout}/apps/web/src/app/page.tsx:10:5)`,
+      "    at render (/home/example/.cache/pnpm/node_modules/next/dist/server/app-render.js:20:3)",
+      "    at helper (file:///home/example/scratch/helper.js:3:1)",
+      "    at mapped (webpack://_N_E/../../home/example/scratch/mapped.js:7:2)",
+      "    at legacy (home/example/scratch/legacy.js:5:1)",
+      "    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)",
+    ].join("\n");
+    Sentry.captureException(rendered);
+    Sentry.captureException(new Error("Thrown in the canary"));
+    await Sentry.flush(2000);
+
+    const events = dataEnvelopes().flatMap(([, items]) =>
+      items.filter(([header]) => header.type === "event").map(([, event]) => event as ErrorEvent),
+    );
+    expect(events).toHaveLength(2);
+    // The SDK reads source files before it sends an event, so the two may be sent in either order.
+    const framesOf = (message: string) =>
+      events
+        .flatMap((event) => event.exception?.values ?? [])
+        .filter((value) => value.value === message)
+        .flatMap((value) => value.stacktrace?.frames ?? []);
+    expect(framesOf("Render failed").map((frame) => frame.filename)).toEqual(
+      expect.arrayContaining([
+        "apps/web/src/app/page.tsx",
+        "node_modules/next/dist/server/app-render.js",
+        "helper.js",
+        "mapped.js",
+        "legacy.js",
+      ]),
+    );
+    // The SDK read this file's source lines from its full path before the processor rewrote it.
+    const own = framesOf("Thrown in the canary").find(
+      (frame) => frame.filename === "apps/web/src/sentry-canary.test.ts",
+    );
+    expect(own?.context_line).toContain("Thrown in the canary");
+    expect(checkout).not.toMatch(/\.test\.ts$/);
+    expect(checkout.length).toBeGreaterThan(1);
+    expect(JSON.stringify(sent)).not.toContain(checkout);
+    // This file's source lines go with its frames, and its text holds the fake paths above; nothing else may.
+    const source = new Set(["pre_context", "context_line", "post_context"]);
+    const withoutSource = JSON.stringify(sent, (key, value: unknown) =>
+      source.has(key) ? undefined : value,
+    );
+    expect(withoutSource).not.toContain("home/example");
   });
 });

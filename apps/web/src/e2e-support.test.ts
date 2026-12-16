@@ -111,7 +111,7 @@ describe("what must be in place before a sandbox run starts", () => {
         "The sandbox end-to-end run (E2E_SANDBOX=1) cannot start:",
         "  - A is not set",
         "  - B is wrong",
-        "Fix the root .env (docs/integrations.md#clerk) and run again. Without E2E_SANDBOX=1 only the account-free tests run.",
+        "Fix the root .env (docs/setup.md#clerk) and run again. Without E2E_SANDBOX=1 only the account-free tests run.",
       ].join("\n"),
     );
     expect(error.stack).toBe(`Error: ${error.message}`);
@@ -210,8 +210,8 @@ describe("the sandbox user", () => {
 });
 
 /**
- * The browser guard (e2e/support/browser.ts) fails a page that raises an uncaught error, reports a Content Security
- * Policy violation, or requests something of the app's own that fails. It is an automatic fixture of the `test` that
+ * The browser guard (e2e/support/browser.ts) fails a page that raises an uncaught error, violates the enforced Content
+ * Security Policy, or requests something of the app's own that fails. It is an automatic fixture of the `test` that
  * file exports, so it reaches a spec only when the spec takes `test` from it: signed-in pages are guarded too, not
  * only the public ones. A spec that opens no page (http.spec.ts) may take `test` from Playwright.
  */

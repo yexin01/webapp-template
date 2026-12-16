@@ -28,6 +28,7 @@ export const SERVER_VARIABLES = [
   "APP_BASE_URL",
   "CLERK_AUTHORIZED_PARTIES",
   "API_ORIGIN",
+  "NEXT_DEV_MCP_ENABLED",
   "ANALYTICS_MODE",
   "ERROR_REPORTING_MODE",
   "SENTRY_TRACES_SAMPLE_RATE",
@@ -69,6 +70,12 @@ export type ServerEnv = Readonly<{
   clerkJwtKey: string;
   /** The Stripe custom domain of Checkout and the Customer Portal, if the account has one. */
   stripeCustomDomain: string | null;
+  /**
+   * Whether `next dev` serves Next.js's own MCP endpoint, /_next/mcp (NEXT_DEV_MCP_ENABLED). It asks for no
+   * credentials and `next dev` listens on every interface, so it is off unless turned on; `next build` and
+   * `next start` never serve it.
+   */
+  devMcpServer: boolean;
   analytics: Readonly<{ mode: TelemetryMode; enabled: boolean; host: string }>;
   errorReporting: Readonly<{ mode: TelemetryMode; enabled: boolean; dsn: string; tracesSampleRate: number }>;
 }>;
@@ -88,6 +95,17 @@ export class ConfigError extends Error {
 type Source = Readonly<Record<string, string | undefined>>;
 
 const PLACEHOLDER = /replace_me/i;
+// The pair .env.example ships (scripts/lib/clerk.mjs), as the API knows it. Locally it is how the template runs
+// before a Clerk instance exists; a preview deployed with it would start, and nobody could sign in to it.
+const PLACEHOLDER_FRONTEND_API = "https://clerk.not-configured-yet.invalid";
+const NOT_CONFIGURED = /not_configured/i;
+// What the proxy's Clerk SDK can read as CLERK_JWT_KEY (loadClerkJwkFromPem in @clerk/backend): it cuts the modulus
+// out of the PEM's text between the prefix and the suffix of a 2048-bit RSA key with the exponent 65537, so with any
+// other key it verifies no session, and every page sends its visitor to sign in. 392 is the base64 length of such
+// a key's 294 bytes. @clerk/backend names the first two RSA_PREFIX and RSA_SUFFIX.
+const RSA_2048_PREFIX = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA";
+const RSA_65537_SUFFIX = "IDAQAB";
+const RSA_2048_LENGTH = 392;
 
 function isHttpUrl(value: string): boolean {
   try {
@@ -259,6 +277,20 @@ function clerkJwtKey(source: (name: string) => string | undefined): string {
   return source("CLERK_JWT_KEY")?.replaceAll("\\n", "\n").trim() ?? "";
 }
 
+/** Whether the proxy's SDK verifies sessions with this PEM, as the API does with the same value (ENV-04). */
+function isClerkJwtKey(pem: string): boolean {
+  const body = /^-----BEGIN PUBLIC KEY-----\s([\s\S]+)\s-----END PUBLIC KEY-----$/
+    .exec(pem)?.[1]
+    ?.replace(/\r\n|\n|\r/g, "");
+  return (
+    body !== undefined &&
+    body.length === RSA_2048_LENGTH &&
+    /^[A-Za-z0-9+/]+$/.test(body) &&
+    body.startsWith(RSA_2048_PREFIX) &&
+    body.endsWith(RSA_65537_SUFFIX)
+  );
+}
+
 /** ENV-04 for Clerk: live keys only in production, and only live keys there. */
 function clerkProblems(source: (name: string) => string | undefined, appEnv: AppEnv, serving: boolean) {
   const problems: string[] = [];
@@ -276,8 +308,10 @@ function clerkProblems(source: (name: string) => string | undefined, appEnv: App
     if (!live && production) problems.push(`${name} must be a live key when APP_ENV=production`);
   }
   const jwtKey = clerkJwtKey(source);
-  if (jwtKey && !/^-----BEGIN PUBLIC KEY-----\s[\s\S]+\s-----END PUBLIC KEY-----$/.test(jwtKey)) {
-    problems.push("CLERK_JWT_KEY must be a PEM-encoded public key");
+  if (jwtKey && !isClerkJwtKey(jwtKey)) {
+    problems.push(
+      "CLERK_JWT_KEY must be a PEM-encoded RSA public key of 2048 bits, the Clerk instance's own: copy the PEM public key from Clerk Dashboard > API keys > Show JWT public key, or leave CLERK_JWT_KEY empty to fetch the key set",
+    );
   }
   // Like the API, automated tests (APP_ENV=test) need no Clerk instance.
   if (appEnv === "test") return problems;
@@ -295,6 +329,16 @@ function clerkProblems(source: (name: string) => string | undefined, appEnv: App
     problems.push("CLERK_SECRET_KEY is malformed or still the .env.example placeholder");
   }
   if (!secret && serving) problems.push("CLERK_SECRET_KEY is required");
+  if (appEnv === "preview") {
+    if (publishable && clerkFrontendApiOrigin(publishable)?.toLowerCase() === PLACEHOLDER_FRONTEND_API)
+      problems.push(
+        "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is the .env.example placeholder, which no Clerk instance answers, so nobody could sign in to this preview: set the publishable key of your Clerk development instance (Clerk Dashboard > API keys)",
+      );
+    if (secret && NOT_CONFIGURED.test(secret))
+      problems.push(
+        "CLERK_SECRET_KEY is the .env.example placeholder, so nobody could sign in to this preview: set the secret key of your Clerk development instance (Clerk Dashboard > API keys)",
+      );
+  }
   return problems;
 }
 
@@ -358,6 +402,10 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
     problems.push("STRIPE_CUSTOM_DOMAIN must be a hostname such as payments.example.com");
   }
 
+  const rawDevMcp = source("NEXT_DEV_MCP_ENABLED") ?? "false";
+  if (rawDevMcp !== "true" && rawDevMcp !== "false")
+    problems.push("NEXT_DEV_MCP_ENABLED must be true or false");
+
   const analyticsMode = telemetryMode("ANALYTICS_MODE", source("ANALYTICS_MODE"), appEnv, problems);
   const analyticsEnabled = analyticsMode !== "disabled";
   if (analyticsEnabled && !source("NEXT_PUBLIC_POSTHOG_KEY")) {
@@ -395,6 +443,7 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
     clerkAuthorizedParties: Object.freeze(origins.parties),
     clerkJwtKey: clerkJwtKey(source),
     stripeCustomDomain,
+    devMcpServer: rawDevMcp === "true",
     analytics: Object.freeze({ mode: analyticsMode, enabled: analyticsEnabled, host: posthogHost }),
     errorReporting: Object.freeze({
       mode: errorReportingMode,

@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 import { AnalyticsProvider } from "@/lib/analytics-provider";
+import { clerkRedirectOrigins } from "@/lib/clerk-redirects";
 import { DiagnosticsAccessProvider } from "@/lib/diagnostics-access";
 import { PageGate } from "@/ui/page-gate";
 import { SiteHeader } from "@/ui/site-header";
@@ -19,7 +20,14 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en">
       <body>
         {/* telemetry={false}: no SDK telemetry to Clerk, and csp.ts leaves its host out (ADR-0004 §29). */}
-        <ClerkProvider signInUrl="/sign-in" signUpUrl="/sign-up" afterSignOutUrl="/" telemetry={false}>
+        {/* allowedRedirectOrigins: a redirect parameter may name only the authorized parties (SEC-14). */}
+        <ClerkProvider
+          signInUrl="/sign-in"
+          signUpUrl="/sign-up"
+          afterSignOutUrl="/"
+          telemetry={false}
+          allowedRedirectOrigins={clerkRedirectOrigins()}
+        >
           <DiagnosticsAccessProvider>
             <a href="#main" className="skip-link">
               Skip to content

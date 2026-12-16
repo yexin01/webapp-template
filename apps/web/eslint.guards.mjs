@@ -104,6 +104,15 @@ const stringNamed = (name, field = "") => [
   `[${field}value='${name}']`,
   `[${field}type='TemplateLiteral'][${field}expressions.length=0][${field}quasis.0.value.cooked='${name}']`,
 ];
+/**
+ * process.env used other than as `process.env.NAME`: destructured, aliased, spread, or passed. `allowed` is a
+ * selector suffix for the one parent a file may pass it to (see environmentIdentityTests).
+ */
+const wholeEnvironmentUse = (allowed = "") => ({
+  selector: `:not(MemberExpression)${allowed} > MemberExpression[object.name='process'][property.name='env']`,
+  message: `${envMessage} Do not destructure, alias, or pass process.env.`,
+});
+const wholeEnvironment = wholeEnvironmentUse();
 const environmentReads = [
   {
     selector:
@@ -114,11 +123,7 @@ const environmentReads = [
     selector: "MemberExpression[computed=true][object.object.name='process'][object.property.name='env']",
     message: `${envMessage} Write process.env.NEXT_PUBLIC_NAME so Next.js can inline it.`,
   },
-  {
-    // process.env used other than as `process.env.NAME`: destructured, aliased, spread, or passed.
-    selector: ":not(MemberExpression) > MemberExpression[object.name='process'][property.name='env']",
-    message: `${envMessage} Do not destructure, alias, or pass process.env.`,
-  },
+  wholeEnvironment,
   { selector: "MemberExpression[object.name='process'][computed=true]", message: envMessage },
   {
     selector: `MemberExpression[object.name=${globalObjects}][property.name='process']`,
@@ -195,6 +200,37 @@ const functionReferences = [
   })),
 ];
 
+// A test may name the Function global in one place: as the one argument of `expect.any(Function)`, which matches
+// any function and runs nothing. no-restricted-globals cannot exempt one use, so the tests' blocks turn it off and
+// refuse every other use of the name with this selector instead. As for no-restricted-globals, an object's
+// property, a class's or an interface's member, and a type that is named Function are not the global. In rarer
+// places it differs from the rule: it also refuses a local variable named Function, and it leaves an element
+// written `<Function />` to react/jsx-no-undef, which refuses it.
+const functionGlobalInTests = [
+  {
+    selector: [
+      "Identifier[name='Function']",
+      ":not(MemberExpression[computed=false] > Identifier.property)",
+      `:not(:matches(${[
+        "Property",
+        "MethodDefinition",
+        "PropertyDefinition",
+        "TSPropertySignature",
+        "TSMethodSignature",
+      ].join(", ")})[computed=false] > Identifier.key)`,
+      `:not(:matches(${[
+        "TSTypeReference > .typeName",
+        "TSTypeQuery > .exprName",
+        "TSQualifiedName > *",
+        "TSInterfaceHeritage > .expression",
+        "TSClassImplements > .expression",
+      ].join(", ")}))`,
+      ":not(CallExpression[callee.object.name='expect'][callee.property.name='any'][arguments.length=1] > .arguments)",
+    ].join(""),
+    message: `${functionMessage} A test may name it only as expect.any(Function).`,
+  },
+];
+
 // `process` itself anywhere but in `process.env.NAME` (checked above): aliased or destructured
 // (`const { env } = process`), passed (`Reflect.get(process, "env")`), or another property.
 // A property named "process" (`obj.process`, `{ process: 1 }`) is not the global.
@@ -224,15 +260,49 @@ export const serverFiles = [
 /** The one module that may use the analytics SDK, and the tests that drive it with the real SDK. */
 const analyticsFiles = ["src/lib/analytics.ts", "src/lib/analytics*.test.ts", "src/lib/analytics*.test.tsx"];
 
-/** Tests of the server-only configuration modules may import them. */
-const serverConfigTests = ["src/lib/env.server.test.ts", "src/lib/env-files.test.ts"];
+/**
+ * Tests of the server-only configuration modules may import them: the modules' own tests, the cases the web and
+ * API validators share (env-cases), and the checks of .env.example against what the web app reads.
+ */
+const serverConfigTests = [
+  "src/lib/env.server.test.ts",
+  "src/lib/env-files.test.ts",
+  "src/lib/env-cases.test.ts",
+  "src/lib/env-example.test.ts",
+  "src/lib/env-example-parity.test.ts",
+];
 
 /**
  * Tests run in Node and never reach the browser bundle, so they may use
- * `process` for tooling (for example `process.execPath`). Every other rule
- * still applies to them, including the process.env rules.
+ * `process` and the global object for tooling (for example `process.execPath`),
+ * and may name the Function global as `expect.any(Function)`, and nowhere else
+ * (functionGlobalInTests). Every other rule still applies to them, including the
+ * process.env rules and the refusal of code in strings (no-new-func, no-eval,
+ * no-implied-eval).
  */
 const testFiles = ["**/*.test.ts", "**/*.test.tsx"];
+
+/**
+ * Test tooling: the setup file Vitest runs before each test file. It runs in Node and never reaches the browser
+ * bundle, and it installs the unit tests' network guard, which it keeps on the global object and which refuses a
+ * connection on the next tick: so it may alias the global object and use `process`. Every other guard of
+ * application code holds for it.
+ */
+const testTooling = ["vitest.setup.ts"];
+
+/**
+ * The test of the Playwright configuration checks that the configuration loads the repository's .env into
+ * process.env itself, as `expect(target).toBe(process.env)`. That comparison by identity is the one use of
+ * process.env whole it may make; every other guard of a test holds.
+ */
+const environmentIdentityTests = ["src/playwright-config.test.ts"];
+const environmentReadsComparedByIdentity = environmentReads.map((guard) =>
+  guard === wholeEnvironment
+    ? wholeEnvironmentUse(
+        ":not(CallExpression[callee.object.callee.name='expect'][callee.property.name='toBe'])",
+      )
+    : guard,
+);
 
 /**
  * @param {string} root the web app directory
@@ -287,6 +357,18 @@ export function guardConfigs(root) {
           "error",
           { paths: [...processModules, ...moduleLoaders], patterns: [...bannedPackages, serverOnlyModules] },
         ],
+        // The analytics module loads the SDK with import(), so a deployment without analytics ships none of it
+        // (ADR-0005 §15). Every other guard of the shared list holds; src/boundaries.test.ts compares the two lists.
+        "no-restricted-syntax": [
+          "error",
+          ...environmentReads,
+          ...processReferences,
+          ...globalObjectReferences,
+          ...functionReferences,
+          ...serverOnlyLoads,
+          ...moduleLoaderLoads,
+          ...dynamicImports,
+        ],
       },
     },
     {
@@ -298,6 +380,38 @@ export function guardConfigs(root) {
           ...serverOnlyLoads,
           ...moduleLoaderLoads,
           ...dynamicImports,
+          ...functionGlobalInTests,
+        ],
+        // In its place, functionGlobalInTests refuses the Function global everywhere but in expect.any(Function).
+        // Every block below that sets the syntax list of a test keeps that selector in it.
+        "no-restricted-globals": "off",
+      },
+    },
+    {
+      files: testTooling,
+      rules: {
+        // The shared list but for processReferences and globalObjectReferences (see testTooling).
+        "no-restricted-syntax": [
+          "error",
+          ...environmentReads,
+          ...functionReferences,
+          ...serverOnlyLoads,
+          ...moduleLoaderLoads,
+          ...dynamicImports,
+          ...analyticsLoads,
+        ],
+      },
+    },
+    {
+      files: environmentIdentityTests,
+      rules: {
+        "no-restricted-syntax": [
+          "error",
+          ...environmentReadsComparedByIdentity,
+          ...serverOnlyLoads,
+          ...moduleLoaderLoads,
+          ...dynamicImports,
+          ...functionGlobalInTests,
         ],
       },
     },
@@ -306,13 +420,16 @@ export function guardConfigs(root) {
       rules: {
         "no-restricted-imports": ["error", { paths: processModules, patterns: bannedPackages }],
         "no-restricted-syntax": ["error", ...dynamicImports],
+        // Stated again for a test that is also a server file (src/sentry.*.test.ts): the syntax list above replaces
+        // a test's, so the tests' exception for expect.any(Function) does not reach it.
+        "no-restricted-globals": ["error", { name: "Function", message: functionMessage }],
       },
     },
     {
       files: serverConfigTests,
       rules: {
         "no-restricted-imports": ["error", { paths: processModules, patterns: bannedPackages }],
-        "no-restricted-syntax": ["error", ...environmentReads, ...dynamicImports],
+        "no-restricted-syntax": ["error", ...environmentReads, ...dynamicImports, ...functionGlobalInTests],
       },
     },
   ];

@@ -1,6 +1,6 @@
 "use client";
 
-import posthog, { type CaptureResult, type Properties } from "posthog-js";
+import type { CaptureResult, PostHog, Properties } from "posthog-js";
 
 import { publicEnv } from "./env";
 import { SENSITIVE_QUERY_PARAMETERS, stripQuery } from "./redact";
@@ -25,7 +25,18 @@ export const ANALYTICS_EVENTS = {
 export type AnalyticsEvent = keyof typeof ANALYTICS_EVENTS;
 type Props<E extends AnalyticsEvent> = Partial<Record<(typeof ANALYTICS_EVENTS)[E][number], string>>;
 
+/**
+ * posthog-js is imported on first use (loadAnalytics), and only while analytics is enabled, so a deployment that has
+ * it off sends none of its code to a browser (ADR-0005 §15). `sdk` is the loaded SDK; `started`, that its init ran.
+ */
+let sdk: PostHog | undefined;
+let loading: Promise<void> | undefined;
 let started = false;
+
+/** The SDK once analytics has started; nothing before. */
+function startedSdk(): PostHog | undefined {
+  return started ? sdk : undefined;
+}
 
 export function analyticsEnabled(): boolean {
   return publicEnv.analytics.enabled;
@@ -39,6 +50,9 @@ export function analyticsEnabled(): boolean {
  * The /flags request (feature flags and remote configuration) is off too: the
  * template uses no flags, and that request sends the first-seen URL and
  * referrer as person properties, which `before_send` cannot scrub.
+ * The SDK loads no script from PostHog's hosts either, so none of PostHog's
+ * code runs in this origin; a link with a `#__posthog=` state would otherwise
+ * load the toolbar's. csp.ts allows those hosts no script.
  */
 const PINNED_OFF = {
   advanced_disable_flags: true,
@@ -55,6 +69,7 @@ const PINNED_OFF = {
   disable_product_tours: true,
   disable_conversations: true,
   disable_web_experiments: true,
+  disable_external_dependency_loading: true,
 } as const;
 
 /** OBS-07: the SDK's own limit per browser (10 events a second, bursts of 100), written out so a change is a decision. */
@@ -181,7 +196,8 @@ function withPlainReferrer(info: unknown): Record<string, unknown> | undefined {
  */
 function scrubStoredReferrers(): void {
   try {
-    const { persistence, sessionPersistence } = posthog;
+    if (!sdk) return;
+    const { persistence, sessionPersistence } = sdk;
     const firstSeen = withPlainReferrer(persistence?.props.$initial_person_info);
     if (firstSeen) persistence?.register({ $initial_person_info: firstSeen });
     const sessionProps: unknown = persistence?.props.$client_session_props;
@@ -200,8 +216,33 @@ function scrubStoredReferrers(): void {
   }
 }
 
-export function startAnalytics(): void {
-  if (started || !analyticsEnabled() || typeof window === "undefined") return;
+/**
+ * Imports posthog-js, once, while analytics is enabled. Resolves when the SDK is ready to start, or when it could
+ * not be loaded (a chunk that failed to download is tried again on the next call); it never rejects (OBS-06). It
+ * starts nothing: startAnalytics does.
+ */
+export function loadAnalytics(): Promise<void> {
+  if (!analyticsEnabled() || typeof window === "undefined") return Promise.resolve();
+  loading ??= import("posthog-js").then(
+    (loaded) => {
+      sdk = loaded.default;
+    },
+    () => {
+      loading = undefined;
+    },
+  );
+  return loading;
+}
+
+/**
+ * Starts the SDK that loadAnalytics() loaded; before that, and once started, it does nothing. Returns whether
+ * analytics has started, by this call or an earlier one: not when the SDK could not be loaded or its init failed.
+ * PostHog sends its first pageview on the tick after it starts, so the caller settles identity in the same task
+ * (analytics-provider.tsx).
+ */
+export function startAnalytics(): boolean {
+  const posthog = sdk;
+  if (started || !posthog || !analyticsEnabled() || typeof window === "undefined") return started;
   try {
     posthog.init(publicEnv.analytics.key, {
       api_host: publicEnv.analytics.host,
@@ -231,6 +272,7 @@ export function startAnalytics(): void {
   } catch {
     // Analytics must never break the application (OBS-06).
   }
+  return started;
 }
 
 /**
@@ -239,7 +281,8 @@ export function startAnalytics(): void {
  * so two people are never merged into one PostHog person.
  */
 export function identify(internalUserId: string): void {
-  if (!started) return;
+  const posthog = startedSdk();
+  if (!posthog) return;
   try {
     if (posthog._isIdentified() && posthog.get_distinct_id() !== internalUserId) posthog.reset(true);
     posthog.identify(internalUserId);
@@ -254,7 +297,8 @@ export function identify(internalUserId: string): void {
  * visitor keeps their current anonymous identity.
  */
 export function resetAnalytics({ onlyIfIdentified = false } = {}): void {
-  if (!started) return;
+  const posthog = startedSdk();
+  if (!posthog) return;
   try {
     if (onlyIfIdentified && !posthog._isIdentified()) return;
     posthog.reset(true);
@@ -284,6 +328,8 @@ type PendingEvent = { event: AnalyticsEvent; props: Record<string, string>; at: 
 let pending: PendingEvent[] = [];
 
 function capture(event: AnalyticsEvent, props: Record<string, string>, at?: Date): void {
+  const posthog = startedSdk();
+  if (!posthog) return;
   try {
     if (at) posthog.capture(event, props, { timestamp: at });
     else posthog.capture(event, props);
@@ -317,7 +363,8 @@ export function discardPendingEvents(): void {
 
 /** Sends one allowlisted test event immediately (integrations page). */
 export function sendTestEvent(): "sent" | "disabled" {
-  if (!started) return "disabled";
+  const posthog = startedSdk();
+  if (!posthog) return "disabled";
   try {
     posthog.capture("integration_test_sent", filterProperties("integration_test_sent", { source: "web" }), {
       send_instantly: true,

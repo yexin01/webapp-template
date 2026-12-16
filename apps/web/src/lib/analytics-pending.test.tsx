@@ -44,6 +44,16 @@ async function load(): Promise<{ facade: Facade; provider: Provider }> {
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 30)));
 const named = (events: SentEvent[], name: string) => events.filter((e) => e.event === name);
 
+/**
+ * Nothing has gone out, and nothing waits in the SDK's batch queue to go out later. `sent` alone cannot show the
+ * second: the SDK sends a captured event only after its flush interval (3 s), so `transmitted` empties the queue first.
+ */
+async function expectNothingTransmitted() {
+  const { events } = await transmitted(sent);
+  expect(events).toEqual([]);
+  expect(sent).toEqual([]);
+}
+
 /** What was transmitted once `done` holds, however slowly a loaded machine runs the SDK. */
 async function until(done: (events: SentEvent[]) => boolean) {
   let result = await transmitted(sent);
@@ -66,7 +76,7 @@ describe("events tracked before the user's identity settles", () => {
     const before = Date.now();
     facade.track("paywall_viewed", { feature: "pro_insight" });
     await settle();
-    expect(sent).toEqual([]);
+    await expectNothingTransmitted();
 
     lookup.resolve("internal-b");
     await settle();
@@ -88,7 +98,7 @@ describe("events tracked before the user's identity settles", () => {
     const view = render(<provider.AnalyticsProvider />);
     facade.track("upgrade_clicked", { plan: "pro_monthly" });
     await settle();
-    expect(sent).toEqual([]);
+    await expectNothingTransmitted();
 
     auth.isLoaded = true;
     view.rerender(<provider.AnalyticsProvider />);

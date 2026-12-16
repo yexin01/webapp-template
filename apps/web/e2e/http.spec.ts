@@ -53,6 +53,8 @@ test("security headers are set", async ({ request }) => {
   expect(policy).toContain("default-src 'self'");
   expect(policy).toContain("upgrade-insecure-requests");
   expect(policy).not.toContain("'unsafe-eval'");
+  expect(policy).toContain("script-src-attr 'none'");
+  expect(headers["cross-origin-opener-policy"]).toBe("same-origin-allow-popups");
   expect(headers["x-frame-options"]).toBe("DENY");
   expect(headers["x-content-type-options"]).toBe("nosniff");
   expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
@@ -60,6 +62,87 @@ test("security headers are set", async ({ request }) => {
   // For this host only: includeSubDomains would pin plain-HTTP sibling subdomains to HTTPS (ADR-0004 §24).
   expect(headers["strict-transport-security"]).toBe("max-age=63072000");
   expect(headers["x-powered-by"]).toBeUndefined();
+  // Violations are reported to the API's endpoint on this origin; Trusted Types are reported, not enforced.
+  expect(headers["reporting-endpoints"]).toBe('csp-endpoint="/api/v1/csp-reports"');
+  expect(policy).toContain("report-to csp-endpoint");
+  expect(policy).toContain("report-uri /api/v1/csp-reports");
+  expect(policy).not.toContain("trusted-types");
+  expect(headers["content-security-policy-report-only"]).toBe(
+    "require-trusted-types-for 'script'; report-uri /api/v1/csp-reports; report-to csp-endpoint",
+  );
+});
+
+// The same headers on the other kinds of response: a page rendered on demand, a static asset, and the 404 page.
+test("every kind of response carries the security headers", async ({ request }) => {
+  const names = [
+    "content-security-policy",
+    "content-security-policy-report-only",
+    "reporting-endpoints",
+    "cross-origin-opener-policy",
+    "x-frame-options",
+    "x-content-type-options",
+    "referrer-policy",
+    "permissions-policy",
+    "strict-transport-security",
+  ];
+  const securityHeaders = (headers: Record<string, string>) =>
+    Object.fromEntries(names.map((name) => [name, headers[name]]));
+  const home = await request.get("/", { headers: { Accept: "application/json" } });
+  const expected = securityHeaders(home.headers());
+  expect(Object.values(expected).every(Boolean), "the home page lacks a security header").toBe(true);
+  const asset = /"(\/_next\/static\/[^"]+\.js)"/.exec(await home.text())?.[1];
+  expect(asset, "the home page links no script under /_next/static").toBeDefined();
+
+  for (const [path, status] of [
+    ["/sign-in", 200],
+    [asset ?? "", 200],
+    ["/missing.png", 404],
+  ] as const) {
+    const response = await request.get(path, { maxRedirects: 0, headers: { Accept: "application/json" } });
+    expect(response.status(), path).toBe(status);
+    expect(securityHeaders(response.headers()), path).toEqual(expected);
+  }
+});
+
+// Browsers post violation reports to the page's own origin, in either format, with no session; the /api/v1 rewrite
+// takes them to the API, which answers 204 and logs a reduced line (SEC-02). Nothing else is read there.
+test("CSP violation reports are accepted same-origin in both formats, and nothing else", async ({
+  request,
+}) => {
+  const legacy = await request.post("/api/v1/csp-reports", {
+    headers: { "Content-Type": "application/csp-report" },
+    data: JSON.stringify({
+      "csp-report": {
+        "document-uri": "http://127.0.0.1:3100/pricing?coupon=e2e",
+        "effective-directive": "script-src-elem",
+        "blocked-uri": "https://cdn.example.com/x.js",
+        disposition: "enforce",
+      },
+    }),
+  });
+  expect(legacy.status()).toBe(204);
+  const reports = await request.post("/api/v1/csp-reports", {
+    headers: { "Content-Type": "application/reports+json" },
+    data: JSON.stringify([
+      {
+        type: "csp-violation",
+        age: 0,
+        url: "http://127.0.0.1:3100/",
+        user_agent: "e2e",
+        body: {
+          documentURL: "http://127.0.0.1:3100/",
+          effectiveDirective: "require-trusted-types-for",
+          blockedURL: "trusted-types-sink",
+          disposition: "report",
+        },
+      },
+    ]),
+  });
+  expect(reports.status()).toBe(204);
+  const json = await request.post("/api/v1/csp-reports", { data: { "csp-report": {} } });
+  expect(json.status()).toBe(415);
+  expect(json.headers()["content-type"]).toContain("application/problem+json");
+  expect((await json.json()).code).toBe("UNSUPPORTED_MEDIA_TYPE");
 });
 
 test("API health is reachable same-origin and protected routes require auth", async ({ request }) => {

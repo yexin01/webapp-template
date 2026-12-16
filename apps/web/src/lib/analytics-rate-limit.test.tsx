@@ -19,7 +19,8 @@ const BURST = 100;
 describe("the client-side event limit (OBS-07)", () => {
   it("lets a burst through and drops the rest of a runaway loop, without reporting the drop", async () => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
-    const { startAnalytics, track } = await import("./analytics");
+    const { loadAnalytics, startAnalytics, track } = await import("./analytics");
+    await loadAnalytics();
     startAnalytics();
     await new Promise((resolve) => setTimeout(resolve, 50));
 

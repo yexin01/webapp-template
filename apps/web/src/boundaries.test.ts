@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -127,11 +127,7 @@ describe("import boundaries", { timeout: 30_000 }, () => {
 describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
   const app = "src/features/billing/probe.ts";
 
-  // Pending: eslint.config.mjs must spread `guardConfigs(import.meta.dirname)` from
-  // eslint.guards.mjs (and drop its inline env and import rules). Agents may not edit
-  // lint configuration in this repository, so the owner applies that change; then
-  // remove `.skip`. Until then the older inline rules in eslint.config.mjs apply.
-  it.skip("are applied by eslint.config.mjs", async () => {
+  it("are applied by eslint.config.mjs", async () => {
     const config = (await eslint.calculateConfigForFile(path.join(webRoot, app))) as Linter.Config;
     const expected = guards[0] as Linter.Config;
     // Rule options only: the calculated config reports severities as numbers.
@@ -327,12 +323,15 @@ describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
     ["require()", 'export const sdk = require("posthog-js");\n'],
   ])("rejects loading posthog-js with %s outside the analytics module (OBS-03)", async (_case, code) => {
     expect(await guardErrors(app, code)).toContain("no-restricted-syntax");
+    expect(await guardErrors("src/lib/analytics-provider.tsx", code)).toContain("no-restricted-syntax");
   });
 
   it("lets the analytics module and its real-SDK tests use posthog-js", async () => {
     const code = 'import posthog from "posthog-js";\nexport default posthog;\n';
     const lazily = 'export const sdk = import("posthog-js");\n';
     expect(await guardErrors("src/lib/analytics.ts", code)).toEqual([]);
+    // It loads the SDK lazily, so that a deployment with analytics off ships none of it (ADR-0005 §15).
+    expect(await guardErrors("src/lib/analytics.ts", lazily)).toEqual([]);
     expect(await guardErrors("src/lib/analytics-canary.test.ts", code)).toEqual([]);
     expect(await guardErrors("src/lib/analytics.test.tsx", code)).toEqual([]);
     expect(await guardErrors("src/lib/analytics-pending.test.tsx", lazily)).toEqual([]);
@@ -343,6 +342,22 @@ describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
     expect(
       await guardErrors("src/lib/analytics.ts", "export const key = process.env.STRIPE_SECRET_KEY;\n"),
     ).toContain("no-restricted-syntax");
+    expect(await guardErrors("src/lib/analytics.ts", 'export const sdk = import("stripe");\n')).toContain(
+      "no-restricted-syntax",
+    );
+  });
+
+  it("holds the analytics module to every other syntax guard: only its loads of posthog-js are allowed", async () => {
+    // Flat config does not merge rule options, so the module's own list must keep up with the shared one.
+    const options = (rules: Linter.Config["rules"]) =>
+      [rules?.["no-restricted-syntax"]].flat().slice(1) as { selector: string }[];
+    const everywhere = options((guards[0] as Linter.Config).rules);
+    const exceptPostHog = everywhere.filter(({ selector }) => !selector.includes("posthog-js"));
+    expect(exceptPostHog.length).toBeLessThan(everywhere.length);
+    const config = (await guarded.calculateConfigForFile(
+      path.join(webRoot, "src/lib/analytics.ts"),
+    )) as Linter.Config;
+    expect(options(config.rules)).toEqual(exceptPostHog);
   });
 
   it.each([
@@ -414,5 +429,325 @@ describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
     expect(
       await guardErrors("src/sentry.server.config.ts", 'export const s = import("stripe");\n'),
     ).toContain("no-restricted-syntax");
+  });
+});
+
+/**
+ * Tests and test tooling run in Node and never reach the browser bundle, so a few guards give way for them, each
+ * for one need (spec §23 next step 4: what the guards met in the test files). Application code keeps every guard.
+ */
+describe("the guards' exceptions for tests and test tooling", { timeout: 30_000 }, () => {
+  const app = "src/features/billing/probe.ts";
+  /** Application code of each layer: none of it gets an exception. */
+  const applicationCode = [app, "src/lib/probe.ts", "src/ui/probe.tsx", "src/app/probe/page.tsx"];
+  const effective = async (file: string) =>
+    (await guarded.calculateConfigForFile(path.join(webRoot, file))) as Linter.Config;
+  const syntaxGuards = (config: Linter.Config) =>
+    [config.rules?.["no-restricted-syntax"]].flat().slice(1) as { selector: string; message: string }[];
+  /** The rules the guards set, as ESLint reports them for a file. */
+  const GUARDED_RULES = [
+    "no-restricted-imports",
+    "no-restricted-syntax",
+    "no-restricted-globals",
+    "no-eval",
+    "no-implied-eval",
+    "no-new-func",
+  ];
+
+  describe("the Function global, which a test may name only as expect.any(Function)", () => {
+    const matcher = "export const matcher = expect.any(Function);\n";
+    /** A test of each kind: plain, with the analytics SDK, of the server configuration, of the Playwright one. */
+    const tests = [
+      "src/lib/probe.test.ts",
+      "src/ui/probe.test.tsx",
+      "src/lib/analytics.test.tsx",
+      "src/lib/env.server.test.ts",
+      "src/playwright-config.test.ts",
+    ];
+
+    // The code below is only linted, never run.
+    it.each(tests)("may be named in %s, which still may not run code in strings", async (file) => {
+      expect(await guardErrors(file, matcher)).toEqual([]);
+      expect(await guardErrors(file, 'export const f = new Function("return process.env.X");\n')).toContain(
+        "no-new-func",
+      );
+      expect(await guardErrors(file, 'export const f = Function("return process.env.X");\n')).toContain(
+        "no-new-func",
+      );
+      expect(await guardErrors(file, 'export const key = eval("process.env.X");\n')).toContain("no-eval");
+      expect(await guardErrors(file, 'setTimeout("globalThis.leak = 1", 0);\n')).toContain("no-implied-eval");
+    });
+
+    it.each([
+      ["aliased", 'const F = Function;\nexport const f = new F("return process.env.X");\n'],
+      [
+        "passed to Reflect.construct",
+        'export const f = Reflect.construct(Function, ["return process.env.X"]);\n',
+      ],
+      ["passed to another matcher", "expect(handler).toBeInstanceOf(Function);\n"],
+      ["passed to another object's any()", "export const matcher = other.any(Function);\n"],
+      ["one of two arguments of expect.any()", "export const matcher = expect.any(Function, Function);\n"],
+      ["compared with instanceof", "export const isFunction = (x: unknown) => x instanceof Function;\n"],
+      ["checked with typeof", "export const kind = typeof Function;\n"],
+      ["in an object shorthand", "export const scope = { Function };\n"],
+      ["read for a property", "export const prototype = Function.prototype;\n"],
+    ])("may not be named in a test otherwise: %s", async (_use, code) => {
+      for (const file of tests) expect(await guardErrors(file, code), file).toContain("no-restricted-syntax");
+    });
+
+    it.each([
+      ["a property named Function", "export const value = { Function: 1 }.Function;\n"],
+      ["a method named Function", "export class Box {\n  Function(): number {\n    return 1;\n  }\n}\n"],
+      ["a member of an interface named Function", "export interface Named {\n  Function: number;\n}\n"],
+      ["the type of the Function global", "export type FunctionConstructorType = typeof Function;\n"],
+    ])("leaves %s to a test, as to any file: it is not the global", async (_case, code) => {
+      for (const file of [...tests, app]) expect(await guardErrors(file, code), file).toEqual([]);
+    });
+
+    it("may not be named in a test that is also a server file, which keeps the server files' guards", async () => {
+      // The server files' block sets the syntax list of such a test, so it keeps the Function guard of a server file.
+      for (const file of ["src/sentry.probe.test.ts", "e2e/probe.test.ts"]) {
+        expect(await guardErrors(file, matcher), file).toContain("no-restricted-globals");
+        expect(await guardErrors(file, "const F = Function;\nexport default F;\n"), file).toContain(
+          "no-restricted-globals",
+        );
+      }
+    });
+
+    it("may not be named by application code, the test setup file, a server file, or an end-to-end test", async () => {
+      for (const file of [
+        ...applicationCode,
+        "src/lib/analytics.ts",
+        "vitest.setup.ts",
+        "next.config.ts",
+        "e2e/probe.spec.ts",
+      ]) {
+        expect(await guardErrors(file, matcher), file).toContain("no-restricted-globals");
+      }
+    });
+  });
+
+  describe("the server-only configuration", () => {
+    const imports = [
+      'import { loadServerEnv } from "./env.server";\nexport default loadServerEnv;\n',
+      'import { loadEnvFiles } from "./env-files";\nexport default loadEnvFiles;\n',
+    ];
+    // The modules' own tests, the cases the web and API validators share, and the checks of .env.example.
+    const configurationTests = [
+      "src/lib/env.server.test.ts",
+      "src/lib/env-files.test.ts",
+      "src/lib/env-cases.test.ts",
+      "src/lib/env-example.test.ts",
+      "src/lib/env-example-parity.test.ts",
+    ];
+
+    it.each(configurationTests)("may be imported by %s, a test of it", async (file) => {
+      for (const code of imports) expect(await guardErrors(file, code)).toEqual([]);
+      // Its other guards hold: no server-only variable read, no banned package.
+      expect(await guardErrors(file, "export const key = process.env.STRIPE_SECRET_KEY;\n")).toContain(
+        "no-restricted-syntax",
+      );
+      expect(await guardErrors(file, 'import Stripe from "stripe";\nexport default Stripe;\n')).toContain(
+        "no-restricted-imports",
+      );
+    });
+
+    it("may not be imported by any other test, or by application code", async () => {
+      for (const file of [
+        "src/lib/probe.test.ts",
+        "src/lib/csp.test.ts",
+        "src/lib/env.test.ts",
+        ...applicationCode,
+      ]) {
+        for (const code of imports) {
+          expect(await guardErrors(file, code), file).toContain("no-restricted-imports");
+        }
+      }
+    });
+
+    it("gives each test of it the same exception, and no more", async () => {
+      const reference = await effective("src/lib/env.server.test.ts");
+      for (const file of configurationTests) {
+        const config = await effective(file);
+        for (const rule of GUARDED_RULES) {
+          expect(config.rules?.[rule], `${file}: ${rule}`).toEqual(reference.rules?.[rule]);
+        }
+      }
+    });
+  });
+
+  describe("process.env compared by identity", () => {
+    const file = "src/playwright-config.test.ts";
+    const compared = "expect(target).toBe(process.env);\n";
+
+    it("is allowed in the test of the Playwright configuration, which loads the root .env into it", async () => {
+      expect(await guardErrors(file, compared)).toEqual([]);
+    });
+
+    it.each([
+      ["destructured", "const { STRIPE_SECRET_KEY } = process.env;\nexport default STRIPE_SECRET_KEY;\n"],
+      ["aliased", "const env = process.env;\nexport const key = env.STRIPE_SECRET_KEY;\n"],
+      ["spread", "export const all = { ...process.env };\n"],
+      ["passed to a function", "export const names = Object.keys(process.env);\n"],
+      ["passed to expect()", "expect(process.env).toBe(target);\n"],
+      ["compared by value", "expect(target).toEqual(process.env);\n"],
+      [
+        "passed to a toBe() that is not expect()'s",
+        "const leak = { toBe: (env: unknown) => env };\nleak.toBe(process.env);\n",
+      ],
+      ["read by a server-only name", "export const key = process.env.STRIPE_SECRET_KEY;\n"],
+      ["read with a computed key", 'export const key = process.env["STRIPE_SECRET_KEY"];\n'],
+    ])("is the only use of process.env whole it gets: it may not be %s", async (_use, code) => {
+      expect(await guardErrors(file, code)).toContain("no-restricted-syntax");
+    });
+
+    it("is refused to every other test and to application code", async () => {
+      for (const other of [
+        "src/lib/probe.test.ts",
+        "src/next-config.test.ts",
+        "vitest.setup.ts",
+        ...applicationCode,
+      ]) {
+        expect(await guardErrors(other, compared), other).toContain("no-restricted-syntax");
+      }
+    });
+
+    it("differs from a test's guards in that one selector only", async () => {
+      const test = await effective("src/lib/probe.test.ts");
+      const config = await effective(file);
+      for (const rule of GUARDED_RULES.filter((name) => name !== "no-restricted-syntax")) {
+        expect(config.rules?.[rule], rule).toEqual(test.rules?.[rule]);
+      }
+      const ours = syntaxGuards(config);
+      const theirs = syntaxGuards(test);
+      expect(ours).toHaveLength(theirs.length);
+      const changed = ours.flatMap((guard, index) =>
+        guard.selector === theirs[index]?.selector ? [] : [[theirs[index]?.selector, guard.selector]],
+      );
+      expect(changed).toEqual([
+        [
+          ":not(MemberExpression) > MemberExpression[object.name='process'][property.name='env']",
+          ":not(MemberExpression):not(CallExpression[callee.object.callee.name='expect'][callee.property.name='toBe']) > MemberExpression[object.name='process'][property.name='env']",
+        ],
+      ]);
+    });
+  });
+
+  describe("the test setup file (vitest.setup.ts)", () => {
+    const setup = "vitest.setup.ts";
+
+    it("may use process and the global object for tooling, as a test may", async () => {
+      expect(
+        await guardErrors(
+          setup,
+          "const holder = globalThis as typeof globalThis & { x?: number };\nexport default holder;\n",
+        ),
+      ).toEqual([]);
+      expect(await guardErrors(setup, "process.nextTick(() => undefined);\n")).toEqual([]);
+    });
+
+    it("is held to every other guard of application code, and to none of a test's exceptions", async () => {
+      // The shared syntax list but for the two groups it needs: process itself, and the global object itself.
+      const needed = ({ selector }: { selector: string }) =>
+        selector.startsWith("Identifier[name='process']") ||
+        selector.startsWith("Identifier[name=/^(?:globalThis|global|self)$/]");
+      const everywhere = syntaxGuards(guards[0] as Linter.Config);
+      const others = everywhere.filter((guard) => !needed(guard));
+      expect(everywhere.length - others.length).toBe(2);
+      const config = await effective(setup);
+      expect(syntaxGuards(config)).toEqual(others);
+      const application = await effective(app);
+      for (const rule of GUARDED_RULES.filter((name) => name !== "no-restricted-syntax")) {
+        expect(config.rules?.[rule], rule).toEqual(application.rules?.[rule]);
+      }
+      const refused: [code: string, rule: string][] = [
+        ["export const key = process.env.STRIPE_SECRET_KEY;\n", "no-restricted-syntax"],
+        [
+          'import { loadServerEnv } from "./src/lib/env.server";\nexport default loadServerEnv;\n',
+          "no-restricted-imports",
+        ],
+        // What a test may do and the setup file may not: name Function, reach it, or load the analytics SDK.
+        ["export const matcher = expect.any(Function);\n", "no-restricted-globals"],
+        ['export const f = globalThis.Function("return process.env.X");\n', "no-restricted-syntax"],
+        ['export const f = (() => 0).constructor("return process.env.X");\n', "no-restricted-syntax"],
+        ['export const sdk = import("posthog-js");\n', "no-restricted-syntax"],
+      ];
+      for (const [code, rule] of refused) expect(await guardErrors(setup, code), code).toContain(rule);
+    });
+
+    it("gives application code nothing of it", async () => {
+      for (const file of [...applicationCode, "src/instrumentation-client.ts"]) {
+        expect(
+          await guardErrors(
+            file,
+            "const holder = globalThis as typeof globalThis & { x?: number };\nexport default holder;\n",
+          ),
+          file,
+        ).toContain("no-restricted-syntax");
+        expect(await guardErrors(file, "process.nextTick(() => undefined);\n"), file).toContain(
+          "no-restricted-syntax",
+        );
+      }
+    });
+  });
+
+  describe("the files each block names", () => {
+    it("are exactly these, so a file added to an exception is a visible change here", () => {
+      // In the order guardConfigs() returns its blocks: the guards for every file, then each exception.
+      expect(guards.map(({ files }) => files)).toEqual([
+        undefined,
+        ["src/lib/analytics.ts", "src/lib/analytics*.test.ts", "src/lib/analytics*.test.tsx"],
+        ["**/*.test.ts", "**/*.test.tsx"],
+        ["vitest.setup.ts"],
+        ["src/playwright-config.test.ts"],
+        [
+          "next.config.ts",
+          "playwright.config.ts",
+          "eslint.*.mjs",
+          "src/instrumentation.ts",
+          "src/sentry.*.ts",
+          "e2e/**",
+          "scripts/**",
+        ],
+        [
+          "src/lib/env.server.test.ts",
+          "src/lib/env-files.test.ts",
+          "src/lib/env-cases.test.ts",
+          "src/lib/env-example.test.ts",
+          "src/lib/env-example-parity.test.ts",
+        ],
+      ]);
+      // No block takes a file out of the guards.
+      expect(guards.filter((config) => config.ignores !== undefined)).toEqual([]);
+    });
+
+    it("exist, where a block names a file rather than a pattern", () => {
+      const named = guards
+        .flatMap(({ files }) => (files ?? []).flat())
+        .filter((file): file is string => typeof file === "string" && !/[*?{[]/.test(file));
+      expect(named.length).toBeGreaterThan(0);
+      // An exception left behind by a renamed file would pass to whatever file takes the name next.
+      for (const file of named) expect(existsSync(path.join(webRoot, file)), file).toBe(true);
+    });
+  });
+
+  it("leaves the files that needed them with no error under the guards", async () => {
+    const files = [
+      "src/sentry-config.test.ts",
+      "src/lib/analytics.test.tsx",
+      "src/lib/env-cases.test.ts",
+      "src/lib/env-example.test.ts",
+      "src/lib/env-example-parity.test.ts",
+      "src/playwright-config.test.ts",
+      "vitest.setup.ts",
+    ];
+    const results = await guarded.lintFiles(files.map((file) => path.join(webRoot, file)));
+    const found = results.flatMap((result) =>
+      result.messages
+        .filter((message) => message.severity === 2)
+        .map((message) => `${path.relative(webRoot, result.filePath)}:${message.line} ${message.ruleId}`),
+    );
+    expect(found).toEqual([]);
+    expect(results).toHaveLength(files.length);
   });
 });

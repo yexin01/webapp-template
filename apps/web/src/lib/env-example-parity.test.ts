@@ -140,6 +140,7 @@ const CHANGED: Record<string, Record<string, string>> = {
   APP_BASE_URL: { APP_BASE_URL: "http://localhost:3001" },
   CLERK_AUTHORIZED_PARTIES: { CLERK_AUTHORIZED_PARTIES: "http://localhost:3000,http://localhost:3001" },
   API_ORIGIN: { API_ORIGIN: "http://127.0.0.1:9000" },
+  NEXT_DEV_MCP_ENABLED: { NEXT_DEV_MCP_ENABLED: "true" },
   ANALYTICS_MODE: { ANALYTICS_MODE: "sandbox" },
   ERROR_REPORTING_MODE: { ERROR_REPORTING_MODE: "sandbox" },
   SENTRY_TRACES_SAMPLE_RATE: { SENTRY_TRACES_SAMPLE_RATE: "0.5" },

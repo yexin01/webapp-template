@@ -40,7 +40,8 @@ describe("posthog-js used directly", () => {
   it("sends only allowlisted events and SDK events, with only allowlisted properties and no personal data", async () => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     const posthog = (await import("posthog-js")).default;
-    const { identify, startAnalytics } = await import("./analytics");
+    const { identify, loadAnalytics, startAnalytics } = await import("./analytics");
+    await loadAnalytics();
     startAnalytics();
     await new Promise((resolve) => setTimeout(resolve, 50));
     // Identifies with personal data first; the facade then replaces that identity with the internal ID.

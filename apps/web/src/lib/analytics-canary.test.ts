@@ -8,7 +8,7 @@ import { gunzipSync } from "node:zlib";
 
 import posthog from "posthog-js";
 
-import { identify, resetAnalytics, sendTestEvent, startAnalytics, track } from "./analytics";
+import { identify, loadAnalytics, resetAnalytics, sendTestEvent, startAnalytics, track } from "./analytics";
 
 const CANARY = "CANARY7f3a9";
 
@@ -71,7 +71,7 @@ async function transmitted() {
   return { text: texts.join("\n"), events };
 }
 
-beforeAll(() => {
+beforeAll(async () => {
   window.history.replaceState(
     {},
     "",
@@ -81,6 +81,7 @@ beforeAll(() => {
     configurable: true,
     value: `https://mail.example.com/inbox?token=${CANARY}#${CANARY}`,
   });
+  await loadAnalytics();
   startAnalytics();
 });
 

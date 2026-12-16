@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -6,7 +8,11 @@ import type { NextConfig } from "next";
 import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD, PHASE_PRODUCTION_SERVER } from "next/constants";
 
 import { PROXY_TIMEOUT_MS } from "./src/lib/api/deadlines";
-import { buildContentSecurityPolicy } from "./src/lib/csp";
+import {
+  REPORTING_ENDPOINTS,
+  TRUSTED_TYPES_REPORT_ONLY_POLICY,
+  buildContentSecurityPolicy,
+} from "./src/lib/csp";
 import { loadEnvFiles, strayEnvFiles } from "./src/lib/env-files";
 import {
   ConfigError,
@@ -27,6 +33,34 @@ const isDev = process.env.NODE_ENV !== "production";
 // its build is the same on every machine whatever the .env holds.
 if (process.env.SKIP_ROOT_ENV_FILE !== "1") loadEnvFiles(repoRoot, isWebVariable, process.env);
 
+/**
+ * The exact clerk-js the browser loads (SEC-04: dependency updates are controlled): the installed `@clerk/clerk-js`,
+ * a development dependency that nothing imports, so that Dependabot proposes each release in a pull request that CI
+ * tests. Left alone, `@clerk/nextjs` loads the newest release of its major from the Clerk instance the moment Clerk
+ * publishes one. Its package exports no package.json, so the version is read from the manifest above its entry point.
+ */
+function installedClerkJsVersion(): string {
+  const missing = new ConfigError([
+    "@clerk/clerk-js is not installed: run pnpm install. Its version is the clerk-js the browser loads (docs/integrations.md).",
+  ]);
+  let entry: string;
+  try {
+    entry = createRequire(path.join(webDir, "package.json")).resolve("@clerk/clerk-js");
+  } catch {
+    throw missing;
+  }
+  for (let dir = path.dirname(entry); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    const manifest = path.join(dir, "package.json");
+    if (!existsSync(manifest)) continue;
+    const { name, version } = JSON.parse(readFileSync(manifest, "utf8")) as {
+      name?: string;
+      version?: string;
+    };
+    if (name === "@clerk/clerk-js" && version) return version;
+  }
+  throw missing;
+}
+
 function nextConfig(phase: string): NextConfig {
   const stray = strayEnvFiles(repoRoot, webDir);
   if (stray.length) {
@@ -43,6 +77,8 @@ function nextConfig(phase: string): NextConfig {
     const uploadProblems = sourceMapUploadProblems(process.env);
     if (uploadProblems.length) throw new ConfigError(uploadProblems);
   }
+  // `next start` serves a build that holds the version already, and may run without development dependencies.
+  const clerkJsVersion = phase === PHASE_PRODUCTION_SERVER ? undefined : installedClerkJsVersion();
 
   const csp = buildContentSecurityPolicy({
     clerkPublishableKey: env.clerkPublishableKey,
@@ -53,12 +89,24 @@ function nextConfig(phase: string): NextConfig {
 
   const securityHeaders = [
     { key: "Content-Security-Policy", value: csp },
+    // The endpoint the policies' report-to names: the API's, which the /api/v1 rewrite below reaches.
+    { key: "Reporting-Endpoints", value: REPORTING_ENDPOINTS },
     { key: "X-Content-Type-Options", value: "nosniff" },
     { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
     { key: "X-Frame-Options", value: "DENY" },
     { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
-    // This host only (ADR-0004 §24): includeSubDomains would break plain-HTTP sibling subdomains for two years.
-    ...(isDev ? [] : [{ key: "Strict-Transport-Security", value: "max-age=63072000" }]),
+    // A page of another origin that opens the app gets no handle on its window (tabnabbing, cross-site leaks);
+    // a popup the app opens itself, such as an OAuth sign-in, stays linked to it.
+    { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
+    ...(isDev
+      ? []
+      : [
+          // This host only (ADR-0004 §24): includeSubDomains would break plain-HTTP sibling subdomains for two years.
+          { key: "Strict-Transport-Security", value: "max-age=63072000" },
+          // Trusted Types, reported and not enforced, until the reports show the policy can require them. Not from
+          // a development server, which evaluates code from strings to reload it: it would report each time.
+          { key: "Content-Security-Policy-Report-Only", value: TRUSTED_TYPES_REPORT_ONLY_POLICY },
+        ]),
   ];
 
   return {
@@ -68,6 +116,9 @@ function nextConfig(phase: string): NextConfig {
       // The /api/v1 rewrite proxy of `next dev` and `next start` would otherwise give up after
       // 30 s with a bare 500, before the client's 90 s provider deadline (src/lib/api/deadlines.ts).
       proxyTimeout: PROXY_TIMEOUT_MS,
+      // Next.js serves /_next/mcp from `next dev` unless this is false. It asks for no credentials,
+      // and `next dev` listens on every interface: off unless NEXT_DEV_MCP_ENABLED=true.
+      mcpServer: env.devMcpServer,
     },
     // Expose only derived, non-secret flags to the browser bundle (read through src/lib/env.ts).
     env: {
@@ -81,6 +132,8 @@ function nextConfig(phase: string): NextConfig {
       NEXT_PUBLIC_CLERK_JWT_KEY: env.clerkJwtKey,
       // Clerk's own switch for its SDK telemetry, which its server-side client in the proxy reads (ADR-0004 §29).
       NEXT_PUBLIC_CLERK_TELEMETRY_DISABLED: "1",
+      // The clerk-js version Clerk's provider loads (Clerk's documented variable for it): the installed anchor above.
+      ...(clerkJsVersion ? { NEXT_PUBLIC_CLERK_JS_VERSION: clerkJsVersion } : {}),
     },
     async rewrites() {
       // The browser calls the Python API same-origin; no CORS and no API secrets in the web app.

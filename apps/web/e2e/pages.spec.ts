@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 
-import { ACCOUNT_FREE, expect, test } from "./support/browser";
+import { ACCOUNT_FREE, expect, test, watchCspViolations } from "./support/browser";
 
 /**
  * Browser tests of the pages a signed-out visitor can open, and of the proxy's default deny. They run in
@@ -55,7 +57,13 @@ test("keyboard: the skip link comes first and moves focus to the main content", 
 test("a missing file answers 404 and its page is not shown to a signed-out visitor", async ({ page }) => {
   const response = await page.goto("/missing.png");
   expect(response?.status()).toBe(404);
-  if (ACCOUNT_FREE) await expect(page.getByRole("main").getByRole("status")).toBeVisible();
+  // Wait for the gate to have acted: before it has, a count of 0 passes on the first poll in either tier. Where
+  // Clerk never loads it keeps its placeholder; where it does, it sends the visitor to sign-in.
+  if (ACCOUNT_FREE) {
+    await expect(page.getByRole("main").getByRole("status")).toBeVisible();
+    // The placeholder stands in for the page, with the page's one h1 (FE-01).
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  } else await expect(page).toHaveURL(/\/sign-in\?redirect_url=/);
   await expect(page.getByRole("heading", { name: "Page not found" })).toHaveCount(0);
 });
 
@@ -69,6 +77,44 @@ for (const path of ["/dashboard", "/definitely-not-a-page"]) {
     expect(new URL(after, page.url()).pathname).toBe(path);
   });
 }
+
+// SEC-04: the browser asks for the exact clerk-js that package.json pins (next.config.ts hands it to Clerk), not the
+// newest release of its major. The account-free tier blocks the request, which is made all the same.
+test("the browser asks for the clerk-js version the app pins", async ({ page }) => {
+  const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+    devDependencies: Record<string, string>;
+  };
+  const pinned = manifest.devDependencies["@clerk/clerk-js"];
+  expect(pinned, "apps/web/package.json pins @clerk/clerk-js to an exact version").toMatch(/^\d+\.\d+\.\d+$/);
+  const asked = page.waitForRequest((request) => request.url().includes("/npm/@clerk/clerk-js@"));
+  await page.goto("/");
+  expect(new URL((await asked).url()).pathname).toBe(`/npm/@clerk/clerk-js@${pinned}/dist/clerk.browser.js`);
+});
+
+// The guard's own check (support/browser.ts), run on a second page so that this test's guard sees neither violation:
+// one of the enforced policy is a problem, which fails a test; one of the report-only policy (Trusted Types) a note.
+test("the browser guard fails a test on an enforced CSP violation and only notes a report-only one", async ({
+  context,
+  baseURL,
+}) => {
+  const watched = await context.newPage();
+  const seen = await watchCspViolations(watched, new URL(baseURL ?? "http://127.0.0.1").origin);
+  await watched.goto("/");
+  await watched.evaluate(async () => {
+    // No such origin in connect-src: the enforced policy stops the request before it is made.
+    await fetch("https://csp-guard-check.invalid/").catch(() => undefined);
+    // A string for a Trusted Types sink: only the report-only policy objects, and the assignment goes ahead.
+    document.createElement("div").innerHTML = "<b>guard check</b>";
+  });
+  await expect
+    .poll(() => seen.enforced.join("\n"))
+    .toContain("connect-src blocked https://csp-guard-check.invalid");
+  await expect
+    .poll(() => [...seen.reportedOnly].join("\n"))
+    .toContain("require-trusted-types-for blocked trusted-types-sink (Element innerHTML|<b>guard check</b>)");
+  expect(seen.enforced.join("\n")).not.toContain("trusted-types");
+  await watched.close();
+});
 
 // The only check that the app's own JavaScript runs under the real Content Security Policy: the notice is
 // drawn by a client component after hydration. Fake time moves only when asked, so the SDK's own timeouts

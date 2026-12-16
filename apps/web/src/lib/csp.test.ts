@@ -1,4 +1,10 @@
-import { buildContentSecurityPolicy, clerkFrontendApiOrigin, posthogOrigins } from "./csp";
+import {
+  REPORTING_ENDPOINTS,
+  TRUSTED_TYPES_REPORT_ONLY_POLICY,
+  buildContentSecurityPolicy,
+  clerkFrontendApiOrigin,
+  posthogOrigins,
+} from "./csp";
 
 const key = `pk_test_${btoa("example-app.clerk.accounts.dev$")}`;
 const FAPI = "https://example-app.clerk.accounts.dev";
@@ -85,11 +91,12 @@ describe("content security policy", () => {
     ["https://ph.example.com/ingest", ["https://ph.example.com"], ["https://ph.example.com"]],
     ["https://e.example-assets.com", ["https://e.example-assets.com"], ["https://e.example-assets.com"]],
     ["not a url", [], []],
-  ])("routes PostHog host %s as posthog-js does", (host, connect, script) => {
-    expect(posthogOrigins(host)).toEqual({ connect, script });
+  ])("routes PostHog host %s as posthog-js does, and allows it no script", (host, connect, script) => {
+    expect(posthogOrigins(host)).toEqual({ connect });
     const csp = buildContentSecurityPolicy({ clerkPublishableKey: key, posthogHost: host, isDev: false });
     for (const origin of connect) expect(directive(csp, "connect-src")).toContain(origin);
-    for (const origin of script) expect(directive(csp, "script-src")).toContain(origin);
+    // The third column is where posthog-js would load scripts from: analytics.ts turns that loading off.
+    for (const origin of [...connect, ...script]) expect(directive(csp, "script-src")).not.toContain(origin);
     // Nothing derived by rewriting the host name, such as https://us-assets.posthog.com.
     expect(csp).not.toMatch(/https:\/\/[a-z]+-assets\.posthog\.com/);
     expect(csp).not.toContain("ph-assets.example.com");
@@ -122,6 +129,12 @@ describe("content security policy", () => {
     ).not.toMatch(/clerk-telemetry/i);
   });
 
+  // 'unsafe-inline' would also run handler attributes, such as an injected <img onerror=...>; React needs none.
+  it.each([false, true])("refuses inline event-handler attributes (isDev: %s)", (isDev) => {
+    const csp = buildContentSecurityPolicy({ clerkPublishableKey: key, isDev });
+    expect(directive(csp, "script-src-attr")).toEqual(["'none'"]);
+  });
+
   it("allows nothing beyond what Clerk requires for framing", () => {
     const csp = buildContentSecurityPolicy({ clerkPublishableKey: key, isDev: false });
     // frame-ancestors 'none' and X-Frame-Options: DENY already forbid framing our own pages.
@@ -148,6 +161,7 @@ describe("content security policy", () => {
         "https://challenges.cloudflare.com",
         "https://*.protect.clerk.com",
       ],
+      "script-src-attr": ["'none'"],
       "connect-src": ["'self'", FAPI, "https://*.protect.clerk.com:*"],
       "img-src": ["'self'", "data:", "https://img.clerk.com"],
       "style-src": ["'self'", "'unsafe-inline'"],
@@ -159,6 +173,8 @@ describe("content security policy", () => {
       "object-src": ["'none'"],
       "frame-ancestors": ["'none'"],
       "upgrade-insecure-requests": [],
+      "report-uri": ["/api/v1/csp-reports"],
+      "report-to": ["csp-endpoint"],
     };
     // The browser is allowed to stay on http while developing, so nothing is upgraded.
     const DEVELOPMENT = Object.fromEntries(
@@ -178,7 +194,6 @@ describe("content security policy", () => {
             FAPI,
             "https://challenges.cloudflare.com",
             "https://*.protect.clerk.com",
-            "https://eu-assets.i.posthog.com",
           ],
           "connect-src": [
             "'self'",
@@ -218,7 +233,6 @@ describe("content security policy", () => {
             FAPI,
             "https://challenges.cloudflare.com",
             "https://*.protect.clerk.com",
-            "https://eu-assets.i.posthog.com",
           ],
           "connect-src": [
             "'self'",
@@ -236,6 +250,34 @@ describe("content security policy", () => {
         policy(buildContentSecurityPolicy({ clerkPublishableKey: key, ...input })),
         "the policy is not the one pinned here: a source was added to or dropped from a directive, or a directive was added or removed",
       ).toEqual(expected);
+    });
+  });
+
+  // SEC-02: a violation is reported to the API's endpoint (POST /api/v1/csp-reports), which the /api/v1 rewrite
+  // reaches on the page's own origin. report-to names the endpoint that the Reporting-Endpoints header declares;
+  // report-uri is for browsers without the Reporting API (those with it ignore report-uri when report-to is there).
+  describe("violation reports", () => {
+    it.each([false, true])("go to the API's endpoint on the page's own origin (isDev: %s)", (isDev) => {
+      const csp = buildContentSecurityPolicy({ clerkPublishableKey: key, isDev });
+      expect(directive(csp, "report-to")).toEqual(["csp-endpoint"]);
+      expect(directive(csp, "report-uri")).toEqual(["/api/v1/csp-reports"]);
+    });
+
+    it("declare that endpoint by the name report-to gives, as a path the browser resolves against the page", () => {
+      expect(REPORTING_ENDPOINTS).toBe('csp-endpoint="/api/v1/csp-reports"');
+    });
+
+    // Reported, not enforced: what Trusted Types would block is collected first, and the enforced policy is unchanged.
+    it("come also from a report-only policy that asks for Trusted Types and for nothing else", () => {
+      expect(policy(TRUSTED_TYPES_REPORT_ONLY_POLICY)).toEqual({
+        "require-trusted-types-for": ["'script'"],
+        "report-uri": ["/api/v1/csp-reports"],
+        "report-to": ["csp-endpoint"],
+      });
+      for (const isDev of [false, true]) {
+        const csp = buildContentSecurityPolicy({ clerkPublishableKey: key, isDev });
+        expect(csp).not.toMatch(/trusted-types/);
+      }
     });
   });
 

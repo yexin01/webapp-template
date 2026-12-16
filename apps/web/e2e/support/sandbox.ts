@@ -86,7 +86,7 @@ export function sandboxUnavailable(problems: readonly string[]): Error {
     [
       "The sandbox end-to-end run (E2E_SANDBOX=1) cannot start:",
       ...problems.map((problem) => `  - ${problem}`),
-      "Fix the root .env (docs/integrations.md#clerk) and run again. Without E2E_SANDBOX=1 only the account-free tests run.",
+      "Fix the root .env (docs/setup.md#clerk) and run again. Without E2E_SANDBOX=1 only the account-free tests run.",
     ].join("\n"),
   );
   // Playwright prints a config error's stack; the stack of this one is only noise.

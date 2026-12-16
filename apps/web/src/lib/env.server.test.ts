@@ -1,4 +1,8 @@
 // @vitest-environment node
+import { generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import {
   ConfigError,
   isWebVariable,
@@ -24,6 +28,20 @@ const NAMED = {
 };
 
 const ORIGIN_PROBLEM = "API_ORIGIN must be an http(s) origin, with no path, query, fragment, or credentials";
+const JWT_KEY_PROBLEM =
+  "CLERK_JWT_KEY must be a PEM-encoded RSA public key of 2048 bits, the Clerk instance's own: copy the PEM public key from Clerk Dashboard > API keys > Show JWT public key, or leave CLERK_JWT_KEY empty to fetch the key set";
+/** A generated public key as a PEM, the form Clerk's dashboard shows. */
+function publicPem(
+  type: "rsa" | "ec",
+  options: { modulusLength?: number; publicExponent?: number } = {},
+): string {
+  const { publicKey } =
+    type === "rsa"
+      ? generateKeyPairSync("rsa", { modulusLength: options.modulusLength ?? 2048, ...options })
+      : generateKeyPairSync("ec", { namedCurve: "P-256" });
+  return publicKey.export({ type: "spki", format: "pem" }).toString().trim();
+}
+const RSA_2048 = publicPem("rsa");
 
 function problems(env: Record<string, string | undefined>, options = serving): string[] {
   try {
@@ -59,7 +77,7 @@ describe("web server configuration (ENV-03)", () => {
       "CLERK_SECRET_KEY is malformed or still the .env.example placeholder",
     ],
     [{ CLERK_SECRET_KEY: undefined }, "CLERK_SECRET_KEY is required"],
-    [{ CLERK_JWT_KEY: "not a pem" }, "CLERK_JWT_KEY must be a PEM-encoded public key"],
+    [{ CLERK_JWT_KEY: "not a pem" }, JWT_KEY_PROBLEM],
     [{ APP_ENV: "staging" }, "APP_ENV must be local, test, preview, or production"],
     [{ API_ORIGIN: "127.0.0.1:8000" }, ORIGIN_PROBLEM],
     [{ API_ORIGIN: "ftp://api.example.com" }, ORIGIN_PROBLEM],
@@ -273,6 +291,31 @@ describe("web server configuration (ENV-03)", () => {
     ]) {
       expect(isWebVariable(name)).toBe(false);
     }
+  });
+});
+
+describe("Next.js's MCP endpoint in next dev (NEXT_DEV_MCP_ENABLED)", () => {
+  it.each([
+    ["unset", undefined],
+    ["empty", ""],
+    ["false", "false"],
+  ])("is off when the variable is %s", (_case, value) => {
+    expect(loadServerEnv({ ...base, NEXT_DEV_MCP_ENABLED: value }, serving).devMcpServer).toBe(false);
+  });
+
+  it("is on only when the variable is true", () => {
+    expect(loadServerEnv({ ...base, NEXT_DEV_MCP_ENABLED: "true" }, serving).devMcpServer).toBe(true);
+    expect(loadServerEnv({ ...base, NEXT_DEV_MCP_ENABLED: " true " }, serving).devMcpServer).toBe(true);
+  });
+
+  it.each(["1", "yes", "on", "TRUE", "enabled"])("refuses %j by name, without echoing it", (value) => {
+    expect(problems({ ...base, NEXT_DEV_MCP_ENABLED: value })).toEqual([
+      "NEXT_DEV_MCP_ENABLED must be true or false",
+    ]);
+  });
+
+  it("is read from the repository .env", () => {
+    expect(isWebVariable("NEXT_DEV_MCP_ENABLED")).toBe(true);
   });
 });
 
@@ -538,9 +581,36 @@ describe("source-map upload to Sentry", () => {
 });
 
 describe("the Clerk instance's public key (CLERK_JWT_KEY)", () => {
-  const pem =
-    "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0B\nAQEFAAOCAQ8AMIIBCgKC\n-----END PUBLIC KEY-----";
+  const pem = RSA_2048;
   const key = (env: Record<string, string | undefined>) => loadServerEnv(env, serving).clerkJwtKey;
+
+  // It generates an RSA key of 4096 bits, whose search for primes can take seconds on a slow runner.
+  it(
+    "is a 2048-bit RSA key with the exponent 65537, the only kind the proxy's SDK verifies with",
+    { timeout: 30_000 },
+    () => {
+      expect(problems({ ...base, CLERK_JWT_KEY: pem })).toEqual([]);
+      expect(problems({ ...base, CLERK_JWT_KEY: pem.replaceAll("\n", "\r\n") })).toEqual([]);
+      for (const other of [
+        publicPem("ec"),
+        publicPem("rsa", { modulusLength: 1024 }),
+        publicPem("rsa", { modulusLength: 4096 }),
+        publicPem("rsa", { publicExponent: 3 }),
+        // The same key framed as PKCS#1, which the SDK cannot cut the modulus out of.
+        pem
+          .replace("BEGIN PUBLIC KEY", "BEGIN RSA PUBLIC KEY")
+          .replace("END PUBLIC KEY", "END RSA PUBLIC KEY"),
+        pem.replace(/\n(?=-----END)/, "\nAAAA\n"), // a 2048-bit key with something after it
+        pem.replace("\n", "\n "), // a space inside the body, which the SDK keeps in the modulus
+      ]) {
+        expect(problems({ ...base, CLERK_JWT_KEY: other })).toEqual([JWT_KEY_PROBLEM]);
+      }
+    },
+  );
+
+  it("refuses the wrong key under APP_ENV=test too, as the API does", () => {
+    expect(problems({ APP_ENV: "test", CLERK_JWT_KEY: publicPem("ec") })).toContain(JWT_KEY_PROBLEM);
+  });
 
   it("is empty when unset or blank, so the proxy fetches Clerk's key set", () => {
     expect(key(base)).toBe("");
@@ -559,6 +629,50 @@ describe("the Clerk instance's public key (CLERK_JWT_KEY)", () => {
 
   it("is read from the repository .env", () => {
     expect(isWebVariable("CLERK_JWT_KEY")).toBe(true);
+  });
+});
+
+describe("the placeholder pair .env.example ships (ENV-04)", () => {
+  const PREVIEW = { ...base, ...NAMED, APP_ENV: "preview" };
+  const pair = {
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: `pk_test_${Buffer.from("clerk.not-configured-yet.invalid$").toString("base64")}`,
+    CLERK_SECRET_KEY: "sk_test_clerk_not_configured_yet",
+  };
+  const PUBLISHABLE_PROBLEM =
+    "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is the .env.example placeholder, which no Clerk instance answers, so nobody could sign in to this preview: set the publishable key of your Clerk development instance (Clerk Dashboard > API keys)";
+  const SECRET_PROBLEM =
+    "CLERK_SECRET_KEY is the .env.example placeholder, so nobody could sign in to this preview: set the secret key of your Clerk development instance (Clerk Dashboard > API keys)";
+
+  it("is refused on a preview, each half on its own, with what to set instead", () => {
+    expect(problems(PREVIEW)).toEqual([]);
+    expect(
+      problems({ ...PREVIEW, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pair.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }),
+    ).toEqual([PUBLISHABLE_PROBLEM]);
+    expect(problems({ ...PREVIEW, CLERK_SECRET_KEY: pair.CLERK_SECRET_KEY })).toEqual([SECRET_PROBLEM]);
+    expect(problems({ ...PREVIEW, ...pair })).toEqual([PUBLISHABLE_PROBLEM, SECRET_PROBLEM]);
+    // The build has no secret key: the publishable half is still refused there.
+    expect(problems({ ...PREVIEW, ...pair, CLERK_SECRET_KEY: undefined }, { serving: false })).toEqual([
+      PUBLISHABLE_PROBLEM,
+    ]);
+  });
+
+  it("is the pair the repository's .env.example ships", () => {
+    const example = readFileSync(path.resolve(import.meta.dirname, "../../../../.env.example"), "utf8");
+    const value = (name: string) => new RegExp(`^${name}=(.*)$`, "m").exec(example)?.[1];
+    expect({
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: value("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"),
+      CLERK_SECRET_KEY: value("CLERK_SECRET_KEY"),
+    }).toEqual(pair);
+  });
+
+  it("is how the template runs locally and in tests, before a Clerk instance exists", () => {
+    expect(problems({ ...base, ...pair })).toEqual([]);
+    expect(problems({ ...base, ...pair, APP_ENV: "test" })).toEqual([]);
+  });
+
+  it("is refused by its own host only: another Frontend API host under .invalid passes, as the DEC-001 proof uses", () => {
+    const elsewhere = `pk_test_${Buffer.from("proof-dec-001.clerk.invalid$").toString("base64")}`;
+    expect(problems({ ...PREVIEW, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: elsewhere })).toEqual([]);
   });
 });
 

@@ -3,10 +3,10 @@
  * browser storage. A page reached from another page of this site has that
  * page's full URL as its referrer, query included (Referrer-Policy is
  * strict-origin-when-cross-origin), and the SDK stores it unmasked. One
- * scenario per file: it needs a fresh SDK instance and storage.
+ * scenario per file: it needs a fresh SDK instance and storage. The SDK is
+ * imported only after installPostHogTransport(): it keeps the fetch it finds
+ * when it loads, and a static import would load it first, with the real one.
  */
-import posthog from "posthog-js";
-
 import { installPostHogTransport } from "./posthog-transport.testing";
 
 const TICKET = "CANARYTICKET42";
@@ -42,8 +42,10 @@ it("keeps only the origin and path of the referrers it stores", async () => {
     configurable: true,
     value: `http://localhost:3000/billing/success?session_id=${TICKET}#${TICKET}`,
   });
-  const { identify, resetAnalytics, startAnalytics } = await import("./analytics");
+  const posthog = (await import("posthog-js")).default;
+  const { identify, loadAnalytics, resetAnalytics, startAnalytics } = await import("./analytics");
 
+  await loadAnalytics();
   startAnalytics();
   identify("internal-user-1");
   const referrer = "http://localhost:3000/billing/success";

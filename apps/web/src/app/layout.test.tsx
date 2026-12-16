@@ -14,7 +14,9 @@ import RootLayout from "./layout";
 const auth = vi.hoisted(() => ({ isLoaded: true, isSignedIn: false }));
 const navigation = vi.hoisted(() => ({ pathname: "/" }));
 const router = vi.hoisted(() => ({ replace: vi.fn() }));
-const clerkProvider = vi.hoisted(() => ({ props: undefined as { telemetry?: unknown } | undefined }));
+const clerkProvider = vi.hoisted(() => ({
+  props: undefined as { telemetry?: unknown; allowedRedirectOrigins?: unknown } | undefined,
+}));
 
 vi.mock("@clerk/nextjs", () => ({
   ClerkProvider: (props: { children: React.ReactNode; telemetry?: unknown }) => {
@@ -106,5 +108,24 @@ describe("the Clerk provider in the root layout (ADR-0004 §29)", () => {
       clerkProvider.props?.telemetry,
       "ClerkProvider must be given telemetry={false}, so that clerk-js creates no telemetry collector at all (ADR-0004 §29)",
     ).toBe(false);
+  });
+});
+
+/**
+ * SEC-14, T-19: Clerk follows a redirect parameter (`redirect_url` and the like) only to the page's own origin and
+ * the origins it is given. Given none, it allows every subdomain of the Frontend API host's registrable domain.
+ * The list is built by lib/clerk-redirects.ts, which clerk-redirects.test.ts covers.
+ */
+describe("the Clerk provider's redirect allowlist in the root layout (SEC-14)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("is the authorized parties that next.config.ts hands down", () => {
+    vi.stubEnv("NEXT_PUBLIC_CLERK_AUTHORIZED_PARTIES", "https://example.com,https://www.example.com");
+    vi.stubEnv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", `pk_live_${btoa("clerk.example.com$")}`);
+    visit("/");
+    expect(
+      clerkProvider.props?.allowedRedirectOrigins,
+      "ClerkProvider must be given allowedRedirectOrigins, or Clerk follows redirects to every sibling subdomain",
+    ).toEqual(["https://example.com", "https://www.example.com"]);
   });
 });

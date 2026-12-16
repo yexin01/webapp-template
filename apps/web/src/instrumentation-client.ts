@@ -1,43 +1,74 @@
-import * as Sentry from "@sentry/nextjs";
-
 import { publicEnv } from "./lib/env";
-import { prepareReport } from "./lib/error-reporting";
-import { scrubBreadcrumb, scrubEnvelopeHeaders, scrubSpan, scrubTraceContext } from "./lib/redact";
+import { startErrorReporting } from "./lib/error-reporting";
 
-if (publicEnv.errorReporting.enabled) {
-  Sentry.init({
-    dsn: publicEnv.errorReporting.dsn,
-    environment: publicEnv.appEnv,
-    // Collect nothing personal or request-derived; the before* hooks are a second line of defense.
-    dataCollection: {
-      userInfo: false,
-      cookies: false,
-      httpHeaders: false,
-      httpBodies: [],
-      urlQueryParams: false,
-      graphQL: { document: false, variables: false },
-      genAI: { inputs: false, outputs: false },
-      databaseQueryData: false,
-      queues: false,
-      stackFrameVariables: false,
-    },
-    // No tracesSampleRate or tracesSampler, on purpose: the browser records no spans, but its same-origin
-    // /api/v1 requests still carry sentry-trace and baggage without a sampling decision, so the API samples
-    // them at SENTRY_TRACES_SAMPLE_RATE and browser errors share the API trace ID. Any defined rate, even 0,
-    // would decide for the API ("not sampled") and still record spans under a sampled server-rendered page.
-    // No tracePropagationTargets either: the browser's default is the page's own origin, so no other host gets
-    // a trace header.
-    // Session replay is not enabled; it would require an approved privacy review.
-    beforeSend: prepareReport,
-    beforeBreadcrumb: scrubBreadcrumb,
-    // The browser records no spans; this keeps URLs out of them if tracing is ever turned on.
-    beforeSendSpan: scrubSpan,
-  });
-  // The trace context still travels in envelope headers and in the baggage header of /api/v1 requests.
-  const client = Sentry.getClient();
-  client?.on("createDsc", scrubTraceContext);
-  client?.on("beforeEnvelope", scrubEnvelopeHeaders);
+type BrowserSdk = Awaited<ReturnType<typeof startErrorReporting>>;
+
+/**
+ * The browser SDK is imported only while error reporting is enabled, so a deployment that has it off sends none of
+ * Sentry's code to a browser (ADR-0005 §15). lib/error-reporting.ts starts it, with its options and hooks, once its chunk
+ * has loaded, a moment after the page. Until then the first errors the page raises are kept, at most this many, and
+ * reported once it has started; its breadcrumbs, and the trace headers of /api/v1 requests, begin only then.
+ */
+const EARLY_ERRORS = 10;
+
+/** The SDK's App Router navigation handler, once it has started. */
+let routerTransitionStart: BrowserSdk["captureRouterTransitionStart"] | undefined;
+
+/**
+ * Keeps the uncaught errors and unhandled rejections the page raises, at most EARLY_ERRORS, with the mechanism the
+ * SDK's own handlers would give them. The function it returns stops listening and hands over what was kept.
+ */
+function keepEarlyErrors() {
+  const kept: { error: unknown; mechanism: string }[] = [];
+  const keep = (error: unknown, mechanism: string) => {
+    if (kept.length < EARLY_ERRORS) kept.push({ error, mechanism });
+  };
+  // Without an error object (a script of another origin), the SDK reports the message.
+  const onError = (event: ErrorEvent) =>
+    keep(event.error ?? event.message, "auto.browser.global_handlers.onerror");
+  const onRejection = (event: PromiseRejectionEvent) =>
+    keep(event.reason, "auto.browser.global_handlers.onunhandledrejection");
+  window.addEventListener("error", onError);
+  window.addEventListener("unhandledrejection", onRejection);
+  return () => {
+    window.removeEventListener("error", onError);
+    window.removeEventListener("unhandledrejection", onRejection);
+    return kept.splice(0);
+  };
 }
 
-// Sentry's App Router navigation hook. It does nothing while Sentry is disabled: no handler is registered.
-export const onRouterTransitionStart = Sentry.captureRouterTransitionStart;
+/** Starts the SDK, or waits for its start, and hands it App Router navigations from then on. */
+async function start(): Promise<BrowserSdk> {
+  const Sentry = await startErrorReporting();
+  routerTransitionStart = Sentry.captureRouterTransitionStart;
+  return Sentry;
+}
+
+async function startWithThePage(): Promise<void> {
+  const stopKeeping = keepEarlyErrors();
+  try {
+    const Sentry = await start();
+    // The SDK's own handlers report from here on; what came before goes through the same hooks.
+    for (const { error, mechanism } of stopKeeping()) {
+      Sentry.captureException(error, { mechanism: { type: mechanism, handled: false } });
+    }
+  } finally {
+    stopKeeping();
+  }
+}
+
+if (publicEnv.errorReporting.enabled) {
+  // Best effort (OBS-06): an SDK that cannot be loaded or started reports nothing and breaks nothing. The next
+  // navigation tries again, and so do a boundary's report and the integrations check (lib/error-reporting.ts).
+  startWithThePage().catch(() => undefined);
+}
+
+/**
+ * Sentry's App Router navigation hook, handed to the SDK once it has started. Nothing is lost before that: the
+ * browser records no spans. Until then a navigation starts the SDK, so a page whose start failed tries again. It
+ * does nothing while error reporting is disabled.
+ */
+export function onRouterTransitionStart(href: string, navigationType: string): void {
+  if (routerTransitionStart) routerTransitionStart(href, navigationType);
+  else if (publicEnv.errorReporting.enabled) start().catch(() => undefined);
+}

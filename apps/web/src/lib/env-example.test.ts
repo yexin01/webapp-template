@@ -30,6 +30,11 @@ describe("the shipped .env.example", () => {
     },
   );
 
+  it("keeps Next.js's MCP endpoint off in next dev, and names the switch that turns it on", () => {
+    expect(load().NEXT_DEV_MCP_ENABLED).toBe("false");
+    expect(loadServerEnv(load(), { serving: true }).devMcpServer).toBe(false);
+  });
+
   it("cannot start in production: both keys must be live keys there", () => {
     expect(() => loadServerEnv({ ...load(), APP_ENV: "production" }, { serving: true })).toThrow(
       /NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY must be a live key when APP_ENV=production/,
