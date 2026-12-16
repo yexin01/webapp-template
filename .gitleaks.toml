@@ -1,5 +1,9 @@
 # Secret scanning configuration (SEC-05), used in CI and by the pre-commit
-# hook (scripts/git-hooks/pre-commit). Extends the default rules.
+# hook (scripts/git-hooks/pre-commit). Extends the default rules, and adds
+# rules for the credentials this template's own integrations use (the
+# `template-*` rules at the end), which the default rules do not know.
+# `node scripts/check-secret-scan.mjs --self-test` (run by CI) proves each of
+# them against samples that it generates, and that the public keys stay quiet.
 # The allowlist is deliberately narrow: values that are synthetic canaries or
 # placeholders, which never grant access, wherever they appear. There are no
 # path exemptions for tests: a synthetic test value carries one of the
@@ -25,11 +29,91 @@ regexes = [
   '''^eyJhbGciOiJSUzI1NiJ9\.(?:eyJzdWIiOiJjYW5hcnkifQ\.c2lnbmF0dXJlY2FuYXJ5|eyJzdWIiOiJDQU5BUlkifQ\.c2lnbmF0dXJlQ0FOQVJZ)$''',
   # Publishable keys (Clerk, Stripe) are public by design: browsers receive them.
   '''^pk_(?:test|live)_[A-Za-z0-9+/=]+$''',
+  # So are PostHog's project token (phc_) and Supabase's publishable key (sb_publishable_), by exact shape:
+  # a personal (phx_), project secret (phs_) or sb_secret_ key never matches.
+  '''^phc_[A-Za-z0-9]+$''',
+  '''^sb_publishable_[A-Za-z0-9_-]+$''',
   # The JWT header {"alg":"RS256"} on its own, which tests concatenate with a canary payload and
   # signature. A header carries no credential.
   '''^eyJhbGciOiJSUzI1NiJ9\.?$''',
+  # The fixed start of every RSA-2048 public key in base64 (its SubjectPublicKeyInfo header), on its own, exactly:
+  # code that checks a key's type may name it. It carries no key; a whole key is longer and does not match.
+  '''^MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA$''',
   # History only: the API tests' synthetic values before they carried the
   # test_only marker (tests/unit/test_config.py, tests/integration/
   # test_outbox_jobs.py), exactly. Keeps full-history scans clean.
   '''^(?:sk_test_abcdefghijklmnop|cron-test-secret-0123456789abcdef0123)$''',
+  # The word-like password of the TLS tests' database URL (apps/api/tests/unit/test_database_tls.py), exactly. It
+  # carries no marker, and the history keeps it even if the test changes.
+  '''^a-password-123456$''',
 ]
+
+# -- The credentials this template itself uses ---------------------------------------------------------------
+# The secret group of each rule is the credential, so the allowlist above applies to it: a synthetic value
+# carries a marker (a PostgreSQL URL: in its password). A rule's `entropy` is a floor on that group: gitleaks
+# keeps a finding only above it, which keeps repeated and word-like fixtures quiet. Every rule has a sample in
+# scripts/check-secret-scan.mjs (a test keeps the two lists equal).
+
+[[rules]]
+id = "template-postgres-url-password"
+description = "PostgreSQL connection URL with a password (DATABASE_URL, MIGRATION_DATABASE_URL, a Supabase connection string)"
+# postgres:// or postgresql://, optionally +driver, then user:password@. The password has 16 or more characters of
+# the class below; any other character ends the match, so ${...}, {...}, <...> and [...] placeholders never match.
+# Not flagged, by design: a password under 16 characters, or one holding $ or ' (which a URL may carry unencoded)
+# or a character that must be percent-encoded but is not. u:p, postgres:postgres and unused:unused are too short;
+# passwordpassword... is under the entropy floor.
+regex = '''(?i)\bpostgres(?:ql)?(?:\+[a-z][a-z0-9_]*)?://[^\s:@/'"`]{1,128}:([A-Za-z0-9._~%!*()+,;:=&-]{16,})@'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["postgres"]
+
+[[rules]]
+id = "template-whsec-signing-secret"
+description = "Webhook signing secret (whsec_): a Stripe endpoint's or the Stripe CLI's, or the Svix secret that Clerk uses"
+# whsec_ and 32 or more base64 characters: Stripe's 32 letters and digits, the Stripe CLI's 64 hex digits, and
+# Svix's base64 of 24 to 64 bytes (which has + / and = in it).
+regex = '''\b(whsec_[A-Za-z0-9+/]{32,}={0,2})'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["whsec_"]
+
+[[rules]]
+id = "template-resend-api-key"
+description = "Resend API key (RESEND_API_KEY): re_, an id and a secret joined by an underscore, or re_ and 30 or more characters"
+# The word boundaries and the entropy floor keep identifiers such as re_render_all_components quiet.
+regex = '''\b(re_(?:[A-Za-z0-9]{6,12}_[A-Za-z0-9]{20,}|[A-Za-z0-9]{30,}))\b'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["re_"]
+
+[[rules]]
+id = "template-posthog-personal-api-key"
+description = "PostHog personal API key (phx_): it reads and writes the whole account, never the public project token (phc_)"
+regex = '''\b(phx_[A-Za-z0-9]{30,})\b'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["phx_"]
+
+[[rules]]
+id = "template-posthog-project-secret-key"
+description = "PostHog project secret API key (phs_): never the public project token (phc_)"
+regex = '''\b(phs_[A-Za-z0-9]{30,})\b'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["phs_"]
+
+[[rules]]
+id = "template-supabase-secret-key"
+description = "Supabase secret API key (SUPABASE_SECRET_KEY, sb_secret_): it bypasses row level security, never the publishable key"
+regex = '''\b(sb_secret_[A-Za-z0-9_-]{20,})'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["sb_secret_"]
+
+[[rules]]
+id = "template-supabase-access-token"
+description = "Supabase personal access token (SUPABASE_ACCESS_TOKEN, sbp_ and 40 hex digits): it manages the account's projects"
+regex = '''\b(sbp_[0-9a-fA-F]{40})\b'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["sbp_"]

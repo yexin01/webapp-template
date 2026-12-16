@@ -1,0 +1,39 @@
+# Code owners (SEC-12, dev-docs/engineering-implementation-plan.md): who GitHub asks to review a change to the
+# paths below, the ones whose mistakes are costly to undo: database migrations, CI and secret scanning,
+# dependencies, and the security headers and middleware.
+#
+# Each rule ends in a placeholder. `pnpm init-template --code-owners "<owner> [<owner> ...]"` replaces it with
+# your owners: GitHub users (@name), teams (@org/team-slug) or email addresses, separated by spaces. Until
+# then GitHub skips these rules, because the placeholder is not a valid owner.
+#
+# Owners are requested as reviewers automatically. A review is required only once the repository's branch
+# protection (a branch rule or ruleset) turns on "Require review from Code Owners": that is a setting of the
+# repository on GitHub, not part of this file. With it on, a pull request's author cannot approve it
+# themselves, so a sole owner needs a second owner, or a bypass, to merge a change to these paths.
+#
+# The last matching rule wins. A leading / anchors a path at the repository root.
+
+# Database migrations: they change the schema and its access policies in every environment.
+/supabase/migrations/ {{CODE_OWNERS}}
+
+# CI, the secret scan and the commit hook: the workflows, and the scripts that decide what CI checks
+# (scripts/verify.mjs runs most of the others, the audits and the secret scan's self-test among them).
+/.github/ {{CODE_OWNERS}}
+/.gitleaks.toml {{CODE_OWNERS}}
+/.gitleaksignore {{CODE_OWNERS}}
+/scripts/ {{CODE_OWNERS}}
+
+# Dependencies: manifests, lockfiles, and pnpm's settings (the release-age limit, and the pnpm release that runs).
+/package.json {{CODE_OWNERS}}
+/pnpm-lock.yaml {{CODE_OWNERS}}
+/pnpm-workspace.yaml {{CODE_OWNERS}}
+/.npmrc {{CODE_OWNERS}}
+/apps/web/package.json {{CODE_OWNERS}}
+/apps/api/pyproject.toml {{CODE_OWNERS}}
+/apps/api/uv.lock {{CODE_OWNERS}}
+
+# Deployment and HTTP security: routing, security headers, the content security policy, request middleware.
+/vercel.json {{CODE_OWNERS}}
+/apps/web/next.config.ts {{CODE_OWNERS}}
+/apps/web/src/lib/csp.ts {{CODE_OWNERS}}
+/apps/api/app/kernel/http/middleware.py {{CODE_OWNERS}}

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * DEC-012 (ADR-0002): community contacts are adopter placeholders. In the
- * un-initialized template they are expected; once the project has been
- * renamed (package.json name changed), any remaining placeholder fails.
+ * DEC-012 (ADR-0002): community contacts are adopter placeholders, and so are
+ * the code owners of .github/CODEOWNERS (SEC-12). In the un-initialized
+ * template they are expected; once the project has been renamed (package.json
+ * name changed), any remaining placeholder fails.
  *
  *   pnpm check:placeholders
  */
@@ -23,9 +24,9 @@ if (packageName === ORIGINAL_SLUG) {
   const list = remaining.map(({ file, token }) => `${file} (${token})`).join(", ") || "none";
   console.log(`Template mode: placeholders are expected until init-template runs. Present: ${list}.`);
 } else if (remaining.length) {
-  console.error("Community contact placeholders remain. Run init-template with the contact options, or edit:");
+  console.error("Adopter placeholders remain (community contacts, code owners). Run init-template with these options, or edit:");
   for (const { file, token, option } of remaining) console.error(`- ${file}: ${token} (--${option})`);
   process.exit(1);
 } else {
-  console.log("Community contacts are filled in.");
+  console.log("No adopter placeholder remains: the community contacts and code owners are filled in.");
 }

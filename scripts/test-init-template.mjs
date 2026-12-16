@@ -13,6 +13,11 @@
  * an initialized copy leaves the adopter's own text alone, and that this check
  * itself passes in initialized copies after ordinary edits.
  *
+ * The code owners of .github/CODEOWNERS (SEC-12) are filled in like the contacts:
+ * required while the placeholder is present, refused unless each is a GitHub user
+ * (an Enterprise Managed User's login included), a team, or an email address, and
+ * enforced by check-placeholders.
+ *
  * Adopter policy: an initialized copy no longer carries the template's own
  * records (the DEC-001 proof, the integration notes, the evidence files) or
  * the template owner's open-decisions regime in AGENTS.md, keeps the
@@ -64,7 +69,10 @@ const SLUG = "acme-cloud";
 const PORT = "55432";
 const SECURITY = "security@acme.example";
 const CONDUCT = "https://acme.example/conduct";
-const CONTACTS = ["--security-contact", SECURITY, "--conduct-contact", CONDUCT];
+const CODE_OWNERS = "@acme-dev @acme-cloud/maintainers owner@acme.example";
+const OWNERS = ["--code-owners", CODE_OWNERS];
+// The options that fill the placeholders: both contacts and the code owners.
+const CONTACTS = ["--security-contact", SECURITY, "--conduct-contact", CONDUCT, ...OWNERS];
 // The template's own specification and history describe the template itself.
 const EXEMPT = [/^dev-docs\//, /^scripts\/(test-)?init-template\.mjs$/, /^scripts\/lib\/template\.mjs$/];
 
@@ -105,6 +113,12 @@ if (currentSlug !== ORIGINAL_SLUG) {
   checkInitializedCopy();
   process.exit(0);
 }
+// Section 10 runs this check again inside a copy that init renamed. In a copy that init left unrenamed, that run would
+// start every check again, section 10 and its own nested runs included, without end: it stops here instead.
+if (process.env.TEST_INIT_TEMPLATE_NESTED === "1") {
+  console.error("init-template check FAILED: a nested run (section 10) found a copy that init-template did not rename.");
+  process.exit(1);
+}
 
 /** An initialized copy: its own identity is a no-op, and any other is refused. */
 function checkInitializedCopy() {
@@ -126,7 +140,9 @@ function checkInitializedCopy() {
     const pristine = snapshot(dir);
     const same = init(dir, ["--name", currentName, "--slug", currentSlug]);
     if (same.status === 2 && /is required: .* still contains/.test(same.stderr)) {
-      console.log("Community contact placeholders remain (see `pnpm check:placeholders`); the re-run check is skipped.");
+      console.log(
+        "Adopter placeholders remain (community contacts or code owners; see `pnpm check:placeholders`); the re-run check is skipped.",
+      );
     } else {
       const updated = report(same)?.updated;
       check(
@@ -165,6 +181,7 @@ try {
     check(!/saas[ _-]?template/i.test(text), `original identifier remains in ${rel}`);
     check(!text.includes("54329"), `original database port remains in ${rel}`);
     check(!/\{\{[A-Z_]+_CONTACT\}\}/.test(text), `contact placeholder remains in ${rel}`);
+    check(!text.includes("{{CODE_OWNERS}}"), `code owners placeholder remains in ${rel}`);
   }
   const read = (rel) => (existsSync(path.join(dir, rel)) ? readFileSync(path.join(dir, rel), "utf8") : null);
   check(JSON.parse(read("package.json")).name === SLUG, "package.json name was not renamed");
@@ -177,6 +194,21 @@ try {
   check(read(".env") === read(".env.example"), ".env must be an exact copy of .env.example");
   check(read("SECURITY.md").includes(`**${SECURITY}**`), "security contact was not filled in");
   check(read("CODE_OF_CONDUCT.md").includes(`**${CONDUCT}**`), "conduct contact was not filled in");
+  const ownersFile = read(".github/CODEOWNERS");
+  const rules = (ownersFile ?? "").split("\n").filter((line) => line && !line.startsWith("#"));
+  check(ownersFile !== null, ".github/CODEOWNERS is missing");
+  check(
+    rules.length > 0 && rules.every((line) => line.endsWith(` ${CODE_OWNERS}`)),
+    "the code owners were not filled in on every rule of .github/CODEOWNERS",
+  );
+  // SEC-12: a change to a migration, a workflow or a script that CI runs needs review, and a rule for a path that moved
+  // would stop doing so.
+  for (const required of ["/supabase/migrations/", "/.github/", "/scripts/"]) {
+    check(rules.some((line) => line.startsWith(`${required} `)), `.github/CODEOWNERS has no rule for ${required}`);
+  }
+  for (const [target] of rules.map((line) => line.split(" "))) {
+    check(existsSync(path.join(dir, target)), `.github/CODEOWNERS has a rule for ${target}, which does not exist`);
+  }
   check(checkPlaceholders(dir) === 0, "check-placeholders failed after init");
 
   // 1a. The adopter policy: the template's own records are gone, its rules for agents are neutral, links hold.
@@ -247,6 +279,8 @@ try {
   for (const args of [
     ["--name", NAME, "--slug", SLUG, "--db-port", PORT, ...CONTACTS],
     ["--name", NAME, "--slug", SLUG, "--db-port", PORT],
+    // The same owners in another order: GitHub ignores the order.
+    ["--name", NAME, "--slug", SLUG, "--code-owners", CODE_OWNERS.split(" ").reverse().join(" ")],
   ]) {
     const again = report(init(dir, args));
     check(again?.updated.length === 0 && !again.envCreated, `re-run was not idempotent: ${JSON.stringify(args)}`);
@@ -259,6 +293,14 @@ try {
     ["--name", NAME, "--slug", "other-cloud"],
     ["--name", NAME, "--slug", SLUG, "--db-port", "55433"],
     ["--name", NAME, "--slug", SLUG, "--security-contact", "security@other.example"],
+    ["--name", NAME, "--slug", SLUG, "--code-owners", "@other/team"],
+    // A part of a stored value is a different value too: it would leave the old one in place.
+    ["--name", NAME, "--slug", SLUG, "--security-contact", SECURITY.slice(1)],
+    ["--name", NAME, "--slug", SLUG, "--security-contact", SECURITY.slice(0, -1)],
+    ["--name", NAME, "--slug", SLUG, "--conduct-contact", CONDUCT.slice(0, -1)],
+    ["--name", NAME, "--slug", SLUG, "--code-owners", CODE_OWNERS.split(" ")[0]],
+    ["--name", NAME, "--slug", SLUG, "--code-owners", CODE_OWNERS.split(" ").slice(1).join(" ")],
+    ["--name", NAME, "--slug", SLUG, "--code-owners", "@acme"],
   ]) {
     const result = init(dir, args);
     check(result.status === 2, `a re-run with a different identity was not refused: ${args.join(" ")}`);
@@ -285,6 +327,7 @@ try {
   const dryRun = init(dry, ["--name", NAME, "--slug", SLUG, "--db-port", PORT, ...CONTACTS, "--dry-run"]);
   check(dryRun.status === 0, `dry run failed: ${dryRun.stderr}`);
   check(report(dryRun)?.removed.includes("proofs"), "the dry run did not list what init would remove");
+  check(report(dryRun)?.updated.includes(".github/CODEOWNERS"), "the dry run did not list .github/CODEOWNERS");
   check(JSON.stringify(snapshot(dry)) === JSON.stringify(pristine), "dry run changed files");
   check(!existsSync(path.join(dry, ".env")), "dry run created .env");
 
@@ -311,16 +354,51 @@ try {
     ]),
     ["--slug", SLUG, ...CONTACTS],
     ["--name", NAME, "--slug", SLUG],
-    ["--name", NAME, "--slug", SLUG, "--security-contact", SECURITY],
-    ["--name", NAME, "--slug", SLUG, "--security-contact", "javascript:alert(1)", "--conduct-contact", CONDUCT],
-    ["--name", NAME, "--slug", SLUG, "--security-contact", "a@b", "--conduct-contact", CONDUCT],
-    ["--name", NAME, "--slug", SLUG, "--security-contact", "x@y.com](https://evil.example)", "--conduct-contact", CONDUCT],
-    ["--name", NAME, "--slug", SLUG, "--security-contact", SECURITY, "--conduct-contact", "http://acme.example"],
+    // With valid code owners, so that each of these is refused for its contact alone.
+    ["--name", NAME, "--slug", SLUG, ...OWNERS, "--security-contact", SECURITY],
+    ["--name", NAME, "--slug", SLUG, ...OWNERS, "--security-contact", "javascript:alert(1)", "--conduct-contact", CONDUCT],
+    ["--name", NAME, "--slug", SLUG, ...OWNERS, "--security-contact", "a@b", "--conduct-contact", CONDUCT],
+    ["--name", NAME, "--slug", SLUG, ...OWNERS, "--security-contact", "x@y.com](https://evil.example)", "--conduct-contact", CONDUCT],
+    ["--name", NAME, "--slug", SLUG, ...OWNERS, "--security-contact", SECURITY, "--conduct-contact", "http://acme.example"],
   ]) {
     const result = init(dry, args);
     check(result.status === 2, `invalid input was accepted: ${args.join(" ")}`);
   }
+  // The code owners are required while .github/CODEOWNERS has the placeholder. Each must be a GitHub user (@name, or
+  // @name_shortcode for an Enterprise Managed User: a short code of 3 to 8 letters or digits, all in 39 characters), a
+  // team (@org/team-slug), or an email address: nothing that starts a comment, a new rule, or Markdown there.
+  const base = ["--name", NAME, "--slug", SLUG, "--security-contact", SECURITY, "--conduct-contact", CONDUCT];
+  const missingOwners = init(dry, base);
+  check(
+    missingOwners.status === 2 && /--code-owners is required: \.github\/CODEOWNERS still contains/.test(missingOwners.stderr),
+    `missing code owners were not refused for that reason (exit ${missingOwners.status}): ${missingOwners.stderr.trim()}`,
+  );
+  for (const bad of [
+    "", "@", "@-bad", "@bad-", "@a--b", `@${"a".repeat(40)}`, "@a_b", "@a.b",
+    "@a_ab", "@a_abcdefghi", "@a_abc_def", "@_abc", "@abc_", "@a__abc", "@-a_abc", "@a-_abc", "@a--b_abc", "@a_-abc",
+    "@a_ab-c", "@a_ab.c", `@${"a".repeat(31)}_abcdefgh`, "@acme_abc/team",
+    "@acme/", "@/team", "@acme/team/extra", "@acme/te!m", "@acme/team.name", `@${"a".repeat(40)}/team`, "@-acme/team", "@acme-/team",
+    "@x\n* @evil", "@a\n@b", "@x\t@y", "@a  @b", "@a,@b", "@a @b, @c",
+    "#team", "@a #comment", "* @a", "[@a](https://evil.example)", "https://evil.example", "team", "acme/team", "owner@localhost",
+    `${Array(66).fill("@a").join(" ")} @ab`, Array(68).fill("@a").join(" "),
+  ]) {
+    const result = init(dry, [...base, "--code-owners", bad]);
+    check(
+      result.status === 2 && result.stderr.includes("--code-owners must be"),
+      `invalid code owners were not refused: ${JSON.stringify(bad)} (exit ${result.status})`,
+    );
+  }
   check(JSON.stringify(snapshot(dry)) === JSON.stringify(pristine), "invalid input changed files");
+  // Every form is accepted, at the edges of its rules (a dry run writes nothing).
+  for (const good of [
+    "@a", "@a-b-c", "@A1", `@${"a".repeat(39)}`, "@acme/maintainers", "@acme-cloud/Release_Managers-2", `@${"a".repeat(39)}/team`,
+    "@mona-cat_octo", "@octo_admin", "@2abvd19d_admin", "@A1_B2c", "@a_abc", `@${"a".repeat(30)}_abcdefgh`, `@${"a".repeat(35)}_abc`,
+    "owner@acme.example", "first.last+tag@mail.acme.example", CODE_OWNERS, Array(67).fill("@a").join(" "),
+  ]) {
+    const result = init(dry, [...base, "--code-owners", good, "--dry-run"]);
+    check(result.status === 0, `valid code owners were refused: ${JSON.stringify(good)}: ${result.stderr.trim()}`);
+  }
+  check(JSON.stringify(snapshot(dry)) === JSON.stringify(pristine), "a dry run with code owners changed files");
   // The e2e servers bind fixed ports; PostgreSQL must never be moved onto one.
   const e2ePorts = [...pristine["apps/web/playwright.config.ts"].matchAll(/^const (?:web|api)Port = (\d+);$/gm)];
   check(e2ePorts.length === 2, "the e2e ports were not found in apps/web/playwright.config.ts");
@@ -414,6 +492,24 @@ try {
   const pkgPath = path.join(unfilled, "package.json");
   writeFileSync(pkgPath, JSON.stringify({ ...JSON.parse(readFileSync(pkgPath, "utf8")), name: SLUG }));
   check(checkPlaceholders(unfilled) === 1, "check-placeholders passed for a renamed copy with placeholders");
+
+  // 6b. The code owners placeholder counts on its own: in a renamed copy whose contacts are filled in (5d), a leftover
+  // one fails the check, and filling it ends the failure.
+  const codeOwnersFile = path.join(kept, ".github/CODEOWNERS");
+  writeFileSync(codeOwnersFile, "/supabase/migrations/ {{CODE_OWNERS}}\n");
+  check(checkPlaceholders(kept) === 1, "check-placeholders passed for a renamed copy with a code owners placeholder");
+  writeFileSync(codeOwnersFile, `/supabase/migrations/ ${CODE_OWNERS}\n`);
+  check(checkPlaceholders(kept) === 0, "check-placeholders failed for a renamed copy with the code owners filled in");
+
+  // 6c. A copy without .github/CODEOWNERS (its owner deleted it) needs no owners, and init does not bring the file back.
+  const bare = copyTrackedFiles();
+  dirs.push(bare);
+  rmSync(path.join(bare, ".github/CODEOWNERS"));
+  const bareRun = init(bare, base);
+  check(
+    bareRun.status === 0 && !existsSync(path.join(bare, ".github/CODEOWNERS")),
+    `init without .github/CODEOWNERS and without --code-owners failed or recreated the file: ${bareRun.stderr.trim()}`,
+  );
 
   // 7. A run that failed part-way is resumed by the same options: an older run
   // wrote package.json first, then the other identifier files in turn; the
@@ -553,7 +649,7 @@ try {
     check(edited !== original, `the adopter-copy edit (${label}) changed nothing`);
     writeFileSync(file, edited);
     const self = spawnSync(process.execPath, [path.join(adopted, "scripts/test-init-template.mjs")], {
-      env: isolatedGit,
+      env: { ...isolatedGit, TEST_INIT_TEMPLATE_NESTED: "1" },
       encoding: "utf8",
     });
     writeFileSync(file, original);
@@ -588,5 +684,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  "init-template check passed: renamed, contacts filled, port moved, adopter policy applied once (template records removed or kept on request, neutral AGENTS.md, inherited-reference banner, template-only prose dropped, links resolve), Compose project named (an existing one kept), .env created from the example, idempotent, different re-runs refused, dry run safe, bad input rejected, punctuated names valid, adopter text kept on later runs, placeholder check enforced, part-way runs resumable, read-only targets refused up front, copies never reach back into the repository, initialized copies checked without false failures.",
+  "init-template check passed: renamed, contacts and code owners filled, port moved, adopter policy applied once (template records removed or kept on request, neutral AGENTS.md, inherited-reference banner, template-only prose dropped, links resolve), Compose project named (an existing one kept), .env created from the example, idempotent, different re-runs refused, dry run safe, bad input rejected, punctuated names valid, adopter text kept on later runs, placeholder check enforced, part-way runs resumable, read-only targets refused up front, copies never reach back into the repository, initialized copies checked without false failures.",
 );

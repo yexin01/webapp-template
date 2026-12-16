@@ -32,13 +32,25 @@ export function isValidSlug(value) {
  */
 export const TAKEN_PORTS = new Set(["3000", "8000", "8001", "3100", "8100"]);
 
+// How a placeholder's value is checked (`isValid`), what init-template says it must be when it fails (`expected`),
+// and whether a file already filled in holds that same value (`holds`), so that a re-run with another is refused.
+const CONTACT = { isValid: isValidContact, expected: "an email address or an https URL", holds: holdsContact };
+const OWNERS = {
+  isValid: isValidCodeOwners,
+  expected:
+    "one or more owners separated by single spaces (up to 200 characters in all), each a GitHub user (@name, or @name_shortcode for an Enterprise Managed User), a team (@org/team-slug), or an email address",
+  holds: holdsCodeOwners,
+};
+
 /**
  * Community contacts are adopter-owned (DEC-012, ADR-0002): the template
- * ships placeholders that init-template replaces.
+ * ships placeholders that init-template replaces. So are the code owners of
+ * .github/CODEOWNERS (SEC-12).
  */
 export const PLACEHOLDERS = [
-  { file: "SECURITY.md", token: "{{SECURITY_CONTACT}}", option: "security-contact" },
-  { file: "CODE_OF_CONDUCT.md", token: "{{CONDUCT_CONTACT}}", option: "conduct-contact" },
+  { file: "SECURITY.md", token: "{{SECURITY_CONTACT}}", option: "security-contact", ...CONTACT },
+  { file: "CODE_OF_CONDUCT.md", token: "{{CONDUCT_CONTACT}}", option: "conduct-contact", ...CONTACT },
+  { file: ".github/CODEOWNERS", token: "{{CODE_OWNERS}}", option: "code-owners", ...OWNERS },
 ];
 
 const EMAIL = /^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
@@ -47,6 +59,43 @@ const HTTPS_URL = /^https:\/\/[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d{1,5})?(\/[A-Za
 /** A contact is an email address or an https URL, nothing that could inject Markdown or HTML. */
 export function isValidContact(value) {
   return typeof value === "string" && value.length <= 200 && (EMAIL.test(value) || HTTPS_URL.test(value));
+}
+
+// GitHub's rules for a login (a user or an organization): letters, digits and single hyphens, none at either end,
+// up to 39 characters. A user of an Enterprise Managed Users enterprise (EMU) has a login of that form, an underscore,
+// and the enterprise's short code of 3 to 8 letters or digits (@mona-cat_octo), all within the 39 characters; the
+// pattern also takes the enterprise's setup user, its short code and `_admin` (@octo_admin). An organization's name
+// has no underscore; after the slash, a team's slug allows them.
+const GITHUB_USER = /^@(?=[A-Za-z0-9_-]{1,39}$)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:_[A-Za-z0-9]{3,8})?$/;
+const GITHUB_TEAM = /^@(?=[A-Za-z0-9-]{1,39}\/)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*\/[A-Za-z0-9_-]+$/;
+
+/**
+ * Code owners are one or more owners separated by single spaces, each a GitHub user (@name, or @name_shortcode for
+ * an Enterprise Managed User), a team (@org/team-slug), or an email address. Nothing else reaches .github/CODEOWNERS,
+ * where `#` starts a comment and a newline starts a rule.
+ */
+export function isValidCodeOwners(value) {
+  return (
+    typeof value === "string" &&
+    value.length <= 200 &&
+    value.split(" ").every((owner) => GITHUB_USER.test(owner) || GITHUB_TEAM.test(owner) || EMAIL.test(owner))
+  );
+}
+
+/** Whether `text` holds the contact `value` whole, not as a part of a longer one (`**value**` in the template). */
+export function holdsContact(text, value) {
+  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:^|[\\s*<(\\[])${escaped}(?=$|[\\s*>)\\]])`, "m").test(text);
+}
+
+/** Whether a rule of .github/CODEOWNERS has exactly the owners `value`, in any order (GitHub ignores the order). */
+export function holdsCodeOwners(text, value) {
+  const owners = (list) => [...list].sort().join(" ");
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith("#"))
+    .some((rule) => owners(rule.split(/\s+/).slice(1)) === owners(value.split(" ")));
 }
 
 /**

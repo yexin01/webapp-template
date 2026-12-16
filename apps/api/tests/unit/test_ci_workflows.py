@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,24 @@ def unexpected_job_keys(workflow: dict[str, Any], job: str) -> list[str]:
     return sorted(set(workflow["jobs"][job]) - VERIFY_JOB_KEYS)
 
 
-@pytest.mark.parametrize("path", sorted(WORKFLOWS.glob("*.yml")), ids=lambda p: p.name)
+def workflow_files(directory: Path = WORKFLOWS) -> list[Path]:
+    """Every workflow GitHub runs: it reads ``.yml`` and ``.yaml`` alike. A list with none would leave the checks below
+    without cases, and pytest skips a test that has none, so it fails here instead."""
+    found = sorted([*directory.glob("*.yml"), *directory.glob("*.yaml")])
+    assert found, f"no workflow files in {directory}"
+    return found
+
+
+def test_the_workflow_list_covers_both_suffixes(tmp_path: Path) -> None:
+    for name in ("a.yml", "b.yaml", "c.txt"):
+        (tmp_path / name).write_text("jobs: {}\n")
+    assert [path.name for path in workflow_files(tmp_path)] == ["a.yml", "b.yaml"]
+    with pytest.raises(AssertionError, match="no workflow files"):
+        workflow_files(tmp_path / "missing")
+    assert {path.name for path in workflow_files()} >= {"ci.yml", "db-migrate.yml"}
+
+
+@pytest.mark.parametrize("path", workflow_files(), ids=lambda p: p.name)
 def test_every_action_is_pinned_to_a_commit(path: Path) -> None:
     workflow = yaml.safe_load(path.read_text())
     unpinned = [
@@ -106,11 +124,86 @@ def test_the_job_key_check_flags_a_job_that_can_pass_without_running(job: str, k
     assert unexpected_job_keys(workflow, job) == [key]
 
 
+# The commit a change goes onto: the pull request's base, or the commit a push replaced (all zeros when the push
+# created the branch; verify then reports the step SKIPPED).
+CONTRACT_BASE = "${{ github.event.pull_request.base.sha || github.event.before }}"
+
+
+def contract_base_problems(workflow: dict[str, Any]) -> list[str]:
+    """What keeps the web job's contract compatibility step (verify's `contracts-compat`) from comparing the
+    document with its merge base: CONTRACT_BASE must name the commit the change goes onto, the checkout must hold
+    the history back to their merge base (the job keeps no credentials, so no later step can fetch more), and HEAD
+    must be the commit GitHub tests, not one a `ref` chose."""
+    problems: list[str] = []
+    job = workflow["jobs"]["web"]
+    checkouts = [s for s in job["steps"] if s.get("uses", "").startswith("actions/checkout@")]
+    options = checkouts[0].get("with", {}) if len(checkouts) == 1 else {}
+    if options.get("fetch-depth") != 0:
+        problems.append("fetch-depth")
+    if options.get("persist-credentials") is not False:
+        problems.append("persist-credentials")
+    if "ref" in options:
+        problems.append("ref")
+    verify = [s for s in job["steps"] if "verify.mjs" in s.get("run", "")]
+    if len(verify) != 1 or verify[0].get("env", {}).get("CONTRACT_BASE") != CONTRACT_BASE:
+        problems.append("CONTRACT_BASE")
+    return problems
+
+
+def test_the_web_job_names_the_base_of_the_contract_check_and_holds_its_history() -> None:
+    assert contract_base_problems(load("ci.yml")) == []
+
+
+Change = Callable[[dict[str, Any]], None]
+
+
+def _set_checkout(key: str, value: Any) -> Change:
+    def change(workflow: dict[str, Any]) -> None:
+        checkout = next(s for s in steps(workflow, "web") if s.get("uses", "").startswith("actions/checkout@"))
+        if value is None:
+            del checkout["with"][key]
+        else:
+            checkout["with"][key] = value
+
+    return change
+
+
+def _set_contract_base(value: str | None) -> Change:
+    def change(workflow: dict[str, Any]) -> None:
+        verify = next(s for s in steps(workflow, "web") if "verify.mjs" in s.get("run", ""))
+        if value is None:
+            del verify["env"]["CONTRACT_BASE"]
+        else:
+            verify["env"]["CONTRACT_BASE"] = value
+
+    return change
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        (_set_checkout("fetch-depth", None), "fetch-depth"),  # the default, 1: no parent, no base
+        (_set_checkout("fetch-depth", 2), "fetch-depth"),  # a push of several commits replaced one further back
+        (_set_checkout("persist-credentials", None), "persist-credentials"),
+        (_set_checkout("ref", "${{ github.event.pull_request.head.sha }}"), "ref"),
+        (_set_contract_base(None), "CONTRACT_BASE"),
+        (_set_contract_base("${{ github.event.pull_request.base.sha }}"), "CONTRACT_BASE"),  # empty on a push
+        (_set_contract_base("HEAD"), "CONTRACT_BASE"),  # the document compared with itself
+    ],
+    ids=["no-depth", "depth-2", "credentials", "ref", "no-base", "pull-requests-only", "head"],
+)
+def test_the_contract_base_check_flags_each_way_the_wiring_breaks(change: Change, problem: str) -> None:
+    """The control for the test above: the real workflow with one thing changed."""
+    workflow = copy.deepcopy(load("ci.yml"))
+    change(workflow)
+    assert contract_base_problems(workflow) == [problem]
+
+
 def test_python_dependencies_install_from_a_lock_that_must_be_current() -> None:
     """`uv sync --frozen` (or UV_FROZEN) installs what uv.lock says after pyproject.toml has moved on, and CI
     passes; `--locked` fails the job. Each job that installs the API's dependencies says so."""
     installs: dict[str, set[str]] = {}
-    for path in sorted(WORKFLOWS.glob("*.yml")):
+    for path in workflow_files():
         workflow = load(path.name)
         assert "UV_FROZEN" not in json.dumps(workflow), f"{path.name} sets UV_FROZEN"
         for name, job in workflow["jobs"].items():
@@ -142,7 +235,7 @@ def setup_node_without_pnpm(workflow: dict[str, Any]) -> list[str]:
     return found
 
 
-@pytest.mark.parametrize("path", sorted(WORKFLOWS.glob("*.yml")), ids=lambda p: p.name)
+@pytest.mark.parametrize("path", workflow_files(), ids=lambda p: p.name)
 def test_setup_node_does_not_look_for_a_pnpm_the_job_never_installed(path: Path) -> None:
     """The first remote run of CI (2026-11-01): the `api` and `api-supabase` jobs stopped at actions/setup-node with
     "Unable to locate executable file: pnpm". Its package-manager cache is on by default and follows the

@@ -108,6 +108,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The contract compatibility step compares the document with its merge base with CONTRACT_BASE (below),
+          # which must be in the clone: with no credentials kept, no later step can fetch it.
+          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -120,11 +123,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm api:sync
       - run: pnpm --filter web exec playwright install --with-deps chromium
-      # The same command runs on a laptop (pnpm verify): formatting, lint, types, tests, contracts, script tests,
-      # template initialization (REPO-07), placeholders (DEC-012), documentation links, the module generator
-      # (ADR-0003), the account-free build and bundle secret scan, the dependency audit (scripts/security-audit.mjs
-      # explains the scope and why not `pnpm audit`), the license allowlist, and the account-free browser tests.
+      # The same command runs on a laptop (pnpm verify): formatting, lint, types, tests, contracts and their
+      # compatibility with the base (API-09), script tests, template initialization (REPO-07), placeholders (DEC-012),
+      # documentation links, the module generator (ADR-0003), the account-free build and bundle secret scan, the
+      # dependency audit (scripts/security-audit.mjs explains the scope and why not `pnpm audit`), the license
+      # allowlist, and the account-free browser tests.
       - name: Everything the web job checks (scripts/verify.mjs)
+        env:
+          # The commit the change goes onto: the pull request's base, or the commit a push replaced (all zeros
+          # when the push created the branch: the step then reports SKIPPED). Without it, verify stops on CI.
+          CONTRACT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: node scripts/verify.mjs --job web
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -177,8 +185,8 @@ jobs:
     timeout-minutes: 10
     env:
       # The gitleaks CLI needs no license (the gitleaks-action does for organization repositories)
-      # and runs on pull requests from forks. Keep the version in step with the image digest in
-      # scripts/git-hooks/pre-commit. Dependabot does not read either pin.
+      # and runs on pull requests from forks. Dependabot proposes new versions in .github/pins/Dockerfile;
+      # tests keep that file, this version and the image of scripts/git-hooks/pre-commit equal.
       GITLEAKS_VERSION: "8.30.1"
       # SHA-256 of gitleaks_8.30.1_linux_x64.tar.gz, from the release's gitleaks_8.30.1_checksums.txt.
       GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
@@ -197,14 +205,9 @@ jobs:
           mkdir "$RUNNER_TEMP/gitleaks-bin"
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/gitleaks-bin" gitleaks
           echo "$RUNNER_TEMP/gitleaks-bin" >> "$GITHUB_PATH"
-      - name: The scanner flags a planted secret (self-test)
-        run: |
-          set -eu
-          planted="$(mktemp -d)"
-          printf 'aws_access_key_id = "AKIA%s"\n' "$(openssl rand -base64 96 | tr -dc 'A-Z2-7' | head -c 16)" > "$planted/planted.env"
-          if gitleaks dir "$planted" --config .gitleaks.toml --redact --no-banner; then
-            echo "::error::gitleaks did not flag a planted secret, so a clean scan would mean nothing."
-            exit 1
-          fi
+      - name: The scanner flags a planted secret of each provider (self-test)
+        # Generated samples of every credential the template uses, scanned with .gitleaks.toml: each must be
+        # flagged by its own rule, and no public key may be. Node is the runner's own: the script has no dependency.
+        run: node scripts/check-secret-scan.mjs --self-test --require
       - name: Scan the full history reachable from this commit
         run: gitleaks git --config .gitleaks.toml --log-opts="--full-history HEAD" --redact --no-banner .

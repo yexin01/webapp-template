@@ -9,8 +9,9 @@
 # when Docker is running. With neither, it refuses the commit and says so.
 set -eu
 
-# Keep the version in step with GITLEAKS_VERSION in .github/workflows/ci.yml
-# (a test compares them). Dependabot does not read this pin.
+# Keep the image equal to the one in .github/pins/Dockerfile, through which
+# Dependabot proposes updates, and its version equal to GITLEAKS_VERSION in
+# .github/workflows/ci.yml (tests compare them).
 GITLEAKS_IMAGE="zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f"
 
 # Hooks run from the top of the working tree; be explicit for manual runs.

@@ -138,3 +138,6 @@ desktop.ini
 .remember/
 .claude/settings.local.json
 .claude/worktrees/
+# MCP client configuration: client tools write these, and provider examples put keys in them.
+/.mcp.json
+/.cursor/mcp.json

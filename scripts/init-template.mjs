@@ -10,15 +10,20 @@
  *
  *   pnpm init-template --name "Acme Cloud" --slug acme-cloud \
  *     --security-contact security@acme.example --conduct-contact conduct@acme.example \
+ *     --code-owners "@acme-dev @acme-cloud/maintainers" \
  *     [--db-port 54330] [--keep-template-material] [--dry-run]
  *
  * The contact options are required while the placeholders are still present.
+ * So is --code-owners, which fills .github/CODEOWNERS (SEC-12) with GitHub users
+ * (@name, or @name_shortcode for an Enterprise Managed User), teams
+ * (@org/team-slug), or email addresses, separated by spaces.
  * A copy is renamed once: a re-run with the same values changes nothing (a
  * later mention of the template in the copy is the adopter's and stays), and
- * a re-run with a different name, slug, port, or contact is refused. Every
- * target is checked for write access first, and package.json (the marker of an
- * initialized copy) is written last, so a run that still fails part-way can be
- * repeated with the same options to finish.
+ * a re-run with a different name, slug, port, contact, or code owners (a part
+ * of a stored value included) is refused. Every target is checked for write
+ * access first, and package.json (the marker of an initialized copy) is
+ * written last, so a run that still fails part-way can be repeated with the
+ * same options to finish.
  *
  * The template's own records are not the adopter's: unless
  * `--keep-template-material` is given, the first run also removes the DEC-001
@@ -60,7 +65,6 @@ import {
   TAKEN_PORTS,
   TEMPLATE_ONLY_BLOCK,
   TEMPLATE_ONLY_PATHS,
-  isValidContact,
   isValidName,
   isValidSlug,
 } from "./lib/template.mjs";
@@ -94,7 +98,7 @@ const PORT_FILES = [
 function usage(message) {
   console.error(message);
   console.error(
-    'Usage: pnpm init-template --name "Product Name" --slug product-slug --security-contact <email|https-url> --conduct-contact <email|https-url> [--db-port 54330] [--keep-template-material] [--dry-run]',
+    'Usage: pnpm init-template --name "Product Name" --slug product-slug --security-contact <email|https-url> --conduct-contact <email|https-url> --code-owners "<@user|@org/team|email> [...]" [--db-port 54330] [--keep-template-material] [--dry-run]',
   );
   process.exit(2);
 }
@@ -106,6 +110,7 @@ const { values } = parseArgs({
     "db-port": { type: "string" },
     "security-contact": { type: "string" },
     "conduct-contact": { type: "string" },
+    "code-owners": { type: "string" },
     "keep-template-material": { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
   },
@@ -134,17 +139,17 @@ if (
   );
 }
 const read = (rel) => (existsSync(path.join(root, rel)) ? readFileSync(path.join(root, rel), "utf8") : "");
-for (const { file, token, option } of PLACEHOLDERS) {
+for (const { file, token, option, isValid, expected, holds } of PLACEHOLDERS) {
   const value = values[option]?.trim();
-  if (value !== undefined && !isValidContact(value)) {
-    usage(`--${option} must be an email address or an https URL.`);
+  if (value !== undefined && !isValid(value)) {
+    usage(`--${option} must be ${expected}.`);
   }
   const text = read(file);
   if (value === undefined && text.includes(token)) {
     usage(`--${option} is required: ${file} still contains ${token}.`);
   }
-  if (value !== undefined && text && !text.includes(token) && !text.includes(value)) {
-    usage(`--${option}: ${file} already has a different contact. Edit it by hand to change it.`);
+  if (value !== undefined && text && !text.includes(token) && !holds(text, value)) {
+    usage(`--${option}: ${file} already has a different value. Edit it by hand to change it.`);
   }
 }
 
