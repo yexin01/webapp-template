@@ -1,25 +1,33 @@
 """Setup checks that need no browser and no sign-in: ``app.cli check-config`` and ``app.cli diagnose``.
 
 ``check-config`` only loads the settings: no network, no database. ``diagnose`` runs the integration probes
-the /integrations page runs, as a synthetic user, and prints an evidence block for ``dev-docs/evidence/``
-(spec section 20). It refuses production, and sends nothing to PostHog or Sentry unless asked. Nothing here
-prints a secret: settings errors and probe summaries name variables, never values.
+the /integrations page runs, as a synthetic user, checks that an outbox insert policy allows each event type the
+modules record in requests (DB-06), and prints an evidence block for ``dev-docs/evidence/`` (spec section 20). It
+refuses production, and sends nothing to PostHog or Sentry unless asked. Nothing here prints a secret: settings
+errors and probe summaries name variables, never values.
 """
 
 from __future__ import annotations
 
+import importlib
 import logging
+import pkgutil
 import re
 import shutil
 import subprocess
 import sys
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from types import MappingProxyType
 from typing import TextIO
 
+import psycopg
+
+import app.modules
 from app.bootstrap import Container, build_container
 from app.kernel.diagnostics import (
     CheckResult,
@@ -29,6 +37,8 @@ from app.kernel.diagnostics import (
     IntegrationProbe,
     Outcome,
 )
+from app.kernel.errors import DomainError
+from app.kernel.events import DomainEvent
 from app.kernel.infrastructure.config import REPO_ROOT, AppEnv, ConfigError
 from app.kernel.infrastructure.integrations import describe_analytics, describe_database, describe_error_reporting
 from app.kernel.infrastructure.observability import (
@@ -37,6 +47,7 @@ from app.kernel.infrastructure.observability import (
     configure_logging,
     init_error_reporting,
 )
+from app.kernel.infrastructure.store import OutboxInsertNotGrantedError, refused_outbox_event_types
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.billing.module import describe as describe_billing
 from app.modules.diagnostics.service import run_probe
@@ -94,7 +105,7 @@ def _report_config_error(error: ConfigError, err: TextIO) -> None:
     print("The configuration is not valid:", file=err)
     for problem in _problems(error):
         print(f"  - {problem}", file=err)
-    print("Edit .env (see .env.example and docs/integrations.md), then run this again.", file=err)
+    print("Edit .env (see .env.example and docs/setup.md), then run this again.", file=err)
 
 
 def _infos(settings: Settings) -> list[IntegrationInfo]:
@@ -124,7 +135,7 @@ def check_config(env_file: str | None, out: TextIO | None = None, err: TextIO | 
     if clerk_not_configured(settings):
         print(
             "Note: the Clerk keys are the placeholders from .env.example: sign-in is unavailable, and `pnpm dev` "
-            "cannot load pages. Paste your Clerk development keys into .env (docs/integrations.md#clerk).",
+            "cannot load pages. Paste your Clerk development keys into .env (docs/setup.md#clerk).",
             file=out,
         )
     return 0
@@ -225,8 +236,12 @@ def evidence_block(
     return "\n".join(lines)
 
 
-def manual_steps(settings: Settings, results: Sequence[CheckResult], *, send_test_events: bool) -> list[str]:
-    """What only a person can still do, from what was skipped or failed and from what no API can check."""
+def manual_steps(
+    settings: Settings, results: Sequence[CheckResult], *, send_test_events: bool, checks_failed: bool = False
+) -> list[str]:
+    """What only a person can still do, from what was skipped or failed and from what no API can check.
+
+    ``checks_failed``: a check besides the integrations' failed (the outbox insert policies)."""
     by_key = {r.key: r for r in results}
     steps: list[str] = []
 
@@ -306,7 +321,8 @@ def manual_steps(settings: Settings, results: Sequence[CheckResult], *, send_tes
         key_mode = mode(key)
         if key_mode in (IntegrationMode.DISABLED, IntegrationMode.MOCK):
             steps.append(
-                f"{name} (optional): set its mode to sandbox with its key or DSN in .env (docs/integrations.md)."
+                f"{name} (optional): set its mode to sandbox with its key or DSN in .env "
+                "(docs/setup.md#part-2-sandbox-accounts-and-keys)."
             )
         elif key_mode is not None and not send_test_events:
             steps.append(
@@ -314,13 +330,191 @@ def manual_steps(settings: Settings, results: Sequence[CheckResult], *, send_tes
             )
         elif key_mode is not None:
             steps.append(f"{name}: confirm {what}, and that no emails, tokens, or query strings were captured.")
-    if any(r.outcome is Outcome.FAILED for r in results):
+    if checks_failed or any(r.outcome is Outcome.FAILED for r in results):
         steps.append("Fix the FAIL lines above (each says why), then run `pnpm check:setup` again.")
     steps.append(
         "To keep this result as evidence (spec section 20), paste the block above into a new file under "
         "dev-docs/evidence/. Skipped and mocked lines stay NOT VERIFIED until they run in sandbox mode and pass."
     )
     return steps
+
+
+# -- The outbox insert policies (DB-06; decided by the owner on 2026-12-16) -------------------------------------------
+
+# Event types only system work records, and where. A request may not append them, so no app_api outbox insert policy
+# lists them: a request that could append identity.user_deleted could end another user's subscription (BILL-16). A
+# module that records a type only in system work (a webhook, a job, an event handler) lists it here. Every other type
+# a module's events declare needs a policy, which `pnpm new:module` writes into the module's migration.
+WORKER_EVENT_TYPES: Mapping[str, str] = MappingProxyType(
+    {
+        "identity.user_deleted": "the Clerk webhook (IdentityWebhookService._apply)",
+        "billing.entitlement_changed": "synchronization and reconciliation (BillingService._store)",
+    }
+)
+
+# The policy as scripts/templates/module/migration.sql.tmpl writes it; tests/unit/test_doctor.py holds the two together.
+_OUTBOX_POLICY = """\
+CREATE POLICY {module}_outbox_api_insert ON app.outbox FOR INSERT TO app_api
+  WITH CHECK (
+    (SELECT app.ctx_user_id()) IS NOT NULL AND status = 'pending' AND attempts = 0
+    AND event_type IN ({event_types})
+  );"""
+# A type no module can declare, which the table's CHECK accepts: a module's name has no two underscores in a row
+# (scripts/new-module.mjs). The check appends it too. If a policy allows it, the policies do not list the types a
+# request may append, and allowing the modules' types then says nothing about the policies a release brings.
+UNDECLARED_EVENT_TYPE = "doctor__undeclared.event"
+_POLICY_CHECK_FAILED = "Could not check the outbox insert policies"
+_DISCOVERY_FAILED = (
+    "Could not find the event types the modules declare: importing the packages under app.modules raised {kind}. "
+    "`cd apps/api && uv run pytest tests/architecture/test_events.py` shows where."
+)
+_TYPES_NOT_LISTED = (
+    "Not checked: a request may append here an event type no module declares, so this database's outbox insert "
+    "policies do not list the types a request may append, and the check cannot tell which ones the release allows. "
+    "Either migration 20261212000100 is not applied here (migrate this database with the release's migrations, "
+    "`pnpm db:migrate`, and run the check again), or a policy allows types it does not list."
+)
+_INSERT_NOT_GRANTED = (
+    "app_api may not insert into app.outbox at all: PostgreSQL refused its privilege, not a policy, so a request that "
+    "records an event fails whatever the policies allow (a dump restored without its privileges, for example). Grant "
+    "it again as migration 20261014000002 does: GRANT INSERT ON app.outbox TO app_api;"
+)
+_POLICY_FIX = (
+    "The fix: a migration with the policy each module lacks, as `pnpm new:module` writes it, applied before the "
+    "release that records these types:"
+)
+_POLICY_FIX_NOTES = (
+    "A module generated before migration 20261212000100 needs its policy before that migration: its creates fail "
+    "once that migration is applied. On a database that has not applied it yet, give the policy's migration a version "
+    'that sorts before 20261212000100, or deploy it first (docs/operations.md, "Migration 20261212000100: narrower '
+    'runtime privileges"). On one that has, as here, the runner refuses a version before the latest applied one: '
+    "give it a later version (the module's creates fail until it is applied), or recreate a local database "
+    "(`pnpm db:reset`), which applies every migration in order.",
+    "A module that has its policy already: add the types to its list instead (ALTER POLICY ... WITH CHECK, keeping "
+    "the types it lists).",
+    "A type that only system work records needs no policy: list it in WORKER_EVENT_TYPES in apps/api/app/doctor.py.",
+    "Checked as a user acting for themselves, outside any organization: a policy that allows a type only in an "
+    "organization is reported too. Keep such a policy, and check it by hand.",
+)
+
+
+def declared_event_types() -> dict[str, str]:
+    """The event type of every DomainEvent a module defines, with that module (its package under ``app.modules``).
+
+    Every module is imported first, so an event that no other code imports yet is found too."""
+    for info in pkgutil.walk_packages(app.modules.__path__, "app.modules."):
+        importlib.import_module(info.name)
+    found: dict[str, str] = {}
+    pending: list[type[DomainEvent]] = [DomainEvent]
+    while pending:
+        for event in pending.pop().__subclasses__():
+            pending.append(event)
+            event_type = getattr(event, "event_type", None)
+            if event.__module__.startswith("app.modules.") and isinstance(event_type, str):
+                found[event_type] = event.__module__.split(".")[2]
+    return found
+
+
+def request_event_types(declared: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The declared event types (``declared_event_types()`` unless given) that requests record: all but
+    WORKER_EVENT_TYPES. An app_api outbox insert policy must list each."""
+    declared = declared_event_types() if declared is None else declared
+    return {event_type: module for event_type, module in declared.items() if event_type not in WORKER_EVENT_TYPES}
+
+
+def outbox_policy_fix(module: str, event_types: Iterable[str]) -> str:
+    """The outbox insert policy that lets a request of ``module`` append ``event_types``, as the module template
+    writes it."""
+    listed = ", ".join("'" + event_type.replace("'", "''") + "'" for event_type in event_types)
+    return _OUTBOX_POLICY.format(module=module, event_types=listed)
+
+
+@dataclass(frozen=True, slots=True)
+class OutboxPolicyCheck:
+    """What ``check_outbox_policies`` found. ``refused`` maps each module to the event types it records in requests
+    that no app_api outbox insert policy allows; both sorted."""
+
+    outcome: Outcome
+    summary: str
+    refused: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def policies(self) -> list[str]:
+        """The fix: the policy each module of ``refused`` lacks."""
+        return [outbox_policy_fix(module, event_types) for module, event_types in self.refused.items()]
+
+
+def _event_types(count: int) -> str:
+    return f"{count} event type" if count == 1 else f"{count} event types"
+
+
+def check_outbox_policies(container: Container, declared: Mapping[str, str] | None = None) -> OutboxPolicyCheck:
+    """Whether an app_api outbox insert policy allows each event type the modules record in requests.
+
+    It asks the database what a request asks: in a transaction of the request role, for the command line's synthetic
+    user (``CLI_CONTEXT``, acting for themselves), it appends one event of each type, and one of
+    ``UNDECLARED_EVENT_TYPE``, each in a savepoint that is always rolled back (``refused_outbox_event_types``). It
+    reads no catalog, and keeps nothing. If the undeclared type is allowed too, the policies list no types: it cannot
+    tell, and says so (``SKIPPED``) rather than pass.
+    """
+    try:
+        request_types = request_event_types(declared)
+    except Exception as error:  # noqa: BLE001 - a module that fails to import must not stop the rest of the report
+        return OutboxPolicyCheck(Outcome.FAILED, _DISCOVERY_FAILED.format(kind=type(error).__name__))
+    if not request_types:
+        return OutboxPolicyCheck(Outcome.PASSED, "No module records an event in requests: no policy is needed.")
+    try:
+        with container.kernel.transactions(lambda conn: conn).as_tenant(CLI_CONTEXT) as tx:
+            refused = refused_outbox_event_types(tx.repo, [*request_types, UNDECLARED_EVENT_TYPE])
+    except DomainError as error:
+        return OutboxPolicyCheck(Outcome.FAILED, f"{_POLICY_CHECK_FAILED}: {error.public_message}")
+    except OutboxInsertNotGrantedError:
+        return OutboxPolicyCheck(Outcome.FAILED, _INSERT_NOT_GRANTED)
+    except psycopg.Error as error:  # its message can name the server: the kind of error only
+        return OutboxPolicyCheck(Outcome.FAILED, f"{_POLICY_CHECK_FAILED} ({type(error).__name__}).")
+    if UNDECLARED_EVENT_TYPE not in refused:
+        return OutboxPolicyCheck(Outcome.SKIPPED, _TYPES_NOT_LISTED)
+    refused = [event_type for event_type in refused if event_type != UNDECLARED_EVENT_TYPE]
+    if not refused:
+        return OutboxPolicyCheck(
+            Outcome.PASSED,
+            "An app_api outbox insert policy allows each event type the modules record in requests: "
+            + ", ".join(sorted(request_types))
+            + ".",
+        )
+    by_module: dict[str, list[str]] = {}
+    for event_type in refused:
+        by_module.setdefault(request_types[event_type], []).append(event_type)
+    grouped = {module: tuple(sorted(event_types)) for module, event_types in sorted(by_module.items())}
+    listing = "; ".join(f"{', '.join(event_types)} (module {module})" for module, event_types in grouped.items())
+    return OutboxPolicyCheck(
+        Outcome.FAILED,
+        f"No app_api outbox insert policy allows {_event_types(len(refused))} the modules record in requests, so a "
+        f"request that records one fails: {listing}.",
+        grouped,
+    )
+
+
+def _outbox_policies(container: Container, results: Sequence[CheckResult]) -> OutboxPolicyCheck:
+    """The outbox policy check, once the database check has passed: before, it could only fail the same way."""
+    if not any(r.key is IntegrationKey.DATABASE and r.outcome is Outcome.PASSED for r in results):
+        return OutboxPolicyCheck(Outcome.SKIPPED, "Not checked: it needs the database check above to pass.")
+    return check_outbox_policies(container)
+
+
+def _print_outbox_policies(check: OutboxPolicyCheck, out: TextIO) -> None:
+    indent = " " * 11
+    print("Outbox insert policies:\n", file=out)
+    print(f"  {_LABELS[check.outcome]:<8} {check.summary}", file=out)
+    if check.refused:
+        print(f"{indent}{_POLICY_FIX}", file=out)
+        for policy in check.policies():
+            print(file=out)
+            for line in policy.splitlines():
+                print(f"{indent}  {line}", file=out)
+        print(file=out)
+        for note in _POLICY_FIX_NOTES:
+            print(f"{indent}{note}", file=out)
+    print(file=out)
 
 
 def _commit(root: Path | None) -> str:
@@ -347,10 +541,12 @@ def run_diagnose(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     commit: Callable[[], str] = lambda: _commit(REPO_ROOT),
 ) -> int:
-    """Run the container's probes and print the results, an evidence block, and the manual steps still needed."""
+    """Run the container's probes and the outbox policy check, and print the results, an evidence block, and the
+    manual steps still needed."""
     settings = container.settings
     with _quiet_logs():
         results = run_checks(container.probes, send_test_events)
+        policies = _outbox_policies(container, results)
     infos = {probe.info.key: probe.info for probe in container.probes}
     print(f"Integration checks, APP_ENV={settings.app_env.value}:\n", file=out)
     for r in results:
@@ -360,6 +556,7 @@ def run_diagnose(
         if r.reference:
             print(f"{'':<34}reference: {r.reference}", file=out)
     print(file=out)
+    _print_outbox_policies(policies, out)
     print(
         evidence_block(
             settings,
@@ -372,9 +569,11 @@ def run_diagnose(
         file=out,
     )
     print("\nManual steps still needed:", file=out)
-    for number, step in enumerate(manual_steps(settings, results, send_test_events=send_test_events), start=1):
+    policies_failed = policies.outcome is Outcome.FAILED
+    steps = manual_steps(settings, results, send_test_events=send_test_events, checks_failed=policies_failed)
+    for number, step in enumerate(steps, start=1):
         print(f"  {number}. {step}", file=out)
-    return 1 if any(r.outcome is Outcome.FAILED for r in results) else 0
+    return 1 if policies_failed or any(r.outcome is Outcome.FAILED for r in results) else 0
 
 
 @contextmanager

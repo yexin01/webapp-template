@@ -9,6 +9,14 @@ fails CI. It reads the kernel-core list from the import-linter contract, so ther
 A violation is fixed by moving the use of the package into the module's ``adapters`` (the layers
 there may import anything) behind a port. For a utility that is not a vendor SDK, add it to the
 layer's allowlist below, in the same change, and say why in the review.
+
+The files those allowlists leave out (``module``, ``api``, ``adapters``, ``settings``) keep the rest of
+the module anatomy table in ``docs/architecture.md``, which no contract enforces: the ``layers``
+contract lets a layer import every layer below it. Adapters import their module's ports and domain
+and no other part of it, so never the service. Settings import kernel config (``config`` and
+``reservations`` of ``app.kernel.infrastructure``) and nothing else of the kernel or of their module.
+And no module file imports the composition root: ``app.settings`` composes every module's settings,
+so a module that imported it could read the others'.
 """
 
 from __future__ import annotations
@@ -102,6 +110,79 @@ def test_the_real_graph_has_modules_in_every_layer() -> None:
     assert {KERNEL, DOMAIN, USE_CASES, ROUTES} <= layers
 
 
+@dataclass(frozen=True)
+class Part:
+    """What a module file outside the layers above may import of the application (other modules: their ``api``)."""
+
+    name: str
+    # The parts of its own module it may import; ``None`` leaves them to the ``layers`` contract.
+    own: frozenset[str] | None = None
+    # The kernel modules it may import; ``None`` for the whole kernel.
+    kernel: tuple[str, ...] | None = None
+
+
+PARTS = {
+    "module": Part("wiring"),
+    "api": Part("public API"),
+    "adapters": Part("adapters", own=frozenset({"adapters", "ports", "domain"})),
+    "settings": Part(
+        "settings",
+        own=frozenset({"settings"}),
+        kernel=("app.kernel.infrastructure.config", "app.kernel.infrastructure.reservations"),
+    ),
+}
+
+
+def in_composition_root(module: str) -> bool:
+    """``app.settings``, ``app.bootstrap``, ``app.cli``, ``app.doctor``: what ``app`` holds beside the kernel and modules."""
+    parts = module.split(".")
+    return len(parts) >= 2 and parts[0] == "app" and parts[1] not in ("kernel", "modules")
+
+
+def part_violations(graph: grimp.ImportGraph) -> list[str]:
+    found = []
+    for importer in sorted(graph.modules):
+        where = importer.split(".")
+        if len(where) < 4 or where[:2] != ["app", "modules"] or where[3] not in PARTS:
+            continue
+        part = PARTS[where[3]]
+        for imported in sorted(graph.find_modules_directly_imported_by(importer)):
+            target = imported.split(".")
+            if in_composition_root(imported):
+                what = "the composition root, which no module file imports"
+            elif target[:3] == where[:3] and len(target) >= 4:
+                if part.own is None or target[3] in part.own:
+                    continue
+                what = "a part of its own module outside this file's allowance"
+            elif target[:2] == ["app", "kernel"]:
+                if part.kernel is None or _within(imported, part.kernel):
+                    continue
+                what = "kernel module outside this file's allowance"
+            else:
+                continue  # a package, or another module (through its api: test_modules.py)
+            found.append(f"{importer} ({part.name}) imports {imported}: {what}")
+    return found
+
+
+def test_module_files_outside_the_layers_import_only_what_the_anatomy_allows() -> None:
+    graph = grimp.build_graph("app", include_external_packages=True)
+    assert part_violations(graph) == [], (
+        "See docs/architecture.md, Module anatomy: adapters reach their module through its ports and domain, "
+        "settings through kernel config only, and no module file imports app.settings, app.bootstrap, app.cli "
+        "or app.doctor."
+    )
+
+
+def test_the_real_graph_has_every_part_and_a_composition_root() -> None:
+    """Guards the check against matching nothing, for example after a rename of the module files."""
+    graph = grimp.build_graph("app", include_external_packages=True)
+    parts = {m.split(".")[3] for m in graph.modules if m.startswith("app.modules.") and m.count(".") >= 3}
+    assert set(PARTS) <= parts
+    root = {m for m in graph.modules if in_composition_root(m)}
+    assert {"app.settings", "app.bootstrap", "app.cli", "app.doctor"} <= root
+    assert not any(in_composition_root(m) for m in ("app", "app.kernel.wiring", "app.modules.projects.module"))
+
+
 def synthetic(*imports: tuple[str, str]) -> grimp.ImportGraph:
     graph = grimp.ImportGraph()
     for importer, imported in imports:
@@ -155,3 +236,60 @@ def test_the_check_allows_what_the_layers_need() -> None:
         ("app.kernel.infrastructure.db", "psycopg"),  # infrastructure is not kernel core
     )
     assert violations(graph) == []
+
+
+def test_the_check_flags_a_module_file_that_imports_past_the_anatomy() -> None:
+    graph = synthetic(
+        # Each passed all eight import-linter contracts and the other architecture tests.
+        ("app.modules.projects.adapters", "app.modules.projects.service"),
+        ("app.modules.llm.settings", "app.modules.llm.domain"),
+        ("app.modules.projects.module", "app.settings"),
+        # The rest of the same rules.
+        ("app.modules.billing.adapters.stripe", "app.modules.billing.routes"),
+        ("app.modules.notes.adapters", "app.modules.notes.probe"),
+        ("app.modules.notes.adapters", "app.modules.notes.settings"),
+        ("app.modules.notes.adapters", "app.modules.notes.module"),
+        ("app.modules.notes.settings", "app.kernel.errors"),
+        ("app.modules.notes.settings", "app.kernel.infrastructure.db"),
+        ("app.modules.notes.settings", "app.modules.notes.ports"),
+        ("app.modules.notes.api", "app.bootstrap"),
+        ("app.modules.notes.adapters", "app.cli"),
+        ("app.modules.notes.settings", "app.doctor"),
+    )
+    flagged = {line.split(": ")[0] for line in part_violations(graph)}
+    assert flagged == {
+        "app.modules.projects.adapters (adapters) imports app.modules.projects.service",
+        "app.modules.llm.settings (settings) imports app.modules.llm.domain",
+        "app.modules.projects.module (wiring) imports app.settings",
+        "app.modules.billing.adapters.stripe (adapters) imports app.modules.billing.routes",
+        "app.modules.notes.adapters (adapters) imports app.modules.notes.probe",
+        "app.modules.notes.adapters (adapters) imports app.modules.notes.settings",
+        "app.modules.notes.adapters (adapters) imports app.modules.notes.module",
+        "app.modules.notes.settings (settings) imports app.kernel.errors",
+        "app.modules.notes.settings (settings) imports app.kernel.infrastructure.db",
+        "app.modules.notes.settings (settings) imports app.modules.notes.ports",
+        "app.modules.notes.api (public API) imports app.bootstrap",
+        "app.modules.notes.adapters (adapters) imports app.cli",
+        "app.modules.notes.settings (settings) imports app.doctor",
+    }
+
+
+def test_the_check_allows_what_the_module_files_need() -> None:
+    graph = synthetic(
+        ("app.modules.notes.adapters", "app.modules.notes.ports"),
+        ("app.modules.notes.adapters", "app.modules.notes.domain"),
+        ("app.modules.notes.adapters", "app.kernel.infrastructure.tenant_sql"),
+        ("app.modules.notes.adapters", "psycopg"),
+        ("app.modules.billing.adapters.stripe_setup", "app.modules.billing.adapters.stripe"),
+        ("app.modules.notes.settings", "app.kernel.infrastructure.config"),
+        ("app.modules.notes.settings", "app.kernel.infrastructure.reservations"),
+        ("app.modules.notes.settings", "pydantic"),
+        ("app.modules.notes.module", "app.modules.notes.service"),
+        ("app.modules.notes.module", "app.modules.notes.adapters"),
+        ("app.modules.notes.module", "app.modules.notes.settings"),
+        ("app.modules.notes.module", "app.kernel.wiring"),
+        ("app.modules.notes.module", "app.modules.identity.api"),
+        ("app.modules.notes.api", "app.modules.notes.service"),
+        ("app.modules.notes.api", "app.modules.notes.domain"),
+    )
+    assert part_violations(graph) == []

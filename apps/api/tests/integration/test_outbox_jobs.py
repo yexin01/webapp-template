@@ -86,13 +86,18 @@ def test_events_are_dispatched_after_the_response(
     assert order == [f"response {r.status_code}", "handler"]
 
 
-@pytest.mark.parametrize("committed", [False, True], ids=["rolled-back", "committed-before-the-error"])
+@pytest.mark.parametrize(
+    "release",
+    [None, "after the write", "before the write"],
+    ids=["rolled-back", "committed-before-the-error", "written-after-a-release"],
+)
 def test_an_unhandled_error_dispatches_nothing_and_its_500_never_waits(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch, committed: bool
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, release: str | None
 ) -> None:
     """An unhandled error passes the after-response dispatch before any response exists, so nothing
-    is dispatched and the 500 is sent at once. The request transaction rolls back with its event;
-    an event committed outside it (after ``release()``) is left to drain-outbox, not lost."""
+    is dispatched and the 500 is sent at once. The request transaction rolls back with its event,
+    also one written after a ``release()`` (ARCH-14); an event a ``release()`` committed before the
+    error is left to drain-outbox, not lost."""
     from fastapi.testclient import TestClient
 
     from app.modules.projects.domain import ProjectCreated
@@ -111,9 +116,11 @@ def test_an_unhandled_error_dispatches_nothing_and_its_500_never_waits(
     create = service.create
 
     def create_then_fail(*args: Any, **kwargs: Any) -> Any:
-        if committed:
+        if release == "before the write":
             kernel.database.release_request_transaction()  # as before a slow external call
         create(*args, **kwargs)
+        if release == "after the write":
+            kernel.database.release_request_transaction()  # commits the write and its event
         raise RuntimeError("a bug after the write")
 
     monkeypatch.setattr(service, "create", create_then_fail)
@@ -121,6 +128,7 @@ def test_an_unhandled_error_dispatches_nothing_and_its_500_never_waits(
     r = client.post("/api/v1/projects", json={"name": "failed"}, headers=harness.login("user_a"))
     assert r.status_code == 500
     assert order == ["response 500"]  # no dispatch at all, neither before the 500 nor after it
+    committed = release == "after the write"
     left = [("projects.created", "pending")] if committed else []
     assert [(t, s) for t, s, _, _ in outbox_rows(harness)] == left
     assert kernel.outbox.drain().processed == len(left)  # what drain-outbox does
@@ -233,7 +241,7 @@ def _record(harness: Harness, user: str = "user_a") -> None:
     from app.kernel.tenancy import VerifiedIdentity
 
     ctx = harness.container.identity.resolver.personal(VerifiedIdentity(user))
-    with harness.container.kernel.store.as_tenant(ctx) as t:
+    with harness.container.kernel.store.as_system() as t:
         t.record(EntitlementChanged(user_id=ctx.user_id, plan=Plan.PRO))
 
 
@@ -251,9 +259,9 @@ def test_failed_handler_retries_with_backoff_then_dead_letters(harness: Harness)
 
     assert dispatcher.drain().retried == 1
     assert dispatcher.drain().claimed == 0  # backoff: not due yet
-    harness.clock.advance(seconds=2)
+    harness.clock.advance(seconds=30)
     assert dispatcher.drain().retried == 1
-    harness.clock.advance(seconds=4)
+    harness.clock.advance(seconds=60)
     report = dispatcher.drain()
     assert report.dead == 1
     status, attempts, error = superuser_query(
@@ -278,9 +286,9 @@ def test_expired_lease_is_reclaimed(harness: Harness) -> None:
     dispatcher = _dispatcher(harness, handlers)
     assert dispatcher.drain().claimed == 0
     harness.clock.advance(seconds=61)
-    # The expired lease counts as a failed attempt: retried after backoff, behind events already due.
+    # The expired lease counts as a failed attempt: retried after backoff, behind the first attempts then due.
     assert dispatcher.drain().retried == 1
-    harness.clock.advance(seconds=2)
+    harness.clock.advance(seconds=30)
     assert dispatcher.drain().processed == 1
     assert len(seen) == 1
 
@@ -334,7 +342,7 @@ def test_job_runs_and_reports_a_summary(cron: Harness) -> None:
     body = r.json()
     assert body["job"] == "prune-expired"
     assert body["ok"] is True
-    assert body["summary"] == {"rate_limit_windows": 0, "outbox_events": 0}
+    assert body["summary"] == {"rate_limit_windows": 0, "outbox_events": 0, "idempotency_keys": 0}
 
 
 def test_jobs_are_not_in_the_public_contract(cron: Harness) -> None:
@@ -413,7 +421,7 @@ def test_completion_is_fenced_to_the_current_lease(harness: Harness) -> None:
     handlers.subscribe(EntitlementChanged, "test.ok", lambda event: None)
     dispatcher = _dispatcher(harness, handlers)
     assert dispatcher.drain().retried == 1  # the expired lease is recorded as a failed attempt
-    harness.clock.advance(seconds=2)
+    harness.clock.advance(seconds=30)
     assert dispatcher.drain().processed == 1  # a second worker leases the event again and completes it
     with store.as_system() as t:
         # The stale worker finishes late: nothing changes.
@@ -442,7 +450,7 @@ def test_an_event_whose_worker_keeps_dying_is_dead_lettered(harness: Harness) ->
         report = dispatcher.drain()  # the next drain records the expired lease
         if attempt < 3:
             assert (report.retried, report.claimed) == (1, 0)  # retried after backoff
-            harness.clock.advance(seconds=2**attempt)
+            harness.clock.advance(seconds=30 * 2 ** (attempt - 1))
     assert (report.dead, report.claimed) == (1, 0)
     status, attempts, error = superuser_query(
         harness.database_url, "SELECT status, attempts, last_error FROM app.outbox"

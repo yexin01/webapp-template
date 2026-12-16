@@ -125,8 +125,10 @@ class Transactions(Protocol[R_co]):
     def release(self) -> None:
         """Commit and end the request-scoped transaction, if one is open.
 
-        Call this before any slow external call (an identity provider, Stripe,
+        Call this before each slow external call (an identity provider, Stripe,
         an LLM), so a pooled connection is never held idle in a transaction.
+        It lasts until the request's next block, which opens a new
+        request-scoped transaction that commits or rolls back with the request.
         """
         ...
 
@@ -161,7 +163,6 @@ class KernelStore(Protocol):
         """Up to ``limit`` leased events whose lease ran out, as (ID, attempt), locked until the transaction ends."""
         ...
 
-    def outbox_counts(self) -> Mapping[str, int]: ...
     def prune_outbox(self, processed_before: datetime, limit: int) -> int:
         """Delete up to ``limit`` processed events; returns how many were deleted."""
         ...

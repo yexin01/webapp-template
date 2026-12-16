@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any, TypeVar
 
 import psycopg
@@ -16,16 +17,17 @@ from fastapi import APIRouter
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationProbe
-from app.kernel.events import EventHandlers
+from app.kernel.events import Delivered, DomainEvent, EventHandlers
+from app.kernel.http.agent_tools import AgentTool
 from app.kernel.http.auth import AuthDeps
+from app.kernel.http.idempotency import IdempotentCreates
 from app.kernel.http.write_limit import limit_writes
 from app.kernel.infrastructure.db import Database, PgTransactions
 from app.kernel.infrastructure.observability import AnalyticsEvents
-from app.kernel.jobs import JobRegistry
+from app.kernel.jobs import Job, JobRegistry
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 
 R = TypeVar("R")
-T = TypeVar("T")
 
 
 @dataclass
@@ -57,6 +59,27 @@ class Kernel:
         """Transactions whose blocks build the given module repository."""
         return PgTransactions(self.database, factory, self.on_record, self.clock)
 
+    @cached_property
+    def idempotent_creates(self) -> IdempotentCreates:
+        """An optional ``Idempotency-Key`` on creates (API-05): a create route takes ``idempotent_creates.dependency``
+        and runs its use case through it (``app.kernel.http.idempotency``); ``prune-expired`` deletes expired keys."""
+        return IdempotentCreates(self.database, self.clock)
+
+
+@dataclass(frozen=True, slots=True)
+class Subscription[E: DomainEvent]:
+    """An outbox handler that a module contributes: ``build_container`` subscribes ``handler`` to ``event`` under
+    ``name`` when it composes the application, so a module builder registers nothing on the kernel itself.
+
+    ``handler`` takes a ``Delivered[E]``; one that takes a ``StoredEvent`` fits too. Registration raises
+    ``ValueError`` for a malformed or a repeated ``name`` and ``TypeError`` for an event field of a type a payload
+    cannot hold (``EventHandlers.subscribe``), and the application does not start.
+    """
+
+    event: type[E]
+    name: str
+    handler: Callable[[Delivered[E]], None]
+
 
 @dataclass
 class Contribution:
@@ -67,6 +90,13 @@ class Contribution:
     # Product-analytics events the module sends, with the properties of each (OBS-03). See ``AnalyticsEvents``.
     analytics_events: Mapping[str, frozenset[str]] = field(default_factory=dict)
     closers: list[Callable[[], None]] = field(default_factory=list)
+    # Registered in ``build_container``, after the kernel's own jobs, in the order of the contributions: a job name
+    # that is taken, or an outbox handler name already subscribed to its event, stops startup.
+    jobs: list[Job] = field(default_factory=list)
+    subscriptions: list[Subscription[Any]] = field(default_factory=list)
+    # Read-only operations offered to AI agents (DEC-016). The MCP module checks them at startup even while
+    # MCP_ENABLED is false, and serves them only while it is true.
+    agent_tools: list[AgentTool] = field(default_factory=list)
 
 
 class Overrides(Mapping[str, Any]):
@@ -105,4 +135,4 @@ def pick[T](overrides: Mapping[str, Any], key: str, factory: Callable[[], T]) ->
     return overrides[key] if key in overrides else factory()
 
 
-__all__ = ["AuthDeps", "Contribution", "Kernel", "Overrides", "pick"]
+__all__ = ["AuthDeps", "Contribution", "Kernel", "Overrides", "Subscription", "pick"]

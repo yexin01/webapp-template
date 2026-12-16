@@ -25,7 +25,7 @@ def test_known_overrides_build_a_container() -> None:
     container = build_container(make_settings(), billing_provider=InMemoryBillingProvider())
     try:
         assert container.billing.service is not None
-        assert len(container.contributions()) == len(container.module_contributions()) + 1
+        assert len(container.contributions()) == len(container.module_contributions()) + 2  # diagnostics, MCP
     finally:
         container.close()
 

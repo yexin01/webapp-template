@@ -4,12 +4,11 @@ telemetry leakage, identity webhooks, LLM limits, and migration safety."""
 from __future__ import annotations
 
 import base64
-import importlib
 import json
 import logging
-import pkgutil
 import time
 import uuid
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,7 +19,7 @@ import pytest
 from fastapi.routing import APIRoute
 from svix.webhooks import Webhook
 
-import app.modules
+from app.bootstrap import declarations, registered_permissions
 from app.kernel.authorization import Access, Permission
 from app.kernel.http.auth import Requires
 from app.kernel.infrastructure import migrations
@@ -40,6 +39,8 @@ PUBLIC_ROUTES = {
     # Authenticated by webhook signature on the raw body instead of a session.
     ("POST", "/api/v1/webhooks/stripe"),
     ("POST", "/api/v1/webhooks/clerk"),
+    # The browser's CSP violation reports: no session is read, and nothing is stored (kernel/http/csp_reports.py).
+    ("POST", "/api/v1/csp-reports"),
 }
 # Authenticated by a bearer secret of its own (CRON_SECRET), not a session, and hidden from the
 # contract; test_outbox_jobs checks that it refuses a missing or wrong secret.
@@ -135,21 +136,13 @@ def _declarations(dependant: Any) -> list[Permission | Access]:
     return found
 
 
-def registered_permissions() -> set[Permission]:
-    """Every permission a module declares in its domain."""
-    found = set()
-    for module in pkgutil.iter_modules(app.modules.__path__):
-        domain = importlib.import_module(f"app.modules.{module.name}.domain")
-        found |= {value for value in vars(domain).values() if isinstance(value, Permission)}
-    return found
-
-
 def authorization_problems(app: Any) -> list[str]:
     """Routes that do not declare, exactly once, what authorizes them (TEN-02).
 
     The declaration is ``requires(...)`` in the route's ``dependencies``: a permission a module
-    registers in its domain, or an ``Access`` kind for a route no permission governs. An access kind
-    must fit the path: ``ANY_MEMBER`` names an organization in it, the others do not.
+    registers in its domain (``registered_permissions``, the list startup checks every route and agent
+    tool against), or an ``Access`` kind for a route no permission governs. An access kind must fit the
+    path: ``ANY_MEMBER`` names an organization in it, the others do not.
     """
     registered = registered_permissions()
     problems = []
@@ -178,6 +171,24 @@ def test_route_manifest_every_route_declares_what_authorizes_it(harness: Harness
     declared = [d for _, _, route, _ in _api_routes(list(app.routes)) for d in _declarations(route.dependant)]  # type: ignore[attr-defined]
     assert {Access.OWN_ACCOUNT, Access.ANY_MEMBER, Access.OPERATOR} <= set(declared)
     assert len({d for d in declared if isinstance(d, Permission)}) >= 5
+
+
+def test_startup_reads_what_every_route_the_app_serves_declares(harness: Harness) -> None:
+    """TEN-02 at startup: ``build_container`` refuses a permission no module registers, reading what each route of the
+    contributions declares, through the includes that added it too (the modules', the diagnostics', MCP's:
+    ``declarations``). On the routes the app serves, that is exactly what this manifest finds on each route itself: no
+    declaration goes unseen at startup, and none comes from an include, since a route declares its requirement itself.
+    The routes startup does not read (health, jobs) declare nothing."""
+    app = harness.client.app
+    served = Counter(
+        (f"{method} {path}", requirement)
+        for method, path, route, _ in _api_routes(list(app.routes))  # type: ignore[attr-defined]
+        for requirement in _declarations(route.dependant)
+    )
+    read = declarations(harness.container.contributions())
+    assert Counter(item for item in read if not item[0].startswith("agent tool ")) == served
+    assert len({requirement for _, requirement in read if isinstance(requirement, Permission)}) >= 5
+    assert {requirement for _, requirement in read if isinstance(requirement, Permission)} <= registered_permissions()
 
 
 def test_the_route_manifest_reports_a_route_without_a_valid_authorization_declaration(harness: Harness) -> None:
@@ -229,6 +240,7 @@ def test_the_route_manifest_reports_a_route_without_a_valid_authorization_declar
 
 
 def test_unauthenticated_probe_of_every_protected_route(harness: Harness) -> None:
+    probed = []
     for path, ops in harness.client.app.openapi()["paths"].items():  # type: ignore[attr-defined]
         for method in ops:
             if (method.upper(), path) in PUBLIC_ROUTES:
@@ -238,6 +250,8 @@ def test_unauthenticated_probe_of_every_protected_route(harness: Harness) -> Non
             )
             r = harness.client.request(method.upper(), probe, json={})
             assert r.status_code == 401, (method, path, r.status_code)
+            probed.append((method, path))
+    assert probed, "no protected route was probed: the loop checked nothing"
 
 
 def test_error_contract_and_security_headers(harness: Harness) -> None:

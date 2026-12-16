@@ -4,13 +4,20 @@ Modules register jobs at composition. The same registry backs the CLI
 (``python -m app.cli job <name>``) and the secret-protected HTTP endpoint that
 Vercel Cron calls (``GET /api/v1/jobs/<name>``). A job must be safe to run
 repeatedly, or concurrently with itself, and must bound its own work per run.
+The registry logs a job that raises by name (``job_failed``) and raises it again.
 """
 
 from __future__ import annotations
 
+import logging
 import re
+import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from app.kernel.errors import DomainError
+
+logger = logging.getLogger(__name__)
 
 _NAME = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
 _CRON = re.compile(r"^(\S+\s+){4}\S+$")
@@ -36,6 +43,31 @@ class Job:
             raise ValueError(f"schedule must be a five-field cron expression: {self.schedule!r}")
 
 
+def _naming_failures(name: str, run: Callable[[], JobSummary]) -> Callable[[], JobSummary]:
+    """``run``, except that a job that raises is logged by name before the exception goes on."""
+
+    def run_and_name_failures() -> JobSummary:
+        started = time.monotonic()
+        try:
+            return run()
+        except Exception as error:
+            extra: dict[str, str | int] = {
+                "job": name,
+                "duration_ms": int((time.monotonic() - started) * 1000),
+                "error_type": type(error).__name__,
+            }
+            if isinstance(error, DomainError):
+                extra["error_code"] = error.code
+            # A WARNING, not an ERROR: the caller reports the exception itself, once (the HTTP middleware's
+            # ``unhandled_exception``, or the command line's traceback). An ERROR record would make a second
+            # Sentry event, since the job runs in a worker thread whose context the SDK's de-duplication does
+            # not share. Only the type and code are named: the exception's text may hold what the job handled.
+            logger.warning("job_failed", extra=extra)
+            raise
+
+    return run_and_name_failures
+
+
 class JobRegistry:
     def __init__(self) -> None:
         self._jobs: dict[str, Job] = {}
@@ -43,7 +75,7 @@ class JobRegistry:
     def register(self, job: Job) -> None:
         if job.name in self._jobs:
             raise ValueError(f"job {job.name!r} is already registered")
-        self._jobs[job.name] = job
+        self._jobs[job.name] = replace(job, run=_naming_failures(job.name, job.run))
 
     def get(self, name: str) -> Job | None:
         return self._jobs.get(name)

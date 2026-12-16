@@ -11,10 +11,11 @@ import pytest
 
 from app import cli, doctor
 from app.bootstrap import build_container
+from app.kernel.errors import ProviderRejectedError
 from app.kernel.infrastructure.config import REPO_ROOT
 from app.kernel.infrastructure.observability import NoopAnalytics, NoopErrorReporter
 from tests.conftest import PRICE_MONTHLY, PRICE_YEARLY, Harness
-from tests.integration.test_diagnostics import SANDBOX, FakeEmailSender, FakeErrorReporter, _portal, _price
+from tests.integration.test_diagnostics import SANDBOX, SECRETS, FakeEmailSender, FakeErrorReporter, _portal, _price
 
 pytestmark = pytest.mark.db
 
@@ -126,13 +127,36 @@ def test_a_failed_check_is_reported_and_fails_the_run(sandbox_container: Callabl
     assert "Fix the FAIL lines above" in text
 
 
+def assert_no_secret(text: str) -> None:
+    for name, value in SECRETS.items():
+        assert value not in text, name
+
+
 def test_nothing_secret_reaches_the_output(sandbox_container: Callable[..., Harness]) -> None:
     h = sandbox_container()
     out = io.StringIO()
-    doctor.run_diagnose(h.container, send_test_events=True, out=out, **FIXED)
-    for name in ("clerk_secret_key", "clerk_webhook_signing_secret", "stripe_secret_key", "llm_api_key"):
-        assert SANDBOX[name] not in out.getvalue(), name
-    assert SANDBOX["sentry_dsn"] not in out.getvalue()
+    assert doctor.run_diagnose(h.container, send_test_events=True, out=out, **FIXED) == 0
+    # An output with nothing in it holds no secret either: the checks must have run and been reported.
+    assert "PASS     Stripe" in out.getvalue()
+    assert_no_secret(out.getvalue())
+
+
+def test_a_failed_check_reports_its_public_message_and_not_the_key_its_provider_rejected(
+    sandbox_container: Callable[..., Harness],
+) -> None:
+    """Stripe's own error can carry the key it refused. The adapter replaces it with a fixed message and keeps the
+    original as the cause; the report prints the message only."""
+    h = sandbox_container()
+    rejected = ProviderRejectedError("Billing is not configured correctly for this Stripe account.")
+    rejected.__cause__ = RuntimeError(f"Invalid API Key provided: {SECRETS['stripe_secret_key']}")
+    h.billing.fail_with = lambda: rejected
+    out = io.StringIO()
+    assert doctor.run_diagnose(h.container, send_test_events=True, out=out, **FIXED) == 1
+    text = out.getvalue()
+    assert "FAIL     Stripe" in text
+    assert "Billing is not configured correctly for this Stripe account." in text
+    assert "error code: not_configured" in text
+    assert_no_secret(text)
 
 
 def test_without_the_flag_the_resend_check_reads_the_domain_and_sends_nothing(

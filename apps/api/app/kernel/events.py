@@ -8,33 +8,208 @@ every handler must be idempotent.
 
 Payloads hold identifiers and small facts only. They never hold personal data
 beyond internal IDs, and never hold secrets.
+
+A handler can take a ``Delivered[E]``: the stored event, whose ``event``
+property reads the payload back as the event class ``E``, so the handler uses
+typed fields instead of parsing the payload by hand. A field is a ``str``,
+``int``, ``float``, ``bool``, ``UUID``, ``datetime``, an ``Enum`` (stored by its
+value), or one of these or ``None``; ``subscribe`` refuses any other type. A
+handler that takes a ``StoredEvent`` and reads ``payload`` itself still works.
+
+A stored event can be read by a deployment other than the one that wrote it (a
+retry after a rolling deploy), so a payload carries the ``version`` of its event
+class once that is above 1. Adding a field with a default needs no new version:
+a reader ignores keys it does not know and takes the default for a missing one.
+Renaming, removing or retyping a field does: raise ``version`` and override
+``upgrade``, which turns the payload of any older version into the current
+shape. A reader refuses a version newer than its own, and the outbox retries
+that event later.
 """
 
 from __future__ import annotations
 
 import dataclasses
+import dis
+import inspect
+import itertools
+import math
 import re
+import types
+import typing
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self
 from uuid import UUID
 
 _EVENT_TYPE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 _HANDLER_NAME = re.compile(r"^[a-z][a-z0-9_.-]{1,80}$")
+# The payload key of a version above 1. A field cannot have this name.
+_VERSION_KEY = "_v"
+# An annotation's text that declares a ClassVar: ClassVar, ClassVar[...] or <module>.ClassVar[...].
+_CLASS_VARIABLE = re.compile(r"\s*(?:\w+\s*\.\s*)?ClassVar\b")
 
 JsonValue = str | int | float | bool | None
 
 
+class EventPayloadError(ValueError):
+    """A stored payload cannot be read as its event class.
+
+    The message names the event type and the field, never a value: it reaches the logs.
+    """
+
+
+def _slots_break_zero_argument_super() -> bool:
+    """Whether ``super()`` without arguments fails in a method of a ``@dataclass(slots=True)`` class on this Python.
+
+    Such a class is built anew, and Python 3.12 and 3.13 leave its methods the ``__class__`` cell of the class it
+    replaced, so ``super()`` raises ``TypeError: super(type, obj): obj must be an instance or subtype of type`` (CPython
+    issue gh-90562; the documentation of ``dataclasses`` warns of it up to 3.13). Tried, not looked up by version.
+    """
+
+    @dataclass(slots=True)
+    class Rebuilt:
+        def parent(self) -> object:
+            return super()
+
+    try:
+        Rebuilt().parent()
+    except TypeError:
+        return True
+    return False
+
+
+_SLOTS_BREAK_ZERO_ARGUMENT_SUPER = _slots_break_zero_argument_super()
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DomainEvent:
-    """Base class for events. Subclasses set ``event_type`` as ``<module>.<fact>``."""
+    """Base class for events. Subclasses set ``event_type`` as ``<module>.<fact>``.
+
+    ``version`` is the shape of the payload. A subclass that renames, removes or retypes a field raises it, as
+    ``version: ClassVar[int] = 2``, and overrides ``upgrade``. Adding a field with a default needs neither. No field
+    can be named ``version`` or ``_v``.
+    """
 
     event_type: ClassVar[str]
+    version: ClassVar[int] = 1
+
+    def __init_subclass__(cls) -> None:
+        # No super() call: slots=True rebuilds the class, which breaks zero-argument super(), and object does nothing.
+        # This runs before @dataclass reads the class body, so a field is known by its annotation only.
+        declared = inspect.get_annotations(cls)
+        if _VERSION_KEY in declared:
+            raise ValueError(f"{cls.__name__}: no field can be named {_VERSION_KEY!r}, the payload key of the version")
+        if "version" in declared and not _is_class_variable(declared["version"]):
+            raise ValueError(f"{cls.__name__}: no field can be named 'version', the payload version of the class")
+        if type(cls.version) is not int or cls.version < 1:
+            raise ValueError(f"{cls.__name__}.version must be an integer of 1 or more")
+        if _SLOTS_BREAK_ZERO_ARGUMENT_SUPER:
+            _refuse_zero_argument_super(cls)
 
     def payload(self) -> dict[str, JsonValue]:
-        return {f.name: _json(getattr(self, f.name)) for f in dataclasses.fields(self)}
+        fields = {f.name: _json(getattr(self, f.name)) for f in dataclasses.fields(self)}
+        return {_VERSION_KEY: self.version, **fields} if self.version > 1 else fields
+
+    @classmethod
+    def upgrade(cls, version: int, payload: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Turn the payload of an older ``version`` into the shape of this class's ``version``.
+
+        A class that raises its ``version`` overrides this to handle every older one, from 1 on. Raise
+        ``EventPayloadError`` for a payload it cannot upgrade. The default has nothing to upgrade from: no
+        older version exists until a class raises its own. An override that leaves a version to this one calls
+        ``super(Name, cls).upgrade(version, payload)``: the class statement refuses ``super()`` without arguments
+        here, which fails in a slotted class when it runs.
+        """
+        raise _refuse(cls, _VERSION_KEY, f"is older than version {cls.version}, and {cls.__name__} has no upgrade")
+
+    @classmethod
+    def from_payload(cls, payload: Mapping[str, Any]) -> Self:
+        """The event that ``payload`` stores. Raises ``EventPayloadError`` if the payload does not fit the class.
+
+        A key the class does not know is ignored, and a missing key takes the field's default. A field the class sets
+        itself (``init=False``) is not read: the class sets it again. A payload of an older version goes through
+        ``upgrade`` first. One of a newer version is refused: a newer deployment wrote it, and the outbox retries it
+        later. So are values the class refuses when it is built (in ``__post_init__``).
+        """
+        version = payload.get(_VERSION_KEY, 1)
+        if type(version) is not int or version < 1:
+            raise _refuse(cls, _VERSION_KEY, "must be an integer of 1 or more")
+        if version > cls.version:
+            raise _refuse(cls, _VERSION_KEY, f"is newer than version {cls.version}, the newest this code reads")
+        if version < cls.version:
+            payload = cls.upgrade(version, payload)
+        values: dict[str, Any] = {}
+        for field, hint, read in _readers(cls):
+            if not field.init:
+                continue
+            if field.name in payload:
+                try:
+                    values[field.name] = read(payload[field.name])
+                except ValueError:
+                    # From None: UUID(), fromisoformat() and Enum() quote the value in their error, which is logged.
+                    raise _refuse(cls, field.name, f"must be {_name(hint)}") from None
+            elif field.default is dataclasses.MISSING and field.default_factory is dataclasses.MISSING:
+                raise _refuse(cls, field.name, "is missing")
+        try:
+            return cls(**values)
+        except ValueError:
+            # From None, for the same reason: a class that refuses a value tends to quote it.
+            raise EventPayloadError(f"{cls.event_type}: {cls.__name__} refuses the values of the payload") from None
+
+
+def _refuse(event: type[DomainEvent], field: str, problem: str) -> EventPayloadError:
+    return EventPayloadError(f"{event.event_type}: field {field!r} {problem}")
+
+
+def _is_class_variable(annotation: object) -> bool:
+    """Whether an annotation in a class body declares a ``ClassVar`` rather than a field.
+
+    Under ``from __future__ import annotations`` the annotation is its text, such as ``ClassVar[int]`` or
+    ``typing.ClassVar[int]``, and ``dataclass`` too decides by the name.
+    """
+    if isinstance(annotation, str):
+        return _CLASS_VARIABLE.match(annotation) is not None
+    return annotation is ClassVar or typing.get_origin(annotation) is ClassVar
+
+
+def _refuse_zero_argument_super(event: type[DomainEvent]) -> None:
+    """``TypeError`` for an ``upgrade`` of ``event`` whose ``super()`` without arguments would fail when it runs.
+
+    ``@dataclass(slots=True)`` builds a new class, and ``__init_subclass__`` runs for it too. Its methods keep the
+    ``__class__`` cell of the class it replaced, which ``super()`` looks in and the new class does not derive from.
+    Nothing would fail before an older payload is read, so the class statement fails instead.
+    """
+    upgrade = vars(event).get("upgrade")
+    function = getattr(upgrade, "__func__", upgrade)  # a classmethod's function
+    if not isinstance(function, types.FunctionType) or "__class__" not in function.__code__.co_freevars:
+        return
+    code, cells = function.__code__, function.__closure__ or ()
+    defining = cells[code.co_freevars.index("__class__")].cell_contents
+    if isinstance(defining, type) and issubclass(event, defining):
+        return  # not built anew: super() works
+    if _calls_super_without_arguments(code):
+        raise TypeError(
+            f"{event.__name__}.upgrade calls super() without arguments, which fails when it runs: "
+            "@dataclass(slots=True) built the class anew, and super() would still look for the class it replaced. "
+            f"Call super({event.__name__}, cls).upgrade(version, payload) instead."
+        )
+
+
+def _calls_super_without_arguments(code: types.CodeType) -> bool:
+    """Whether ``code``, or a function nested in it, calls ``super()`` without arguments.
+
+    The compiler loads ``super`` and then either calls it with nothing or loads the ``__class__`` cell
+    (``super().upgrade``; ``super(__class__, cls)`` reads that cell too). The two-argument form loads its class.
+    """
+    instructions = [i for i in dis.get_instructions(code) if i.opname != "EXTENDED_ARG"]
+    for loaded, then in itertools.pairwise(instructions):
+        if (loaded.opname, loaded.argval) == ("LOAD_GLOBAL", "super") and (
+            (then.opname, then.arg) == ("CALL", 0) or (then.opname, then.argval) == ("LOAD_DEREF", "__class__")
+        ):
+            return True
+    return any(isinstance(const, types.CodeType) and _calls_super_without_arguments(const) for const in code.co_consts)
 
 
 def _json(value: object) -> JsonValue:
@@ -49,6 +224,88 @@ def _json(value: object) -> JsonValue:
     raise TypeError(f"event payload values must be scalars, UUIDs, datetimes, or enums: {type(value).__name__}")
 
 
+# How a stored value becomes a field. A reader raises ValueError for a value of the wrong type or format.
+_Reader = Callable[[object], Any]
+
+
+def _read_str(value: object) -> str:
+    if isinstance(value, str):
+        return value
+    raise ValueError
+
+
+def _read_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    raise ValueError
+
+
+def _read_int(value: object) -> int:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    raise ValueError
+
+
+def _read_float(value: object) -> float:
+    # JSON has one kind of number: a float with no fraction can come back from the database as an int. A number beyond
+    # the range of a float is refused: JSON reads it as an infinity, and float() refuses such an int. So is NaN.
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        try:
+            number = float(value)
+        except OverflowError:
+            raise ValueError from None
+        if math.isfinite(number):
+            return number
+    raise ValueError
+
+
+def _read_uuid(value: object) -> UUID:
+    return UUID(_read_str(value))
+
+
+def _read_datetime(value: object) -> datetime:
+    return datetime.fromisoformat(_read_str(value))
+
+
+_SCALARS: dict[object, _Reader] = {
+    str: _read_str,
+    bool: _read_bool,
+    int: _read_int,
+    float: _read_float,
+    UUID: _read_uuid,
+    datetime: _read_datetime,
+}
+
+
+def _name(hint: object) -> str:
+    return hint.__name__ if isinstance(hint, type) else str(hint)
+
+
+def _reader(hint: object, where: str) -> _Reader:
+    """The function that reads a stored value as ``hint``. ``TypeError`` for a type an event field cannot have."""
+    if hint in _SCALARS:
+        return _SCALARS[hint]
+    if isinstance(hint, type) and issubclass(hint, Enum):
+        return hint  # Enum(value) finds the member by its value
+    members = typing.get_args(hint)
+    if typing.get_origin(hint) in (typing.Union, types.UnionType) and len(members) == 2 and type(None) in members:
+        read = _reader(next(m for m in members if m is not type(None)), where)
+        return lambda value: None if value is None else read(value)
+    raise TypeError(
+        f"{where} has type {_name(hint)}, which an event cannot hold: "
+        "use str, int, float, bool, UUID, datetime, an Enum, or one of these or None"
+    )
+
+
+def _readers(event: type[DomainEvent]) -> list[tuple[dataclasses.Field[Any], object, _Reader]]:
+    """Each field of ``event`` with its type and its reader. ``TypeError`` names the first field no reader fits."""
+    hints = typing.get_type_hints(event)
+    return [
+        (field, hints[field.name], _reader(hints[field.name], f"{event.__name__}.{field.name}"))
+        for field in dataclasses.fields(event)
+    ]
+
+
 @dataclass(frozen=True, slots=True)
 class StoredEvent:
     """An event as read back from the outbox."""
@@ -60,6 +317,22 @@ class StoredEvent:
     attempts: int
 
 
+@dataclass(frozen=True, slots=True)
+class Delivered[E: DomainEvent](StoredEvent):
+    """A stored event handed to a handler that subscribed to the event class ``E``.
+
+    ``event`` reads the payload as ``E`` each time it is used, and raises ``EventPayloadError`` if the payload does
+    not fit. Nothing is read until a handler uses it, so a handler that only reads ``payload`` is not affected.
+    """
+
+    event_class: type[E]
+
+    @property
+    def event(self) -> E:
+        return self.event_class.from_payload(self.payload)
+
+
+# What the dispatcher calls. ``subscribe`` wraps a handler that takes a ``Delivered``.
 EventHandler = Callable[[StoredEvent], None]
 
 
@@ -69,18 +342,34 @@ class EventHandlers:
     def __init__(self) -> None:
         self._handlers: dict[str, list[tuple[str, EventHandler]]] = {}
 
-    def subscribe(self, event: type[DomainEvent], name: str, handler: EventHandler) -> None:
+    def subscribe[E: DomainEvent](self, event: type[E], name: str, handler: Callable[[Delivered[E]], None]) -> None:
+        """Run ``handler`` with a ``Delivered[E]`` for every stored ``event``; a ``StoredEvent`` handler fits too.
+
+        Raises ``TypeError`` for a field of a type a payload cannot hold, and ``ValueError`` for a malformed event
+        type or handler name, or a name already subscribed to that event.
+        """
         if not _EVENT_TYPE.fullmatch(event.event_type):
             raise ValueError(f"event_type must look like 'module.fact': {event.event_type!r}")
         if not _HANDLER_NAME.fullmatch(name):
             raise ValueError(f"invalid handler name: {name!r}")
+        _readers(event)  # a field type events cannot hold fails here, at composition, not when an event is delivered
         existing = self._handlers.setdefault(event.event_type, [])
         if any(n == name for n, _ in existing):
             raise ValueError(f"handler {name!r} is already subscribed to {event.event_type}")
-        existing.append((name, handler))
+
+        def deliver(stored: StoredEvent) -> None:
+            handler(
+                Delivered(
+                    id=stored.id,
+                    event_type=stored.event_type,
+                    payload=stored.payload,
+                    occurred_at=stored.occurred_at,
+                    attempts=stored.attempts,
+                    event_class=event,
+                )
+            )
+
+        existing.append((name, deliver))
 
     def for_type(self, event_type: str) -> list[tuple[str, EventHandler]]:
         return list(self._handlers.get(event_type, ()))
-
-    def event_types(self) -> list[str]:
-        return sorted(self._handlers)

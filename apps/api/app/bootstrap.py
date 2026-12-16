@@ -8,9 +8,11 @@ path in application code (ENV-08).
 
 from __future__ import annotations
 
+import importlib
 import logging
-from collections.abc import Callable
-from dataclasses import dataclass, field
+import pkgutil
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, fields
 from datetime import timedelta
 from functools import cached_property
 from typing import Any
@@ -18,13 +20,17 @@ from typing import Any
 from fastapi import FastAPI
 from starlette.middleware import Middleware
 
+import app.modules as module_packages
 from app.kernel.application.job_guard import JobGuard
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.application.probes import AnalyticsProbe, DatabaseProbe, ErrorReportingProbe
 from app.kernel.application.rate_limit import RateLimiter
+from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import EventHandlers
-from app.kernel.http.app import build_fastapi
+from app.kernel.http.app import API_PREFIX, API_VERSION, build_fastapi
+from app.kernel.http.auth import route_requirements
+from app.kernel.http.csp_reports import build_csp_report_router
 from app.kernel.http.request_scope import AfterResponseDispatch, note_recorded_event, request_transaction
 from app.kernel.http.routes import build_health_router, build_jobs_router
 from app.kernel.infrastructure.clock import SystemClock
@@ -51,12 +57,16 @@ from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email
 from app.modules.identity.module import IdentityModule, build_identity
 from app.modules.llm.module import LLMModule, build_llm
+from app.modules.mcp.module import McpModule, build_mcp
+from app.modules.mcp.service import ServerInfo
 from app.modules.projects.module import ProjectsModule, build_projects
 
 # new:module:imports (pnpm new:module adds imports above this line)
 from app.settings import Settings, load_settings, reserved_request_threads
 
 API_TITLE = "SaaS Template API"
+# The fields of ``Container`` that hold no module. Every other field holds one.
+PLATFORM_FIELDS = frozenset({"settings", "kernel", "closers"})
 
 logger = logging.getLogger(__name__)
 
@@ -74,15 +84,26 @@ class Container:
     closers: list[Callable[[], None]] = field(default_factory=list)
 
     def module_contributions(self) -> list[Contribution]:
-        """The feature modules' contributions; the integration probes of diagnostics come from these."""
-        return [
-            self.identity.contribution,
-            self.billing.contribution,
-            self.email.contribution,
-            self.projects.contribution,
-            self.llm.contribution,
-            # new:module:contributions
-        ]
+        """The ``contribution`` of every module the container holds, in the order the fields are declared.
+
+        No list names the modules a second time, so a module added as a field cannot be left out: its routes,
+        probes, jobs, handlers and closers are collected from here. Every field but those in ``PLATFORM_FIELDS``
+        holds a module, and ``TypeError`` refuses one whose ``contribution`` is missing or not a ``Contribution``,
+        so the mistake stops startup instead of dropping the module. The integration probes of diagnostics come
+        from these; ``contributions()`` adds the diagnostics' own.
+        """
+        found: list[Contribution] = []
+        for f in fields(self):
+            if f.name in PLATFORM_FIELDS:
+                continue
+            contribution = getattr(getattr(self, f.name), "contribution", None)
+            if not isinstance(contribution, Contribution):
+                raise TypeError(
+                    f"Container.{f.name} holds no module: it has no contribution of type Contribution. A field that "
+                    "holds something else is named in PLATFORM_FIELDS."
+                )
+            found.append(contribution)
+        return found
 
     @cached_property
     def probes(self) -> list[IntegrationProbe]:
@@ -102,31 +123,156 @@ class Container:
     def diagnostics(self) -> DiagnosticsModule:
         return build_diagnostics(self.settings, self.settings, self.kernel, self.identity.auth, self.probes)
 
+    @cached_property
+    def mcp(self) -> McpModule:
+        """Built from the modules, like the diagnostics: it serves the agent tools their contributions offer
+        (DEC-016), and is no field, so its own contribution is not among theirs. ``contributions()`` builds it, so
+        ``build_container`` does, where an agent tool that breaks a rule stops startup even while MCP is off."""
+        return build_mcp(
+            self.settings,
+            self.settings,
+            self.kernel.rate_limiter,
+            agent_auth=self.identity.agent_auth,
+            tools=[tool for contribution in self.module_contributions() for tool in contribution.agent_tools],
+            authorization_server=self.settings.clerk_issuer,
+            server=ServerInfo(API_TITLE, API_VERSION),
+        )
+
     def contributions(self) -> list[Contribution]:
-        return [*self.module_contributions(), self.diagnostics.contribution]
+        return [*self.module_contributions(), self.diagnostics.contribution, self.mcp.contribution]
 
     def close(self) -> None:
-        self.kernel.analytics.shutdown()
-        for contribution in self.contributions():
-            for closer in contribution.closers:
-                closer()
+        """Run the closers of everything built: the kernel's analytics; each module's, in field order; then those of
+        each part built from the modules (the diagnostics, MCP), in the order they were built; then the container's own,
+        the kernel's (the database).
+
+        Every closer runs, whatever the ones before it raise. Each failure is logged as ``container_close_failed`` (the
+        closer, and the error's type, never its message, which could quote a connection string), and once all have run
+        the first failure is raised: the error its closer raised, with a note naming the closers that failed after it.
+
+        When composition fails after the container exists, ``build_container`` runs the same closers in the same order,
+        logging a failure as ``startup_close_failed`` and raising none, so that composition's own error propagates. So
+        this builds nothing and refuses nothing: a field that holds no module has nothing to close, and a part that was
+        never built opened nothing.
+        """
+        closing = _Closing("container_close_failed")
+        self._close_with(closing)
+        closing.raise_first()
+
+    def _close_with(self, closing: _Closing) -> None:
+        closing.run(self.kernel.analytics.shutdown)
+        names = {f.name for f in fields(self)}
+        modules = [getattr(self, f.name) for f in fields(self) if f.name not in PLATFORM_FIELDS]
+        # A part built from the modules is a cached property: once built, it is in vars(self), after the fields. So a
+        # part that contributions() gains is closed here too, with no second list to keep.
+        built = [part for name, part in vars(self).items() if name not in names]
+        for part in [*modules, *built]:
+            for closer in _closers_of(part):
+                closing.run(closer)
         for closer in self.closers:
-            closer()
+            closing.run(closer)
+
+
+def _closers_of(part: object) -> list[Callable[[], None]]:
+    """The closers of ``part``'s contribution, in the order it registered them; none for what holds no contribution."""
+    contribution = getattr(part, "contribution", None)
+    return list(contribution.closers) if isinstance(contribution, Contribution) else []
+
+
+class _Closing:
+    """Closers run one at a time, each whatever the ones before it raised.
+
+    A closer that raises is logged as ``event`` with the closer's name and the error's type, never the message, which
+    could quote a connection string. ``raise_first`` then raises the first of those errors.
+    """
+
+    def __init__(self, event: str) -> None:
+        self._event = event
+        self._failures: list[tuple[str, Exception]] = []
+
+    def run(self, close: Callable[[], None]) -> None:
+        try:
+            close()
+        except Exception as error:  # noqa: BLE001 - logged here; raise_first or the startup's own error follows
+            name = getattr(close, "__qualname__", type(close).__name__)
+            logger.warning(self._event, extra={"closer": name, "error_type": type(error).__name__})
+            self._failures.append((name, error))
+
+    def raise_first(self) -> None:
+        """Raise the first failure, if any: the error its closer raised, with a note naming those that failed after."""
+        if not self._failures:
+            return
+        (_, first), *after = self._failures
+        if after:
+            failed = ", ".join(f"{name} ({type(error).__name__})" for name, error in after)
+            first.add_note(f"Closers that failed after it: {failed}; each is logged as {self._event}.")
+        raise first
+
+
+class _Built:
+    """What composition has opened so far, so that a failure closes it: nothing else would.
+
+    ``build_container`` adds each part as soon as it is opened: the kernel's closers (the database's, whose pools open
+    on first use), the analytics client, each module (``add``), then the container, which from then on closes what it
+    holds. ``close`` runs every closer, each whatever the ones before it raised: a failure is logged as
+    ``startup_close_failed`` and none is raised, so composition's own error is the one that propagates.
+
+    Before the container exists, the newest first: the modules built so far, the last built first (a module's own
+    closers in the order it registered them, as ``Container.close`` runs them), then the analytics client, then the
+    kernel's closers, the last registered first (the database, which closes its pools the newest first). Once the
+    container exists, its closers, in ``Container.close``'s order.
+    """
+
+    def __init__(self) -> None:
+        self.kernel_closers: list[Callable[[], None]] = []
+        self.analytics: Analytics | None = None
+        self.container: Container | None = None
+        self._modules: list[object] = []
+
+    def add[M](self, module: M) -> M:
+        """``module``, kept to be closed if composition fails after it."""
+        self._modules.append(module)
+        return module
+
+    def close(self) -> None:
+        closing = _Closing("startup_close_failed")
+        if self.container is not None:
+            self.container._close_with(closing)
+            return
+        for module in reversed(self._modules):
+            for closer in _closers_of(module):
+                closing.run(closer)
+        if self.analytics is not None:
+            closing.run(self.analytics.shutdown)
+        for closer in reversed(self.kernel_closers):
+            closing.run(closer)
 
 
 def build_container(settings: Settings, **adapters: Any) -> Container:
     """Build the kernel and all modules. Keyword overrides replace individual adapters (tests only).
 
-    An override that no builder looks up is a misspelled key: it raises ``TypeError``.
+    An override that no builder looks up is a misspelled key: it raises ``TypeError``. Whatever stops composition once
+    the database exists (building the kernel or a module, a refused registration, a permission no module registers),
+    what it opened is closed (``_Built``) and its own error propagates.
     """
-    overrides = Overrides(adapters)
-    closers: list[Callable[[], None]] = []
+    built = _Built()
+    try:
+        return _compose(settings, Overrides(adapters), built)
+    except Exception:
+        built.close()
+        raise
+
+
+def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Container:
+    """``build_container``'s work. What must be closed goes into ``built`` as soon as it is opened."""
+    closers = built.kernel_closers
     clock: Clock = pick(overrides, "clock", SystemClock)
     database: Database = pick(overrides, "database", lambda: _database(settings))
     closers.append(database.close)
     store: PgTransactions[KernelStore] = PgTransactions(database, PgKernelStore, note_recorded_event, clock)
     analytics_events = AnalyticsEvents()
     analytics: Analytics = pick(overrides, "analytics", lambda: _analytics(settings, analytics_events))
+    built.analytics = analytics
     error_reporter: ErrorReporter = pick(overrides, "error_reporter", lambda: _error_reporter(settings))
     handlers = EventHandlers()
     jobs = JobRegistry()
@@ -159,28 +305,33 @@ def build_container(settings: Settings, **adapters: Any) -> Container:
     jobs.register(
         Job(
             "prune-expired",
-            "Delete expired rate-limit windows and processed outbox events past retention.",
+            "Delete expired rate-limit windows, processed outbox events past retention, and expired idempotency keys.",
             "0 5 * * *",
             lambda: {
-                "rate_limit_windows": rate_limiter.prune(TIME_BUDGET_SECONDS / 2),
-                "outbox_events": outbox.prune(retention, TIME_BUDGET_SECONDS / 2),
+                "rate_limit_windows": rate_limiter.prune(TIME_BUDGET_SECONDS / 3),
+                "outbox_events": outbox.prune(retention, TIME_BUDGET_SECONDS / 3),
+                "idempotency_keys": kernel.idempotent_creates.prune(TIME_BUDGET_SECONDS / 3),
             },
         )
     )
 
-    identity = build_identity(settings, settings, kernel, overrides)
-    billing = build_billing(settings, settings, kernel, identity.auth, overrides)
-    email = build_email(settings, overrides)
-    projects = build_projects(kernel, identity.auth)
+    # No container exists yet to close what a builder opens (pools, threads, clients): ``built`` keeps each module, so
+    # that a later failure closes it.
+    identity = built.add(build_identity(settings, settings, kernel, overrides))
+    billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))
+    email = built.add(build_email(settings, overrides))
+    projects = built.add(build_projects(kernel, identity.auth))
     # new:module:build
     container: Container  # bound below; the checks run only once requests arrive
-    llm = build_llm(
-        settings,
-        kernel,
-        identity.auth,
-        overrides,
-        # Diagnostics are built after this module, since they collect its probe, so the policy is asked late.
-        may_use_operator_tools=lambda ctx: container.diagnostics.service.may_use(ctx),
+    llm = built.add(
+        build_llm(
+            settings,
+            kernel,
+            identity.auth,
+            overrides,
+            # Diagnostics are built after this module, since they collect its probe, so the policy is asked late.
+            may_use_operator_tools=lambda ctx: container.diagnostics.service.may_use(ctx),
+        )
     )
     container = Container(
         settings=settings,
@@ -193,23 +344,70 @@ def build_container(settings: Settings, **adapters: Any) -> Container:
         # new:module:container
         closers=closers,
     )
-    container.diagnostics  # noqa: B018 - built now, so a duplicate probe fails at startup
-    try:
-        for contribution in container.contributions():
-            analytics_events.register(contribution.analytics_events)
-    except ValueError:
-        container.close()
-        raise
+    built.container = container  # from here on, the container closes what composition opened
+    # Built now, so a duplicate probe fails at startup, and so does a field that holds no module: the probes come from
+    # every module's contribution.
+    container.diagnostics  # noqa: B018
+    # The kernel's own jobs are registered above. The contributions follow in their order, which is also the order in
+    # which the handlers of one event type run.
+    for contribution in container.contributions():
+        analytics_events.register(contribution.analytics_events)
+        for job in contribution.jobs:
+            jobs.register(job)
+        for subscription in contribution.subscriptions:
+            handlers.subscribe(subscription.event, subscription.name, subscription.handler)
+    # Read now, so that a permission no module registers stops startup rather than reach a request (TEN-02).
+    if unregistered := _unregistered_permissions(container.contributions()):
+        raise ValueError(
+            "a route or agent tool declares a permission no module registers: "
+            + "; ".join(unregistered)
+            + ". Use the Permission a module's domain.py defines, with its grants, or define it there."
+        )
     if unread := overrides.unread():
-        container.close()
         raise TypeError(f"build_container() got unknown overrides: {', '.join(unread)}")
     return container
+
+
+def registered_permissions() -> frozenset[Permission]:
+    """Every permission a module registers: each ``Permission`` that a module's ``domain.py`` defines (TEN-02).
+
+    ``build_container`` refuses a route or an agent tool that declares any other, and the tests' route and tool
+    manifests read this list too. A permission is compared whole, so one that reuses a registered name with other
+    grants is not registered. The modules are the packages of ``app.modules``, wired into the container or not: a
+    permission is registered where it is defined, whether or not a route uses it yet.
+    """
+    found: set[Permission] = set()
+    for package in pkgutil.iter_modules(module_packages.__path__):
+        if package.ispkg:
+            domain = importlib.import_module(f"{module_packages.__name__}.{package.name}.domain")
+            found.update(value for value in vars(domain).values() if isinstance(value, Permission))
+    return frozenset(found)
+
+
+def declarations(contributions: Iterable[Contribution]) -> list[tuple[str, Permission | Access]]:
+    """What each route and each agent tool of ``contributions`` declares, paired with the route or tool, in the order of
+    the contributions: ``("GET /api/v1/projects", PROJECT_READ)``, ``("agent tool 'list_projects'", PROJECT_READ)``."""
+    found: list[tuple[str, Permission | Access]] = []
+    for contribution in contributions:
+        found += route_requirements([route for router in contribution.routers for route in router.routes], API_PREFIX)
+        found += [(f"agent tool {tool.name!r}", tool.requirement) for tool in contribution.agent_tools]
+    return found
+
+
+def _unregistered_permissions(contributions: Iterable[Contribution]) -> list[str]:
+    """One line per route or agent tool that declares a ``Permission`` no module registers."""
+    registered = registered_permissions()
+    return [
+        f"{where} declares {requirement.name}"
+        for where, requirement in declarations(contributions)
+        if isinstance(requirement, Permission) and requirement not in registered
+    ]
 
 
 def create_app(container: Container) -> FastAPI:
     kernel = container.kernel
     cron_secret = container.settings.cron_secret
-    routers = [build_health_router(kernel.store)]
+    routers = [build_health_router(kernel.store), build_csp_report_router()]
     for contribution in container.contributions():
         routers += contribution.routers
     guard = JobGuard(kernel.store, kernel.clock, min_spacing_seconds=container.settings.job_min_spacing_seconds)
@@ -250,6 +448,7 @@ def _database(settings: Settings) -> Database:
         worker_pool_size=settings.database_worker_pool_max_size,
         connect_timeout=settings.database_connect_timeout_seconds,
         statement_timeout_ms=settings.database_statement_timeout_ms,
+        idle_in_transaction_timeout_ms=settings.database_idle_in_transaction_timeout_ms,
         request_threads=REQUEST_THREADS,
         reserved_threads=reserved_request_threads(settings),
         enforce_login_role=requires_restricted_login_role(settings.app_env),

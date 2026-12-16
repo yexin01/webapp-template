@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import base64
 import io
+import os
+import re
+import shutil
+import subprocess
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,6 +32,7 @@ assert REPO_ROOT is not None
 ENV_EXAMPLE = REPO_ROOT / ".env.example"
 # Assembled at runtime so secret scanners do not flag them.
 STRIPE_KEY = "sk_" + "test_" + "x" * 30
+CLERK_WEBHOOK_SECRET = "whsec_" + "w" * 30
 PUBLISHABLE = "pk_test_" + base64.b64encode(b"example.clerk.accounts.dev$").decode()
 
 
@@ -67,6 +72,7 @@ def test_the_shipped_env_example_is_valid_and_reports_clerk_as_not_configured() 
         assert name in out
     assert "Clerk          mock - Not configured" in out
     assert "placeholders" in out
+    assert "(docs/setup.md#clerk)" in out
 
 
 def test_the_shipped_placeholder_pair_cannot_start_in_production(env_file: Callable[[str], str]) -> None:
@@ -95,7 +101,7 @@ def test_the_old_placeholder_pair_is_refused_without_a_traceback(env_file: Calla
     assert out == ""
     assert "  - NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is still the .env.example placeholder" in err
     assert "Traceback" not in err
-    assert "docs/integrations.md" in err
+    assert "docs/setup.md" in err
 
 
 def test_each_problem_is_on_its_own_line_and_names_variables_only(env_file: Callable[[str], str]) -> None:
@@ -237,6 +243,36 @@ def test_results_follow_the_catalog_and_reuse_the_pages_skip_and_failure_wording
     assert by_key[IntegrationKey.DATABASE].error_code == "dependency_unavailable"
 
 
+@pytest.mark.parametrize(
+    ("mode", "summary"),
+    [
+        (IntegrationMode.DISABLED, "Disabled: set its mode to sandbox"),
+        (IntegrationMode.MOCK, "Mock mode: no network call was made"),
+    ],
+)
+def test_a_disabled_or_mock_integration_is_never_told_to_send_test_events(mode: IntegrationMode, summary: str) -> None:
+    """The flag is offered where it would send something: for these two it would send nothing, so each is skipped
+    for its own reason."""
+    probes = [FakeProbe(key, mode) for key in doctor._TEST_EVENT_KEYS]
+    results = doctor.run_checks(probes, send_test_events=False)
+    assert [r.key for r in results] == list(doctor._TEST_EVENT_KEYS)
+    for result in results:
+        assert result.outcome is Outcome.SKIPPED
+        assert result.summary.startswith(summary)
+        assert "--send-test-events" not in result.summary
+    assert [probe.calls for probe in probes] == [0, 0]
+
+
+def test_a_live_integration_is_not_contacted_until_test_events_are_asked_for() -> None:
+    probes = [FakeProbe(key, IntegrationMode.LIVE) for key in doctor._TEST_EVENT_KEYS]
+    results = doctor.run_checks(probes, send_test_events=False)
+    for result in results:
+        assert result.outcome is Outcome.SKIPPED
+        assert "--send-test-events" in result.summary
+        assert "your live project" in result.summary
+    assert [probe.calls for probe in probes] == [0, 0]
+
+
 def test_the_clerk_pass_does_not_claim_a_verified_session_token() -> None:
     results = doctor.run_checks(list(sandbox_probes().values()), send_test_events=False)
     identity = next(r for r in results if r.key is IntegrationKey.IDENTITY)
@@ -336,6 +372,7 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
         assert expected in steps, expected
     assert "Organizations enabled" not in steps
     assert_clerk_step_names_membership_optional(steps)
+    assert "(docs/setup.md#part-2-sandbox-accounts-and-keys)" in steps
 
 
 def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
@@ -365,6 +402,20 @@ def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
     assert "no emails, tokens, or query strings" in steps_for(settings, results, send=True)
 
 
+def test_the_membership_webhook_step_is_not_listed_once_its_secret_is_set() -> None:
+    keys = {
+        "app_env": "local",
+        "clerk_publishable_key": PUBLISHABLE,
+        "clerk_secret_key": "sk_test_" + "c" * 30,
+        "clerk_authorized_parties": "http://localhost:3000",
+    }
+    results = results_of((IntegrationKey.IDENTITY, IntegrationMode.SANDBOX, Outcome.PASSED, "x"))
+    assert "Clerk membership webhook" in steps_for(make_settings(**keys), results)  # what the secret takes away
+    steps = steps_for(make_settings(**keys, clerk_webhook_signing_secret=CLERK_WEBHOOK_SECRET), results)
+    assert "Clerk membership webhook" not in steps
+    assert "Organizations enabled" in steps  # the rest of the Clerk step stays
+
+
 def test_the_resend_step_follows_the_email_mode() -> None:
     settings = make_settings()
 
@@ -383,3 +434,100 @@ def test_the_resend_step_follows_the_email_mode() -> None:
     [sent] = resend_lines(IntegrationMode.SANDBOX, send=True)
     assert "under Emails in the Resend dashboard" in sent
     assert "--send-test-events" not in sent
+
+
+# --- the commit in the evidence block -------------------------------------------------------------------
+
+
+def git(root: Path, *args: str) -> str:
+    """A git command in ``root`` with an identity given on the command line: no configuration is read or changed."""
+    binary = shutil.which("git")
+    assert binary is not None
+    return subprocess.run(  # noqa: S603 - fixed arguments
+        [binary, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    ).stdout.strip()
+
+
+@pytest.fixture
+def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A repository with one commit and a clean tree, apart from the developer's git configuration."""
+    # A signing or hook setting of the developer must not decide these tests, and a directory made here must not
+    # belong to a repository that a parent of the temporary directory happens to be.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    root = tmp_path / "repository"
+    root.mkdir()
+    git(root, "init", "--quiet")
+    (root / "notes.txt").write_text("first\n", encoding="utf-8")
+    git(root, "add", "notes.txt")
+    git(root, "commit", "--quiet", "--message", "first")
+    return root
+
+
+def test_the_commit_of_a_clean_tree_is_its_short_sha(repository: Path) -> None:
+    commit = doctor._commit(repository)
+    assert re.fullmatch(r"[0-9a-f]{7,40}", commit)
+    assert git(repository, "rev-parse", "HEAD").startswith(commit)
+
+
+def test_the_commit_of_a_tree_with_edits_says_so(repository: Path) -> None:
+    (repository / "notes.txt").write_text("edited\n", encoding="utf-8")
+    sha, _, note = doctor._commit(repository).partition(" ")
+    assert git(repository, "rev-parse", "HEAD").startswith(sha)
+    assert note == "(uncommitted changes)"
+
+
+def test_the_commit_is_unknown_without_a_root_or_a_repository_or_git(
+    tmp_path: Path, repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert doctor._commit(None) == "unknown"
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert doctor._commit(plain) == "unknown"
+    assert doctor._commit(repository) != "unknown"  # the same call, with git in reach
+    monkeypatch.setenv("PATH", "")
+    assert doctor._commit(repository) == "unknown"
+
+
+# --- the outbox policy check (DB-06) ------------------------------------------------------------
+
+
+def test_the_policy_the_doctor_names_is_the_one_the_module_template_writes() -> None:
+    """A module generated before migration 20261212000100 lacks the outbox insert policy the module template adds
+    today: the doctor names that statement, for the module's name and the types it records in requests."""
+    template = (REPO_ROOT / "scripts" / "templates" / "module" / "migration.sql.tmpl").read_text(encoding="utf-8")
+    written = re.search(r"^CREATE POLICY __module___outbox_api_insert .*?\);$", template, re.DOTALL | re.MULTILINE)
+    assert written is not None
+    assert doctor.outbox_policy_fix("notes", ["notes.created"]) == written.group(0).replace("__module__", "notes")
+
+
+def test_the_types_requests_record_are_the_declared_ones_but_the_worker_only_types() -> None:
+    declared = doctor.declared_event_types()
+    assert declared["projects.created"] == "projects"
+    assert {declared[event_type] for event_type in doctor.WORKER_EVENT_TYPES} == {"identity", "billing"}
+    requests = doctor.request_event_types()
+    assert requests == {t: m for t, m in declared.items() if t not in doctor.WORKER_EVENT_TYPES}
+    assert doctor.request_event_types({"notes.created": "notes", "identity.user_deleted": "identity"}) == {
+        "notes.created": "notes"
+    }
+
+
+def test_the_type_the_check_appends_to_find_unlisted_policies_is_one_no_module_can_declare() -> None:
+    """The outbox table accepts it, the module generator refuses its first part as a name, and no module declares it,
+    so only a policy that lists no types allows it."""
+    table = (REPO_ROOT / "supabase" / "migrations" / "20261014000002_outbox.sql").read_text(encoding="utf-8")
+    generator = (REPO_ROOT / "scripts" / "new-module.mjs").read_text(encoding="utf-8")
+    check_rule = r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$"
+    name_rule = r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+    assert f"CHECK (event_type ~ '{check_rule}')" in table
+    assert f"!/{name_rule}/.test(name)" in generator
+    module, _, _ = doctor.UNDECLARED_EVENT_TYPE.partition(".")
+    assert re.fullmatch(check_rule, doctor.UNDECLARED_EVENT_TYPE)
+    assert not re.fullmatch(name_rule, module)
+    assert doctor.UNDECLARED_EVENT_TYPE not in doctor.declared_event_types()

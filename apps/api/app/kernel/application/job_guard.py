@@ -8,8 +8,9 @@ command line does not use it.
 
 A run claims the job's row in PostgreSQL, runs, and releases the row. Claim and release are single
 statements in transactions of their own; nothing is held while the job runs, so a transaction pooler is
-no obstacle. The claim holds the job for ``LEASE_SECONDS``, longer than any function may run (Vercel: 300 s
-by default, up to 800 s), so a lease outlives its run only when the run never ended: a crash, or the
+no obstacle. The claim holds the job for ``LEASE_SECONDS``, longer than the API function may run
+(``test_both_leases_outlast_the_functions_longest_run`` in ``tests/unit/test_vercel_config.py`` holds it
+against ``vercel.json``), so a lease outlives its run only when the run never ended: a crash, or the
 platform stopped the function. A failed run releases the job like any other; the spacing still counts
 from its start.
 """

@@ -27,7 +27,7 @@ class WorkerDied(BaseException):
 def record(harness: Harness, user: str) -> str:
     """Record one event outside any request, so nothing dispatches it; return the user's internal ID."""
     ctx = harness.container.identity.resolver.personal(VerifiedIdentity(user))
-    with harness.container.kernel.store.as_tenant(ctx) as t:
+    with harness.container.kernel.store.as_system() as t:
         t.record(EntitlementChanged(user_id=ctx.user_id, plan=Plan.PRO))
     return str(ctx.user_id)
 

@@ -32,7 +32,7 @@ class WorkerDied(BaseException):
 def record_plan_change(harness: Harness, user: str = "user_a") -> None:
     """Record one event outside any request, so nothing dispatches it."""
     ctx = harness.container.identity.resolver.personal(VerifiedIdentity(user))
-    with harness.container.kernel.store.as_tenant(ctx) as t:
+    with harness.container.kernel.store.as_system() as t:
         t.record(EntitlementChanged(user_id=ctx.user_id, plan=Plan.PRO))
 
 
@@ -54,15 +54,22 @@ def test_an_unconfirmed_export_is_retried_with_backoff_then_processed(harness: H
     outbox = harness.container.kernel.outbox
     harness.analytics.export_ok = False
 
-    assert outbox.drain().summary() == {"claimed": 1, "processed": 0, "retried": 1, "dead": 0, "superseded": 0}
+    assert outbox.drain().summary() == {
+        "claimed": 1,
+        "processed": 0,
+        "retried": 1,
+        "dead": 0,
+        "superseded": 0,
+        "budget_spent": False,
+    }
     _, _, status, attempts, available_at, error = outbox_row(harness)
     assert (status, attempts) == ("pending", 1)
-    assert available_at == harness.clock.now() + timedelta(seconds=2)
+    assert available_at == harness.clock.now() + timedelta(seconds=30)
     assert "billing.analytics" in error
     assert outbox.drain().claimed == 0  # backoff: not due yet
 
     harness.analytics.export_ok = True
-    harness.clock.advance(seconds=2)
+    harness.clock.advance(seconds=30)
     assert outbox.drain().processed == 1
     assert outbox_row(harness)[2:4] == ("processed", 2)
     assert [e[1:] for e in harness.analytics.events] == [("plan_changed", {"plan": "pro"})] * 2
@@ -104,7 +111,7 @@ def test_a_redelivery_after_the_worker_died_sends_the_same_event(harness: Harnes
         kernel.outbox.drain()
     harness.clock.advance(seconds=harness.container.settings.outbox_lease_seconds + 1)
     assert kernel.outbox.drain().retried == 1  # the expired lease is a failed attempt
-    harness.clock.advance(seconds=2)
+    harness.clock.advance(seconds=30)
     assert kernel.outbox.drain().processed == 1
     assert [e[1] for e in harness.analytics.events] == ["plan_changed", "plan_changed"]
     assert harness.analytics.identities == [(event_id, occurred_at)] * 2

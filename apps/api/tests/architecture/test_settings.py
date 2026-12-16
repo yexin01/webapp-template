@@ -3,6 +3,9 @@
 ``Settings`` inherits the kernel's and every module's settings class. A field name two of them
 declare is not an error to pydantic: the first class in the MRO wins, with its default and its
 bounds, and the other module's silently stops being enforced.
+
+The request threads that each module's bounded external work may hold are declared the same way
+(``<module>_reservations``, ADR-0003); the checks below hold those declarations to ``app/settings.py``.
 """
 
 from __future__ import annotations
@@ -10,12 +13,15 @@ from __future__ import annotations
 import ast
 import inspect
 from collections import defaultdict
+from collections.abc import Iterable
 from pathlib import Path
 
 from pydantic import AliasChoices, BaseModel, Field
 
 import app.modules
-from app.settings import Settings
+from app.kernel.infrastructure.reservations import Reservation
+from app.settings import Settings, request_thread_reservations
+from tests.conftest import make_settings
 
 APP_DIR = Path(app.modules.__file__).parent.parent
 
@@ -82,25 +88,92 @@ def test_the_check_finds_an_alias_two_fields_read() -> None:
     assert collisions(Composed, package="tests.") == {"SECOND_KEY": ["First.first_key", "Second.second_key"]}
 
 
-def _calls(tree: ast.AST) -> set[str]:
+def _calls(tree: ast.AST, suffix: str) -> set[str]:
+    """The functions whose names end in ``suffix`` that ``tree`` calls by name."""
     return {
         node.func.id
         for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id.endswith("_problems")
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id.endswith(suffix)
     }
+
+
+def _entry_points(source: str, suffix: str) -> set[str]:
+    """The functions ending in ``suffix`` that a settings file defines and none of its own functions calls."""
+    tree = ast.parse(source)
+    defined = {n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.endswith(suffix)}
+    # A helper that another function of the file calls is not an entry point.
+    return defined - _calls(tree, suffix)
+
+
+def uncalled(suffix: str, app_settings: str, module_settings: dict[str, str]) -> dict[str, list[str]]:
+    """Each module's entry points ending in ``suffix`` that ``app/settings.py`` never calls (all as source text)."""
+    run_by_settings = _calls(ast.parse(app_settings), suffix)
+    missing = {
+        module: sorted(_entry_points(text, suffix) - run_by_settings) for module, text in module_settings.items()
+    }
+    return {module: names for module, names in missing.items() if names}
+
+
+def _module_settings() -> dict[str, str]:
+    return {path.parent.name: path.read_text() for path in sorted((APP_DIR / "modules").glob("*/settings.py"))}
 
 
 def test_every_modules_problems_function_runs_when_settings_load() -> None:
     """A ``*_problems`` function that ``Settings._validate`` does not call validates nothing."""
-    run_by_settings = _calls(ast.parse((APP_DIR / "settings.py").read_text()))
-    entry_points = {}
-    for path in sorted((APP_DIR / "modules").glob("*/settings.py")):
-        tree = ast.parse(path.read_text())
-        defined = {n.name for n in tree.body if isinstance(n, ast.FunctionDef) and n.name.endswith("_problems")}
-        # A helper that another function of the file calls is not an entry point.
-        entry_points[path.parent.name] = defined - _calls(tree)
-    assert any(entry_points.values()), "expected module settings with a problems function"
-    missing = {
-        module: sorted(names - run_by_settings) for module, names in entry_points.items() if names - run_by_settings
-    }
+    modules = _module_settings()
+    assert any(_entry_points(text, "_problems") for text in modules.values()), (
+        "expected module settings with a problems function"
+    )
+    missing = uncalled("_problems", (APP_DIR / "settings.py").read_text(), modules)
     assert missing == {}, "add each to Settings._validate in app/settings.py"
+
+
+def test_every_modules_reservations_function_is_called_by_settings() -> None:
+    """A ``*_reservations`` function that ``app/settings.py`` does not call declares nothing: its threads go uncounted."""
+    modules = _module_settings()
+    assert any(_entry_points(text, "_reservations") for text in modules.values()), (
+        "expected module settings with a reservations function"
+    )
+    missing = uncalled("_reservations", (APP_DIR / "settings.py").read_text(), modules)
+    assert missing == {}, "add each to request_thread_reservations in app/settings.py"
+
+
+def test_the_check_finds_a_function_that_app_settings_never_calls() -> None:
+    modules = {
+        "notes": "def notes_problems(s, core): ...\ndef notes_reservations(s): ...",
+        # A helper that another function of the file calls is not an entry point.
+        "mail": "def mail_reservations(s): return _sends_reservations(s)\ndef _sends_reservations(s): ...",
+    }
+    calls_mail_only = "def sums(s): return mail_reservations(s)"
+    assert uncalled("_reservations", calls_mail_only, modules) == {"notes": ["notes_reservations"]}
+    assert uncalled("_problems", calls_mail_only, modules) == {"notes": ["notes_problems"]}
+
+    # A call anywhere in app/settings.py counts.
+    calls_both = calls_mail_only + "\ndef validate(s, core): return notes_problems(s, core), notes_reservations(s)"
+    assert uncalled("_reservations", calls_both, modules) == {}
+    assert uncalled("_problems", calls_both, modules) == {}
+
+
+def undeclared_bounds(fields: Iterable[str], reservations: Iterable[Reservation]) -> list[str]:
+    """The ``*_max_concurrent_*`` settings among ``fields`` that no reservation names, as environment variables."""
+    declared = {r.setting for r in reservations}
+    return sorted(name.upper() for name in fields if "_max_concurrent_" in name and name.upper() not in declared)
+
+
+def test_every_concurrency_bound_is_declared_as_a_reservation() -> None:
+    """A ``*_max_concurrent_*`` setting caps work that may hold a request thread until a provider answers.
+
+    A bound that no reservation names leaves those threads out of the budget that keeps scoped requests
+    from waiting for a thread of their own.
+    """
+    assert [name for name in Settings.model_fields if "_max_concurrent_" in name], "expected concurrency bounds"
+    undeclared = undeclared_bounds(Settings.model_fields, request_thread_reservations(make_settings()))
+    assert undeclared == [], "declare each in its module's <module>_reservations (with 0 threads if it holds none)"
+
+
+def test_the_check_finds_a_concurrency_bound_that_no_reservation_names() -> None:
+    fields = ["llm_max_concurrent_checks", "notes_max_concurrent_calls", "database_pool_max_size"]
+    declared = [Reservation("LLM_MAX_CONCURRENT_CHECKS", 4, "LLM checks"), Reservation(None, 5, "key-set lookups")]
+
+    assert undeclared_bounds(fields, declared) == ["NOTES_MAX_CONCURRENT_CALLS"]
+    assert undeclared_bounds(fields, [*declared, Reservation("NOTES_MAX_CONCURRENT_CALLS", 0, "none counted")]) == []

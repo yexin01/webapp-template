@@ -5,6 +5,7 @@ Destructive and development-only commands refuse non-local databases, need
 is a dry run unless ``--apply`` is given (BILL-19).
 ``migrate``, ``seed``, ``reset``, and ``api-login`` connect as the schema owner:
 ``MIGRATION_DATABASE_URL``, or ``DATABASE_URL`` when it is not set.
+``migrate --plan`` only reads, and exits 1 when ``migrate`` would refuse.
 ``setup-stripe`` changes only a Stripe sandbox and prints the .env lines to set.
 ``check-config`` only loads the settings; ``diagnose`` runs the integration probes without signing in (see app.doctor).
 ``job <name>`` runs any registered job (the same ones Vercel Cron calls).
@@ -48,7 +49,12 @@ def _database_url(args: argparse.Namespace) -> str:
 
 
 def cmd_migrate(args: argparse.Namespace) -> int:
-    applied = migrations.migrate(_database_url(args))
+    url = _database_url(args)  # a plan reads the database too, so it needs the same --allow-remote
+    if getattr(args, "plan", False):
+        plan = migrations.plan(url)
+        print(plan.report())
+        return 1 if plan.problems else 0
+    applied = migrations.migrate(url)
     print(json.dumps({"applied": applied}))
     return 0
 
@@ -243,6 +249,11 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("migrate", help="Apply pending migrations")
     p.add_argument(
         "--allow-remote", action="store_true", help="Permit a non-local DATABASE_URL (requires authorization)"
+    )
+    p.add_argument(
+        "--plan",
+        action="store_true",
+        help="Only show what would be applied, and what would make migrate refuse (exit 1 if it would refuse)",
     )
     p.set_defaults(func=cmd_migrate)
 
