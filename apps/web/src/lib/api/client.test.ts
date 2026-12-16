@@ -5,13 +5,16 @@ import {
   isAllowedRedirect,
   PROVIDER_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
+  sessionOf,
+  submissionKeys,
   withDeadline,
   type ApiClient,
   type ApiFetchClient,
+  type ReadOptions,
   type Schemas,
 } from "./client";
 import { PROXY_TIMEOUT_MS } from "./deadlines";
-import { ApiError, isInputError, presentError } from "./errors";
+import { ApiError, formErrors, isInputError, presentError } from "./errors";
 
 /**
  * jsdom has no fetch, so tests use Node's Request, which rejects the relative
@@ -26,12 +29,12 @@ class BrowserRequest extends Request {
   }
 }
 
-function mockFetch(status: number, body: unknown) {
+function mockFetch(status: number, body: unknown, headers: Record<string, string> = {}) {
   const fn = vi.fn<(request: Request) => Promise<Response>>().mockImplementation(
     async () =>
       new Response(body === undefined ? null : JSON.stringify(body), {
         status,
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...headers },
       }),
   );
   vi.stubGlobal("fetch", fn);
@@ -42,6 +45,27 @@ function sentRequest(fetchMock: ReturnType<typeof mockFetch>, index = 0): Reques
   const request = fetchMock.mock.calls[index]?.[0];
   if (!(request instanceof Request)) throw new Error(`fetch call ${index} did not receive a Request`);
   return request;
+}
+
+/**
+ * A token shaped as Clerk's session tokens are: a JWT whose payload holds `claims` (a session token names its
+ * session in `sid`). The client reads the payload without verifying the token, and the API verifies every token
+ * it gets, so the signature is a placeholder.
+ */
+function sessionToken(claims: Record<string, unknown>): string {
+  const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return `${encode({ alg: "RS256", typ: "JWT", kid: "ins_test" })}.${encode(claims)}.signature`;
+}
+
+/**
+ * A token shaped as `sessionToken` makes, whose payload is the JSON `{"sid":"sess_…"}` with `byte` in the sid: a
+ * byte from 0x80 up on its own is not UTF-8, so the JSON is valid only if the bytes are read leniently (each
+ * invalid byte becoming U+FFFD, which would make every such sid read as the same one).
+ */
+function tokenWithSidByte(byte: number): string {
+  const [header] = sessionToken({}).split(".");
+  const payload = Buffer.concat([Buffer.from('{"sid":"sess_'), Buffer.from([byte]), Buffer.from('"}')]);
+  return `${header}.${payload.toString("base64url")}.signature`;
 }
 
 beforeEach(() => {
@@ -139,6 +163,19 @@ describe("api client", () => {
     expect(await request.text()).toBe(JSON.stringify({ plan: "pro_yearly" }));
   });
 
+  it.each([
+    ["personal", null, "/api/v1/projects"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/projects"],
+  ])("sends the submission's idempotency key on a %s create (API-05)", async (_context, orgId, url) => {
+    const fetchMock = mockFetch(201, { id: "p1", name: "Alpha" });
+    await createApiClient(async () => "t").createProject(orgId, "Alpha", "key-12345678");
+    const request = sentRequest(fetchMock);
+    expect(requestedUrls[0]).toBe(url);
+    expect(request.method).toBe("POST");
+    expect(request.headers.get("Idempotency-Key")).toBe("key-12345678");
+    expect(await request.text()).toBe(JSON.stringify({ name: "Alpha" }));
+  });
+
   it("normalizes problem responses", async () => {
     mockFetch(403, {
       type: "about:blank",
@@ -200,26 +237,52 @@ describe("api client", () => {
     expect(presentError(new ApiError(status, code, message, null))).toEqual({ title, message, action });
   });
 
-  it("shows the server's message for a 4xx code it does not know, and offers a retry for a 503", () => {
-    // A module adds error codes with a 4xx or 503 status (ApiError.code is not limited to the contract's).
-    expect(
-      presentError(new ApiError(404, "REPORT_NOT_READY", "The report is still being prepared.", null)),
-    ).toEqual({
+  /** A problem as the API sends it. */
+  const problemBody = (status: number, code: string, detail: string, extra: object = {}) => ({
+    type: "about:blank",
+    title: "A title",
+    status,
+    code,
+    detail,
+    request_id: "req1",
+    ...extra,
+  });
+
+  /** What a read rejects with when the API answers `status` with `body`. */
+  async function rejectedWith(status: number, body: unknown, headers?: Record<string, string>) {
+    mockFetch(status, body, headers);
+    return createApiClient(async () => "t")
+      .me()
+      .catch((e: unknown) => e);
+  }
+
+  it("shows the server's message for a 4xx code it does not know, and offers a retry for a 503", async () => {
+    // A newer API (a deploy in progress) may send a code this build has not heard of, as a module's error codes
+    // can be new to it: the status decides what to show, and the code is kept for the logs.
+    const notReady = await rejectedWith(
+      404,
+      problemBody(404, "REPORT_NOT_READY", "The report is still being prepared."),
+    );
+    expect(notReady).toMatchObject({ code: "UNRECOGNIZED_CODE", wireCode: "REPORT_NOT_READY", status: 404 });
+    expect(presentError(notReady)).toEqual({
       title: "Could not complete this",
       message: "The report is still being prepared.",
       action: "none",
     });
-    expect(
-      presentError(new ApiError(503, "EXPORT_UNAVAILABLE", "Exports are paused. Try again soon.", null)),
-    ).toEqual({
+    const paused = await rejectedWith(
+      503,
+      problemBody(503, "EXPORT_UNAVAILABLE", "Exports are paused. Try again soon."),
+    );
+    expect(paused).toMatchObject({ code: "UNRECOGNIZED_CODE", wireCode: "EXPORT_UNAVAILABLE" });
+    expect(presentError(paused)).toEqual({
       title: "Temporarily unavailable",
       message: "Exports are paused. Try again soon.",
       action: "retry",
     });
     // Anything else, and a response outside the contract, keeps the generic copy and never echoes the response.
     for (const error of [
-      new ApiError(500, "INTERNAL_ERROR", "Database exploded at db.internal:5432", null),
-      new ApiError(502, "BAD_GATEWAY", "upstream said no", null),
+      await rejectedWith(500, problemBody(500, "INTERNAL_ERROR", "Database exploded at db.internal:5432")),
+      await rejectedWith(502, problemBody(502, "BAD_GATEWAY", "upstream said no")),
       ApiError.unexpectedResponse(404),
     ]) {
       expect(presentError(error)).toEqual({
@@ -230,8 +293,77 @@ describe("api client", () => {
     }
   });
 
+  it("keeps what a 422 says about each field, so a form can show it next to the field", async () => {
+    mockFetch(
+      422,
+      problemBody(422, "VALIDATION_FAILED", "The request body or parameters are invalid.", {
+        errors: [
+          { loc: ["body", "name"], msg: "String should have at least 1 character", type: "string_too_short" },
+          { loc: ["body", "color"], msg: "Extra inputs are not permitted", type: "extra_forbidden" },
+        ],
+        errors_truncated: true,
+      }),
+    );
+    const error = await createApiClient(async () => "t")
+      .createProject(null, "", "key-12345678")
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      status: 422,
+      code: "VALIDATION_FAILED",
+      message: "The request body or parameters are invalid.",
+      requestId: "req1",
+      fieldErrorsTruncated: true,
+      fieldErrors: [
+        { location: "body", field: "name", message: "String should have at least 1 character" },
+        { location: "body", field: "color", message: "Extra inputs are not permitted" },
+      ],
+    });
+    expect(formErrors(error, ["name"])).toEqual({
+      fields: { name: "String should have at least 1 character" },
+      form: "Extra inputs are not permitted",
+    });
+    // The copy for a screen that shows no field is what it always was.
+    expect(presentError(error)).toEqual({
+      title: "Check your input",
+      message: "The request body or parameters are invalid.",
+      action: "none",
+    });
+  });
+
+  it("keeps Retry-After from a 429, and says how long to wait", async () => {
+    const limited = problemBody(429, "RATE_LIMITED", "Too many requests. Try again later.");
+    const error = await rejectedWith(429, limited, { "Retry-After": "120" });
+    expect(error).toMatchObject({ code: "RATE_LIMITED", retryAfterSeconds: 120 });
+    expect(presentError(error).message).toBe("Too many requests. Try again in about 2 minutes.");
+    // Without the header, today's text.
+    const unknown = await rejectedWith(429, limited);
+    expect(unknown).toMatchObject({ code: "RATE_LIMITED", retryAfterSeconds: null });
+    expect(presentError(unknown).message).toBe("Too many requests. Wait a moment and try again.");
+  });
+
+  it("keeps the request ID of a response that is not a problem, from its header", async () => {
+    const id = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
+    const respond = (headers: Record<string, string>) =>
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(new Response("Bad gateway", { status: 502, headers })),
+      );
+    respond({ "X-Request-ID": id });
+    const api = createApiClient(async () => "t");
+    const error = await api.billingStatus().catch((e: unknown) => e);
+    expect(error).toMatchObject({ status: 502, code: "HTTP_ERROR", requestId: id });
+    expect((error as ApiError).message).not.toContain("Bad gateway");
+    // An ID that is not the shape the API assigns is not taken.
+    respond({ "X-Request-ID": "<script>alert(1)</script>" });
+    await expect(api.billingStatus()).rejects.toMatchObject({ code: "HTTP_ERROR", requestId: null });
+    // A problem without an ID of its own takes the header's.
+    const noId = problemBody(500, "INTERNAL_ERROR", "An unexpected error occurred.", { request_id: null });
+    await expect(rejectedWith(500, noId, { "X-Request-ID": id })).resolves.toMatchObject({ requestId: id });
+  });
+
   it("still lets forms show every rejected value next to the field", () => {
-    for (const code of ["VALIDATION_FAILED", "INVALID_REQUEST", "CONFLICT"]) {
+    for (const code of ["VALIDATION_FAILED", "INVALID_REQUEST", "CONFLICT"] as const) {
       expect(isInputError(new ApiError(400, code, "Name is already taken.", null))).toBe(true);
     }
   });
@@ -338,20 +470,23 @@ describe("api client", () => {
       vi.stubGlobal("fetch", fn);
       return fn;
     };
+    // Two tokens of one session, as Clerk hands out a cached one and then a fresh one: the same `sid`, issued later.
+    const OLD = sessionToken({ sub: "user_a", sid: "sess_a", iat: 1_000 });
+    const FRESH = sessionToken({ sub: "user_a", sid: "sess_a", iat: 1_060 });
 
     it("asks Clerk for a fresh token after a 401 and sends the request again with it", async () => {
-      const getToken = tokens("old", "new");
+      const getToken = tokens(OLD, FRESH);
       const fetchMock = answers(unauthenticated, () => ok({ user_id: "u1" }));
       await expect(createApiClient(getToken).me()).resolves.toEqual({ user_id: "u1" });
       expect(getToken.mock.calls.map(([options]) => options)).toEqual([undefined, { skipCache: true }]);
-      expect(sentRequest(fetchMock, 0).headers.get("Authorization")).toBe("Bearer old");
-      expect(sentRequest(fetchMock, 1).headers.get("Authorization")).toBe("Bearer new");
+      expect(sentRequest(fetchMock, 0).headers.get("Authorization")).toBe(`Bearer ${OLD}`);
+      expect(sentRequest(fetchMock, 1).headers.get("Authorization")).toBe(`Bearer ${FRESH}`);
       expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
     it("sends the same body and idempotency key again for a write", async () => {
       const fetchMock = answers(unauthenticated, () => ok({ url: "https://checkout.stripe.com/x" }));
-      await createApiClient(tokens("old", "new")).startCheckout("pro_yearly", "key-12345678");
+      await createApiClient(tokens(OLD, FRESH)).startCheckout("pro_yearly", "key-12345678");
       const [first, second] = [sentRequest(fetchMock, 0), sentRequest(fetchMock, 1)];
       expect(second.method).toBe("POST");
       expect(second.headers.get("Idempotency-Key")).toBe("key-12345678");
@@ -361,7 +496,7 @@ describe("api client", () => {
 
     it("gives up after one retry: a second 401 is the sign-in error", async () => {
       const fetchMock = answers(unauthenticated, unauthenticated);
-      const error = await createApiClient(tokens("old", "new"))
+      const error = await createApiClient(tokens(OLD, FRESH))
         .me()
         .catch((e: unknown) => e);
       expect(error).toMatchObject({ status: 401, code: "UNAUTHENTICATED" });
@@ -370,9 +505,9 @@ describe("api client", () => {
     });
 
     it.each([
-      ["there was no session token", null, "new"],
-      ["Clerk has no newer token", "old", null],
-      ["Clerk returns the same token", "old", "old"],
+      ["there was no session token", null, FRESH],
+      ["Clerk has no newer token", OLD, null],
+      ["Clerk returns the same token", OLD, OLD],
     ])("does not retry when %s", async (_label, first, refreshed) => {
       const fetchMock = answers(unauthenticated);
       const error = await createApiClient(tokens(first, refreshed))
@@ -385,7 +520,7 @@ describe("api client", () => {
     it("treats a failed refresh as no newer token", async () => {
       const getToken = vi.fn(async (options?: { skipCache?: boolean }) => {
         if (options?.skipCache) throw new Error("clerk-js failed: internal detail");
-        return "old";
+        return OLD;
       });
       const fetchMock = answers(unauthenticated);
       const error = await createApiClient(getToken)
@@ -397,21 +532,140 @@ describe("api client", () => {
 
     it("does not retry other failures", async () => {
       const fetchMock = answers(() => problem("FORBIDDEN", 403));
-      const getToken = tokens("old", "new");
+      const getToken = tokens(OLD, FRESH);
       await expect(createApiClient(getToken).me()).rejects.toMatchObject({ code: "FORBIDDEN" });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(getToken).toHaveBeenCalledTimes(1);
     });
 
+    /**
+     * Every request goes through the one transport, so the rule holds for each kind: a read, a write, and a call
+     * that waits on a provider.
+     */
+    const everyKind: [string, (api: ApiClient) => Promise<unknown>, () => Response][] = [
+      ["a read", (api) => api.me(), () => ok({ user_id: "u1" })],
+      [
+        "a write",
+        (api) => api.createProject(null, "Alpha", "key-12345678"),
+        () => ok({ id: "p1", name: "Alpha" }),
+      ],
+      [
+        "a call that waits on a provider",
+        (api) => api.startCheckout("pro_monthly", "key-12345678"),
+        () => ok({ url: "https://checkout.stripe.com/x" }),
+      ],
+    ];
+
+    it.each(everyKind)(
+      "retries %s once with a fresh token of the same session (sid)",
+      async (_kind, call, answer) => {
+        const fetchMock = answers(unauthenticated, answer);
+        await expect(call(createApiClient(tokens(OLD, FRESH)))).resolves.toBeDefined();
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(sentRequest(fetchMock, 1).headers.get("Authorization")).toBe(`Bearer ${FRESH}`);
+      },
+    );
+
+    it.each(everyKind)(
+      "does not send %s again with a token of another session (an account switch): the 401 stands",
+      async (_kind, call, answer) => {
+        // Clerk's fresh token is the session active now: after a switch, another user's.
+        const next = sessionToken({ sub: "user_b", sid: "sess_b", iat: 1_060 });
+        const getToken = tokens(OLD, next);
+        const fetchMock = answers(unauthenticated, answer);
+        const error = await call(createApiClient(getToken)).catch((e: unknown) => e);
+        expect(error).toMatchObject({ status: 401, code: "UNAUTHENTICATED" });
+        expect(presentError(error).action).toBe("sign-in");
+        expect(getToken.mock.calls.map(([options]) => options)).toEqual([undefined, { skipCache: true }]);
+        expect(fetchMock).toHaveBeenCalledOnce();
+        expect(sentRequest(fetchMock, 0).headers.get("Authorization")).toBe(`Bearer ${OLD}`);
+      },
+    );
+
+    it.each([
+      ["the failed request's token is not a JWT", "opaque-token", FRESH],
+      ["the fresh token is not a JWT", OLD, "opaque-token"],
+      [
+        "neither token names a session",
+        sessionToken({ sub: "user_a", iat: 1_000 }),
+        sessionToken({ sub: "user_a", iat: 1_060 }),
+      ],
+      ["the failed request's token names no session", sessionToken({ sub: "user_a", iat: 1_000 }), FRESH],
+      ["the fresh token names no session", OLD, sessionToken({ sub: "user_a", iat: 1_060 })],
+      [
+        "both sessions are empty",
+        sessionToken({ sub: "user_a", sid: "", iat: 1_000 }),
+        sessionToken({ sub: "user_a", sid: "", iat: 1_060 }),
+      ],
+      [
+        "both sessions are not strings",
+        sessionToken({ sub: "user_a", sid: 7, iat: 1_000 }),
+        sessionToken({ sub: "user_a", sid: 7, iat: 1_060 }),
+      ],
+      ["the fresh token's payload is not JSON", OLD, `${OLD.split(".")[0]}.bm90IGpzb24.signature`],
+      ["the fresh token's payload is not base64url", OLD, `${OLD.split(".")[0]}.%%%.signature`],
+      ["the fresh token has two parts", OLD, OLD.split(".").slice(0, 2).join(".")],
+      // Read leniently, both would name the same session: "sess_" and U+FFFD.
+      [
+        "the two sessions differ only in bytes that are not UTF-8",
+        tokenWithSidByte(0xff),
+        tokenWithSidByte(0xfe),
+      ],
+    ])("does not retry when %s: no readable session to compare", async (_label, first, refreshed) => {
+      const fetchMock = answers(unauthenticated, () => ok({ user_id: "u1" }));
+      const error = await createApiClient(tokens(first, refreshed))
+        .me()
+        .catch((e: unknown) => e);
+      expect(error).toMatchObject({ status: 401, code: "UNAUTHENTICATED" });
+      expect(fetchMock).toHaveBeenCalledOnce();
+    });
+
     it("still times out when the refresh never answers", async () => {
       answers(unauthenticated);
       const getToken = vi.fn((options?: { skipCache?: boolean }) =>
-        options?.skipCache ? new Promise<string | null>(() => undefined) : Promise.resolve("old"),
+        options?.skipCache ? new Promise<string | null>(() => undefined) : Promise.resolve(OLD),
       );
       const error = await createApiClient(getToken, { timeoutMs: 20 })
         .me()
         .catch((e: unknown) => e);
       expect(error).toMatchObject({ code: "TIMEOUT" });
+    });
+  });
+
+  describe("the session a token names (sessionOf)", () => {
+    it("reads the sid claim of a session token, without verifying it", () => {
+      expect(sessionOf(sessionToken({ sub: "user_a", sid: "sess_2abcDEF" }))).toBe("sess_2abcDEF");
+    });
+
+    it("decodes base64url (with - and _, and without padding) and UTF-8", () => {
+      // "?>" and "~~" put "/", "+" and padding into standard base64; base64url writes them as "_", "-" and nothing.
+      const claims = { sid: "sess_a", pad: "?>~~", name: "Zoë 東京" };
+      const token = sessionToken(claims);
+      const payload = token.split(".")[1] ?? "";
+      expect(payload).toMatch(/[-_]/);
+      expect(payload).not.toContain("=");
+      expect(sessionOf(token)).toBe("sess_a");
+      expect(sessionOf(sessionToken({ sid: "sess_ü" }))).toBe("sess_ü");
+    });
+
+    it.each([
+      ["an empty string", ""],
+      ["an opaque token", "opaque-token"],
+      ["two parts", "a.b"],
+      ["four parts", `${sessionToken({ sid: "sess_a" })}.extra`],
+      ["a payload that is not base64url", "e30.%%%.sig"],
+      ["a payload that is not JSON", "e30.bm90IGpzb24.sig"],
+      ["a payload that is a JSON string", `e30.${Buffer.from('"sess_a"').toString("base64url")}.sig`],
+      ["a payload that is null", `e30.${Buffer.from("null").toString("base64url")}.sig`],
+      ["a payload that is an array", `e30.${Buffer.from('["sess_a"]').toString("base64url")}.sig`],
+      ["no sid", sessionToken({ sub: "user_a" })],
+      ["an empty sid", sessionToken({ sid: "" })],
+      ["a sid that is a number", sessionToken({ sid: 7 })],
+      ["a sid that is an object", sessionToken({ sid: { id: "sess_a" } })],
+      ["a payload that is not UTF-8", `e30.${Buffer.from([0x7b, 0xff, 0x7d]).toString("base64url")}.sig`],
+      ["a sid that is not UTF-8, in JSON that is valid if read leniently", tokenWithSidByte(0xff)],
+    ])("names no session for %s", (_label, token) => {
+      expect(sessionOf(token)).toBeNull();
     });
   });
 
@@ -445,6 +699,246 @@ describe("api client", () => {
     expect((expired.signal.reason as DOMException).name).toBe("TimeoutError");
     expect(cleared.signal.aborted).toBe(false);
   });
+
+  describe("aborting a read", () => {
+    type Read = (api: ApiClient, readOptions?: ReadOptions) => Promise<unknown>;
+    /** Every GET the client offers, with a signal last. */
+    const reads: [string, Read][] = [
+      ["me", (api, readOptions) => api.me(readOptions)],
+      ["entitlement", (api, readOptions) => api.entitlement(null, readOptions)],
+      ["entitlement of an organization", (api, readOptions) => api.entitlement("org_1", readOptions)],
+      ["listProjects", (api, readOptions) => api.listProjects(null, null, readOptions)],
+      [
+        "listProjects of an organization",
+        (api, readOptions) => api.listProjects("org_1", "cursor", readOptions),
+      ],
+      ["billingStatus", (api, readOptions) => api.billingStatus(readOptions)],
+      ["proInsight", (api, readOptions) => api.proInsight(null, readOptions)],
+      ["proInsight of an organization", (api, readOptions) => api.proInsight("org_1", readOptions)],
+      ["diagnosticsAccess", (api, readOptions) => api.diagnosticsAccess(readOptions)],
+      ["integrations", (api, readOptions) => api.integrations(readOptions)],
+    ];
+    const api = () => createApiClient(async () => "t", { timeoutMs: 5_000 });
+    /**
+     * The caller's own abort, as `controller.abort()` reports it: an AbortError, not an ApiError, so no TIMEOUT
+     * and no NETWORK_ERROR. (Not an `instanceof DOMException`: jsdom's DOMException is not the one Node's
+     * AbortController raises.)
+     */
+    const expectAbort = (error: unknown) => {
+      expect(error).toMatchObject({ name: "AbortError" });
+      expect(error).not.toBeInstanceOf(ApiError);
+    };
+
+    it.each(reads)("%s stops when the caller aborts it, and rejects as an abort", async (_name, read) => {
+      const fetchMock = fetchAnswering("never");
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+      const pending = read(api(), { signal: controller.signal }).catch((e: unknown) => e);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      controller.abort();
+      expectAbort(await pending);
+    });
+
+    it("rejects with the reason the caller gave, never as a network failure", async () => {
+      vi.stubGlobal("fetch", fetchAnswering("never"));
+      for (const reason of [new Error("Superseded by a newer read."), "navigated away"]) {
+        const controller = new AbortController();
+        const pending = api()
+          .me({ signal: controller.signal })
+          .catch((e: unknown) => e);
+        controller.abort(reason);
+        await expect(pending).resolves.toBe(reason);
+      }
+    });
+
+    it("stops while the body is still arriving", async () => {
+      vi.stubGlobal("fetch", fetchAnswering("headers-only"));
+      const controller = new AbortController();
+      const pending = api()
+        .billingStatus({ signal: controller.signal })
+        .catch((e: unknown) => e);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      controller.abort();
+      expectAbort(await pending);
+    });
+
+    it("stops while the session token is being fetched, and sends nothing", async () => {
+      const fetchMock = fetchAnswering("never");
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+      const hung = () => new Promise<string | null>(() => undefined);
+      const pending = createApiClient(hung, { timeoutMs: 5_000 })
+        .me({ signal: controller.signal })
+        .catch((e: unknown) => e);
+      controller.abort();
+      expectAbort(await pending);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("stops without sending anything when the signal is aborted already", async () => {
+      const fetchMock = fetchAnswering("never");
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+      controller.abort();
+      expectAbort(
+        await api()
+          .me({ signal: controller.signal })
+          .catch((e: unknown) => e),
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("stops a read that waits for a fresh token after a 401", async () => {
+      const unauthenticated = new Response(
+        JSON.stringify({
+          type: "about:blank",
+          title: "x",
+          status: 401,
+          code: "UNAUTHENTICATED",
+          detail: "d",
+        }),
+        { status: 401, headers: { "content-type": "application/problem+json" } },
+      );
+      const fetchMock = vi.fn(async () => unauthenticated);
+      vi.stubGlobal("fetch", fetchMock);
+      const getToken = vi.fn((options?: { skipCache?: boolean }) =>
+        options?.skipCache ? new Promise<string | null>(() => undefined) : Promise.resolve("old"),
+      );
+      const controller = new AbortController();
+      const pending = createApiClient(getToken, { timeoutMs: 5_000 })
+        .me({ signal: controller.signal })
+        .catch((e: unknown) => e);
+      await vi.waitFor(() => expect(getToken).toHaveBeenCalledTimes(2));
+      controller.abort();
+      expectAbort(await pending);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("still times out as TIMEOUT when the deadline passes first", async () => {
+      vi.stubGlobal("fetch", fetchAnswering("never"));
+      const controller = new AbortController();
+      const error = await createApiClient(async () => "t", { timeoutMs: 20 })
+        .me({ signal: controller.signal })
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ code: "TIMEOUT" });
+      expect(controller.signal.aborted).toBe(false);
+    });
+
+    it("resolves a read whose signal is never aborted as it would without one", async () => {
+      mockFetch(200, { user_id: "u1" });
+      await expect(api().me({ signal: new AbortController().signal })).resolves.toEqual({ user_id: "u1" });
+    });
+
+    it.each(reads)("%s sends the same request with or without the option", async (_name, read) => {
+      const fetchMock = mockFetch(200, {});
+      const client = api();
+      await read(client);
+      await read(client, undefined);
+      await read(client, {});
+      await read(client, { signal: new AbortController().signal });
+      const shape = (request: Request) => ({
+        url: request.url,
+        method: request.method,
+        credentials: request.credentials,
+        cache: request.cache,
+        redirect: request.redirect,
+        headers: Object.fromEntries(request.headers),
+        aborted: request.signal.aborted,
+      });
+      const sent = [0, 1, 2, 3].map((index) => shape(sentRequest(fetchMock, index)));
+      expect(sent[1]).toEqual(sent[0]);
+      expect(sent[2]).toEqual(sent[0]);
+      expect(sent[3]).toEqual(sent[0]);
+      expect(sent[0]?.aborted).toBe(false);
+    });
+
+    it("forwards the signal and nothing else, so a caller cannot replace the request's own settings", async () => {
+      const fetchMock = mockFetch(200, { user_id: "u1" });
+      const hostile = {
+        signal: new AbortController().signal,
+        cache: "force-cache",
+        headers: { "X-Evil": "1" },
+      };
+      await api().me(hostile);
+      const request = sentRequest(fetchMock);
+      expect(request.cache).toBe("no-store");
+      expect(request.headers.get("X-Evil")).toBeNull();
+    });
+  });
+
+  // Not a read, and still abortable: a check's result is only for the screen that asked (the integrations page
+  // aborts the check under way once it has left the page, ADR-0005 §25).
+  describe("aborting an integration check", () => {
+    // The default deadline is shorter than any wait below: only the provider deadline lets these checks run on.
+    const api = () => createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 5_000 });
+
+    it("stops when the caller aborts it, and rejects as an abort", async () => {
+      const fetchMock = fetchAnswering("never");
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+      const pending = api()
+        .runIntegrationCheck("database", { signal: controller.signal })
+        .catch((e: unknown) => e);
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      controller.abort();
+      const error = await pending;
+      expect(error).toMatchObject({ name: "AbortError" });
+      expect(error).not.toBeInstanceOf(ApiError);
+    });
+
+    it("sends nothing more once aborted while it waits for a fresh token after a 401", async () => {
+      const unauthenticated = new Response(
+        JSON.stringify({
+          type: "about:blank",
+          title: "x",
+          status: 401,
+          code: "UNAUTHENTICATED",
+          detail: "d",
+        }),
+        { status: 401, headers: { "content-type": "application/problem+json" } },
+      );
+      const fetchMock = vi.fn(async () => unauthenticated);
+      vi.stubGlobal("fetch", fetchMock);
+      let fresh: (token: string) => void = () => undefined;
+      const getToken = vi.fn((options?: { skipCache?: boolean }) =>
+        options?.skipCache
+          ? new Promise<string | null>((resolve) => (fresh = resolve))
+          : Promise.resolve(sessionToken({ sub: "user_a", sid: "sess_a", iat: 1_000 })),
+      );
+      const controller = new AbortController();
+      const pending = createApiClient(getToken, { providerTimeoutMs: 5_000 })
+        .runIntegrationCheck("database", { signal: controller.signal })
+        .catch((e: unknown) => e);
+      await vi.waitFor(() => expect(getToken).toHaveBeenCalledTimes(2));
+      controller.abort();
+      // A fresh token of the same session arrives now, one the retry would use: the abort alone stops it.
+      fresh(sessionToken({ sub: "user_a", sid: "sess_a", iat: 1_060 }));
+      expect(await pending).toMatchObject({ name: "AbortError" });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends the same request with or without the option", async () => {
+      const fetchMock = mockFetch(200, {});
+      const client = api();
+      await client.runIntegrationCheck("billing");
+      await client.runIntegrationCheck("billing", {});
+      await client.runIntegrationCheck("billing", { signal: new AbortController().signal });
+      const shape = (request: Request) => ({
+        url: request.url,
+        method: request.method,
+        credentials: request.credentials,
+        cache: request.cache,
+        headers: Object.fromEntries(request.headers),
+        aborted: request.signal.aborted,
+      });
+      const sent = [0, 1, 2].map((index) => shape(sentRequest(fetchMock, index)));
+      expect(sent[1]).toEqual(sent[0]);
+      expect(sent[2]).toEqual(sent[0]);
+      expect(sent[0]).toMatchObject({ method: "POST", aborted: false });
+    });
+  });
 });
 
 describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
@@ -463,6 +957,37 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"diagnosticsAccess">>().toEqualTypeOf<Schemas["DiagnosticsAccess"]>();
     expectTypeOf<Result<"integrations">>().toEqualTypeOf<Schemas["IntegrationsReport"]>();
     expectTypeOf<Result<"runIntegrationCheck">>().toEqualTypeOf<Schemas["IntegrationCheck"]>();
+  });
+
+  it("takes an optional signal last on every read", () => {
+    type Args<K extends keyof ApiClient> = Parameters<ApiClient[K]>;
+    expectTypeOf<Args<"me">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
+    expectTypeOf<Args<"entitlement">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>();
+    expectTypeOf<Args<"listProjects">>().toEqualTypeOf<
+      [orgId: string | null, cursor?: string | null, readOptions?: ReadOptions]
+    >();
+    expectTypeOf<Args<"billingStatus">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
+    expectTypeOf<Args<"proInsight">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>();
+    expectTypeOf<Args<"diagnosticsAccess">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
+    expectTypeOf<Args<"integrations">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
+    expectTypeOf<ReadOptions>().toEqualTypeOf<{ signal?: AbortSignal }>();
+  });
+
+  it("takes an optional signal last on an integration check as well", () => {
+    expectTypeOf<Parameters<ApiClient["runIntegrationCheck"]>>().toEqualTypeOf<
+      [key: Schemas["IntegrationKey"], readOptions?: ReadOptions]
+    >();
+  });
+
+  it("rejects an option that is not a signal", () => {
+    // Never invoked: each line must fail to compile, or `tsc` reports an unused directive.
+    const misuse = (api: ApiClient) => {
+      // @ts-expect-error -- a signal is an AbortSignal
+      void api.me({ signal: "stop" });
+      // @ts-expect-error -- only a signal is taken
+      void api.me({ timeout: 5 });
+    };
+    expect(misuse).toBeTypeOf("function");
   });
 
   it("rejects unknown paths, wrong parameters, and invalid bodies", () => {
@@ -497,6 +1022,45 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
       });
     };
     expect(misuse).toBeTypeOf("function");
+  });
+});
+
+describe("submission keys (API-05)", () => {
+  const counter = () => {
+    let made = 0;
+    return () => `key-${++made}`;
+  };
+
+  it("keeps one key for a submission sent again, as after a timeout", () => {
+    const keys = submissionKeys(counter());
+    expect([keys.keyFor("Alpha"), keys.keyFor("Alpha"), keys.keyFor("Alpha")]).toEqual([
+      "key-1",
+      "key-1",
+      "key-1",
+    ]);
+  });
+
+  it("makes a new key for another submission, even one sent before", () => {
+    const keys = submissionKeys(counter());
+    expect([keys.keyFor("Alpha"), keys.keyFor("Beta"), keys.keyFor("Alpha")]).toEqual([
+      "key-1",
+      "key-2",
+      "key-3",
+    ]);
+  });
+
+  it("makes a new key for the same submission once it was created: a second one is a second create", () => {
+    const keys = submissionKeys(counter());
+    expect(keys.keyFor("Alpha")).toBe("key-1");
+    keys.succeeded();
+    expect(keys.keyFor("Alpha")).toBe("key-2");
+  });
+
+  it("makes random UUIDs by default, which the API accepts as keys", () => {
+    const keys = submissionKeys();
+    const key = keys.keyFor("Alpha");
+    expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(submissionKeys().keyFor("Alpha")).not.toBe(key);
   });
 });
 

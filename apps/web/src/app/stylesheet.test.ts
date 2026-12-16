@@ -1,0 +1,128 @@
+// @vitest-environment node
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+/**
+ * The rules of globals.css that the conformance target of FE-01 (WCAG 2.2 Level AA) needs beyond color, which
+ * jsdom cannot lay out: a long word wraps instead of widening the page at 320 px (success criterion 1.4.10),
+ * notices keep an edge in forced colors, which replace every background, and the link to the current page is
+ * marked by more than its color (1.4.1). Their effect was measured in headless Chromium (FE-01); this test keeps
+ * a restyle from dropping one of them silently. contrast.test.ts checks the colors.
+ */
+
+const stylesheet = readFileSync(path.join(import.meta.dirname, "globals.css"), "utf8").replace(
+  /\/\*[\s\S]*?\*\//g,
+  "",
+);
+
+/** An @media block, `@media <condition> { <rules> }`: its rules nest one level. */
+const MEDIA = /@media\s*([^{]+?)\s*\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}/g;
+
+type Rule = { selector: string; declarations: Record<string, string> };
+
+/** The rules in `css`, one per selector of a selector list. */
+function rulesIn(css: string): Rule[] {
+  return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, selectors = "", body = ""]) => {
+    const declarations = Object.fromEntries(
+      body.split(";").flatMap((declaration) => {
+        const colon = declaration.indexOf(":");
+        return colon === -1
+          ? []
+          : [[declaration.slice(0, colon).trim(), declaration.slice(colon + 1).trim()]];
+      }),
+    );
+    // A comma inside parentheses, as in :is(a, b), does not separate selectors.
+    return selectors
+      .split(/,(?![^()]*\))/)
+      .map((selector) => ({ selector: selector.replace(/\s+/g, " ").trim(), declarations }));
+  });
+}
+
+/** The rules that apply whatever the media: those outside every @media block. */
+const always = rulesIn(stylesheet.replace(MEDIA, ""));
+const mediaBlocks = [...stylesheet.matchAll(MEDIA)].map(([, condition = "", body = ""]) => ({
+  condition,
+  rules: rulesIn(body),
+}));
+const inMedia = (condition: string) =>
+  mediaBlocks.filter((block) => block.condition === condition).flatMap((block) => block.rules);
+
+/** Every value that the rules set for the property on exactly this selector, in order. */
+function values(rules: Rule[], selector: string, property: string): string[] {
+  return rules
+    .filter((rule) => rule.selector === selector)
+    .flatMap((rule) => (property in rule.declarations ? [rule.declarations[property] ?? ""] : []));
+}
+
+/** The page gate's placeholders: each is the page's h1 (FE-01), at the size of the text it is. */
+const PLACEHOLDER_HEADINGS: [string, string, Record<string, string>][] = [
+  [
+    ".state-label",
+    "the loading placeholder's heading",
+    { "font-size": "inherit", "font-weight": "inherit", margin: "0" },
+  ],
+  [".state-title", "the error placeholder's heading", { "font-size": "inherit", margin: "0" }],
+];
+
+const WRAPPED: [string, string][] = [
+  [".page-heading h1", "the page heading, which can hold an organization name"],
+  [".list-item > :first-child", "the name in a list item, such as a project name"],
+  [".state-error p", "the lines of an error, whose reference is a request ID or a digest"],
+  [".detail-list", "the details of an integration, which can hold an organization name"],
+  [".check-outcome", "the outcome of a check, which can hold identifiers and error codes"],
+];
+
+describe("the stylesheet, beyond color (FE-01)", () => {
+  it("reads the rules outside the @media blocks and inside each one", () => {
+    expect(values(always, ".card", "background")).toEqual(["var(--bg)"]);
+    expect(mediaBlocks.map((block) => block.condition)).toEqual(
+      expect.arrayContaining([
+        "(prefers-color-scheme: dark)",
+        "(max-width: 600px)",
+        "(forced-colors: active)",
+      ]),
+    );
+    expect(values(inMedia("(prefers-reduced-motion: reduce)"), ".spinner", "animation")).toEqual(["none"]);
+    // A rule inside a block is not one that always applies.
+    expect(values(always, ".spinner", "animation")).toEqual(["spin 0.8s linear infinite"]);
+  });
+
+  it.each(WRAPPED)(
+    "wraps %s anywhere at every width: %s, with no space to wrap at (WCAG 1.4.10)",
+    (selector) => {
+      expect(values(always, selector, "overflow-wrap").at(-1), `${selector} { overflow-wrap }`).toBe(
+        "anywhere",
+      );
+      for (const { condition, rules } of mediaBlocks) {
+        const others = values(rules, selector, "overflow-wrap").filter((value) => value !== "anywhere");
+        expect(others, `${selector} { overflow-wrap } inside @media ${condition}`).toEqual([]);
+      }
+    },
+  );
+
+  it.each([".notice", ".check-outcome"])(
+    "draws an edge around %s in forced colors, which replace its background",
+    (selector) => {
+      expect(values(inMedia("(forced-colors: active)"), selector, "border")).toEqual([
+        "1px solid CanvasText",
+      ]);
+    },
+  );
+
+  it("sets the link to the current page in bold, so that its color is not all that marks it (WCAG 1.4.1)", () => {
+    expect(values(always, '.nav-links a[aria-current="page"]', "font-weight").at(-1)).toBe("700");
+  });
+
+  it.each(PLACEHOLDER_HEADINGS)(
+    "keeps %s, %s, the size of the text it is, at every width",
+    (selector, _heading, expected) => {
+      for (const [property, value] of Object.entries(expected)) {
+        expect(values(always, selector, property).at(-1), `${selector} { ${property} }`).toBe(value);
+        for (const { condition, rules } of mediaBlocks) {
+          const others = values(rules, selector, property).filter((other) => other !== value);
+          expect(others, `${selector} { ${property} } inside @media ${condition}`).toEqual([]);
+        }
+      }
+    },
+  );
+});

@@ -66,10 +66,16 @@ describe("diagnostics access", () => {
 
   it("asks nothing of the API while signed out", async () => {
     auth.userId = null;
-    render(view());
+    const { rerender } = render(view());
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(api.diagnosticsAccess).not.toHaveBeenCalled();
     expect(screen.getByText("customer")).toBeInTheDocument();
+
+    // The control: signed in, the same view asks within the same wait, so the wait above was long enough to see it.
+    auth.userId = "user_a";
+    rerender(view());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(api.diagnosticsAccess).toHaveBeenCalledOnce();
   });
 
   it("does not carry one user's access over to the next user of the browser", async () => {

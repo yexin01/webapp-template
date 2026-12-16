@@ -1,17 +1,18 @@
 "use client";
 
-import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
+
+import { reportError } from "@/lib/error-reporting";
 
 export default function GlobalError({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
+  retry: () => void;
 }) {
   useEffect(() => {
-    Sentry.captureException(error);
+    reportError(error);
   }, [error]);
 
   return (
@@ -20,7 +21,7 @@ export default function GlobalError({
         <main style={{ padding: "2rem", fontFamily: "system-ui, sans-serif" }}>
           <h1>Something went wrong</h1>
           <p>The application failed to load. Please try again.</p>
-          <button type="button" onClick={reset}>
+          <button type="button" onClick={() => retry()}>
             Try again
           </button>
         </main>

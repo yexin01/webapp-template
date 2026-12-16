@@ -1,7 +1,6 @@
 "use client";
 
 import { useOrganization } from "@clerk/nextjs";
-import { useCallback } from "react";
 
 import { PlanBadge } from "@/features/billing";
 import { LlmCheck } from "@/features/llm";
@@ -20,8 +19,9 @@ export function Workspace() {
   const { isLoaded, orgId } = useActiveTenant();
   const { organization } = useOrganization(); // for the heading only
   const api = useApi();
-  const fetchEntitlement = useCallback(() => api.entitlement(orgId), [api, orgId]);
-  const entitlement = useResource(fetchEntitlement, `entitlement:${orgId ?? "personal"}`);
+  // The key names the tenant: a switch reads the new tenant's plan, and the previous lookup stops.
+  const readPlan = (signal: AbortSignal) => api.entitlement(orgId, { signal });
+  const entitlement = useResource(readPlan, `entitlement:${orgId ?? "personal"}`);
   // A failed entitlement lookup is shown as Free; the server still decides access.
   const plan = entitlement.loading ? null : (entitlement.data?.plan ?? "free");
 

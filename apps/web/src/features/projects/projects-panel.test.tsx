@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Schemas } from "@/lib/api/client";
@@ -47,6 +47,8 @@ function listing(
 }
 
 const expired = new ApiError(401, "UNAUTHENTICATED", "Token expired.", "req1");
+/** What every read sends last: the signal that stops it once the panel no longer needs it. */
+const aSignal = { signal: expect.any(AbortSignal) };
 
 beforeEach(() => {
   clerk.authLoaded = true;
@@ -98,7 +100,7 @@ describe("projects panel list", () => {
     await userEvent.paste(fits);
     expect(input).toHaveValue(fits);
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(api.createProject).toHaveBeenCalledWith(null, fits);
+    expect(api.createProject).toHaveBeenCalledWith(null, fits, expect.any(String));
 
     await userEvent.click(input);
     await userEvent.paste("a".repeat(121));
@@ -148,7 +150,7 @@ describe("projects panel shows the API's decisions, never a role's (ARCH-03)", (
     api.listProjects.mockResolvedValue(listing([project("p1", "Alpha")], null, can));
     render(<ProjectsPanel />);
     expect(await screen.findByText("Alpha")).toBeInTheDocument();
-    expect(api.listProjects).toHaveBeenCalledWith("org_1");
+    expect(api.listProjects).toHaveBeenCalledWith("org_1", null, aSignal);
     expect(screen.queryByRole("button", { name: "Delete Alpha" }) !== null).toBe(shown);
   });
 
@@ -199,7 +201,7 @@ describe("projects panel tenant", () => {
     rerender(<ProjectsPanel />);
     expect(await screen.findByText("Alpha")).toBeInTheDocument();
     expect(api.listProjects).toHaveBeenCalledOnce();
-    expect(api.listProjects).toHaveBeenCalledWith("org_1");
+    expect(api.listProjects).toHaveBeenCalledWith("org_1", null, aSignal);
   });
 
   it("shows nothing of the previous organization's after a switch", async () => {
@@ -216,7 +218,7 @@ describe("projects panel tenant", () => {
     expect(screen.queryByText("Acme's plan")).toBeNull();
     expect(await screen.findByText("Globex's plan")).toBeInTheDocument();
     expect(screen.getByLabelText("New project name")).toHaveValue("");
-    expect(api.listProjects).toHaveBeenLastCalledWith("org_2");
+    expect(api.listProjects).toHaveBeenLastCalledWith("org_2", null, aSignal);
   });
 
   it("offers a reload instead of loading forever when Clerk never loads (§16.4)", () => {
@@ -276,6 +278,35 @@ describe("projects panel keyboard focus and announcements (FE-09)", () => {
     await waitFor(() => expect(screen.queryByText("Alpha")).toBeNull());
     expect(screen.getByRole("button", { name: "Delete Bravo" })).toHaveFocus();
     expect(status()).toHaveTextContent("Deleted “Alpha”.");
+  });
+
+  it("moves focus to the project before when the last one in the list is deleted", async () => {
+    api.listProjects.mockResolvedValue(
+      listing([project("p1", "Alpha"), project("p2", "Bravo"), project("p3", "Charlie")]),
+    );
+    api.deleteProject.mockResolvedValue(undefined);
+    await renderPanel();
+    screen.getByRole("button", { name: "Delete Charlie" }).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByText("Charlie")).toBeNull());
+    expect(screen.getByRole("button", { name: "Delete Bravo" })).toHaveFocus();
+  });
+
+  it("empties the live region when a delete starts, so the same words are read again after it", async () => {
+    let finish: () => void = () => undefined;
+    api.listProjects.mockResolvedValue(listing([project("p1", "Alpha"), project("p2", "Bravo")]));
+    api.deleteProject
+      .mockResolvedValueOnce(undefined)
+      .mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
+    await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Delete Alpha" }));
+    await waitFor(() => expect(status()).toHaveTextContent("Deleted “Alpha”."));
+
+    await userEvent.click(screen.getByRole("button", { name: "Delete Bravo" }));
+    expect(screen.getByRole("button", { name: "Deleting… Bravo" })).toBeDisabled();
+    expect(status()).toBeEmptyDOMElement();
+    await act(async () => finish());
+    expect(status()).toHaveTextContent("Deleted “Bravo”.");
   });
 
   it("moves focus to the heading when the last project is deleted", async () => {
@@ -458,8 +489,63 @@ describe("projects panel errors (FE-10)", () => {
     const input = await renderPanel();
     await userEvent.type(input, "Alpha");
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(await screen.findByText("Name is already taken.")).toBeInTheDocument();
+    // Read out when it appears, and tied to its field.
+    expect(await screen.findByRole("alert")).toHaveTextContent("Name is already taken.");
     expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription("Name is already taken.");
+  });
+
+  /** A 422 as the API sends it: its generic message, and what was wrong with one field. */
+  const rejected = (field: string, message: string) =>
+    new ApiError(422, "VALIDATION_FAILED", "The request body or parameters are invalid.", "req_1", {
+      fieldErrors: [{ location: "body", field, message, type: "value_error" }],
+    });
+
+  it("shows what the API says about the name next to the field, and keeps the typed name (FE-04)", async () => {
+    api.createProject.mockRejectedValue(rejected("name", "String should have at most 120 characters"));
+    const input = await renderPanel();
+    await userEvent.type(input, "Beta");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("String should have at most 120 characters");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription("String should have at most 120 characters");
+    expect(input).toHaveValue("Beta");
+    expect(screen.queryByText("The request body or parameters are invalid.")).toBeNull();
+  });
+
+  it("shows what the API says about anything but the name as the form's message, without blaming the name", async () => {
+    api.createProject.mockRejectedValueOnce(rejected("colour", "Extra inputs are not permitted"));
+    const input = await renderPanel();
+    await userEvent.type(input, "Beta");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Extra inputs are not permitted");
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(input).not.toHaveAccessibleDescription();
+    expect(input).toHaveValue("Beta");
+
+    // The next Create clears it.
+    api.createProject.mockResolvedValueOnce(project("p9", "Beta"));
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("Beta")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    [
+      "an issue for the name with no text",
+      rejected("name", ""),
+      "The request body or parameters are invalid.",
+    ],
+    ["a conflict with no text", new ApiError(409, "CONFLICT", "", null), "Could not complete this"],
+  ])("never fails in silence: %s still puts a message next to the field", async (_case, error, message) => {
+    api.createProject.mockRejectedValue(error);
+    const input = await renderPanel();
+    await userEvent.type(input, "Beta");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription(message);
+    expect(input).toHaveValue("Beta");
   });
 
   it("reports a failed delete without blaming the name field", async () => {
@@ -486,7 +572,7 @@ describe("projects panel errors (FE-10)", () => {
     await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Gamma")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(api.listProjects).toHaveBeenLastCalledWith(null, "c2");
+    expect(api.listProjects).toHaveBeenLastCalledWith(null, "c2", aSignal);
   });
 
   it("starts over from the first page when the server rejects the Load more cursor", async () => {
@@ -504,8 +590,210 @@ describe("projects panel errors (FE-10)", () => {
     api.listProjects.mockResolvedValueOnce(listing([project("p1", "Alpha"), project("p2", "Gamma")]));
     await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Gamma")).toBeInTheDocument();
-    expect(api.listProjects).toHaveBeenLastCalledWith(null);
+    expect(api.listProjects).toHaveBeenLastCalledWith(null, null, aSignal);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Projects" })).toHaveFocus();
+  });
+});
+
+describe("projects panel failure isolation (FE-08)", () => {
+  it("shows a message in its place when it fails to render, keeps the rest of the page, and recovers", async () => {
+    // React logs every error that a boundary catches.
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // An answer the panel cannot render: items that are not a list.
+    api.listProjects.mockResolvedValueOnce({
+      ...listing([]),
+      items: 42,
+    } as unknown as Schemas["ProjectPage"]);
+    render(
+      <main>
+        <h1>Dashboard</h1>
+        <ProjectsPanel />
+      </main>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Something went wrong");
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Alpha")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("projects panel create (FE-09)", () => {
+  it("returns focus to Create once the project is created", async () => {
+    let answer: (created: Schemas["Project"]) => void = () => undefined;
+    api.createProject.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const input = await renderPanel();
+    await userEvent.type(input, "Beta");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(screen.getByRole("button", { name: "Creating…" })).toBeDisabled();
+    // Chromium drops focus to the page when the focused button is disabled; jsdom leaves it there.
+    document.documentElement.focus();
+
+    await act(async () => answer(project("p9", "Beta")));
+    expect(screen.getByRole("button", { name: "Create" })).toHaveFocus();
+    expect(status()).toHaveTextContent("Created “Beta”.");
+  });
+
+  it("clears the last failure and the last announcement when a Create starts", async () => {
+    let answer: (created: Schemas["Project"]) => void = () => undefined;
+    api.deleteProject.mockRejectedValue(
+      new ApiError(403, "FORBIDDEN", "Only admins can delete projects.", null),
+    );
+    api.createProject
+      .mockResolvedValueOnce(project("p9", "Beta"))
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    const input = await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Delete Alpha" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Not allowed");
+
+    await userEvent.type(input, "Beta");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("Beta")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(status()).toHaveTextContent("Created “Beta”.");
+
+    // The same words again are read again: the live region is empty while the next Create runs.
+    await userEvent.type(input, "Beta");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(screen.getByRole("button", { name: "Creating…" })).toBeDisabled();
+    expect(status()).toBeEmptyDOMElement();
+    await act(async () => answer(project("p10", "Beta")));
+    expect(status()).toHaveTextContent("Created “Beta”.");
+  });
+
+  it("clears the field error once a corrected name is created", async () => {
+    api.createProject.mockResolvedValue(project("p9", "Beta"));
+    const input = await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter a project name.");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription("Enter a project name.");
+
+    await userEvent.type(input, "Beta");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("Beta")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(input).not.toHaveAccessibleDescription();
+  });
+
+  /** The Idempotency-Key each call to createProject sent. */
+  const sentKeys = () => api.createProject.mock.calls.map((call: unknown[]) => call[2]);
+
+  it("sends the same Idempotency-Key when the same name is sent again after a failure (API-05)", async () => {
+    api.createProject
+      .mockRejectedValueOnce(ApiError.timeout())
+      .mockRejectedValueOnce(new ApiError(409, "IDEMPOTENCY_KEY_IN_USE", "Still in progress.", null))
+      .mockResolvedValueOnce(project("p9", "Beta"));
+    const input = await renderPanel();
+    await userEvent.type(input, "Beta");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Temporarily unavailable");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Still in progress");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("Beta")).toBeInTheDocument();
+    const [first, ...retries] = sentKeys();
+    expect(first).toEqual(expect.any(String));
+    expect(retries).toEqual([first, first]);
+  });
+
+  it("sends a new Idempotency-Key for another name, and for the same name once it was created", async () => {
+    api.createProject
+      .mockRejectedValueOnce(ApiError.network())
+      .mockImplementation(async (_orgId: string | null, name: string) => project(`p-${name}`, name));
+    const input = await renderPanel();
+    await userEvent.type(input, "Beta");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Temporarily unavailable");
+    await userEvent.clear(input);
+    await userEvent.type(input, "Gamma"); // another submission
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("Gamma")).toBeInTheDocument();
+    await userEvent.type(input, "Gamma"); // the same name again, once created: a second project
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(api.createProject).toHaveBeenCalledTimes(3));
+    const keys = sentKeys();
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  it("sends one request when the form is submitted twice at once", async () => {
+    api.createProject.mockResolvedValue(project("p9", "Beta"));
+    const input = await renderPanel();
+    await userEvent.type(input, "Beta");
+    const form = input.closest("form")!;
+    act(() => {
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    expect(await screen.findByText("Beta")).toBeInTheDocument();
+    expect(api.createProject).toHaveBeenCalledOnce();
+  });
+});
+
+describe("projects panel stops the reads it no longer needs", () => {
+  /** A page that never comes by itself, and fails with its signal's reason once that is aborted, as the client's reads do. */
+  function untilAborted(
+    _orgId: string | null,
+    _cursor: string | null,
+    readOptions?: { signal?: AbortSignal },
+  ): Promise<Schemas["ProjectPage"]> {
+    const signal = readOptions?.signal;
+    if (!signal) return Promise.reject(new Error("the panel sent no signal"));
+    return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  }
+  /** The signal that the listProjects call at `index` was given. */
+  const signalOf = (index: number) =>
+    (api.listProjects.mock.calls[index]?.[2] as { signal: AbortSignal } | undefined)?.signal;
+
+  beforeEach(() => {
+    api.listProjects.mockImplementation(async (orgId: string | null) =>
+      orgId === "org_1"
+        ? listing([project("a1", "Acme's plan")], "c2")
+        : listing([project("g1", "Globex's plan")]),
+    );
+  });
+
+  it("aborts the previous organization's list after a switch, and shows no error for it", async () => {
+    clerk.organization = { id: "org_1", name: "Acme" };
+    api.listProjects.mockImplementationOnce(untilAborted);
+    const { rerender } = render(<ProjectsPanel />);
+    expect(screen.getByText("Loading projects…")).toBeInTheDocument();
+    expect(signalOf(0)?.aborted).toBe(false);
+
+    clerk.organization = { id: "org_2", name: "Globex" };
+    rerender(<ProjectsPanel />);
+    expect(signalOf(0)?.aborted).toBe(true);
+    expect(await screen.findByText("Globex's plan")).toBeInTheDocument();
+    expect(api.listProjects).toHaveBeenLastCalledWith("org_2", null, aSignal);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("aborts a Load more under way when the organization switches", async () => {
+    clerk.organization = { id: "org_1", name: "Acme" };
+    const { rerender } = render(<ProjectsPanel />);
+    await screen.findByText("Acme's plan");
+    api.listProjects.mockImplementationOnce(untilAborted);
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(api.listProjects).toHaveBeenLastCalledWith("org_1", "c2", aSignal);
+    expect(signalOf(1)?.aborted).toBe(false);
+
+    clerk.organization = { id: "org_2", name: "Globex" };
+    rerender(<ProjectsPanel />);
+    expect(signalOf(1)?.aborted).toBe(true);
+    expect(await screen.findByText("Globex's plan")).toBeInTheDocument();
+    expect(screen.queryByText("Acme's plan")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("aborts its read when it leaves the page", () => {
+    api.listProjects.mockImplementationOnce(untilAborted);
+    const { unmount } = render(<ProjectsPanel />);
+    expect(signalOf(0)?.aborted).toBe(false);
+    unmount();
+    expect(signalOf(0)?.aborted).toBe(true);
   });
 });

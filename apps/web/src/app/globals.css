@@ -4,6 +4,8 @@
   --text: #16161a;
   --muted: #5b5b66;
   --border: #d9d9e0;
+  /* The edge identifies a text input, so it needs 3:1 against --bg and --surface (WCAG 1.4.11); --border only separates. */
+  --input-border: #85858f;
   --primary: #3b3bd1;
   --primary-text: #ffffff;
   --success-bg: #e8f6ee;
@@ -23,6 +25,7 @@
     --text: #ececf1;
     --muted: #a5a5b2;
     --border: #33333d;
+    --input-border: #6e6e7a;
     --primary: #8c8cff;
     --primary-text: #0b0b10;
     --success-bg: #12301f;
@@ -119,6 +122,10 @@ a {
   padding: 0;
   flex-wrap: wrap;
 }
+/* The page being shown (NavLink sets aria-current) is bold, so that it is not marked by color alone. */
+.nav-links a[aria-current="page"] {
+  font-weight: 700;
+}
 .nav-actions {
   margin-left: auto;
   display: flex;
@@ -147,6 +154,8 @@ a {
 }
 .page-heading h1 {
   margin: 0;
+  /* An organization name has no spaces to wrap at: it must not widen the page (WCAG 1.4.10). */
+  overflow-wrap: anywhere;
 }
 
 .card {
@@ -230,7 +239,7 @@ a {
   min-height: 2.5rem;
   padding: 0.4rem 0.7rem;
   border-radius: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--input-border);
   background: var(--bg);
   color: var(--text);
   font: inherit;
@@ -258,6 +267,8 @@ a {
 }
 .list-item > :first-child {
   flex: 1 1 12rem;
+  /* A project name without spaces wraps inside its item instead of widening the page (WCAG 1.4.10). */
+  overflow-wrap: anywhere;
 }
 .muted {
   color: var(--muted);
@@ -276,7 +287,18 @@ a {
 }
 .state-title {
   font-weight: 600;
+  /* As the h1 of the page gate's placeholder (FE-01), it keeps the size of the text it is. */
+  font-size: inherit;
   margin: 0;
+}
+.state-label {
+  font-size: inherit;
+  font-weight: inherit;
+  margin: 0;
+}
+/* The reference line (a request ID or a digest) is one long word: it wraps instead of widening the page (WCAG 1.4.10). */
+.state-error p {
+  overflow-wrap: anywhere;
 }
 .spinner {
   width: 1rem;
@@ -344,6 +366,8 @@ a {
   padding-left: 1.1rem;
   color: var(--muted);
   font-size: 0.92rem;
+  /* A detail can hold the active organization's name: it wraps instead of widening the page (WCAG 1.4.10). */
+  overflow-wrap: anywhere;
 }
 .badge-mode-sandbox,
 .badge-mode-local {
@@ -368,6 +392,8 @@ a {
   border-radius: 8px;
   background: var(--surface);
   font-size: 0.92rem;
+  /* The message beside the label can hold identifiers and error codes: it wraps inside the box (WCAG 1.4.10). */
+  overflow-wrap: anywhere;
 }
 .check-outcome p {
   margin: 0;
@@ -411,5 +437,13 @@ code {
     margin-left: 0;
     width: 100%;
     justify-content: flex-end;
+  }
+}
+
+/* Forced colors (Windows High Contrast) replace every background: a notice that had only a background loses its edge. */
+@media (forced-colors: active) {
+  .notice,
+  .check-outcome {
+    border: 1px solid CanvasText;
   }
 }

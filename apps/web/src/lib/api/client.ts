@@ -2,7 +2,7 @@ import createClient, { type Client } from "openapi-fetch";
 
 import { publicEnv } from "../env";
 import { PROVIDER_TIMEOUT_MS, REQUEST_TIMEOUT_MS } from "./deadlines";
-import { ApiError, type Problem } from "./errors";
+import { ApiError } from "./errors";
 import type { components, paths } from "./schema";
 
 export type Schemas = components["schemas"];
@@ -18,12 +18,18 @@ export { PROVIDER_TIMEOUT_MS, REQUEST_TIMEOUT_MS } from "./deadlines";
 
 export type ApiClientOptions = { timeoutMs?: number; providerTimeoutMs?: number };
 
+/**
+ * What a read accepts last. A caller that no longer wants the answer (a superseded or unmounted screen)
+ * aborts it: the request stops, and the call rejects with the abort, not as a TIMEOUT.
+ */
+export type ReadOptions = { signal?: AbortSignal };
+
+/** Only the signal reaches the request, so a caller cannot replace its fetch, headers, or base URL. */
+const readInit = (readOptions?: ReadOptions): ReadOptions =>
+  readOptions?.signal ? { signal: readOptions.signal } : {};
+
 /** No body is allowed for these statuses, so there is nothing to read or validate. */
 const NO_BODY = new Set([204, 205, 304]);
-
-function isProblem(value: unknown): value is Problem {
-  return typeof value === "object" && value !== null && "code" in value && "status" in value;
-}
 
 function isJson(text: string): boolean {
   if (!text.trim()) return false;
@@ -67,16 +73,48 @@ function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /**
+ * The session a Clerk session token names: its `sid` claim, read from the JWT's payload without verifying the
+ * token (the API verifies every token it gets; this only compares two tokens Clerk handed this page). Null when
+ * there is no such claim to read: not a three-part JWT, a payload that is not base64url-encoded UTF-8 JSON, or a
+ * `sid` that is not a non-empty string.
+ */
+export function sessionOf(token: string): string | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const binary = atob((parts[1] ?? "").replaceAll("-", "+").replaceAll("_", "/"));
+    const json = new TextDecoder("utf-8", { fatal: true }).decode(
+      Uint8Array.from(binary, (char) => char.charCodeAt(0)),
+    );
+    const claims: unknown = JSON.parse(json);
+    const sid = typeof claims === "object" && claims !== null ? (claims as { sid?: unknown }).sid : undefined;
+    return typeof sid === "string" && sid !== "" ? sid : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `fresh` belongs to the session `sent` did: both name one, and the same one. */
+function sameSession(sent: string, fresh: string): boolean {
+  const session = sessionOf(sent);
+  return session !== null && session === sessionOf(fresh);
+}
+
+/**
  * Gets a session token, then sends one request and reads its body, all under
  * one deadline: a session token that never arrives (Clerk unreachable) times
  * out like a stalled API. A 401 for a request that carried a token is retried
  * once with a fresh token from Clerk (AUTH-06's silent refresh): the cached
  * token may have expired in the browser just now, and the API answers 401
- * before any handler runs, so sending the request again repeats no effect. If
- * Clerk has no newer token, the 401 stands and the screen offers sign-in.
- * Network failures, a failed token lookup, and timeouts become safe errors, a
- * success response whose body is not JSON is an error rather than data, and a
- * caller's abort is re-thrown untouched.
+ * before any handler runs, so sending the request again repeats no effect.
+ * The retry goes out only with a token of the session the request was sent
+ * with (the same `sid`): Clerk's fresh token is the one of the session active
+ * now, which after an account switch is another user's, and a request is never
+ * sent again as someone else. If Clerk has no newer token of that session, the
+ * 401 stands and the screen offers sign-in. This holds for every request, reads
+ * and writes alike. Network failures, a failed token lookup, and timeouts
+ * become safe errors, a success response whose body is not JSON is an error
+ * rather than data, and a caller's abort is re-thrown untouched.
  */
 function transport(timeoutMs: number, getToken: TokenGetter) {
   return async (request: Request): Promise<Response> => {
@@ -95,7 +133,7 @@ function transport(timeoutMs: number, getToken: TokenGetter) {
           getToken({ skipCache: true }).catch(() => null),
           deadline.signal,
         );
-        if (fresh && fresh !== token) {
+        if (fresh && fresh !== token && sameSession(token, fresh)) {
           void response.body?.cancel();
           retry.headers.set("Authorization", `Bearer ${fresh}`);
           response = await globalThis.fetch(retry, { signal: deadline.signal });
@@ -108,7 +146,9 @@ function transport(timeoutMs: number, getToken: TokenGetter) {
       return new Response(text, { status, statusText, headers });
     } catch (error) {
       if (error instanceof ApiError) throw error;
-      if (deadline.signal.aborted && !request.signal.aborted) throw ApiError.timeout();
+      // The caller's own abort, whatever its reason (an AbortError unless it gave one), is theirs to see as it is.
+      if (request.signal.aborted) throw request.signal.reason as unknown;
+      if (deadline.signal.aborted) throw ApiError.timeout();
       if (error instanceof DOMException && error.name === "AbortError") throw error;
       throw ApiError.network();
     } finally {
@@ -126,8 +166,7 @@ async function send<D>(pending: Promise<Settled<D>>): Promise<D> {
     if (data === undefined) throw ApiError.unexpectedResponse(response.status);
     return data;
   }
-  if (isProblem(error)) throw new ApiError(response.status, error.code, error.detail, error.request_id);
-  throw ApiError.unexpectedResponse(response.status);
+  throw ApiError.fromResponse(response, error);
 }
 
 /**
@@ -153,27 +192,40 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
   const org = (orgId: string) => ({ path: { org_id: orgId } });
 
   return {
-    me: () => send(client.GET("/api/v1/me")),
-    entitlement: (orgId: string | null) =>
+    me: (readOptions?: ReadOptions) => send(client.GET("/api/v1/me", readInit(readOptions))),
+    entitlement: (orgId: string | null, readOptions?: ReadOptions) =>
       send(
         orgId
-          ? client.GET("/api/v1/orgs/{org_id}/entitlement", { params: org(orgId) })
-          : client.GET("/api/v1/entitlement"),
+          ? client.GET("/api/v1/orgs/{org_id}/entitlement", { params: org(orgId), ...readInit(readOptions) })
+          : client.GET("/api/v1/entitlement", readInit(readOptions)),
       ),
-    listProjects: (orgId: string | null, cursor?: string | null) => {
+    listProjects: (orgId: string | null, cursor?: string | null, readOptions?: ReadOptions) => {
       const query = { limit: 20, cursor: cursor || undefined };
       return send(
         orgId
-          ? client.GET("/api/v1/orgs/{org_id}/projects", { params: { ...org(orgId), query } })
-          : client.GET("/api/v1/projects", { params: { query } }),
+          ? client.GET("/api/v1/orgs/{org_id}/projects", {
+              params: { ...org(orgId), query },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/projects", { params: { query }, ...readInit(readOptions) }),
       );
     },
-    createProject: (orgId: string | null, name: string) =>
-      send(
+    /**
+     * Creates a project, sending `idempotencyKey` as its `Idempotency-Key` (API-05): the key of the submission
+     * (`submissionKeys`), the same when the same submission is sent again, so a create that did reach the API
+     * before a timeout or a lost connection is not made twice.
+     */
+    createProject: (orgId: string | null, name: string, idempotencyKey: string) => {
+      const header = { "Idempotency-Key": idempotencyKey };
+      return send(
         orgId
-          ? client.POST("/api/v1/orgs/{org_id}/projects", { params: org(orgId), body: { name } })
-          : client.POST("/api/v1/projects", { body: { name } }),
-      ),
+          ? client.POST("/api/v1/orgs/{org_id}/projects", {
+              params: { ...org(orgId), header },
+              body: { name },
+            })
+          : client.POST("/api/v1/projects", { params: { header }, body: { name } }),
+      );
+    },
     deleteProject: (orgId: string | null, id: string): Promise<void> =>
       send(
         orgId
@@ -182,7 +234,8 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
             })
           : client.DELETE("/api/v1/projects/{project_id}", { params: { path: { project_id: id } } }),
       ),
-    billingStatus: () => send(client.GET("/api/v1/billing/status")),
+    billingStatus: (readOptions?: ReadOptions) =>
+      send(client.GET("/api/v1/billing/status", readInit(readOptions))),
     startCheckout: (plan: Schemas["CheckoutRequest"]["plan"], idempotencyKey: string) =>
       send(
         client.POST("/api/v1/billing/checkout", {
@@ -194,21 +247,30 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
     openPortal: () => send(client.POST("/api/v1/billing/portal", viaProvider)),
     /** Asks the server to re-read the signed-in user's own subscriptions from Stripe (BILL-06). */
     syncBilling: () => send(client.POST("/api/v1/billing/sync", viaProvider)),
-    proInsight: (orgId: string | null) =>
+    proInsight: (orgId: string | null, readOptions?: ReadOptions) =>
       send(
         orgId
-          ? client.GET("/api/v1/orgs/{org_id}/pro/insight", { params: org(orgId) })
-          : client.GET("/api/v1/pro/insight"),
+          ? client.GET("/api/v1/orgs/{org_id}/pro/insight", { params: org(orgId), ...readInit(readOptions) })
+          : client.GET("/api/v1/pro/insight", readInit(readOptions)),
       ),
     llmCheck: () => send(client.POST("/api/v1/llm/check", viaProvider)),
     /** Whether the signed-in user may use the operator tools. An answer for every user, never a 404. */
-    diagnosticsAccess: () => send(client.GET("/api/v1/diagnostics/access")),
-    integrations: () => send(client.GET("/api/v1/diagnostics/integrations")),
-    runIntegrationCheck: (key: Schemas["IntegrationKey"]) =>
+    diagnosticsAccess: (readOptions?: ReadOptions) =>
+      send(client.GET("/api/v1/diagnostics/access", readInit(readOptions))),
+    integrations: (readOptions?: ReadOptions) =>
+      send(client.GET("/api/v1/diagnostics/integrations", readInit(readOptions))),
+    /**
+     * Runs one integration's live check. Its result is only for the screen that asked: a screen that is gone
+     * aborts it (`{ signal }`). From then on the browser stops waiting and sends nothing more for it, not even
+     * the retry after a 401; a retry already sent before the abort is not recalled. What the server has started
+     * runs to its end.
+     */
+    runIntegrationCheck: (key: Schemas["IntegrationKey"], readOptions?: ReadOptions) =>
       send(
         client.POST("/api/v1/diagnostics/integrations/{key}/check", {
           params: { path: { key } },
           ...viaProvider,
+          ...readInit(readOptions),
         }),
       ),
     // new:module:client (pnpm new:module adds methods above this line)
@@ -216,6 +278,35 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>;
+
+/** The keys of one create form's submissions: see `submissionKeys`. */
+export type SubmissionKeys = {
+  /** The key of `submission`: the key of the last one when it is the same, a new key when it differs. */
+  keyFor: (submission: string) => string;
+  /** The last submission was created: the next one is a new create, with a new key, even when it is the same. */
+  succeeded: () => void;
+};
+
+/**
+ * One `Idempotency-Key` per submission of a create form (API-05). Pressing the button again for the same
+ * submission after a failure (a timeout, a lost connection, a 409 while the first attempt still runs) sends the
+ * same key: if the first attempt did create, the API answers with its response instead of creating again, and if
+ * it failed, it stored nothing and runs again. Another submission, or the same one after a success, gets a new key.
+ * `submission` is what the form sends, as text (the trimmed name). The keys last as long as the form: a form that
+ * mounts anew starts with none. Nothing is retried by itself (see `useAction`).
+ */
+export function submissionKeys(newKey: () => string = () => crypto.randomUUID()): SubmissionKeys {
+  let last: { submission: string; key: string } | null = null;
+  return {
+    keyFor: (submission) => {
+      if (last?.submission !== submission) last = { submission, key: newKey() };
+      return last.key;
+    },
+    succeeded: () => {
+      last = null;
+    },
+  };
+}
 
 /**
  * Only same-origin, Stripe-hosted, or the account's Stripe custom domain are followed (SEC-14).

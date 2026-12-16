@@ -2,16 +2,20 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 import { ApiError, presentError } from "@/lib/api/errors";
 import { signInUrlFor } from "@/lib/page-access";
 
-export function LoadingState({ label = "Loading…" }: { label?: string }) {
+/**
+ * `heading`: the state stands in for a whole page (the page gate, before the page itself may render), so its
+ * text is the page's h1 (FE-01), at the size of the text it is. Within a page, which has an h1 of its own, it is not.
+ */
+export function LoadingState({ label = "Loading…", heading = false }: { label?: string; heading?: boolean }) {
   return (
     <div className="state" role="status" aria-live="polite">
       <span className="spinner" aria-hidden="true" />
-      <span>{label}</span>
+      {heading ? <h1 className="state-label">{label}</h1> : <span>{label}</span>}
     </div>
   );
 }
@@ -25,12 +29,27 @@ export function EmptyState({ title, children }: { title: string; children?: Reac
   );
 }
 
-export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+/**
+ * `heading`: as for LoadingState, the title is the page's h1 when the state stands in for a whole page.
+ * `ref`: given one, the message can take focus from script (tabIndex -1, never a stop in the tab order), for a
+ * caller to move focus to it when the control the user was on is gone (FE-09). Focused, it is read out whole.
+ */
+export function ErrorState({
+  error,
+  onRetry,
+  heading = false,
+  ref,
+}: {
+  error: unknown;
+  onRetry?: () => void;
+  heading?: boolean;
+  ref?: Ref<HTMLDivElement>;
+}) {
   const pathname = usePathname();
   const view = presentError(error);
   return (
-    <div className="state state-error" role="alert">
-      <p className="state-title">{view.title}</p>
+    <div className="state state-error" role="alert" ref={ref} tabIndex={ref ? -1 : undefined}>
+      {heading ? <h1 className="state-title">{view.title}</h1> : <p className="state-title">{view.title}</p>}
       <p>{view.message}</p>
       {error instanceof ApiError && error.status >= 500 && error.requestId && (
         // The API's X-Request-ID: what support asks for, and what its logs and error reports carry (OBS-05).

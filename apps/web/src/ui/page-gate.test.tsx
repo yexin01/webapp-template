@@ -160,6 +160,53 @@ describe("page gate: a page that is not on the allowlist", () => {
   });
 });
 
+/**
+ * FE-01: a page has one h1. While the gate stands in for a protected page, its placeholder names what is
+ * happening with an h1 of its own; the page's own h1 replaces it, so a page never has none and never two.
+ */
+describe("page gate: one h1 in every state (FE-01)", () => {
+  // A new element each time, as `gated()` makes, so that a rerender renders the gate again.
+  const page = () => (
+    <PageGate>
+      <h1>Billing</h1>
+      <p>{PAGE}</p>
+    </PageGate>
+  );
+
+  it.each<[string, () => void, string]>([
+    ["Clerk is loading", () => clerkIs("loading"), "Loading…"],
+    ["a signed-out visitor is sent to sign-in", () => clerkIs("signed out"), "Redirecting to sign in…"],
+    ["Clerk cannot load", () => (clerk.status = "error"), "Sign-in unavailable"],
+  ])("has exactly one h1, the placeholder's, while %s", (_state, arrange, name) => {
+    arrange();
+    const { container } = render(page());
+    expect(screen.queryByText(PAGE)).toBeNull();
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName(name);
+  });
+
+  it("keeps the placeholder's h1 inside the region that announces it", () => {
+    render(page());
+    expect(screen.getByRole("status")).toContainElement(screen.getByRole("heading", { level: 1 }));
+  });
+
+  it("gives way to the page's own h1 once a signed-in user is let through, never showing both", () => {
+    const { container, rerender } = render(page());
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Loading…");
+    clerkIs("signed in");
+    rerender(page());
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Billing");
+  });
+
+  it("adds no heading of its own to a public page", () => {
+    navigation.pathname = "/";
+    const { container } = render(page());
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Billing");
+  });
+});
+
 describe("page gate: a public page", () => {
   it.each(["/", "/sign-in", "/sign-in/factor-one", "/sign-up", "/sign-up/verify-email-address"])(
     "is left alone in every state of Clerk: %s",

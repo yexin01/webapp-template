@@ -1,0 +1,947 @@
+import { configure, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing";
+import { IntegrationsPanel } from "@/features/integrations";
+import { LlmCheck } from "@/features/llm";
+import { ProjectsPanel } from "@/features/projects";
+import { Workspace } from "@/features/workspace";
+import type { Schemas } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
+import { accessibilityFindings } from "@/ui/axe.testing";
+
+/**
+ * An accessibility scan (axe, WCAG 2.2 A and AA: FE-01) of every feature panel in each state a person can
+ * reach: loading, empty, a list, each kind of failure, an action under way. The panels render through their
+ * public barrels, with the API and Clerk mocked as in their own tests. Page-level rules and color contrast are
+ * not judged here (ui/axe.testing.ts says why): the browser tier scans whole pages, and app/contrast.test.ts
+ * the colors.
+ */
+
+const api = vi.hoisted(() => ({
+  listProjects: vi.fn(),
+  createProject: vi.fn(),
+  deleteProject: vi.fn(),
+  llmCheck: vi.fn(),
+  integrations: vi.fn(),
+  runIntegrationCheck: vi.fn(),
+  entitlement: vi.fn(),
+  billingStatus: vi.fn(),
+  syncBilling: vi.fn(),
+  startCheckout: vi.fn(),
+  openPortal: vi.fn(),
+  proInsight: vi.fn(),
+}));
+const sendTestError = vi.hoisted(() => vi.fn());
+/** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
+const world = vi.hoisted(() => ({
+  clerk: { loaded: true, status: "ready" },
+  organization: null as { id: string; name: string } | null,
+  operator: false,
+  query: "",
+  analytics: "sent" as "sent" | "disabled",
+  // What the mocked useApi throws, for a panel that fails while it renders.
+  broken: undefined as unknown,
+}));
+
+vi.mock("@/lib/api/use-api", () => ({
+  useApi: () => {
+    if (world.broken !== undefined) throw world.broken;
+    return api;
+  },
+}));
+vi.mock("@clerk/nextjs", () => ({
+  useAuth: () => ({
+    isLoaded: world.clerk.loaded,
+    isSignedIn: true,
+    userId: "user_1",
+    sessionId: "sess_1",
+  }),
+  useClerk: () => ({ status: world.clerk.status }),
+  useOrganization: () => ({
+    isLoaded: world.clerk.loaded,
+    organization: world.organization,
+    membership: null,
+  }),
+}));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/dashboard",
+  useSearchParams: () => new URLSearchParams(world.query),
+}));
+vi.mock("@/lib/analytics", () => ({
+  track: vi.fn(),
+  analyticsEnabled: () => true,
+  sendTestEvent: () => world.analytics,
+}));
+vi.mock("@/lib/error-reporting", () => ({
+  reportError: vi.fn(),
+  errorReportingEnabled: () => true,
+  sendTestError,
+}));
+vi.mock("@/lib/diagnostics-access", () => ({ useDiagnosticsAccess: () => world.operator }));
+
+configure({ asyncUtilTimeout: 5000 });
+
+/** An answer that never arrives: the state while a request is under way. */
+const never = () => new Promise<never>(() => undefined);
+
+const project = (id: string, name: string): Schemas["Project"] => ({
+  id,
+  name,
+  created_at: "2026-10-01T00:00:00Z",
+  organization_scoped: false,
+});
+const page = (
+  items: Schemas["Project"][],
+  next: string | null = null,
+  can: Schemas["ProjectCapabilities"] = { create: true, delete: true },
+): Schemas["ProjectPage"] => ({ items, next_cursor: next, can });
+const readOnly = { create: false, delete: false };
+
+const serverError = new ApiError(500, "INTERNAL_ERROR", "Internal error.", "req_500");
+const unavailable = new ApiError(
+  503,
+  "DEPENDENCY_UNAVAILABLE",
+  "The service is down. Try again later.",
+  "req_503",
+);
+const signedOut = new ApiError(401, "UNAUTHENTICATED", "Token expired.", null);
+const forbidden = new ApiError(403, "FORBIDDEN", "You may not do this.", null);
+const needsPro = new ApiError(403, "ENTITLEMENT_REQUIRED", "This feature requires the Pro plan.", null);
+
+const connected: Schemas["LLMCheck"] = {
+  ok: true,
+  provider: "mock",
+  model: "mock-1",
+  latency_ms: 3,
+  error_code: null,
+};
+
+const report: Schemas["IntegrationsReport"] = {
+  environment: "local",
+  integrations: [
+    { key: "database", name: "PostgreSQL", mode: "local", details: ["Local server"] },
+    { key: "billing", name: "Stripe", mode: "sandbox", details: ["Pro prices configured: monthly, yearly"] },
+    { key: "llm", name: "LLM provider", mode: "mock", details: ["Mock provider"] },
+  ],
+};
+const checkResult = (
+  key: Schemas["IntegrationKey"],
+  patch: Partial<Schemas["IntegrationCheck"]> = {},
+): Schemas["IntegrationCheck"] => ({
+  key,
+  mode: "sandbox",
+  outcome: "passed",
+  summary: `${key} ok`,
+  latency_ms: 12,
+  error_code: null,
+  reference: null,
+  ...patch,
+});
+
+const free: Schemas["BillingStatus"] = {
+  plan: "free",
+  state: "none",
+  plan_key: null,
+  current_period_end: null,
+  cancels_at: null,
+  available_plans: ["pro_monthly", "pro_yearly"],
+  checkout_blocked: null,
+};
+const pro: Schemas["BillingStatus"] = {
+  ...free,
+  plan: "pro",
+  state: "active",
+  plan_key: "pro_monthly",
+  current_period_end: "2026-11-15T00:00:00Z",
+  checkout_blocked: "already_pro",
+};
+
+beforeEach(() => {
+  world.clerk = { loaded: true, status: "ready" };
+  world.organization = null;
+  world.operator = false;
+  world.query = "";
+  world.analytics = "sent";
+  world.broken = undefined;
+  api.listProjects.mockReset().mockResolvedValue(page([project("p1", "Alpha"), project("p2", "Beta")], "c2"));
+  api.createProject
+    .mockReset()
+    .mockImplementation(async (_orgId: string | null, name: string) => project("p9", name));
+  api.deleteProject.mockReset().mockResolvedValue(undefined);
+  api.llmCheck.mockReset().mockResolvedValue(connected);
+  api.integrations.mockReset().mockResolvedValue(report);
+  api.runIntegrationCheck
+    .mockReset()
+    .mockImplementation(async (key: Schemas["IntegrationKey"]) => checkResult(key));
+  api.entitlement.mockReset().mockResolvedValue({ context: "personal", plan: "free" });
+  api.billingStatus.mockReset().mockResolvedValue(free);
+  api.syncBilling.mockReset().mockResolvedValue(free);
+  api.startCheckout.mockReset();
+  api.openPortal.mockReset();
+  api.proInsight
+    .mockReset()
+    .mockResolvedValue({ message: "Your usage is steady.", generated_at: "2026-10-01T12:00:00Z" });
+  sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** A state: how a panel gets there, ending on its markup once what the state shows has appeared. */
+type State = [name: string, reach: () => Promise<Element>];
+
+/** Every state is scanned on its own, so a failure names the panel and the state. */
+function scanned(states: State[]) {
+  it.each(states)("%s", { timeout: 20_000 }, async (_name, reach) => {
+    const container = await reach();
+    // A state that rendered nothing would pass the scan for the wrong reason.
+    expect(container).not.toBeEmptyDOMElement();
+    expect(await accessibilityFindings(container)).toEqual([]);
+  });
+}
+
+const user = () => userEvent.setup();
+
+describe("projects panel", () => {
+  /** A 422 as the API sends it: its generic message, and what was wrong with one field. */
+  const rejected = (field: string, message: string) =>
+    new ApiError(422, "VALIDATION_FAILED", "The request body or parameters are invalid.", "req_422", {
+      fieldErrors: [{ location: "body", field, message, type: "value_error" }],
+    });
+  const showsProjects = async () => {
+    const { container } = render(<ProjectsPanel />);
+    await screen.findByText("Alpha");
+    return container;
+  };
+  /** The panel with its list shown and a name typed in the form. */
+  const typed = async (name: string) => {
+    const container = await showsProjects();
+    await user().type(screen.getByLabelText("New project name"), name);
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listProjects.mockReturnValue(never());
+        const { container } = render(<ProjectsPanel />);
+        await screen.findByText("Loading projects…");
+        return container;
+      },
+    ],
+    [
+      "waiting for Clerk to load",
+      async () => {
+        world.clerk = { loaded: false, status: "loading" };
+        const { container } = render(<ProjectsPanel />);
+        await screen.findByText("Loading projects…");
+        return container;
+      },
+    ],
+    [
+      "Clerk could not load",
+      async () => {
+        world.clerk = { loaded: false, status: "error" };
+        const { container } = render(<ProjectsPanel />);
+        await screen.findByText("Sign-in unavailable");
+        return container;
+      },
+    ],
+    [
+      "empty, with a form to create one",
+      async () => {
+        api.listProjects.mockResolvedValue(page([]));
+        const { container } = render(<ProjectsPanel />);
+        await screen.findByText("No projects yet");
+        return container;
+      },
+    ],
+    [
+      "empty, read only",
+      async () => {
+        api.listProjects.mockResolvedValue(page([], null, readOnly));
+        const { container } = render(<ProjectsPanel />);
+        await screen.findByText("No projects yet");
+        return container;
+      },
+    ],
+    ["a list with Load more", showsProjects],
+    [
+      "a list, read only",
+      async () => {
+        api.listProjects.mockResolvedValue(page([project("p1", "Alpha")], null, readOnly));
+        return showsProjects();
+      },
+    ],
+    [
+      "loading the next page",
+      async () => {
+        const container = await showsProjects();
+        api.listProjects.mockReturnValue(never());
+        await user().click(screen.getByRole("button", { name: "Load more" }));
+        await screen.findByRole("button", { name: "Loading…" });
+        return container;
+      },
+    ],
+    [
+      "the next page failed",
+      async () => {
+        const container = await showsProjects();
+        api.listProjects.mockRejectedValue(unavailable);
+        await user().click(screen.getByRole("button", { name: "Load more" }));
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+    [
+      "the first page failed with a server error",
+      async () => {
+        api.listProjects.mockRejectedValue(serverError);
+        const { container } = render(<ProjectsPanel />);
+        await screen.findByText("Reference: req_500");
+        return container;
+      },
+    ],
+    [
+      "the first page failed: signed out",
+      async () => {
+        api.listProjects.mockRejectedValue(signedOut);
+        const { container } = render(<ProjectsPanel />);
+        await screen.findByRole("link", { name: "Sign in" });
+        return container;
+      },
+    ],
+    [
+      "the first page failed: not allowed",
+      async () => {
+        api.listProjects.mockRejectedValue(forbidden);
+        const { container } = render(<ProjectsPanel />);
+        await screen.findByText("Not allowed");
+        return container;
+      },
+    ],
+    [
+      "the first page failed: Pro needed",
+      async () => {
+        api.listProjects.mockRejectedValue(needsPro);
+        const { container } = render(<ProjectsPanel />);
+        await screen.findByRole("link", { name: "See plans" });
+        return container;
+      },
+    ],
+    [
+      "a field error: no name",
+      async () => {
+        const container = await showsProjects();
+        await user().click(screen.getByRole("button", { name: "Create" }));
+        await screen.findByText("Enter a project name.");
+        return container;
+      },
+    ],
+    [
+      "a field error: a name that is too long",
+      async () => {
+        const container = await showsProjects();
+        await user().click(screen.getByLabelText("New project name"));
+        await user().paste("a".repeat(121));
+        await user().click(screen.getByRole("button", { name: "Create" }));
+        await screen.findByText("Use at most 120 characters.");
+        return container;
+      },
+    ],
+    [
+      "a field error: a name the server refused",
+      async () => {
+        api.createProject.mockRejectedValue(
+          new ApiError(422, "VALIDATION_FAILED", "A project with this name exists.", null),
+        );
+        const container = await typed("Alpha");
+        await user().click(screen.getByRole("button", { name: "Create" }));
+        await screen.findByText("A project with this name exists.");
+        return container;
+      },
+    ],
+    [
+      "a field error: what the server says about the name",
+      async () => {
+        api.createProject.mockRejectedValue(rejected("name", "String should have at most 120 characters"));
+        const container = await typed("Alpha");
+        await user().click(screen.getByRole("button", { name: "Create" }));
+        await screen.findByText("String should have at most 120 characters");
+        return container;
+      },
+    ],
+    [
+      "a form error: what the server says about anything but the name",
+      async () => {
+        api.createProject.mockRejectedValue(rejected("colour", "Extra inputs are not permitted"));
+        const container = await typed("Alpha");
+        await user().click(screen.getByRole("button", { name: "Create" }));
+        await screen.findByText("Extra inputs are not permitted");
+        return container;
+      },
+    ],
+    [
+      "creating",
+      async () => {
+        api.createProject.mockReturnValue(never());
+        const container = await typed("Gamma");
+        await user().click(screen.getByRole("button", { name: "Create" }));
+        await screen.findByRole("button", { name: "Creating…" });
+        return container;
+      },
+    ],
+    [
+      "created",
+      async () => {
+        const container = await typed("Gamma");
+        await user().click(screen.getByRole("button", { name: "Create" }));
+        await screen.findByText("Gamma");
+        return container;
+      },
+    ],
+    [
+      "a failed action: create",
+      async () => {
+        api.createProject.mockRejectedValue(serverError);
+        const container = await typed("Gamma");
+        await user().click(screen.getByRole("button", { name: "Create" }));
+        await screen.findByText("Reference: req_500");
+        return container;
+      },
+    ],
+    [
+      "deleting",
+      async () => {
+        api.deleteProject.mockReturnValue(never());
+        const container = await showsProjects();
+        await user().click(screen.getByRole("button", { name: "Delete Alpha" }));
+        await screen.findByRole("button", { name: "Deleting… Alpha" });
+        return container;
+      },
+    ],
+    [
+      "a failed action: delete",
+      async () => {
+        api.deleteProject.mockRejectedValue(serverError);
+        const container = await showsProjects();
+        await user().click(screen.getByRole("button", { name: "Delete Alpha" }));
+        await screen.findByText("Reference: req_500");
+        return container;
+      },
+    ],
+    [
+      "deleted",
+      async () => {
+        const container = await showsProjects();
+        await user().click(screen.getByRole("button", { name: "Delete Alpha" }));
+        await screen.findByText("Beta");
+        expect(screen.queryByText("Alpha")).toBeNull();
+        return container;
+      },
+    ],
+    [
+      "the panel failed to render",
+      async () => {
+        // React logs what a boundary catches.
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        world.broken = new Error("render failure");
+        const { container } = render(<ProjectsPanel />);
+        await screen.findByText("This part of the page failed to load. You can try again.");
+        return container;
+      },
+    ],
+  ]);
+
+  it("would fail the scan if the form lost its label", async () => {
+    const container = await showsProjects();
+    screen.getByText("New project name").remove();
+    expect(await accessibilityFindings(container)).toEqual([
+      expect.stringMatching(/^label: Form elements must have labels \(#/),
+    ]);
+  });
+});
+
+describe("LLM check", () => {
+  const ran = async () => {
+    const { container } = render(<LlmCheck />);
+    await user().click(screen.getByRole("button", { name: "Run check" }));
+    return container;
+  };
+
+  scanned([
+    ["idle", async () => render(<LlmCheck />).container],
+    [
+      "checking",
+      async () => {
+        api.llmCheck.mockReturnValue(never());
+        const container = await ran();
+        await screen.findByRole("button", { name: "Checking…" });
+        return container;
+      },
+    ],
+    [
+      "connected",
+      async () => {
+        const container = await ran();
+        await screen.findByText("Connected to mock (mock-1) in 3 ms.");
+        return container;
+      },
+    ],
+    [
+      "the provider answered with a failure",
+      async () => {
+        api.llmCheck.mockResolvedValue({ ...connected, ok: false, error_code: "auth_failed" });
+        const container = await ran();
+        await screen.findByText("Check failed for mock: auth_failed.");
+        return container;
+      },
+    ],
+    [
+      "checks turned off",
+      async () => {
+        api.llmCheck.mockResolvedValue({
+          ok: false,
+          provider: "none",
+          model: "",
+          latency_ms: 0,
+          error_code: "not_configured",
+        });
+        const container = await ran();
+        await screen.findByText(/LLM checks are turned off/);
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.llmCheck.mockRejectedValue(unavailable);
+        const container = await ran();
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "the card failed to render",
+      async () => {
+        // React logs what a boundary catches.
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        world.broken = new Error("render failure");
+        const { container } = render(<LlmCheck />);
+        await screen.findByText("This part of the page failed to load. You can try again.");
+        return container;
+      },
+    ],
+  ]);
+});
+
+describe("integrations panel", () => {
+  const loaded = async () => {
+    const { container } = render(<IntegrationsPanel />);
+    await screen.findByRole("heading", { name: "Stripe", level: 3 });
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.integrations.mockReturnValue(never());
+        const { container } = render(<IntegrationsPanel />);
+        await screen.findByText("Loading integrations…");
+        return container;
+      },
+    ],
+    ["the report, with the browser checks", loaded],
+    [
+      "diagnostics not available for the account",
+      async () => {
+        api.integrations.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found.", null));
+        const { container } = render(<IntegrationsPanel />);
+        await screen.findByText(/Diagnostics are not available/);
+        return container;
+      },
+    ],
+    [
+      "the report failed to load",
+      async () => {
+        api.integrations.mockRejectedValue(unavailable);
+        const { container } = render(<IntegrationsPanel />);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "running all checks",
+      async () => {
+        api.runIntegrationCheck.mockReturnValue(never());
+        const container = await loaded();
+        await user().click(screen.getByRole("button", { name: "Run all server checks" }));
+        await screen.findByRole("button", { name: "Running checks…" });
+        return container;
+      },
+    ],
+    [
+      "every kind of outcome",
+      async () => {
+        api.runIntegrationCheck.mockImplementation(async (key: Schemas["IntegrationKey"]) =>
+          key === "database"
+            ? checkResult(key)
+            : key === "billing"
+              ? checkResult(key, { outcome: "skipped", summary: "Billing is mocked." })
+              : checkResult(key, { outcome: "failed", error_code: "auth_failed", reference: "ref_1" }),
+        );
+        const container = await loaded();
+        await user().click(screen.getByRole("button", { name: "Run all server checks" }));
+        await screen.findByText("Failed");
+        expect(screen.getByText("Skipped")).toBeInTheDocument();
+        expect(screen.getByText("Passed")).toBeInTheDocument();
+        return container;
+      },
+    ],
+    [
+      "an unconfirmed send",
+      async () => {
+        api.runIntegrationCheck.mockResolvedValue(checkResult("billing", { outcome: "sent" }));
+        const container = await loaded();
+        await user().click(screen.getByRole("button", { name: "Run check for Stripe" }));
+        await screen.findByText("Sent (unconfirmed)");
+        return container;
+      },
+    ],
+    [
+      "a check request that failed",
+      async () => {
+        api.runIntegrationCheck.mockRejectedValue(new ApiError(429, "RATE_LIMITED", "Slow down.", null));
+        const container = await loaded();
+        await user().click(screen.getByRole("button", { name: "Run check for Stripe" }));
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+    [
+      "a browser analytics event sent",
+      async () => {
+        const container = await loaded();
+        await user().click(screen.getByRole("button", { name: "Send test event" }));
+        await screen.findByText(/Sent integration_test_sent/);
+        return container;
+      },
+    ],
+    [
+      "a browser analytics event skipped",
+      async () => {
+        world.analytics = "disabled";
+        const container = await loaded();
+        await user().click(screen.getByRole("button", { name: "Send test event" }));
+        await screen.findByText(/Browser analytics is disabled/);
+        return container;
+      },
+    ],
+    [
+      "sending a browser test error",
+      async () => {
+        sendTestError.mockReturnValue(never());
+        const container = await loaded();
+        await user().click(screen.getByRole("button", { name: "Send test error" }));
+        await screen.findByRole("button", { name: "Sending…" });
+        return container;
+      },
+    ],
+    [
+      "a browser test error sent",
+      async () => {
+        const container = await loaded();
+        await user().click(screen.getByRole("button", { name: "Send test error" }));
+        await screen.findByText("evt_1");
+        return container;
+      },
+    ],
+    [
+      "a browser test error that could not be sent",
+      async () => {
+        sendTestError.mockResolvedValue({ status: "sent", eventId: "evt_2", flushed: false });
+        const container = await loaded();
+        await user().click(screen.getByRole("button", { name: "Send test error" }));
+        await screen.findByText(/could not send it within 3 seconds/);
+        return container;
+      },
+    ],
+    [
+      "a browser test error skipped",
+      async () => {
+        sendTestError.mockResolvedValue({ status: "disabled" });
+        const container = await loaded();
+        await user().click(screen.getByRole("button", { name: "Send test error" }));
+        await screen.findByText(/Browser error reporting is disabled/);
+        return container;
+      },
+    ],
+    [
+      "the panel failed to render",
+      async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        world.broken = new Error("render failure");
+        const { container } = render(<IntegrationsPanel />);
+        await screen.findByText("This part of the page failed to load. You can try again.");
+        return container;
+      },
+    ],
+  ]);
+});
+
+describe("workspace", () => {
+  scanned([
+    [
+      "waiting for Clerk to load",
+      async () => {
+        world.clerk = { loaded: false, status: "loading" };
+        const { container } = render(<Workspace />);
+        await screen.findByText("Loading workspace…");
+        return container;
+      },
+    ],
+    [
+      "Clerk could not load",
+      async () => {
+        world.clerk = { loaded: false, status: "error" };
+        const { container } = render(<Workspace />);
+        await screen.findByText("Sign-in unavailable");
+        return container;
+      },
+    ],
+    [
+      "the personal workspace on the Free plan",
+      async () => {
+        const { container } = render(<Workspace />);
+        await screen.findByText("Alpha");
+        await screen.findByText("Free");
+        return container;
+      },
+    ],
+    [
+      "an organization on the Pro plan",
+      async () => {
+        world.organization = { id: "org_1", name: "Acme" };
+        api.entitlement.mockResolvedValue({ context: "organization", plan: "pro" });
+        const { container } = render(<Workspace />);
+        await screen.findByRole("heading", { name: "Acme", level: 1 });
+        await screen.findByText("Pro");
+        return container;
+      },
+    ],
+    [
+      "an operator, who also sees the LLM check",
+      async () => {
+        world.operator = true;
+        const { container } = render(<Workspace />);
+        await screen.findByRole("heading", { name: "LLM connectivity" });
+        await screen.findByText("Alpha");
+        return container;
+      },
+    ],
+    [
+      "the plan lookup failed",
+      async () => {
+        api.entitlement.mockRejectedValue(unavailable);
+        const { container } = render(<Workspace />);
+        await screen.findByText("Alpha");
+        await screen.findByText("Free");
+        return container;
+      },
+    ],
+  ]);
+});
+
+describe("billing", () => {
+  const status = (patch: Partial<Schemas["BillingStatus"]>, base = free) => ({ ...base, ...patch });
+  /** The billing page once the server has answered with `answer`. */
+  const billing =
+    (answer: Schemas["BillingStatus"], heading = "Current plan") =>
+    async () => {
+      api.billingStatus.mockResolvedValue(answer);
+      const { container } = render(<BillingPanel />);
+      await screen.findByRole("heading", { name: heading, level: 2 });
+      return container;
+    };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.billingStatus.mockReturnValue(never());
+        const { container } = render(<BillingPanel />);
+        await screen.findByText("Loading billing…");
+        return container;
+      },
+    ],
+    [
+      "the status failed to load",
+      async () => {
+        api.billingStatus.mockRejectedValue(unavailable);
+        const { container } = render(<BillingPanel />);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    ["the Free plan, with both paid plans", billing(free)],
+    ["the Free plan, with no paid plan configured", billing(status({ available_plans: [] }))],
+    ["a Pro plan that renews", billing(pro)],
+    [
+      "a Pro plan that is canceled",
+      billing(status({ state: "canceling", cancels_at: "2026-12-01T00:00:00Z" }, pro)),
+    ],
+    [
+      "a payment that failed",
+      billing(status({ state: "past_due", checkout_blocked: "payment_required" }, pro)),
+    ],
+    [
+      "a payment that is required",
+      billing(status({ state: "payment_required", checkout_blocked: "payment_required" })),
+    ],
+    [
+      "a payment being confirmed",
+      billing(status({ state: "processing", checkout_blocked: "payment_pending" })),
+    ],
+    [
+      "a subscription that matches no plan",
+      billing(status({ state: "unrecognized", checkout_blocked: "subscription_exists" })),
+    ],
+    ["a plan that ended", billing(status({ state: "canceled" }))],
+    ["a subscription that exists", billing(status({ checkout_blocked: "subscription_exists" }))],
+    [
+      "back from a canceled checkout",
+      async () => {
+        world.query = "checkout=canceled";
+        return billing(free)();
+      },
+    ],
+    [
+      "redirecting to checkout",
+      async () => {
+        api.startCheckout.mockReturnValue(never());
+        const container = await billing(free)();
+        await user().click(screen.getByRole("button", { name: "Pro — monthly" }));
+        await screen.findByRole("button", { name: "Redirecting…" });
+        return container;
+      },
+    ],
+    [
+      "opening the billing portal",
+      async () => {
+        api.openPortal.mockReturnValue(never());
+        const container = await billing(pro)();
+        await user().click(screen.getByRole("button", { name: "Manage billing" }));
+        await screen.findByRole("button", { name: "Opening…" });
+        return container;
+      },
+    ],
+    [
+      "checkout failed",
+      async () => {
+        api.startCheckout.mockRejectedValue(unavailable);
+        const container = await billing(free)();
+        await user().click(screen.getByRole("button", { name: "Pro — monthly" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    ["the Free plan badge", async () => render(<PlanBadge plan="free" />).container],
+    ["the Pro plan badge", async () => render(<PlanBadge plan="pro" />).container],
+    ["the paywall for a person", async () => render(<Paywall feature="pro_insight" />).container],
+    [
+      "the paywall inside an organization",
+      async () => render(<Paywall feature="pro_insight" inOrganization />).container,
+    ],
+  ]);
+
+  describe("a Pro feature", () => {
+    scanned([
+      [
+        "loading",
+        async () => {
+          api.proInsight.mockReturnValue(never());
+          const { container } = render(<ProFeature />);
+          await screen.findByRole("status");
+          return container;
+        },
+      ],
+      [
+        "the insight",
+        async () => {
+          const { container } = render(<ProFeature />);
+          await screen.findByText("Your usage is steady.");
+          return container;
+        },
+      ],
+      [
+        "the request failed",
+        async () => {
+          api.proInsight.mockRejectedValue(unavailable);
+          const { container } = render(<ProFeature />);
+          await screen.findByText("Reference: req_503");
+          return container;
+        },
+      ],
+      [
+        "the paywall for a person",
+        async () => {
+          api.proInsight.mockRejectedValue(needsPro);
+          const { container } = render(<ProFeature />);
+          await screen.findByRole("heading", { name: "Upgrade to Pro" });
+          return container;
+        },
+      ],
+      [
+        "the paywall inside an organization",
+        async () => {
+          world.organization = { id: "org_1", name: "Acme" };
+          api.proInsight.mockRejectedValue(needsPro);
+          const { container } = render(<ProFeature />);
+          await screen.findByText(/needs your own Pro plan/);
+          return container;
+        },
+      ],
+    ]);
+  });
+
+  describe("the checkout confirmation", () => {
+    scanned([
+      [
+        "waiting",
+        async () => {
+          api.billingStatus.mockReturnValue(never());
+          const { container } = render(<CheckoutConfirmation />);
+          await screen.findByText("Waiting for payment confirmation…");
+          return container;
+        },
+      ],
+      [
+        "confirmed",
+        async () => {
+          api.billingStatus.mockResolvedValue(pro);
+          const { container } = render(<CheckoutConfirmation />);
+          await screen.findByText(/You are now on Pro/);
+          return container;
+        },
+      ],
+      [
+        "taking longer than usual",
+        async () => {
+          vi.useFakeTimers();
+          api.billingStatus.mockResolvedValue(free);
+          const { container } = render(<CheckoutConfirmation />);
+          // The page gives up on its own clock: 30 s from the load. axe needs real timers to run.
+          await vi.advanceTimersByTimeAsync(30_000);
+          vi.useRealTimers();
+          await screen.findByText(/taking longer than usual/);
+          return container;
+        },
+      ],
+    ]);
+  });
+});

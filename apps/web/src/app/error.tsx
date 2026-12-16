@@ -1,18 +1,19 @@
 "use client";
 
-import * as Sentry from "@sentry/nextjs";
 import { useEffect } from "react";
+
+import { reportError } from "@/lib/error-reporting";
 
 /** Route-level failure isolation (FE-08). Details are reported, never shown. */
 export default function RouteError({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
+  retry: () => void;
 }) {
   useEffect(() => {
-    Sentry.captureException(error);
+    reportError(error);
   }, [error]);
 
   return (
@@ -20,7 +21,7 @@ export default function RouteError({
       <h1>Something went wrong</h1>
       <p>This part of the page failed to load. You can try again.</p>
       {error.digest && <p className="muted">Reference: {error.digest}</p>}
-      <button type="button" className="button" onClick={reset}>
+      <button type="button" className="button" onClick={() => retry()}>
         Try again
       </button>
     </section>

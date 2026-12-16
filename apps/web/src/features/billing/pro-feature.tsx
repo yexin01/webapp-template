@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import type { ReactNode } from "react";
 
 import { ApiError } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
@@ -14,20 +14,50 @@ import { Paywall } from "./paywall";
 export function ProFeature() {
   const api = useApi();
   const { isLoaded, orgId } = useActiveTenant();
-  const fetchInsight = useCallback(() => api.proInsight(orgId), [api, orgId]);
-  const { data, error, reload } = useResource(fetchInsight, `pro:${orgId ?? "personal"}`);
+  // The key names the tenant: a switch, or leaving the page, aborts the read it no longer wants.
+  const readInsight = (signal: AbortSignal) => api.proInsight(orgId, { signal });
+  const { data, error, reload } = useResource(readInsight, `pro:${orgId ?? "personal"}`);
 
   if (error instanceof ApiError && error.code === "ENTITLEMENT_REQUIRED") {
-    return <Paywall feature="pro_insight" inOrganization={orgId !== null} />;
+    return (
+      <ProPage>
+        <Paywall feature="pro_insight" inOrganization={orgId !== null} />
+      </ProPage>
+    );
   }
   // Checked before isLoaded: until Clerk loads, the only error is that it never did.
-  if (error) return <ErrorState error={error} onRetry={reload} />;
-  if (!isLoaded || !data) return <LoadingState />;
+  if (error) {
+    return (
+      <ProPage>
+        <ErrorState error={error} onRetry={reload} />
+      </ProPage>
+    );
+  }
+  if (!isLoaded || !data) {
+    return (
+      <ProPage>
+        <LoadingState />
+      </ProPage>
+    );
+  }
   return (
-    <section className="card" aria-labelledby="pro-title">
-      <h1 id="pro-title">Pro insight</h1>
-      <p>{data.message}</p>
-      <p className="muted">Generated {new Date(data.generated_at).toLocaleString()}</p>
-    </section>
+    <ProPage>
+      <div className="card">
+        <p>{data.message}</p>
+        <p className="muted">Generated {new Date(data.generated_at).toLocaleString()}</p>
+      </div>
+    </ProPage>
+  );
+}
+
+/** The page's frame in every state: its one h1 (FE-01), then the state itself. The paywall's heading is an h2. */
+function ProPage({ children }: { children: ReactNode }) {
+  return (
+    <div className="stack">
+      <div className="page-heading">
+        <h1>Pro insight</h1>
+      </div>
+      {children}
+    </div>
   );
 }

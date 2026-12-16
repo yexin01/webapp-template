@@ -1,199 +1,94 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
-import { useCallback, useId, useRef, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
-import type { Schemas } from "@/lib/api/client";
-import { ApiError, isInputError, presentError } from "@/lib/api/errors";
+import { submissionKeys } from "@/lib/api/client";
+import type { FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
-import { useActiveTenant } from "@/lib/use-active-tenant";
-import { reloadPage, useClerkUnavailable, useResource } from "@/lib/use-resource";
+import { usePagedList } from "@/lib/use-paged-list";
+import { PanelBoundary } from "@/ui/panel-boundary";
 import { EmptyState, ErrorState, LoadingState } from "@/ui/state-views";
-import { focusIn, useFocusAfterRender } from "@/ui/use-focus-after-render";
-
-type Project = Schemas["Project"];
-/** A failed action, shown through the shared error view (FE-10) rather than on the name field. */
-type ActionError = { error: unknown; retry?: () => void };
+import { TenantScope } from "@/ui/tenant-scope";
+import { FormError, inputErrors, TextField } from "@/ui/text-field";
+import { useAction } from "@/ui/use-action";
+import { useListPanel } from "@/ui/use-list-panel";
 
 const MAX_NAME = 120;
+/** Nothing is wrong with what was entered. */
+const NO_ERRORS: FormErrors<"name"> = { fields: {}, form: null };
+const aboutName = (message: string): FormErrors<"name"> => ({ fields: { name: message }, form: null });
 
 /**
  * Projects in the active tenant. The create form and Delete are shown from the list's `can`, the API's
- * decision; no role is read here (ARCH-03). Remounts per signed-in user and tenant, so nothing the
- * previous user or tenant loaded or created stays on screen after a switch.
+ * decision; no role is read here (ARCH-03). Mounts anew per signed-in user and tenant, so nothing the
+ * previous user or tenant loaded or created stays on screen after a switch. A failure while rendering
+ * shows a message in its place, and the rest of the page stays (FE-08).
  */
 export function ProjectsPanel() {
-  const { userId } = useAuth();
-  const { isLoaded, orgId } = useActiveTenant();
-  const clerkUnavailable = useClerkUnavailable();
-  if (!isLoaded) {
-    return clerkUnavailable ? (
-      <ErrorState error={ApiError.authUnavailable()} onRetry={reloadPage} />
-    ) : (
-      <LoadingState label="Loading projects…" />
-    );
-  }
-  return <ProjectList key={`${userId}:${orgId ?? "personal"}`} orgId={orgId} />;
+  return (
+    <TenantScope loading="Loading projects…">
+      {(orgId) => (
+        <PanelBoundary>
+          <ProjectList orgId={orgId} />
+        </PanelBoundary>
+      )}
+    </TenantScope>
+  );
 }
 
 function ProjectList({ orgId }: { orgId: string | null }) {
   const api = useApi();
-  const inputId = useId();
-  const errorId = useId();
   const rowId = useId();
-  const fetchFirstPage = useCallback(() => api.listProjects(orgId), [api, orgId]);
-  const first = useResource(fetchFirstPage, `projects:${orgId ?? "personal"}`);
-  const [added, setAdded] = useState<Project[]>([]);
-  const [more, setMore] = useState<Project[]>([]);
-  const [moreCursor, setMoreCursor] = useState<string | null | undefined>(undefined);
-  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
-  const [deleting, setDeleting] = useState<ReadonlySet<string>>(new Set());
-  const [loadingMore, setLoadingMore] = useState(false);
+  // The signal stops a read the list no longer needs: a tenant or user switch, Try again, or leaving the page.
+  const list = usePagedList(`projects:${orgId ?? "personal"}`, {
+    fetchFirst: (signal) => api.listProjects(orgId, null, { signal }),
+    fetchNext: (cursor, signal) => api.listProjects(orgId, cursor, { signal }),
+  });
+  const panel = useListPanel(list, (project) => api.deleteProject(orgId, project.id));
+  const { headingRef, loadMoreRef, failureRef } = panel;
   const [name, setName] = useState("");
-  // Only problems with the entered name; they mark the field invalid.
-  const [formError, setFormError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<ActionError | null>(null);
-  const [busy, setBusy] = useState(false);
-  // Results for screen readers (FE-09), in a live region that stays mounted so each one is read.
-  const [announcement, setAnnouncement] = useState("");
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const loadMoreRef = useRef<HTMLButtonElement>(null);
-  const actionErrorRef = useRef<HTMLDivElement>(null);
-  const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
-  const focusAfterRender = useFocusAfterRender();
+  // Only problems with what was entered: next to the name, which they mark invalid, or for the form as a whole.
+  const [errors, setErrors] = useState(NO_ERRORS);
+  // One Idempotency-Key per submission: Create pressed again for the same name after a failure sends the same key,
+  // so a project the failed attempt did create is not created twice (API-05).
+  const [keys] = useState(() => submissionKeys());
+  const create = useAction((trimmed: string) => {
+    setErrors(NO_ERRORS);
+    panel.clear();
+    return api.createProject(orgId, trimmed, keys.keyFor(trimmed));
+  });
 
   // The first page's decision holds for the pages after it; with no answer yet, nothing is offered.
+  const { first, items } = list;
   const can = first.data?.can;
-  // A project created here can come back on a later page: list it once.
-  const listed = new Set<string>();
-  const items = [...added, ...(first.data?.items ?? []), ...more].filter((p) => {
-    const show = !removed.has(p.id) && !listed.has(p.id);
-    listed.add(p.id);
-    return show;
-  });
-  const cursor = moreCursor === undefined ? (first.data?.next_cursor ?? null) : moreCursor;
-
-  async function loadMore() {
-    if (!cursor) return;
-    // Load more is disabled while loading, and Try again goes away; either may hold focus.
-    const origin = focusIn(loadMoreRef.current, actionErrorRef.current);
-    setLoadingMore(true);
-    setActionError(null);
-    try {
-      const page = await api.listProjects(orgId, cursor);
-      setMore((prev) => [...prev, ...page.items]);
-      setMoreCursor(page.next_cursor);
-      const firstNew = page.items[0];
-      if (origin) {
-        focusAfterRender(
-          () =>
-            page.next_cursor
-              ? loadMoreRef.current
-              : (firstNew && deleteButtons.current.get(firstNew.id)) || headingRef.current,
-          origin,
-        );
-      }
-    } catch (error) {
-      // A cursor the server refuses fails the same way when sent again: Load more goes, and
-      // Try again starts over from the first page.
-      const cursorRefused = error instanceof ApiError && error.code === "INVALID_REQUEST";
-      if (cursorRefused) setMoreCursor(null);
-      setActionError({ error, retry: cursorRefused ? retry : () => void loadMore() });
-      if (origin) {
-        focusAfterRender(
-          () =>
-            cursorRefused
-              ? (actionErrorRef.current?.querySelector("button") ?? headingRef.current)
-              : loadMoreRef.current,
-          origin,
-        );
-      }
-    } finally {
-      setLoadingMore(false);
-    }
-  }
-
-  function retry() {
-    // Try again goes away with the error it belongs to.
-    headingRef.current?.focus();
-    setAdded([]);
-    setMore([]);
-    setMoreCursor(undefined);
-    setRemoved(new Set());
-    setActionError(null);
-    first.reload();
-  }
 
   async function onCreate(event: FormEvent) {
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) {
-      setFormError("Enter a project name.");
+      setErrors(aboutName("Enter a project name."));
       return;
     }
     // Characters as the server counts them (code points): an emoji is one, not two.
     if ([...trimmed].length > MAX_NAME) {
-      setFormError(`Use at most ${MAX_NAME} characters.`);
+      setErrors(aboutName(`Use at most ${MAX_NAME} characters.`));
       return;
     }
-    setBusy(true);
-    setFormError(null);
-    setActionError(null);
-    setAnnouncement("");
-    try {
-      const created = await api.createProject(orgId, trimmed);
-      setAdded((prev) => [created, ...prev]);
+    const result = await create.run(trimmed);
+    if (!result) return;
+    if (result.ok) {
+      keys.succeeded();
+      list.add(result.value);
       setName("");
-      setAnnouncement(`Created “${created.name}”.`);
-    } catch (error) {
-      // The name stays in the field, so nothing is lost if the session expired (FE-04).
-      if (isInputError(error)) setFormError(presentError(error).message);
-      else setActionError({ error });
-    } finally {
-      setBusy(false);
+      panel.announce(`Created “${result.value.name}”.`);
+      return;
     }
-  }
-
-  /** Takes a deleted project off the list, moving focus to its neighbor if its button had it. */
-  function removeProject(project: Project, origin: Element | null) {
-    const index = items.findIndex((p) => p.id === project.id);
-    const neighbor = index === -1 ? undefined : (items[index + 1] ?? items[index - 1]);
-    setRemoved((prev) => new Set(prev).add(project.id));
-    setAnnouncement(`Deleted “${project.name}”.`);
-    if (origin) {
-      focusAfterRender(
-        () => (neighbor && deleteButtons.current.get(neighbor.id)) || headingRef.current,
-        origin,
-      );
-    }
-  }
-
-  async function onDelete(project: Project) {
-    if (deleting.has(project.id)) return;
-    if (!window.confirm(`Delete “${project.name}”? This cannot be undone.`)) return;
-    // The button is disabled while the request runs, then removed.
-    const origin = focusIn(deleteButtons.current.get(project.id));
-    setDeleting((prev) => new Set(prev).add(project.id));
-    setActionError(null);
-    setAnnouncement("");
-    try {
-      await api.deleteProject(orgId, project.id);
-      removeProject(project, origin);
-    } catch (error) {
-      // Already gone (another tab or member deleted it): what the user asked for is done.
-      if (error instanceof ApiError && error.code === "NOT_FOUND") {
-        removeProject(project, origin);
-      } else {
-        setActionError({ error });
-        if (origin) focusAfterRender(() => deleteButtons.current.get(project.id), origin);
-      }
-    } finally {
-      setDeleting((prev) => {
-        const next = new Set(prev);
-        next.delete(project.id);
-        return next;
-      });
-    }
+    // What the server said about the name goes next to it, the rest about the input to the form; any
+    // other failure to the shared error view. The name stays in the field, so nothing is lost if the session
+    // expired (FE-04).
+    const placed = inputErrors(result.error, ["name"], "name");
+    if (placed) setErrors(placed);
+    else panel.fail(result.error);
   }
 
   return (
@@ -203,40 +98,34 @@ function ProjectList({ orgId }: { orgId: string | null }) {
       </h2>
       {can?.create && (
         <form className="inline-form" onSubmit={onCreate} noValidate>
-          <label htmlFor={inputId}>New project name</label>
-          <div className="inline-form-row">
-            <input
-              id={inputId}
-              value={name}
-              // In UTF-16 units: room for MAX_NAME characters of any kind; onCreate checks the count.
-              maxLength={MAX_NAME * 2}
-              onChange={(e) => setName(e.target.value)}
-              aria-invalid={formError ? true : undefined}
-              aria-describedby={formError ? errorId : undefined}
-              autoComplete="off"
-            />
-            <button type="submit" className="button button-primary" disabled={busy}>
-              {busy ? "Creating…" : "Create"}
+          <TextField
+            label="New project name"
+            value={name}
+            onChange={setName}
+            error={errors.fields.name}
+            // In UTF-16 units: room for MAX_NAME characters of any kind; onCreate checks the count.
+            maxLength={MAX_NAME * 2}
+            autoComplete="off"
+          >
+            <button type="submit" className="button button-primary" disabled={create.pending}>
+              {create.pending ? "Creating…" : "Create"}
             </button>
-          </div>
-          {formError && (
-            <p id={errorId} className="field-error" role="alert">
-              {formError}
-            </p>
-          )}
+          </TextField>
+          <FormError message={errors.form} />
         </form>
       )}
+      {/* Stays mounted, so each result is read. */}
       <p className="visually-hidden" role="status" aria-live="polite">
-        {announcement}
+        {panel.announcement}
       </p>
-      {actionError && (
-        <div ref={actionErrorRef}>
-          <ErrorState error={actionError.error} onRetry={actionError.retry} />
+      {panel.failure && (
+        <div ref={failureRef}>
+          <ErrorState error={panel.failure.error} onRetry={panel.failure.retry} />
         </div>
       )}
 
       {first.loading && <LoadingState label="Loading projects…" />}
-      {first.error !== undefined && <ErrorState error={first.error} onRetry={retry} />}
+      {first.error !== undefined && <ErrorState error={first.error} onRetry={panel.startOver} />}
       {first.data && items.length === 0 && (
         <EmptyState title="No projects yet">
           {can?.create && <p>Create your first project above.</p>}
@@ -251,36 +140,30 @@ function ProjectList({ orgId }: { orgId: string | null }) {
               {can?.delete && (
                 // Named "Delete <name>" through aria-labelledby: error reports copy aria-label, never text.
                 <button
-                  ref={(button) => {
-                    if (!button) return;
-                    deleteButtons.current.set(project.id, button);
-                    return () => {
-                      deleteButtons.current.delete(project.id);
-                    };
-                  }}
+                  ref={panel.deleteButton(project.id)}
                   id={`${rowId}-delete-${index}`}
                   type="button"
                   className="button button-small"
                   aria-labelledby={`${rowId}-delete-${index} ${rowId}-name-${index}`}
-                  disabled={deleting.has(project.id)}
-                  onClick={() => void onDelete(project)}
+                  disabled={panel.isDeleting(project.id)}
+                  onClick={() => void panel.deleteItem(project)}
                 >
-                  {deleting.has(project.id) ? "Deleting…" : "Delete"}
+                  {panel.isDeleting(project.id) ? "Deleting…" : "Delete"}
                 </button>
               )}
             </li>
           ))}
         </ul>
       )}
-      {first.data && cursor && (
+      {first.data && list.cursor && (
         <button
           ref={loadMoreRef}
           type="button"
           className="button"
-          onClick={() => void loadMore()}
-          disabled={loadingMore}
+          onClick={() => void panel.loadMore()}
+          disabled={list.loadingMore}
         >
-          {loadingMore ? "Loading…" : "Load more"}
+          {list.loadingMore ? "Loading…" : "Load more"}
         </button>
       )}
     </section>

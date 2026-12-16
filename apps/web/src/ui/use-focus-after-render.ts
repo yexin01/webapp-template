@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type Target = () => HTMLElement | null | undefined;
 type Move = { target: Target; origin: Element };
@@ -13,9 +13,14 @@ type Move = { target: Target; origin: Element };
  * `origin` is the element that had focus when the action started. Focus moves
  * only if it is still there or has fallen to the page, never away from where
  * the user has moved it while the action ran.
+ *
+ * Asking for a move also renders once more, so the move never waits for some
+ * unrelated render: a caller that awaited its result may ask after the render
+ * that shows the result has already committed.
  */
 export function useFocusAfterRender(): (target: Target, origin: Element) => void {
   const pending = useRef<Move | null>(null);
+  const [, setAsked] = useState(0);
   useEffect(() => {
     const move = pending.current;
     if (!move) return;
@@ -25,6 +30,7 @@ export function useFocusAfterRender(): (target: Target, origin: Element) => void
   });
   return useCallback((target: Target, origin: Element) => {
     pending.current = { target, origin };
+    setAsked((asked) => asked + 1);
   }, []);
 }
 

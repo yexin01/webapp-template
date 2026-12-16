@@ -74,9 +74,15 @@ describe("signInUrlFor (SEC-14)", () => {
     ["", "", "/"],
     ["/ok\n/evil", "", "/"],
     ["/ok\t/evil", "", "/"],
+    ["/ok\u007f/evil", "", "/"],
+    // A space is no control character: the path is kept, and sent encoded.
+    ["/a b", "", "/a b"],
     // A query string that cannot be sent as it is gives way to the path.
     ["/ok", "?x=\r\ny", "/ok"],
     ["/ok", `?${"x".repeat(2000)}`, "/ok"],
+    // The bound is 1024 characters, the query string included: at it the query is kept, one past it is dropped.
+    ["/ok", `?${"x".repeat(1020)}`, `/ok?${"x".repeat(1020)}`],
+    ["/ok", `?${"x".repeat(1021)}`, "/ok"],
     [`/${"p".repeat(2000)}`, "?a=1", "/"],
   ])("sends %j with %j back to %j", (pathname, search, returnTo) => {
     const url = signInUrlFor(pathname, search);
@@ -84,6 +90,10 @@ describe("signInUrlFor (SEC-14)", () => {
     // Whatever came in, the browser lands on this origin after signing in.
     const target = new URL(url, ORIGIN).searchParams.get("redirect_url") ?? "";
     expect(new URL(target, ORIGIN).origin).toBe(ORIGIN);
+  });
+
+  it("takes the query string as optional: a path alone comes back alone", () => {
+    expect(signInUrlFor("/dashboard")).toBe("/sign-in?redirect_url=%2Fdashboard");
   });
 });
 

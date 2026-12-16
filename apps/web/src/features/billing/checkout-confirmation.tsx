@@ -58,14 +58,17 @@ function Confirmation({ expired }: { expired: boolean }) {
   const [state, setState] = useState<View>("waiting");
 
   useEffect(() => {
-    // One polling chain per effect run. Cleanup (navigation, or StrictMode's
-    // remount) stops it on every path: no state update and no further request.
+    // One polling chain per effect run. Cleanup (navigation, an account switch, or
+    // StrictMode's remount) stops it on every path: the read under way is aborted,
+    // and no state update and no further request follow. An aborted read lands in
+    // the catch below with the chain already stopped, so it is neither shown nor retried.
     let cancelled = false;
     let timer: number | undefined;
+    const reads = new AbortController();
     const deadline = Date.now() + BUDGET_MS;
     async function poll() {
       try {
-        const status = await api.billingStatus();
+        const status = await api.billingStatus({ signal: reads.signal });
         if (cancelled) return;
         if (status.plan === "pro") {
           confirm();
@@ -78,10 +81,15 @@ function Confirmation({ expired }: { expired: boolean }) {
       if (Date.now() + INTERVAL_MS >= deadline) setState("delayed");
       else timer = window.setTimeout(() => void poll(), INTERVAL_MS);
     }
-    function confirm() {
+    function stop() {
       cancelled = true;
+      reads.abort();
       window.clearTimeout(timer);
       window.clearTimeout(syncTimer);
+    }
+    function confirm() {
+      // A read still under way (the server's re-read confirmed first) is no longer wanted.
+      stop();
       setState("confirmed");
     }
     // Once, after the short wait. Any failure (rate limit, busy, outage) falls through to the polling.
@@ -92,11 +100,7 @@ function Confirmation({ expired }: { expired: boolean }) {
       );
     }, SYNC_AFTER_MS);
     void poll();
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-      window.clearTimeout(syncTimer);
-    };
+    return stop;
   }, [api]);
 
   // The page gives up on time even while a request is still pending; a late "pro" answer still confirms.

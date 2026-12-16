@@ -26,6 +26,8 @@ const server = vi.hoisted(() => ({
   entitlementFails: false,
   // An answer that has not arrived yet, by organization: the lookup waits for it.
   holdEntitlement: {} as Record<string, Promise<void>>,
+  // The signal each plan lookup was given, in order.
+  entitlementSignals: [] as (AbortSignal | undefined)[],
 }));
 // What Clerk says about the active organization and the user's role there.
 const clerk = vi.hoisted(() => ({
@@ -49,8 +51,9 @@ vi.mock("@/lib/api/client", async (importOriginal) => {
     createApiClient: (token: () => Promise<string | null>) => {
       const caller = async () => ((await token()) ?? "").replace("token-for-", "") as User;
       return {
-        entitlement: async (orgId: string | null) => {
+        entitlement: async (orgId: string | null, readOptions?: { signal?: AbortSignal }) => {
           server.entitlementCalls += 1;
+          server.entitlementSignals.push(readOptions?.signal);
           const user = await caller();
           if (orgId !== null) await server.holdEntitlement[orgId];
           if (server.entitlementFails) throw new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", null);
@@ -85,6 +88,7 @@ beforeEach(() => {
   server.orgPlans = {};
   server.entitlementFails = false;
   server.holdEntitlement = {};
+  server.entitlementSignals = [];
   server.projects = {
     user_a: [
       {
@@ -165,6 +169,22 @@ describe("workspace", () => {
     answer();
     expect(await screen.findByText("Free")).toBeInTheDocument();
     expect(screen.queryByText("Pro")).toBeNull();
+  });
+
+  it("aborts the previous organization's plan lookup after a switch, and shows no error for it", async () => {
+    clerk.organization = { id: "org_a", name: "Acme" };
+    server.orgPlans = { org_a: "pro", org_b: "free" };
+    // Acme's answer never comes: the lookup is still under way at the switch.
+    server.holdEntitlement = { org_a: new Promise<void>(() => undefined) };
+    const { rerender } = render(<Workspace />);
+    expect(await screen.findByRole("heading", { name: "Acme" })).toBeInTheDocument();
+    expect(server.entitlementSignals.map((signal) => signal?.aborted)).toEqual([false]);
+
+    clerk.organization = { id: "org_b", name: "Beta" };
+    rerender(<Workspace />);
+    expect(await screen.findByText("Free")).toBeInTheDocument();
+    expect(server.entitlementSignals.map((signal) => signal?.aborted)).toEqual([true, false]);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows a plan lookup that failed as Free, never as Pro, and still shows the projects", async () => {

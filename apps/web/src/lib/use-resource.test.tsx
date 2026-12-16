@@ -160,4 +160,126 @@ describe("useResource", () => {
     act(() => result.current.reload());
     await waitFor(() => expect(result.current.data).toBe("ok"));
   });
+
+  it("fetches once per key, even when the fetcher is a new function on every render", async () => {
+    const calls = vi.fn();
+    const { result, rerender } = renderHook(() =>
+      useResource(() => {
+        calls();
+        return Promise.resolve("data");
+      }, "k"),
+    );
+    await waitFor(() => expect(result.current.data).toBe("data"));
+    rerender();
+    rerender();
+    await act(async () => undefined);
+    expect(calls).toHaveBeenCalledOnce();
+  });
+
+  it("calls the fetcher of the latest render when the key changes", async () => {
+    const forA = vi.fn().mockResolvedValue("A");
+    const forB = vi.fn().mockResolvedValue("B");
+    const { result, rerender } = renderHook(({ f, k }) => useResource(f, k), {
+      initialProps: { f: forA as () => Promise<string>, k: "a" },
+    });
+    await waitFor(() => expect(result.current.data).toBe("A"));
+    rerender({ f: forB, k: "b" });
+    await waitFor(() => expect(result.current.data).toBe("B"));
+    expect(forA).toHaveBeenCalledOnce();
+    expect(forB).toHaveBeenCalledOnce();
+  });
+});
+
+/**
+ * A read that never answers by itself and fails with its signal's reason once that is aborted, as the API
+ * client's reads do. `signals` holds the signal of each call, in order.
+ */
+function abortableRead<T>() {
+  const signals: AbortSignal[] = [];
+  const fetcher = vi.fn(
+    (signal: AbortSignal) =>
+      new Promise<T>((_resolve, reject) => {
+        signals.push(signal);
+        signal.addEventListener("abort", () => reject(signal.reason));
+      }),
+  );
+  return { fetcher, signals };
+}
+
+describe("useResource stops the reads it no longer needs", () => {
+  it("passes the fetcher a signal that stays open while its read is the current one", async () => {
+    const fetcher = vi.fn((signal: AbortSignal) => Promise.resolve(signal));
+    const { result } = renderHook(() => useResource(fetcher, "k"));
+    await waitFor(() => expect(result.current.data).toBeInstanceOf(AbortSignal));
+    expect(result.current.data?.aborted).toBe(false);
+  });
+
+  it("aborts a read that a new key supersedes, and shows nothing of it", async () => {
+    const forA = abortableRead<string>();
+    const forB = vi.fn().mockResolvedValue("B");
+    const { result, rerender } = renderHook(({ f, k }) => useResource(f, k), {
+      initialProps: { f: forA.fetcher as (signal: AbortSignal) => Promise<string>, k: "a" },
+    });
+    expect(forA.signals).toHaveLength(1);
+    expect(forA.signals[0]?.aborted).toBe(false);
+
+    rerender({ f: forB, k: "b" });
+    expect(forA.signals[0]?.aborted).toBe(true);
+    await waitFor(() => expect(result.current.data).toBe("B"));
+    // The aborted read failed too, after the abort: that failure is the hook's own doing, not an error to show.
+    expect(result.current.error).toBeUndefined();
+    expect(forA.fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("aborts the previous user's read after a Clerk account switch, and the read that Try again replaces", async () => {
+    const read = abortableRead<string>();
+    const { result, rerender } = renderHook(() => useResource(read.fetcher, "same-key"));
+    auth.userId = "user_b";
+    rerender();
+    expect(read.signals.map((signal) => signal.aborted)).toEqual([true, false]);
+
+    act(() => result.current.reload());
+    expect(read.signals.map((signal) => signal.aborted)).toEqual([true, true, false]);
+    await act(async () => undefined);
+    expect(result.current).toMatchObject({ loading: true, error: undefined });
+  });
+
+  it("aborts its read when the component unmounts", () => {
+    const read = abortableRead<string>();
+    const { unmount } = renderHook(() => useResource(read.fetcher, "k"));
+    expect(read.signals[0]?.aborted).toBe(false);
+    unmount();
+    expect(read.signals[0]?.aborted).toBe(true);
+  });
+
+  it.each<[string, (settle: { resolve: (value: string) => void; reject: (error: unknown) => void }) => void]>(
+    [
+      ["answers", ({ resolve }) => resolve("A, late")],
+      ["fails", ({ reject }) => reject(new DOMException("The operation was aborted.", "AbortError"))],
+    ],
+  )(
+    "keeps the current key's data when a read it aborted %s only after the new one",
+    async (_case, settleLate) => {
+      // A fetcher that ignores its signal, or settles some time after the abort: the result still comes.
+      let late: { resolve: (value: string) => void; reject: (error: unknown) => void } | undefined;
+      const forA = vi.fn(() => new Promise<string>((resolve, reject) => (late = { resolve, reject })));
+      const forB = vi.fn().mockResolvedValue("B");
+      const { result, rerender } = renderHook(({ f, k }) => useResource(f, k), {
+        initialProps: { f: forA as (signal: AbortSignal) => Promise<string>, k: "a" },
+      });
+      rerender({ f: forB, k: "b" });
+      await waitFor(() => expect(result.current.data).toBe("B"));
+
+      await act(async () => settleLate(late!));
+      expect(result.current).toMatchObject({ data: "B", error: undefined, loading: false });
+    },
+  );
+
+  it("still shows an abort that it did not cause, like any other failure", async () => {
+    const theirs = new DOMException("Aborted elsewhere.", "AbortError");
+    const fetcher = vi.fn(() => Promise.reject(theirs));
+    const { result } = renderHook(() => useResource(fetcher, "k"));
+    await waitFor(() => expect(result.current.error).toBe(theirs));
+    expect(result.current.loading).toBe(false);
+  });
 });

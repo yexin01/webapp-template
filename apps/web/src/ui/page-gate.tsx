@@ -48,6 +48,7 @@ function ProtectedPage({ children }: { children: ReactNode }) {
   }, [denied, pathname, router]);
 
   if (signedIn || shown) return <>{children}</>;
-  if (unavailable) return <ErrorState error={ApiError.authUnavailable()} onRetry={reloadPage} />;
-  return <LoadingState label={denied ? "Redirecting to sign in…" : "Loading…"} />;
+  // Until then the placeholder is the whole page, so it carries the page's one h1 (FE-01); the page's own replaces it.
+  if (unavailable) return <ErrorState error={ApiError.authUnavailable()} onRetry={reloadPage} heading />;
+  return <LoadingState label={denied ? "Redirecting to sign in…" : "Loading…"} heading />;
 }

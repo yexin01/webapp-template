@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { track } from "@/lib/analytics";
 import { isAllowedRedirect, type Schemas } from "@/lib/api/client";
@@ -9,6 +9,7 @@ import { ApiError } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { useResource } from "@/lib/use-resource";
 import { ErrorState, LoadingState } from "@/ui/state-views";
+import { useFocusAfterRender } from "@/ui/use-focus-after-render";
 
 import { PlanBadge } from "./plan-badge";
 
@@ -61,16 +62,54 @@ export function describeCheckoutBlock(status: Status): string | null {
   }
 }
 
+/**
+ * The billing page. Its query string (`checkout`, `from`) is known only in the browser: until then the boundary
+ * shows the page loading, with its heading.
+ */
 export function BillingPanel() {
+  return (
+    <Suspense
+      fallback={
+        <BillingPage>
+          <LoadingState label="Loading billing…" />
+        </BillingPage>
+      }
+    >
+      <Billing />
+    </Suspense>
+  );
+}
+
+/** The page's frame in every state: its one h1 (FE-01), the plan once it is known, then the state itself. */
+function BillingPage({ plan, children }: { plan?: Status["plan"]; children: ReactNode }) {
+  return (
+    <div className="stack">
+      <div className="page-heading">
+        <h1>Billing</h1>
+        {plan && <PlanBadge plan={plan} />}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Billing() {
   const api = useApi();
   const params = useSearchParams();
   const [actionError, setActionError] = useState<unknown>(null);
   const [pending, setPending] = useState<string | null>(null);
+  const focusAfterRender = useFocusAfterRender();
+  // The message under the plans that says why an action failed: where focus goes after Checkout's refusal (409), whose
+  // re-read takes the button away (FE-09).
+  const message = useRef<HTMLDivElement>(null);
+  // After Checkout's refusal: "stale" until the re-read starts, "reading" until the current plan is shown.
+  const refocus = useRef<"stale" | "reading" | null>(null);
 
   // Back from the Customer Portal the webhook may not have landed yet: the first load asks the server
   // to re-read Stripe. The parameter only triggers that read; it never grants or shows anything itself.
+  // The status read takes the signal: leaving the page, or a reload, aborts the read it no longer wants.
   const syncFirst = useRef(params.get("from") === "portal");
-  const fetchStatus = useCallback(async () => {
+  const fetchStatus = async (signal: AbortSignal) => {
     if (syncFirst.current) {
       syncFirst.current = false;
       try {
@@ -79,8 +118,8 @@ export function BillingPanel() {
         /* show the stored status instead */
       }
     }
-    return api.billingStatus();
-  }, [api]);
+    return api.billingStatus({ signal });
+  };
   const { data: status, error, reload } = useResource(fetchStatus, "billing-status");
 
   // Back from Stripe, the browser may restore this page from its back/forward
@@ -98,6 +137,9 @@ export function BillingPanel() {
   }, [reload]);
 
   async function go(action: "portal" | PlanKey) {
+    // The control that started the redirect, for keyboard focus to come back to if it fails (FE-09).
+    const focused = document.activeElement;
+    const origin = focused instanceof HTMLElement && focused !== document.body ? focused : null;
     setPending(action);
     setActionError(null);
     try {
@@ -114,9 +156,24 @@ export function BillingPanel() {
     } catch (e) {
       setActionError(e);
       setPending(null);
+      const refused = e instanceof ApiError && e.code === "CONFLICT";
+      // Checkout refused because the plan changed: its button is about to give way to the current plan.
+      const checkoutRefused = refused && action !== "portal";
+      // Disabled while the request ran, the control may have dropped focus to the page (Chromium does): focus goes
+      // back to it once it is enabled again, unless it is gone or the user has moved focus elsewhere (useAction's
+      // rule, FE-09). A redirect that goes ahead leaves the page, and its control disabled. After Checkout is
+      // refused, focus goes to the message that says why instead, and back to that message once the plan is shown
+      // (the effect below). No focus moves for a click that gave the control none (Safari's).
+      if (origin) {
+        focusAfterRender(
+          () => (checkoutRefused ? message.current : origin.isConnected ? origin : null),
+          origin,
+        );
+        if (checkoutRefused) refocus.current = "stale";
+      }
       // The plan changed since this page loaded (BILL-07, DEC-013): re-read Stripe, since the webhook
       // may not have landed, then show the current plan and its plan management.
-      if (e instanceof ApiError && e.code === "CONFLICT") {
+      if (refused) {
         void api
           .syncBilling()
           .catch(() => undefined)
@@ -125,8 +182,34 @@ export function BillingPanel() {
     }
   }
 
-  if (error) return <ErrorState error={error} onRetry={reload} />;
-  if (!status) return <LoadingState label="Loading billing…" />;
+  // The re-read after Checkout's refusal shows the page loading, which takes the message, and focus with it, away;
+  // once the current plan is shown, focus goes back to the message, unless the user has moved it meanwhile. A re-read
+  // that fails shows its own error, with Try again, and moves nothing.
+  useEffect(() => {
+    if (refocus.current === null) return;
+    if (error) refocus.current = null;
+    else if (!status) refocus.current = "reading";
+    else if (refocus.current === "reading") {
+      refocus.current = null;
+      const active = document.activeElement;
+      if (active === null || active === document.body) message.current?.focus();
+    }
+  });
+
+  if (error) {
+    return (
+      <BillingPage>
+        <ErrorState error={error} onRetry={reload} />
+      </BillingPage>
+    );
+  }
+  if (!status) {
+    return (
+      <BillingPage>
+        <LoadingState label="Loading billing…" />
+      </BillingPage>
+    );
+  }
 
   const needsAttention =
     status.state === "past_due" || status.state === "payment_required" || status.state === "unrecognized";
@@ -139,11 +222,7 @@ export function BillingPanel() {
     (status.checkout_blocked !== null && status.checkout_blocked !== "payment_pending");
 
   return (
-    <div className="stack">
-      <div className="page-heading">
-        <h1>Billing</h1>
-        <PlanBadge plan={status.plan} />
-      </div>
+    <BillingPage plan={status.plan}>
       {params.get("checkout") === "canceled" && (
         <p className="notice" role="status">
           Checkout was canceled. You have not been charged.
@@ -187,7 +266,7 @@ export function BillingPanel() {
           )}
         </section>
       )}
-      {actionError !== null && <ErrorState error={actionError} />}
-    </div>
+      {actionError !== null && <ErrorState error={actionError} ref={message} />}
+    </BillingPage>
   );
 }

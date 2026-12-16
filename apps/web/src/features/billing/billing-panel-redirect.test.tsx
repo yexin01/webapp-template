@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Schemas } from "@/lib/api/client";
@@ -89,4 +89,30 @@ describe("billing panel redirects (SEC-14)", () => {
     // The panel is usable again, not left on "Redirecting…".
     expect(screen.getByRole("button", { name: button })).toBeEnabled();
   });
+
+  it.each([
+    ["Checkout", "https://evil.example/pay", "Pro — monthly"],
+    ["the Customer Portal", "javascript:alert(1)", "Manage billing"],
+  ])(
+    "gives keyboard focus back to the button for %s when it does not follow the URL (FE-09)",
+    async (_what, url, name) => {
+      api.billingStatus.mockResolvedValue(name === "Manage billing" ? pro : free);
+      let answer: (value: { url: string }) => void = () => undefined;
+      const pending = new Promise<{ url: string }>((resolve) => (answer = resolve));
+      api.startCheckout.mockReturnValue(pending);
+      api.openPortal.mockReturnValue(pending);
+      render(<BillingPanel />);
+      const control = await screen.findByRole("button", { name });
+      await userEvent.click(control);
+      expect(control).toBeDisabled();
+      // Chromium drops focus to the page when the focused button becomes disabled; jsdom does not.
+      document.documentElement.focus();
+      expect(document.body).toHaveFocus();
+
+      await act(async () => answer({ url }));
+      expect(assign).not.toHaveBeenCalled();
+      expect(control).toBeEnabled();
+      expect(control).toHaveFocus();
+    },
+  );
 });

@@ -6,7 +6,8 @@ import { useState } from "react";
 import { analyticsEnabled, sendTestEvent } from "@/lib/analytics";
 import type { Schemas } from "@/lib/api/client";
 import { publicEnv } from "@/lib/env";
-import { errorReportingEnabled, sendTestError } from "@/lib/error-reporting";
+import { errorReportingEnabled, sendTestError, type TestErrorResult } from "@/lib/error-reporting";
+import { useAction } from "@/ui/use-action";
 
 import { ModeBadge, OutcomeMessage } from "./integration-status";
 
@@ -19,6 +20,19 @@ function clerkMode(): Mode {
   return key.startsWith("pk_test_") ? "sandbox" : "disabled";
 }
 
+function errorOutcome(result: TestErrorResult): Outcome {
+  if (result.status !== "sent") {
+    return { outcome: "skipped", message: "Browser error reporting is disabled (ERROR_REPORTING_MODE)." };
+  }
+  return {
+    outcome: result.flushed ? "sent" : "failed",
+    message: result.flushed
+      ? "Sent a synthetic browser error. The SDK does not confirm delivery: find the event ID in Sentry and confirm that no personal data was captured."
+      : "The error was queued, but the SDK could not send it within 3 seconds.",
+    reference: result.eventId,
+  };
+}
+
 /** Browser-side SDKs: the Clerk session, PostHog, and Sentry as configured for the web app. */
 export function BrowserChecks({ environment }: { environment: string }) {
   const { isLoaded, isSignedIn, sessionId } = useAuth();
@@ -26,7 +40,7 @@ export function BrowserChecks({ environment }: { environment: string }) {
   const telemetryMode: Mode = environment === "production" ? "live" : "sandbox";
   const [analytics, setAnalytics] = useState<Outcome | null>(null);
   const [errors, setErrors] = useState<Outcome | null>(null);
-  const [busy, setBusy] = useState(false);
+  const sendError = useAction(sendTestError);
 
   function runAnalytics() {
     const status = sendTestEvent();
@@ -42,20 +56,17 @@ export function BrowserChecks({ environment }: { environment: string }) {
   }
 
   async function runErrors() {
-    setBusy(true);
-    const result = await sendTestError();
+    const sent = await sendError.run();
+    if (!sent) return;
+    // The SDK is loaded on demand, so this can fail: that is a failed check, not a disabled one.
     setErrors(
-      result.status === "sent"
-        ? {
-            outcome: result.flushed ? "sent" : "failed",
-            message: result.flushed
-              ? "Sent a synthetic browser error. The SDK does not confirm delivery: find the event ID in Sentry and confirm that no personal data was captured."
-              : "The error was queued, but the SDK could not send it within 3 seconds.",
-            reference: result.eventId,
-          }
-        : { outcome: "skipped", message: "Browser error reporting is disabled (ERROR_REPORTING_MODE)." },
+      sent.ok
+        ? errorOutcome(sent.value)
+        : {
+            outcome: "failed",
+            message: "The test error could not be sent: the browser SDK failed to load. Try again.",
+          },
     );
-    setBusy(false);
   }
 
   return (
@@ -106,10 +117,10 @@ export function BrowserChecks({ environment }: { environment: string }) {
           <button
             type="button"
             className="button button-small"
-            disabled={busy}
+            disabled={sendError.pending}
             onClick={() => void runErrors()}
           >
-            {busy ? "Sending…" : "Send test error"}
+            {sendError.pending ? "Sending…" : "Send test error"}
           </button>
           <div aria-live="polite">
             {errors && (

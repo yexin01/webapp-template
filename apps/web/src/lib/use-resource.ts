@@ -1,7 +1,7 @@
 "use client";
 
 import { useAuth, useClerk } from "@clerk/nextjs";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
 
 import { ApiError } from "./api/errors";
 
@@ -56,25 +56,36 @@ export type Resource<T> = {
  * If Clerk reports that it failed to load, or has not loaded within the
  * backstop (see useClerkUnavailable), it never will: the resource then
  * reports a "sign-in unavailable" error, and reload() reloads the page.
+ *
+ * The key alone decides when to fetch; the fetcher is read when the fetch
+ * starts. So the key must name everything the fetcher depends on (the tenant,
+ * an ID), and the fetcher needs no useCallback: a new function on every
+ * render does not fetch again.
+ *
+ * The fetcher gets an AbortSignal: pass it on to the API client's read
+ * (`{ signal }`). A read that is no longer wanted (a new key or user, or Try
+ * again, superseded it, or the component unmounted) is aborted, so its request
+ * stops instead of running on to its deadline. Nothing of it is
+ * shown, not even the failure the abort causes.
  */
-export function useResource<T>(fetcher: () => Promise<T>, key: string): Resource<T> {
+export function useResource<T>(fetcher: (signal: AbortSignal) => Promise<T>, key: string): Resource<T> {
   const { isLoaded, userId } = useAuth();
   const [nonce, setNonce] = useState(0);
   const [settled, setSettled] = useState<Settled<T>>({ key: "" });
   const clerkUnavailable = useClerkUnavailable();
   const current = `${userId ?? "signed-out"}:${key}#${nonce}`;
+  const fetchNow = useEffectEvent((signal: AbortSignal) => fetcher(signal));
 
   useEffect(() => {
     if (!isLoaded) return;
-    let cancelled = false;
-    fetcher().then(
-      (data) => !cancelled && setSettled({ key: current, data }),
-      (error: unknown) => !cancelled && setSettled({ key: current, error }),
+    const read = new AbortController();
+    const { signal } = read;
+    fetchNow(signal).then(
+      (data) => !signal.aborted && setSettled({ key: current, data }),
+      (error: unknown) => !signal.aborted && setSettled({ key: current, error }),
     );
-    return () => {
-      cancelled = true;
-    };
-  }, [fetcher, current, isLoaded]);
+    return () => read.abort();
+  }, [current, isLoaded]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
   if (clerkUnavailable)

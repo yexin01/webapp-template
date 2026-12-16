@@ -1,6 +1,7 @@
 import { OrganizationSwitcher, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
 import Link from "next/link";
 
+import { NavLink } from "./nav-link";
 import { OperatorOnly } from "./operator-only";
 import { SignedInOnly, SignedOutOnly, SignInUnavailable } from "./signed-in-state";
 
@@ -14,17 +15,17 @@ export function SiteHeader() {
         <SignedInOnly>
           <ul className="nav-links">
             <li>
-              <Link href="/dashboard">Dashboard</Link>
+              <NavLink href="/dashboard">Dashboard</NavLink>
             </li>
             <li>
-              <Link href="/pro">Pro feature</Link>
+              <NavLink href="/pro">Pro feature</NavLink>
             </li>
             <li>
-              <Link href="/billing">Billing</Link>
+              <NavLink href="/billing">Billing</NavLink>
             </li>
             <OperatorOnly>
               <li>
-                <Link href="/integrations">Integrations</Link>
+                <NavLink href="/integrations">Integrations</NavLink>
               </li>
             </OperatorOnly>
           </ul>
