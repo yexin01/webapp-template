@@ -66,6 +66,13 @@ class ConflictError(DomainError):
     default_message = "The request conflicts with the current state."
 
 
+class IdempotencyKeyInUseError(ConflictError):
+    """A request with the same ``Idempotency-Key`` is still running (API-05): send it again later, with the same key."""
+
+    code = "IDEMPOTENCY_KEY_IN_USE"
+    default_message = "A request with this Idempotency-Key is still in progress. Send it again shortly, with this key."
+
+
 class InvalidRequestError(DomainError):
     code = "INVALID_REQUEST"
     status = 400
