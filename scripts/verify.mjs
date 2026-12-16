@@ -10,6 +10,7 @@
  *   pnpm verify --no-db          allow the database tests not to run (otherwise an unreachable PostgreSQL is an error)
  *   pnpm verify --job api        one CI job (CI runs `node scripts/verify.mjs --job api` and `--job web`)
  *   pnpm verify --list           the steps, and why any would be skipped
+ *   pnpm contracts:compat        the contract compatibility step alone (`--help` says which base it compares with)
  *
  * `pnpm verify --help` has the rest. The steps and their order are scripts/lib/verify.mjs.
  */

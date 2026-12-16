@@ -389,9 +389,10 @@ try {
   uv(["python", "-m", "app.cli", "openapi", "--output", "../../packages/contracts/openapi.json"], "OpenAPI export");
   run(dir, "apps/web", "node_modules/.bin/openapi-typescript", ["../../packages/contracts/openapi.json", "-o", "src/lib/api/schema.d.ts"], "web contract types");
 
-  // `pnpm test:api`: --require-db makes a database that is down a failure, not a skip, and the Stripe sandbox
-  // suite (which would call Stripe) stays off whatever the shell exports.
-  const pytest = uv(["pytest", "-q", "-p", "no:cacheprovider", "-rfEs", "--require-db"], "API tests", { STRIPE_SANDBOX_TESTS: "" });
+  // `pnpm test:api`: in parallel, --require-db makes a database that is down a failure, not a skip, and the Stripe
+  // sandbox suite (which would call Stripe) stays off whatever the shell exports. The runs of one file below are
+  // serial.
+  const pytest = uv(["pytest", "-q", "-p", "no:cacheprovider", "-rfEs", "-n", "auto", "--maxprocesses", "4", "--require-db"], "API tests", { STRIPE_SANDBOX_TESTS: "" });
   const perModule = (inCopy("scripts/templates/module/test_module.py.tmpl").match(/^def test_/gm) ?? []).length;
   const passed = Number(/(\d+) passed/.exec(pytest.stdout)?.[1] ?? 0);
   check(

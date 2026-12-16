@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { PLACEHOLDER_PUBLISHABLE_KEY, PLACEHOLDER_SECRET_KEY } from "../lib/clerk.mjs";
-import { apiProblems, parseProblems, runPreflight, webProblems } from "../lib/preflight.mjs";
+import { apiProblems, describeFailure, parseProblems, runPreflight, webProblems } from "../lib/preflight.mjs";
 
 const repo = path.resolve(import.meta.dirname, "../..");
 const realPublishable = `pk_test_${Buffer.from("example-app.clerk.accounts.dev$").toString("base64")}`;
@@ -55,7 +55,7 @@ test("the shipped placeholder pair passes with one warning when nothing needs a 
   const result = await runPreflight({ root: withRoot(t, ""), env, childEnv: env, run: passing });
   assert.equal(result.ok, true);
   assert.equal(result.warnings.length, 1);
-  assert.match(result.warnings[0], /Clerk is not configured .*sign-in is unavailable.*docs\/integrations\.md#clerk/);
+  assert.match(result.warnings[0], /Clerk is not configured .*sign-in is unavailable.*\(docs\/setup\.md#clerk\)\.$/);
 });
 
 test("starting the web app with the placeholder pair is one problem that says to paste Clerk keys (pnpm dev)", async (t) => {
@@ -64,7 +64,7 @@ test("starting the web app with the placeholder pair is one problem that says to
   assert.equal(result.ok, false);
   assert.deepEqual(result.warnings, []);
   assert.equal(result.problems.length, 1);
-  assert.match(result.problems[0], /cannot load a page without a Clerk instance.*paste its two keys into \.env/);
+  assert.match(result.problems[0], /cannot load a page without a Clerk instance.*paste its two keys into \.env \(docs\/setup\.md#clerk\)\.$/);
 });
 
 test("the older replace_me pair is a problem that says what to paste", async (t) => {
@@ -84,9 +84,26 @@ test("keys that are not set at all are a problem that says they are missing, not
   const result = await runPreflight({ root: withRoot(t, ""), env: {}, childEnv: {}, run });
   assert.equal(result.ok, false);
   assert.equal(result.problems.length, 2);
-  assert.match(result.problems[0], /^NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY are not set: paste your Clerk development keys/);
+  assert.match(result.problems[0], /^NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY are not set: paste your Clerk development keys \(docs\/setup\.md#clerk\), or copy/);
   assert.doesNotMatch(result.problems[0], /replace_me|the old/);
   assert.equal(result.problems[1], "OTHER_VAR is required");
+});
+
+// The setup steps (### Clerk, and the rest of Part 2) are in docs/setup.md; docs/integrations.md is the reference.
+test("every pointer to the setup steps names the setup guide, and none the integrations reference", async (t) => {
+  const missing = { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "", CLERK_SECRET_KEY: "" };
+  const placeholder = { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: PLACEHOLDER_PUBLISHABLE_KEY, CLERK_SECRET_KEY: PLACEHOLDER_SECRET_KEY };
+  const preflight = (env, requireClerk) => runPreflight({ root: withRoot(t, ""), env, childEnv: env, run: passing, requireClerk });
+  const messages = [
+    describeFailure("pnpm dev", ["X is required"]),
+    ...(await preflight(missing, false)).problems,
+    ...(await preflight(placeholder, false)).warnings,
+    ...(await preflight(placeholder, true)).problems,
+  ];
+  assert.equal(messages.length, 4);
+  assert.match(messages[0], /\nEdit \.env \(see \.env\.example and docs\/setup\.md\), then run this again\.$/);
+  for (const message of messages.slice(1)) assert.match(message, /\(docs\/setup\.md#clerk\)/, message);
+  for (const message of messages) assert.doesNotMatch(message, /integrations\.md/, message);
 });
 
 test("real keys pass without a warning, and both apps' problems are collected once each", async (t) => {

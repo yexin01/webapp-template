@@ -1,7 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
-    "web": { "root": "apps/web" },
+    "web": {
+      "root": "apps/web",
+      "buildCommand": "pnpm run build && node ../../scripts/check-bundle-secrets.mjs"
+    },
     "api": {
       "root": "apps/api",
       "entrypoint": "index.py",

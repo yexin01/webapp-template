@@ -150,6 +150,22 @@ test("a heading that was renamed leaves its links dead, and the pointers in code
   );
 });
 
+// The set of files that can cite an anchor is the check's reach: a file of an extension that leaves it cites
+// whatever it likes. One fixture per extension, so that dropping one (`.mjs`, say) fails here.
+const CITING_EXTENSIONS = [".py", ".ts", ".tsx", ".mjs", ".js", ".yml", ".yaml", ".sh", ".tmpl", ".toml", ".example"];
+
+test("a dead anchor is reported in a file of each extension that can cite documentation", (t) => {
+  const root = repo(t, {
+    "docs/x.md": "# X\n## Here\n",
+    "src/live.py": "see docs/x.md#here\n",
+    ...Object.fromEntries(CITING_EXTENSIONS.map((extension) => [`src/cites${extension}`, "see docs/x.md#gone\n"])),
+  });
+  const dead = CITING_EXTENSIONS.map((extension) => ({ file: `src/cites${extension}`, target: "docs/x.md#gone", reason: 'no heading or id "gone" in x.md' }));
+  const byFile = (a, b) => a.file.localeCompare(b.file);
+  assert.deepEqual(citedAnchors(root).sort(byFile), dead.sort(byFile), "the live anchor is not reported, every dead one is");
+  assert.equal(brokenLinks(root).length, CITING_EXTENSIONS.length, "check:links reports them too");
+});
+
 test("the repository's own links and pointers resolve", () => {
   assert.deepEqual(brokenLinks(path.resolve(import.meta.dirname, "../..")), []);
 });

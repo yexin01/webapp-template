@@ -14,13 +14,16 @@
  *    empty global configuration, a local project file (framework "services"),
  *    telemetry off, and no token, organization, or project in the environment.
  * 3. Builds the web service with generated canary values for the server-only
- *    variables (a throwaway public key for CLERK_JWT_KEY included), then
- *    requires check-bundle-secrets to compare them against the browser bundle
- *    (under Services every project variable reaches the web build, so this is
- *    the environment the scan is meant for).
- * 4. Runs scripts/check_vercel_build.py on the output: both services, routing
- *    order, crons against the job registry, the function region, a Python 3.12
- *    x86-64 Linux bundle without tests, and the size limit.
+ *    variables (a throwaway public key for CLERK_JWT_KEY included). The web
+ *    service's build command (vercel.json) runs check-bundle-secrets after
+ *    `next build`, so the scan runs inside `vercel build` with these values;
+ *    then the scan runs once more here, required to compare them against the
+ *    browser bundle (under Services every project variable reaches the web
+ *    build, so this is the environment the scan is meant for).
+ * 4. Runs scripts/check_vercel_build.py on the output and the build's log: both
+ *    services, routing order, crons against the job registry, the function
+ *    region, a Python 3.12 x86-64 Linux bundle without tests, the size limit,
+ *    and that the scan ran and passed inside the web service's build.
  *
  * This is local packaging evidence. It does not prove that Vercel accepts the
  * configuration (Services is Beta and needs the project's Framework Preset set
@@ -183,6 +186,8 @@ try {
       repo,
       "--output",
       path.join(repo, ".vercel", "output"),
+      "--build-log",
+      log,
     ],
     { cwd: root, env: { ...process.env, APP_ENV: "test" } },
   );

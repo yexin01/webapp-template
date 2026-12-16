@@ -166,7 +166,10 @@ export function judge(part, outcome, output) {
     const rows = integrationRows(output).slice(2);
     const outcomes = rows.map((row) => row.split("|")[3]?.trim());
     const count = (word) => outcomes.filter((value) => value?.startsWith(word)).length;
-    const tally = rows.length ? `${count("PASS")} PASS, ${count("FAIL")} FAIL, ${count("SKIPPED")} SKIPPED` : "see the lines above";
+    // The outbox insert policy check (apps/api/app/doctor.py) is no integration row; a FAIL there also exits 1.
+    const policies = /^Outbox insert policies:\r?\n\r?\n {2}(PASS|FAIL|SKIPPED)\b/m.exec(output)?.[1];
+    const integrations = rows.length ? `${count("PASS")} PASS, ${count("FAIL")} FAIL, ${count("SKIPPED")} SKIPPED` : "see the lines above";
+    const tally = policies ? `${integrations}; outbox insert policies ${policies}` : integrations;
     return outcome.code === 0 ? { status: PASS, detail: tally } : { status: FAIL, detail: `exit ${outcome.code}; ${tally}` };
   }
   const summary = summarizeOutput(part.id === "stripe" ? "pytest" : "playwright", outcome.tail ?? []);

@@ -58,6 +58,24 @@ test("each request is bounded, so a socket that accepts and never answers cannot
   assert.ok(signal instanceof AbortSignal);
 });
 
+// A fetch that, like the real one, ends only when its signal aborts. Without a signal that fires, the first
+// request never returns and the wait never ends, so the race below is against a guard that says so, not a hang.
+test("a socket that accepts and never answers is cut off by the request timeout: the wait ends in time", async () => {
+  const neverAnswers = (_url, options) =>
+    new Promise((_resolve, reject) => {
+      options?.signal?.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+    });
+  let guard;
+  const result = await Promise.race([
+    // Real time: the request timeout is 20 ms of the 100 the whole wait may take.
+    waitForHealth({ fetchImpl: neverAnswers, requestTimeoutMs: 20, timeoutMs: 100, intervalMs: 5 }),
+    new Promise((resolve) => {
+      guard = setTimeout(() => resolve("still waiting after 2 s: the request timeout does not abort the request"), 2_000);
+    }),
+  ]).finally(() => clearTimeout(guard));
+  assert.deepEqual(result, { ok: false, reason: "timeout" });
+});
+
 test("waitForHealth stops waiting when the servers are being stopped", async () => {
   let stopped = false;
   const result = await waitForHealth({

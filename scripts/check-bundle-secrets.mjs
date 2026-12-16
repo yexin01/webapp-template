@@ -1,6 +1,10 @@
 #!/usr/bin/env node
 // ENV-07: the browser bundle must not contain the values of server-only
-// variables or secret-shaped strings. Run after `pnpm build`.
+// variables or secret-shaped strings. Run after `pnpm build`. The web
+// service's Vercel build runs it after `next build` (its buildCommand in
+// vercel.json), so a finding fails that build; scripts/check_vercel_build.py
+// checks the command and that this ran there, and looks for the line printed
+// at the end when nothing is found.
 //
 // Variable *names* may legitimately appear inside SDK code (for example,
 // Clerk's shared code reads process.env.CLERK_SECRET_KEY, which is undefined

@@ -34,12 +34,49 @@ test("each runner's result line is read from the end of its output", () => {
   );
   assert.equal(summarizeOutput("pytest", ["============================== 12 passed in 0.51s =============================="]), "12 passed in 0.51s");
   assert.equal(summarizeOutput("pytest", ["Traceback", "boom"]), null);
+  // pytest-xdist (the API tests run under it) prints its own lines first, as pytest-xdist 3.8.0 printed them with
+  // and without -q; the result line is the usual one, so it is still the one read.
+  assert.equal(
+    summarizeOutput("pytest", ["created: 4/4 workers", "4 workers [2426 items]", "", "..........s.......  [100%]", "=== 2417 passed, 9 skipped, 81 warnings in 102.19s (0:01:42) ==="]),
+    "2417 passed, 9 skipped, 81 warnings in 102.19s (0:01:42)",
+  );
+  assert.equal(summarizeOutput("pytest", ["bringing up nodes...", "", "....s....  [100%]", "-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html", "41 passed, 1 skipped, 1 warning in 3.14s"]), "41 passed, 1 skipped, 1 warning in 3.14s");
+  assert.equal(summarizeOutput("pytest", ["created: 4/4 workers", "4 workers [2426 items]", "boom"]), null, "the worker banner is not a result line");
   assert.equal(summarizeOutput("vitest", [" Test Files  33 passed (33)", "      Tests  514 passed | 1 skipped (515)", "   Duration  12s"]), "514 passed | 1 skipped (515)");
   assert.equal(summarizeOutput("playwright", ["Running 70 tests using 5 workers", "", "  14 skipped", "  56 passed (2.1m)"]), "14 skipped, 56 passed");
   assert.equal(summarizeOutput("playwright", ["  1 failed", "    [desktop] › e2e/a.spec.ts:3:1 › x", "  2 flaky", "  40 passed (52.3s)"]), "1 failed, 2 flaky, 40 passed");
+  // A run that was cut short (a global timeout, Ctrl-C) has tests that did not run: "5 passed" alone would read as a success.
+  assert.equal(
+    summarizeOutput("playwright", ["  1 interrupted", "    [desktop] › e2e/a.spec.ts:3:1 › x", "  3 did not run", "  5 passed (4.2s)"]),
+    "1 interrupted, 3 did not run, 5 passed",
+  );
+  assert.equal(summarizeOutput("playwright", ["  3 did not run", "  1 interrupted", "  5 passed (4.2s)"]), "3 did not run, 1 interrupted, 5 passed");
   assert.equal(summarizeOutput("node-test", ["ℹ tests 35", "ℹ suites 0", "ℹ pass 35", "ℹ fail 0"]), "35 tests, 35 pass, 0 fail");
   assert.equal(summarizeOutput("node-test", ["# tests 3", "# pass 2", "# fail 1"]), "3 tests, 2 pass, 1 fail");
   assert.equal(summarizeOutput("unknown", ["x"]), null);
+});
+
+test("the contract check's verdict is its summary, with the base's commit cut to 12 characters", () => {
+  const sha = "4f3a2b1c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a";
+  const ok = `OK against ${sha}: 1 breaking change, acknowledged by the version bump (info.version 0.1.0 -> 0.2.0); 2 notices.`;
+  assert.equal(
+    summarizeOutput("contract-compat", ["BREAKING GET /api/v1/x: operation: removed", "NOTICE GET /api/v1/y: operation: added", ok]),
+    "OK against 4f3a2b1c9d8e: 1 breaking change, acknowledged by the version bump (info.version 0.1.0 -> 0.2.0); 2 notices.",
+  );
+  assert.equal(
+    summarizeOutput("contract-compat", [`FAIL against ${sha}: 1 breaking change and no version bump (info.version 0.1.0 -> 0.1.0). Raise it.`]),
+    "FAIL against 4f3a2b1c9d8e: 1 breaking change and no version bump (info.version 0.1.0 -> 0.1.0). Raise it.",
+  );
+  const sha256 = "ab".repeat(32);
+  assert.equal(
+    summarizeOutput("contract-compat", [`No base document to compare with: git show ${sha256}:packages/contracts/openapi.json failed (bad object).`]),
+    "No base document to compare with: git show abababababab:packages/contracts/openapi.json failed (bad object).",
+  );
+  assert.equal(summarizeOutput("contract-compat", ["Cannot read the head document: x.json cannot be read (no such file)."]), "Cannot read the head document: x.json cannot be read (no such file).");
+  assert.equal(summarizeOutput("contract-compat", ["OK against HEAD: no breaking change (info.version 0.2.0 -> 0.2.0)."]), "OK against HEAD: no breaking change (info.version 0.2.0 -> 0.2.0).", "a name is kept as it is");
+  // A refusal (a keyword the check has no rule for) and anything else: no verdict line, so none.
+  assert.equal(summarizeOutput("contract-compat", ['head document: GET /x: schema keyword "oneOf" is not understood', "Teach scripts/check-contract-compat.mjs before trusting a pass."]), null);
+  assert.equal(summarizeOutput("contract-compat", [`  OK against ${sha}: indented, so not the script's verdict`]), null);
 });
 
 test("the outcomes of a pytest or vitest run are counted by word, and a run with no result line has none", () => {
@@ -47,6 +84,7 @@ test("the outcomes of a pytest or vitest run are counted by word, and a run with
   assert.deepEqual(resultCounts("pytest", ["27 passed in 12.34s"]), { passed: 27 });
   assert.deepEqual(resultCounts("pytest", ["27 skipped in 0.21s"]), { skipped: 27 });
   assert.deepEqual(resultCounts("pytest", ["3 passed, 1 xfailed, 2 deselected, 1 error in 1.0s"]), { passed: 3, xfailed: 1, deselected: 2, error: 1 });
+  assert.deepEqual(resultCounts("pytest", ["created: 4/4 workers", "4 workers [2426 items]", "=== 2417 passed, 9 skipped, 81 warnings in 102.19s (0:01:42) ==="]), { passed: 2417, skipped: 9 });
   assert.deepEqual(resultCounts("vitest", ["      Tests  19 passed (19)"]), { passed: 19 });
   assert.deepEqual(resultCounts("vitest", ["      Tests  1016 passed | 25 skipped | 1 todo (1042)"]), { passed: 1016, skipped: 25, todo: 1 });
   assert.deepEqual(resultCounts("vitest", ["      Tests  19 skipped (19)"]), { skipped: 19 });

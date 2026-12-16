@@ -11,7 +11,7 @@ import path from "node:path";
 import { clerkKeyState } from "./clerk.mjs";
 import { readDotenv } from "./env.mjs";
 
-const HELP = "Edit .env (see .env.example and docs/integrations.md), then run this again.";
+const HELP = "Edit .env (see .env.example and docs/setup.md), then run this again.";
 
 /** Runs a command to completion. Resolves with its exit code and output; `missing` when it is not installed. */
 export function capture(command, args, { cwd, env, timeoutMs = 120_000 }) {
@@ -62,12 +62,12 @@ export function webProblems({ stdout, code }) {
 const CLERK_LEGACY =
   "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY still hold the old `replace_me` placeholders: paste your Clerk development keys, or copy the current placeholder pair from .env.example to run without an account";
 const CLERK_MISSING =
-  "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY are not set: paste your Clerk development keys (docs/integrations.md#clerk), or copy the current placeholder pair from .env.example to run without an account";
+  "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY are not set: paste your Clerk development keys (docs/setup.md#clerk), or copy the current placeholder pair from .env.example to run without an account";
 const CLERK_PLACEHOLDER =
-  "Clerk is not configured (the placeholder keys from .env.example), so sign-in is unavailable. Paste your Clerk development keys into .env (docs/integrations.md#clerk).";
+  "Clerk is not configured (the placeholder keys from .env.example), so sign-in is unavailable. Paste your Clerk development keys into .env (docs/setup.md#clerk).";
 // Clerk's development mode sends every page request to its Frontend API first, which a placeholder key cannot reach.
 const CLERK_NEEDED_FOR_PAGES =
-  "Clerk is not configured (the placeholder keys from .env.example). The web app cannot load a page without a Clerk instance: create a free development instance and paste its two keys into .env (docs/integrations.md#clerk).";
+  "Clerk is not configured (the placeholder keys from .env.example). The web app cannot load a page without a Clerk instance: create a free development instance and paste its two keys into .env (docs/setup.md#clerk).";
 
 /**
  * @returns {Promise<{ok: boolean, problems: string[], warnings: string[]}>}

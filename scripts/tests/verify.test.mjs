@@ -1,11 +1,27 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { FAIL, NOT_RUN, PASS, SKIPPED } from "../lib/steps.mjs";
-import { UsageError, catalog, databaseEndpoint, main, parseArguments, planSteps, preflight, renderList, renderSummary } from "../lib/verify.mjs";
+import { FAIL, NOT_RUN, PASS, SKIPPED, runCommand } from "../lib/steps.mjs";
+import {
+  USAGE,
+  UsageError,
+  catalog,
+  contractBase,
+  databaseEndpoint,
+  gather,
+  main,
+  parseArguments,
+  planSteps,
+  preflight,
+  renderList,
+  renderMarkdownSummary,
+  renderSummary,
+  systemProbe,
+} from "../lib/verify.mjs";
 
 const repo = path.resolve(import.meta.dirname, "../..");
 const options = (argv = []) => parseArguments(argv);
@@ -70,8 +86,9 @@ test("--quick is lint, format, types and the tests, and nothing that builds or a
 
 test("a plain run has the api and web jobs in CI's order and the secret scan; the Supabase image is opt-in", () => {
   const plain = ids(planSteps(catalog({ root: repo }), options()));
-  assert.equal(plain.at(-1), "secrets");
-  assert.equal(plain.at(-2), "e2e");
+  // The secrets job as CI runs it: the scanner's self-test, then the scan.
+  assert.deepEqual(plain.slice(-3), ["e2e", "secrets-self-test", "secrets"]);
+  assert.equal(plain[plain.indexOf("contracts") + 1], "contracts-compat", "the compatibility check reads the document the contracts step has just checked");
   assert.ok(!plain.includes("supabase-image"));
   assert.ok(plain.indexOf("build") < plain.indexOf("e2e"), "the bundle scan comes before the end-to-end build, as in CI");
   assert.deepEqual(ids(planSteps(catalog({ root: repo }), options(["--job", "supabase"]))), ["supabase-image"]);
@@ -126,6 +143,8 @@ test("the test database comes from TEST_DATABASE_URL, else from conftest.py, and
   assert.ok(databaseEndpoint({ root: repo, env: {} }).port > 0, "the real conftest.py has a default the script can read");
 });
 
+/** A base commit for the contract compatibility step, as contractBase finds one. */
+const MERGE_BASE = { revision: "4f3a2b1c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a", description: "the merge base of HEAD and origin/main (4f3a2b1c9d8e)" };
 const healthy = (overrides = {}) => ({
   nodeVersion: "24.1.0",
   exists: () => true,
@@ -133,8 +152,12 @@ const healthy = (overrides = {}) => ({
   chromiumPath: () => "/browsers/chromium",
   reachable: async () => true,
   stagingProblem: () => null,
+  contractBase: () => MERGE_BASE,
+  secretScanner: () => ({ kind: "bin", bin: "gitleaks", label: "gitleaks on PATH" }),
   ...overrides,
 });
+/** A machine with neither gitleaks nor Docker: what scripts/check-secret-scan.mjs's findScanner says there. */
+const NO_SCANNER = { skip: "gitleaks is not on PATH; Docker is not installed" };
 const stepsFor = (root, argv = []) => planSteps(catalog({ root }), options(argv));
 const failedChecks = async (root, probe, argv = [], env = {}) =>
   (await preflight({ root, steps: stepsFor(root, argv), env, noDb: argv.includes("--no-db"), probe })).filter((check) => !check.ok);
@@ -187,6 +210,19 @@ test("each missing tool fails the preflight with its fix", async (t) => {
   assert.deepEqual(await fixes(healthy({ exists: (file) => file !== "/browsers/chromium" }), ["--only", "e2e"]), ["pnpm --filter web exec playwright install chromium"]);
 });
 
+// The minimum is read from engines.node (">=22.12" in the scratch root, as in the repository): the major first,
+// then the minor, so 22.11.0 is too old and 23.0.0 is not.
+test("the Node version is compared by major, then by minor: 22.11.0 fails the 22.12 check, 22.12.0 and newer pass", async (t) => {
+  const { root } = scratchRoot(t);
+  const nodeChecks = async (nodeVersion) => (await failedChecks(root, healthy({ nodeVersion }), ["--only", "web-lint"])).map((check) => check.name);
+  for (const version of ["22.12.0", "22.12.1", "22.13.0", "22.20.1", "23.0.0", "24.1.0", "25.8.2"]) {
+    assert.deepEqual(await nodeChecks(version), [], `${version} is new enough`);
+  }
+  for (const version of ["22.11.0", "22.11.9", "22.0.0", "21.99.0", "20.1.0", "18.20.4"]) {
+    assert.deepEqual(await nodeChecks(version), [`Node 22.12 or newer (this is ${version})`], `${version} is too old`);
+  }
+});
+
 test("a file git does not track yet fails the preflight of the generator check, before any step runs", async (t) => {
   const { root } = scratchRoot(t);
   const problem = "1 file is not in git yet (apps/api/app/modules/gadgets/__init__.py): this check copies the files git tracks, so run `git add -A` (or delete or ignore it) and run the command again.";
@@ -232,13 +268,13 @@ function recorder(codes = {}) {
   };
 }
 
-async function runMain(t, argv, { probe = healthy(), codes = {}, env = {} } = {}) {
+async function runMain(t, argv, { probe = healthy(), codes = {}, env = {}, appendFile } = {}) {
   const { root } = scratchRoot(t);
   const out = sink();
   const err = sink();
   const { calls, run } = recorder(codes);
   let time = 0;
-  const status = await main(argv, { root, env, probe, run, log: out.fn, error: err.fn, now: () => (time += 1000), meta });
+  const status = await main(argv, { root, env, probe, run, log: out.fn, error: err.fn, now: () => (time += 1000), meta, appendFile });
   return { status, out: out.lines.join("\n"), err: err.lines.join("\n"), calls, root };
 }
 
@@ -268,14 +304,38 @@ test("--keep-going runs every step and lists each failure", async (t) => {
   assert.match(out, /verify: FAIL - 2 failed \(api-types, web-lint\)/);
 });
 
+// Up to 4 pytest-xdist workers. The flags are in package.json and here, not in apps/api/pyproject.toml: several
+// tests run pytest in a subprocess, and would inherit them.
+const PARALLEL = ["-n", "auto", "--maxprocesses", "4"];
+
+test("pnpm test:api and verify's api-tests step run the suite the same way: in parallel, and requiring the database", () => {
+  const script = JSON.parse(readFileSync(path.join(repo, "package.json"), "utf8")).scripts["test:api"];
+  assert.equal(script, `cd apps/api && uv run pytest ${[...PARALLEL, "--require-db"].join(" ")}`);
+  assert.deepEqual(catalog({ root: repo }).find((step) => step.id === "api-tests").args, ["run", "--locked", "pytest", ...PARALLEL]);
+});
+
+test("pnpm test:new-module and pnpm test:supabase run the whole suite with the same flags", () => {
+  // In their source: each runs pytest once over the suite, in an array of arguments that holds these four in order.
+  const suite = new RegExp(`"pytest",[^\\]]*${PARALLEL.map((flag) => `"${flag}"`).join(",\\s*")}`);
+  for (const script of ["scripts/test-new-module.mjs", "scripts/test-supabase-image.mjs"]) {
+    assert.match(readFileSync(path.join(repo, script), "utf8"), suite, `${script} does not run pytest with ${PARALLEL.join(" ")}`);
+  }
+});
+
+test("the parallel flags are not pytest's addopts: a test that runs pytest in a subprocess would inherit them", () => {
+  const addopts = /^addopts\s*=\s*"([^"]*)"/m.exec(readFileSync(path.join(repo, "apps/api/pyproject.toml"), "utf8"))?.[1];
+  assert.notEqual(addopts, undefined, "pyproject.toml has no addopts line this test can read");
+  assert.doesNotMatch(addopts, /(?:^|\s)(?:-n(?:\s|\d|$)|--numprocesses|--maxprocesses|--dist)/);
+});
+
 test("the API tests require the database unless --no-db, and a real run never reads the sandbox switch or the Stripe key", async (t) => {
   const strict = await runMain(t, ["--only", "api-tests"], { env: { E2E_SANDBOX: "1", STRIPE_SANDBOX_TESTS: "1" } });
-  assert.deepEqual(strict.calls[0].args, ["run", "--locked", "pytest", "--require-db"]);
+  assert.deepEqual(strict.calls[0].args, ["run", "--locked", "pytest", ...PARALLEL, "--require-db"]);
   assert.equal(strict.calls[0].env.STRIPE_SANDBOX_TESTS, "");
   assert.equal(strict.calls[0].cwd, path.join(strict.root, "apps/api"));
   const lax = await runMain(t, ["--only", "api-tests", "--no-db"], { probe: healthy({ reachable: async () => false }) });
   assert.equal(lax.status, 0);
-  assert.deepEqual(lax.calls[0].args, ["run", "--locked", "pytest"]);
+  assert.deepEqual(lax.calls[0].args, ["run", "--locked", "pytest", ...PARALLEL]);
   assert.match(lax.out, /verify: PASS - 1 passed; database tests were not required \(--no-db\)/);
   const e2e = await runMain(t, ["--only", "e2e"], { env: { E2E_SANDBOX: "1" } });
   assert.equal(e2e.calls[0].env.E2E_SANDBOX, "");
@@ -299,10 +359,18 @@ test("a skipped step beside a passing one is a PASS with the reason in the verdi
 });
 
 test("when every selected step is skipped, nothing was checked: NOTHING RAN and exit 2, never PASS", async (t) => {
-  const { status, out } = await runMain(t, ["--job", "secrets"], { probe: healthy({ versionOf: () => null }) });
+  // A machine with no scanner at all: the secrets job's two steps both skip.
+  const { status, out, calls } = await runMain(t, ["--job", "secrets"], { probe: healthy({ versionOf: () => null, secretScanner: () => NO_SCANNER }) });
   assert.equal(status, 2);
-  assert.match(out, /secrets\s+secrets\s+SKIPPED\s+-?\S*\s+gitleaks is not installed/);
-  assert.match(out, /verify: NOTHING RAN - every selected step was skipped, so nothing was checked: secrets \(gitleaks is not installed/);
+  assert.equal(calls.length, 0);
+  const selfTestSkipped = "no secret scanner on this machine (gitleaks is not on PATH; Docker is not installed); CI runs the self-test on every push";
+  // RegExp.escape is Node 24's; engines.node allows 22.
+  assert.match(out, new RegExp(`secrets-self-test\\s+secrets\\s+SKIPPED\\s+-?\\S*\\s+${selfTestSkipped.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  assert.match(out, /\nsecrets\s+secrets\s+SKIPPED\s+-?\S*\s+gitleaks is not installed/);
+  assert.ok(
+    out.includes(`verify: NOTHING RAN - every selected step was skipped, so nothing was checked: secrets-self-test (${selfTestSkipped}); secrets (gitleaks is not installed`),
+    out,
+  );
   assert.doesNotMatch(out, /verify: PASS/);
   const left = await runMain(t, ["--only", "web-lint", "--skip", "web-lint"]);
   assert.equal(left.status, 2);
@@ -341,6 +409,151 @@ test("on GitHub Actions the steps are grouped and a failure is annotated", async
   assert.match(out, /::group::API: mypy \(strict\)\n::endgroup::\n::group::Web: eslint\n::endgroup::\n::error title=Web  eslint::failed: exit 1/);
 });
 
+/** The summary of a run on GitHub Actions: the table as Markdown on the run page, in a file of its own. */
+function runPage(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), "verify-run-page-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return path.join(dir, "step-summary.md");
+}
+const web = { vitest: { match: "--filter web test", code: 0, tail: ["      Tests  514 passed | 1 skipped (515)"] } };
+
+test("on GitHub Actions the table and the verdict are also appended to the run page, as Markdown, after what is there", async (t) => {
+  const file = runPage(t);
+  writeFileSync(file, "written by an earlier command, no newline at the end");
+  const { status, out } = await runMain(t, ["--quick", "--keep-going"], { env: { GITHUB_STEP_SUMMARY: file }, codes: { ...web, mypy: { match: "mypy", code: 1 } } });
+  assert.equal(status, 1);
+  const page = readFileSync(file, "utf8");
+  assert.ok(page.startsWith("written by an earlier command, no newline at the end\n"), "appended, not replaced");
+  assert.match(page, /\n### verify: summary for commit abc123def456 \(working tree clean\), Node 24\.1\.0, 2026-10-30\n/);
+  assert.match(page, /^\| step \| job \| result \| time \| detail \|$/m);
+  assert.match(page, /^\| --- \| --- \| --- \| --- \| --- \|$/m);
+  assert.match(page, /^\| api-types \| api \| FAIL \| \d+\.\ds \| exit 1 \|$/m);
+  assert.match(page, /^\| web-tests \| web \| PASS \| \d+\.\ds \| 514 passed \\\| 1 skipped \(515\) \|$/m, "a pipe in a cell is escaped");
+  assert.equal(page.match(/^\| \S+ \| \S+ \| (?:PASS|FAIL) \|/gm)?.length, 10, "a row for each of the 10 steps");
+  // The verdict is the console's own, word for word.
+  const verdict = /^verify: FAIL - .*$/m.exec(out)?.[0];
+  assert.match(verdict ?? "", /^verify: FAIL - 1 failed \(api-types\) in /);
+  assert.ok(page.includes(`\n${verdict}\n`), "the verdict is a paragraph of its own");
+  assert.match(page, /^Fix it, run just that again \(pnpm verify --only api-types\), then run pnpm verify in full\.$/m);
+  assert.match((await runMain(t, ["--help"])).out, /Where GITHUB_STEP_SUMMARY names a file \(GitHub Actions does\), the table is also appended to it as Markdown\./);
+});
+
+test("the Markdown summary is the console's table: the same rows and the same verdict, a pipe in a cell escaped", () => {
+  const results = [
+    { id: "api-lint", job: "api", status: PASS, ms: 1500, detail: "" },
+    { id: "web-tests", job: "web", status: PASS, ms: 12_300, detail: "514 passed | 1 skipped (515)" },
+    { id: "e2e", job: "web", status: FAIL, ms: 4000, detail: "exit 1; 1 failed\n5 passed" },
+    { id: "secrets", job: "secrets", status: NOT_RUN, ms: 0, detail: "an earlier step failed" },
+  ];
+  const args = { results, meta: meta(), options: options(), totalMs: 90_000 };
+  assert.equal(
+    renderMarkdownSummary(args),
+    [
+      "",
+      "### verify: summary for commit abc123def456 (working tree clean), Node 24.1.0, 2026-10-30",
+      "",
+      "| step | job | result | time | detail |",
+      "| --- | --- | --- | --- | --- |",
+      "| api-lint | api | PASS | 1.5s |  |",
+      "| web-tests | web | PASS | 12.3s | 514 passed \\| 1 skipped (515) |",
+      "| e2e | web | FAIL | 4.0s | exit 1; 1 failed 5 passed |",
+      "| secrets | secrets | NOT RUN | 0.0s | an earlier step failed |",
+      "",
+      "verify: FAIL - 1 failed (e2e), 1 not run in 1m30s.",
+      "",
+      "Fix it, run just that again (pnpm verify --only e2e), then run pnpm verify in full.",
+      "",
+    ].join("\n"),
+  );
+  const verdict = renderSummary(args).split("\n").filter((line) => line.startsWith("verify: FAIL") || line.startsWith("Fix it"));
+  assert.equal(verdict.length, 2);
+  for (const line of verdict) assert.ok(renderMarkdownSummary(args).includes(`\n${line}\n`), line);
+  // The other two verdicts, as on the console.
+  const passing = renderMarkdownSummary({ ...args, results: [results[0], results[1]], options: options(["--quick"]) });
+  assert.match(passing, /\nverify: PASS - 2 passed; quick: no build, end-to-end, audit or generator checks in 1m30s\.\n/);
+  const nothing = renderMarkdownSummary({ ...args, results: [{ id: "e2e", job: "web", status: SKIPPED, ms: 0, detail: "left out with --skip" }] });
+  assert.match(nothing, /\nverify: NOTHING RAN - every selected step was skipped, so nothing was checked: e2e \(left out with --skip\)\.\n/);
+});
+
+test("without GITHUB_STEP_SUMMARY, or with it empty, a run writes nothing", async (t) => {
+  for (const env of [{}, { GITHUB_STEP_SUMMARY: "" }, { GITHUB_STEP_SUMMARY: "  " }]) {
+    const writes = [];
+    const { status, out } = await runMain(t, ["--only", "api-types"], { env, appendFile: (...args) => void writes.push(args) });
+    assert.equal(status, 0);
+    assert.match(out, /verify: PASS - 1 passed/);
+    assert.deepEqual(writes, [], JSON.stringify(env));
+  }
+  const writes = [];
+  await runMain(t, ["--only", "api-types"], { env: { GITHUB_STEP_SUMMARY: "/run/page.md" }, appendFile: (...args) => void writes.push(args) });
+  assert.deepEqual(writes.map(([file]) => file), ["/run/page.md"], "a control: with the variable set, it writes once, to that file");
+});
+
+test("a run page that cannot be written is reported, and the exit status stays the checks' result", async (t) => {
+  const unwritable = () => {
+    throw new Error("EACCES: permission denied");
+  };
+  const env = { GITHUB_STEP_SUMMARY: "/run/page.md" };
+  const passing = await runMain(t, ["--only", "api-types"], { env, appendFile: unwritable });
+  assert.equal(passing.status, 0);
+  assert.match(passing.err, /^verify: could not add the summary to \/run\/page\.md: EACCES: permission denied$/);
+  const failing = await runMain(t, ["--only", "api-types"], { env, appendFile: unwritable, codes: { mypy: { match: "mypy", code: 1 } } });
+  assert.equal(failing.status, 1);
+  assert.match(failing.out, /verify: FAIL - 1 failed \(api-types\)/);
+});
+
+function gitScratch(t) {
+  const dir = mkdtempSync(path.join(realpathSync.native(tmpdir()), "verify-gather-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // No repository above the folder, and a git that reads no user configuration (as tracked-copy.test.mjs).
+  const env = { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(dir), GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const commit = (message) => git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", message);
+  return { dir, env, git, commit };
+}
+
+// The header of every summary, and what makes it usable as evidence: which commit, and whether the tree was edited.
+test("gather: a clean working tree is not dirty, and the commit is the first 12 characters of HEAD", (t) => {
+  const { dir, env, git, commit } = gitScratch(t);
+  git("init", "-q");
+  writeFileSync(path.join(dir, "a.txt"), "a\n");
+  git("add", "a.txt");
+  commit("first");
+  const found = gather({ root: dir, env });
+  assert.equal(found.dirty, false);
+  assert.equal(found.commit, git("rev-parse", "HEAD").slice(0, 12));
+  assert.equal(found.node, process.versions.node);
+  assert.match(found.date, /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test("gather: an added file, an edited file and a staged one each make the tree dirty", (t) => {
+  const { dir, env, git, commit } = gitScratch(t);
+  git("init", "-q");
+  writeFileSync(path.join(dir, "a.txt"), "a\n");
+  git("add", "a.txt");
+  commit("first");
+  assert.equal(gather({ root: dir, env }).dirty, false, "a control: nothing changed yet");
+  writeFileSync(path.join(dir, "b.txt"), "b\n");
+  assert.equal(gather({ root: dir, env }).dirty, true, "a file git does not track yet");
+  git("add", "b.txt");
+  assert.equal(gather({ root: dir, env }).dirty, true, "a file added to the index");
+  commit("second");
+  assert.equal(gather({ root: dir, env }).dirty, false, "clean again after the commit");
+  writeFileSync(path.join(dir, "a.txt"), "edited\n");
+  assert.equal(gather({ root: dir, env }).dirty, true, "an edited tracked file");
+});
+
+test("gather: a folder that is not a repository has no commit and an unknown tree, which is not clean", (t) => {
+  const { dir, env } = gitScratch(t);
+  const found = gather({ root: dir, env });
+  assert.equal(found.commit, "unknown");
+  assert.equal(found.dirty, null);
+  // A repository with no commit yet has no HEAD either, but git can still tell that the tree has a file.
+  const { dir: fresh, env: freshEnv, git } = gitScratch(t);
+  git("init", "-q");
+  writeFileSync(path.join(fresh, "a.txt"), "a\n");
+  assert.deepEqual([gather({ root: fresh, env: freshEnv }).commit, gather({ root: fresh, env: freshEnv }).dirty], ["unknown", true]);
+});
+
 test("the summary says what the working tree was, and reads a dirty or unknown one", () => {
   const results = [{ id: "api-lint", job: "api", status: PASS, ms: 1500, detail: "" }, { id: "e2e", job: "web", status: SKIPPED, ms: 0, detail: "left out with --skip" }, { id: "secrets", job: "secrets", status: NOT_RUN, ms: 0, detail: "an earlier step failed" }];
   const dirty = renderSummary({ results, meta: { ...meta(), dirty: true }, options: options(), totalMs: 90_000 });
@@ -352,4 +565,464 @@ test("the summary says what the working tree was, and reads a dirty or unknown o
   assert.doesNotMatch(skippedOnly, /PASS/);
   const failing = renderSummary({ results: [{ id: "web-lint", job: "web", status: FAIL, ms: 100, detail: "exit 1" }], meta: meta(), options: options(["--no-db"]), totalMs: 100 });
   assert.match(failing, /pnpm verify --only web-lint --no-db\), then run pnpm verify in full\./);
+});
+
+// ---- API-09: the contract compatibility step (scripts/check-contract-compat.mjs) ---------------------------------
+
+test("the compatibility step follows the contracts step in the web job, names its base, and is pnpm contracts:compat", () => {
+  const steps = catalog({ root: repo });
+  const at = steps.findIndex((step) => step.id === "contracts-compat");
+  assert.ok(at > 0, "verify has a contracts-compat step");
+  assert.equal(steps[at - 1].id, "contracts");
+  const step = steps[at];
+  assert.equal(step.job, "web");
+  assert.ok(!step.quick && !step.network && !step.db, "not part of --quick, and it reads git, not the network or a database");
+  // --require-base: a base document that cannot be read fails (exit 1) instead of exiting 3, "no base".
+  assert.deepEqual([step.command, ...step.args], ["node", "scripts/check-contract-compat.mjs", "--require-base"]);
+  assert.equal(step.label, "API contracts: no breaking change without a version bump");
+  const scripts = JSON.parse(readFileSync(path.join(repo, "package.json"), "utf8")).scripts;
+  assert.equal(scripts["contracts:compat"], "node scripts/verify.mjs --only contracts-compat", "one rule for the base, whichever command runs the check");
+});
+
+test("the base decides the compatibility step: compared with --base, SKIPPED with the reason, or stopped by the preflight", async (t) => {
+  const plan = (found) => planSteps(catalog({ root: repo }), options(), { contractBase: () => found }).find((step) => step.id === "contracts-compat");
+  const compared = plan(MERGE_BASE);
+  assert.equal(compared.skip, undefined);
+  assert.deepEqual(compared.args, ["scripts/check-contract-compat.mjs", "--require-base", "--base", MERGE_BASE.revision]);
+  assert.equal(compared.label, "API contracts: no breaking change without a version bump, against the merge base of HEAD and origin/main (4f3a2b1c9d8e)");
+  assert.equal(plan({ skip: "no commit yet, so there is no earlier contract to compare with" }).skip, "no commit yet, so there is no earlier contract to compare with");
+  assert.match(renderList([compared]), /contracts-compat .*against the merge base of HEAD and origin\/main \(4f3a2b1c9d8e\)/, "--list says which base");
+
+  const ran = await runMain(t, ["--only", "contracts-compat"]);
+  assert.equal(ran.status, 0);
+  assert.deepEqual(
+    ran.calls.map((call) => [call.command, ...call.args]),
+    [["node", "scripts/check-contract-compat.mjs", "--require-base", "--base", MERGE_BASE.revision]],
+  );
+  assert.match(ran.out, /=== API contracts: no breaking change without a version bump, against the merge base of HEAD and origin\/main \(4f3a2b1c9d8e\) ===/);
+
+  // Skipped, it is never a pass: on its own it is NOTHING RAN.
+  const reason = "not a git checkout, so there is no earlier contract to compare with";
+  const skipped = await runMain(t, ["--only", "contracts-compat"], { probe: healthy({ contractBase: () => ({ skip: reason }) }) });
+  assert.equal(skipped.status, 2);
+  assert.equal(skipped.calls.length, 0);
+  assert.match(skipped.out, /contracts-compat\s+web\s+SKIPPED\s+-?\S*\s+not a git checkout, so there is no earlier contract to compare with/);
+  assert.match(skipped.out, /verify: NOTHING RAN/);
+
+  // A base that was named and cannot be used stops the run before anything starts, and says how to go on.
+  const problem = { name: "the base of the contract check is in this clone (CONTRACT_BASE=no-such-branch)", fix: "fetch it" };
+  const stopped = await runMain(t, [], { probe: healthy({ contractBase: () => ({ problem }) }) });
+  assert.equal(stopped.status, 2);
+  assert.equal(stopped.calls.length, 0, "a step ran before the preflight stopped");
+  assert.match(stopped.err, /nothing was run:\n {2}- the base of the contract check is in this clone \(CONTRACT_BASE=no-such-branch\)\n {6}fix: fetch it/);
+  assert.equal((await runMain(t, ["--skip", "contracts-compat"], { probe: healthy({ contractBase: () => ({ problem }) }) })).status, 0, "--skip goes on without it");
+});
+
+test("the base is looked for only when the compatibility step is to run", () => {
+  let asked = 0;
+  const probe = () => ((asked += 1), MERGE_BASE);
+  for (const argv of [["--quick"], ["--only", "web-lint"], ["--job", "api"], ["--job", "secrets"], ["--skip", "contracts-compat"]]) {
+    planSteps(catalog({ root: repo }), options(argv), { contractBase: probe });
+  }
+  assert.equal(asked, 0);
+  planSteps(catalog({ root: repo }), options(["--job", "web"]), { contractBase: probe });
+  assert.equal(asked, 1, "a control: the web job asks, once");
+});
+
+// ---- The secrets job: the scanner's self-test (sec's scripts/check-secret-scan.mjs), then the scan --------------
+
+test("the secrets job runs the scanner's self-test before the scan, with --require, as CI's secrets job does", () => {
+  const steps = catalog({ root: repo }).filter((step) => step.job === "secrets");
+  assert.deepEqual(steps.map((step) => step.id), ["secrets-self-test", "secrets"]);
+  assert.deepEqual([steps[0].command, ...steps[0].args], ["node", "scripts/check-secret-scan.mjs", "--self-test", "--require"]);
+  assert.ok(!steps[0].network, "the scanner runs without the network (the image with --network none)");
+  const ci = readFileSync(path.join(repo, ".github/workflows/ci.yml"), "utf8");
+  const selfTest = ci.indexOf("run: node scripts/check-secret-scan.mjs --self-test --require\n");
+  assert.ok(selfTest > 0, "CI's secrets job runs the same command");
+  assert.ok(selfTest < ci.indexOf("run: gitleaks git "), "before the scan");
+  // Where there is no gitleaks binary, that self-test runs the pinned image: --help says so, and no longer that verify
+  // never starts Docker.
+  const help = USAGE.replace(/\s+/g, " ");
+  assert.match(help, /the secret scan's self-test runs the gitleaks image pinned in scripts\/git-hooks\/pre-commit when Docker already has it: offline \(--network none\), never pulled/);
+  assert.doesNotMatch(help, /never starts Docker/);
+});
+
+test("without a scanner the self-test is SKIPPED with the reason, with one it runs, and a missing scanner is never a pass", async (t) => {
+  const plan = (scanner) => planSteps(catalog({ root: repo }), options(["--job", "secrets"]), { secretScanner: () => scanner }).find((step) => step.id === "secrets-self-test");
+  assert.equal(plan(NO_SCANNER).skip, "no secret scanner on this machine (gitleaks is not on PATH; Docker is not installed); CI runs the self-test on every push");
+  assert.equal(plan({ kind: "docker", image: "gitleaks@sha256:0", label: "Docker image gitleaks@sha256:0" }).skip, undefined);
+  // An explicit GITLEAKS_BIN that cannot run is an error the script reports (exit 1), not a reason to skip.
+  assert.equal(plan({ error: "GITLEAKS_BIN is set to /nowhere/gitleaks, and `dir --help` fails there (not found)" }).skip, undefined);
+
+  let asked = 0;
+  for (const argv of [["--quick"], ["--job", "web"], ["--only", "secrets"], ["--skip", "secrets-self-test"]]) {
+    planSteps(catalog({ root: repo }), options(argv), { secretScanner: () => ((asked += 1), NO_SCANNER) });
+  }
+  assert.equal(asked, 0, "the scanner is looked for only when the self-test is to run");
+
+  const ran = await runMain(t, ["--job", "secrets"]);
+  assert.equal(ran.status, 0);
+  assert.deepEqual(ran.calls.map((call) => [call.command, ...call.args]), [
+    ["node", "scripts/check-secret-scan.mjs", "--self-test", "--require"],
+    ["gitleaks", "git", "--config", ".gitleaks.toml", "--redact", "--no-banner"],
+  ]);
+  // The self-test without a scanner, beside a scan that runs: a PASS whose verdict names the skip.
+  const alone = await runMain(t, ["--job", "secrets"], { probe: healthy({ secretScanner: () => NO_SCANNER }) });
+  assert.equal(alone.status, 0);
+  assert.equal(alone.calls.length, 1);
+  assert.match(alone.out, /verify: PASS - 1 passed; 1 skipped: secrets-self-test \(no secret scanner on this machine/);
+});
+
+test("a scanner search that throws (the hook gone, or its image not pinned) is no crash and no skip: the self-test runs and fails", async (t) => {
+  const reason = "scripts/git-hooks/pre-commit has no GITLEAKS_IMAGE pinned by digest";
+  const throwing = () => {
+    throw new Error(reason);
+  };
+  const plan = (secretScanner) => planSteps(catalog({ root: repo }), options(["--job", "secrets"]), { secretScanner }).find((step) => step.id === "secrets-self-test");
+  const step = plan(throwing);
+  assert.equal(step.skip, undefined, "never a skip: the self-test reports it, as it does when run alone");
+  assert.equal(step.note, `the self-test will fail: ${reason}`);
+  // findScanner's other answer for a scanner that cannot be used, an explicit GITLEAKS_BIN that cannot run: the same.
+  assert.equal(plan(() => ({ error: "GITLEAKS_BIN is set to /nowhere/gitleaks" })).note, "the self-test will fail: GITLEAKS_BIN is set to /nowhere/gitleaks");
+  assert.equal(plan(() => ({ kind: "bin", bin: "gitleaks", label: "gitleaks on PATH" })).note, undefined, "a control: a scanner that runs has no note");
+
+  const listed = await runMain(t, ["--list", "--job", "secrets"], { probe: healthy({ secretScanner: throwing }) });
+  assert.equal(listed.status, 0, listed.err);
+  assert.match(listed.out, /secrets-self-test\s+secrets\s.*the self-test will fail: scripts\/git-hooks\/pre-commit has no GITLEAKS_IMAGE pinned by digest/);
+  const ran = await runMain(t, ["--job", "secrets"], { probe: healthy({ secretScanner: throwing }), codes: { selfTest: { match: "--self-test", code: 1 } } });
+  assert.equal(ran.status, 1);
+  assert.deepEqual(ran.calls.map((call) => [call.command, ...call.args]), [["node", "scripts/check-secret-scan.mjs", "--self-test", "--require"]]);
+  assert.match(ran.out, /verify: FAIL - 1 failed \(secrets-self-test\)/);
+});
+
+test(
+  "end to end, with the real probe and no gitleaks on PATH: a hook that is gone or pins no image is no crash, and the self-test fails with its reason",
+  { skip: process.platform === "win32" && "needs a symlink and a POSIX PATH" },
+  (t) => {
+    const { dir, env } = gitScratch(t);
+    for (const file of ["scripts/verify.mjs", "scripts/lib/verify.mjs", "scripts/lib/steps.mjs", "scripts/lib/tracked-copy.mjs", "scripts/check-secret-scan.mjs"]) {
+      mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      copyFileSync(path.join(repo, file), path.join(dir, file));
+    }
+    writeFileSync(path.join(dir, "package.json"), JSON.stringify({ engines: { node: ">=22.12" } }));
+    // A PATH with node and nothing else: no gitleaks, so findScanner goes on to the image that the hook pins.
+    const bin = path.join(dir, "bin");
+    mkdirSync(bin);
+    symlinkSync(process.execPath, path.join(bin, "node"));
+    const hook = path.join(dir, "scripts/git-hooks/pre-commit");
+    mkdirSync(path.dirname(hook));
+    const pinned = readFileSync(path.join(repo, "scripts/git-hooks/pre-commit"), "utf8");
+    assert.match(pinned, /^GITLEAKS_IMAGE="[^"]+@sha256:[0-9a-f]{64}"$/m, "a control: the real hook pins the image");
+    const verify = (...argv) => spawnSync(process.execPath, ["scripts/verify.mjs", ...argv], { cwd: dir, env: local(env, { PATH: bin, GITLEAKS_BIN: "" }), encoding: "utf8" });
+
+    const cases = [
+      ["pins no image", () => writeFileSync(hook, pinned.replace(/^GITLEAKS_IMAGE=/m, "UNPINNED_IMAGE=")), "scripts/git-hooks/pre-commit has no GITLEAKS_IMAGE pinned by digest"],
+      ["is gone", () => rmSync(hook), "ENOENT: no such file or directory"],
+    ];
+    for (const [state, arrange, reason] of cases) {
+      arrange();
+      const listed = verify("--list", "--job", "secrets");
+      assert.equal(listed.status, 0, `the hook ${state}: ${listed.stderr}`);
+      assert.doesNotMatch(listed.stderr, /at findScanner/);
+      const row = listed.stdout.split("\n").find((line) => /^secrets-self-test\s+secrets\s/.test(line)) ?? "";
+      assert.ok(row.includes(`the self-test will fail: ${reason}`), `the hook ${state}: --list says why the self-test will fail: ${row}`);
+      const ran = verify("--job", "secrets");
+      assert.equal(ran.status, 1, `the hook ${state}: ${ran.stdout}${ran.stderr}`);
+      assert.ok(`${ran.stdout}${ran.stderr}`.includes(`secret scan self-test: ${reason}`), `the hook ${state}: the script's own reason`);
+      assert.match(ran.stdout, /\nsecrets-self-test\s+secrets\s+FAIL\s/);
+      assert.match(ran.stdout, /verify: FAIL - 1 failed \(secrets-self-test\)/);
+    }
+  },
+);
+
+test("verify's probe finds the scanner the way the self-test does: an explicit GITLEAKS_BIN is used, or reported, never skipped", { skip: process.platform === "win32" && "needs a shell script" }, (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "verify-scanner-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const missing = path.join(dir, "no-such-gitleaks");
+  assert.match(systemProbe({ root: repo, env: { ...process.env, GITLEAKS_BIN: missing } }).secretScanner().error, /^GITLEAKS_BIN is set to .*no-such-gitleaks, and `dir --help` fails there/);
+  const fake = path.join(dir, "gitleaks");
+  writeFileSync(fake, '#!/bin/sh\n[ "$1" = dir ] && [ "$2" = --help ] && exit 0\nexit 9\n', { mode: 0o755 });
+  assert.deepEqual(systemProbe({ root: repo, env: { ...process.env, GITLEAKS_BIN: fake } }).secretScanner(), { kind: "bin", bin: fake, label: `GITLEAKS_BIN (${fake})` });
+});
+
+// ---- contractBase: the merge base of HEAD and the branch the work goes onto, in real repositories ----------------
+
+/**
+ * The environment of a run on a laptop. CI's variables are the test's to set: verify runs these tests in CI, where
+ * the job names CONTRACT_BASE, and a run page (GITHUB_STEP_SUMMARY) must not receive a test's summary.
+ */
+const local = (env, extra = {}) => ({ ...env, CI: "", GITHUB_ACTIONS: "", GITHUB_STEP_SUMMARY: "", CONTRACT_BASE: "", ...extra });
+
+/** A small OpenAPI document with one GET operation per name, which scripts/check-contract-compat.mjs understands. */
+function contract(version, names) {
+  const ok = { description: "OK", content: { "application/json": { schema: { type: "object" } } } };
+  return {
+    openapi: "3.1.0",
+    info: { title: "Scratch API", version },
+    paths: Object.fromEntries(names.map((name) => [`/api/v1/${name}`, { get: { operationId: `list_${name}`, responses: { 200: ok } } }])),
+  };
+}
+
+/**
+ * A repository with a contract on main: commit `fork` (items, things), then `mainTip`, where main adds the
+ * operation "more". HEAD is the branch `feature`, started at `fork`. With `withScript` the commits also hold
+ * scripts/check-contract-compat.mjs and a package.json, so verify can run the real check there.
+ */
+function contractHistory(t, { withScript = false } = {}) {
+  const scratch = gitScratch(t);
+  const { dir, git, commit } = scratch;
+  git("init", "-q");
+  git("symbolic-ref", "HEAD", "refs/heads/main");
+  if (withScript) {
+    mkdirSync(path.join(dir, "scripts"));
+    copyFileSync(path.join(repo, "scripts/check-contract-compat.mjs"), path.join(dir, "scripts/check-contract-compat.mjs"));
+    writeFileSync(path.join(dir, "package.json"), JSON.stringify({ engines: { node: ">=22.12" } }));
+  }
+  const write = (document) => {
+    mkdirSync(path.join(dir, "packages/contracts"), { recursive: true });
+    writeFileSync(path.join(dir, "packages/contracts/openapi.json"), `${JSON.stringify(document, null, 2)}\n`);
+  };
+  const save = (document, message) => {
+    write(document);
+    git("add", "-A");
+    commit(message);
+    return git("rev-parse", "HEAD");
+  };
+  const fork = save(contract("0.1.0", ["items", "things"]), "the contract");
+  const mainTip = save(contract("0.1.0", ["items", "things", "more"]), "main adds an operation");
+  git("checkout", "-q", "-b", "feature", fork);
+  return { ...scratch, write, save, fork, mainTip, short: (sha) => sha.slice(0, 12) };
+}
+
+test("contractBase: on a laptop, the merge base of HEAD and origin/HEAD, origin/main or main, so main's later commits are not read as taken back", (t) => {
+  const { dir, env, git, save, fork, mainTip, short } = contractHistory(t);
+  const found = () => contractBase({ root: dir, env: local(env) });
+  // Only main: its tip is mainTip, and the merge base is where feature started.
+  assert.deepEqual(found(), { revision: fork, description: `the merge base of HEAD and main (${short(fork)})` });
+  save(contract("0.1.0", ["items"]), "feature removes an operation");
+  assert.deepEqual(found(), { revision: fork, description: `the merge base of HEAD and main (${short(fork)})` }, "the branch's own commits are compared too");
+  // A clone has origin/main, which wins over a local main; origin/HEAD names the remote's default branch.
+  git("update-ref", "refs/remotes/origin/main", mainTip);
+  assert.equal(found().description, `the merge base of HEAD and origin/main (${short(fork)})`);
+  git("update-ref", "refs/remotes/origin/trunk", mainTip);
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+  assert.deepEqual(found(), { revision: fork, description: `the merge base of HEAD and origin/trunk (${short(fork)})` });
+});
+
+test("contractBase: with no branch to merge into, the base is HEAD, so only what is not committed yet is compared", (t) => {
+  const { dir, env, git, fork, short } = contractHistory(t);
+  git("branch", "-q", "-m", "main", "other");
+  assert.deepEqual(contractBase({ root: dir, env: local(env) }), {
+    revision: fork,
+    description: `HEAD (${short(fork)}): no origin/HEAD, origin/main or main to merge into, so only changes not committed yet count`,
+  });
+});
+
+test("contractBase: a branch that shares no history with HEAD is passed over for the next one, and with none the base is HEAD", (t) => {
+  const { dir, env, git, commit, fork, mainTip, short } = contractHistory(t);
+  const found = () => contractBase({ root: dir, env: local(env) });
+  // A history with no commit in common with HEAD (an orphan default branch, or a fetch too shallow to meet it).
+  git("checkout", "-q", "--orphan", "unrelated");
+  writeFileSync(path.join(dir, "other.txt"), "x\n");
+  git("add", "-A");
+  commit("an unrelated history");
+  const unrelated = git("rev-parse", "HEAD");
+  git("checkout", "-q", "feature");
+
+  git("update-ref", "refs/remotes/origin/unrelated", unrelated);
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/unrelated");
+  git("update-ref", "refs/remotes/origin/main", mainTip);
+  // Taking origin/HEAD because it exists would leave no merge base, and the HEAD fallback would compare the branch's
+  // committed changes with themselves.
+  assert.deepEqual(found(), { revision: fork, description: `the merge base of HEAD and origin/main (${short(fork)})` });
+  git("update-ref", "refs/remotes/origin/main", unrelated);
+  assert.deepEqual(found(), { revision: fork, description: `the merge base of HEAD and main (${short(fork)})` });
+  git("update-ref", "refs/heads/main", unrelated);
+  assert.deepEqual(found(), {
+    revision: fork,
+    description: `HEAD (${short(fork)}): no origin/HEAD, origin/main or main to merge into, so only changes not committed yet count`,
+  });
+});
+
+test("contractBase: CONTRACT_BASE names the branch or commit, and the base is its merge base with HEAD", (t) => {
+  const { dir, env, fork, mainTip, short } = contractHistory(t);
+  assert.deepEqual(contractBase({ root: dir, env: local(env, { CONTRACT_BASE: "main" }) }), { revision: fork, description: `the merge base of HEAD and CONTRACT_BASE=main (${short(fork)})` });
+  // A commit, as CI names it: shortened in the description, and a commit HEAD descends from is its own merge base.
+  assert.deepEqual(contractBase({ root: dir, env: local(env, { CONTRACT_BASE: ` ${mainTip} ` }) }), {
+    revision: fork,
+    description: `the merge base of HEAD and CONTRACT_BASE=${short(mainTip)} (${short(fork)})`,
+  });
+  assert.equal(contractBase({ root: dir, env: local(env, { CONTRACT_BASE: fork }) }).revision, fork);
+});
+
+test("contractBase: on CI the base must be named, a named base that cannot be used stops the run, and a push that created the branch has none", (t) => {
+  const { dir, env, git, commit } = contractHistory(t);
+  for (const ci of ["true", "1", "yes"]) {
+    const { problem } = contractBase({ root: dir, env: local(env, { CI: ci }) });
+    assert.match(problem?.name ?? "", /^CI names the base of the contract check in CONTRACT_BASE/, ci);
+    assert.match(problem.fix, /github\.event\.pull_request\.base\.sha \|\| github\.event\.before/);
+    assert.match(problem.fix, /--skip contracts-compat/);
+  }
+  for (const ci of ["", "0", "false", "FALSE"]) assert.ok(contractBase({ root: dir, env: local(env, { CI: ci }) }).revision, `CI=${ci} is a laptop`);
+
+  // GitHub's `before` for a push that created the branch: the null object id, SHA-1 or SHA-256.
+  for (const zeros of ["0".repeat(40), "0".repeat(64)]) {
+    assert.deepEqual(contractBase({ root: dir, env: local(env, { CI: "true", CONTRACT_BASE: zeros }) }), {
+      skip: "CONTRACT_BASE is the null commit (a push that created the branch), so there is no earlier contract to compare with",
+    });
+  }
+
+  const named = (value) => contractBase({ root: dir, env: local(env, { CI: "true", CONTRACT_BASE: value }) }).problem;
+  const unknown = named("no-such-branch");
+  assert.equal(unknown.name, "the base of the contract check, CONTRACT_BASE=no-such-branch, is a commit in this clone");
+  assert.match(unknown.fix, /fetch-depth: 0/);
+  assert.match(unknown.fix, /--skip contracts-compat/);
+  assert.equal(named("--output=somewhere").name, "the base of the contract check, CONTRACT_BASE=--output=somewhere, does not start with a dash (git would read an option)");
+  // A history with nothing in common: there is no merge base to compare with.
+  git("checkout", "-q", "--orphan", "unrelated");
+  writeFileSync(path.join(dir, "other.txt"), "x\n");
+  git("add", "-A");
+  commit("an unrelated history");
+  git("checkout", "-q", "feature");
+  assert.equal(named("unrelated").name, "HEAD and CONTRACT_BASE=unrelated have a merge base, the commit the contract check compares with");
+});
+
+test("contractBase: no checkout, no commit, or a base without the document: SKIPPED with the reason", (t) => {
+  const plain = gitScratch(t);
+  assert.deepEqual(contractBase({ root: plain.dir, env: local(plain.env) }), { skip: "not a git checkout, so there is no earlier contract to compare with" });
+  // Named, the base must be usable: a folder that is not a checkout cannot give one.
+  assert.match(contractBase({ root: plain.dir, env: local(plain.env, { CONTRACT_BASE: "main" }) }).problem.name, /CONTRACT_BASE=main, is a commit in this clone/);
+
+  plain.git("init", "-q");
+  assert.deepEqual(contractBase({ root: plain.dir, env: local(plain.env) }), { skip: "HEAD has no commit yet, so there is no earlier contract to compare with" });
+
+  const { dir, env, git, commit, save, short } = contractHistory(t);
+  git("checkout", "-q", "--orphan", "fresh");
+  git("rm", "-q", "-r", "--cached", ".");
+  rmSync(path.join(dir, "packages"), { recursive: true, force: true });
+  writeFileSync(path.join(dir, "README.md"), "no contract yet\n");
+  git("add", "README.md");
+  commit("before the contract");
+  const before = git("rev-parse", "HEAD");
+  save(contract("0.1.0", ["items"]), "the contract arrives");
+  assert.deepEqual(contractBase({ root: dir, env: local(env, { CONTRACT_BASE: before }) }), {
+    skip: `the base ${short(before)} (the merge base of HEAD and CONTRACT_BASE=${short(before)}) has no packages/contracts/openapi.json, so there is no earlier contract to compare with`,
+  });
+
+  // With no branch to merge into the base is HEAD, and a HEAD without the document has no earlier contract either,
+  // even with one in the working tree.
+  const lone = gitScratch(t);
+  lone.git("init", "-q");
+  lone.git("symbolic-ref", "HEAD", "refs/heads/dev");
+  writeFileSync(path.join(lone.dir, "README.md"), "no contract yet\n");
+  lone.git("add", "README.md");
+  lone.commit("before the contract");
+  mkdirSync(path.join(lone.dir, "packages/contracts"), { recursive: true });
+  writeFileSync(path.join(lone.dir, "packages/contracts/openapi.json"), `${JSON.stringify(contract("0.1.0", ["items"]))}\n`);
+  assert.deepEqual(contractBase({ root: lone.dir, env: local(lone.env) }), {
+    skip: `the base ${short(lone.git("rev-parse", "HEAD"))} (HEAD) has no packages/contracts/openapi.json, so there is no earlier contract to compare with`,
+  });
+});
+
+test("contractBase: a base whose tree git cannot read is compared, not skipped, so the check fails instead of passing unseen", async (t) => {
+  const history = contractHistory(t, { withScript: true });
+  const { dir, env, git, save, fork, mainTip, short } = history;
+  // The branch changes the document, so the tree packages/contracts of `fork` is fork's alone; then that tree is lost.
+  save(contract("0.2.0", ["items", "things", "extra"]), "feature adds an operation");
+  const tree = git("rev-parse", `${fork}:packages/contracts`);
+  const object = path.join(dir, ".git/objects", tree.slice(0, 2), tree.slice(2));
+  chmodSync(object, 0o644);
+  rmSync(object);
+  // A control: the damage is real. (`cat-file -e` fails here as it does for a missing path: 128 for both.)
+  assert.notEqual(spawnSync("git", ["cat-file", "-e", `${fork}:packages/contracts/openapi.json`], { cwd: dir, env }).status, 0);
+  for (const extra of [{}, { CI: "true", CONTRACT_BASE: mainTip }]) {
+    const found = contractBase({ root: dir, env: local(env, extra) });
+    assert.equal(found.skip, undefined, `${JSON.stringify(extra)}: ${found.skip}`);
+    assert.equal(found.revision, fork, JSON.stringify(extra));
+  }
+  // The script then cannot read the base document, and --require-base makes that a failure.
+  const run = await verifyContract(history, { CI: "true", CONTRACT_BASE: mainTip });
+  assert.equal(run.status, 1, run.output + run.out + run.err);
+  assert.match(run.out, new RegExp(`\\ncontracts-compat\\s+web\\s+FAIL\\s+\\S+\\s+exit 1; No base document to compare with: git show ${short(fork)}:packages/contracts/openapi\\.json failed`));
+});
+
+test("contractBase: a CONTRACT_BASE holding a control character or a line break stops the run, and is never printed raw", async (t) => {
+  const history = contractHistory(t, { withScript: true });
+  const { dir, env, fork, short } = history;
+  const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+  for (const value of ["main\n::error::x", "main\r::warning::x", "ma\tin", "main\u001b[2Jx", "main\u007f", "main\u0085x", "main\u2028x"]) {
+    const { problem } = contractBase({ root: dir, env: local(env, { CI: "true", CONTRACT_BASE: value }) });
+    assert.match(problem?.name ?? "", /^the base of the contract check, CONTRACT_BASE=".+", has no control character or line break \(no branch or commit name has one\)$/, JSON.stringify(value));
+    assert.doesNotMatch(`${problem.name}${problem.fix}`, CONTROL, JSON.stringify(value));
+    assert.match(problem.fix, /CONTRACT_BASE=origin\/main/);
+  }
+  const named = (value, extra = {}) => contractBase({ root: dir, env: local(env, { CONTRACT_BASE: value, ...extra }) });
+  assert.equal(named("main\n::error::x").problem.name, 'the base of the contract check, CONTRACT_BASE="main\\u000a::error::x", has no control character or line break (no branch or commit name has one)');
+  // Whitespace around the name is not part of it: a name read from a file, with its line break, still works.
+  assert.equal(named("main\n").description, `the merge base of HEAD and CONTRACT_BASE=main (${short(fork)})`);
+
+  // As the preflight prints it on GitHub Actions: no line that the runner would read as a workflow command.
+  const run = await verifyContract(history, { CI: "true", GITHUB_ACTIONS: "true", CONTRACT_BASE: "main\n::error::x" });
+  assert.equal(run.status, 2);
+  assert.ok(run.err.includes('CONTRACT_BASE="main\\u000a::error::x"'), run.err);
+  assert.deepEqual(`${run.output}\n${run.out}\n${run.err}`.split(/\r?\n/).filter((line) => line.trimStart().startsWith("::")), []);
+});
+
+/** verify --only contracts-compat in a contractHistory repository, with the real script and the real probe. */
+async function verifyContract({ dir, env }, extra = {}) {
+  const output = [];
+  const stream = { write: (chunk) => void output.push(String(chunk)) };
+  const out = sink();
+  const err = sink();
+  const runEnv = local(env, extra);
+  const status = await main(["--only", "contracts-compat"], {
+    root: dir,
+    env: runEnv,
+    probe: systemProbe({ root: dir, env: runEnv }),
+    run: (spec) => runCommand({ ...spec, stdout: stream, stderr: stream }),
+    log: out.fn,
+    error: err.fn,
+  });
+  return { status, output: output.join(""), out: out.lines.join("\n"), err: err.lines.join("\n") };
+}
+
+test("end to end: verify compares the contract with the merge base, so the branch's breaking change fails, its bump passes, and main's new operation is no removal", async (t) => {
+  const history = contractHistory(t, { withScript: true });
+  const { dir, env, git, write, save, fork, short } = history;
+  const row = (status, detail) => new RegExp(`\\ncontracts-compat\\s+web\\s+${status}\\s+\\S+\\s+${detail}`);
+
+  // feature has not touched the contract, and main has added "more" since: nothing is broken.
+  const quiet = await verifyContract(history);
+  assert.equal(quiet.status, 0, quiet.output + quiet.out + quiet.err);
+  assert.match(quiet.out, row("PASS", `OK against ${short(fork)}: no breaking change \\(info\\.version 0\\.1\\.0 -> 0\\.1\\.0\\)\\.`));
+  assert.match(quiet.out, new RegExp(`=== API contracts: no breaking change without a version bump, against the merge base of HEAD and main \\(${short(fork)}\\) ===`));
+  // The control: compared with main's tip, as a plain --base main would, the same branch "removes" main's operation.
+  const tip = spawnSync(process.execPath, ["scripts/check-contract-compat.mjs", "--base", "main"], { cwd: dir, env: local(env), encoding: "utf8" });
+  assert.equal(tip.status, 1, tip.stdout + tip.stderr);
+  assert.match(tip.stderr, /^BREAKING GET \/api\/v1\/more: operation: removed$/m);
+
+  // A breaking change that is not committed yet counts too.
+  write(contract("0.1.0", ["items"]));
+  const uncommitted = await verifyContract(history);
+  assert.equal(uncommitted.status, 1);
+  assert.match(uncommitted.output, /^BREAKING GET \/api\/v1\/things: operation: removed$/m);
+  assert.match(uncommitted.out, row("FAIL", `exit 1; FAIL against ${short(fork)}: 1 breaking change and no version bump \\(info\\.version 0\\.1\\.0 -> 0\\.1\\.0\\)\\.`));
+  assert.match(uncommitted.out, /verify: FAIL - 1 failed \(contracts-compat\)/);
+
+  // Committed, on the branch, it still fails: the base is where the branch started, not HEAD.
+  save(contract("0.1.0", ["items"]), "feature removes an operation");
+  assert.equal((await verifyContract(history)).status, 1);
+  // The bump acknowledges it.
+  save(contract("0.2.0", ["items"]), "feature raises the version");
+  const bumped = await verifyContract(history);
+  assert.equal(bumped.status, 0, bumped.output);
+  assert.match(bumped.out, row("PASS", `OK against ${short(fork)}: 1 breaking change, acknowledged by the version bump \\(info\\.version 0\\.1\\.0 -> 0\\.2\\.0\\)\\.`));
+
+  // As CI runs it: CONTRACT_BASE names the commit the change goes onto.
+  const ci = await verifyContract(history, { CI: "true", CONTRACT_BASE: git("rev-parse", "main") });
+  assert.equal(ci.status, 0, ci.output + ci.err);
+  assert.match(ci.out, row("PASS", `OK against ${short(fork)}: 1 breaking change, acknowledged`));
+  const unnamed = await verifyContract(history, { CI: "true" });
+  assert.equal(unnamed.status, 2, "on CI an unnamed base stops the run");
+  assert.match(unnamed.err, /CI names the base of the contract check in CONTRACT_BASE/);
 });

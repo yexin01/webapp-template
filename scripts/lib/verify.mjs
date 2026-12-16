@@ -6,15 +6,18 @@
  * steps here: the deployment configuration is `pnpm test:vercel-build`, and the Supabase image job is
  * `pnpm test:supabase` (or `--job supabase`).
  *
- * It starts nothing: the database is somebody else's (`pnpm db:up`), and a database that is not there is an
- * error unless `--no-db` says the database tests may not run.
+ * It starts no service: the database is somebody else's (`pnpm db:up`), and a database that is not there is an
+ * error unless `--no-db` says the database tests may not run. The one container a default run may start is the
+ * secret scan's self-test: without a gitleaks binary, scripts/check-secret-scan.mjs runs the gitleaks image pinned
+ * in scripts/git-hooks/pre-commit when Docker already has it, offline (--network none) and never pulled.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
+import { findScanner } from "../check-secret-scan.mjs";
 import { FAIL, NOT_RUN, PASS, SKIPPED, formatDuration, renderTable, runCommand, runSteps, summarizeOutput } from "./steps.mjs";
 import { gitRepositoryProblem, untrackedFilesProblem } from "./tracked-copy.mjs";
 
@@ -32,6 +35,7 @@ configuration (pnpm test:vercel-build).
 
 Exit status: 0 when no step failed and at least one passed; 1 when a step failed; 2 when nothing ran (a usage
 error, a failed preflight check, or every selected step skipped: that is NOTHING RAN, never PASS).
+Where GITHUB_STEP_SUMMARY names a file (GitHub Actions does), the table is also appended to it as Markdown.
 
   --job <name>   run one CI job: api, web, secrets, or supabase (repeatable; default: api, web, secrets)
   --quick        only lint, format, types and the API and web tests (pnpm verify:quick)
@@ -44,7 +48,16 @@ error, a failed preflight check, or every selected step skipped: that is NOTHING
   --help         this text
 
 The API tests use TEST_DATABASE_URL if it is set, else the local default of apps/api/tests/conftest.py:
-start that one with \`pnpm db:up\` (verify never starts Docker).`;
+start that one with \`pnpm db:up\` (verify never starts the database). Without a gitleaks binary
+(GITLEAKS_BIN, or gitleaks 8.19 or newer on PATH), the secret scan's self-test runs the gitleaks image pinned in
+scripts/git-hooks/pre-commit when Docker already has it: offline (--network none), never pulled, removed when
+it ends.
+
+The contract compatibility step (contracts-compat; alone: pnpm contracts:compat) compares
+packages/contracts/openapi.json with the merge base of HEAD and the branch the change goes onto: CONTRACT_BASE
+when it is set, else origin/HEAD, origin/main or main; with none of them, HEAD, which compares only what is not
+committed yet. On CI (CI set) CONTRACT_BASE must be set: .github/workflows/ci.yml names the pull request's base,
+or the commit a push replaced.`;
 
 /** @returns the options, or throws UsageError. */
 export function parseArguments(argv) {
@@ -112,7 +125,10 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
     uv("api-imports", "API: import boundaries (lint-imports)", ["lint-imports"], { quick: true }),
     uv("api-migrations", "API: migration lint (squawk)", ["squawk", "--config", "../../.squawk.toml", ...migrations], { quick: true }),
     uv("api-types", "API: mypy (strict)", ["mypy"], { quick: true }),
-    uv("api-tests", "API: pytest", ["pytest"], {
+    // In parallel, as `pnpm test:api` runs it (package.json): up to 4 workers. The flags are here and there, not in
+    // pyproject's addopts, because several tests run pytest in a subprocess and would inherit them.
+    // PYTEST_XDIST_AUTO_NUM_WORKERS lowers the count on a busy machine.
+    uv("api-tests", "API: pytest", ["pytest", "-n", "auto", "--maxprocesses", "4"], {
       quick: true,
       db: "tests",
       summary: "pytest",
@@ -125,14 +141,19 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
     pnpm("web-types", "Web: tsc", ["--filter", "web", "typecheck"], { quick: true }),
     pnpm("web-tests", "Web: vitest", ["--filter", "web", "test"], { quick: true, summary: "vitest" }),
     pnpm("contracts", "API contracts are up to date", ["contracts:check"], { needs: ["pnpm", "uv"] }),
+    // API-09's policy: a change that breaks a client of the previous document raises info.version. planSteps adds
+    // `--base <commit>` (contractBase), so --require-base only turns an unreadable base document into a failure.
+    node("contracts-compat", "web", "API contracts: no breaking change without a version bump", ["scripts/check-contract-compat.mjs", "--require-base"], {
+      summary: "contract-compat",
+    }),
     pnpm("scripts-tests", "Scripts: node --test", ["test:scripts"], { summary: "node-test" }),
     pnpm("init-template", "Template initialization (REPO-07)", ["test:init-template"]),
-    pnpm("placeholders", "Community contacts are placeholders (DEC-012)", ["check:placeholders"]),
+    pnpm("placeholders", "Adopter placeholders: community contacts (DEC-012), code owners", ["check:placeholders"]),
     pnpm("links", "Documentation links resolve", ["check:links"]),
     pnpm("new-module", "Module generator (ADR-0003)", ["test:new-module"], { db: "required", needs: ["pnpm", "uv", "tracked"] }),
     pnpm("build", "Web: account-free build and bundle secret scan", ["build:check"]),
     node("audit-self-test", "web", "Web: audit scanner self-test", ["scripts/npm-audit-bulk.mjs", "--self-test"]),
-    node("web-audit", "web", "Web: dependency audit (production)", ["scripts/npm-audit-bulk.mjs"], { network: true }),
+    node("web-audit", "web", "Web: dependency audit (production; malware (CWE-506) anywhere)", ["scripts/npm-audit-bulk.mjs"], { network: true }),
     node("licenses-self-test", "web", "Licenses: scanner self-test", ["scripts/check-licenses.mjs", "--self-test"]),
     pnpm("licenses", "Licenses: allowlist", ["security:licenses"], { needs: ["pnpm", "uv"] }),
     pnpm("e2e", "End-to-end (account-free)", ["test:e2e"], {
@@ -141,6 +162,9 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
       // Whatever the shell exports, this is the account-free tier; `pnpm verify:sandbox` runs the other.
       env: { E2E_SANDBOX: "" },
     }),
+    // As CI's secrets job: the rules flag a planted secret of each provider, then the history is scanned. --require:
+    // planSteps skips the step when there is no scanner, so one that is gone by the time it runs fails, never passes.
+    node("secrets-self-test", "secrets", "Secret scan: self-test (a planted secret of each provider is flagged)", ["scripts/check-secret-scan.mjs", "--self-test", "--require"]),
     {
       id: "secrets",
       job: "secrets",
@@ -155,10 +179,17 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
 }
 
 /**
- * Which steps run, in catalog order, and why the others do not.
- * @returns {Array<{...step, skip?: string}>}
+ * Which steps run, in catalog order, and why the others do not. Two steps depend on the machine, and their probes
+ * are asked only when the step is to run: `contractBase` (see contractBase below) gives the contract check its
+ * base, a reason to skip it, or a `problem` that the preflight reports; `secretScanner` (findScanner of
+ * scripts/check-secret-scan.mjs) says whether the self-test has a scanner, or why the one it has cannot run.
+ * @returns {Array<{...step, skip?: string, problem?: {name: string, fix: string}, note?: string}>}
  */
-export function planSteps(steps, options, { gitleaks = true } = {}) {
+export function planSteps(
+  steps,
+  options,
+  { gitleaks = true, contractBase = () => ({ revision: "HEAD", description: "HEAD" }), secretScanner = () => ({}) } = {},
+) {
   const unknown = [...options.only, ...options.skip].filter((id) => !steps.some((step) => step.id === id));
   if (unknown.length) throw new UsageError(`unknown step ${unknown.map((id) => `"${id}"`).join(", ")} (see pnpm verify --list)`);
   const chosen = options.only.length
@@ -170,6 +201,23 @@ export function planSteps(steps, options, { gitleaks = true } = {}) {
     else if (options.offline && step.network) skip = "--offline: this step needs the network";
     else if (options.noDb && step.db === "required") skip = "--no-db: this step needs PostgreSQL";
     else if (step.id === "secrets" && !gitleaks) skip = "gitleaks is not installed (brew install gitleaks); CI scans on every push";
+    else if (step.id === "secrets-self-test") {
+      // findScanner throws when the hook that pins the image is gone or pins none. The self-test reports that as its
+      // failure, as it does when run alone, so the step runs: never a crash here, and never a skip.
+      let scanner;
+      try {
+        scanner = secretScanner();
+      } catch (problem) {
+        scanner = { error: problem instanceof Error ? problem.message : String(problem) };
+      }
+      if (scanner.skip) skip = `no secret scanner on this machine (${scanner.skip}); CI runs the self-test on every push`;
+      else if (scanner.error) return { ...step, note: `the self-test will fail: ${scanner.error}` };
+    } else if (step.id === "contracts-compat") {
+      const base = contractBase();
+      if (base.skip) skip = base.skip;
+      else if (base.problem) return { ...step, problem: base.problem };
+      else return { ...step, label: `${step.label}, against ${base.description}`, args: [...step.args, "--base", base.revision], note: `against ${base.description}` };
+    }
     return skip ? { ...step, skip } : step;
   });
 }
@@ -184,9 +232,114 @@ export function renderList(steps) {
       step.quick ? "yes" : "",
       [step.db ? "database" : "", step.network ? "network" : ""].filter(Boolean).join(", "),
       `${step.command} ${step.args.join(" ")}`.slice(0, 80),
-      step.skip ?? "",
+      step.skip ?? (step.problem ? `stops the run: ${step.problem.name}` : (step.note ?? "")),
     ]),
   );
+}
+
+/** The contract that the compatibility step compares: the head is the working tree's, the base is read from git. */
+const CONTRACT = "packages/contracts/openapi.json";
+/** What GitHub sends as `before` for a push that created the branch: the null object id, SHA-1 or SHA-256. */
+const NULL_COMMIT = /^0{40}(?:0{24})?$/;
+const OBJECT_ID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+/** CI by the rule of apps/api/tests/conftest.py: CI is set, to anything but "", "0" or "false". */
+const onCi = (env) => !["", "0", "false"].includes(String(env.CI ?? "").trim().toLowerCase());
+const SKIP_HINT = "or leave the step out: pnpm verify --skip contracts-compat";
+/**
+ * C0 and C1 controls (DEL too) and the Unicode line and paragraph separators. No branch or commit name holds one,
+ * and a message that printed one as it is could start a line of its own: on GitHub Actions, a line that starts with
+ * "::" is a workflow command.
+ */
+const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
+/** `text` with each such character escaped, so that it prints on the line it is part of. */
+const visible = (text) => text.replace(CONTROL, (char) => `\\u${char.codePointAt(0).toString(16).padStart(4, "0")}`);
+
+/** `git <args>` in `root`: its output, trimmed, or null when git fails or is not installed. */
+function gitIn(root, env) {
+  return (...args) => {
+    const result = spawnSync("git", args, { cwd: root, env, encoding: "utf8", timeout: 20_000 });
+    return result.status === 0 ? result.stdout.trim() : null;
+  };
+}
+
+/**
+ * The commit the contract compatibility step compares packages/contracts/openapi.json with: the merge base of HEAD
+ * and the branch the change goes onto. Compared with that branch's tip instead, an operation the branch gained
+ * after the change started would read as one the change removed. The branch is CONTRACT_BASE when it is set (CI
+ * names the pull request's base, or the commit a push replaced); else origin/HEAD, origin/main or main, the first
+ * that shares history with HEAD; else HEAD itself, so that only the changes not committed yet are compared. On CI
+ * that last fallback would compare the document with itself, so there CONTRACT_BASE must be set.
+ *
+ * @returns {{revision: string, description: string} | {skip: string} | {problem: {name: string, fix: string}}}
+ *   the commit and how it was chosen; or why there is no earlier contract (the step is SKIPPED); or why a base that
+ *   was asked for cannot be used (the preflight fails, so a check that cannot run is never a pass on CI).
+ */
+export function contractBase({ root, env, git = gitIn(root, env) }) {
+  const named = env.CONTRACT_BASE?.trim();
+  const nothing = (why) => ({ skip: `${why}, so there is no earlier contract to compare with` });
+  const short = (commit) => commit.slice(0, 12);
+  if (named && NULL_COMMIT.test(named)) return nothing("CONTRACT_BASE is the null commit (a push that created the branch)");
+  const checkout = git("rev-parse", "--is-inside-work-tree") === "true";
+  const head = checkout ? git("rev-parse", "--verify", "--quiet", "HEAD^{commit}") : null;
+
+  let merge;
+  let name;
+  if (named) {
+    const problem = (what, fix) => ({ problem: { name: what, fix } });
+    // First: every message below shows the name.
+    if (visible(named) !== named) {
+      return problem(
+        `the base of the contract check, CONTRACT_BASE="${visible(named)}", has no control character or line break (no branch or commit name has one)`,
+        "name the branch or commit the change goes onto, for example CONTRACT_BASE=origin/main",
+      );
+    }
+    if (named.startsWith("-")) {
+      return problem(`the base of the contract check, CONTRACT_BASE=${named}, does not start with a dash (git would read an option)`, "name the branch or commit the change goes onto, for example CONTRACT_BASE=origin/main");
+    }
+    const commit = checkout ? git("rev-parse", "--verify", "--quiet", `${named}^{commit}`) : null;
+    if (!commit) {
+      return problem(
+        `the base of the contract check, CONTRACT_BASE=${named}, is a commit in this clone`,
+        `name a branch or commit this clone has (git fetch it first; on CI the checkout needs fetch-depth: 0, and a commit a force push replaced is gone), ${SKIP_HINT}`,
+      );
+    }
+    merge = head && git("merge-base", head, commit);
+    if (!merge) {
+      return problem(
+        `HEAD and CONTRACT_BASE=${named} have a merge base, the commit the contract check compares with`,
+        `name a branch or commit that HEAD shares history with (a shallow clone hides the merge base: on CI the checkout needs fetch-depth: 0), ${SKIP_HINT}`,
+      );
+    }
+    name = `the merge base of HEAD and CONTRACT_BASE=${OBJECT_ID.test(named) ? short(named) : named}`;
+  } else if (onCi(env)) {
+    return {
+      problem: {
+        name: "CI names the base of the contract check in CONTRACT_BASE (without it the check would compare HEAD with itself)",
+        fix: "set CONTRACT_BASE to the commit the change goes onto, as .github/workflows/ci.yml does (${{ github.event.pull_request.base.sha || github.event.before }}), or leave the step out with --skip contracts-compat",
+      },
+    };
+  } else {
+    if (!checkout) return nothing("not a git checkout");
+    if (!head) return nothing("HEAD has no commit yet");
+    for (const ref of [git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"), "refs/remotes/origin/main", "refs/heads/main"]) {
+      const commit = ref && git("rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
+      merge = commit && git("merge-base", head, commit);
+      if (merge) {
+        name = `the merge base of HEAD and ${ref.replace(/^refs\/(?:remotes|heads)\//, "")}`;
+        break;
+      }
+    }
+  }
+  // Only git's own answer that the path is not there means there is no earlier contract. `cat-file -e` cannot say it:
+  // it exits 128 for a missing path and for a tree git cannot read alike. When git fails (a damaged or partial clone,
+  // a timeout), the step runs, and the script's --require-base fails it on the base document it cannot read.
+  const lacksContract = (commit) => git("ls-tree", "--full-tree", "--name-only", commit, "--", CONTRACT) === "";
+  if (!merge) {
+    if (lacksContract(head)) return nothing(`the base ${short(head)} (HEAD) has no ${CONTRACT}`);
+    return { revision: head, description: `HEAD (${short(head)}): no origin/HEAD, origin/main or main to merge into, so only changes not committed yet count` };
+  }
+  if (lacksContract(merge)) return nothing(`the base ${short(merge)} (${name}) has no ${CONTRACT}`);
+  return { revision: merge, description: `${name} (${short(merge)})` };
 }
 
 /** Host and port of the test database, from TEST_DATABASE_URL or the default in conftest.py. Never the credentials. */
@@ -242,6 +395,9 @@ export function systemProbe({ root, env }) {
       return result.status === 0 ? result.stdout.trim().split("\n").pop() : null;
     },
     reachable,
+    contractBase: () => contractBase({ root, env }),
+    // The self-test's own search: GITLEAKS_BIN, gitleaks on PATH, or the pinned image when Docker has it.
+    secretScanner: () => findScanner({ env }),
   };
 }
 
@@ -304,6 +460,8 @@ export async function preflight({ root, steps, env, noDb, probe }) {
     const executable = probe.chromiumPath();
     add("Chromium for Playwright is installed", Boolean(executable) && probe.exists(executable), "pnpm --filter web exec playwright install chromium");
   }
+  // A step that was asked for and cannot be done as asked (contracts-compat with a base it cannot use).
+  for (const step of running) if (step.problem) add(step.problem.name, false, step.problem.fix);
   return checks;
 }
 
@@ -322,37 +480,69 @@ export function gather({ root, env }) {
   };
 }
 
-/** The table and the verdict that end the run. `results` carry the job of each step. */
-export function renderSummary({ results, meta, options, totalMs }) {
-  const rows = results.map((result) => [result.id, result.job ?? "", result.status, formatDuration(result.ms), result.detail]);
+const SUMMARY_COLUMNS = ["step", "job", "result", "time", "detail"];
+const summaryRows = (results) => results.map((result) => [result.id, result.job ?? "", result.status, formatDuration(result.ms), result.detail]);
+
+/** The line above the table: the commit and the tree state are what make a summary usable as evidence. */
+function summaryHeading(meta) {
+  const tree = meta.dirty === null ? "working tree unknown" : meta.dirty ? "working tree has uncommitted changes" : "working tree clean";
+  return `verify: summary for commit ${meta.commit} (${tree}), Node ${meta.node}, ${meta.date}`;
+}
+
+/** The verdict that ends the run, one line per entry: FAIL (with the command to run again), NOTHING RAN, or PASS. */
+function verdictLines({ results, options, totalMs }) {
   const count = (status) => results.filter((result) => result.status === status).length;
   const failed = results.filter((result) => result.status === FAIL);
   const skipped = results.filter((result) => result.status === SKIPPED);
   const notRun = count(NOT_RUN);
-  const tree = meta.dirty === null ? "working tree unknown" : meta.dirty ? "working tree has uncommitted changes" : "working tree clean";
-  const lines = ["", `verify: summary for commit ${meta.commit} (${tree}), Node ${meta.node}, ${meta.date}`, renderTable(["step", "job", "result", "time", "detail"], rows), ""];
   if (failed.length) {
-    lines.push(
+    return [
       `verify: FAIL - ${failed.length} failed (${failed.map((result) => result.id).join(", ")})${notRun ? `, ${notRun} not run` : ""} in ${formatDuration(totalMs)}.`,
       `Fix it, run just that again (pnpm verify ${failed.map((result) => `--only ${result.id}`).join(" ")}${options.noDb ? " --no-db" : ""}), then run pnpm verify in full.`,
-    );
-  } else if (count(PASS) === 0) {
-    lines.push(
-      `verify: NOTHING RAN - every selected step was skipped, so nothing was checked${skipped.length ? `: ${skipped.map((result) => `${result.id} (${result.detail})`).join("; ")}` : ""}.`,
-    );
-  } else {
-    const caveats = [];
-    if (skipped.length) caveats.push(`${skipped.length} skipped: ${skipped.map((result) => `${result.id} (${result.detail})`).join("; ")}`);
-    if (options.noDb) caveats.push("database tests were not required (--no-db)");
-    if (options.quick) caveats.push("quick: no build, end-to-end, audit or generator checks");
-    lines.push(`verify: PASS - ${count(PASS)} passed${caveats.length ? `; ${caveats.join("; ")}` : ""} in ${formatDuration(totalMs)}.`);
+    ];
   }
-  return lines.join("\n");
+  if (count(PASS) === 0) {
+    return [
+      `verify: NOTHING RAN - every selected step was skipped, so nothing was checked${skipped.length ? `: ${skipped.map((result) => `${result.id} (${result.detail})`).join("; ")}` : ""}.`,
+    ];
+  }
+  const caveats = [];
+  if (skipped.length) caveats.push(`${skipped.length} skipped: ${skipped.map((result) => `${result.id} (${result.detail})`).join("; ")}`);
+  if (options.noDb) caveats.push("database tests were not required (--no-db)");
+  if (options.quick) caveats.push("quick: no build, end-to-end, audit or generator checks");
+  return [`verify: PASS - ${count(PASS)} passed${caveats.length ? `; ${caveats.join("; ")}` : ""} in ${formatDuration(totalMs)}.`];
+}
+
+/** The table and the verdict that end the run. `results` carry the job of each step. */
+export function renderSummary({ results, meta, options, totalMs }) {
+  return ["", summaryHeading(meta), renderTable(SUMMARY_COLUMNS, summaryRows(results)), "", ...verdictLines({ results, options, totalMs })].join("\n");
+}
+
+/**
+ * The same summary as Markdown, for the run page of GitHub Actions (the file GITHUB_STEP_SUMMARY names): the
+ * heading, the table, and the verdict, each verdict line a paragraph.
+ */
+export function renderMarkdownSummary({ results, meta, options, totalMs }) {
+  // A pipe would end the cell and a line break the row.
+  const cell = (value) => String(value ?? "").replace(/\r?\n/g, " ").replaceAll("|", "\\|");
+  const row = (cells) => `| ${cells.map(cell).join(" | ")} |`;
+  return [
+    "",
+    `### ${summaryHeading(meta)}`,
+    "",
+    row(SUMMARY_COLUMNS),
+    row(SUMMARY_COLUMNS.map(() => "---")),
+    ...summaryRows(results).map(row),
+    "",
+    ...verdictLines({ results, options, totalMs }).flatMap((line) => [line, ""]),
+  ].join("\n");
 }
 
 /**
  * The whole command. Returns the exit status: 0 when no step failed and one passed, 1 when one failed, 2 when
- * nothing ran: a usage error, a preflight check that failed, or every selected step skipped.
+ * nothing ran: a usage error, a preflight check that failed, or every selected step skipped. Where
+ * GITHUB_STEP_SUMMARY names a file (GitHub Actions sets it in every job), the summary is also appended to it as
+ * Markdown, so the failing step and its counts are on the run page; elsewhere nothing is written.
  */
 export async function main(
   argv,
@@ -365,6 +555,7 @@ export async function main(
     run = runCommand,
     now = Date.now,
     meta = () => gather({ root, env }),
+    appendFile = appendFileSync,
   } = {},
 ) {
   let options;
@@ -382,7 +573,11 @@ export async function main(
 
   let steps;
   try {
-    steps = planSteps(catalog({ root }), options, { gitleaks: Boolean(probe.versionOf("gitleaks", ["version"])) });
+    steps = planSteps(catalog({ root }), options, {
+      gitleaks: Boolean(probe.versionOf("gitleaks", ["version"])),
+      contractBase: () => probe.contractBase(),
+      secretScanner: () => probe.secretScanner(),
+    });
   } catch (problem) {
     if (!(problem instanceof UsageError)) throw problem;
     error(`verify: ${problem.message}`);
@@ -424,7 +619,17 @@ export async function main(
     { keepGoing: options.keepGoing, now, log, ci },
   );
   const withJobs = results.map((result) => ({ ...result, job: steps.find((step) => step.id === result.id)?.job }));
-  log(renderSummary({ results: withJobs, meta: meta(), options, totalMs: now() - start }));
+  const summary = { results: withJobs, meta: meta(), options, totalMs: now() - start };
+  log(renderSummary(summary));
+  const runPage = env.GITHUB_STEP_SUMMARY?.trim();
+  if (runPage) {
+    try {
+      appendFile(runPage, renderMarkdownSummary(summary));
+    } catch (problem) {
+      // The exit status is the checks' result: a page that cannot be written must not change it.
+      error(`verify: could not add the summary to ${runPage}: ${problem instanceof Error ? problem.message : problem}`);
+    }
+  }
   if (results.some((result) => result.status === FAIL)) return 1;
   return results.some((result) => result.status === PASS) ? 0 : 2;
 }

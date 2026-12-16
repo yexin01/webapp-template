@@ -152,6 +152,10 @@ test("a part's verdict: setup by exit status, the suites by whether they ran a t
   assert.deepEqual(judge(part("setup"), { code: 0 }, setupOutput), { status: PASS, detail: "2 PASS, 0 FAIL, 1 SKIPPED" });
   assert.deepEqual(judge(part("setup"), { code: 1 }, setupOutput), { status: FAIL, detail: "exit 1; 2 PASS, 0 FAIL, 1 SKIPPED" });
   assert.deepEqual(judge(part("setup"), { code: 1 }, "preflight output only"), { status: FAIL, detail: "exit 1; see the lines above" });
+  // The doctor's outbox insert policy check prints between the integrations and the record, and is no row of it.
+  const withPolicies = (label) => setupOutput.replace("## Evidence", `Outbox insert policies:\n\n  ${label.padEnd(8)} The summary.\n\n## Evidence`);
+  assert.deepEqual(judge(part("setup"), { code: 1 }, withPolicies("FAIL")), { status: FAIL, detail: "exit 1; 2 PASS, 0 FAIL, 1 SKIPPED; outbox insert policies FAIL" });
+  assert.deepEqual(judge(part("setup"), { code: 0 }, withPolicies("SKIPPED")), { status: PASS, detail: "2 PASS, 0 FAIL, 1 SKIPPED; outbox insert policies SKIPPED" });
   assert.deepEqual(judge(part("stripe"), { code: 0, tail: ["==== 5 passed in 120.5s (0:02:00) ===="] }, ""), { status: PASS, detail: "5 passed in 120.5s (0:02:00)" });
   assert.equal(judge(part("stripe"), { code: 0, tail: ["==== 5 skipped in 0.2s ===="] }, "").status, SKIPPED);
   assert.match(judge(part("stripe"), { code: 0, tail: ["==== 5 skipped in 0.2s ===="] }, "").detail, /exited 0 but ran no test \(5 skipped in 0\.2s\)/);

@@ -74,7 +74,8 @@ export const plainText = (text) => text.replace(ANSI_ESCAPE, "");
  * The result line of a test runner, from the end of its output, or null when it printed none. Colors are ignored.
  * pytest: "== 2 failed, 1441 passed, 5 skipped in 224.31s (0:03:44) ==";
  * vitest: "Tests  514 passed | 1 skipped (515)"; Playwright: "40 passed (52.3s)" with "20 skipped" above it;
- * node --test: "# tests 35" with "# pass 35" and "# fail 0".
+ * node --test: "# tests 35" with "# pass 35" and "# fail 0"; scripts/check-contract-compat.mjs: its verdict,
+ * "OK against <base>: ..." or "FAIL against <base>: ...", or why there was none, a commit cut to 12 characters.
  */
 export function summarizeOutput(kind, output) {
   const lines = output.map(plainText);
@@ -98,6 +99,11 @@ export function summarizeOutput(kind, output) {
       const pick = (name) => lines.findLast((line) => new RegExp(`^(?:#|ℹ)\\s+${name}\\s+\\d+`).test(line))?.match(/(\d+)\s*$/)?.[1];
       const [tests, pass, fail] = ["tests", "pass", "fail"].map(pick);
       return tests === undefined ? null : `${tests} tests, ${pass ?? "?"} pass, ${fail ?? "?"} fail`;
+    }
+    case "contract-compat": {
+      const line = last(/^(?:(?:OK|FAIL) against |No base document to compare with: |Cannot read the head document: )/);
+      // A full object id (SHA-1 or SHA-256) is noise in a table: its first 12 characters name the commit.
+      return line ? line.replace(/\b([0-9a-f]{12})(?:[0-9a-f]{52}|[0-9a-f]{28})\b/g, "$1") : null;
     }
     default:
       return null;
