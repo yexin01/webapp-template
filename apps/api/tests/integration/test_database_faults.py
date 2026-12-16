@@ -22,7 +22,7 @@ import psycopg
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError
-from app.kernel.infrastructure.db import API_ROLE, Database
+from app.kernel.infrastructure.db import API_ROLE, WORKER_ROLE, Database
 from tests.conftest import superuser_query
 
 pytestmark = pytest.mark.db
@@ -135,13 +135,14 @@ def proxy(db: str) -> Iterator[tuple[FaultProxy, str]]:
     fault.close()
 
 
-def make_database(url: str, pool_size: int = 1) -> Database:
+def make_database(url: str, pool_size: int = 1, idle_in_transaction_timeout_ms: int = 0) -> Database:
     return Database(
         url,
         api_pool_size=pool_size,
         worker_pool_size=1,
         connect_timeout=CONNECT_TIMEOUT,
         statement_timeout_ms=STATEMENT_TIMEOUT_MS,
+        idle_in_transaction_timeout_ms=idle_in_transaction_timeout_ms,
     )
 
 
@@ -394,5 +395,215 @@ def test_a_request_commit_on_a_lost_connection_reports_unavailable(db: str) -> N
         with pytest.raises(DependencyUnavailableError):
             commit()
         assert _users_named(db, "user_lost") == 0
+    finally:
+        database.close()
+
+
+# A session the server ends for idling in a transaction. psycopg reports the two timeouts that do it (SQLSTATE 25P03
+# and 25P04) as InternalError, not OperationalError, although the session is as gone as after pg_terminate_backend.
+# The tests set the limit inside the transaction, as an operator's setting on a role or the database would have it.
+IDLE_LIMIT = "SELECT set_config('idle_in_transaction_session_timeout', '200ms', true)"
+IDLE_PAUSE = 0.6  # three times the limit: the server ends the session well before the next statement
+
+
+@contextlib.contextmanager
+def as_a_request(database: Database, scoped: bool) -> Iterator[None]:
+    """Run a handler the way the request-scope middleware does: in a scope that ends with it, committing or rolling
+    back whatever the handler left open. A test that fails inside a scope therefore cannot leave a transaction open
+    for the next test's TRUNCATE to wait on. Without ``scoped`` it only runs the handler."""
+    token = database.begin_request_scope() if scoped else None
+    error: BaseException | None = None
+    try:
+        yield
+    except BaseException as exc:
+        error = exc
+        raise
+    finally:
+        if token is not None:
+            finish = database.end_request_scope(token, error=error)
+            if finish is not None:
+                finish()
+
+
+@pytest.mark.parametrize("scoped", [False, True], ids=["transaction", "request-scope"])
+def test_a_session_ended_for_idling_in_a_transaction_is_never_reported_as_success(db: str, scoped: bool) -> None:
+    """The error leaves the block as the 503 every other lost connection is, nothing commits, and the pool replaces
+    the ended session."""
+    database = make_database(db)
+
+    def request() -> None:
+        with as_a_request(database, scoped), database.transaction(API_ROLE, {"app.clerk_user_id": "user_idle"}) as conn:
+            conn.execute("INSERT INTO app.users (clerk_user_id) VALUES ('user_idle')")
+            conn.execute(IDLE_LIMIT)
+            time.sleep(IDLE_PAUSE)
+            conn.execute("SELECT 1")  # the server ended the session while the block was idle
+
+    try:
+        with pytest.raises(DependencyUnavailableError):
+            request()
+        assert _users_named(db, "user_idle") == 0
+        assert select_one(database) == 1  # the ended session was replaced
+    finally:
+        database.close()
+
+
+def test_a_request_block_that_finds_the_idle_session_ended_reports_unavailable(db: str) -> None:
+    """The session ends between two blocks of one request: the statement that applies the next block's context finds
+    it, so the next block fails before it starts."""
+    database = make_database(db)
+
+    def request() -> None:
+        with as_a_request(database, scoped=True):
+            with database.transaction(API_ROLE, {"app.clerk_user_id": "user_idle"}) as conn:
+                conn.execute("INSERT INTO app.users (clerk_user_id) VALUES ('user_idle')")
+                conn.execute(IDLE_LIMIT)
+            time.sleep(IDLE_PAUSE)  # between the blocks, the request's transaction sits idle
+            with database.transaction(API_ROLE, {"app.clerk_user_id": "user_next"}):
+                pytest.fail("the block must not start on a session the server ended")
+
+    try:
+        with pytest.raises(DependencyUnavailableError):
+            request()
+        assert _users_named(db, "user_idle") == 0
+        assert select_one(database) == 1
+    finally:
+        database.close()
+
+
+def test_a_request_commit_after_the_server_ended_an_idle_session_reports_unavailable(db: str) -> None:
+    """The handler is done and the session ends before the commit: it must not be reported as committed."""
+    database = make_database(db)
+
+    def request() -> None:
+        with as_a_request(database, scoped=True):
+            with database.transaction(API_ROLE, {"app.clerk_user_id": "user_idle"}) as conn:
+                conn.execute("INSERT INTO app.users (clerk_user_id) VALUES ('user_idle')")
+                conn.execute(IDLE_LIMIT)
+            time.sleep(IDLE_PAUSE)  # the response is being prepared; the transaction sits idle
+        # The scope ended here, and its commit found the session gone.
+
+    try:
+        with pytest.raises(DependencyUnavailableError):
+            request()
+        assert _users_named(db, "user_idle") == 0
+        assert select_one(database) == 1
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize("scoped", [False, True], ids=["transaction", "request-scope"])
+def test_a_session_ended_by_the_transaction_timeout_is_reported_as_unavailable(db: str, scoped: bool) -> None:
+    """transaction_timeout (PostgreSQL 17, SQLSTATE 25P04) ends the session in the middle of a statement."""
+    if int(superuser_query(db, "SHOW server_version_num")[0][0]) < 170000:
+        pytest.skip("transaction_timeout needs PostgreSQL 17")
+    database = make_database(db)
+
+    def request() -> None:
+        with (
+            as_a_request(database, scoped),
+            database.transaction(API_ROLE, {"app.clerk_user_id": "user_timeout"}) as conn,
+        ):
+            conn.execute("INSERT INTO app.users (clerk_user_id) VALUES ('user_timeout')")
+            conn.execute("SELECT set_config('transaction_timeout', '200ms', true)")
+            conn.execute("SELECT pg_sleep(0.6)")  # the server ends the session during this statement
+
+    try:
+        with pytest.raises(DependencyUnavailableError):
+            request()
+        assert _users_named(db, "user_timeout") == 0
+        assert select_one(database) == 1
+    finally:
+        database.close()
+
+
+# DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS: the setup statement gives each transaction its own limit, so the tests
+# need no setting on the server.
+CONFIGURED_IDLE_LIMIT_MS = 500
+SHORT_GAP = 0.15  # four of them add up to more than the limit, and each is well inside it
+SHORT_GAPS = 4
+
+
+@pytest.mark.parametrize("scoped", [False, True], ids=["transaction", "request-scope"])
+def test_a_transaction_idle_past_the_configured_limit_is_reported_as_unavailable(db: str, scoped: bool) -> None:
+    """The configured limit reaches every transaction through the setup statement: a transaction that waits longer
+    than it for its next statement loses its session, which is a 503 with nothing committed, and the pool recovers."""
+    database = make_database(db, idle_in_transaction_timeout_ms=CONFIGURED_IDLE_LIMIT_MS)
+
+    def request() -> None:
+        with as_a_request(database, scoped), database.transaction(API_ROLE, {"app.clerk_user_id": "user_idle"}) as conn:
+            conn.execute("INSERT INTO app.users (clerk_user_id) VALUES ('user_idle')")
+            time.sleep(2 * CONFIGURED_IDLE_LIMIT_MS / 1000)
+            conn.execute("SELECT 1")  # the server ended the session while the block was idle
+
+    try:
+        with pytest.raises(DependencyUnavailableError):
+            request()
+        assert _users_named(db, "user_idle") == 0
+        assert select_one(database) == 1
+    finally:
+        database.close()
+
+
+def test_a_worker_transaction_idle_past_the_configured_limit_is_reported_as_unavailable(db: str) -> None:
+    """Billing synchronization holds a worker transaction across slow calls: the limit applies to it as well."""
+    database = make_database(db, idle_in_transaction_timeout_ms=CONFIGURED_IDLE_LIMIT_MS)
+
+    def idle_past_the_limit() -> None:
+        with database.transaction(WORKER_ROLE, {}) as conn:
+            conn.execute("SELECT 1")
+            time.sleep(2 * CONFIGURED_IDLE_LIMIT_MS / 1000)
+            conn.execute("SELECT 1")
+
+    try:
+        with pytest.raises(DependencyUnavailableError):
+            idle_past_the_limit()
+        with database.transaction(WORKER_ROLE, {}) as conn:  # the pool replaced the ended session
+            assert conn.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        database.close()
+
+
+def test_the_idle_limit_applies_to_each_gap_and_not_to_the_whole_transaction(db: str) -> None:
+    """Short gaps that add up to more than the limit are no reason to end a transaction."""
+    assert SHORT_GAP < CONFIGURED_IDLE_LIMIT_MS / 1000 < SHORT_GAPS * SHORT_GAP
+    database = make_database(db, idle_in_transaction_timeout_ms=CONFIGURED_IDLE_LIMIT_MS)
+    try:
+        with database.transaction(API_ROLE, {"app.clerk_user_id": "user_gaps"}) as conn:
+            conn.execute("INSERT INTO app.users (clerk_user_id) VALUES ('user_gaps')")
+            for _ in range(SHORT_GAPS):
+                time.sleep(SHORT_GAP)
+                conn.execute("SELECT 1")
+        assert _users_named(db, "user_gaps") == 1
+    finally:
+        database.close()
+
+
+def test_no_configured_limit_leaves_the_servers_own_setting_in_force(db: str) -> None:
+    """0 sets nothing, because a transaction-local 0 would switch off a limit an operator put on the role or the
+    database. A configured limit replaces it for the transaction only."""
+    [(name,)] = superuser_query(db, "SELECT current_database()")
+    quoted = f'"{name}"'
+    [(servers_own,)] = superuser_query(db, "SHOW idle_in_transaction_session_timeout")
+    superuser_query(db, f"ALTER DATABASE {quoted} SET idle_in_transaction_session_timeout = '7s'")
+    shown: dict[str, list[str]] = {}
+    try:
+        for label, limit in (("off", 0), ("configured", 1500)):
+            database = make_database(db, idle_in_transaction_timeout_ms=limit)
+            try:
+                shown[label] = []
+                for _ in range(2):  # the second transaction reuses the connection: nothing outlived the first
+                    with database.transaction(API_ROLE, {}) as conn:
+                        row = conn.execute("SHOW idle_in_transaction_session_timeout").fetchone()
+                        assert row is not None
+                        shown[label].append(row[0])
+            finally:
+                database.close()
+    finally:
+        superuser_query(db, f"ALTER DATABASE {quoted} RESET idle_in_transaction_session_timeout")
+    assert shown == {"off": ["7s", "7s"], "configured": ["1500ms", "1500ms"]}
+    database = make_database(db)
+    try:
+        with database.transaction(API_ROLE, {}) as conn:  # the setting is back to what the server had before
+            assert conn.execute("SHOW idle_in_transaction_session_timeout").fetchone() == (servers_own,)
     finally:
         database.close()

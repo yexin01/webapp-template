@@ -1,28 +1,32 @@
 """PostgreSQL adapter for the kernel's own store: health, rate-limit counters,
-the outbox, and job runs. All SQL uses bound parameters only."""
+the outbox, and job runs, plus the SQL behind the kernel facilities every
+transaction offers (``Tx.record``, ``Tx.audit``, ``Tx.lock_my_role``). All SQL
+uses bound parameters only."""
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from app.kernel.errors import DependencyUnavailableError
-from app.kernel.events import StoredEvent
-from app.kernel.ports import ConnectionDescription, JobRun, LoginRole
+from app.kernel.events import DomainEvent, StoredEvent
+from app.kernel.ports import AuditEntry, ConnectionDescription, JobRun, LoginRole
+from app.kernel.tenancy import Role
 
 logger = logging.getLogger(__name__)
 
 _MAX_ERROR_LENGTH = 500
 
-# The tables this store reads and writes. A schema ``app`` without one of them is not migrated (nothing migrates
-# on deploy), and every route that needs the store fails.
-KERNEL_TABLES = ("job_runs", "outbox", "rate_limit_counters")
+# The tables this store reads and writes, and the one of keyed creates (``app.kernel.infrastructure.idempotency``). A
+# schema ``app`` without one of them is not migrated (nothing migrates on deploy), and every route that needs it fails.
+KERNEL_TABLES = ("idempotency_keys", "job_runs", "outbox", "rate_limit_counters")
 # Which of KERNEL_TABLES schema ``app`` lacks, read from catalogs every role can read. Takes ``%(kernel_tables)s``.
 _MISSING_KERNEL_TABLES_SQL = """ARRAY(
   SELECT t.name FROM unnest(%(kernel_tables)s::text[]) AS t(name)
@@ -65,6 +69,91 @@ def describe_login_role(conn: psycopg.Connection) -> LoginRole:
         privileged_membership=row["privileged_membership"],
         owned_tables=tuple(row["owned_tables"]),
     )
+
+
+def insert_outbox_event(conn: psycopg.Connection, event: DomainEvent, now: datetime | None) -> UUID:
+    """Append ``event`` to the outbox in the connection's transaction, and return its ID.
+
+    ``now`` is the application clock's time, which schedules outbox work (the
+    database's clock does not), so occurrence, availability, leases, and
+    backoff all use one timeline. Without a clock, the database's ``now()``
+    stands in.
+    """
+    # The ID is generated here: RETURNING would need a SELECT policy, and
+    # request roles may only append to the outbox.
+    event_id = uuid4()
+    conn.execute(
+        """
+        INSERT INTO app.outbox (id, event_type, payload, occurred_at, available_at)
+        VALUES (%s, %s, %s, coalesce(%s, now()), coalesce(%s, now()))
+        """,
+        (event_id, event.event_type, Jsonb(event.payload()), now, now),
+    )
+    return event_id
+
+
+_OUTBOX_PROBE = "INSERT INTO app.outbox (id, event_type, payload, occurred_at, available_at) "
+
+
+class OutboxInsertNotGrantedError(Exception):
+    """The role may not insert into app.outbox at all: its privilege, not a policy, is missing."""
+
+
+def refused_outbox_event_types(conn: psycopg.Connection, event_types: Iterable[str]) -> list[str]:
+    """Which of ``event_types`` the outbox insert policies refuse the connection's role, in its context; sorted.
+
+    Each type is appended as ``insert_outbox_event`` appends an event, in a savepoint that is always rolled back:
+    the policies decide, as for a request, and no row is kept or seen by another session. PostgreSQL refuses a
+    missing privilege and a policy with the same error (``InsufficientPrivilege``), so the privilege is checked first,
+    by an insert of no row, which no policy sees: without it, ``OutboxInsertNotGrantedError`` is raised before any
+    type is tried. Any other error is raised as it is, so each type returned is one a policy refused.
+    """
+    try:
+        with conn.transaction(force_rollback=True):
+            conn.execute(_OUTBOX_PROBE + "SELECT NULL, NULL, NULL, NULL, NULL WHERE false")
+    except psycopg.errors.InsufficientPrivilege as error:
+        raise OutboxInsertNotGrantedError from error
+    refused: list[str] = []
+    for event_type in sorted(set(event_types)):
+        try:
+            with conn.transaction(force_rollback=True):
+                conn.execute(_OUTBOX_PROBE + "VALUES (%s, %s, %s, now(), now())", (uuid4(), event_type, Jsonb({})))
+        except psycopg.errors.InsufficientPrivilege:
+            refused.append(event_type)
+    return refused
+
+
+def insert_audit_entry(conn: psycopg.Connection, entry: AuditEntry, impersonator_clerk_id: str | None) -> None:
+    """Append ``entry`` to the audit log in the connection's transaction.
+
+    ``impersonator_clerk_id`` names who acts as the user when the session was started by someone else.
+    """
+    conn.execute(
+        """
+        INSERT INTO app.audit_log
+          (actor_user_id, org_id, action, target_type, target_id, outcome, request_id, impersonator_clerk_id)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (
+            entry.actor_user_id,
+            entry.org_id,
+            entry.action,
+            entry.target_type,
+            entry.target_id,
+            entry.outcome,
+            entry.request_id,
+            impersonator_clerk_id,
+        ),
+    )
+
+
+def lock_my_membership(conn: psycopg.Connection, org_id: UUID) -> Role | None:
+    """Re-read the caller's role in ``org_id`` and lock the membership until the transaction ends.
+
+    None when the caller has no membership there.
+    """
+    row = conn.execute("SELECT app.lock_my_membership(%s)", (org_id,)).fetchone()
+    return Role(row[0]) if row and row[0] else None
 
 
 class PgKernelStore:
@@ -169,26 +258,35 @@ class PgKernelStore:
     def claim_outbox(
         self, *, limit: int, now: datetime, lease_seconds: int, max_attempts: int, ids: Sequence[UUID] | None
     ) -> list[StoredEvent]:
-        """Lease up to ``limit`` pending, due events with attempts left.
+        """Lease up to ``limit`` pending, due events with attempts left, and return them in the order claimed.
+
+        The events no worker has tried yet come first, then the retries, each kind in the order it fell due (ARCH-15;
+        decided by the owner on 2026-12-16): no retry, not even one of an event that keeps killing its worker, holds
+        back a first attempt. Among the retries the due time decides, so such an event still holds back the retries
+        due after it. ``outbox_claim_order_idx`` (migration 20261216000300) has this order.
 
         A leased event is never re-leased here, even after its lease expired:
         ``expired_outbox_leases`` first turns it back into a retry (or a dead
-        event), so the attempt limit holds and a crashing event goes to the
-        back of the queue.
+        event), so the attempt limit holds.
         """
+        # ``(attempts > 0) IN (false, true)`` holds for every row. It names both values of the index's first column,
+        # so PostgreSQL 17 reads each of the index's two parts from its start and stops at the first event not yet
+        # due: a claim that finds nothing due reads a few index pages instead of every pending event
+        # (tests/integration/test_outbox_claim_order.py).
         rows = self._all(
             """
             UPDATE app.outbox o
             SET status = 'processing', attempts = o.attempts + 1, locked_until = %(lease_end)s
             WHERE o.id IN (
               SELECT id FROM app.outbox
-              WHERE status = 'pending' AND available_at <= %(now)s AND attempts < %(max_attempts)s
+              WHERE status = 'pending' AND (attempts > 0) IN (false, true)
+                AND available_at <= %(now)s AND attempts < %(max_attempts)s
                 AND (%(ids)s::uuid[] IS NULL OR id = ANY(%(ids)s::uuid[]))
-              ORDER BY available_at, id
+              ORDER BY attempts > 0, available_at, id
               LIMIT %(limit)s
               FOR UPDATE SKIP LOCKED
             )
-            RETURNING o.id, o.event_type, o.payload, o.occurred_at, o.attempts
+            RETURNING o.id, o.event_type, o.payload, o.occurred_at, o.attempts, o.available_at
             """,
             {
                 "lease_end": now + timedelta(seconds=lease_seconds),
@@ -198,9 +296,10 @@ class PgKernelStore:
                 "limit": limit,
             },
         )
+        # The claim's order: the update counted this attempt, so a first attempt now has 1.
         return [
             StoredEvent(r["id"], r["event_type"], r["payload"], r["occurred_at"], r["attempts"])
-            for r in sorted(rows, key=lambda r: (r["occurred_at"], r["id"]))
+            for r in sorted(rows, key=lambda r: (r["attempts"] > 1, r["available_at"], r["id"]))
         ]
 
     # Completion and failure are fenced to the lease: a worker whose lease
@@ -279,10 +378,6 @@ class PgKernelStore:
                 (processed_before, limit),
             )
             return cur.rowcount
-
-    def outbox_counts(self) -> Mapping[str, int]:
-        rows = self._all("SELECT status, count(*) AS n FROM app.outbox GROUP BY status")
-        return {r["status"]: int(r["n"]) for r in rows}
 
     # -- Job runs ---------------------------------------------------------------
 

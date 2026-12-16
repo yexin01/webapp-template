@@ -15,7 +15,7 @@ import logging
 import re
 from enum import StrEnum
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import psycopg
 import sentry_sdk.utils
@@ -85,7 +85,10 @@ def secret(value: SecretStr | None) -> str:
 
 
 def database_url_invalid(name: str) -> str:
-    """Both likely causes, and no more: libpq's own reason quotes the URL, password included, so it is never shown."""
+    """The text for a URL that fails in a way nothing more specific can be said about, without quoting any of it.
+
+    Both likely causes, and no more: libpq's own reason quotes the URL, password included, so it is never shown.
+    """
     return (
         f"{name} is not a valid PostgreSQL connection string. Percent-encode special characters in the password, "
         "and remove query parameters PostgreSQL's client does not know, such as ?pgbouncer=true or "
@@ -93,27 +96,108 @@ def database_url_invalid(name: str) -> str:
     )
 
 
-DATABASE_URL_INVALID = database_url_invalid("DATABASE_URL")
+# libpq reads a string that starts with one of these as a URL, and any other string as key=value pairs.
+_URL_PREFIXES = ("postgresql://", "postgres://")
+# A "%" that two hex digits do not follow. libpq decodes percent-escapes in every part of a URL, and in nothing else.
+_BAD_PERCENT_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+# libpq's scan for the user information: up to the first "@" or "/", and it is user information only if that is an "@".
+_USER_INFORMATION = re.compile(r"postgres(?:ql)?://[^@/]*@")
+# libpq's reason for a query parameter it refuses. Only an identifier is taken from it (see database_url_problem).
+_REFUSED_PARAMETER = re.compile(r'invalid URI query parameter: "([A-Za-z_][A-Za-z0-9_]*)"\s*')
+# The query parameters other clients and hosts put in a connection string that libpq does not know: Prisma's, the
+# Supabase pooler's (supa) and JDBC's. Only these are ever named: any other key libpq refuses can be a piece of a
+# password (see database_url_problem).
+_FOREIGN_PARAMETERS = frozenset(
+    {
+        "pgbouncer",
+        "connection_limit",
+        "pool_timeout",
+        "socket_timeout",
+        "statement_cache_size",
+        "schema",
+        "sslaccept",
+        "sslidentity",
+        "supa",
+        "currentSchema",
+        "prepareThreshold",
+    }
+)
+# A password given as a query parameter: an unencoded "&" in it starts what libpq reads as another parameter. It is
+# looked for in the decoded URL, because libpq decodes percent-escapes in a parameter's key as in its value.
+_PASSWORD_PARAMETER = re.compile(r"[?&](?:ssl)?password=")
+_ENCODE_SPECIALS = "percent-encode special characters in the password (':' as %3A, '/' as %2F, '@' as %40)"
 
 
-def database_url_is_valid(url: str) -> bool:
-    """Whether libpq can parse ``url`` into what it looks like. Never report why: the reason quotes the URL.
+def _not_a_valid_url(name: str, fault: str) -> str:
+    return f"{name} is not a valid PostgreSQL connection string: {fault}"
 
-    A malformed URL fails at every connection attempt with an error that
-    quotes the password, and some that parse put part of the password in the
-    port, the host, or the database name, which connection errors quote too.
-    An unencoded ``/`` in the password ends the host part early, so the rest
-    of the password and the real host land in the database name, after an
-    ``@`` that a database name never needs.
+
+def database_url_problem(name: str, url: str) -> str | None:
+    """None if libpq can parse ``url`` into what it looks like, else which part is wrong, without quoting a value.
+
+    libpq's own reason quotes the URL, password included, so it is never shown. What is shown is the kind of fault
+    and, for a query parameter that other clients use and libpq does not know (``_FOREIGN_PARAMETERS``), its name:
+    nothing else of the URL. Some URLs parse and still put part of the password in the port, the host, or the
+    database name, which connection errors quote too: an unencoded ``/`` in the password ends the host part early, so
+    the rest of the password and the real host land in the database name, after an ``@`` that a database name never
+    needs.
+
+    What libpq refuses as a query parameter can be a piece of the password, so a parameter is named only when it is
+    one of ``_FOREIGN_PARAMETERS``, the URL has user information and no ``@`` after it, and no password is given as a
+    query parameter. An ``@`` after the user information means it ended early, as in
+    ``postgresql://user:pw/x?piece=1@host/db``; a URL without user information can be one whose host was left out,
+    as in ``postgresql://user:pw?piece=1``; and an unencoded ``&`` in ``?password=...`` starts another parameter,
+    however the key is written (``?%70assword=...`` is the same key to libpq). The text is otherwise
+    ``database_url_invalid``, which says nothing about the URL, like the one for a fault that none of these kinds
+    describes.
+
+    A well-formed percent-escape of a byte that is not UTF-8 (``%E9``) passes libpq, but the driver cannot decode
+    what libpq returns, and the decoder's own message quotes the byte and where it is: that fault is named, and
+    nothing of the decoder's message is shown.
     """
+    if url.startswith(_URL_PREFIXES) and _BAD_PERCENT_ESCAPE.search(url):
+        return _not_a_valid_url(
+            name,
+            f"it has a '%' that is not followed by two hex digits. Encode a literal '%' as %25, and {_ENCODE_SPECIALS}",
+        )
     try:
         params = conninfo_to_dict(url)
-    except psycopg.Error:
-        return False
+    except UnicodeDecodeError:
+        return _not_a_valid_url(
+            name,
+            "a percent-escape in it decodes to bytes that are not UTF-8. Percent-encode each character of the "
+            "password from its UTF-8 bytes",
+        )
+    except psycopg.Error as exc:
+        refused = _REFUSED_PARAMETER.fullmatch(str(exc))
+        user_information = _USER_INFORMATION.match(url)
+        if (
+            refused is not None
+            and refused[1] in _FOREIGN_PARAMETERS
+            and user_information is not None
+            and "@" not in url[user_information.end() :]
+            and not _PASSWORD_PARAMETER.search(unquote(url))
+        ):
+            return _not_a_valid_url(
+                name,
+                f'PostgreSQL\'s client does not know the query parameter "{refused[1]}". Remove it, and any other '
+                "parameter that is not a PostgreSQL connection option (sslmode is accepted)",
+            )
+        return database_url_invalid(name)
     ports = str(params.get("port") or "").split(",")
-    return all(not p or (p.isascii() and p.isdigit()) for p in ports) and not any(
-        "@" in str(params.get(key) or "") for key in ("host", "dbname")
-    )
+    if not all(not p or (p.isascii() and p.isdigit()) for p in ports):
+        return _not_a_valid_url(
+            name,
+            "the port is not a number. An unencoded ':', '/' or '@' in the password can split the URL before "
+            f"the port, so {_ENCODE_SPECIALS}",
+        )
+    if any("@" in str(params.get(key) or "") for key in ("host", "dbname")):
+        return _not_a_valid_url(
+            name,
+            "the host or the database name contains an '@'. An unencoded '@' or '/' in the password can end the user "
+            f"information early, so {_ENCODE_SPECIALS}",
+        )
+    return None
 
 
 def http_origin(value: str) -> str | None:
@@ -141,6 +225,46 @@ def http_origin(value: str) -> str | None:
         return None
     default_port = 443 if parts.scheme == "https" else 80
     return f"{parts.scheme}://{host}" + (f":{port}" if port not in (None, default_port) else "")
+
+
+# The characters RFC 3986 §2 allows in a URI, a "%" only as the start of a percent-encoded octet, and neither "?"
+# nor "#": no space, no control character, nothing beyond ASCII, and no quote or backslash, so a resource can
+# stand in a quoted string of a WWW-Authenticate challenge as it is.
+_RESOURCE_TEXT = re.compile(r"(?:[A-Za-z0-9\-._~:/\[\]@!$&'()*+,;=]|%[0-9A-Fa-f]{2})+")
+
+
+def canonical_resource(url: str) -> str:
+    """A resource URL in its canonical form (RFC 8707; MCP's "canonical server URI").
+
+    Lower-case scheme and host, no default port, no trailing ``/``; the path keeps its case. The
+    MCP settings derive the resource they advertise with it, and the access-token verifier
+    compares each ``aud`` entry in this form: ``HTTPS://App.Example.com:443/api/v1/mcp/``
+    matches, another host or path does not. The origin follows the rule ``APP_BASE_URL`` follows
+    (``http_origin``), so the resource derived from it is already canonical.
+
+    Anything else is refused rather than read generously (DEC-016, fail closed):
+
+    - a character RFC 3986 does not allow in a URI, and a ``%`` that starts no percent-encoded
+      octet: ``urlsplit`` drops some whitespace and control characters, so the resource with a
+      newline after it, or a space before it, would otherwise equal the resource;
+    - a query or a fragment: RFC 8707 §2 forbids the fragment and advises against the query;
+    - user information, a host that is not a plain DNS name or IP literal, and a port out of range.
+
+    Raises ``ValueError`` for anything but such a URL. The message says what a resource is and
+    never repeats the URL, which may hold user information.
+    """
+    if not _RESOURCE_TEXT.fullmatch(url):
+        raise ValueError(
+            "a resource is an absolute http(s) URL in the characters RFC 3986 allows, with no query or fragment"
+        )
+    try:
+        parts = urlsplit(url)  # raises ValueError for a bracketed host that is no IP address
+    except ValueError:
+        parts = None
+    origin = http_origin(f"{parts.scheme}://{parts.netloc}") if parts and parts.netloc else None
+    if parts is None or origin is None:
+        raise ValueError("a resource names an http(s) origin: a host, an optional port, no user information")
+    return origin + parts.path.rstrip("/")
 
 
 def is_bare_hostname(value: str) -> bool:
@@ -191,6 +315,16 @@ class CoreSettings(BaseSettings):
     database_worker_pool_max_size: int = Field(default=3, ge=2, le=10)
     database_connect_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
     database_statement_timeout_ms: int = Field(default=10_000, ge=100, le=60_000)
+    # The longest a transaction may wait for its next statement before the server ends the session (the caller gets
+    # a 503, and nothing commits). It bounds each idle gap inside a transaction, not the whole transaction. A client
+    # that stops mid-transaction (a frozen or killed function instance, a hung thread, a partition) then gives back
+    # its row locks, the per-customer advisory lock, and its pooled connection. It is set per transaction, so a
+    # transaction-mode pooler is not affected. 0 is off: nothing is set, and the server's own setting (a role's or a
+    # database's) stays in force. Otherwise 1000 to 3600000 (see ``_idle_in_transaction_limit``).
+    # Billing synchronization holds a worker transaction across its Stripe reads (one, and one more for each stored
+    # subscription the listing lacks), each up to about 32 s (three attempts of 10 s): a limit below about 70 s can
+    # end a synchronization while Stripe is slow. It rolls back, and the webhook or the job retries it.
+    database_idle_in_transaction_timeout_ms: int = 0
 
     # Telemetry
     analytics_mode: Mode = Mode.DISABLED
@@ -247,6 +381,15 @@ class CoreSettings(BaseSettings):
     def _origin_form(cls, value: str) -> str:
         return http_origin(value) or value
 
+    @field_validator("database_idle_in_transaction_timeout_ms")
+    @classmethod
+    def _idle_in_transaction_limit(cls, value: int) -> int:
+        # Off, or from a second to an hour. A shorter limit would end a transaction between two statements whenever
+        # the network or a worker stalls briefly. The message names the variable (by its field) and holds no value.
+        if value != 0 and not 1_000 <= value <= 3_600_000:
+            raise ValueError("must be 0 (off) or 1000 to 3600000")
+        return value
+
 
 def platform_problems(app_env: AppEnv, vercel_env: VercelEnv | None, *, bundle: bool) -> list[str]:
     """ENV-01: the application environment may not contradict the platform's. Names and enum labels only.
@@ -291,8 +434,8 @@ def core_problems(s: CoreSettings) -> list[str]:
         problems.append("LOG_LEVEL must be one of DEBUG, INFO, WARNING, ERROR, CRITICAL")
     if s.database_url is None:
         problems.append("DATABASE_URL is required")
-    elif not database_url_is_valid(secret(s.database_url)):
-        problems.append(DATABASE_URL_INVALID)
+    elif problem := database_url_problem("DATABASE_URL", secret(s.database_url)):
+        problems.append(problem)
     if s.database_pool_max_size + s.database_worker_pool_max_size > POOLS_MAX_TOTAL:
         problems.append(f"DATABASE_POOL_MAX_SIZE + DATABASE_WORKER_POOL_MAX_SIZE must be at most {POOLS_MAX_TOTAL}")
     if s.app_env in (AppEnv.PREVIEW, AppEnv.PRODUCTION) and "app_base_url" not in s.model_fields_set:
@@ -380,8 +523,8 @@ def load_database_url() -> str:
     url = DatabaseSettings().database_url
     if url is None or not url.get_secret_value().strip():
         raise ConfigError("Invalid configuration: DATABASE_URL is required")
-    if not database_url_is_valid(url.get_secret_value()):
-        raise ConfigError(f"Invalid configuration: {DATABASE_URL_INVALID}")
+    if problem := database_url_problem("DATABASE_URL", url.get_secret_value()):
+        raise ConfigError(f"Invalid configuration: {problem}")
     return url.get_secret_value()
 
 
@@ -390,6 +533,6 @@ def load_migration_database_url() -> str:
     url = DatabaseSettings().migration_database_url
     if url is None or not url.get_secret_value().strip():
         return load_database_url()
-    if not database_url_is_valid(url.get_secret_value()):
-        raise ConfigError(f"Invalid configuration: {database_url_invalid('MIGRATION_DATABASE_URL')}")
+    if problem := database_url_problem("MIGRATION_DATABASE_URL", url.get_secret_value()):
+        raise ConfigError(f"Invalid configuration: {problem}")
     return url.get_secret_value()

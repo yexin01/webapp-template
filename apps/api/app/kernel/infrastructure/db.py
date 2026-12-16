@@ -3,8 +3,9 @@ transactions (DEC-008).
 
 Every transaction first switches to a non-privileged role (``app_api`` or
 ``app_worker``) and sets the transaction-local tenant context that row-level
-security reads. Role, statement timeout, and context are set in a single
-statement, because each statement is a network round trip to the database.
+security reads. Role, statement timeout (and the idle-in-transaction limit,
+when configured), and context are set in a single statement, because each
+statement is a network round trip to the database.
 
 **Two pools.** ``app_api`` work and ``app_worker`` work use separate
 connection pools. A request-scoped transaction holds one ``app_api``
@@ -25,8 +26,13 @@ query into a single transaction. Semantics:
   it back;
 - a block whose transaction can no longer commit (a caught statement error,
   a lost connection) fails instead of ending as a success;
-- ``release()`` commits early, before slow external calls;
-- ``app_worker`` blocks never join; they always commit on their own.
+- ``release()`` commits early, before slow external calls. The scope goes
+  on: the next block opens a new transaction in it, which the end of the
+  request commits or rolls back by the same rules;
+- ``app_worker`` blocks never join; they always commit on their own;
+- a block that runs after its request has ended, in a context copied
+  inside the request (a task or thread it started), is no part of it: it
+  runs as an ordinary transaction.
 
 **Faults** (ARCH-07, §16.4; found by the DEC-001 proof):
 
@@ -36,6 +42,10 @@ query into a single transaction. Semantics:
 - A pooled connection that died while idle (after a pooler restart or a
   failover) fails on its first round trip, before any work has run. The
   transaction is then started again on another connection.
+- A session the server ends for idling in a transaction too long
+  (``idle_in_transaction_session_timeout``), or for outliving
+  ``transaction_timeout``, is a lost connection like any other: a 503, and
+  nothing committed.
 
 **The login role** (DEC-008). Every transaction switches to ``app_api`` or
 ``app_worker``, but a query can switch back with ``set_config('role', ...)`` and
@@ -54,7 +64,6 @@ import logging
 import math
 import threading
 import time
-import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from typing import TypeVar
@@ -65,12 +74,16 @@ from psycopg import sql
 from psycopg.abc import PQGen
 from psycopg.pq import TransactionStatus
 from psycopg.rows import TupleRow
-from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from app.kernel.errors import DependencyUnavailableError, DomainError
 from app.kernel.events import DomainEvent
-from app.kernel.infrastructure.store import describe_login_role
+from app.kernel.infrastructure.store import (
+    describe_login_role,
+    insert_audit_entry,
+    insert_outbox_event,
+    lock_my_membership,
+)
 from app.kernel.ports import AuditEntry, Clock
 from app.kernel.tenancy import Role, TenantContext
 
@@ -80,7 +93,6 @@ WORKER_ROLE = "app_worker"
 CONTEXT_KEYS = ("app.clerk_user_id", "app.user_id", "app.org_id")
 _SET_CONFIG = sql.SQL("set_config(%s, %s, true)")
 
-R = TypeVar("R")
 RV = TypeVar("RV")
 
 DATABASE_UNAVAILABLE = "The database is temporarily unavailable."
@@ -90,11 +102,58 @@ UNSAFE_LOGIN_ROLE = (
 )
 _PSYCOPG_WAIT_INTERVAL = 0.1  # psycopg's default; how often a wait wakes to notice interrupts
 
+# The errors that mean the server ended the session: the caller gets a 503, and nothing committed. psycopg reports
+# most of them as OperationalError (a lost connection, a restart, pg_terminate_backend, the idle-session timeout).
+# It files two timeouts under InternalError instead, although the server has closed the session after either: a
+# session idle in a transaction past idle_in_transaction_session_timeout (25P03), and a transaction that outlived
+# transaction_timeout (25P04, PostgreSQL 17). Both leave the connection closed and the transaction rolled back, so
+# they belong here. Without them, a timeout set on a role or a database, by a host, or by
+# DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS would surface as an unhandled error (a 500) instead of a retryable 503.
+_SESSION_LOST = (
+    psycopg.OperationalError,
+    psycopg.errors.IdleInTransactionSessionTimeout,
+    psycopg.errors.TransactionTimeout,
+)
+
 # Threads the HTTP server runs blocking work on (AnyIO's default, set explicitly
 # at startup). Request connections are bounded against it; see ``Database``.
 REQUEST_THREADS = 40
 
+# What runs read-only in this context, named for the error a write raises; None outside ``read_only_transactions``.
+_READ_ONLY_WORK: contextvars.ContextVar[str | None] = contextvars.ContextVar("read_only_work", default=None)
+
 logger = logging.getLogger(__name__)
+
+
+class ReadOnlyTransactionError(RuntimeError):
+    """Work run in ``read_only_transactions`` tried to write, and PostgreSQL refused it (SQLSTATE 25006).
+
+    A bug in that work, not an outcome a client can act on, so it is no ``DomainError``: the API answers 500, and the
+    transaction is rolled back, so nothing it did is committed.
+    """
+
+
+@contextmanager
+def read_only_transactions(work: str) -> Iterator[None]:
+    """Run the body with every transaction it opens read-only, on either pool: the MCP tools (DEC-016).
+
+    The setup statement sets ``transaction_read_only``, transaction-local like the rest of it, so a transaction-mode
+    pooler is not affected and no extra round trip is made. PostgreSQL then refuses every write (a table, a sequence,
+    a row lock) and any attempt to make the transaction writable again. A write raises ``ReadOnlyTransactionError``,
+    which names ``work``. Transactions opened before or after, such as those that count a request or update the
+    identity mirror, are not affected. A block cannot join a request transaction meanwhile (``Database.transaction``).
+
+    The block is a context variable, so it covers the thread that entered it and work handed to another thread with
+    its context (starlette's ``run_in_threadpool``, ``asyncio.to_thread``, ``contextvars.copy_context().run``), but
+    not work on a thread given no context (``threading.Thread``, ``ThreadPoolExecutor.submit``,
+    ``loop.run_in_executor``): database work there is not read-only. Nor does it stop work outside the database, such
+    as a call to a provider.
+    """
+    token = _READ_ONLY_WORK.set(work)
+    try:
+        yield
+    finally:
+        _READ_ONLY_WORK.reset(token)
 
 
 class UnsafeLoginRoleError(DependencyUnavailableError):
@@ -151,7 +210,9 @@ class Database:
       ``request_threads - api_pool_size - reserved_threads`` threads may wait
       for a connection outside a request scope at once, for ``app_api`` and
       ``app_worker`` connections together; past that, a call fails at once
-      with a 503, holding no thread.
+      with a 503, holding no thread. A scoped request that gave its place
+      back (``release()``) and waits for one again before its next block
+      counts as an ``app_api`` connection waiter while it waits.
 
     Not counted:
 
@@ -184,6 +245,7 @@ class Database:
         worker_pool_size: int,
         connect_timeout: float,
         statement_timeout_ms: int,
+        idle_in_transaction_timeout_ms: int = 0,
         request_threads: int = REQUEST_THREADS,
         reserved_threads: int = 0,
         enforce_login_role: bool = False,
@@ -194,6 +256,7 @@ class Database:
         self._sizes = {API_ROLE: api_pool_size, WORKER_ROLE: worker_pool_size}
         self._connect_timeout = connect_timeout
         self._statement_timeout_ms = statement_timeout_ms
+        self._idle_in_transaction_timeout_ms = idle_in_transaction_timeout_ms  # 0: not set
         # Longer than any statement the server allows, plus a connect timeout of slack.
         self.round_trip_timeout = statement_timeout_ms / 1000 + connect_timeout
         self.waiters_limit = max(1, request_threads - api_pool_size - reserved_threads)
@@ -290,27 +353,49 @@ class Database:
         if problems:
             raise UnsafeLoginRoleError
 
-    def setup_statement(self, role: str, context: Mapping[str, str]) -> tuple[sql.Composed, list[str]]:
-        """The single statement that applies role, timeout, and full tenant context.
+    def setup_statement(
+        self, role: str, context: Mapping[str, str], *, read_only: bool = False
+    ) -> tuple[sql.Composed, list[str]]:
+        """The single statement that applies role, timeouts, and full tenant context.
 
         ``set_config('role', ...)`` changes the same setting as ``SET LOCAL
         ROLE``, with the same membership check. Every value is a bound parameter.
+
+        The idle-in-transaction limit is part of it only when configured. The
+        server ends a session that waits that long for the next statement of
+        its transaction, so the limit bounds each idle gap, not the whole
+        transaction.
+
+        ``read_only`` adds ``transaction_read_only``, the setting ``SET
+        TRANSACTION READ ONLY`` changes (``read_only_transactions``).
         """
         if role not in (API_ROLE, WORKER_ROLE):
             raise ValueError("unknown database role")
         unknown = set(context) - set(CONTEXT_KEYS)
         if unknown:
             raise ValueError(f"unknown context settings: {sorted(unknown)}")
-        pairs = [("role", role), ("statement_timeout", str(self._statement_timeout_ms))]
+        pairs = [("role", role)]
+        if read_only:
+            pairs.append(("transaction_read_only", "on"))
+        pairs.append(("statement_timeout", str(self._statement_timeout_ms)))
+        if self._idle_in_transaction_timeout_ms > 0:
+            # Only when configured: a transaction-local '0' would switch off a timeout that an operator set on the
+            # role or the database, while leaving the setting out keeps whatever the server has in force.
+            pairs.append(("idle_in_transaction_session_timeout", str(self._idle_in_transaction_timeout_ms)))
         pairs += [(key, context.get(key, "")) for key in CONTEXT_KEYS]
         query = sql.SQL("SELECT ") + sql.SQL(", ").join([_SET_CONFIG] * len(pairs))
         return query, [item for pair in pairs for item in pair]
 
     @contextmanager
     def transaction(self, role: str, context: Mapping[str, str]) -> Iterator[psycopg.Connection]:
-        query, params = self.setup_statement(role, context)
+        read_only_work = _READ_ONLY_WORK.get()
+        query, params = self.setup_statement(role, context, read_only=read_only_work is not None)
         scope = self._scope.get()
-        if scope is not None and role == API_ROLE and not scope.released:
+        if scope is not None and role == API_ROLE and not scope.ended:
+            if read_only_work is not None:
+                # Joined, it would leave the rest of the request's transaction read-only; run apart, it would hold a
+                # second request connection. No route runs read-only work in a request transaction: refuse it.
+                raise RuntimeError(f"{read_only_work} is read-only, so it cannot join a request transaction.")
             with scope.block(query, params) as conn:
                 yield conn
             return
@@ -319,8 +404,14 @@ class Database:
                 conn = self._begin_outside_scope(stack, role, query, params)
                 yield conn
                 _require_committable(conn)
-        except (PoolTimeout, psycopg.OperationalError) as exc:
+        except (PoolTimeout, *_SESSION_LOST) as exc:
             raise DependencyUnavailableError(DATABASE_UNAVAILABLE) from exc
+        except psycopg.errors.ReadOnlySqlTransaction as exc:
+            if read_only_work is None:  # a server that is itself read-only (a standby): as before, not ours to name
+                raise
+            raise ReadOnlyTransactionError(
+                f"{read_only_work} tried to write to the database, but its transactions are read-only."
+            ) from exc
 
     def _begin_outside_scope(
         self, stack: ExitStack, role: str, query: sql.Composed, params: list[str]
@@ -344,10 +435,21 @@ class Database:
     # -- Request scope ----------------------------------------------------------
 
     def begin_request_scope(
-        self, on_release: Callable[[], None] | None = None
+        self,
+        on_release: Callable[[], None] | None = None,
+        on_reopen: Callable[[], Callable[[], None] | None] | None = None,
     ) -> contextvars.Token[RequestScope | None]:
-        """Start a request scope. ``on_release`` runs once ``release()`` has ended it early."""
-        return self._scope.set(RequestScope(self, on_release))
+        """Start a request scope.
+
+        ``on_release`` runs once ``release()`` has committed the scope's
+        transaction early. ``on_reopen`` runs before the next block opens a
+        new transaction in the scope. It takes the request's place back at
+        once and returns ``None``, or returns the wait for one: a call that
+        blocks until the request may hold a request connection again. Either
+        raises ``DependencyUnavailableError`` when the request may not. The
+        scope runs the wait holding a connection waiter's place.
+        """
+        return self._scope.set(RequestScope(self, on_release, on_reopen))
 
     @property
     def api_pool_size(self) -> int:
@@ -389,6 +491,7 @@ class Database:
         self._scope.reset(token)
         if scope is None:
             return None
+        scope.ended = True  # for a context copied inside the request, which still sees the scope
         if error is None and scope.rolled_back:
             raise RuntimeError(
                 "A database block raised and rolled back the request transaction, but the request completed. "
@@ -402,36 +505,67 @@ class Database:
 
     def release_request_transaction(self) -> None:
         scope = self._scope.get()
-        if scope is not None and not scope.released:
+        if scope is not None and not scope.ended and not scope.released:
             scope.release()
 
     def in_request_transaction(self) -> bool:
         scope = self._scope.get()
-        return scope is not None and scope.is_open
+        return scope is not None and not scope.ended and scope.is_open
 
     def close(self) -> None:
+        """Close the pools, the newest first (the reverse of the order they opened in, on first use), each whatever
+        closing another raised; then raise the first error, noting any other pool that failed.
+
+        Each failure is logged here, with its pool's role (``database_pool_close_failed``): a caller that logs what this
+        raises and goes on (a failed startup's cleanup) sees the first error only."""
         with self._lock:
             pools, self._pools = self._pools, {}
-        for pool in pools.values():
-            pool.close()
+        failures: list[tuple[str, Exception]] = []
+        for role, pool in reversed(pools.items()):
+            try:
+                pool.close()
+            except Exception as error:  # noqa: BLE001 - every pool closes; the first error is raised below
+                # The type, not the message, which could quote a connection string.
+                logger.warning("database_pool_close_failed", extra={"role": role, "error_type": type(error).__name__})
+                failures.append((role, error))
+        if failures:
+            (_, first), *after = failures
+            for role, later in after:
+                first.add_note(f"Closing the {role} pool failed too ({type(later).__name__}).")
+            raise first
 
 
 class RequestScope:
     """One lazily opened ``app_api`` transaction shared by a request's blocks.
 
-    After ``release()``, the scope is over: the remaining blocks of the request
-    run as ordinary short transactions.
+    ``release()`` commits it early, before a slow external call, and hands
+    the request's admission place back (``on_release``). The scope goes on:
+    the next block waits for a place again (``on_reopen``) and opens a new
+    transaction, which the end of the request commits or rolls back like the
+    first. So only what the request wrote before a release is committed by
+    it; what it writes after commits or rolls back with the request.
+
+    Once the request has ended (``ended``), the database no longer lets a
+    block join the scope: a block that still sees it, in a context copied
+    inside the request, runs on its own, holding no admission place.
     """
 
-    def __init__(self, db: Database, on_release: Callable[[], None] | None = None) -> None:
+    def __init__(
+        self,
+        db: Database,
+        on_release: Callable[[], None] | None = None,
+        on_reopen: Callable[[], Callable[[], None] | None] | None = None,
+    ) -> None:
         self._db = db
         self._on_release = on_release
+        self._on_reopen = on_reopen
         self._stack: ExitStack | None = None
         self._conn: psycopg.Connection | None = None
         self._applied: list[str] | None = None
         self._depth = 0
         self.rolled_back = False
-        self.released = False
+        self.released = False  # committed early, and the place handed back: the next block reopens
+        self.ended = False  # the request has ended (``Database.end_request_scope``)
 
     @property
     def is_open(self) -> bool:
@@ -465,7 +599,7 @@ class RequestScope:
         except BaseException as exc:
             # Whatever failed, the shared transaction must not stay open in an unknown state.
             self._rollback(exc)
-            if isinstance(exc, (PoolTimeout, psycopg.OperationalError)):
+            if isinstance(exc, (PoolTimeout, *_SESSION_LOST)):
                 raise DependencyUnavailableError(DATABASE_UNAVAILABLE) from exc
             raise
         try:
@@ -473,11 +607,13 @@ class RequestScope:
             _require_committable(conn)
         except BaseException as exc:
             self._rollback(exc)
-            if isinstance(exc, psycopg.OperationalError):
+            if isinstance(exc, _SESSION_LOST):
                 raise DependencyUnavailableError(DATABASE_UNAVAILABLE) from exc
             raise
 
     def _open(self, query: sql.Composed, params: list[str]) -> psycopg.Connection:
+        if self.released:
+            self._reopen()
         stack = ExitStack()
         try:
             conn = self._db.begin(stack, API_ROLE, query, params)
@@ -487,6 +623,20 @@ class RequestScope:
         self._stack, self._conn, self._applied = stack, conn, params
         return conn
 
+    def _reopen(self) -> None:
+        """Before the first block after ``release()``: take the request's place back, waiting for one if need be.
+
+        A thread that has to wait holds a connection waiter's place meanwhile
+        (see ``Database``), and fails at once with a 503 when none is free.
+        A failed wait opens nothing, so nothing is lost, and the request's
+        next block tries again.
+        """
+        wait = self._on_reopen() if self._on_reopen is not None else None
+        if wait is not None:
+            with self._db._waiter_place(API_ROLE):
+                wait()
+        self.released = False
+
     def commit(self) -> None:
         if self._conn is None:
             return
@@ -494,14 +644,14 @@ class RequestScope:
             _require_committable(self._conn)
         except BaseException as exc:
             self._rollback(exc)
-            if isinstance(exc, psycopg.OperationalError):
+            if isinstance(exc, _SESSION_LOST):
                 raise DependencyUnavailableError(DATABASE_UNAVAILABLE) from exc
             raise
         stack, self._stack, self._conn, self._applied = self._stack, None, None, None
         if stack is not None:
             try:
                 stack.close()  # exits the transaction (COMMIT), then returns the connection
-            except psycopg.OperationalError as exc:
+            except _SESSION_LOST as exc:
                 raise DependencyUnavailableError(DATABASE_UNAVAILABLE) from exc
 
     def rollback(self, error: BaseException) -> None:
@@ -509,7 +659,7 @@ class RequestScope:
         self._rollback(error)
 
     def release(self) -> None:
-        """Commit now and end the scope, before a slow external call."""
+        """Commit now and hand the place back, before a slow external call; the next block reopens."""
         if self._depth:
             # The block still uses the connection that a commit would return to the pool.
             raise RuntimeError("release() cannot be called inside a database block.")
@@ -528,7 +678,7 @@ class RequestScope:
             self.rolled_back = True
             try:
                 stack.__exit__(type(exc), exc, exc.__traceback__)
-            except psycopg.OperationalError as rollback_error:
+            except _SESSION_LOST as rollback_error:
                 # The ROLLBACK itself failed, so the connection is closed and the
                 # server discards the transaction. Report the outage, as an
                 # unscoped transaction does.
@@ -582,44 +732,18 @@ class PgTx[R]:
         return self._repo
 
     def record(self, event: DomainEvent) -> None:
-        # The ID is generated here: RETURNING would need a SELECT policy, and
-        # request roles may only append to the outbox.
-        event_id = uuid.uuid4()
         # The application clock (not the database's) schedules outbox work, so
         # occurrence, availability, leases, and backoff all use one timeline.
         now = self._clock.now() if self._clock is not None else None
-        self._conn.execute(
-            """
-            INSERT INTO app.outbox (id, event_type, payload, occurred_at, available_at)
-            VALUES (%s, %s, %s, coalesce(%s, now()), coalesce(%s, now()))
-            """,
-            (event_id, event.event_type, Jsonb(event.payload()), now, now),
-        )
+        event_id = insert_outbox_event(self._conn, event, now)
         if self._on_record is not None:
             self._on_record(event_id)
 
     def audit(self, entry: AuditEntry) -> None:
-        self._conn.execute(
-            """
-            INSERT INTO app.audit_log
-              (actor_user_id, org_id, action, target_type, target_id, outcome, request_id, impersonator_clerk_id)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                entry.actor_user_id,
-                entry.org_id,
-                entry.action,
-                entry.target_type,
-                entry.target_id,
-                entry.outcome,
-                entry.request_id,
-                self._actor_external_id,
-            ),
-        )
+        insert_audit_entry(self._conn, entry, self._actor_external_id)
 
     def lock_my_role(self, org_id: UUID) -> Role | None:
-        row = self._conn.execute("SELECT app.lock_my_membership(%s)", (org_id,)).fetchone()
-        return Role(row[0]) if row and row[0] else None
+        return lock_my_membership(self._conn, org_id)
 
 
 class PgTransactions[R]:

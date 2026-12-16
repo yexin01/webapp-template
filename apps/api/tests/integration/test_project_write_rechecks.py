@@ -14,13 +14,13 @@ from uuid import UUID
 
 import pytest
 
-from app.kernel.authorization import ALL_ROLES
+from app.kernel.authorization import ADMIN_ONLY, ALL_ROLES
 from app.kernel.errors import ForbiddenError, NotFoundError
 from app.kernel.tenancy import Role, VerifiedIdentity
 from app.modules.identity.domain import ExternalMembership
 from app.modules.projects import service as project_service
 from app.modules.projects.adapters import PgProjectRepository
-from app.modules.projects.domain import PROJECT_DELETE
+from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE
 from tests.conftest import Harness, superuser_query
 from tests.lock_waits import wait_for_lock_wait
 from tests.membership_races import DOWNGRADE, REMOVE, change_after_resolution
@@ -62,6 +62,31 @@ def test_create_by_a_member_removed_after_resolution_is_not_found(
     assert r.json()["code"] == "NOT_FOUND"
     assert project_count(harness, "name", "after removal") == 0
     assert superuser_query(harness.database_url, "SELECT count(*) FROM app.outbox") == [(1,)]  # the fixture's create
+
+
+@pytest.mark.parametrize(
+    ("create_roles", "status", "created", "events"),
+    [(ALL_ROLES, 201, 1, 2), (ADMIN_ONLY, 403, 0, 1)],
+    ids=["every role may create", "admins only"],
+)
+def test_create_rechecks_the_locked_role_against_the_create_permission(
+    harness: Harness,
+    acme: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    create_roles: frozenset[Role],
+    status: int,
+    created: int,
+    events: int,
+) -> None:
+    """An admin downgraded after resolution still creates while every role may (the shipped permission), and gets 403
+    with nothing written once creating is for admins only: the locked re-check applies the declared permission."""
+    monkeypatch.setattr(project_service, "PROJECT_CREATE", replace(PROJECT_CREATE, org_roles=create_roles))
+    change_after_resolution(harness, monkeypatch, DOWNGRADE)
+    r = harness.client.post(PROJECTS, json={"name": "after downgrade"}, headers=acme["alice"])
+    assert r.status_code == status, r.text
+    assert project_count(harness, "name", "after downgrade") == created
+    # The fixture's create recorded one event; a refused create records none.
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.outbox") == [(events,)]
 
 
 def test_create_outside_a_request_scope_rechecks_the_membership(harness: Harness, acme: dict[str, Any]) -> None:

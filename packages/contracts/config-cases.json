@@ -222,6 +222,93 @@
       ]
     },
     {
+      "name": "a JWT key that is an EC key",
+      "env": {
+        "CLERK_JWT_KEY": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEa0FSWCtkIyhY1ivzZyrL/t8ZJT2y\nnH5C8H/wqovyhdF8hpgcxmLINw8NAe0Gju3Njbf2f1uM1+McEz1Jih/v1g==\n-----END PUBLIC KEY-----"
+      },
+      "names": [
+        "CLERK_JWT_KEY"
+      ]
+    },
+    {
+      "name": "a JWT key that is RSA but not 2048 bits",
+      "env": {
+        "CLERK_JWT_KEY": "-----BEGIN PUBLIC KEY-----\nMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCyqgMp+4+epitUsH3lH+evhuSl\ng18JfOecC8eK4/WgIM3ulrLNW8h1AgjZGV/40i48PNcgdrCiDQvKySIXbXKAvLHM\nHNhBBqOYC74zy6FJZyZTaKmIOdZnM6l8mJZJE2+YiAyBx8XcMFgIemDrGECBwQE0\njKCBhSlR+5CHcRsj1QIDAQAB\n-----END PUBLIC KEY-----"
+      },
+      "names": [
+        "CLERK_JWT_KEY"
+      ]
+    },
+    {
+      "name": "a JWT key of the instance's kind (RSA, 2048 bits), on one line with \\n escapes",
+      "env": {
+        "CLERK_JWT_KEY": "-----BEGIN PUBLIC KEY-----\\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA/VY/V65VgIacYFTIElWG\\n7Q1EdE9sbh1vY6HfaN7piTFoK1q/cOziEqRKoBVwkv/tk649BtxaHBsLuntAzOXC\\nli0+juo+g37B+srJnUFb/Oo4ASJXBfncvPsG3D+bpsPOOd32nBmgiRRETvcN8uz/\\n9pEGsPspCQ6CuUJTpRupdlJVzNMcOePwqTtp5l+MiN8Nar0C522LVXg+PpJcxR/p\\nIHk/Jqa4g+YRq/dd+nmNGxlD9DWJBbKX9KmfbfW/A47faQArvxUadn6qfsPfGpnS\\n0xqZf1JwBcGGMsoV+dgdn7SRXTGr/XFBvvUDZpL8KWrvCwkE+wUALAlMCj1JaOrJ\\nLQIDAQAB\\n-----END PUBLIC KEY-----"
+      },
+      "names": []
+    },
+    {
+      "name": "the .env.example placeholder pair on a preview deployment",
+      "env": {
+        "APP_ENV": "preview",
+        "BILLING_MODE": "mock",
+        "LLM_MODE": "mock",
+        "EMAIL_MODE": "mock",
+        "ANALYTICS_MODE": "disabled",
+        "ERROR_REPORTING_MODE": "disabled",
+        "APP_BASE_URL": "https://preview.example.com",
+        "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_Y2xlcmsubm90LWNvbmZpZ3VyZWQteWV0LmludmFsaWQk",
+        "CLERK_SECRET_KEY": "sk_test_clerk_not_configured_yet"
+      },
+      "names": [
+        "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+        "CLERK_SECRET_KEY"
+      ]
+    },
+    {
+      "name": "the .env.example placeholder pair locally",
+      "env": {
+        "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_Y2xlcmsubm90LWNvbmZpZ3VyZWQteWV0LmludmFsaWQk",
+        "CLERK_SECRET_KEY": "sk_test_clerk_not_configured_yet"
+      },
+      "names": []
+    },
+    {
+      "name": "a JWT key of 2048 bits with an exponent other than 65537",
+      "env": {
+        "CLERK_JWT_KEY": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyjcMxFTox3FjP+I9ZCYq\n0POU+/Y1loWOt4t7w4uaPTHQh/rFxvCn0o9pzBXzsNkNIWoWuxv+joyjPe9slHDe\nE8xRjI5nUoQULOyhgs9GzBzNBHn3GmWeuKx6jMQm2EjfRDADgWeIhcQU49s8VqpO\nyPTb2MgncChZdUfx59QSnywaJ3R8qVI2vEleOEUnUQS3tAuGEA5dMh1XHMT/HZmt\nsiD8bf0mUnzruLErrjKdRiPJ9e4T0gFmoP9RnOrd8gHEtp/NIzz1SOxPB/vJjtLJ\n4HzR1nFQpdAHwOm+sqyUys58mtFQ9V5EO4zoScLOX6geEFmgydTruDpazsdB1BI8\nlwIDAQAD\n-----END PUBLIC KEY-----"
+      },
+      "names": [
+        "CLERK_JWT_KEY"
+      ]
+    },
+    {
+      "name": "a JWT key written in base64url, not base64",
+      "env": {
+        "CLERK_JWT_KEY": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA_VY_V65VgIacYFTIElWG\n7Q1EdE9sbh1vY6HfaN7piTFoK1q_cOziEqRKoBVwkv_tk649BtxaHBsLuntAzOXC\nli0-juo-g37B-srJnUFb_Oo4ASJXBfncvPsG3D-bpsPOOd32nBmgiRRETvcN8uz_\n9pEGsPspCQ6CuUJTpRupdlJVzNMcOePwqTtp5l-MiN8Nar0C522LVXg-PpJcxR_p\nIHk_Jqa4g-YRq_dd-nmNGxlD9DWJBbKX9KmfbfW_A47faQArvxUadn6qfsPfGpnS\n0xqZf1JwBcGGMsoV-dgdn7SRXTGr_XFBvvUDZpL8KWrvCwkE-wUALAlMCj1JaOrJ\nLQIDAQAB\n-----END PUBLIC KEY-----"
+      },
+      "names": [
+        "CLERK_JWT_KEY"
+      ]
+    },
+    {
+      "name": "the .env.example placeholder pair on a preview deployment, in capitals",
+      "env": {
+        "APP_ENV": "preview",
+        "BILLING_MODE": "mock",
+        "LLM_MODE": "mock",
+        "EMAIL_MODE": "mock",
+        "ANALYTICS_MODE": "disabled",
+        "ERROR_REPORTING_MODE": "disabled",
+        "APP_BASE_URL": "https://preview.example.com",
+        "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_Q0xFUksuTk9ULUNPTkZJR1VSRUQtWUVULklOVkFMSUQk",
+        "CLERK_SECRET_KEY": "sk_test_CLERK_NOT_CONFIGURED_YET"
+      },
+      "names": [
+        "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+        "CLERK_SECRET_KEY"
+      ]
+    },
+    {
       "name": "a custom domain that is no hostname",
       "env": {
         "STRIPE_CUSTOM_DOMAIN": "https://payments.example.com/x"

@@ -192,6 +192,7 @@ NOT_COUNTED = {
     ("POST", "/api/v1/diagnostics/integrations/{key}/check"): "its own limit: DIAGNOSTICS_RUNS_PER_USER_PER_MINUTE",
     ("POST", "/api/v1/webhooks/stripe"): "signature on the raw body, no user",
     ("POST", "/api/v1/webhooks/clerk"): "signature on the raw body, no user",
+    ("POST", "/api/v1/csp-reports"): "no user, and nothing written: a budget per instance of its own",
 }
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
@@ -296,7 +297,10 @@ def test_the_manifest_reports_a_write_route_that_skips_the_limit(harness: Harnes
 
 def test_a_counted_route_declares_the_429_it_can_answer(harness: Harness) -> None:
     document = harness.client.app.openapi()  # type: ignore[attr-defined]
+    checked = []
     for method, path, route, _ in _api_routes(list(harness.client.app.routes)):  # type: ignore[attr-defined]
         if method in SAFE_METHODS or (method, path) in NOT_COUNTED or not route.include_in_schema:
             continue
         assert "429" in document["paths"][path][method.lower()]["responses"], (method, path)
+        checked.append((method, path))
+    assert checked, "no counted write route was found: the loop checked nothing"

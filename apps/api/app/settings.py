@@ -4,31 +4,38 @@ validated together (ENV-02 to ENV-05).
 To add a module's settings, inherit its settings class here and add its
 ``*_problems`` function to ``_validate``. Give every setting a tagged line in
 ``.env.example``: tests/unit/test_env_example.py names what is missing. A module
-whose calls hold request threads until a provider answers must add its
-concurrency bound to ``reserved_request_threads``.
+whose calls hold request threads until a provider answers declares them in a
+``<module>_reservations`` function in its ``settings.py`` and adds it to
+``request_thread_reservations``: tests/architecture/test_settings.py fails a
+``*_reservations`` function that nothing calls, and a ``*_max_concurrent_*``
+setting that no reservation names.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Self
 
 from pydantic import AliasChoices, ValidationError, model_validator
 
 from app.kernel.infrastructure.config import ConfigError, CoreSettings, core_problems
 from app.kernel.infrastructure.db import REQUEST_THREADS
-from app.modules.billing.settings import BillingSettings, billing_problems
+from app.kernel.infrastructure.reservations import Reservation
+from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations
 from app.modules.diagnostics.settings import DiagnosticsSettings
-from app.modules.email.settings import EmailSettings, email_problems
-from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems
-from app.modules.llm.settings import LLMSettings, llm_problems
+from app.modules.email.settings import EmailSettings, email_problems, email_reservations
+from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET_THREADS  # re-exported
+from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
+from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations
+from app.modules.mcp.settings import McpSettings, mcp_problems
 
 # The fewest request threads that must stay free for threads waiting for a database connection.
 MIN_WAITER_PLACES = 8
-# Request threads a Clerk key-set lookup may hold until Clerk answers: the fetch and its capped waiters.
-CLERK_KEY_SET_THREADS = 5
 
 
-class Settings(CoreSettings, IdentitySettings, BillingSettings, EmailSettings, LLMSettings, DiagnosticsSettings):
+class Settings(
+    CoreSettings, IdentitySettings, BillingSettings, EmailSettings, LLMSettings, DiagnosticsSettings, McpSettings
+):
     @model_validator(mode="after")
     def _validate(self) -> Self:
         self.clerk_authorized_parties = authorized_parties(self, self)
@@ -38,6 +45,7 @@ class Settings(CoreSettings, IdentitySettings, BillingSettings, EmailSettings, L
             *billing_problems(self, self),
             *email_problems(self, self),
             *llm_problems(self, self),
+            *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),
             *thread_budget_problems(self),
         ]
         if problems:
@@ -45,35 +53,38 @@ class Settings(CoreSettings, IdentitySettings, BillingSettings, EmailSettings, L
         return self
 
 
+def request_thread_reservations(s: Settings) -> list[Reservation]:
+    """What the modules declare: the request threads their bounded external work may hold at once.
+
+    Add each module's ``<module>_reservations`` call here. The startup refusal names their settings in
+    this order (``thread_budget_message``), as docs/operations.md lists them: LLM checks, Stripe calls,
+    Clerk membership reads.
+    """
+    return [
+        *llm_reservations(s),
+        *billing_reservations(s, s),
+        *identity_reservations(s),
+        *email_reservations(s),
+    ]
+
+
 def reserved_request_threads(s: Settings) -> int:
     """The request threads that bounded external work may hold at once, each until its provider answers.
 
-    LLM checks; checkout and portal calls to Stripe; Clerk membership reads,
-    with the requests waiting for one; billing synchronizations, which hold
-    all but one worker connection across Stripe calls (BILL-10); and, while
-    session tokens are verified with keys fetched from Clerk (CLERK_JWT_KEY
-    empty), key-set lookups. The database keeps these threads out of its
-    connection-waiter budget.
+    The sum of ``request_thread_reservations``: a module declares its
+    reservations with ``<module>_reservations`` in its ``settings.py``, and
+    this module calls it. tests/architecture/test_settings.py fails a
+    ``*_reservations`` function that nothing calls, and a
+    ``*_max_concurrent_*`` setting that no reservation names. The database
+    keeps these threads out of its connection-waiter budget.
 
     Work that no concurrency limit caps is not counted (see ``Database``):
     operator diagnostics and key-set lookups while no usable key set is
     cached. Cron job runs are not counted either, but each job runs at most
-    once at a time. Nor are email sends: they belong in outbox handlers, which
-    run on threads of their own (``EmailService``); a send made from a request
-    is capped by EMAIL_MAX_CONCURRENT_SENDS but not counted here.
+    once at a time. Nor are email sends: ``email_reservations`` declares their
+    bound with no threads, and says why.
     """
-    return (
-        s.llm_max_concurrent_checks
-        + s.billing_max_concurrent_stripe_calls
-        + s.clerk_max_concurrent_reads
-        + (s.database_worker_pool_max_size - 1)
-        + (CLERK_KEY_SET_THREADS if _fetches_clerk_keys(s) else 0)
-    )
-
-
-def _fetches_clerk_keys(s: Settings) -> bool:
-    """Whether the identity module verifies session tokens with keys it fetches from Clerk."""
-    return s.clerk_issuer is not None and bool(s.clerk_authorized_parties) and not s.clerk_jwt_key
+    return sum(r.threads for r in request_thread_reservations(s))
 
 
 def thread_budget_problems(s: Settings) -> list[str]:
@@ -81,17 +92,27 @@ def thread_budget_problems(s: Settings) -> list[str]:
     left = REQUEST_THREADS - s.database_pool_max_size - reserved_request_threads(s)
     if left >= MIN_WAITER_PLACES:
         return []
-    key_set = (
-        f", with the {CLERK_KEY_SET_THREADS} threads kept for Clerk key-set lookups while CLERK_JWT_KEY is empty,"
-        if _fetches_clerk_keys(s)
-        else " together"
+    return [thread_budget_message(request_thread_reservations(s), left)]
+
+
+def thread_budget_message(reservations: Sequence[Reservation], left: int) -> str:
+    """The refusal when only ``left`` request threads remain for connection waiters.
+
+    It names the settings that hold threads, each once: the database's own first, then the others in the
+    order declared (one that holds none is not named: lowering it would free none). For a reservation that
+    no setting sizes, it says how many threads are kept, and why.
+    """
+    held = [r for r in reservations if r.threads > 0]
+    named = dict.fromkeys(["DATABASE_POOL_MAX_SIZE", *(r.setting for r in held if r.setting is not None)])
+    names = sorted(named, key=lambda name: not name.startswith("DATABASE_"))  # stable: the order declared otherwise
+    kept = [f"the {r.threads} threads kept for {r.reason}" for r in held if r.setting is None]
+    listed = f"{', '.join(names[:-1])} and {names[-1]}" if len(names) > 1 else names[0]
+    with_kept = f", with {' and '.join(kept)}," if kept else " together"
+    return (
+        f"{listed}{with_kept} leave {max(left, 0)} of the {REQUEST_THREADS} request threads for threads "
+        f"waiting for a database connection, fewer than {MIN_WAITER_PLACES}: "
+        f"lower them by {MIN_WAITER_PLACES - left} in total"
     )
-    return [
-        "DATABASE_POOL_MAX_SIZE, DATABASE_WORKER_POOL_MAX_SIZE, LLM_MAX_CONCURRENT_CHECKS, "
-        f"BILLING_MAX_CONCURRENT_STRIPE_CALLS and CLERK_MAX_CONCURRENT_READS{key_set} leave "
-        f"{max(left, 0)} of the {REQUEST_THREADS} request threads for threads waiting for a database "
-        f"connection, fewer than {MIN_WAITER_PLACES}: lower them by {MIN_WAITER_PLACES - left} in total"
-    ]
 
 
 def _setting_names() -> set[str]:

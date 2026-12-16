@@ -237,6 +237,8 @@ def slow_key_set(private: rsa.RSAPrivateKey, answered: threading.Event, fetches:
 
 
 def signed_token(private: rsa.RSAPrivateKey, *, kid: str) -> str:
+    """A session token as Clerk issues one (its header names the session category, AUTH-01), signed as key ``kid``."""
     now = int(time.time())
     claims: dict[str, Any] = {"sub": "user_1", "iss": ISSUER, "azp": ORIGIN, "iat": now, "exp": now + 60}
-    return jwt.encode(claims, private, algorithm="RS256", headers={"kid": kid})
+    header = {"kid": kid, "cat": "cl_B7d4PD111AAA"}
+    return jwt.encode({**claims, "sid": "sess_1"}, private, algorithm="RS256", headers=header)
