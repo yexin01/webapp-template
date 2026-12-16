@@ -20,7 +20,7 @@ Scripts for the scenarios in spec §15.2 (PERF-01 to PERF-07). Read the safety r
 
 ## How it works
 
-`perf/server.py` runs the real API (routes, services, repositories, PostgreSQL with row-level security) against a dedicated local database, `app_perf`. The database is dropped, re-created, migrated, and seeded on every start, and every external integration is mocked: Stripe, Clerk directory, LLM, and telemetry.
+`perf/server.py` runs the real API (routes, services, repositories, PostgreSQL with row-level security) against a dedicated local database, `app_perf`. The database is dropped, re-created, migrated, and seeded on every start, and every external integration is mocked: Stripe, Clerk directory, and LLM. Telemetry is off; with `--telemetry` the real PostHog and Sentry SDKs send to a loopback sink instead.
 
 **Authentication (ENV-08).** The launcher lives outside the application package and is never deployed. It composes the app with a token table that maps `perf-token-perf_user_NNNN` to synthetic users, the same technique the test suite uses. The application itself has no test-only authentication path.
 
@@ -54,6 +54,8 @@ This skips `pnpm perf:run`'s target and credential guards, so use it for the loc
 | `entitlement_gated` | `GET /pro/insight` (`200` for Pro users, `403` expected for Free users) |
 | `auth_write` | `POST /projects`, then `DELETE` |
 | `llm_check` | `POST /llm/check` (mocked provider). Only with `INCLUDE_LLM=1` |
+
+**Limits and operators.** `perf/server.py` raises the limits that the `llm_check` and `auth_write` classes would otherwise meet, so that they measure latency, not the rate limiter: 600 checks a minute per user and 100,000 a day for `llm_check`, and 600 writes a minute per user for `auth_write`. It also makes every synthetic user an operator (`diagnostics_operator_ids`), because the LLM check is an operator tool. So `llm_check` measures the check itself, not a `404` (a user who is no operator) or a `429` (a limit), which k6 would report as failures. The check is an operator's run, so each call also writes one audit entry: an `INSERT` in a short transaction of its own, after the mocked provider answers. A deployed target applies its own limits and operator list.
 
 ## Commands
 

@@ -617,9 +617,11 @@ def signed(make_harness: Any) -> tuple[Harness, Any]:
 
 
 def _bearer(private: Any, sub: str, **claims: Any) -> dict[str, str]:
+    """A session token as Clerk issues one: its header names the session category, which the API requires (AUTH-01)."""
     now = int(time.time())
-    body = {"sub": sub, "iss": ISSUER, "azp": ORIGIN, "iat": now, "exp": now + 60, "v": 2, **claims}
-    return {"Authorization": f"Bearer {jwt.encode(body, private, algorithm='RS256')}"}
+    body = {"sub": sub, "sid": "sess_test", "iss": ISSUER, "azp": ORIGIN, "iat": now, "exp": now + 60, "v": 2, **claims}
+    session = jwt.encode(body, private, algorithm="RS256", headers={"cat": "cl_B7d4PD111AAA"})
+    return {"Authorization": f"Bearer {session}"}
 
 
 def test_a_new_active_organization_is_found_at_once(signed: tuple[Harness, Any]) -> None:
@@ -852,7 +854,8 @@ def test_an_older_read_cannot_resurrect_a_deleted_users_memberships(make_harness
     go.set()
     slow.join(10)
     assert _memberships(h) == 0
-    assert h.client.get("/api/v1/orgs/org_acme/projects", headers=bob).status_code == 404
+    # The deleted user's token is refused before any membership is looked up (decided by the owner on 2026-12-16).
+    assert h.client.get("/api/v1/orgs/org_acme/projects", headers=bob).status_code == 401
 
 
 def test_a_deletion_never_moves_the_membership_watermark_back(make_harness: Any) -> None:

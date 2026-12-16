@@ -438,6 +438,10 @@ def cmd_runtime(args: argparse.Namespace) -> None:
 
 # -- probe --------------------------------------------------------------------
 
+# The `cat` header of a Clerk session token, which the API requires (AUTH-01): every token the probe mints names it,
+# so each negative case is refused for what it names.
+SESSION_CATEGORY = "cl_B7d4PD111AAA"
+
 
 class Tokens:
     def __init__(self, proof: dict[str, Any]) -> None:
@@ -455,7 +459,7 @@ class Tokens:
             "exp": now + exp_offset,
             "sid": f"sess_{sub}",
         }
-        return jwt.encode(claims, key or self.key, algorithm="RS256")
+        return jwt.encode(claims, key or self.key, algorithm="RS256", headers={"cat": SESSION_CATEGORY})
 
 
 def unsigned_token(claims: dict[str, Any]) -> str:
@@ -464,7 +468,7 @@ def unsigned_token(claims: dict[str, Any]) -> str:
     def part(data: dict[str, Any]) -> str:
         return base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
 
-    return f"{part({'alg': 'none', 'typ': 'JWT'})}.{part(claims)}."
+    return f"{part({'alg': 'none', 'typ': 'JWT', 'cat': SESSION_CATEGORY})}.{part(claims)}."
 
 
 def bypass_headers() -> dict[str, str]:
@@ -587,7 +591,7 @@ async def isolation(base: str, tokens: Tokens, users: int, run_id: str, ids: Inv
             return response
 
         async def flow(i: int) -> None:
-            sub = f"user_proof_{run_id}_{i:03d}"
+            sub = f"user_proof{run_id}x{i:03d}"
             token = tokens.mint(sub)
             names = {f"{sub}-p{k}" for k in range(2)}
             created = await asyncio.gather(
@@ -686,7 +690,7 @@ def cmd_probe(args: argparse.Namespace) -> None:
 
     # Authentication negatives through the packaged runtime (AUTH-01 to AUTH-04).
     other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    sub = f"user_proof_auth_{secrets.token_hex(4)}"
+    sub = f"user_proofauth{secrets.token_hex(4)}"
     cases = {
         "no_token": None,
         "foreign_key": tokens.mint(sub, key=other_key),
@@ -852,7 +856,7 @@ def wait_ready(base: str, limit: float) -> dict[str, Any]:
 
 def cmd_outage(args: argparse.Namespace) -> None:
     proof = json.loads(Path(args.proof_json).read_text())
-    token = Tokens(proof).mint(f"user_proof_outage_{secrets.token_hex(4)}")
+    token = Tokens(proof).mint(f"user_proofoutage{secrets.token_hex(4)}")
     env = read_env(Path(args.env_file))
     connect_timeout = float(env.get("DATABASE_CONNECT_TIMEOUT_SECONDS", "5"))
     round_trip = int(env.get("DATABASE_STATEMENT_TIMEOUT_MS", "10000")) / 1000 + connect_timeout

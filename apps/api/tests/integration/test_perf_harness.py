@@ -1,10 +1,11 @@
 """Measurement harnesses outside the app: perf/ and the DEC-001 proof.
 
 For perf/: its dataset and the identifiers k6 sends for it, its PERF-06 oracle,
-its per-stage k6 results, and its exit report. The k6 parts run under Node:
+its per-stage k6 results, its exit report, and the settings of its telemetry
+variant. The k6 parts run under Node:
 perf/k6 keeps them in modules that import no k6 modules. For proofs/dec-001: the
-database sampler of ``proof.py probe``, and the key files ``proof.py env`` writes
-for probing a preview.
+database sampler of ``proof.py probe`` and the session tokens it mints, and the key
+files ``proof.py env`` writes for probing a preview.
 
 The PERF-06 oracle must tell exactly-once processing from reprocessing. The
 webhook ledger alone cannot: a duplicate delivery that runs the
@@ -39,16 +40,22 @@ from types import ModuleType
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
+import jwt
 import psycopg
 import pytest
 from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from app.kernel.infrastructure.config import REPO_ROOT
+from app.kernel.errors import AuthenticationError
+from app.kernel.infrastructure.config import REPO_ROOT, Mode
+from app.kernel.infrastructure.observability import PostHogAnalytics
 from app.kernel.webhooks import EventStatus
 from app.modules.billing.adapters.repository import PgBillingRepository
-from app.modules.identity.settings import is_rsa_public_key_pem, normalize_pem
-from tests.conftest import superuser_query
+from app.modules.identity.module import _verifier
+from app.modules.identity.settings import is_clerk_jwt_key_pem, normalize_pem
+from app.settings import Settings
+from tests.conftest import make_settings, superuser_query
 
 USERS = 8  # PERF-06's four customers: cus_perf0001, cus_perf0003, ...
 ORGS = 2
@@ -58,6 +65,7 @@ EVENTS_PER_CUSTOMER = 2  # distinct events that contend for one customer's lock
 # One sync slot per copy (slots = worker pool - 1), so the copies of an event
 # reach the ledger row together instead of queueing for admission.
 WORKER_POOL = COPIES + 1
+SINK_PORT = 54321  # where --telemetry would point the SDKs; nothing listens, and no test sends an event
 
 
 @pytest.fixture(scope="module")
@@ -161,6 +169,46 @@ def test_the_llm_check_class_of_the_load_test_gets_its_200(
     assert client.post("/api/v1/llm/check", headers={"Authorization": f"Bearer {token}"}).status_code == 200
 
 
+def test_the_telemetry_variants_settings_load_with_both_sdks_in_sandbox_mode_on_the_sinks_port(
+    perf_server: ModuleType,
+) -> None:
+    """The settings of --telemetry load. Its placeholder key was once no PostHog project token (phc_...), so the
+    settings refused it and the mode could not start.
+
+    Only the settings are loaded here. build_app goes on to start Sentry for the whole process, which no test
+    may do in its own: tests/telemetry_child.py runs the real SDKs in a process of its own.
+    """
+    settings = make_settings(**perf_server.telemetry_settings(SINK_PORT, 0.25))
+    assert (settings.analytics_mode, settings.error_reporting_mode) == (Mode.SANDBOX, Mode.SANDBOX)
+    posthog = urlparse(settings.posthog_host)
+    assert (posthog.hostname, posthog.port) == ("127.0.0.1", SINK_PORT)
+    assert settings.sentry_dsn is not None
+    dsn = urlparse(settings.sentry_dsn.get_secret_value())
+    assert (dsn.hostname, dsn.port) == ("127.0.0.1", SINK_PORT)
+    assert settings.sentry_traces_sample_rate == 0.25
+    # Without --telemetry no SDK runs.
+    plain = make_settings(**perf_server.telemetry_settings(None))
+    assert (plain.analytics_mode, plain.error_reporting_mode) == (Mode.DISABLED, Mode.DISABLED)
+
+
+@pytest.mark.db
+def test_the_telemetry_variant_hands_its_settings_to_error_reporting_and_builds_the_posthog_adapter(
+    perf_server: ModuleType, db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """build_app loads the telemetry variant's settings, builds the real PostHog client, and starts Sentry from them.
+
+    init_error_reporting is replaced by a recorder: the real one would initialize Sentry for this whole process.
+    """
+    started: list[Settings] = []
+    monkeypatch.setattr(perf_server, "init_error_reporting", started.append)
+    app, _ = perf_server.build_app(db, USERS, ORGS, 4, telemetry_port=SINK_PORT, traces_sample_rate=0.25)
+    try:
+        assert [(s.error_reporting_mode, s.sentry_traces_sample_rate) for s in started] == [(Mode.SANDBOX, 0.25)]
+        assert isinstance(app.state.container.kernel.analytics, PostHogAnalytics)
+    finally:
+        app.state.container.close()
+
+
 @pytest.mark.db
 def test_seeded_ids_keep_every_digit_beyond_the_padding_width(perf_server: ModuleType, db: str) -> None:
     """Indexes wider than the zero padding (10000 users, 1000 orgs) match user_id() and k6's padStart."""
@@ -185,6 +233,19 @@ def test_seeded_ids_keep_every_digit_beyond_the_padding_width(perf_server: Modul
         (perf_server.user_id(10_000),),
     )
     assert member == [(perf_server.org_id(10_000 % orgs),)]
+
+
+@pytest.mark.db
+def test_seeded_users_carry_the_membership_flag_the_application_keeps(perf_server: ModuleType, db: str) -> None:
+    """The seed inserts memberships directly, so it sets ``has_memberships`` itself: exactly the members have it."""
+    counts = perf_server.seed(db, USERS, ORGS, 0)
+    assert counts["organization_memberships"] == USERS
+    mismatched = superuser_query(
+        db,
+        "SELECT count(*) FROM app.users u WHERE u.has_memberships IS DISTINCT FROM "
+        "EXISTS (SELECT 1 FROM app.organization_memberships m WHERE m.user_id = u.id)",
+    )
+    assert mismatched == [(0,)]
 
 
 def test_k6_addresses_the_users_and_customers_the_server_seeds(perf_server: ModuleType) -> None:
@@ -499,6 +560,46 @@ def test_dec001_env_writes_the_public_key_a_preview_can_use(dec001_proof: Module
         .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
         .decode()
     )
-    assert is_rsa_public_key_pem(normalize_pem(public))
+    assert is_clerk_jwt_key_pem(normalize_pem(public))
     # The same key the local run configures, so one proof.json's tokens verify against either.
     assert dec001_proof.read_env(tmp_path / "proof.env")["CLERK_JWT_KEY"] == public
+
+
+def test_dec001_tokens_are_session_tokens_the_api_accepts(dec001_proof: ModuleType, tmp_path: Path) -> None:
+    """``proof.py probe`` signs in with the tokens it mints (``auth_rejections``), so each is a session token as Clerk
+    issues one, the session category in its header included (AUTH-01). The API's verifier, built from ``proof.env``
+    as the packaged runtime builds it, accepts the probe's valid token and refuses each of its negative cases."""
+    keys = tmp_path / "keys"
+    dec001_proof.cmd_env(
+        argparse.Namespace(
+            out=str(tmp_path / "proof.env"),
+            keys=str(keys),
+            port=3910,
+            database_url="postgresql://unused@127.0.0.1:1/unused",
+        )
+    )
+    env = dec001_proof.read_env(tmp_path / "proof.env")
+    verifier = _verifier(
+        make_settings(
+            clerk_publishable_key=env["NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"],
+            clerk_authorized_parties=env["CLERK_AUTHORIZED_PARTIES"],
+            clerk_jwt_key=env["CLERK_JWT_KEY"],
+        )
+    )
+    proof = json.loads((keys / "proof.json").read_text(encoding="utf-8"))
+    tokens = dec001_proof.Tokens(proof)
+    sub = "user_proofauth0"
+    valid = tokens.mint(sub)
+    assert jwt.get_unverified_header(valid).get("cat") == "cl_B7d4PD111AAA"  # Clerk's session category, written out
+    assert verifier.verify(valid).external_user_id == sub
+    negatives = {
+        "foreign_key": tokens.mint(sub, key=rsa.generate_private_key(public_exponent=65537, key_size=2048)),
+        "expired": tokens.mint(sub, exp_offset=-600),
+        "wrong_authorized_party": tokens.mint(sub, azp="https://attacker.invalid"),
+        "alg_none": dec001_proof.unsigned_token({"sub": sub, "iss": proof["issuer"], "azp": proof["azp"]}),
+    }
+    for name, negative in negatives.items():
+        with pytest.raises(AuthenticationError):
+            verifier.verify(negative)
+        # Refused for what the case names: every token the proof mints carries the category.
+        assert jwt.get_unverified_header(negative).get("cat") == "cl_B7d4PD111AAA", name

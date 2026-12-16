@@ -9,7 +9,8 @@
 - ``IdentitySyncService`` applies identity webhooks. Like billing webhooks,
   they are triggers: membership events cause a re-read of the user's current
   memberships from the provider. So out-of-order delivery cannot resurrect a
-  removed membership, and duplicates are harmless.
+  removed membership, and duplicates are harmless. A user's deletion marks the
+  user, and the resolver refuses a marked user's remaining tokens (AUTH-07).
 - ``MembershipReconciler`` is the scheduled job that re-verifies stale
   mirrors, so they stay fresh even for users who are not active.
 """
@@ -26,12 +27,24 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from app.kernel.application.rate_limit import RateLimiter
-from app.kernel.errors import DependencyUnavailableError, NotConfiguredError, NotFoundError, RateLimitedError
+from app.kernel.authorization import note_context
+from app.kernel.errors import (
+    AuthenticationError,
+    DependencyUnavailableError,
+    NotConfiguredError,
+    NotFoundError,
+    RateLimitedError,
+)
 from app.kernel.jobs import TIME_BUDGET_SECONDS, JobSummary
 from app.kernel.ports import Clock, Transactions, Tx
 from app.kernel.tenancy import ContextKind, TenantContext, VerifiedIdentity
 from app.kernel.webhooks import EventStatus
-from app.modules.identity.domain import MembershipRecord, UserDeleted, is_valid_external_org_id
+from app.modules.identity.domain import (
+    MembershipRecord,
+    UserDeleted,
+    is_valid_external_org_id,
+    is_valid_external_user_id,
+)
 from app.modules.identity.ports import (
     IdentityRepository,
     IdentityWebhookEvent,
@@ -140,16 +153,23 @@ class ContextResolver:
         self._too_large_lock = threading.Lock()
 
     def personal(self, identity: VerifiedIdentity) -> TenantContext:
+        ctx = self._personal(identity)
+        note_context(ctx)
+        return ctx
+
+    def _personal(self, identity: VerifiedIdentity) -> TenantContext:
+        """The personal context, not noted: ``organization`` reads the membership with it, and no route is handed it."""
         user_id = self._ensure_user(identity.external_user_id)
         return TenantContext(
             user_id, identity.external_user_id, ContextKind.PERSONAL, actor_external_id=identity.actor_external_id
         )
 
     def organization(self, identity: VerifiedIdentity, external_org_id: str) -> TenantContext:
-        # Malformed identifiers are indistinguishable from unknown ones (TEN-05).
+        # Within the path's length bound (a longer identifier is refused earlier, with 422), a malformed
+        # identifier is indistinguishable from an unknown one (TEN-05).
         if not is_valid_external_org_id(external_org_id):
             raise NotFoundError()
-        personal = self.personal(identity)
+        personal = self._personal(identity)
 
         checked_at = self._clock.now()
         membership = self._read_membership(personal, external_org_id)
@@ -172,7 +192,7 @@ class ContextResolver:
         if membership is None:
             raise NotFoundError()
 
-        return TenantContext(
+        ctx = TenantContext(
             user_id=personal.user_id,
             external_user_id=identity.external_user_id,
             kind=ContextKind.ORGANIZATION,
@@ -181,6 +201,8 @@ class ContextResolver:
             role=membership.role,
             actor_external_id=identity.actor_external_id,
         )
+        note_context(ctx)
+        return ctx
 
     def refresh_memberships(self, user_id: UUID, external_user_id: str) -> None:
         """Re-read the user's memberships from the provider and apply them.
@@ -307,13 +329,18 @@ class ContextResolver:
 
     def _ensure_user(self, external_user_id: str) -> UUID:
         with self._tx.as_identity(external_user_id) as t:
-            user_id = t.repo.find_user_id(external_user_id)
-            if user_id is None:
+            user = t.repo.find_user(external_user_id)
+            if user is None:
                 t.repo.insert_user(external_user_id)
-                user_id = t.repo.find_user_id(external_user_id)
-        if user_id is None:  # pragma: no cover - guarded by the unique constraint
+                user = t.repo.find_user(external_user_id)
+        if user is None:  # pragma: no cover - guarded by the unique constraint
             raise RuntimeError("user could not be provisioned")
-        return user_id
+        if user.deleted:
+            # Deleted in Clerk: a token issued before the deletion verifies until it expires, and is refused like an
+            # invalid one (AUTH-07, AUTH-03). The cause only: the request has no user yet, so its log names none.
+            logger.warning("identity_refused", extra={"cause": "user_deleted"})
+            raise AuthenticationError()
+        return user.user_id
 
     def _read_membership(self, personal: TenantContext, external_org_id: str) -> MembershipRecord | None:
         with self._tx.as_tenant(personal) as t:
@@ -402,7 +429,10 @@ class IdentitySyncService:
             external_user_id = _membership_user_id(event.data)
             if external_user_id is None:
                 return EventStatus.IGNORED, None
-            return EventStatus.PROCESSED, (repo.ensure_user(external_user_id), external_user_id)
+            user_id = repo.ensure_user(external_user_id)
+            if user_id is None:  # a deleted user: a late event gives them nothing, and costs no provider read
+                return EventStatus.IGNORED, None
+            return EventStatus.PROCESSED, (user_id, external_user_id)
 
         if event.event_type == "organization.deleted":
             external_org_id = _str(event.data.get("id"))
@@ -413,15 +443,22 @@ class IdentitySyncService:
 
         if event.event_type == "user.deleted":
             external_user_id = _str(event.data.get("id"))
-            user_id = repo.find_user_id(external_user_id) if external_user_id else None
-            if user_id is not None:
-                # Access is revoked, and stamped like a membership read, so a
-                # slower read taken before the deletion cannot bring it back.
-                # Retention of the user's data is an adopter decision
-                # (DEC-004, ADR-0002) and is not decided here.
-                repo.remove_user_memberships(user_id, now)
+            user = repo.find_user(external_user_id) if external_user_id else None
+            if user is None and external_user_id is not None and is_valid_external_user_id(external_user_id):
+                # A user the application never saw: a row holding only the mark, so that neither a late membership
+                # event nor a token the user still holds provisions them. They left nothing to end.
+                if repo.insert_deleted_user(external_user_id, now):
+                    return EventStatus.PROCESSED, None
+                user = repo.find_user(external_user_id)  # their first request made the row meanwhile
+            if user is not None:
+                # Marked, so the user's remaining tokens are refused and nothing provisions the user again; a repeated
+                # event keeps the first time (AUTH-07). Access is revoked, and stamped like a membership read, so a
+                # slower read taken before the deletion cannot bring it back. Retention of the user's data is an
+                # adopter decision (DEC-004, ADR-0002) and is not decided here: the mark erases nothing.
+                repo.mark_user_deleted(user.user_id, now)
+                repo.remove_user_memberships(user.user_id, now)
                 # Billing and others end what the user left behind, after this commits.
-                t.record(UserDeleted(user_id=user_id))
+                t.record(UserDeleted(user_id=user.user_id))
             return EventStatus.PROCESSED, None
 
         return EventStatus.IGNORED, None

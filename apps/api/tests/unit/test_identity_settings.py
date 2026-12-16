@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, rsa
 
 from app.kernel.infrastructure.config import ConfigError
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
+from app.modules.identity.settings import CLERK_JWT_KEY_PROBLEM
 from tests.conftest import make_settings
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
 def test_membership_staleness_is_capped_at_the_approved_bound() -> None:
@@ -69,3 +75,121 @@ def test_the_token_audience_is_optional_and_trimmed() -> None:
     assert make_settings(clerk_audience="").clerk_audience is None
     assert make_settings(clerk_audience="   ").clerk_audience is None
     assert make_settings(clerk_audience="  https://api.example.com \n").clerk_audience == "https://api.example.com"
+
+
+# -- CLERK_JWT_KEY is a key both apps verify with (ENV-04) --------------------------------------
+
+
+def public_pem(key: rsa.RSAPrivateKey | ec.EllipticCurvePrivateKey | ed25519.Ed25519PrivateKey) -> str:
+    return (
+        key.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode()
+    )
+
+
+RSA_2048 = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def test_the_instances_2048_bit_rsa_key_is_accepted_as_pasted() -> None:
+    pem = public_pem(RSA_2048)
+    for pasted in (pem, pem.strip(), pem.strip().replace("\n", "\\n")):  # a one-line variable carries \n escapes
+        assert make_settings(clerk_jwt_key=pasted).clerk_jwt_key is not None
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        pytest.param(public_pem(ec.generate_private_key(ec.SECP256R1())), id="an EC key"),
+        pytest.param(public_pem(ed25519.Ed25519PrivateKey.generate()), id="an Ed25519 key"),
+        pytest.param(
+            public_pem(rsa.generate_private_key(public_exponent=65537, key_size=1024)),  # noqa: S505 -- must be refused
+            id="RSA 1024",
+        ),
+        pytest.param(public_pem(rsa.generate_private_key(public_exponent=65537, key_size=3072)), id="RSA 3072"),
+        pytest.param(public_pem(rsa.generate_private_key(public_exponent=3, key_size=2048)), id="exponent 3"),
+        pytest.param(
+            RSA_2048.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.PKCS1).decode(),
+            id="the right key framed as PKCS#1",
+        ),
+    ],
+)
+def test_a_key_the_web_proxy_cannot_verify_with_is_refused_with_the_fix(key: str) -> None:
+    """The API would verify tokens with any of these; the proxy's SDK reads only a 2048-bit RSA key with the
+    exponent 65537 in a PUBLIC KEY PEM, and with another refuses every session, so every page sends its visitor to
+    sign in (T1 is the EC key)."""
+    with pytest.raises(ConfigError) as excinfo:
+        make_settings(clerk_jwt_key=key)
+    assert CLERK_JWT_KEY_PROBLEM in str(excinfo.value)
+    assert "Clerk Dashboard > API keys > Show JWT public key" in CLERK_JWT_KEY_PROBLEM
+    assert "leave CLERK_JWT_KEY empty" in CLERK_JWT_KEY_PROBLEM
+
+
+# -- The placeholder pair .env.example ships is refused on a preview (ENV-04) -----------------------
+
+PLACEHOLDER_PUBLISHABLE = "pk_test_" + base64.b64encode(b"clerk.not-configured-yet.invalid$").decode()
+PLACEHOLDER_SECRET = "sk_test_clerk_not_configured_yet"
+PREVIEW = {"app_env": "preview", "app_base_url": "https://preview.example.com"}
+REAL_PUBLISHABLE = "pk_test_" + base64.b64encode(b"example-app.clerk.accounts.dev$").decode()
+REAL_SECRET = "sk_test_not_a_real_secret"
+
+
+def problems_of(**overrides: str) -> str:
+    try:
+        make_settings(**overrides)
+    except ConfigError as error:
+        return str(error)
+    return ""
+
+
+@pytest.mark.parametrize(
+    ("publishable", "secret", "named"),
+    [
+        pytest.param(
+            PLACEHOLDER_PUBLISHABLE, PLACEHOLDER_SECRET, {"NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "CLERK_SECRET_KEY"}
+        ),
+        pytest.param(PLACEHOLDER_PUBLISHABLE, REAL_SECRET, {"NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"}),
+        pytest.param(REAL_PUBLISHABLE, PLACEHOLDER_SECRET, {"CLERK_SECRET_KEY"}),
+        pytest.param(REAL_PUBLISHABLE, REAL_SECRET, set()),
+    ],
+)
+def test_the_placeholder_pair_is_refused_on_a_preview_with_what_to_set(
+    publishable: str, secret: str, named: set[str]
+) -> None:
+    found = problems_of(**PREVIEW, clerk_publishable_key=publishable, clerk_secret_key=secret)
+    for name in ("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "CLERK_SECRET_KEY"):
+        refused = f"{name} is the .env.example placeholder"
+        assert (refused in found) == (name in named)
+    if named:
+        assert "set the" in found
+        assert "of your Clerk development instance (Clerk Dashboard > API keys)" in found
+
+
+def test_the_placeholder_pair_is_the_one_env_example_ships() -> None:
+    example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+    shipped = dict(
+        line.split("=", 1)
+        for line in example.splitlines()
+        if line.startswith(("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=", "CLERK_SECRET_KEY="))
+    )
+    assert shipped == {
+        "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": PLACEHOLDER_PUBLISHABLE,
+        "CLERK_SECRET_KEY": PLACEHOLDER_SECRET,
+    }
+
+
+def test_the_placeholder_pair_still_runs_the_template_locally() -> None:
+    """Before a Clerk instance exists, ``pnpm dev`` starts with the pair, and the diagnostics say Clerk is not
+    configured."""
+    for env in ("local", "test"):
+        assert (
+            problems_of(app_env=env, clerk_publishable_key=PLACEHOLDER_PUBLISHABLE, clerk_secret_key=PLACEHOLDER_SECRET)
+            == ""
+        )
+
+
+def test_only_the_placeholder_host_is_refused_on_a_preview() -> None:
+    """The DEC-001 proof runs the API as a preview with its own issuer under .invalid and a key it signs with: that
+    is no placeholder, and it is accepted."""
+    proof = "pk_test_" + base64.b64encode(b"proof-dec-001.clerk.invalid$").decode()
+    assert problems_of(**PREVIEW, clerk_publishable_key=proof, clerk_secret_key=REAL_SECRET) == ""

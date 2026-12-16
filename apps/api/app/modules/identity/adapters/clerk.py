@@ -5,33 +5,58 @@ Clerk authenticates users; authorization stays in this application (spec §7).
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
+import math
 import re
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 import httpx
 import jwt
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt import PyJWKSet
 from svix.webhooks import Webhook, WebhookVerificationError
 
-from app.kernel.errors import AuthenticationError, DependencyUnavailableError, WebhookSignatureError
+from app.kernel.errors import (
+    AuthenticationError,
+    DependencyUnavailableError,
+    ProviderRejectedError,
+    WebhookSignatureError,
+)
 from app.kernel.tenancy import VerifiedIdentity
-from app.modules.identity.domain import ExternalMembership, role_from_external
-from app.modules.identity.ports import IdentityWebhookEvent, MembershipListTooLargeError
+from app.modules.identity.domain import ExternalMembership, is_valid_external_user_id, role_from_external
+from app.modules.identity.ports import (
+    IdentityWebhookEvent,
+    InstanceKeys,
+    MembershipListTooLargeError,
+    SigningKey,
+)
 
 logger = logging.getLogger(__name__)
 
 _ALGORITHMS = ["RS256"]  # AUTH-02: pinned; "none" and HMAC algorithms are rejected.
 _CLOCK_SKEW_SECONDS = 5
+# The time claims, which must be JSON numbers where present (AUTH-01, decided by the owner on 2026-12-16).
+_TIME_CLAIMS = ("exp", "nbf", "iat")
 _MAX_TOKEN_LENGTH = 8_192
 _MAX_ACTOR_ID_LENGTH = 255
-# A refused origin is logged at most this often per process, so a flood of tokens cannot flood the log.
-_AZP_LOG_INTERVAL_SECONDS = 60.0
+# What makes a token a session token in its header (AUTH-01), as `@clerk/backend` 3.28, the version the web proxy runs,
+# decides on its session path: `typ` absent or exactly this, and `cat` exactly the session category, so a token without
+# a `cat` is refused (decided by the owner on 2026-12-12). A JWT template's tokens and machine (M2M) tokens name another
+# category, and OAuth access tokens another type, though the same keys sign them. The SDK's `verifyToken` also lets a
+# JWT template's category through; this verifier does not, since a template's token has no session.
+_JWT_TYPE = "JWT"
+_SESSION_CATEGORY = "cl_B7d4PD111AAA"
+# A refused origin, and a refused token (its class or its times), are each logged at most this often per verifier, so
+# a flood of tokens cannot flood the log.
+_REFUSAL_LOG_INTERVAL_SECONDS = 60.0
 _ORIGIN_LIKE = re.compile(r"https?://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?")
 # How long a fetched key set is trusted. A key Clerk removes (rotation or
 # revocation) stops verifying within this time (AUTH-04); verification also
@@ -243,6 +268,48 @@ def _start_daemon_thread(work: Callable[[], None]) -> None:
     threading.Thread(target=work, name="jwks-refresh", daemon=True).start()
 
 
+class _TimeClaimMalformedError(jwt.DecodeError):
+    """A time claim (``exp``, ``nbf``, ``iat``) that is present and no JSON number, in a token the issuer signed."""
+
+
+class _StrictTimesJWT(jwt.PyJWT):
+    """PyJWT, but a token whose time claims are not all JSON numbers is refused before PyJWT reads them (AUTH-01).
+
+    PyJWT reads a time with ``int()``, so it takes ``"1700000000"`` for that time and ``true`` for a second past 1970,
+    and it reads a null ``exp`` or ``iat`` as a missing claim; ``@clerk/backend`` requires numbers. The check is made
+    where PyJWT decodes the payload, a step it documents for subclasses to replace: after the signature verified, so
+    only a token the issuer signed is looked at, and before any claim is validated.
+    """
+
+    def _decode_payload(self, decoded: dict[str, Any]) -> dict[str, Any]:
+        payload = super()._decode_payload(decoded)
+        if any(claim in payload and not _is_json_number(payload[claim]) for claim in _TIME_CLAIMS):
+            raise _TimeClaimMalformedError("a time claim is no JSON number")
+        return payload
+
+
+# Both verifiers decode with this instead of ``jwt.decode``.
+_strict_jwt = _StrictTimesJWT()
+
+
+def _is_json_number(value: object) -> TypeGuard[int | float]:
+    """A JSON number: an int or a finite float, never a boolean (an int in Python), a string or a null. Python's JSON
+    reader also yields NaN and the infinities, which are no JSON numbers."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
+
+
+def _expires_after_issue(claims: Mapping[str, Any]) -> bool:
+    """Whether ``exp`` is after ``iat``, compared as written (fractions included): a token that expires at or before
+    the time it was issued was never valid (AUTH-01, decided by the owner on 2026-12-16). Both are required, and
+    numbers once they decode; anything else is refused all the same."""
+    exp, iat = claims.get("exp"), claims.get("iat")
+    return _is_json_number(exp) and _is_json_number(iat) and exp > iat
+
+
 class ClerkTokenVerifier:
     """Verifies Clerk session tokens server-side (AUTH-01 to AUTH-04)."""
 
@@ -262,7 +329,8 @@ class ClerkTokenVerifier:
         self._authorized_parties = frozenset(p.rstrip("/") for p in authorized_parties)
         self._public_key = jwt_public_key
         self._key_set = key_set or JwksKeySet(f"{issuer}/.well-known/jwks.json")
-        self._azp_logged_at = -_AZP_LOG_INTERVAL_SECONDS
+        self._azp_logged_at = -_REFUSAL_LOG_INTERVAL_SECONDS
+        self._token_logged_at = -_REFUSAL_LOG_INTERVAL_SECONDS
 
     def verify(self, token: str) -> VerifiedIdentity:
         if not token or len(token) > _MAX_TOKEN_LENGTH:
@@ -276,7 +344,7 @@ class ClerkTokenVerifier:
 
         key = self._signing_key(header)
         try:
-            claims = jwt.decode(
+            claims = _strict_jwt.decode(
                 token,
                 key=key,
                 algorithms=_ALGORITHMS,
@@ -286,6 +354,9 @@ class ClerkTokenVerifier:
                 # Clerk's default session token has no `aud`, and PyJWT refuses one it was not asked to check.
                 options={"require": ["exp", "iat", "sub", "iss"], "verify_aud": self._audience is not None},
             )
+        except _TimeClaimMalformedError as exc:
+            self._log_token_refused("time_claim_malformed")
+            raise AuthenticationError() from exc
         except jwt.PyJWTError as exc:
             raise AuthenticationError() from exc
 
@@ -293,27 +364,52 @@ class ClerkTokenVerifier:
         if not isinstance(azp, str) or azp.rstrip("/") not in self._authorized_parties:
             self._log_azp_refused(azp)
             raise AuthenticationError()
-        sub = claims.get("sub")
-        if not isinstance(sub, str) or not sub:
+        if not _expires_after_issue(claims):
+            self._log_token_refused("lifetime_not_positive")
             raise AuthenticationError()
+        sub, sid = self._session_token_ids(header, claims)
         if claims.get("sts") == "pending":
             # A session with an unfinished required step (for example, choosing
             # an organization). Clerk's SDKs treat it as signed out by default.
             raise AuthenticationError()
-        sid = claims.get("sid")
         return VerifiedIdentity(
             external_user_id=sub,
-            session_id=sid if isinstance(sid, str) else None,
+            session_id=sid,
             active_org_id=_active_org_id(claims),
             actor_external_id=_actor_id(claims),
         )
+
+    def _session_token_ids(self, header: Mapping[str, Any], claims: Mapping[str, Any]) -> tuple[str, str]:
+        """The user ID and the session ID of a session token; any other token Clerk signs is refused (AUTH-01).
+
+        The keys that sign session tokens also sign a JWT template's tokens (any claims, often long-lived, with no
+        session), machine tokens and OAuth access tokens, and ``azp`` and ``sub`` can be set on any of them. A session
+        token has what they lack. In the header, as ``@clerk/backend`` 3.28 decides on its session path: ``typ`` absent
+        or ``JWT``, and ``cat`` the session category (a ``cat`` that is absent, ``null`` or any other is refused). In
+        the claims: a ``sid`` and a ``sub`` in the format of a user ID.
+        """
+        sub, sid = claims.get("sub"), claims.get("sid")
+        if "typ" in header and header["typ"] != _JWT_TYPE:
+            cause = "token_type"
+        elif "cat" not in header:
+            cause = "token_category_missing"
+        elif header["cat"] != _SESSION_CATEGORY:
+            cause = "token_category"
+        elif not isinstance(sid, str) or not sid:
+            cause = "session_missing"
+        elif not isinstance(sub, str) or not is_valid_external_user_id(sub):
+            cause = "subject_malformed"
+        else:
+            return sub, sid
+        self._log_token_refused(cause)
+        raise AuthenticationError()
 
     def _log_azp_refused(self, azp: object) -> None:
         """Say why a validly signed token was refused, which is otherwise an anonymous 401: for example
         the origin of a preview deployment that CLERK_AUTHORIZED_PARTIES does not list. The cause class
         and, if it looks like an origin, the claim's origin; never the token."""
         now = time.monotonic()
-        if now - self._azp_logged_at < _AZP_LOG_INTERVAL_SECONDS:
+        if now - self._azp_logged_at < _REFUSAL_LOG_INTERVAL_SECONDS:
             return
         self._azp_logged_at = now
         logger.warning(
@@ -323,6 +419,16 @@ class ClerkTokenVerifier:
                 "azp": azp if isinstance(azp, str) and _ORIGIN_LIKE.fullmatch(azp) else None,
             },
         )
+
+    def _log_token_refused(self, cause: str) -> None:
+        """Say why a validly signed token was refused as no session token, or for its times, which is otherwise an
+        anonymous 401: for example a JWT template's token sent where a session token belongs, or an expiry that is a
+        string. The cause only; never the token or a claim."""
+        now = time.monotonic()
+        if now - self._token_logged_at < _REFUSAL_LOG_INTERVAL_SECONDS:
+            return
+        self._token_logged_at = now
+        logger.warning("clerk_token_refused", extra={"cause": cause})
 
     def _signing_key(self, header: Mapping[str, Any]) -> Any:
         if self._public_key:
@@ -355,6 +461,15 @@ def _active_org_id(claims: Mapping[str, Any]) -> str | None:
     org = claims.get("o")
     value = org.get("id") if isinstance(org, dict) else claims.get("org_id")
     return value if isinstance(value, str) and value else None
+
+
+class ClerkRejected(Exception):  # noqa: N818 -- a cause, not an error a caller handles
+    """The Clerk Backend API refused the secret key (401, 403) or has no such path (404): the cause of the error the
+    caller sees, so the log says which."""
+
+    def __init__(self, status: int) -> None:
+        super().__init__(f"the Clerk Backend API answered {status}")
+        self.status = status
 
 
 class ClerkMembershipDirectory:
@@ -405,7 +520,9 @@ class ClerkMembershipDirectory:
                 return []
             if response.status_code >= 400:
                 logger.warning("clerk_directory_error", extra={"status_code": response.status_code})
-                raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE)
+                # A refused secret key fails every request alike: an outage here, named by the probe's key check.
+                cause = ClerkRejected(response.status_code) if response.status_code in (401, 403) else None
+                raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from cause
             try:
                 body = response.json()
                 items: Any = body.get("data") if isinstance(body, dict) else body
@@ -423,8 +540,86 @@ class ClerkMembershipDirectory:
         logger.warning("clerk_directory_truncated", extra={"pages": _MEMBERSHIP_MAX_PAGES})
         raise MembershipListTooLargeError()
 
+    def signing_keys(self) -> tuple[SigningKey, ...]:
+        """The keys the secret key's instance signs session tokens with (``GET /v1/jwks``), for the probe."""
+        try:
+            response = self._client.get("/v1/jwks")
+        except httpx.HTTPError as exc:
+            raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from exc
+        status = response.status_code
+        if status in (401, 403):
+            raise ProviderRejectedError(
+                f"The Clerk Backend API refused CLERK_SECRET_KEY ({status}): set the secret key of the instance the "
+                "publishable key names (Clerk Dashboard > API keys)."
+            ) from ClerkRejected(status)
+        if status == 404:
+            raise ProviderRejectedError(
+                "CLERK_API_URL does not lead to the Clerk Backend API (it has no /v1/jwks): leave CLERK_API_URL "
+                "unset, or set it to https://api.clerk.com."
+            ) from ClerkRejected(status)
+        if status >= 400:
+            logger.warning("clerk_directory_error", extra={"status_code": status})
+            raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE)
+        try:
+            return signing_keys_of(response.json())
+        except ValueError as exc:
+            logger.warning("clerk_directory_malformed", extra={"status_code": status})
+            raise DependencyUnavailableError(_DIRECTORY_UNAVAILABLE) from exc
+
     def close(self) -> None:
         self._client.close()
+
+
+class ClerkInstanceKeys:
+    """The key sets the probe compares: the Backend API's for the secret key (through the directory's client), the
+    Frontend API's for the publishable key (where the verifier fetches it), and ``CLERK_JWT_KEY``."""
+
+    def __init__(
+        self,
+        directory: ClerkMembershipDirectory,
+        issuer: str,
+        jwt_public_key: str | None,
+        *,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self._directory = directory
+        self._jwks_url = f"{issuer}/.well-known/jwks.json"
+        self._jwt_public_key = jwt_public_key
+        self._transport = transport
+
+    def read(self) -> InstanceKeys:
+        backend = self._directory.signing_keys()
+        try:
+            frontend = signing_keys_of(fetch_jwks(self._jwks_url, transport=self._transport))
+        except (httpx.HTTPError, ValueError) as exc:
+            raise DependencyUnavailableError(_AUTH_UNAVAILABLE) from exc
+        configured = None
+        if self._jwt_public_key:
+            key = serialization.load_pem_public_key(self._jwt_public_key.encode())  # validated at startup
+            if isinstance(key, rsa.RSAPublicKey):
+                configured = SigningKey(None, key.public_numbers().n)
+        return InstanceKeys(backend, frontend, configured)
+
+
+def signing_keys_of(document: object) -> tuple[SigningKey, ...]:
+    """The RSA keys of a JWKS document. Raises ``ValueError`` for a document that is not one."""
+    keys = document.get("keys") if isinstance(document, dict) else None
+    if not isinstance(keys, list):
+        raise ValueError("not a key set")
+    found = []
+    for key in keys:
+        if not isinstance(key, dict) or key.get("kty") != "RSA" or not isinstance(key.get("n"), str):
+            continue  # another kind of key: not one Clerk signs session tokens with
+        encoded = key["n"] + "=" * (-len(key["n"]) % 4)
+        try:
+            modulus = int.from_bytes(base64.b64decode(encoded, altchars=b"-_", validate=True), "big")
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("a malformed modulus") from exc
+        if not modulus:
+            raise ValueError("an empty modulus")
+        kid = key.get("kid")
+        found.append(SigningKey(kid if isinstance(kid, str) and kid else None, modulus))
+    return tuple(found)
 
 
 def _membership(item: Any) -> ExternalMembership:

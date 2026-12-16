@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -20,14 +21,15 @@ from typing import Any
 import httpx
 import jwt
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from jwt.algorithms import ECAlgorithm, RSAAlgorithm
 
 from app.kernel.errors import AuthenticationError, DependencyUnavailableError
 from app.kernel.infrastructure.db import REQUEST_THREADS
 from app.modules.identity.adapters import clerk
 from app.modules.identity.adapters.clerk import ClerkTokenVerifier, JwksKeySet
+from app.modules.identity.domain import is_valid_external_user_id
 from app.modules.identity.module import _verifier
 from tests.conftest import make_settings
 from tests.unit.test_config import pk
@@ -35,6 +37,9 @@ from tests.unit.test_config import pk
 ISSUER = "https://example-app.clerk.accounts.dev"
 ORIGIN = "http://localhost:3000"
 JWKS_URL = f"{ISSUER}/.well-known/jwks.json"
+# The `cat` header of a Clerk session token: every one carries it (AUTH-01). Written out here, not read from the code
+# under test.
+SESSION_CATEGORY = "cl_B7d4PD111AAA"
 
 
 @pytest.fixture(scope="module")
@@ -53,7 +58,8 @@ def verifier(keys: tuple[Any, str]) -> ClerkTokenVerifier:
     return ClerkTokenVerifier(issuer=ISSUER, authorized_parties=[ORIGIN], jwt_public_key=keys[1])
 
 
-def token(private: Any, kid: str | None = None, **overrides: Any) -> str:
+def claims_of(**overrides: Any) -> dict[str, Any]:
+    """The claims of a session token that verifies; a claim overridden with None is left out."""
     now = int(time.time())
     claims = {
         "sub": "user_123",
@@ -65,8 +71,29 @@ def token(private: Any, kid: str | None = None, **overrides: Any) -> str:
         "sid": "sess_1",
     }
     claims.update(overrides)
-    claims = {k: v for k, v in claims.items() if v is not None}
-    return jwt.encode(claims, private, algorithm="RS256", headers={"kid": kid} if kid else None)
+    return {k: v for k, v in claims.items() if v is not None}
+
+
+def token(private: Any, kid: str | None = None, headers: dict[str, Any] | None = None, **overrides: Any) -> str:
+    """A session token, whose header names the session category as Clerk's do. PyJWT writes the header's `typ` (JWT)
+    itself: ``headers={"typ": None}`` leaves it out, ``{"cat": None}`` leaves the category out too (PyJWT would write
+    a null; ``signed`` writes one), and ``{"cat": ...}`` names another."""
+    header = {"cat": SESSION_CATEGORY, **({"kid": kid} if kid else {}), **(headers or {})}
+    if header["cat"] is None:
+        del header["cat"]
+    return jwt.encode(claims_of(**overrides), private, algorithm="RS256", headers=header)
+
+
+def signed(private: Any, header: dict[str, Any], claims: dict[str, Any]) -> str:
+    """A token with exactly this header: for one PyJWT will not write (a `typ` that is null or empty), and for a token
+    and its control that differ in one header field and nothing else."""
+
+    def part(data: dict[str, Any]) -> bytes:
+        return base64.urlsafe_b64encode(json.dumps(data).encode()).rstrip(b"=")
+
+    signing_input = part(header) + b"." + part(claims)
+    signature = private.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
+    return (signing_input + b"." + base64.urlsafe_b64encode(signature).rstrip(b"=")).decode()
 
 
 def test_valid_token(verifier: ClerkTokenVerifier, keys: tuple[Any, str]) -> None:
@@ -79,17 +106,21 @@ def test_valid_token(verifier: ClerkTokenVerifier, keys: tuple[Any, str]) -> Non
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"exp": int(time.time()) - 120},  # expired
-        {"iss": "https://evil.example"},  # wrong issuer
-        {"azp": "https://evil.example"},  # wrong authorized party
-        {"azp": None},  # missing authorized party
-        {"sub": None},  # missing subject
-        {"nbf": int(time.time()) + 600},  # not yet valid
+        lambda now: {"iat": now - 180, "exp": now - 120},  # expired
+        lambda now: {"iss": "https://evil.example"},  # wrong issuer
+        lambda now: {"azp": "https://evil.example"},  # wrong authorized party
+        lambda now: {"azp": None},  # missing authorized party
+        lambda now: {"sub": None},  # missing subject
+        lambda now: {"nbf": now + 600},  # not yet valid
     ],
+    ids=["expired", "wrong issuer", "wrong authorized party", "no authorized party", "no subject", "not yet valid"],
 )
-def test_rejected_claims(verifier: ClerkTokenVerifier, keys: tuple[Any, str], overrides: dict[str, Any]) -> None:
+def test_rejected_claims(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], overrides: Callable[[int], dict[str, Any]]
+) -> None:
+    """The times are taken when the token is made: one fixed at collection would become valid minutes later."""
     with pytest.raises(AuthenticationError):
-        verifier.verify(token(keys[0], **overrides))
+        verifier.verify(token(keys[0], **overrides(int(time.time()))))
 
 
 @pytest.mark.parametrize("claim", ["exp", "iat", "iss"])
@@ -101,12 +132,25 @@ def test_a_token_without_a_required_claim_is_refused(
         verifier.verify(token(keys[0], **{claim: None}))
 
 
+def expired(seconds_ago: int, now: int) -> dict[str, int]:
+    """The times of a token that expired ``seconds_ago`` and was issued a minute before that: an expiry after the issue
+    time, so the expiry alone refuses it (one at or before it is refused for that, decided by the owner on 2026-12-16)."""
+    return {"iat": now - seconds_ago - 60, "nbf": now - seconds_ago - 60, "exp": now - seconds_ago}
+
+
 @pytest.mark.parametrize(
     "timing",
     [
-        pytest.param(lambda now: {"exp": now - 30}, id="expired 30 s ago"),
+        pytest.param(partial(expired, 30), id="expired 30 s ago"),
         pytest.param(lambda now: {"nbf": now + 30}, id="valid from 30 s ahead"),
         pytest.param(lambda now: {"iat": now + 30, "nbf": None}, id="issued 30 s ahead"),
+        # At and just past the 5 s skew. `now` is in whole seconds, so the wall clock at the check can be up to a second
+        # ahead of it, and a token 6 s ahead could then pass: a refusal is asserted from 7 s ahead. One that expired is
+        # refused from 5 s past (the library treats `exp` as exclusive): time only makes it more expired.
+        pytest.param(partial(expired, 5), id="expired 5 s ago"),
+        pytest.param(partial(expired, 6), id="expired 6 s ago"),
+        pytest.param(lambda now: {"nbf": now + 7}, id="valid from 7 s ahead"),
+        pytest.param(lambda now: {"iat": now + 7, "nbf": None}, id="issued 7 s ahead"),
     ],
 )
 def test_a_token_outside_the_clock_skew_is_refused(
@@ -119,9 +163,137 @@ def test_a_token_outside_the_clock_skew_is_refused(
 
 def test_a_token_a_second_off_is_within_the_clock_skew(verifier: ClerkTokenVerifier, keys: tuple[Any, str]) -> None:
     """Instances' clocks differ by a little: a token that expires this second (so it expired up to a second ago), or
-    starts a second ahead, still verifies. Little margin is spent on the wall clock: the skew is 5 s."""
+    starts a second ahead, still verifies. Little margin is spent on the wall clock: the skew is 5 s. Two tokens, each
+    with an expiry after its issue time: one with both would expire before it is issued, which is refused for that."""
     now = int(time.time())
-    assert verifier.verify(token(keys[0], exp=now, nbf=now + 1, iat=now + 1)).external_user_id == "user_123"
+    assert verifier.verify(token(keys[0], **expired(0, now))).external_user_id == "user_123"
+    assert verifier.verify(token(keys[0], iat=now + 1, nbf=now + 1, exp=now + 60)).external_user_id == "user_123"
+
+
+@pytest.mark.parametrize(
+    "timing",
+    [
+        pytest.param(lambda now: {"nbf": now + 5}, id="valid from 5 s ahead"),
+        pytest.param(lambda now: {"iat": now + 5, "nbf": None}, id="issued 5 s ahead"),
+        pytest.param(partial(expired, 3), id="expired 3 s ago"),
+    ],
+)
+def test_a_token_a_few_seconds_off_is_within_the_clock_skew(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], timing: Callable[[int], dict[str, Any]]
+) -> None:
+    """The skew is 5 s, so a token that starts or was issued up to 5 s ahead verifies. Time only passes between making
+    the token and checking it, so one that is ahead of the clock only gets more valid, and one that expired is given
+    a second to spare (3 s past, not 4): none of these depends on where in the second the test runs."""
+    assert verifier.verify(token(keys[0], **timing(int(time.time())))).external_user_id == "user_123"
+
+
+# -- The time claims' type and order (AUTH-01, decided by the owner on 2026-12-16) -------------------------------
+
+SESSION_HEADER = {"alg": "RS256", "typ": "JWT", "cat": SESSION_CATEGORY}
+# Values of a time claim that are no JSON number, each made from the number it replaces. PyJWT reads a time with
+# `int()`, so it would take the string of a time for that time and `true` for a second past 1970; it reads a null
+# `exp` or `iat` as a missing claim. Python's JSON reader also takes NaN and Infinity, which are no JSON numbers.
+NO_JSON_NUMBER: dict[str, Callable[[int], Any]] = {
+    "a numeric string": str,
+    "true": lambda _time: True,
+    "null": lambda _time: None,
+    "NaN": lambda _time: math.nan,
+    "Infinity": lambda _time: math.inf,
+}
+
+
+@pytest.mark.parametrize("claim", ["exp", "iat", "nbf"])
+@pytest.mark.parametrize("shape", list(NO_JSON_NUMBER))
+def test_a_time_claim_that_is_no_json_number_is_refused(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], caplog: pytest.LogCaptureFixture, claim: str, shape: str
+) -> None:
+    """`exp`, `iat` and `nbf`, where present, are JSON numbers, as @clerk/backend requires them to be, and the verifier
+    checks their type before PyJWT reads them. The control, the same claims with the number, verifies. The refusal is
+    the one error (AUTH-03), and the log names the cause, since the issuer signed the token."""
+    claims = claims_of()
+    assert verifier.verify(signed(keys[0], SESSION_HEADER, claims)).external_user_id == "user_123"
+    malformed = {**claims, claim: NO_JSON_NUMBER[shape](claims[claim])}
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError) as raised:
+        verifier.verify(signed(keys[0], SESSION_HEADER, malformed))
+    assert raised.value.public_message == AuthenticationError.default_message
+    assert refusal_causes(caplog) == ["time_claim_malformed"]
+
+
+def test_a_time_claim_with_a_fraction_is_a_number(verifier: ClerkTokenVerifier, keys: tuple[Any, str]) -> None:
+    """A NumericDate may carry a fraction (RFC 7519 §2): a JSON number, whole or not, is a time."""
+    now = time.time()
+    assert verifier.verify(token(keys[0], iat=now - 0.5, nbf=now - 5.5, exp=now + 59.5)).external_user_id == "user_123"
+
+
+def test_the_type_of_a_time_claim_is_looked_at_only_once_the_signature_verifies(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """No one without a key can make the API log: a token another key signed, whose expiry is no number, is refused as
+    any such token is, without a line."""
+    another_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError):
+        verifier.verify(signed(another_key, SESSION_HEADER, {**claims_of(), "exp": "soon"}))
+    assert class_records(caplog) == []
+
+
+@pytest.mark.parametrize(
+    "times",
+    [
+        pytest.param(lambda now: {"iat": now, "nbf": now, "exp": now}, id="expires as it is issued"),
+        pytest.param(lambda now: {"iat": now + 1, "exp": now}, id="expires a second before it is issued"),
+        pytest.param(lambda now: {"iat": now + 0.5, "exp": now + 0.25}, id="expires a fraction of a second before"),
+    ],
+)
+def test_a_token_that_expires_at_or_before_its_issue_time_is_refused(
+    verifier: ClerkTokenVerifier,
+    keys: tuple[Any, str],
+    caplog: pytest.LogCaptureFixture,
+    times: Callable[[int], dict[str, Any]],
+) -> None:
+    """A token is valid from its `iat` until its `exp`, so one whose `exp` is not after its `iat` never was, though each
+    time on its own is within the skew. The times are compared as written, fractions included. The refusal is the one
+    error (AUTH-03), and the log names the cause."""
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError) as raised:
+        verifier.verify(token(keys[0], **times(int(time.time()))))
+    assert raised.value.public_message == AuthenticationError.default_message
+    assert refusal_causes(caplog) == ["lifetime_not_positive"]
+
+
+@pytest.mark.parametrize(
+    "times",
+    [
+        pytest.param(lambda now: {"iat": now, "exp": now + 1}, id="a second after"),
+        pytest.param(lambda now: {"iat": now + 0.25, "exp": now + 0.5}, id="a fraction of a second after"),
+    ],
+)
+def test_a_token_that_expires_after_its_issue_time_verifies(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], times: Callable[[int], dict[str, Any]]
+) -> None:
+    """The control: the shortest lifetimes still verify."""
+    assert verifier.verify(token(keys[0], **times(int(time.time())))).external_user_id == "user_123"
+
+
+@pytest.mark.parametrize(
+    ("change", "logged"),
+    [
+        pytest.param({"azp": "https://evil.example"}, ("clerk_azp_refused", "azp_not_authorized"), id="an origin"),
+        pytest.param({"headers": {"cat": None}}, ("clerk_token_refused", "lifetime_not_positive"), id="no category"),
+        pytest.param({"sid": None}, ("clerk_token_refused", "lifetime_not_positive"), id="no session"),
+    ],
+)
+def test_the_lifetime_is_looked_at_once_the_origin_is_listed_and_before_the_class(
+    keys: tuple[Any, str], caplog: pytest.LogCaptureFixture, change: dict[str, Any], logged: tuple[str, str]
+) -> None:
+    """Where `exp` after `iat` is checked (adopted by delegation on 2026-12-16): once the origin is listed, and before
+    the token's class. A token that expires as it is issued and also comes from an origin not listed is logged for its
+    origin; one that also breaks a class rule is logged for its lifetime. A verifier of its own, so no timer hides a
+    line."""
+    now = int(time.time())
+    verifier = ClerkTokenVerifier(issuer=ISSUER, authorized_parties=[ORIGIN], jwt_public_key=keys[1])
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError):
+        verifier.verify(token(keys[0], **{"iat": now, "nbf": now - 5, "exp": now, **change}))
+    refusals = ("clerk_azp_refused", "clerk_token_refused")
+    assert [(r.message, vars(r)["cause"]) for r in caplog.records if r.message in refusals] == [logged]
 
 
 AUDIENCE = "https://api.example.com"
@@ -270,6 +442,387 @@ def test_an_accepted_origin_logs_nothing(
     assert azp_records(caplog) == []
 
 
+@pytest.mark.parametrize(
+    ("configured", "claimed"),
+    [(ORIGIN, ORIGIN + "/"), (ORIGIN + "/", ORIGIN), (ORIGIN + "/", ORIGIN + "/")],
+    ids=["a slash on the claim", "a slash on the configured origin", "a slash on both"],
+)
+def test_a_trailing_slash_on_an_origin_is_ignored(keys: tuple[Any, str], configured: str, claimed: str) -> None:
+    """An origin is the same with or without a trailing slash, in CLERK_AUTHORIZED_PARTIES and in `azp`."""
+    verifier = ClerkTokenVerifier(issuer=ISSUER, authorized_parties=[configured], jwt_public_key=keys[1])
+    assert verifier.verify(token(keys[0], azp=claimed)).external_user_id == "user_123"
+
+
+# -- Only a session token signs a user in (AUTH-01) ---------------------------------------------------------------
+#
+# The keys that sign a session token also sign a JWT template's tokens, machine (M2M) tokens and OAuth access tokens,
+# and `azp` and `sub` can be set on any of them. In the header the rules are those of @clerk/backend 3.28's session
+# path: `typ` is absent or JWT, and `cat` is the session category, so a token without one is refused (owner decision,
+# 2026-12-12). In the claims there must be a `sid`, and a `sub` in the format of a user ID.
+
+
+def class_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.message == "clerk_token_refused"]
+
+
+def refusal_causes(caplog: pytest.LogCaptureFixture) -> list[object]:
+    return [vars(r)["cause"] for r in class_records(caplog)]
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        pytest.param({"cat": SESSION_CATEGORY}, id="the session category"),
+        pytest.param({"typ": None, "cat": SESSION_CATEGORY}, id="no type, the session category"),
+        pytest.param({"typ": "JWT", "cat": SESSION_CATEGORY}, id="type JWT, the session category"),
+    ],
+)
+def test_a_session_token_verifies_with_or_without_a_type(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], caplog: pytest.LogCaptureFixture, headers: dict[str, Any]
+) -> None:
+    """The session category is required; `typ` may be left out, as @clerk/backend allows."""
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name):
+        identity = verifier.verify(token(keys[0], headers=headers))
+    assert (identity.external_user_id, identity.session_id) == ("user_123", "sess_1")
+    assert class_records(caplog) == []
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        pytest.param({"alg": "RS256", "typ": "JWT"}, id="type JWT"),
+        pytest.param({"alg": "RS256"}, id="no type"),
+        pytest.param({"alg": "RS256", "typ": "JWT", "kid": "ins_1"}, id="type JWT and a key ID"),
+    ],
+)
+def test_a_session_token_without_a_category_is_refused(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], caplog: pytest.LogCaptureFixture, header: dict[str, Any]
+) -> None:
+    """AUTH-01, decided by the owner on 2026-12-12: a token whose header has no `cat` is no session token, as the web
+    proxy's @clerk/backend 3.28 decides. Signed by the right key, with the right issuer, origin, user and session, it
+    is refused like an invalid token, and the log names the missing category. The headers are written by hand, so
+    nothing but the category differs from the control, which names it."""
+    claims = claims_of()
+    assert verifier.verify(signed(keys[0], {**header, "cat": SESSION_CATEGORY}, claims)).external_user_id == "user_123"
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError) as raised:
+        verifier.verify(signed(keys[0], header, claims))
+    assert raised.value.public_message == AuthenticationError.default_message  # the reason is not revealed (AUTH-03)
+    assert refusal_causes(caplog) == ["token_category_missing"]
+
+
+@pytest.mark.parametrize(
+    ("headers", "cause"),
+    [
+        pytest.param({"cat": None}, "token_category_missing", id="no category"),
+        pytest.param({"typ": None, "cat": None}, "token_category_missing", id="no type and no category"),
+        pytest.param({"cat": "cl_B7d4PD333AAA"}, "token_category", id="a machine token's category"),
+        pytest.param({"cat": "cl_B7d4PD222AAA"}, "token_category", id="a JWT template's category"),
+        pytest.param({"cat": "cl_B7d4PD999AAA"}, "token_category", id="an unknown category"),
+        pytest.param({"cat": SESSION_CATEGORY.lower()}, "token_category", id="the session category in lowercase"),
+        pytest.param({"cat": SESSION_CATEGORY + " "}, "token_category", id="the session category and a space"),
+        pytest.param({"cat": ""}, "token_category", id="an empty category"),
+        pytest.param({"cat": 111}, "token_category", id="a category that is a number"),
+        pytest.param({"cat": [SESSION_CATEGORY]}, "token_category", id="a category that is a list"),
+        pytest.param({"typ": "at+jwt"}, "token_type", id="an OAuth access token's type"),
+        pytest.param({"typ": "application/at+jwt"}, "token_type", id="an OAuth access token's full type"),
+        pytest.param({"typ": "jwt"}, "token_type", id="the type in lowercase"),
+        pytest.param({"typ": "JWT "}, "token_type", id="the type and a space"),
+        pytest.param({"typ": 1}, "token_type", id="a type that is a number"),
+        pytest.param({"typ": ["JWT"]}, "token_type", id="a type that is a list"),
+        pytest.param({"typ": "at+jwt", "cat": "cl_B7d4PD333AAA"}, "token_type", id="both wrong: the type is named"),
+        pytest.param({"typ": "at+jwt", "cat": None}, "token_type", id="an access token's type, no category: the type"),
+    ],
+)
+def test_a_token_whose_header_is_no_session_tokens_is_refused(
+    verifier: ClerkTokenVerifier,
+    keys: tuple[Any, str],
+    caplog: pytest.LogCaptureFixture,
+    headers: dict[str, Any],
+    cause: str,
+) -> None:
+    """AUTH-01: signed by the right key, with the right issuer, origin, user and session, and still not a session token."""
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError) as raised:
+        verifier.verify(token(keys[0], headers=headers))
+    assert raised.value.public_message == AuthenticationError.default_message  # the reason is not revealed (AUTH-03)
+    assert refusal_causes(caplog) == [cause]
+
+
+@pytest.mark.parametrize("header", [{"typ": None}, {"typ": ""}, {"cat": None}, {"cat": ""}], ids=str)
+def test_a_header_that_names_a_null_or_empty_type_or_category_is_refused(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], caplog: pytest.LogCaptureFixture, header: dict[str, Any]
+) -> None:
+    """A `typ` may be absent, as in @clerk/backend, but one that is there must be the right one; a `cat` must be there
+    and be the session category, so a null or empty one is refused as a wrong one. PyJWT leaves a null or empty `typ`
+    out of the header it writes, so these tokens are written by hand, and a control with the same hand-written header
+    and the session category alone verifies."""
+    session_header = {"alg": "RS256", "cat": SESSION_CATEGORY}
+    assert verifier.verify(signed(keys[0], session_header, claims_of())).external_user_id == "user_123"
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError):
+        verifier.verify(signed(keys[0], {**session_header, **header}, claims_of()))
+    assert refusal_causes(caplog) == ["token_type" if "typ" in header else "token_category"]
+
+
+@pytest.mark.parametrize(
+    "sid",
+    [None, "", 5, True, ["sess_1"], {"id": "sess_1"}],
+    ids=["missing", "empty", "a number", "true", "a list", "an object"],
+)
+def test_a_token_without_a_session_id_is_refused(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], caplog: pytest.LogCaptureFixture, sid: Any
+) -> None:
+    """A JWT template's token has no `sid`, and may last for years: it is no session."""
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError):
+        verifier.verify(token(keys[0], sid=sid))
+    assert refusal_causes(caplog) == ["session_missing"]
+
+
+@pytest.mark.parametrize(
+    "sub",
+    [
+        "mch_abc",  # a machine's
+        "",
+        "user_",
+        "user",
+        "abc",
+        "user_a-b",
+        "user_a_b",
+        "user_" + "a" * 65,
+        "USER_abc",
+        " user_abc",
+        "user_abc ",
+        "user_abc\n",
+        "user_" + chr(0xFF11),  # a full-width digit
+    ],
+    ids=repr,
+)
+def test_a_subject_that_is_no_user_id_is_refused(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], caplog: pytest.LogCaptureFixture, sub: str
+) -> None:
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError):
+        verifier.verify(token(keys[0], sub=sub))
+    assert refusal_causes(caplog) == ["subject_malformed"]
+
+
+@pytest.mark.parametrize(
+    "sub", ["user_1", "user_2NxAbCdEfGh", "user_" + "a" * 64], ids=["short", "Clerk's form", "long"]
+)
+def test_a_subject_that_is_a_user_id_verifies(verifier: ClerkTokenVerifier, keys: tuple[Any, str], sub: str) -> None:
+    assert verifier.verify(token(keys[0], sub=sub)).external_user_id == sub
+
+
+@pytest.mark.parametrize("sub", [5, True, ["user_123"]], ids=["a number", "true", "a list"])
+def test_a_subject_that_is_no_string_is_refused(verifier: ClerkTokenVerifier, keys: tuple[Any, str], sub: Any) -> None:
+    with pytest.raises(AuthenticationError):
+        verifier.verify(token(keys[0], sub=sub))
+
+
+@pytest.mark.parametrize("sub", [5, True, ["user_123"], None], ids=["a number", "true", "a list", "null"])
+def test_the_verifier_checks_that_the_subject_is_a_string_itself(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], monkeypatch: pytest.MonkeyPatch, sub: Any
+) -> None:
+    """PyJWT refuses a `sub` that is no string before the verifier sees the claims, so a real token cannot show the
+    verifier's own check. It does not rely on the library: given the claims of a library that let this pass, it refuses."""
+    monkeypatch.setattr(clerk._strict_jwt, "decode", lambda *args, **kwargs: {**claims_of(), "sub": sub})
+    with pytest.raises(AuthenticationError):
+        verifier.verify(token(keys[0]))
+
+
+@pytest.mark.parametrize(
+    ("headers", "claims", "cause"),
+    [
+        pytest.param(
+            {"cat": "cl_B7d4PD333AAA"}, {"sub": "mch_abc", "sid": None}, "token_category", id="a machine token"
+        ),
+        pytest.param({"typ": "at+jwt", "cat": None}, {"sid": None}, "token_type", id="an OAuth access token"),
+        pytest.param({"cat": "cl_B7d4PD222AAA"}, {"sid": None}, "token_category", id="a JWT template's token"),
+        pytest.param(
+            {"cat": None},
+            {"sid": None},
+            "token_category_missing",
+            id="a JWT template's token of an instance that omits the category",
+        ),
+        pytest.param(
+            {"cat": None},
+            {"sid": None, "sub": "mch_abc"},
+            "token_category_missing",
+            id="a machine token that omits the category",
+        ),
+        pytest.param({}, {"sid": None}, "session_missing", id="a token with the session category and no session"),
+        pytest.param({}, {"sub": "mch_abc"}, "subject_malformed", id="a machine token with a session"),
+    ],
+)
+def test_the_tokens_of_the_other_classes_clerk_signs_are_refused(
+    verifier: ClerkTokenVerifier,
+    keys: tuple[Any, str],
+    caplog: pytest.LogCaptureFixture,
+    headers: dict[str, Any],
+    claims: dict[str, Any],
+    cause: str,
+) -> None:
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError):
+        verifier.verify(token(keys[0], headers=headers, **claims))
+    assert refusal_causes(caplog) == [cause]
+
+
+def test_a_refused_token_class_is_logged_with_its_cause_and_never_the_token(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A JWT template's token sent where a session token belongs is otherwise an anonymous 401."""
+    jwt_value = token(keys[0], headers={"cat": "cl_B7d4PD222AAA"}, sub="mch_secretsubject", sid="sess_secretsession")
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError):
+        verifier.verify(jwt_value)
+    [record] = class_records(caplog)
+    assert record.levelno == logging.WARNING
+    standard = set(vars(logging.makeLogRecord({}))) | {"message", "asctime"}
+    assert set(vars(record)) - standard == {"cause"}  # nothing but the cause
+    assert vars(record)["cause"] == "token_category"
+    for secret in (*jwt_value.split("."), "mch_secretsubject", "sess_secretsession"):
+        assert secret not in caplog.text
+        assert all(secret not in str(value) for value in vars(record).values())
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{"cat": "cl_B7d4PD333AAA"}, {"cat": None}],
+    ids=["a machine token's category", "no category"],
+)
+@pytest.mark.parametrize(
+    ("overrides", "signed_by_another_key"),
+    [
+        pytest.param(lambda now: {}, True, id="signed by another key"),
+        pytest.param(lambda now: {"iss": "https://x.example"}, False, id="another issuer"),
+        pytest.param(partial(expired, 600), False, id="expired"),
+    ],
+)
+def test_the_class_of_a_token_is_looked_at_only_once_it_verifies(
+    verifier: ClerkTokenVerifier,
+    keys: tuple[Any, str],
+    caplog: pytest.LogCaptureFixture,
+    overrides: Callable[[int], dict[str, Any]],
+    signed_by_another_key: bool,
+    headers: dict[str, Any],
+) -> None:
+    """A machine token that no key signed (or that is expired, or from another issuer) is refused as any such token is,
+    and the refusal says nothing: no one without a key can make the API log, or learn what it looks at."""
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048) if signed_by_another_key else keys[0]
+    forged = token(private, headers=headers, sub="mch_abc", sid=None, **overrides(int(time.time())))
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError):
+        verifier.verify(forged)
+    assert class_records(caplog) == []
+
+
+@pytest.mark.parametrize(
+    ("headers", "claims", "cause"),
+    [
+        pytest.param({"cat": None}, {}, "token_category_missing", id="no category"),
+        pytest.param(
+            {"cat": "cl_B7d4PD333AAA"}, {"sub": "mch_abc", "sid": None}, "token_category", id="a machine token"
+        ),
+        pytest.param({}, {"sid": None}, "session_missing", id="no session"),
+    ],
+)
+def test_the_class_of_a_token_is_looked_at_only_once_its_origin_is_listed(
+    keys: tuple[Any, str],
+    caplog: pytest.LogCaptureFixture,
+    headers: dict[str, Any],
+    claims: dict[str, Any],
+    cause: str,
+) -> None:
+    """The origin is checked before the token's class (AUTH-01): a validly signed token from an origin that
+    CLERK_AUTHORIZED_PARTIES does not list is refused for its origin, and logged as that alone. The control, the same
+    token from the listed origin, is refused for its class. Each on a verifier of its own, so no timer hides a line."""
+
+    def refusals(azp: str) -> list[tuple[str, object]]:
+        caplog.clear()
+        verifier = ClerkTokenVerifier(issuer=ISSUER, authorized_parties=[ORIGIN], jwt_public_key=keys[1])
+        with caplog.at_level(logging.WARNING, logger=clerk.logger.name), pytest.raises(AuthenticationError):
+            verifier.verify(token(keys[0], headers=headers, azp=azp, **claims))
+        logged = ("clerk_azp_refused", "clerk_token_refused")
+        return [(r.message, vars(r)["cause"]) for r in caplog.records if r.message in logged]
+
+    assert refusals(ORIGIN) == [("clerk_token_refused", cause)]
+    assert refusals("https://evil.example") == [("clerk_azp_refused", "azp_not_authorized")]
+
+
+def test_refused_token_classes_are_logged_at_most_once_a_minute(
+    verifier: ClerkTokenVerifier,
+    keys: tuple[Any, str],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [1_000.0]
+    monkeypatch.setattr(clerk, "time", type("T", (), {"monotonic": staticmethod(lambda: now[0])}))
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name):
+        for sub in ("mch_a", "mch_b", "mch_c"):
+            with pytest.raises(AuthenticationError):
+                verifier.verify(token(keys[0], sub=sub))
+        assert refusal_causes(caplog) == ["subject_malformed"]
+        now[0] += 59
+        with pytest.raises(AuthenticationError):
+            verifier.verify(token(keys[0], sid=None))
+        assert len(class_records(caplog)) == 1
+        now[0] += 2
+        with pytest.raises(AuthenticationError):
+            verifier.verify(token(keys[0], sid=None))
+        assert refusal_causes(caplog) == ["subject_malformed", "session_missing"]
+
+
+@pytest.mark.parametrize("origin_first", [True, False], ids=["a refused origin first", "a refused token class first"])
+def test_a_refused_origin_and_a_refused_token_class_are_logged_on_timers_of_their_own(
+    verifier: ClerkTokenVerifier,
+    keys: tuple[Any, str],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    origin_first: bool,
+) -> None:
+    """Each line names another fix (the origin to list, the token to send), so one never silences the other."""
+    now = [1_000.0]
+    monkeypatch.setattr(clerk, "time", type("T", (), {"monotonic": staticmethod(lambda: now[0])}))
+    refusals = {
+        "clerk_azp_refused": token(keys[0], azp="https://evil.example"),
+        "clerk_token_refused": token(keys[0], sid=None),
+    }
+    order = (
+        ["clerk_azp_refused", "clerk_token_refused"] if origin_first else ["clerk_token_refused", "clerk_azp_refused"]
+    )
+    with caplog.at_level(logging.WARNING, logger=clerk.logger.name):
+        for message in order:
+            now[0] += 1
+            with pytest.raises(AuthenticationError):
+                verifier.verify(refusals[message])
+    assert [r.message for r in caplog.records if r.message in refusals] == order
+
+
+@pytest.mark.parametrize("value", ["user_1", "user_A1", "user_2NxAbCdEfGh", "user_" + "a" * 64])
+def test_a_user_id_is_user_and_up_to_64_letters_and_digits(value: str) -> None:
+    assert is_valid_external_user_id(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "user_",
+        "user",
+        "mch_abc",
+        "org_abc",
+        "USER_abc",
+        "user_a-b",
+        "user_a_b",
+        "user_../x",
+        "user_abc'--",
+        " user_abc",
+        "user_abc ",
+        "user_abc\n",  # `$` would let a trailing newline through
+        "user_" + chr(0xFF11),  # a full-width digit
+        "user_" + "a" * 65,
+    ],
+    ids=repr,
+)
+def test_anything_else_is_no_user_id(value: str) -> None:
+    assert not is_valid_external_user_id(value)
+
+
 def test_wrong_signing_key(verifier: ClerkTokenVerifier) -> None:
     other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     with pytest.raises(AuthenticationError):
@@ -277,18 +830,17 @@ def test_wrong_signing_key(verifier: ClerkTokenVerifier) -> None:
 
 
 def test_alg_none_rejected(verifier: ClerkTokenVerifier) -> None:
-    unsigned = jwt.encode(
-        {"sub": "user_123", "iss": ISSUER, "azp": ORIGIN, "exp": int(time.time()) + 60}, None, algorithm="none"
-    )  # type: ignore[arg-type]
+    unsigned = jwt.encode(claims_of(), None, algorithm="none", headers={"cat": SESSION_CATEGORY})  # type: ignore[arg-type]
     with pytest.raises(AuthenticationError):
         verifier.verify(unsigned)
 
 
 def test_hmac_confusion_rejected(verifier: ClerkTokenVerifier, keys: tuple[Any, str]) -> None:
     forged = jwt.encode(
-        {"sub": "user_123", "iss": ISSUER, "azp": ORIGIN, "iat": int(time.time()), "exp": int(time.time()) + 60},
+        claims_of(),
         "attacker-chosen-secret-of-sufficient-length-0123456789",
         algorithm="HS256",
+        headers={"cat": SESSION_CATEGORY},
     )
     with pytest.raises(AuthenticationError):
         verifier.verify(forged)
@@ -301,10 +853,8 @@ def hmac_signed_with(public_pem: str, algorithm: str, kid: str | None = None) ->
     def part(data: bytes) -> str:
         return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
-    now = int(time.time())
-    header = {"alg": algorithm, "typ": "JWT", **({"kid": kid} if kid else {})}
-    claims = {"sub": "user_123", "iss": ISSUER, "azp": ORIGIN, "iat": now, "nbf": now - 5, "exp": now + 60}
-    signing_input = f"{part(json.dumps(header).encode())}.{part(json.dumps(claims).encode())}"
+    header = {"alg": algorithm, "typ": "JWT", "cat": SESSION_CATEGORY, **({"kid": kid} if kid else {})}
+    signing_input = f"{part(json.dumps(header).encode())}.{part(json.dumps(claims_of()).encode())}"
     digest = {"HS256": hashlib.sha256, "HS384": hashlib.sha384, "HS512": hashlib.sha512}[algorithm]
     mac = hmac.new(public_pem.encode(), signing_input.encode(), digest).digest()
     return f"{signing_input}.{part(mac)}"
@@ -325,6 +875,51 @@ def test_malformed_tokens(verifier: ClerkTokenVerifier, raw: str) -> None:
         verifier.verify(raw)
 
 
+def token_of_length(private: Any, length: int) -> str:
+    """A session token of exactly ``length`` characters, made so by padding a claim, and the key ID where that is not
+    enough: base64 grows in steps of three bytes, so the padding alone does not reach every length."""
+    for kid in ("", "k", "kk", "kkk"):
+        shortfall = length - len(token(private, kid=kid, pad=""))
+        for padding_length in range(shortfall * 3 // 4 - 3, shortfall * 3 // 4 + 4):
+            candidate = token(private, kid=kid, pad="p" * padding_length)
+            if len(candidate) == length:
+                return candidate
+    raise AssertionError(f"no token of {length} characters")
+
+
+@pytest.mark.parametrize(
+    ("length", "verifies"), [(8_192, True), (8_193, False)], ids=["the longest accepted", "one character over"]
+)
+def test_a_token_is_read_up_to_8192_characters_and_no_further(
+    verifier: ClerkTokenVerifier, keys: tuple[Any, str], length: int, verifies: bool
+) -> None:
+    """A token over the cap is refused unread. The two are valid tokens in every other respect (signed, in time, with
+    the claims of a session token): the length alone decides. The cap is written out here, not read from the code."""
+    padded = token_of_length(keys[0], length)
+    assert len(padded) == length
+    if verifies:
+        assert verifier.verify(padded).external_user_id == "user_123"
+    else:
+        with pytest.raises(AuthenticationError):
+            verifier.verify(padded)
+
+
+@pytest.mark.parametrize("raw", ["", "x" * 8_193], ids=["empty", "over the cap"])
+def test_a_token_that_is_empty_or_over_the_cap_is_never_handed_to_the_jwt_library(
+    verifier: ClerkTokenVerifier, monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    """The first guards of `verify` keep what no token can be (nothing, or more than any is) away from the library,
+    which refuses both as well: the outcome cannot tell the guard from the library, so the library is made to fail the
+    test if it is asked."""
+
+    def reached(_: str) -> dict[str, Any]:
+        raise AssertionError("the token reached the JWT library")
+
+    monkeypatch.setattr(jwt, "get_unverified_header", reached)
+    with pytest.raises(AuthenticationError):
+        verifier.verify(raw)
+
+
 def test_pending_sessions_are_signed_out(verifier: ClerkTokenVerifier, keys: tuple[Any, str]) -> None:
     """A pending session (a required step such as choosing an organization is
     unfinished) is treated as signed out, as Clerk's SDKs do by default."""
@@ -340,6 +935,8 @@ def test_pending_sessions_are_signed_out(verifier: ClerkTokenVerifier, keys: tup
         ({"org_id": "org_v1", "org_role": "org:admin"}, "org_v1"),  # session token v1
         ({"v": 2, "o": "org_not_an_object"}, None),
         ({"v": 2, "o": {"id": 42}}, None),
+        ({"v": 2, "o": {"id": ""}}, None),  # no organization is active: v2 says so with an empty ID
+        ({"org_id": ""}, None),  # and v1
         ({}, None),
     ],
 )
@@ -424,12 +1021,8 @@ def test_jwks_unreachable_fails_closed(keys: tuple[Any, str]) -> None:
 def test_a_token_without_a_key_id_is_rejected(keys: tuple[Any, str], kid: Any) -> None:
     published = Published(jwk(keys[0], "kid1"))
     verifier = jwks_verifier(published, FakeMonotonic())
-    forged = jwt.encode(
-        {"sub": "user_123", "iss": ISSUER, "azp": ORIGIN, "iat": int(time.time()), "exp": int(time.time()) + 60},
-        keys[0],
-        algorithm="RS256",
-        headers={"kid": kid} if kid is not None else None,
-    )
+    named = {"kid": kid} if kid is not None else {}
+    forged = jwt.encode(claims_of(), keys[0], algorithm="RS256", headers={"cat": SESSION_CATEGORY, **named})
     with pytest.raises(AuthenticationError):
         verifier.verify(forged)
     assert published.fetches == 0
@@ -898,6 +1491,44 @@ def test_a_key_that_cannot_verify_rs256_is_ignored(keys: tuple[Any, str]) -> Non
     assert verifier.verify(token(keys[0], kid="kid1")).external_user_id == "user_123"
 
 
+def test_a_key_without_a_use_can_verify(keys: tuple[Any, str]) -> None:
+    """`use` is optional in a JWK (RFC 7517): a key that names none is as good as one that names `sig`. A key that names
+    another use is not (test_a_failed_refresh_keeps_the_previous_key_set)."""
+    bare = {k: v for k, v in jwk(keys[0], "kid1").items() if k != "use"}
+    verifier = jwks_verifier(Published(bare), FakeMonotonic())
+    assert verifier.verify(token(keys[0], kid="kid1")).external_user_id == "user_123"
+
+
+def test_only_a_key_with_an_id_a_token_can_name_is_kept(keys: tuple[Any, str]) -> None:
+    """A token names its key by a non-empty string. An entry of the key set with no ID, an empty one, or one that is no
+    string can never be named, so it is not kept: an ID that is a list or an object could not even be a cache key."""
+    unusable = [{**jwk(keys[0], "x"), "kid": kid} for kid in ("", None, 5, True, ["kid1"], {"id": "kid1"})]
+    without_id = {k: v for k, v in jwk(keys[0], "x").items() if k != "kid"}
+    key_set = JwksKeySet(
+        JWKS_URL,
+        fetch=Published(*unusable, without_id, jwk(keys[0], "kid1")),
+        clock=FakeMonotonic(),
+        in_background=run_now,
+    )
+    key_set.signing_key("kid1")
+    assert key_set._snapshot is not None
+    assert list(key_set._snapshot.keys) == ["kid1"]
+
+
+@pytest.mark.parametrize("kid", [5, True, ["kid1"], {"id": "kid1"}], ids=["a number", "true", "a list", "an object"])
+def test_a_key_id_that_is_no_string_never_reaches_the_key_set(
+    keys: tuple[Any, str], monkeypatch: pytest.MonkeyPatch, kid: Any
+) -> None:
+    """PyJWT refuses a header whose `kid` is no string, so a real token cannot show the verifier's own check. It does
+    not rely on the library: given the header of one that let this pass, it fetches no key set for it."""
+    published = Published(jwk(keys[0], "kid1"))
+    verifier = jwks_verifier(published, FakeMonotonic())
+    monkeypatch.setattr(jwt, "get_unverified_header", lambda _: {"alg": "RS256", "cat": SESSION_CATEGORY, "kid": kid})
+    with pytest.raises(AuthenticationError):
+        verifier.verify(token(keys[0], kid="kid1"))
+    assert published.fetches == 0
+
+
 @pytest.mark.parametrize("algorithm", ["HS256", "HS384", "HS512"])
 def test_a_token_macd_with_a_published_key_is_refused_before_any_key_is_looked_up(
     keys: tuple[Any, str], algorithm: str
@@ -998,7 +1629,9 @@ def test_an_own_session_has_no_actor(verifier: ClerkTokenVerifier, keys: tuple[A
         {"iss": "https://dashboard.clerk.com", "sid": "sess_imp", "sub": "user_staff"},  # dashboard impersonation
         {"sub": "user_staff"},  # a Backend API actor token
         {"type": "agent", "sub": "agent_1"},  # an agent task
+        {"sub": "x" * 255},  # the longest ID accepted
     ],
+    ids=["dashboard impersonation", "actor token", "agent task", "255 characters"],
 )
 def test_the_act_claim_names_the_actor(
     verifier: ClerkTokenVerifier, keys: tuple[Any, str], act: dict[str, str]

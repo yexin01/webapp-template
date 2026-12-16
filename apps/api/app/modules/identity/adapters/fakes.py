@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 
 from app.kernel.errors import AuthenticationError, DependencyUnavailableError
+from app.kernel.http.agent_tools import AgentIdentity
 from app.kernel.tenancy import VerifiedIdentity
 from app.modules.identity.domain import ExternalMembership
 
@@ -34,4 +35,11 @@ class RejectingVerifier:
     """Used when authentication is not configured: every token is rejected."""
 
     def verify(self, token: str) -> VerifiedIdentity:
+        raise AuthenticationError()
+
+
+class RejectingAgentVerifier:
+    """Used for MCP when Clerk is not configured (APP_ENV=test only): every access token is rejected."""
+
+    def verify(self, token: str) -> AgentIdentity:
         raise AuthenticationError()

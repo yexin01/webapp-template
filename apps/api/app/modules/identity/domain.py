@@ -12,6 +12,7 @@ from app.kernel.events import DomainEvent
 from app.kernel.tenancy import Role
 
 _EXTERNAL_ORG_ID = re.compile(r"^org_[A-Za-z0-9]{1,64}$")
+_EXTERNAL_USER_ID = re.compile(r"^user_[A-Za-z0-9]{1,64}$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +21,18 @@ class ExternalMembership:
 
     external_org_id: str
     role: Role
+
+
+@dataclass(frozen=True, slots=True)
+class UserRecord:
+    """A user of this application: its ID here, and whether the identity provider reported the account deleted.
+
+    A deleted user is kept, marked (DEC-004: the mark erases nothing), so that a token issued before the deletion is
+    refused and nothing provisions the user again (AUTH-07).
+    """
+
+    user_id: UUID
+    deleted: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,3 +67,7 @@ def role_from_external(value: str) -> Role:
 
 def is_valid_external_org_id(value: str) -> bool:
     return bool(_EXTERNAL_ORG_ID.fullmatch(value))
+
+
+def is_valid_external_user_id(value: str) -> bool:
+    return bool(_EXTERNAL_USER_ID.fullmatch(value))

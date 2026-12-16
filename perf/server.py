@@ -139,6 +139,10 @@ def seed(url: str, users: int, orgs: int, projects: int) -> dict[str, int]:
                   md5('perf_user_' || pg_temp.padded(i, 4))::uuid,
                   CASE WHEN i < %(orgs)s THEN 'admin' ELSE 'member' END
            FROM generate_series(0, %(users)s - 1) i""",
+        # Inserted directly, the memberships skip the application's writes: set the flag it keeps on every user who
+        # holds one (the reconcile-memberships job reads it).
+        """UPDATE app.users u SET has_memberships = true
+           WHERE EXISTS (SELECT 1 FROM app.organization_memberships m WHERE m.user_id = u.id)""",
         """INSERT INTO app.projects (id, org_id, owner_user_id, created_by, name, created_at)
            SELECT md5('pp' || u.id || '-' || p)::uuid, NULL, u.id, u.id, 'Personal project ' || p,
                   timestamptz '2026-01-01' + p * interval '1 minute'
@@ -290,6 +294,30 @@ class TelemetrySink(threading.Thread):
         self._server.serve_forever()
 
 
+# A placeholder, never a credential. The settings accept only the shape of a PostHog project token (phc_...), so
+# this has it; ``test_only`` is the marker that .gitleaks.toml allows in a synthetic value.
+PERF_POSTHOG_KEY = "phc_test_only_perf_sink"
+
+
+def telemetry_settings(telemetry_port: int | None, traces_sample_rate: float = 0.0) -> dict[str, Any]:
+    """Analytics and error reporting settings: both disabled, or the real SDKs in sandbox mode, aimed at the sink.
+
+    They live apart from ``build_app`` so that a test can load them without starting an SDK:
+    ``build_app`` starts Sentry for the whole process once it has loaded them.
+    """
+    if telemetry_port is None:
+        return {"analytics_mode": "disabled", "error_reporting_mode": "disabled"}
+    # Real SDKs, loopback sink. The key and DSN are local placeholders, not credentials.
+    return {
+        "analytics_mode": "sandbox",
+        "posthog_project_api_key": PERF_POSTHOG_KEY,
+        "posthog_host": f"http://127.0.0.1:{telemetry_port}",
+        "error_reporting_mode": "sandbox",
+        "sentry_dsn": f"http://perflocal@127.0.0.1:{telemetry_port}/1",
+        "sentry_traces_sample_rate": traces_sample_rate,
+    }
+
+
 def build_app(
     url: str,
     users: int,
@@ -301,17 +329,6 @@ def build_app(
     telemetry_port: int | None = None,
     traces_sample_rate: float = 0.0,
 ) -> tuple[Any, InMemoryBillingProvider]:
-    telemetry: dict[str, Any] = {"analytics_mode": "disabled", "error_reporting_mode": "disabled"}
-    if telemetry_port is not None:
-        # Real SDKs, loopback sink. The key and DSN are local placeholders, not credentials.
-        telemetry = {
-            "analytics_mode": "sandbox",
-            "posthog_project_api_key": "perf-local-sink",
-            "posthog_host": f"http://127.0.0.1:{telemetry_port}",
-            "error_reporting_mode": "sandbox",
-            "sentry_dsn": f"http://perflocal@127.0.0.1:{telemetry_port}/1",
-            "sentry_traces_sample_rate": traces_sample_rate,
-        }
     pools: dict[str, Any] = {"database_pool_max_size": pool_size}
     if worker_pool_size is not None:
         pools["database_worker_pool_max_size"] = worker_pool_size
@@ -334,7 +351,7 @@ def build_app(
         writes_per_user_per_minute=600,
         log_level="WARNING",
         **pools,
-        **telemetry,
+        **telemetry_settings(telemetry_port, traces_sample_rate),
     )
     if telemetry_port is not None:
         init_error_reporting(settings)

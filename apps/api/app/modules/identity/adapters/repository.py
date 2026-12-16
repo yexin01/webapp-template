@@ -17,7 +17,7 @@ from psycopg.rows import dict_row
 
 from app.kernel.tenancy import Role
 from app.kernel.webhooks import EventStatus
-from app.modules.identity.domain import ExternalMembership, MembershipRecord
+from app.modules.identity.domain import ExternalMembership, MembershipRecord, UserRecord
 from app.modules.identity.ports import IdentityWebhookEvent
 
 
@@ -42,9 +42,9 @@ class PgIdentityRepository:
 
     # -- Users -----------------------------------------------------------------
 
-    def find_user_id(self, external_user_id: str) -> UUID | None:
-        row = self._one("SELECT id FROM app.users WHERE clerk_user_id = %s", (external_user_id,))
-        return row["id"] if row else None
+    def find_user(self, external_user_id: str) -> UserRecord | None:
+        row = self._one("SELECT id, deleted_at FROM app.users WHERE clerk_user_id = %s", (external_user_id,))
+        return UserRecord(row["id"], deleted=row["deleted_at"] is not None) if row else None
 
     def insert_user(self, external_user_id: str) -> None:
         self._exec(
@@ -52,15 +52,28 @@ class PgIdentityRepository:
             (external_user_id,),
         )
 
-    def ensure_user(self, external_user_id: str) -> UUID:
+    def ensure_user(self, external_user_id: str) -> UUID | None:
+        """The user's ID, the row made first if there is none; ``None`` for a deleted user, whose row is never made
+        again or changed (AUTH-07)."""
         self.insert_user(external_user_id)
-        user_id = self.find_user_id(external_user_id)
-        if user_id is None:  # pragma: no cover - unique constraint guarantees a row
+        user = self.find_user(external_user_id)
+        if user is None:  # pragma: no cover - unique constraint guarantees a row
             raise RuntimeError("user could not be provisioned")
-        return user_id
+        return None if user.deleted else user.user_id
 
-    def user_exists(self, user_id: UUID) -> bool:
-        return self._one("SELECT 1 AS ok FROM app.users WHERE id = %s", (user_id,)) is not None
+    def mark_user_deleted(self, user_id: UUID, at: datetime) -> None:
+        """Mark the user deleted at ``at``; a user marked already keeps the first time (a repeated event)."""
+        self._exec("UPDATE app.users SET deleted_at = COALESCE(deleted_at, %s) WHERE id = %s", (at, user_id))
+
+    def insert_deleted_user(self, external_user_id: str, at: datetime) -> bool:
+        """The row of a user deleted before the application saw them, holding only the mark, so that nothing
+        provisions the user later (AUTH-07). False, and nothing written, when the user has a row by now."""
+        inserted = self._one(
+            "INSERT INTO app.users (clerk_user_id, deleted_at) VALUES (%s, %s) "
+            "ON CONFLICT (clerk_user_id) DO NOTHING RETURNING id",
+            (external_user_id, at),
+        )
+        return inserted is not None
 
     # -- Memberships -------------------------------------------------------------
 
@@ -87,7 +100,8 @@ class PgIdentityRepository:
     def replace_user_memberships(
         self, user_id: UUID, memberships: Sequence[ExternalMembership], verified_at: datetime
     ) -> bool:
-        """Apply a directory read taken at ``verified_at``; refuse one older than the last applied.
+        """Apply a directory read taken at ``verified_at``; refuse one older than the last applied, and any read of a
+        deleted user, whose memberships are never restored (AUTH-07).
 
         The user row lock serializes concurrent refreshes for one user, so a
         slow, older read can never overwrite (or resurrect) what a newer read
@@ -100,8 +114,12 @@ class PgIdentityRepository:
         many there are, in a fixed order, so two users' refreshes that create
         the same new organizations cannot deadlock each other.
         """
-        row = self._one("SELECT memberships_verified_at FROM app.users WHERE id = %s FOR NO KEY UPDATE", (user_id,))
-        if row is None or (row["memberships_verified_at"] is not None and row["memberships_verified_at"] > verified_at):
+        row = self._one(
+            "SELECT memberships_verified_at, deleted_at FROM app.users WHERE id = %s FOR NO KEY UPDATE", (user_id,)
+        )
+        if row is None or row["deleted_at"] is not None:
+            return False
+        if row["memberships_verified_at"] is not None and row["memberships_verified_at"] > verified_at:
             return False
         # One row per organization: a paged read can list one twice, and the last listing wins.
         role_by_org = {m.external_org_id: m.role.value for m in memberships}
@@ -135,7 +153,16 @@ class PgIdentityRepository:
             """,
             (user_id, external_ids),
         )
-        self._exec("UPDATE app.users SET memberships_verified_at = %s WHERE id = %s", (verified_at, user_id))
+        # The flag the reconcile job reads: whether the user now holds a membership (none in a deleted organization).
+        self._exec(
+            """
+            UPDATE app.users
+            SET memberships_verified_at = %s,
+                has_memberships = EXISTS (SELECT 1 FROM app.organization_memberships m WHERE m.user_id = app.users.id)
+            WHERE id = %s
+            """,
+            (verified_at, user_id),
+        )
         return True
 
     def mark_org_deleted(self, external_org_id: str) -> None:
@@ -164,7 +191,8 @@ class PgIdentityRepository:
         in the same order as a refresh.
         """
         self._exec(
-            "UPDATE app.users SET memberships_verified_at = GREATEST(memberships_verified_at, %s) WHERE id = %s",
+            "UPDATE app.users SET memberships_verified_at = GREATEST(memberships_verified_at, %s), "
+            "has_memberships = false WHERE id = %s",
             (verified_at, user_id),
         )
         self._exec("DELETE FROM app.organization_memberships WHERE user_id = %s", (user_id,))
@@ -174,14 +202,17 @@ class PgIdentityRepository:
 
         Tried by the reconcile job, or read by anything (a request, a webhook,
         the job). Users never read come last. Walks
-        ``users_memberships_reconcile_idx`` in order, skipping users without a
-        stale membership, and stops at ``limit``.
+        ``users_memberships_reconcile_live_idx`` in order, skipping users
+        without a stale membership, and stops at ``limit``. That index holds
+        only the users flagged as holding a membership, so a run reads none of
+        the others, however many there are; when nothing is stale,
+        ``organization_memberships_verified_idx`` shows it at once.
         """
         rows = self._all(
             """
             SELECT u.id, u.clerk_user_id
             FROM app.users u
-            WHERE EXISTS (
+            WHERE u.has_memberships AND EXISTS (
               SELECT 1 FROM app.organization_memberships m
               WHERE m.user_id = u.id AND m.verified_at < %s
             )

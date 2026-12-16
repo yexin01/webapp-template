@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
+from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.billing.adapters.fakes import InMemoryBillingProvider
 from app.modules.billing.domain import SubscriptionSnapshot, SubscriptionStatus
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
@@ -93,10 +94,14 @@ def test_the_subscription_is_set_to_end_when_the_period_ends(make_harness: Make)
         (s.stripe_subscription_id, s.cancel_at_period_end) for s in h.billing.list_customer_subscriptions(customer)
     ] == [(sub, True)]
     assert events(h)[0][1:] == ("processed", 1)
-    # What was paid for runs out: Pro lasts to the period's end, and Stripe's own event shows it as canceling.
+    # What was paid for runs out: Pro lasts to the period's end, and Stripe's own event shows it as canceling. The
+    # user's own token is refused from the deletion on (decided by the owner on 2026-12-16), so the status is read as
+    # GET /billing/status reads it, for the user's context.
     assert send_webhook(h, event_payload(customer, "customer.subscription.updated")).json()["status"] == "processed"
-    body = h.client.get("/api/v1/billing/status", headers=h.login("user_a")).json()
-    assert (body["plan"], body["state"]) == ("pro", "canceling")
+    assert h.client.get("/api/v1/billing/status", headers=h.login("user_a")).status_code == 401
+    ctx = TenantContext(uuid.UUID(internal_id(h, "user_a")), "user_a", ContextKind.PERSONAL)
+    summary = h.container.billing.service.summary(ctx)
+    assert (summary.plan, summary.state) == ("pro", "canceling")
 
 
 def test_a_second_event_for_the_same_user_ends_nothing_twice(make_harness: Make) -> None:
@@ -206,7 +211,7 @@ def test_a_failure_to_close_the_open_session_is_an_error_naming_the_customer_and
     assert len(h.billing.open_sessions()) == 1
 
     h.billing.expire_open_checkout_sessions = original.__get__(h.billing)  # type: ignore[method-assign]
-    h.clock.advance(seconds=2)
+    h.clock.advance(seconds=30)
     assert h.container.kernel.outbox.drain().processed == 1
     assert h.billing.open_sessions() == []
 
@@ -238,7 +243,7 @@ def test_a_failure_to_end_it_is_an_error_naming_the_customer_and_the_event_is_re
     assert h.billing.cancellations == []
 
     h.billing.cancel_subscription_at_period_end = original.__get__(h.billing)  # type: ignore[method-assign]
-    h.clock.advance(seconds=2)  # the backoff after the first attempt
+    h.clock.advance(seconds=30)  # the backoff after the first attempt
     assert h.container.kernel.outbox.drain().processed == 1
     assert events(h)[0][1:] == ("processed", 2)
     assert h.billing.cancellations == [f"sub_{customer[4:]}"]
@@ -254,7 +259,7 @@ def test_a_stripe_outage_while_looking_is_retried_too(make_harness: Make, caplog
     assert events(h)[0][1] == "pending"
 
     h.billing.fail_with = None
-    h.clock.advance(seconds=2)
+    h.clock.advance(seconds=30)
     assert h.container.kernel.outbox.drain().processed == 1
     assert len(h.billing.cancellations) == 1
 

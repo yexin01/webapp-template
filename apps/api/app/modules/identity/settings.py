@@ -21,8 +21,12 @@ from app.kernel.infrastructure.config import (
     is_bare_hostname,
     secret,
 )
+from app.kernel.infrastructure.reservations import Reservation
 
 PLACEHOLDER = "replace_me"
+# Request threads a Clerk key-set lookup may hold until Clerk answers: the fetch and its capped waiters.
+# ``app.settings`` re-exports it.
+CLERK_KEY_SET_THREADS = 5
 
 
 class IdentitySettings(BaseModel):
@@ -100,8 +104,8 @@ def identity_problems(s: IdentitySettings, core: CoreSettings) -> list[str]:
             problems.append(f"{name} is a live key; live keys are only allowed when APP_ENV=production")
         if value and production and not value.startswith(live_prefix):
             problems.append(f"{name} must be a live key when APP_ENV=production")
-    if s.clerk_jwt_key is not None and not is_rsa_public_key_pem(normalize_pem(secret(s.clerk_jwt_key))):
-        problems.append("CLERK_JWT_KEY must be a PEM-encoded RSA public key")
+    if s.clerk_jwt_key is not None and not is_clerk_jwt_key_pem(normalize_pem(secret(s.clerk_jwt_key))):
+        problems.append(CLERK_JWT_KEY_PROBLEM)
     if s.clerk_webhook_signing_secret is not None and not is_svix_signing_secret(
         secret(s.clerk_webhook_signing_secret).strip()
     ):
@@ -124,6 +128,8 @@ def identity_problems(s: IdentitySettings, core: CoreSettings) -> list[str]:
         value = secret(s.clerk_secret_key)
         if not re.fullmatch(r"sk_(test|live)_\S+", value) or PLACEHOLDER in value.lower():
             problems.append("CLERK_SECRET_KEY is malformed or still the .env.example placeholder")
+    if core.app_env is AppEnv.PREVIEW:
+        problems.extend(_placeholder_pair_problems(s))
     if any(http_origin(p) != p for p in s.clerk_authorized_parties):
         problems.append(
             "CLERK_AUTHORIZED_PARTIES must list http(s) origins (scheme, host, optional port; no path or credentials)"
@@ -133,6 +139,27 @@ def identity_problems(s: IdentitySettings, core: CoreSettings) -> list[str]:
     elif (own := http_origin(core.app_base_url)) and own not in s.clerk_authorized_parties:
         problems.append("CLERK_AUTHORIZED_PARTIES must list the origin of APP_BASE_URL")
     return problems
+
+
+def fetches_clerk_keys(s: IdentitySettings) -> bool:
+    """Whether the identity module verifies session tokens with keys it fetches from Clerk."""
+    return s.clerk_issuer is not None and bool(s.clerk_authorized_parties) and not s.clerk_jwt_key
+
+
+def identity_reservations(s: IdentitySettings) -> list[Reservation]:
+    """The request threads Clerk calls may hold until Clerk answers."""
+    reservations = [
+        Reservation(
+            "CLERK_MAX_CONCURRENT_READS",
+            s.clerk_max_concurrent_reads,
+            "Clerk membership reads, and the requests waiting for one",
+        )
+    ]
+    if fetches_clerk_keys(s):
+        reservations.append(
+            Reservation(None, CLERK_KEY_SET_THREADS, "Clerk key-set lookups while CLERK_JWT_KEY is empty")
+        )
+    return reservations
 
 
 def normalize_pem(value: str) -> str:
@@ -157,12 +184,54 @@ def is_svix_signing_secret(value: str) -> bool:
         return False
 
 
-def is_rsa_public_key_pem(value: str) -> bool:
+# The pair .env.example ships (scripts/lib/clerk.mjs): a publishable key naming this host under the reserved
+# .invalid domain, and a secret key that says it is not configured. Nobody can sign in with them.
+PLACEHOLDER_FRONTEND_API_HOST = "clerk.not-configured-yet.invalid"
+NOT_CONFIGURED_MARKER = "not_configured"
+# What the web proxy's Clerk SDK can read as CLERK_JWT_KEY: it cuts the modulus out of the PEM's text at the offsets
+# of a 2048-bit RSA key with the exponent 65537, so it verifies nothing with any other key.
+CLERK_JWT_KEY_BITS = 2048
+CLERK_JWT_KEY_EXPONENT = 65537
+CLERK_JWT_KEY_PROBLEM = (
+    "CLERK_JWT_KEY must be a PEM-encoded RSA public key of 2048 bits, the Clerk instance's own: copy the PEM public "
+    "key from Clerk Dashboard > API keys > Show JWT public key, or leave CLERK_JWT_KEY empty to fetch the key set"
+)
+
+
+def _placeholder_pair_problems(s: IdentitySettings) -> list[str]:
+    """A preview deployed with a key of the pair .env.example ships would start, and nobody could sign in to it
+    (ENV-04). Locally the pair is how the template runs before a Clerk instance exists, so only previews refuse it;
+    production already refuses every test key."""
+    problems = []
+    issuer = clerk_issuer_from_publishable_key(s.clerk_publishable_key or "") or ""
+    if issuer.lower() == f"https://{PLACEHOLDER_FRONTEND_API_HOST}":
+        problems.append(
+            "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is the .env.example placeholder, which no Clerk instance answers, so "
+            "nobody could sign in to this preview: set the publishable key of your Clerk development instance "
+            "(Clerk Dashboard > API keys)"
+        )
+    if NOT_CONFIGURED_MARKER in secret(s.clerk_secret_key).lower():
+        problems.append(
+            "CLERK_SECRET_KEY is the .env.example placeholder, so nobody could sign in to this preview: set the "
+            "secret key of your Clerk development instance (Clerk Dashboard > API keys)"
+        )
+    return problems
+
+
+def is_clerk_jwt_key_pem(value: str) -> bool:
+    """Whether ``value`` is a key both apps verify with: a ``PUBLIC KEY`` PEM (SubjectPublicKeyInfo) of an RSA key
+    of 2048 bits with the exponent 65537, as Clerk issues. The API would verify with any RSA key; the web proxy's
+    SDK, given another, refuses every session, so every page sends its visitor to sign in."""
+    key = _rsa_public_key(value) if value.startswith("-----BEGIN PUBLIC KEY-----") else None
+    return key is not None and key.key_size == CLERK_JWT_KEY_BITS and key.public_numbers().e == CLERK_JWT_KEY_EXPONENT
+
+
+def _rsa_public_key(value: str) -> rsa.RSAPublicKey | None:
     try:
         key = serialization.load_pem_public_key(value.encode())
     except (ValueError, TypeError, UnsupportedAlgorithm):
-        return False
-    return isinstance(key, rsa.RSAPublicKey)
+        return None
+    return key if isinstance(key, rsa.RSAPublicKey) else None
 
 
 def clerk_issuer_from_publishable_key(key: str) -> str | None:

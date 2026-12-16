@@ -7,19 +7,26 @@ leaves the machine.
 
 from __future__ import annotations
 
+import base64
 import logging
+import uuid
 from collections.abc import Callable
 from typing import Any
 
 import httpx
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
-from app.kernel.errors import DependencyUnavailableError
-from app.kernel.tenancy import Role
+from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode, Outcome
+from app.kernel.errors import DependencyUnavailableError, ProviderRejectedError
+from app.kernel.tenancy import ContextKind, Role, TenantContext
+from app.modules.diagnostics.service import run_probe
 from app.modules.identity.adapters import clerk
-from app.modules.identity.adapters.clerk import ClerkMembershipDirectory
+from app.modules.identity.adapters.clerk import ClerkInstanceKeys, ClerkMembershipDirectory, ClerkRejected
 from app.modules.identity.domain import ExternalMembership
-from app.modules.identity.ports import MembershipListTooLargeError
+from app.modules.identity.ports import MembershipListTooLargeError, SigningKey
+from app.modules.identity.probe import IdentityProbe
 
 API = "https://api.clerk.invalid"
 SECRET_KEY = "sk_test_only_x"
@@ -125,8 +132,11 @@ def test_a_rejected_secret_is_an_outage() -> None:
     d = ClerkMembershipDirectory(
         secret_key="sk_test_only_revoked", api_url=API, transport=httpx.MockTransport(ClerkUsers({"user_1": 1}))
     )
-    with pytest.raises(DependencyUnavailableError):
+    with pytest.raises(DependencyUnavailableError) as excinfo:
         d.list_user_memberships("user_1")
+    # Every request fails alike; the cause says why, and the probe's key check names the variable.
+    assert isinstance(excinfo.value.__cause__, ClerkRejected)
+    assert excinfo.value.__cause__.status == 401
 
 
 def test_an_unknown_user_has_no_memberships() -> None:
@@ -199,3 +209,190 @@ def test_each_page_is_bounded_by_a_short_timeout() -> None:
         assert d._client.timeout == httpx.Timeout(5.0)
     finally:
         d.close()
+
+
+# -- The keys each configured value leads to, for the probe's key-pair check -------------------------------
+
+
+def rsa_key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def jwk(key: rsa.RSAPrivateKey, kid: str) -> dict[str, str]:
+    n = key.public_key().public_numbers().n
+    encoded = base64.urlsafe_b64encode(n.to_bytes((n.bit_length() + 7) // 8, "big")).decode().rstrip("=")
+    return {"use": "sig", "kty": "RSA", "kid": kid, "alg": "RS256", "n": encoded, "e": "AQAB"}
+
+
+def pem(key: rsa.RSAPrivateKey) -> str:
+    return (
+        key.public_key()
+        .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        .decode()
+    )
+
+
+INSTANCE, OTHER = rsa_key(), rsa_key()
+ISSUER = "https://example-app.clerk.invalid"
+
+
+class ClerkInstance:
+    """The Backend API's key set (with the secret key) and memberships, and the Frontend API's key set."""
+
+    def __init__(self, backend: list[dict[str, str]], frontend: list[dict[str, str]]) -> None:
+        self.backend, self.frontend = backend, frontend
+        self.users = ClerkUsers({"user_1": 1})
+
+    def backend_api(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/jwks":
+            if request.headers.get("authorization") != f"Bearer {SECRET_KEY}":
+                return httpx.Response(401, json={"errors": [{"code": "authentication_invalid"}]})
+            return httpx.Response(200, json={"keys": self.backend})
+        return self.users(request)
+
+    def frontend_api(self, request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == f"{ISSUER}/.well-known/jwks.json"
+        assert "authorization" not in request.headers  # the Frontend API's key set is public
+        return httpx.Response(200, json={"keys": self.frontend})
+
+    def keys(self, jwt_public_key: str | None = None) -> ClerkInstanceKeys:
+        return ClerkInstanceKeys(
+            directory(self.backend_api), ISSUER, jwt_public_key, transport=httpx.MockTransport(self.frontend_api)
+        )
+
+
+def test_the_backend_api_key_set_is_read_with_the_secret_key() -> None:
+    ec = {"kty": "EC", "kid": "ins_ec", "crv": "P-256", "x": "AAAA", "y": "AAAA"}
+    seen: list[httpx.Request] = []
+
+    def backend_api(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"keys": [jwk(INSTANCE, "ins_1"), ec]})
+
+    assert directory(backend_api).signing_keys() == (SigningKey("ins_1", INSTANCE.public_key().public_numbers().n),)
+    assert [(r.url.path, r.headers["authorization"]) for r in seen] == [("/v1/jwks", f"Bearer {SECRET_KEY}")]
+
+
+@pytest.mark.parametrize(
+    ("status", "names"),
+    [(401, "refused CLERK_SECRET_KEY (401)"), (403, "refused CLERK_SECRET_KEY (403)"), (404, "CLERK_API_URL")],
+)
+def test_a_refused_secret_key_or_a_wrong_api_url_is_named(status: int, names: str) -> None:
+    d = directory(lambda request: httpx.Response(status, json={"errors": []}))
+    with pytest.raises(ProviderRejectedError) as excinfo:
+        d.signing_keys()
+    assert names in excinfo.value.public_message
+    assert isinstance(excinfo.value.__cause__, ClerkRejected)
+    assert excinfo.value.__cause__.status == status
+
+
+def key_set_of(*keys: dict[str, str]) -> Callable[[httpx.Request], httpx.Response]:
+    return lambda request: httpx.Response(200, json={"keys": list(keys)})
+
+
+# Answers of either API that no key set can be read from: each is an outage (503), never a 500 of the probe.
+UNREADABLE_KEY_SETS = [
+    pytest.param(lambda request: httpx.Response(200, text="<html>"), id="no JSON"),
+    pytest.param(lambda request: httpx.Response(200, json={"keys": "none"}), id="no key list"),
+    pytest.param(key_set_of({"kty": "RSA", "kid": "ins_1", "n": "!!"}), id="a malformed modulus"),
+    pytest.param(key_set_of({"kty": "RSA", "kid": "ins_1", "n": "AQAB!"}), id="a character outside base64url"),
+    pytest.param(key_set_of({"kty": "RSA", "kid": "ins_1", "n": "AAAA"}), id="a modulus of zero"),
+]
+
+
+@pytest.mark.parametrize(
+    "answer", [pytest.param(lambda request: httpx.Response(500), id="a server error"), *UNREADABLE_KEY_SETS]
+)
+def test_a_key_set_that_cannot_be_read_is_an_outage(answer: Callable[[httpx.Request], httpx.Response]) -> None:
+    with pytest.raises(DependencyUnavailableError) as excinfo:
+        directory(answer).signing_keys()
+    assert not isinstance(excinfo.value, ProviderRejectedError)
+
+
+def test_another_refusal_of_the_backend_api_is_an_outage_logged_with_its_status(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Neither the secret key nor the address (a rate limit, say): the log names the status, not a bad key set."""
+    with caplog.at_level(logging.WARNING, logger=clerk.__name__), pytest.raises(DependencyUnavailableError) as excinfo:
+        directory(lambda request: httpx.Response(429, json={"errors": []})).signing_keys()
+    assert not isinstance(excinfo.value, ProviderRejectedError)
+    records = [r for r in caplog.records if r.name == clerk.__name__]
+    assert [(r.getMessage(), vars(r).get("status_code")) for r in records] == [("clerk_directory_error", 429)]
+
+
+def test_the_frontend_api_key_set_and_the_configured_key_are_read_beside_it() -> None:
+    clerk_api = ClerkInstance([jwk(INSTANCE, "ins_1")], [jwk(INSTANCE, "ins_1"), jwk(OTHER, "ins_2")])
+    keys = clerk_api.keys(pem(OTHER)).read()
+    n_instance, n_other = INSTANCE.public_key().public_numbers().n, OTHER.public_key().public_numbers().n
+    assert keys.backend == (SigningKey("ins_1", n_instance),)
+    assert keys.frontend == (SigningKey("ins_1", n_instance), SigningKey("ins_2", n_other))
+    assert keys.configured == SigningKey(None, n_other)
+    assert clerk_api.keys().read().configured is None
+
+
+@pytest.mark.parametrize(
+    "answer", [pytest.param(lambda request: httpx.Response(503), id="a server error"), *UNREADABLE_KEY_SETS]
+)
+def test_a_frontend_api_that_cannot_be_read_is_an_outage(answer: Callable[[httpx.Request], httpx.Response]) -> None:
+    keys = ClerkInstanceKeys(
+        directory(ClerkInstance([jwk(INSTANCE, "ins_1")], []).backend_api),
+        ISSUER,
+        None,
+        transport=httpx.MockTransport(answer),
+    )
+    with pytest.raises(DependencyUnavailableError):
+        keys.read()
+
+
+CALLER = TenantContext(uuid.uuid4(), "user_1", ContextKind.PERSONAL)
+INFO = IntegrationInfo(IntegrationKey.IDENTITY, "Clerk", IntegrationMode.SANDBOX)
+
+
+@pytest.mark.parametrize(
+    ("backend", "frontend", "configured", "outcome", "error_code"),
+    [
+        pytest.param([jwk(INSTANCE, "ins_1")], [jwk(INSTANCE, "ins_1")], None, Outcome.PASSED, None, id="one instance"),
+        pytest.param(
+            [jwk(INSTANCE, "ins_1")], [jwk(INSTANCE, "ins_1")], INSTANCE, Outcome.PASSED, None, id="and its PEM"
+        ),
+        pytest.param(
+            [jwk(OTHER, "ins_2")],
+            [jwk(INSTANCE, "ins_1")],
+            None,
+            Outcome.FAILED,
+            "clerk_instances_differ",
+            id="two instances",
+        ),
+        pytest.param(
+            [jwk(INSTANCE, "ins_1")],
+            [jwk(INSTANCE, "ins_1")],
+            OTHER,
+            Outcome.FAILED,
+            "clerk_jwt_key_foreign",
+            id="another instance's PEM",
+        ),
+    ],
+)
+def test_the_probe_reads_the_key_sets_through_the_adapters(
+    backend: list[dict[str, str]],
+    frontend: list[dict[str, str]],
+    configured: rsa.RSAPrivateKey | None,
+    outcome: Outcome,
+    error_code: str | None,
+) -> None:
+    clerk_api = ClerkInstance(backend, frontend)
+    keys = clerk_api.keys(pem(configured) if configured else None)
+    result = run_probe(IdentityProbe(INFO, directory(clerk_api.backend_api), keys), CALLER)
+    assert (result.outcome, result.error_code) == (outcome, error_code)
+    assert (len(clerk_api.users.requests) == 1) == (outcome is Outcome.PASSED)  # a refusal reads no memberships
+
+
+def test_a_refused_secret_key_fails_the_probe_with_what_to_fix() -> None:
+    clerk_api = ClerkInstance([jwk(INSTANCE, "ins_1")], [jwk(INSTANCE, "ins_1")])
+    revoked = ClerkMembershipDirectory(
+        secret_key="sk_test_only_revoked", api_url=API, transport=httpx.MockTransport(clerk_api.backend_api)
+    )
+    keys = ClerkInstanceKeys(revoked, ISSUER, None, transport=httpx.MockTransport(clerk_api.frontend_api))
+    result = run_probe(IdentityProbe(INFO, revoked, keys), CALLER)
+    assert (result.outcome, result.error_code) == (Outcome.FAILED, "not_configured")
+    assert "refused CLERK_SECRET_KEY (401)" in result.summary

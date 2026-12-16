@@ -2,23 +2,36 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
 from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode
+from app.kernel.http.agent_tools import AgentAuth, AgentTokenVerifier
 from app.kernel.http.auth import AuthDeps
 from app.kernel.infrastructure.config import CoreSettings
 from app.kernel.jobs import Job
 from app.kernel.wiring import Contribution, Kernel, pick
-from app.modules.identity.adapters.clerk import ClerkMembershipDirectory, ClerkTokenVerifier, ClerkWebhookVerifier
-from app.modules.identity.adapters.fakes import RejectingVerifier, StaticMembershipDirectory
+from app.modules.identity.adapters.clerk import (
+    ClerkInstanceKeys,
+    ClerkMembershipDirectory,
+    ClerkTokenVerifier,
+    ClerkWebhookVerifier,
+    JwksKeySet,
+)
+from app.modules.identity.adapters.clerk_access_tokens import ClerkAccessTokenVerifier
+from app.modules.identity.adapters.fakes import RejectingAgentVerifier, RejectingVerifier, StaticMembershipDirectory
 from app.modules.identity.adapters.repository import PgIdentityRepository
-from app.modules.identity.ports import IdentityVerifier, IdentityWebhookVerifier, MembershipDirectory
+from app.modules.identity.ports import (
+    IdentityVerifier,
+    IdentityWebhookVerifier,
+    InstanceKeySource,
+    MembershipDirectory,
+)
 from app.modules.identity.probe import IdentityProbe
-from app.modules.identity.routes import build_account_router, build_auth, build_webhook_router
+from app.modules.identity.routes import build_account_router, build_agent_auth, build_auth, build_webhook_router
 from app.modules.identity.service import ContextResolver, IdentitySyncService, MembershipReconciler
 from app.modules.identity.settings import IdentitySettings, normalize_pem
 
@@ -33,6 +46,9 @@ class IdentityModule:
     sync: IdentitySyncService
     reconciler: MembershipReconciler
     contribution: Contribution
+    # The MCP endpoint's authentication for the resource it is given, refusing an access token that lives longer than
+    # the number of seconds it is given (DEC-016); called only while MCP is enabled.
+    agent_auth: Callable[[str, int], AgentAuth]
 
 
 def build_identity(
@@ -42,7 +58,10 @@ def build_identity(
     tx = kernel.transactions(PgIdentityRepository)
     staleness = timedelta(seconds=settings.membership_max_staleness_seconds)
 
-    verifier: IdentityVerifier = pick(overrides, "verifier", lambda: _verifier(settings))
+    # One key set for session and access tokens: the same issuer signs both, so one cache, one fetch at a time, and
+    # one set of waiting threads (CLERK_KEY_SET_THREADS) serve them. Nothing is fetched before a token needs a key.
+    key_set = JwksKeySet(f"{settings.clerk_issuer}/.well-known/jwks.json") if settings.clerk_issuer else None
+    verifier: IdentityVerifier = pick(overrides, "verifier", lambda: _verifier(settings, key_set))
     directory: MembershipDirectory = pick(overrides, "directory", lambda: _directory(settings, contribution))
     webhooks: IdentityWebhookVerifier | None = pick(
         overrides,
@@ -62,7 +81,7 @@ def build_identity(
     reconciler = MembershipReconciler(tx, resolver, kernel.clock, staleness, settings.membership_reconcile_batch_size)
     auth = build_auth(verifier, resolver, allow_actor_sessions=settings.clerk_allow_impersonation)
 
-    kernel.jobs.register(
+    contribution.jobs.append(
         Job(
             "reconcile-memberships",
             "Re-verify stale organization-membership mirrors against Clerk, least recently tried or read first.",
@@ -71,11 +90,18 @@ def build_identity(
         )
     )
     contribution.routers += [build_account_router(auth, kernel.request_transaction), build_webhook_router(sync)]
-    contribution.probes.append(IdentityProbe(describe(settings), directory))
-    return IdentityModule(auth, resolver, sync, reconciler, contribution)
+    contribution.probes.append(IdentityProbe(describe(settings), directory, _instance_keys(settings, directory)))
+
+    def agent_auth(resource: str, max_lifetime_seconds: int) -> AgentAuth:
+        agent_verifier: AgentTokenVerifier = pick(
+            overrides, "agent_verifier", lambda: _agent_verifier(settings, key_set, resource, max_lifetime_seconds)
+        )
+        return build_agent_auth(agent_verifier, resolver, allow_actor_sessions=settings.clerk_allow_impersonation)
+
+    return IdentityModule(auth, resolver, sync, reconciler, contribution, agent_auth)
 
 
-def _verifier(settings: IdentitySettings) -> IdentityVerifier:
+def _verifier(settings: IdentitySettings, key_set: JwksKeySet | None = None) -> IdentityVerifier:
     issuer = settings.clerk_issuer
     if issuer is None or not settings.clerk_authorized_parties:
         # Only reachable with APP_ENV=test, where Settings allows missing Clerk config.
@@ -84,7 +110,24 @@ def _verifier(settings: IdentitySettings) -> IdentityVerifier:
         issuer=issuer,
         authorized_parties=settings.clerk_authorized_parties,
         jwt_public_key=normalize_pem(settings.clerk_jwt_key.get_secret_value()) if settings.clerk_jwt_key else None,
+        key_set=key_set,
         audience=settings.clerk_audience,
+    )
+
+
+def _agent_verifier(
+    settings: IdentitySettings, key_set: JwksKeySet | None, resource: str, max_lifetime_seconds: int
+) -> AgentTokenVerifier:
+    issuer = settings.clerk_issuer
+    if issuer is None:
+        # Only reachable with APP_ENV=test: elsewhere mcp_problems refuses MCP_ENABLED without Clerk.
+        return RejectingAgentVerifier()
+    return ClerkAccessTokenVerifier(
+        issuer=issuer,
+        resource=resource,
+        max_lifetime_seconds=max_lifetime_seconds,
+        jwt_public_key=normalize_pem(settings.clerk_jwt_key.get_secret_value()) if settings.clerk_jwt_key else None,
+        key_set=key_set,
     )
 
 
@@ -96,6 +139,14 @@ def _directory(settings: IdentitySettings, contribution: Contribution) -> Member
     )
     contribution.closers.append(directory.close)
     return directory
+
+
+def _instance_keys(settings: IdentitySettings, directory: MembershipDirectory) -> InstanceKeySource | None:
+    """The key sets the probe compares, read through the Clerk directory's client: none with a stand-in directory."""
+    if not isinstance(directory, ClerkMembershipDirectory) or settings.clerk_issuer is None:
+        return None
+    pem = normalize_pem(settings.clerk_jwt_key.get_secret_value()) if settings.clerk_jwt_key else None
+    return ClerkInstanceKeys(directory, settings.clerk_issuer, pem)
 
 
 def clerk_not_configured(settings: IdentitySettings) -> bool:
