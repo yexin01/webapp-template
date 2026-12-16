@@ -156,6 +156,31 @@
         "title": "Entitlement",
         "type": "object"
       },
+      "ErrorCode": {
+        "description": "What went wrong, stable and machine-readable. A new code may be added within /api/v1: treat a code you do not know by the response's status.",
+        "enum": [
+          "BUDGET_EXCEEDED",
+          "CONFLICT",
+          "DEPENDENCY_UNAVAILABLE",
+          "ENTITLEMENT_REQUIRED",
+          "FORBIDDEN",
+          "HTTP_ERROR",
+          "IDEMPOTENCY_KEY_IN_USE",
+          "INTERNAL_ERROR",
+          "INVALID_REQUEST",
+          "METHOD_NOT_ALLOWED",
+          "NOT_CONFIGURED",
+          "NOT_FOUND",
+          "PAYLOAD_TOO_LARGE",
+          "RATE_LIMITED",
+          "UNAUTHENTICATED",
+          "UNSUPPORTED_MEDIA_TYPE",
+          "VALIDATION_FAILED",
+          "WEBHOOK_SIGNATURE_INVALID"
+        ],
+        "title": "ErrorCode",
+        "type": "string"
+      },
       "FieldError": {
         "properties": {
           "loc": {
@@ -435,8 +460,7 @@
       "Problem": {
         "properties": {
           "code": {
-            "title": "Code",
-            "type": "string"
+            "$ref": "#/components/schemas/ErrorCode"
           },
           "detail": {
             "title": "Detail",
@@ -619,7 +643,7 @@
         "description": "The 422 body: which fields are invalid, at most 20 of them (submitted values are never echoed).",
         "properties": {
           "code": {
-            "title": "Code",
+            "const": "VALIDATION_FAILED",
             "type": "string"
           },
           "detail": {
@@ -692,17 +716,31 @@
         "title": "WebhookAck",
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "bearerFormat": "JWT",
+        "description": "A Clerk session token in the Authorization header. Cookies are not accepted.",
+        "scheme": "bearer",
+        "type": "http"
+      }
     }
   },
   "info": {
+    "description": "Every operation lives under `/api/v1`, and every request and response body is JSON.\n\n**Authentication.** An operation with the `bearerAuth` requirement needs `Authorization: Bearer <token>`, where the token is a Clerk session token; cookies are not accepted. Without a valid token it answers 401 with `WWW-Authenticate: Bearer`, except that a body it cannot read is refused first, before the token is checked: 413 when it is larger than the limit, 400 when it is not UTF-8, 422 when its JSON does not parse. The two webhooks are authenticated by their provider's signature on the raw body instead.\n\n**Errors** are problem details (RFC 9457) sent as `application/problem+json`: a stable `code` from `ErrorCode`, a `detail` written for people, and the `request_id`. A 422 also lists the invalid fields in `errors` (at most 20; `errors_truncated` is then true). Codes may be added within `/api/v1`: treat a code you do not know by the status.\n\n**Request IDs.** Every response carries `X-Request-ID`. A request may send its own (8 to 64 letters, digits, `.`, `_` or `-`); otherwise the API assigns one. Quote it when you report a problem.\n\n**Pages.** An operation that pages its results answers `items` and `next_cursor`: send that value as `cursor` for the next page, until it is null. `limit` is 1 to 100.\n\n**Limits.** A 429 carries `Retry-After`, in seconds. Any operation may answer 413 for a body larger than the configured limit (1,000,000 bytes by default) and 500 for an unexpected failure, both as problems.\n\n**Versioning.** `info.version` raises its leading non-zero component when a change breaks a client of the previous version. Operations, optional inputs, and response fields may be added within `/api/v1`.",
+    "license": {
+      "identifier": "Apache-2.0",
+      "name": "Apache-2.0"
+    },
     "title": "SaaS Template API",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "openapi": "3.1.0",
   "paths": {
     "/api/v1/billing/checkout": {
       "post": {
-        "operationId": "start_checkout_api_v1_billing_checkout_post",
+        "description": "Start a Stripe Checkout session for a Pro plan and return its URL.",
+        "operationId": "start_checkout",
         "parameters": [
           {
             "in": "header",
@@ -755,7 +793,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -795,7 +842,17 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "503": {
             "content": {
@@ -808,6 +865,11 @@
             "description": "Service Unavailable"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Start Checkout",
         "tags": [
           "billing"
@@ -816,7 +878,8 @@
     },
     "/api/v1/billing/portal": {
       "post": {
-        "operationId": "open_portal_api_v1_billing_portal_post",
+        "description": "Open a Stripe customer portal session and return its URL.",
+        "operationId": "open_billing_portal",
         "responses": {
           "200": {
             "content": {
@@ -846,7 +909,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -876,7 +948,17 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "503": {
             "content": {
@@ -889,7 +971,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Open Portal",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Open Billing Portal",
         "tags": [
           "billing"
         ]
@@ -897,7 +984,8 @@
     },
     "/api/v1/billing/status": {
       "get": {
-        "operationId": "billing_status_api_v1_billing_status_get",
+        "description": "The caller's subscription: plan, state, period, and whether a new checkout is allowed.",
+        "operationId": "get_billing_status",
         "responses": {
           "200": {
             "content": {
@@ -917,7 +1005,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -928,26 +1025,6 @@
               }
             },
             "description": "Forbidden"
-          },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Too Many Requests"
           },
           "503": {
             "content": {
@@ -960,7 +1037,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Billing Status",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get Billing Status",
         "tags": [
           "billing"
         ]
@@ -969,7 +1051,7 @@
     "/api/v1/billing/sync": {
       "post": {
         "description": "Re-read the caller's own subscriptions from Stripe, then return the status. Takes no input (BILL-02).",
-        "operationId": "sync_billing_api_v1_billing_sync_post",
+        "operationId": "sync_billing",
         "responses": {
           "200": {
             "content": {
@@ -989,7 +1071,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -1001,16 +1092,6 @@
             },
             "description": "Forbidden"
           },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
           "429": {
             "content": {
               "application/problem+json": {
@@ -1019,7 +1100,17 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "503": {
             "content": {
@@ -1032,16 +1123,122 @@
             "description": "Service Unavailable"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "Sync Billing",
         "tags": [
           "billing"
         ]
       }
     },
+    "/api/v1/csp-reports": {
+      "post": {
+        "description": "Where browsers send the violation reports of the web app's Content Security Policy and of its report-only Trusted Types policy: as `application/reports+json` (the Reporting API, `report-to`) or as `application/csp-report` (`report-uri`). Each report is logged as one line with its directive, its disposition, the blocked resource reduced to its origin or a keyword, and the page's path without its query, each segment that is not a plain word as `{id}`. Nothing is stored or forwarded. Public: it asks for no credentials. A body holds at most 262,144 bytes, of which at most 100 reports are read, and an instance reads at most 120 requests a minute.",
+        "operationId": "receive_csp_reports",
+        "requestBody": {
+          "content": {
+            "application/csp-report": {
+              "schema": {
+                "properties": {
+                  "csp-report": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "csp-report"
+                ],
+                "type": "object"
+              }
+            },
+            "application/reports+json": {
+              "schema": {
+                "items": {
+                  "properties": {
+                    "body": {
+                      "type": "object"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            }
+          },
+          "description": "One browser's reports. Reports of another type in a batch are skipped.",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Received. Nothing is returned, whatever the reports held."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is not JSON, is not a CSP report, or ended before it was complete."
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is larger than 262,144 bytes."
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The body is neither application/reports+json nor application/csp-report."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This instance has read its reports for the minute.",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "summary": "Receive Content Security Policy violation reports",
+        "tags": [
+          "security"
+        ]
+      }
+    },
     "/api/v1/diagnostics/access": {
       "get": {
         "description": "Whether the caller may use the diagnostics routes. Any signed-in caller gets an answer, never a 404;\nthe routes themselves decide again on every request.",
-        "operationId": "diagnostics_access_api_v1_diagnostics_access_get",
+        "operationId": "get_diagnostics_access",
         "responses": {
           "200": {
             "content": {
@@ -1061,7 +1258,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -1084,7 +1290,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Diagnostics Access",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get Diagnostics Access",
         "tags": [
           "diagnostics"
         ]
@@ -1092,7 +1303,8 @@
     },
     "/api/v1/diagnostics/integrations": {
       "get": {
-        "operationId": "list_integrations_api_v1_diagnostics_integrations_get",
+        "description": "The integrations this deployment has, and the mode of each. Operators only: 404 for anyone else.",
+        "operationId": "list_integrations",
         "responses": {
           "200": {
             "content": {
@@ -1112,7 +1324,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -1134,16 +1355,6 @@
             },
             "description": "Not Found"
           },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Too Many Requests"
-          },
           "503": {
             "content": {
               "application/problem+json": {
@@ -1155,6 +1366,11 @@
             "description": "Service Unavailable"
           }
         },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "summary": "List Integrations",
         "tags": [
           "diagnostics"
@@ -1163,7 +1379,8 @@
     },
     "/api/v1/diagnostics/integrations/{key}/check": {
       "post": {
-        "operationId": "run_check_api_v1_diagnostics_integrations__key__check_post",
+        "description": "Run one integration's live check and report its outcome. Operators only: 404 for anyone else.",
+        "operationId": "run_integration_check",
         "parameters": [
           {
             "in": "path",
@@ -1193,7 +1410,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -1233,7 +1459,17 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "503": {
             "content": {
@@ -1246,7 +1482,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Run Check",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Integration Check",
         "tags": [
           "diagnostics"
         ]
@@ -1254,7 +1495,8 @@
     },
     "/api/v1/entitlement": {
       "get": {
-        "operationId": "personal_entitlement_api_v1_entitlement_get",
+        "description": "The caller's plan, in the personal context.",
+        "operationId": "get_entitlement",
         "responses": {
           "200": {
             "content": {
@@ -1274,7 +1516,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -1297,7 +1548,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Personal Entitlement",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get Entitlement",
         "tags": [
           "account"
         ]
@@ -1305,7 +1561,8 @@
     },
     "/api/v1/health": {
       "get": {
-        "operationId": "health_api_v1_health_get",
+        "description": "Liveness: the process serves requests. Checks no dependency.",
+        "operationId": "get_health",
         "responses": {
           "200": {
             "content": {
@@ -1318,7 +1575,8 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Health",
+        "security": [],
+        "summary": "Get Health",
         "tags": [
           "health"
         ]
@@ -1326,7 +1584,8 @@
     },
     "/api/v1/llm/check": {
       "post": {
-        "operationId": "llm_check_api_v1_llm_check_post",
+        "description": "Check that the configured LLM provider answers, generating no tokens. Operators only: 404 for others.",
+        "operationId": "run_llm_check",
         "responses": {
           "200": {
             "content": {
@@ -1346,7 +1605,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -1376,7 +1644,17 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "503": {
             "content": {
@@ -1389,7 +1667,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Llm Check",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run LLM Check",
         "tags": [
           "llm"
         ]
@@ -1397,7 +1680,8 @@
     },
     "/api/v1/me": {
       "get": {
-        "operationId": "me_api_v1_me_get",
+        "description": "The signed-in user's ID in this API.",
+        "operationId": "get_me",
         "responses": {
           "200": {
             "content": {
@@ -1417,7 +1701,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -1440,7 +1733,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Me",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get Me",
         "tags": [
           "account"
         ]
@@ -1448,7 +1746,8 @@
     },
     "/api/v1/orgs/{org_id}/entitlement": {
       "get": {
-        "operationId": "organization_entitlement_api_v1_orgs__org_id__entitlement_get",
+        "description": "The caller's plan in an organization the caller belongs to: the caller's own subscription decides.",
+        "operationId": "get_org_entitlement",
         "parameters": [
           {
             "description": "Clerk organization ID",
@@ -1483,7 +1782,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -1526,7 +1834,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Organization Entitlement",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get Org Entitlement",
         "tags": [
           "account"
         ]
@@ -1534,7 +1847,8 @@
     },
     "/api/v1/orgs/{org_id}/pro/insight": {
       "get": {
-        "operationId": "org_pro_insight_api_v1_orgs__org_id__pro_insight_get",
+        "description": "The example Pro feature in an organization the caller belongs to.",
+        "operationId": "get_org_pro_insight",
         "parameters": [
           {
             "description": "Clerk organization ID",
@@ -1569,7 +1883,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -1591,16 +1914,6 @@
             },
             "description": "Not Found"
           },
-          "409": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Conflict"
-          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -1610,16 +1923,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Too Many Requests"
           },
           "503": {
             "content": {
@@ -1632,7 +1935,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Org Pro Insight",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get Org Pro Insight",
         "tags": [
           "billing"
         ]
@@ -1640,7 +1948,8 @@
     },
     "/api/v1/orgs/{org_id}/projects": {
       "get": {
-        "operationId": "list_org_api_v1_orgs__org_id__projects_get",
+        "description": "List the organization's projects, newest first, one page at a time.",
+        "operationId": "list_org_projects",
         "parameters": [
           {
             "description": "Clerk organization ID",
@@ -1714,7 +2023,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -1757,13 +2075,19 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "List Org",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List Org Projects",
         "tags": [
           "projects"
         ]
       },
       "post": {
-        "operationId": "create_org_api_v1_orgs__org_id__projects_post",
+        "description": "Create a project in the organization.",
+        "operationId": "create_org_project",
         "parameters": [
           {
             "description": "Clerk organization ID",
@@ -1776,6 +2100,26 @@
               "minLength": 1,
               "title": "Org Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Optional: 1 to 255 visible ASCII characters (a UUID, say), new for each create. Sent again with the same request within 24 hours, it gets the first response back, with `Idempotent-Replayed: true`, and nothing more is created; with a different request it is refused (422), and while the first is still running, so is the retry (409). A request that failed stored nothing: sent again, it runs again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional: 1 to 255 visible ASCII characters (a UUID, say), new for each create. Sent again with the same request within 24 hours, it gets the first response back, with `Idempotent-Replayed: true`, and nothing more is created; with a different request it is refused (422), and while the first is still running, so is the retry (409). A request that failed stored nothing: sent again, it runs again.",
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -1798,7 +2142,18 @@
                 }
               }
             },
-            "description": "Successful Response"
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "`true` when this is the stored response of an earlier request with the same `Idempotency-Key`: the create took effect then, and nothing was created now.",
+                "schema": {
+                  "enum": [
+                    "true"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           },
           "400": {
             "content": {
@@ -1818,7 +2173,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -1840,6 +2204,16 @@
             },
             "description": "Not Found"
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "422": {
             "content": {
               "application/problem+json": {
@@ -1858,7 +2232,17 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "503": {
             "content": {
@@ -1871,7 +2255,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Create Org",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create Org Project",
         "tags": [
           "projects"
         ]
@@ -1879,7 +2268,8 @@
     },
     "/api/v1/orgs/{org_id}/projects/{project_id}": {
       "delete": {
-        "operationId": "delete_org_api_v1_orgs__org_id__projects__project_id__delete",
+        "description": "Delete one of the organization's projects (admins only: see `can.delete`).",
+        "operationId": "delete_org_project",
         "parameters": [
           {
             "in": "path",
@@ -1917,7 +2307,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -1957,7 +2356,17 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "503": {
             "content": {
@@ -1970,7 +2379,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Delete Org",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Delete Org Project",
         "tags": [
           "projects"
         ]
@@ -1978,7 +2392,8 @@
     },
     "/api/v1/pro/insight": {
       "get": {
-        "operationId": "pro_insight_api_v1_pro_insight_get",
+        "description": "An example of a Pro feature: 403 `ENTITLEMENT_REQUIRED` for a caller without the Pro plan.",
+        "operationId": "get_pro_insight",
         "responses": {
           "200": {
             "content": {
@@ -1998,7 +2413,250 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get Pro Insight",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/projects": {
+      "get": {
+        "description": "List the caller's personal projects, newest first, one page at a time.",
+        "operationId": "list_projects",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List Projects",
+        "tags": [
+          "projects"
+        ]
+      },
+      "post": {
+        "description": "Create a personal project.",
+        "operationId": "create_project",
+        "parameters": [
+          {
+            "description": "Optional: 1 to 255 visible ASCII characters (a UUID, say), new for each create. Sent again with the same request within 24 hours, it gets the first response back, with `Idempotent-Replayed: true`, and nothing more is created; with a different request it is refused (422), and while the first is still running, so is the retry (409). A request that failed stored nothing: sent again, it runs again.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional: 1 to 255 visible ASCII characters (a UUID, say), new for each create. Sent again with the same request within 24 hours, it gets the first response back, with `Idempotent-Replayed: true`, and nothing more is created; with a different request it is refused (422), and while the first is still running, so is the retry (409). A request that failed stored nothing: sent again, it runs again.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Idempotent-Replayed": {
+                "description": "`true` when this is the stored response of an earlier request with the same `Idempotency-Key`: the create took effect then, and nothing was created now.",
+                "schema": {
+                  "enum": [
+                    "true"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -2020,6 +2678,16 @@
             },
             "description": "Conflict"
           },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
           "429": {
             "content": {
               "application/problem+json": {
@@ -2028,7 +2696,17 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "503": {
             "content": {
@@ -2041,218 +2719,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Pro Insight",
-        "tags": [
-          "billing"
-        ]
-      }
-    },
-    "/api/v1/projects": {
-      "get": {
-        "operationId": "list_personal_api_v1_projects_get",
-        "parameters": [
+        "security": [
           {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 20,
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "cursor",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 200,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Cursor"
-            }
+            "bearerAuth": []
           }
         ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProjectPage"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationProblem"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "List Personal",
-        "tags": [
-          "projects"
-        ]
-      },
-      "post": {
-        "operationId": "create_personal_api_v1_projects_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ProjectCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Project"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Bad Request"
-          },
-          "401": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Unauthorized"
-          },
-          "403": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Forbidden"
-          },
-          "404": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Not Found"
-          },
-          "422": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationProblem"
-                }
-              }
-            },
-            "description": "Validation Error"
-          },
-          "429": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Too Many Requests"
-          },
-          "503": {
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            },
-            "description": "Service Unavailable"
-          }
-        },
-        "summary": "Create Personal",
+        "summary": "Create Project",
         "tags": [
           "projects"
         ]
@@ -2260,7 +2732,8 @@
     },
     "/api/v1/projects/{project_id}": {
       "delete": {
-        "operationId": "delete_personal_api_v1_projects__project_id__delete",
+        "description": "Delete one of the caller's personal projects.",
+        "operationId": "delete_project",
         "parameters": [
           {
             "in": "path",
@@ -2285,7 +2758,16 @@
                 }
               }
             },
-            "description": "Unauthorized"
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "403": {
             "content": {
@@ -2325,7 +2807,17 @@
                 }
               }
             },
-            "description": "Too Many Requests"
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "503": {
             "content": {
@@ -2338,7 +2830,12 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Delete Personal",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Delete Project",
         "tags": [
           "projects"
         ]
@@ -2346,7 +2843,8 @@
     },
     "/api/v1/ready": {
       "get": {
-        "operationId": "ready_api_v1_ready_get",
+        "description": "Readiness: whether the database answers. 503 while it does not.",
+        "operationId": "get_readiness",
         "responses": {
           "200": {
             "content": {
@@ -2369,7 +2867,8 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Ready",
+        "security": [],
+        "summary": "Get Readiness",
         "tags": [
           "health"
         ]
@@ -2377,7 +2876,20 @@
     },
     "/api/v1/webhooks/clerk": {
       "post": {
-        "operationId": "clerk_webhook_api_v1_webhooks_clerk_post",
+        "description": "Receive a Clerk event, authenticated by its Svix signature headers over the raw body (no session).",
+        "operationId": "receive_clerk_webhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "description": "A Clerk event. Its Svix signature headers sign these exact bytes.",
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -2410,7 +2922,8 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Clerk Webhook",
+        "security": [],
+        "summary": "Receive Clerk Webhook",
         "tags": [
           "webhooks"
         ]
@@ -2418,7 +2931,20 @@
     },
     "/api/v1/webhooks/stripe": {
       "post": {
-        "operationId": "stripe_webhook_api_v1_webhooks_stripe_post",
+        "description": "Receive a Stripe event, authenticated by its `Stripe-Signature` header over the raw body (no session).",
+        "operationId": "receive_stripe_webhook",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            }
+          },
+          "description": "A Stripe event. The `Stripe-Signature` header signs these exact bytes.",
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -2451,7 +2977,8 @@
             "description": "Service Unavailable"
           }
         },
-        "summary": "Stripe Webhook",
+        "security": [],
+        "summary": "Receive Stripe Webhook",
         "tags": [
           "webhooks"
         ]

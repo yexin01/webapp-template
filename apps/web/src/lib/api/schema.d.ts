@@ -13,8 +13,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start Checkout */
-        post: operations["start_checkout_api_v1_billing_checkout_post"];
+        /**
+         * Start Checkout
+         * @description Start a Stripe Checkout session for a Pro plan and return its URL.
+         */
+        post: operations["start_checkout"];
         delete?: never;
         options?: never;
         head?: never;
@@ -30,8 +33,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Open Portal */
-        post: operations["open_portal_api_v1_billing_portal_post"];
+        /**
+         * Open Billing Portal
+         * @description Open a Stripe customer portal session and return its URL.
+         */
+        post: operations["open_billing_portal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -45,8 +51,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Billing Status */
-        get: operations["billing_status_api_v1_billing_status_get"];
+        /**
+         * Get Billing Status
+         * @description The caller's subscription: plan, state, period, and whether a new checkout is allowed.
+         */
+        get: operations["get_billing_status"];
         put?: never;
         post?: never;
         delete?: never;
@@ -68,7 +77,27 @@ export interface paths {
          * Sync Billing
          * @description Re-read the caller's own subscriptions from Stripe, then return the status. Takes no input (BILL-02).
          */
-        post: operations["sync_billing_api_v1_billing_sync_post"];
+        post: operations["sync_billing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/csp-reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive Content Security Policy violation reports
+         * @description Where browsers send the violation reports of the web app's Content Security Policy and of its report-only Trusted Types policy: as `application/reports+json` (the Reporting API, `report-to`) or as `application/csp-report` (`report-uri`). Each report is logged as one line with its directive, its disposition, the blocked resource reduced to its origin or a keyword, and the page's path without its query, each segment that is not a plain word as `{id}`. Nothing is stored or forwarded. Public: it asks for no credentials. A body holds at most 262,144 bytes, of which at most 100 reports are read, and an instance reads at most 120 requests a minute.
+         */
+        post: operations["receive_csp_reports"];
         delete?: never;
         options?: never;
         head?: never;
@@ -83,11 +112,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Diagnostics Access
+         * Get Diagnostics Access
          * @description Whether the caller may use the diagnostics routes. Any signed-in caller gets an answer, never a 404;
          *     the routes themselves decide again on every request.
          */
-        get: operations["diagnostics_access_api_v1_diagnostics_access_get"];
+        get: operations["get_diagnostics_access"];
         put?: never;
         post?: never;
         delete?: never;
@@ -103,8 +132,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Integrations */
-        get: operations["list_integrations_api_v1_diagnostics_integrations_get"];
+        /**
+         * List Integrations
+         * @description The integrations this deployment has, and the mode of each. Operators only: 404 for anyone else.
+         */
+        get: operations["list_integrations"];
         put?: never;
         post?: never;
         delete?: never;
@@ -122,8 +154,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run Check */
-        post: operations["run_check_api_v1_diagnostics_integrations__key__check_post"];
+        /**
+         * Run Integration Check
+         * @description Run one integration's live check and report its outcome. Operators only: 404 for anyone else.
+         */
+        post: operations["run_integration_check"];
         delete?: never;
         options?: never;
         head?: never;
@@ -137,8 +172,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Personal Entitlement */
-        get: operations["personal_entitlement_api_v1_entitlement_get"];
+        /**
+         * Get Entitlement
+         * @description The caller's plan, in the personal context.
+         */
+        get: operations["get_entitlement"];
         put?: never;
         post?: never;
         delete?: never;
@@ -154,8 +192,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Health */
-        get: operations["health_api_v1_health_get"];
+        /**
+         * Get Health
+         * @description Liveness: the process serves requests. Checks no dependency.
+         */
+        get: operations["get_health"];
         put?: never;
         post?: never;
         delete?: never;
@@ -173,8 +214,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Llm Check */
-        post: operations["llm_check_api_v1_llm_check_post"];
+        /**
+         * Run LLM Check
+         * @description Check that the configured LLM provider answers, generating no tokens. Operators only: 404 for others.
+         */
+        post: operations["run_llm_check"];
         delete?: never;
         options?: never;
         head?: never;
@@ -188,8 +232,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Me */
-        get: operations["me_api_v1_me_get"];
+        /**
+         * Get Me
+         * @description The signed-in user's ID in this API.
+         */
+        get: operations["get_me"];
         put?: never;
         post?: never;
         delete?: never;
@@ -205,8 +252,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Organization Entitlement */
-        get: operations["organization_entitlement_api_v1_orgs__org_id__entitlement_get"];
+        /**
+         * Get Org Entitlement
+         * @description The caller's plan in an organization the caller belongs to: the caller's own subscription decides.
+         */
+        get: operations["get_org_entitlement"];
         put?: never;
         post?: never;
         delete?: never;
@@ -222,8 +272,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Org Pro Insight */
-        get: operations["org_pro_insight_api_v1_orgs__org_id__pro_insight_get"];
+        /**
+         * Get Org Pro Insight
+         * @description The example Pro feature in an organization the caller belongs to.
+         */
+        get: operations["get_org_pro_insight"];
         put?: never;
         post?: never;
         delete?: never;
@@ -239,11 +292,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Org */
-        get: operations["list_org_api_v1_orgs__org_id__projects_get"];
+        /**
+         * List Org Projects
+         * @description List the organization's projects, newest first, one page at a time.
+         */
+        get: operations["list_org_projects"];
         put?: never;
-        /** Create Org */
-        post: operations["create_org_api_v1_orgs__org_id__projects_post"];
+        /**
+         * Create Org Project
+         * @description Create a project in the organization.
+         */
+        post: operations["create_org_project"];
         delete?: never;
         options?: never;
         head?: never;
@@ -260,8 +319,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete Org */
-        delete: operations["delete_org_api_v1_orgs__org_id__projects__project_id__delete"];
+        /**
+         * Delete Org Project
+         * @description Delete one of the organization's projects (admins only: see `can.delete`).
+         */
+        delete: operations["delete_org_project"];
         options?: never;
         head?: never;
         patch?: never;
@@ -274,8 +336,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Pro Insight */
-        get: operations["pro_insight_api_v1_pro_insight_get"];
+        /**
+         * Get Pro Insight
+         * @description An example of a Pro feature: 403 `ENTITLEMENT_REQUIRED` for a caller without the Pro plan.
+         */
+        get: operations["get_pro_insight"];
         put?: never;
         post?: never;
         delete?: never;
@@ -291,11 +356,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Personal */
-        get: operations["list_personal_api_v1_projects_get"];
+        /**
+         * List Projects
+         * @description List the caller's personal projects, newest first, one page at a time.
+         */
+        get: operations["list_projects"];
         put?: never;
-        /** Create Personal */
-        post: operations["create_personal_api_v1_projects_post"];
+        /**
+         * Create Project
+         * @description Create a personal project.
+         */
+        post: operations["create_project"];
         delete?: never;
         options?: never;
         head?: never;
@@ -312,8 +383,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete Personal */
-        delete: operations["delete_personal_api_v1_projects__project_id__delete"];
+        /**
+         * Delete Project
+         * @description Delete one of the caller's personal projects.
+         */
+        delete: operations["delete_project"];
         options?: never;
         head?: never;
         patch?: never;
@@ -326,8 +400,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Ready */
-        get: operations["ready_api_v1_ready_get"];
+        /**
+         * Get Readiness
+         * @description Readiness: whether the database answers. 503 while it does not.
+         */
+        get: operations["get_readiness"];
         put?: never;
         post?: never;
         delete?: never;
@@ -345,8 +422,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Clerk Webhook */
-        post: operations["clerk_webhook_api_v1_webhooks_clerk_post"];
+        /**
+         * Receive Clerk Webhook
+         * @description Receive a Clerk event, authenticated by its Svix signature headers over the raw body (no session).
+         */
+        post: operations["receive_clerk_webhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -362,8 +442,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stripe Webhook */
-        post: operations["stripe_webhook_api_v1_webhooks_stripe_post"];
+        /**
+         * Receive Stripe Webhook
+         * @description Receive a Stripe event, authenticated by its `Stripe-Signature` header over the raw body (no session).
+         */
+        post: operations["receive_stripe_webhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -424,6 +507,12 @@ export interface components {
             context: "personal" | "organization";
             plan: components["schemas"]["Plan"];
         };
+        /**
+         * ErrorCode
+         * @description What went wrong, stable and machine-readable. A new code may be added within /api/v1: treat a code you do not know by the response's status.
+         * @enum {string}
+         */
+        ErrorCode: "BUDGET_EXCEEDED" | "CONFLICT" | "DEPENDENCY_UNAVAILABLE" | "ENTITLEMENT_REQUIRED" | "FORBIDDEN" | "HTTP_ERROR" | "IDEMPOTENCY_KEY_IN_USE" | "INTERNAL_ERROR" | "INVALID_REQUEST" | "METHOD_NOT_ALLOWED" | "NOT_CONFIGURED" | "NOT_FOUND" | "PAYLOAD_TOO_LARGE" | "RATE_LIMITED" | "UNAUTHENTICATED" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "WEBHOOK_SIGNATURE_INVALID";
         /** FieldError */
         FieldError: {
             /** Loc */
@@ -536,8 +625,7 @@ export interface components {
         };
         /** Problem */
         Problem: {
-            /** Code */
-            code: string;
+            code: components["schemas"]["ErrorCode"];
             /** Detail */
             detail: string;
             /** Request Id */
@@ -608,8 +696,8 @@ export interface components {
          * @description The 422 body: which fields are invalid, at most 20 of them (submitted values are never echoed).
          */
         ValidationProblem: {
-            /** Code */
-            code: string;
+            /** @constant */
+            code: "VALIDATION_FAILED";
             /** Detail */
             detail: string;
             /** Errors */
@@ -644,7 +732,7 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    start_checkout_api_v1_billing_checkout_post: {
+    start_checkout: {
         parameters: {
             query?: never;
             header: {
@@ -680,6 +768,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -716,6 +806,8 @@ export interface operations {
             /** @description Too Many Requests */
             429: {
                 headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -733,7 +825,7 @@ export interface operations {
             };
         };
     };
-    open_portal_api_v1_billing_portal_post: {
+    open_billing_portal: {
         parameters: {
             query?: never;
             header?: never;
@@ -763,6 +855,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -790,6 +884,8 @@ export interface operations {
             /** @description Too Many Requests */
             429: {
                 headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -807,7 +903,7 @@ export interface operations {
             };
         };
     };
-    billing_status_api_v1_billing_status_get: {
+    get_billing_status: {
         parameters: {
             query?: never;
             header?: never;
@@ -828,6 +924,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -836,24 +934,6 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Too Many Requests */
-            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -872,7 +952,7 @@ export interface operations {
             };
         };
     };
-    sync_billing_api_v1_billing_sync_post: {
+    sync_billing: {
         parameters: {
             query?: never;
             header?: never;
@@ -893,6 +973,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -908,18 +990,11 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
             /** @description Too Many Requests */
             429: {
                 headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -937,7 +1012,74 @@ export interface operations {
             };
         };
     };
-    diagnostics_access_api_v1_diagnostics_access_get: {
+    receive_csp_reports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description One browser's reports. Reports of another type in a batch are skipped. */
+        requestBody: {
+            content: {
+                "application/csp-report": {
+                    "csp-report": Record<string, never>;
+                };
+                "application/reports+json": {
+                    body?: Record<string, never>;
+                    type?: string;
+                }[];
+            };
+        };
+        responses: {
+            /** @description Received. Nothing is returned, whatever the reports held. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is not JSON, is not a CSP report, or ended before it was complete. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is larger than 262,144 bytes. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The body is neither application/reports+json nor application/csp-report. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This instance has read its reports for the minute. */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_diagnostics_access: {
         parameters: {
             query?: never;
             header?: never;
@@ -958,6 +1100,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -984,7 +1128,7 @@ export interface operations {
             };
         };
     };
-    list_integrations_api_v1_diagnostics_integrations_get: {
+    list_integrations: {
         parameters: {
             query?: never;
             header?: never;
@@ -1005,6 +1149,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1029,15 +1175,6 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too Many Requests */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
             /** @description Service Unavailable */
             503: {
                 headers: {
@@ -1049,7 +1186,7 @@ export interface operations {
             };
         };
     };
-    run_check_api_v1_diagnostics_integrations__key__check_post: {
+    run_integration_check: {
         parameters: {
             query?: never;
             header?: never;
@@ -1072,6 +1209,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1108,6 +1247,8 @@ export interface operations {
             /** @description Too Many Requests */
             429: {
                 headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1125,7 +1266,7 @@ export interface operations {
             };
         };
     };
-    personal_entitlement_api_v1_entitlement_get: {
+    get_entitlement: {
         parameters: {
             query?: never;
             header?: never;
@@ -1146,6 +1287,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1172,7 +1315,7 @@ export interface operations {
             };
         };
     };
-    health_api_v1_health_get: {
+    get_health: {
         parameters: {
             query?: never;
             header?: never;
@@ -1192,7 +1335,7 @@ export interface operations {
             };
         };
     };
-    llm_check_api_v1_llm_check_post: {
+    run_llm_check: {
         parameters: {
             query?: never;
             header?: never;
@@ -1213,6 +1356,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1240,6 +1385,8 @@ export interface operations {
             /** @description Too Many Requests */
             429: {
                 headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1257,7 +1404,7 @@ export interface operations {
             };
         };
     };
-    me_api_v1_me_get: {
+    get_me: {
         parameters: {
             query?: never;
             header?: never;
@@ -1278,6 +1425,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1304,7 +1453,7 @@ export interface operations {
             };
         };
     };
-    organization_entitlement_api_v1_orgs__org_id__entitlement_get: {
+    get_org_entitlement: {
         parameters: {
             query?: never;
             header?: never;
@@ -1328,6 +1477,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1372,7 +1523,7 @@ export interface operations {
             };
         };
     };
-    org_pro_insight_api_v1_orgs__org_id__pro_insight_get: {
+    get_org_pro_insight: {
         parameters: {
             query?: never;
             header?: never;
@@ -1396,6 +1547,178 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_org_projects: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPage"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    create_org_project: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional: 1 to 255 visible ASCII characters (a UUID, say), new for each create. Sent again with the same request within 24 hours, it gets the first response back, with `Idempotent-Replayed: true`, and nothing more is created; with a different request it is refused (422), and while the first is still running, so is the retry (409). A request that failed stored nothing: sent again, it runs again. */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    /** @description `true` when this is the stored response of an earlier request with the same `Idempotency-Key`: the create took effect then, and nothing was created now. */
+                    "Idempotent-Replayed"?: "true";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1441,6 +1764,8 @@ export interface operations {
             /** @description Too Many Requests */
             429: {
                 headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1458,17 +1783,143 @@ export interface operations {
             };
         };
     };
-    list_org_api_v1_orgs__org_id__projects_get: {
+    delete_org_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    get_pro_insight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProInsight"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_projects: {
         parameters: {
             query?: {
                 limit?: number;
                 cursor?: string | null;
             };
             header?: never;
-            path: {
-                /** @description Clerk organization ID */
-                org_id: string;
-            };
+            path?: never;
             cookie?: never;
         };
         requestBody?: never;
@@ -1494,6 +1945,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1502,15 +1955,6 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Not Found */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1538,14 +1982,14 @@ export interface operations {
             };
         };
     };
-    create_org_api_v1_orgs__org_id__projects_post: {
+    create_project: {
         parameters: {
             query?: never;
-            header?: never;
-            path: {
-                /** @description Clerk organization ID */
-                org_id: string;
+            header?: {
+                /** @description Optional: 1 to 255 visible ASCII characters (a UUID, say), new for each create. Sent again with the same request within 24 hours, it gets the first response back, with `Idempotent-Replayed: true`, and nothing more is created; with a different request it is refused (422), and while the first is still running, so is the retry (409). A request that failed stored nothing: sent again, it runs again. */
+                "Idempotency-Key"?: string | null;
             };
+            path?: never;
             cookie?: never;
         };
         requestBody: {
@@ -1557,6 +2001,8 @@ export interface operations {
             /** @description Successful Response */
             201: {
                 headers: {
+                    /** @description `true` when this is the stored response of an earlier request with the same `Idempotency-Key`: the create took effect then, and nothing was created now. */
+                    "Idempotent-Replayed"?: "true";
                     [name: string]: unknown;
                 };
                 content: {
@@ -1575,156 +2021,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ValidationProblem"];
-                };
-            };
-            /** @description Too Many Requests */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    delete_org_api_v1_orgs__org_id__projects__project_id__delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-                /** @description Clerk organization ID */
-                org_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ValidationProblem"];
-                };
-            };
-            /** @description Too Many Requests */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    pro_insight_api_v1_pro_insight_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProInsight"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1749,161 +2047,6 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too Many Requests */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    list_personal_api_v1_projects_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-                cursor?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ProjectPage"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ValidationProblem"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    create_personal_api_v1_projects_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ProjectCreate"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Project"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -1916,6 +2059,8 @@ export interface operations {
             /** @description Too Many Requests */
             429: {
                 headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1933,7 +2078,7 @@ export interface operations {
             };
         };
     };
-    delete_personal_api_v1_projects__project_id__delete: {
+    delete_project: {
         parameters: {
             query?: never;
             header?: never;
@@ -1954,6 +2099,8 @@ export interface operations {
             /** @description Unauthorized */
             401: {
                 headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -1990,6 +2137,8 @@ export interface operations {
             /** @description Too Many Requests */
             429: {
                 headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {
@@ -2007,7 +2156,7 @@ export interface operations {
             };
         };
     };
-    ready_api_v1_ready_get: {
+    get_readiness: {
         parameters: {
             query?: never;
             header?: never;
@@ -2036,14 +2185,21 @@ export interface operations {
             };
         };
     };
-    clerk_webhook_api_v1_webhooks_clerk_post: {
+    receive_clerk_webhook: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description A Clerk event. Its Svix signature headers sign these exact bytes. */
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2074,14 +2230,21 @@ export interface operations {
             };
         };
     };
-    stripe_webhook_api_v1_webhooks_stripe_post: {
+    receive_stripe_webhook: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description A Stripe event. The `Stripe-Signature` header signs these exact bytes. */
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
