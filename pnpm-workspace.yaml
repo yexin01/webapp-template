@@ -1,2 +1,10 @@
 packages:
   - "apps/web"
+
+# pnpm's settings (pnpm 10). The overrides and the install-script allowlist stay in the root package.json.
+#
+# A release is installed only once it is 15 days old (21600 minutes), transitive dependencies included (SEC-04):
+# what pnpm adds to pnpm-lock.yaml when it resolves a version. A version the lockfile already holds is not
+# checked again. An exception, such as a security fix younger than that, goes into minimumReleaseAgeExclude as
+# name@version, with its reason, and is recorded as a decision.
+minimumReleaseAge: 21600

@@ -14,8 +14,11 @@ const store = path.join(repo, "node_modules", ".pnpm");
 // list is explicit, so a new dependency with a script does not run it until it is added here and there.
 // To allow one: add its name to both package.json and ALLOWED, with what breaks without it.
 const ALLOWED = {};
-// Dependencies that declare an install script and run none, with why nothing needs it.
+// Dependencies that declare an install script and run none, with why nothing needs it. package.json lists the
+// same names in pnpm.ignoredBuiltDependencies, so pnpm's install names only the scripts nobody decided about.
 const BLOCKED = {
+  "browser-tabs-lock":
+    "@clerk/clerk-js depends on it, a development dependency that only pins the clerk-js the browser loads (apps/web/package.json): nothing imports or builds it. The script prints a thank-you message.",
   "core-js": "posthog-js depends on it; the script prints a funding notice and writes a small file in the temporary folder so that it shows once.",
   esbuild:
     "Reached through the Vercel CLI (tsx, @vercel/node). The script puts the native binary in place of the JavaScript launcher, a speed-up, and fetches the binary from npm when its platform package is missing; the lockfile installs that package.",
@@ -50,12 +53,31 @@ function declaredScripts(storeDir) {
 
 const nameOf = (id) => id.slice(0, id.lastIndexOf("@"));
 
+// The settings with which pnpm 10 lets a dependency's install script run (DEPS_BUILD_CONFIG_KEYS in pnpm's
+// config reader). pnpm-workspace.yaml overrides the pnpm field of package.json; .npmrc files and the environment
+// count only when neither sets one, which the allowlist in package.json rules out.
+const BUILD_SETTINGS = ["allowBuilds", "dangerouslyAllowAllBuilds", "neverBuiltDependencies", "onlyBuiltDependencies", "onlyBuiltDependenciesFile"];
+
 test("the allowlist of dependencies that may run an install script is explicit, sorted, and every entry has a reason", () => {
   const allowlist = manifest.pnpm?.onlyBuiltDependencies;
-  assert.ok(Array.isArray(allowlist), "pnpm.onlyBuiltDependencies is missing: without it pnpm runs the install script of every dependency");
+  assert.ok(Array.isArray(allowlist), "pnpm.onlyBuiltDependencies is missing: without it a pnpm configuration elsewhere (.npmrc, the environment) decides which install scripts run");
   assert.deepEqual(allowlist, [...allowlist].sort(), "keep the list sorted");
   assert.deepEqual(allowlist, Object.keys(ALLOWED).sort(), "package.json and ALLOWED in this test list the same names, each with a reason");
+  assert.deepEqual(manifest.pnpm?.ignoredBuiltDependencies, Object.keys(BLOCKED).sort(), "pnpm.ignoredBuiltDependencies (package.json, sorted) and BLOCKED in this test list the same names");
   for (const [name, reason] of Object.entries({ ...ALLOWED, ...BLOCKED })) assert.ok(reason.length > 20, `${name} needs its reason`);
+});
+
+test("only the allowlist decides which install scripts run: no other setting in package.json or pnpm-workspace.yaml", () => {
+  const others = BUILD_SETTINGS.filter((key) => key !== "onlyBuiltDependencies" && manifest.pnpm?.[key] !== undefined);
+  assert.deepEqual(others, [], "package.json's pnpm field lets install scripts run outside pnpm.onlyBuiltDependencies");
+  const workspace = readFileSync(path.join(repo, "pnpm-workspace.yaml"), "utf8");
+  const keys = [...workspace.matchAll(/^["']?([A-Za-z][\w-]*)["']?[ \t]*:/gm)].map((match) => match[1]);
+  assert.ok(keys.includes("packages"), "pnpm-workspace.yaml was not read: its packages key is missing");
+  assert.deepEqual(
+    keys.filter((key) => BUILD_SETTINGS.includes(key)),
+    [],
+    "pnpm-workspace.yaml sets which install scripts run, over package.json (for example what `pnpm approve-builds` writes): decide in pnpm.onlyBuiltDependencies and this test instead",
+  );
 });
 
 test("every entry of this test is still in the lockfile", () => {
@@ -91,9 +113,11 @@ test("the scan sees a preinstall, install or postinstall script and a binding.gy
   assert.deepEqual(declaredScripts(dir), ["@scope/b@1.0.0", "a@1.0.0", "c@1.0.0", "d@1.0.0"]);
 });
 
-// The pinned pnpm honors the field: a local dependency whose postinstall writes a file is installed without
-// and with the empty allowlist. This is the pnpm on PATH, not Vercel's installer (NOT VERIFIED there).
-test("pnpm skips a dependency's install script when the allowlist is empty, and runs it without one", (t) => {
+// The pinned pnpm honors the field: a local dependency whose postinstall writes a file is installed with an
+// allowlist that names it and with the empty one. Each project names the pinned pnpm the way the repository
+// does (packageManager, and for pnpm 9 the switch of .npmrc), so an older pnpm on PATH hands the install to it.
+// This is not Vercel's installer (NOT VERIFIED there).
+test("the pinned pnpm runs a dependency's install script only when the allowlist names it", (t) => {
   const pnpm = spawnSync("pnpm", ["--version"], { encoding: "utf8", shell: process.platform === "win32" });
   if (pnpm.status !== 0) return t.skip("pnpm is not installed");
   const dir = mkdtempSync(path.join(tmpdir(), "install-scripts-"));
@@ -110,14 +134,28 @@ test("pnpm skips a dependency's install script when the allowlist is empty, and 
     mkdirSync(folder);
     writeFileSync(
       path.join(folder, "package.json"),
-      JSON.stringify({ name: project, version: "1.0.0", private: true, dependencies: { "script-probe-dependency": "file:../dep" }, ...(pnpmField && { pnpm: pnpmField }) }),
+      JSON.stringify({
+        name: project,
+        version: "1.0.0",
+        private: true,
+        packageManager: manifest.packageManager,
+        dependencies: { "script-probe-dependency": "file:../dep" },
+        ...(pnpmField && { pnpm: pnpmField }),
+      }),
     );
-    const result = spawnSync("pnpm", ["install", "--offline", "--ignore-workspace", "--no-frozen-lockfile", "--reporter=silent"], { cwd: folder, env, encoding: "utf8", shell: process.platform === "win32" });
+    writeFileSync(path.join(folder, ".npmrc"), "manage-package-manager-versions=true\n");
+    const options = { cwd: folder, env, encoding: "utf8", shell: process.platform === "win32" };
+    const version = spawnSync("pnpm", ["--version"], options);
+    assert.equal(`pnpm@${version.stdout.trim()}`, manifest.packageManager, `${project}: another pnpm than the pinned one would install:\n${version.stdout}${version.stderr}`);
+    const result = spawnSync("pnpm", ["install", "--offline", "--ignore-workspace", "--no-frozen-lockfile", "--reporter=silent"], options);
     assert.equal(result.status, 0, `${project}: pnpm install failed:\n${result.stdout}${result.stderr}`);
     const built = path.join(folder, "node_modules", ".pnpm", readdirSync(path.join(folder, "node_modules", ".pnpm")).find((name) => name.startsWith("script-probe-dependency")), "node_modules", "script-probe-dependency", "ran.txt");
     return existsSync(built);
   };
-  // The control: a pnpm configured to run no dependency script (ignore-scripts) would make the next line pass for nothing.
-  if (!install("control", undefined)) return t.skip("this pnpm runs no dependency install scripts, so there is nothing to block");
+  // The control: a pnpm configured to run no dependency script (ignore-scripts) would make the next lines pass for nothing.
+  // The probe is allowed by name (pnpm 9) and by its dependency path: pnpm 10.34 allows a dependency that does not
+  // come from a registry only by its path.
+  const allowed = { onlyBuiltDependencies: ["script-probe-dependency", "script-probe-dependency@file:../dep"] };
+  if (!install("allowed", allowed)) return t.skip("this pnpm runs no dependency install scripts, even allowed ones, so there is nothing to block");
   assert.equal(install("restricted", { onlyBuiltDependencies: [] }), false, "pnpm ran an install script that the empty allowlist should block");
 });

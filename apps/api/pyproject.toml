@@ -29,6 +29,7 @@ dev = [
   "squawk-cli==2.70.0",
   "pyyaml>=6,<7",
   "pytest-cov>=7.1,<8",
+  "pytest-xdist>=3.8,<3.9",
 ]
 
 [build-system]
@@ -53,7 +54,7 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "SIM", "RUF", "N", "C4", "PT", "RET"]
+select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "SIM", "RUF", "N", "C4", "PT", "RET", "PLE2502"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106", "S311", "S608", "E501"]
@@ -82,7 +83,7 @@ include_external_packages = true
 name = "The kernel never depends on feature modules or the composition root"
 type = "forbidden"
 source_modules = ["app.kernel"]
-forbidden_modules = ["app.modules", "app.bootstrap", "app.settings", "app.cli"]
+forbidden_modules = ["app.modules", "app.bootstrap", "app.settings", "app.cli", "app.doctor"]
 
 [[tool.importlinter.contracts]]
 name = "Kernel core is framework-free"
@@ -150,3 +151,9 @@ ancestors = ["app.modules"]
 [tool.uv]
 # Flat layout imported from the project directory; no build or install step.
 package = false
+# Security floors for transitive packages (SEC-04): the first fixed release of each, at least 15 days old when
+# chosen. Drop one when a direct dependency requires the fixed version itself.
+constraint-dependencies = [
+  "opentelemetry-api>=1.45.2",  # through fastapi
+  "filelock>=4.3.0",  # through pip-audit[filecache], dev only
+]

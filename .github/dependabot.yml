@@ -4,6 +4,11 @@ updates:
     directory: /
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    # pnpm installs a release only once it is 15 days old (minimumReleaseAge in pnpm-workspace.yaml, SEC-04), so
+    # Dependabot waits as long: a pull request for a younger release would fail to install. Security updates do not
+    # wait: one whose fix is younger fails until the fix is 15 days old or is excepted in pnpm-workspace.yaml.
+    cooldown:
+      default-days: 15
     groups:
       minor-and-patch:
         update-types: [minor, patch]
@@ -41,4 +46,14 @@ updates:
       # The local database runs Supabase's PostgreSQL major (17, `pnpm test:supabase`). A major moves with
       # Supabase, by hand, together with the CI service images; its data directory does not carry over.
       - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
+  # The images in .github/pins/Dockerfile, which only mirrors them for Dependabot: the gitleaks image of the
+  # pre-commit hook (and the release CI installs) and the Supabase image of `pnpm test:supabase`. A test fails
+  # until the pull request also updates the places that use them (the file lists them).
+  - package-ecosystem: docker
+    directory: /.github/pins
+    schedule: { interval: monthly }
+    ignore:
+      # As for postgres above: a major of Supabase's image moves with Supabase, by hand.
+      - dependency-name: "*supabase/postgres"
         update-types: ["version-update:semver-major"]
