@@ -309,8 +309,8 @@ if (ignoreCheck.status === 0) {
 const edits = [
   ["apps/api/app/bootstrap.py", "# new:module:imports", `from app.modules.${name}.module import ${M}Module, build_${name}\n`],
   ["apps/api/app/bootstrap.py", "    # new:module:fields", `    ${name}: ${M}Module\n`],
-  ["apps/api/app/bootstrap.py", "            # new:module:contributions", `            self.${name}.contribution,\n`],
-  ["apps/api/app/bootstrap.py", "    # new:module:build", `    ${name} = build_${name}(kernel, identity.auth)\n`],
+  // `built.add` closes the module if composition fails after it.
+  ["apps/api/app/bootstrap.py", "    # new:module:build", `    ${name} = built.add(build_${name}(kernel, identity.auth))\n`],
   ["apps/api/app/bootstrap.py", "        # new:module:container", `        ${name}=${name},\n`],
   ["apps/web/src/lib/api/client.ts", "    // new:module:client", template("web/client-methods.ts.tmpl")],
   ["apps/api/tests/integration/test_contract_conformance.py", "    # new:module:sweep", template("contract-sweep.py.tmpl")],

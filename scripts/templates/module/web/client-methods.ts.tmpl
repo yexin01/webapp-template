@@ -1,17 +1,23 @@
-    list__Module__: (orgId: string | null, cursor?: string | null) => {
+    list__Module__: (orgId: string | null, cursor?: string | null, readOptions?: ReadOptions) => {
       const query = { limit: 20, cursor: cursor || undefined };
       return send(
         orgId
-          ? client.GET("/api/v1/orgs/{org_id}/__path__", { params: { ...org(orgId), query } })
-          : client.GET("/api/v1/__path__", { params: { query } }),
+          ? client.GET("/api/v1/orgs/{org_id}/__path__", {
+              params: { ...org(orgId), query },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/__path__", { params: { query }, ...readInit(readOptions) }),
       );
     },
-    create__Entity__: (orgId: string | null, name: string) =>
-      send(
+    /** Creates one, sending `idempotencyKey` as its `Idempotency-Key`: the submission's (`submissionKeys`, API-05). */
+    create__Entity__: (orgId: string | null, name: string, idempotencyKey: string) => {
+      const header = { "Idempotency-Key": idempotencyKey };
+      return send(
         orgId
-          ? client.POST("/api/v1/orgs/{org_id}/__path__", { params: org(orgId), body: { name } })
-          : client.POST("/api/v1/__path__", { body: { name } }),
-      ),
+          ? client.POST("/api/v1/orgs/{org_id}/__path__", { params: { ...org(orgId), header }, body: { name } })
+          : client.POST("/api/v1/__path__", { params: { header }, body: { name } }),
+      );
+    },
     delete__Entity__: (orgId: string | null, id: string): Promise<void> =>
       send(
         orgId

@@ -1,15 +1,20 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import type { Schemas } from "@/lib/api/client";
+import type { ReadOptions, Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { CLERK_LOAD_BACKSTOP_MS } from "@/lib/use-resource";
+import { accessibilityFindings } from "@/ui/axe.testing";
 
 import { __Module__Panel } from "./__path__-panel";
 
 const api = {
-  list__Module__: vi.fn<(orgId: string | null, cursor?: string | null) => Promise<Schemas["__Entity__Page"]>>(),
-  create__Entity__: vi.fn<(orgId: string | null, name: string) => Promise<Schemas["__Entity__"]>>(),
+  list__Module__: vi.fn<
+    (orgId: string | null, cursor?: string | null, readOptions?: ReadOptions) => Promise<Schemas["__Entity__Page"]>
+  >(),
+  create__Entity__: vi.fn<
+    (orgId: string | null, name: string, idempotencyKey: string) => Promise<Schemas["__Entity__"]>
+  >(),
   delete__Entity__: vi.fn<(orgId: string | null, id: string) => Promise<void>>(),
 };
 
@@ -43,6 +48,8 @@ const item: Schemas["__Entity__"] = {
 const older: Schemas["__Entity__"] = { ...item, id: "00000000-0000-4000-8000-000000000002", name: "Older" };
 
 const mayAll = { create: true, delete: true };
+/** What every read sends last: the signal that stops it once the panel no longer needs it. */
+const aSignal = { signal: expect.any(AbortSignal) };
 
 /** A page as the API answers it; `can` is its decision for the caller. */
 function listing(
@@ -79,7 +86,7 @@ describe("__path__ panel", () => {
     expect(await screen.findByText("Nothing here yet")).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Name"), "First");
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(api.create__Entity__).toHaveBeenCalledWith(null, "First");
+    expect(api.create__Entity__).toHaveBeenCalledWith(null, "First", expect.any(String));
     expect(await screen.findByText("First")).toBeInTheDocument();
     expect(screen.getByLabelText("Name")).toHaveValue("");
     expect(screen.getByText("Created “First”.")).toHaveAttribute("role", "status");
@@ -107,7 +114,7 @@ describe("__path__ panel", () => {
     await userEvent.paste(fits);
     expect(input).toHaveValue(fits);
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(api.create__Entity__).toHaveBeenCalledWith(null, fits);
+    expect(api.create__Entity__).toHaveBeenCalledWith(null, fits, expect.any(String));
     await userEvent.click(input);
     await userEvent.paste("a".repeat(121));
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
@@ -211,7 +218,52 @@ describe("__path__ panel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Name must not contain NUL characters.");
     expect(screen.getByLabelText("Name")).toHaveAttribute("aria-invalid", "true");
+    // Tied to its field, so a screen reader reads it with the field.
+    expect(screen.getByLabelText("Name")).toHaveAccessibleDescription("Name must not contain NUL characters.");
     expect(screen.getByLabelText("Name")).toHaveValue("First");
+  });
+
+  it("shows what the server says about the name next to the field, and anything else as the form's message", async () => {
+    /** A 422 as the API sends it: its generic message, and what was wrong with one field. */
+    const rejected = (field: string, message: string) =>
+      new ApiError(422, "VALIDATION_FAILED", "The request body or parameters are invalid.", "req_1", {
+        fieldErrors: [{ location: "body", field, message, type: "value_error" }],
+      });
+    api.create__Entity__
+      .mockRejectedValueOnce(rejected("name", "String should have at most 120 characters"))
+      .mockRejectedValueOnce(rejected("colour", "Extra inputs are not permitted"));
+    render(<__Module__Panel />);
+    const input = await screen.findByLabelText("Name");
+    await userEvent.type(input, "First");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("String should have at most 120 characters");
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveAccessibleDescription("String should have at most 120 characters");
+    expect(input).toHaveValue("First");
+
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("Extra inputs are not permitted")).toHaveAttribute("role", "alert");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(input).toHaveValue("First");
+  });
+
+  it("sends the same Idempotency-Key for the same name after a failure, and a new one once it was created (API-05)", async () => {
+    api.create__Entity__.mockRejectedValueOnce(ApiError.timeout());
+    render(<__Module__Panel />);
+    const input = await screen.findByLabelText("Name");
+    await userEvent.type(input, "First");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Temporarily unavailable");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("First")).toBeInTheDocument();
+    await userEvent.type(input, "First");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(api.create__Entity__).toHaveBeenCalledTimes(3));
+    const [first, retry, next] = api.create__Entity__.mock.calls.map((call) => call[2]);
+    expect(first).toEqual(expect.any(String));
+    expect(retry).toBe(first);
+    expect(next).not.toBe(first);
   });
 
   it("rejects an empty name without calling the API", async () => {
@@ -284,7 +336,7 @@ describe("__path__ panel", () => {
     inOrganization();
     rerender(<__Module__Panel />);
     await waitFor(() => expect(api.list__Module__).toHaveBeenCalledOnce());
-    expect(api.list__Module__).toHaveBeenCalledWith("org_1");
+    expect(api.list__Module__).toHaveBeenCalledWith("org_1", null, aSignal);
   });
 
   it("shows nothing of the previous organization's after a switch", async () => {
@@ -301,7 +353,7 @@ describe("__path__ panel", () => {
     expect(await screen.findByText("Older")).toBeInTheDocument();
     expect(screen.queryByText("First")).toBeNull();
     expect(screen.getByLabelText("Name")).toHaveValue("");
-    expect(api.list__Module__).toHaveBeenLastCalledWith("org_2");
+    expect(api.list__Module__).toHaveBeenLastCalledWith("org_2", null, aSignal);
   });
 
   it("offers a reload instead of loading forever when Clerk never loads (§16.4)", () => {
@@ -331,7 +383,7 @@ describe("__path__ panel", () => {
     inOrganization();
     render(<__Module__Panel />);
     await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
-    expect(api.list__Module__).toHaveBeenLastCalledWith("org_1", "cursor-1");
+    expect(api.list__Module__).toHaveBeenLastCalledWith("org_1", "cursor-1", aSignal);
     expect(await screen.findByText("Older")).toBeInTheDocument();
     expect(screen.getByText("First")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
@@ -352,7 +404,7 @@ describe("__path__ panel", () => {
     expect(within(alert).getByRole("button", { name: "Try again" })).toHaveFocus();
     await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Older")).toBeInTheDocument();
-    expect(api.list__Module__).toHaveBeenLastCalledWith("org_1");
+    expect(api.list__Module__).toHaveBeenLastCalledWith("org_1", null, aSignal);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -404,5 +456,195 @@ describe("__path__ panel", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Only admins can delete.");
     expect(screen.getByText("First")).toBeInTheDocument();
     expect(screen.getByLabelText("Name")).not.toHaveAttribute("aria-invalid");
+  });
+
+  it("has no accessibility violation in the states it can be in (FE-01)", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const expectAccessible = async (container: Element) =>
+      expect(await accessibilityFindings(container)).toEqual([]);
+
+    // Loading, a failed first page, and empty: each is its own mount.
+    api.list__Module__.mockReturnValueOnce(new Promise(() => undefined));
+    const loading = render(<__Module__Panel />);
+    expect(screen.getByText("Loading __label__…")).toBeInTheDocument();
+    await expectAccessible(loading.container);
+    loading.unmount();
+
+    api.list__Module__.mockRejectedValueOnce(ApiError.network());
+    const failed = render(<__Module__Panel />);
+    expect(await screen.findByText("Temporarily unavailable")).toBeInTheDocument();
+    await expectAccessible(failed.container);
+    failed.unmount();
+
+    api.list__Module__.mockResolvedValueOnce(listing([]));
+    const empty = render(<__Module__Panel />);
+    expect(await screen.findByText("Nothing here yet")).toBeInTheDocument();
+    await expectAccessible(empty.container);
+    empty.unmount();
+
+    // A list with Load more, then a field error, a failed action, and a delete under way, on the same mount.
+    api.list__Module__.mockResolvedValue(listing([item], "cursor-1"));
+    const { container } = render(<__Module__Panel />);
+    expect(await screen.findByText("First")).toBeInTheDocument();
+    await expectAccessible(container);
+
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("1 to 120 characters");
+    await expectAccessible(container);
+
+    api.delete__Entity__.mockRejectedValueOnce(new ApiError(403, "FORBIDDEN", "Only admins can delete.", null));
+    await userEvent.click(screen.getByRole("button", { name: "Delete First" }));
+    expect(await screen.findByText("Not allowed")).toBeInTheDocument();
+    await expectAccessible(container);
+
+    api.delete__Entity__.mockReturnValueOnce(new Promise(() => undefined));
+    await userEvent.click(screen.getByRole("button", { name: "Delete First" }));
+    expect(await screen.findByRole("button", { name: "Deleting… First" })).toBeDisabled();
+    await expectAccessible(container);
+  });
+});
+
+describe("__path__ panel retries, focus, and failure isolation", () => {
+  it("offers to try Load more again after a failure, and keeps focus in the list when it recovers", async () => {
+    api.list__Module__
+      .mockResolvedValueOnce(listing([item], "cursor-1"))
+      .mockRejectedValueOnce(ApiError.network())
+      .mockResolvedValueOnce(listing([older]));
+    inOrganization();
+    render(<__Module__Panel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Temporarily unavailable");
+    // The server did not refuse the cursor, so Load more stays as well.
+    expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument();
+
+    within(alert).getByRole("button", { name: "Try again" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(await screen.findByText("Older")).toBeInTheDocument();
+    expect(api.list__Module__).toHaveBeenLastCalledWith("org_1", "cursor-1", aSignal);
+    expect(screen.queryByRole("alert")).toBeNull();
+    // Try again went with its error: focus goes to the first item loaded.
+    expect(screen.getByRole("button", { name: "Delete Older" })).toHaveFocus();
+  });
+
+  it("returns focus to Create once the item is created", async () => {
+    let answer: (created: Schemas["__Entity__"]) => void = () => undefined;
+    api.create__Entity__.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    render(<__Module__Panel />);
+    await userEvent.type(await screen.findByLabelText("Name"), "First");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(screen.getByRole("button", { name: "Creating…" })).toBeDisabled();
+    // Chromium drops focus to the page when the focused button is disabled; jsdom leaves it there.
+    document.documentElement.focus();
+
+    await act(async () => answer(item));
+    expect(screen.getByRole("button", { name: "Create" })).toHaveFocus();
+    expect(screen.getByText("Created “First”.")).toHaveAttribute("role", "status");
+  });
+
+  it("clears the name error, an earlier failure, and the last announcement when a Create starts", async () => {
+    let answer: (created: Schemas["__Entity__"]) => void = () => undefined;
+    api.list__Module__.mockResolvedValue(listing([older]));
+    api.delete__Entity__.mockRejectedValueOnce(new ApiError(403, "FORBIDDEN", "Only admins can delete.", null));
+    api.create__Entity__.mockResolvedValueOnce(item).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(<__Module__Panel />);
+    const input = await screen.findByLabelText("Name");
+    const status = () => screen.getAllByRole("status").find((element) => element.tagName === "P");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    await userEvent.click(screen.getByRole("button", { name: "Delete Older" }));
+    expect(await screen.findByText("Not allowed")).toBeInTheDocument();
+
+    await userEvent.type(input, "First");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("First")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(input).not.toHaveAttribute("aria-invalid");
+    expect(status()).toHaveTextContent("Created “First”.");
+
+    // The same words again are read again: the live region is empty while the next Create runs.
+    await userEvent.type(input, "First");
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(status()).toBeEmptyDOMElement();
+    await act(async () => answer({ ...item, id: "00000000-0000-4000-8000-000000000003" }));
+    expect(status()).toHaveTextContent("Created “First”.");
+  });
+
+  it("moves focus to the item before when the last is deleted, and empties the live region while a delete runs", async () => {
+    let finish: () => void = () => undefined;
+    api.list__Module__.mockResolvedValue(listing([item, older]));
+    api.delete__Entity__
+      .mockResolvedValueOnce(undefined)
+      .mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve)));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    inOrganization();
+    render(<__Module__Panel />);
+    const status = () => screen.getAllByRole("status").find((element) => element.tagName === "P");
+    (await screen.findByRole("button", { name: "Delete Older" })).focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByText("Older")).toBeNull());
+    expect(screen.getByRole("button", { name: "Delete First" })).toHaveFocus();
+    expect(status()).toHaveTextContent("Deleted “Older”.");
+
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Deleting… First" })).toBeDisabled();
+    expect(status()).toBeEmptyDOMElement();
+    await act(async () => finish());
+    expect(status()).toHaveTextContent("Deleted “First”.");
+  });
+
+  it("shows a message in its place when it fails to render, keeps the rest of the page, and recovers (FE-08)", async () => {
+    // React logs every error that a boundary catches.
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // An answer the panel cannot render: items that are not a list.
+    api.list__Module__
+      .mockResolvedValueOnce({ ...listing([]), items: 42 } as unknown as Schemas["__Entity__Page"])
+      .mockResolvedValueOnce(listing([item]));
+    render(
+      <main>
+        <h1>Dashboard</h1>
+        <__Module__Panel />
+      </main>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Something went wrong");
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("First")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("__path__ panel stops the reads it no longer needs", () => {
+  it("aborts the previous tenant's list after a switch, and a Load more once it leaves the page, and shows no error", async () => {
+    /** A page that never comes by itself, and fails with its signal's reason once that is aborted, as the client's reads do. */
+    const untilAborted = (_orgId: string | null, _cursor?: string | null, readOptions?: ReadOptions) =>
+      new Promise<Schemas["__Entity__Page"]>((_resolve, reject) => {
+        const signal = readOptions?.signal;
+        if (!signal) reject(new Error("the panel sent no signal"));
+        else signal.addEventListener("abort", () => reject(signal.reason));
+      });
+    const signalOf = (index: number) => api.list__Module__.mock.calls[index]?.[2]?.signal;
+    api.list__Module__
+      .mockImplementationOnce(untilAborted)
+      .mockResolvedValueOnce(listing([older], "cursor-1"))
+      .mockImplementationOnce(untilAborted);
+    inOrganization();
+    const { rerender, unmount } = render(<__Module__Panel />);
+    expect(signalOf(0)?.aborted).toBe(false);
+
+    clerk.organization = { id: "org_2", name: "Globex" };
+    rerender(<__Module__Panel />);
+    expect(signalOf(0)?.aborted).toBe(true);
+    expect(await screen.findByText("Older")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(api.list__Module__).toHaveBeenLastCalledWith("org_2", "cursor-1", aSignal);
+    expect(signalOf(2)?.aborted).toBe(false);
+    unmount();
+    expect(signalOf(2)?.aborted).toBe(true);
   });
 });

@@ -10,7 +10,9 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
+from app.kernel.http.agent_tools import AgentTool
 from app.kernel.http.auth import AuthDeps, requires
+from app.kernel.http.idempotency import IdempotentCreate, IdempotentCreates, idempotency_responses
 from app.kernel.http.schemas import StrictInput, errors
 from app.kernel.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, decode_cursor, encode_cursor
 from app.kernel.request_context import request_id_var
@@ -26,12 +28,16 @@ from app.modules.__module__.service import __Module__Service
 
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 Cursor = Annotated[str | None, Query(max_length=200)]
-ERRORS = errors(401, 403, 404, 503)
-# A cursor or a name the domain refuses is a 400 (the request body and query are validated first, as 422).
-REFUSABLE_ERRORS = errors(400, 401, 403, 404, 503)
-# A write is also refused when its user sent too many (SEC-09).
-WRITE_ERRORS = errors(401, 403, 404, 429, 503)
-REFUSABLE_WRITE_ERRORS = errors(400, 401, 403, 404, 429, 503)
+# The errors each operation can answer (besides 422, and the 413 and 500 of any operation), and no others, so a client
+# generated from the document handles only what can happen. A cursor or a name the domain refuses is a 400 (the
+# request body and query are validated first, as 422). A write is also refused when its user sent too many (SEC-09).
+# Only an item to delete can be missing in the personal context; an organization route also answers 404 to a
+# caller who is not a member (TEN-05). A create also answers what its optional Idempotency-Key adds: the replay header
+# on its 201, and a 409 while the same key is still in flight (idempotency_responses).
+PAGE_ERRORS = errors(400, 401, 403, 503)
+CREATE_ERRORS = errors(400, 401, 403, 429, 503)
+DELETE_ERRORS = errors(401, 403, 404, 429, 503)
+NOT_A_MEMBER = errors(404)
 
 
 class __Entity__(BaseModel):
@@ -66,7 +72,68 @@ class __Entity__Create(StrictInput):
     name: str = Field(min_length=1, max_length=MAX_NAME_LENGTH)
 
 
-def build_router(service: __Module__Service, auth: AuthDeps, request_transaction: Any, write_limit: Any) -> APIRouter:
+def page(service: __Module__Service, ctx: TenantContext, limit: int, cursor: str | None) -> __Entity__Page:
+    """One page of the context's __label__, newest first, and what the caller may do there.
+
+    The answer of the list routes and of the agent tool (``build_tools``)."""
+    records = service.list(ctx, limit, decode_cursor(cursor))
+    last = records[-1] if len(records) == limit else None
+    can = service.capabilities(ctx)
+    return __Entity__Page(
+        items=[__Entity__.from_record(r) for r in records],
+        next_cursor=encode_cursor(last.created_at, last.id) if last else None,
+        can=__Entity__Capabilities(create=can.create, delete=can.delete),
+    )
+
+
+class List__Module__Arguments(StrictInput):
+    # The bounds of the list routes: the {org_id} path parameter (identity's AuthDeps), limit and cursor.
+    org_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=80,
+        description="An organization ID (list_organizations); without it, your own __label__",
+    )
+    limit: int = Field(default=DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE, description="The most __label__ to return")
+    cursor: str | None = Field(default=None, max_length=200, description="next_cursor from the previous page")
+
+
+def build_tools(service: __Module__Service) -> list[AgentTool]:
+    """What this module offers to AI agents (DEC-016): the read of its list routes, through the same use case.
+
+    Served only while MCP_ENABLED is true. The tool's scope is its permission's name, which a client asks for when a
+    call needs it; create it in Clerk as a custom scope (docs/integrations.md, "MCP clients"):
+
+        __entity__:read
+    """
+
+    def list___module__(ctx: TenantContext, args: List__Module__Arguments) -> __Entity__Page:
+        return page(service, ctx, args.limit, args.cursor)
+
+    return [
+        AgentTool(
+            name="list___module__",
+            title="List __label__",
+            description=(
+                "The __label__ you may read, newest first, one page at a time: "
+                "your personal ones without org_id, an organization's with one. "
+                "Pass next_cursor as cursor for the next page."
+            ),
+            input=List__Module__Arguments,
+            output=__Entity__Page,
+            requirement=__ENTITY___READ,
+            run=list___module__,
+        )
+    ]
+
+
+def build_router(
+    service: __Module__Service,
+    auth: AuthDeps,
+    request_transaction: Any,
+    write_limit: Any,
+    idempotent_creates: IdempotentCreates,
+) -> APIRouter:
     # Database-only: each request is one request-scoped transaction. The token is verified before
     # the request takes an admission place, and a write is counted against the user's
     # WRITES_PER_USER_PER_MINUTE once it has one: a burst queues at the gate, not on threads.
@@ -76,66 +143,66 @@ def build_router(service: __Module__Service, auth: AuthDeps, request_transaction
     )
     Personal = Annotated[TenantContext, Depends(auth.personal)]
     Organization = Annotated[TenantContext, Depends(auth.organization)]
+    # A create sent again with the same Idempotency-Key takes effect once (API-05). It runs in the request transaction
+    # (above), which the use case must not release before it returns.
+    Idempotent = Annotated[IdempotentCreate, Depends(idempotent_creates.dependency)]
 
-    def page(ctx: TenantContext, limit: int, cursor: str | None) -> __Entity__Page:
-        records = service.list(ctx, limit, decode_cursor(cursor))
-        last = records[-1] if len(records) == limit else None
-        can = service.capabilities(ctx)
-        return __Entity__Page(
-            items=[__Entity__.from_record(r) for r in records],
-            next_cursor=encode_cursor(last.created_at, last.id) if last else None,
-            can=__Entity__Capabilities(create=can.create, delete=can.delete),
-        )
-
+    # Each handler's name is its operation ID in the OpenAPI document, and its docstring the operation's description.
     @router.get(
-        "/__path__", response_model=__Entity__Page, responses=REFUSABLE_ERRORS, dependencies=[requires(__ENTITY___READ)]
+        "/__path__", response_model=__Entity__Page, responses=PAGE_ERRORS, dependencies=[requires(__ENTITY___READ)]
     )
-    def list___module___personal(ctx: Personal, limit: Limit = DEFAULT_PAGE_SIZE, cursor: Cursor = None) -> __Entity__Page:
-        return page(ctx, limit, cursor)
+    def list___module__(ctx: Personal, limit: Limit = DEFAULT_PAGE_SIZE, cursor: Cursor = None) -> __Entity__Page:
+        """List the caller's personal __label__, newest first, one page at a time."""
+        return page(service, ctx, limit, cursor)
 
     @router.post(
         "/__path__",
         response_model=__Entity__,
         status_code=201,
-        responses=REFUSABLE_WRITE_ERRORS,
+        responses={**CREATE_ERRORS, **idempotency_responses()},
         dependencies=[requires(__ENTITY___CREATE)],
     )
-    def create___entity___personal(body: __Entity__Create, ctx: Personal) -> __Entity__:
-        return __Entity__.from_record(service.create(ctx, body.name))
+    def create___entity__(body: __Entity__Create, ctx: Personal, idempotent: Idempotent) -> __Entity__ | Response:
+        """Create one of the caller's personal __label__."""
+        return idempotent.run(ctx, lambda: __Entity__.from_record(service.create(ctx, body.name)))
 
     @router.delete(
-        "/__path__/{item_id}", status_code=204, responses=WRITE_ERRORS, dependencies=[requires(__ENTITY___DELETE)]
+        "/__path__/{item_id}", status_code=204, responses=DELETE_ERRORS, dependencies=[requires(__ENTITY___DELETE)]
     )
-    def delete___entity___personal(item_id: UUID, ctx: Personal) -> Response:
+    def delete___entity__(item_id: UUID, ctx: Personal) -> Response:
+        """Delete one of the caller's personal __label__."""
         service.delete(ctx, item_id, request_id_var.get())
         return Response(status_code=204)
 
     @router.get(
         "/orgs/{org_id}/__path__",
         response_model=__Entity__Page,
-        responses=REFUSABLE_ERRORS,
+        responses={**PAGE_ERRORS, **NOT_A_MEMBER},
         dependencies=[requires(__ENTITY___READ)],
     )
-    def list___module___org(ctx: Organization, limit: Limit = DEFAULT_PAGE_SIZE, cursor: Cursor = None) -> __Entity__Page:
-        return page(ctx, limit, cursor)
+    def list_org___module__(ctx: Organization, limit: Limit = DEFAULT_PAGE_SIZE, cursor: Cursor = None) -> __Entity__Page:
+        """List the organization's __label__, newest first, one page at a time."""
+        return page(service, ctx, limit, cursor)
 
     @router.post(
         "/orgs/{org_id}/__path__",
         response_model=__Entity__,
         status_code=201,
-        responses=REFUSABLE_WRITE_ERRORS,
+        responses={**CREATE_ERRORS, **idempotency_responses(), **NOT_A_MEMBER},
         dependencies=[requires(__ENTITY___CREATE)],
     )
-    def create___entity___org(body: __Entity__Create, ctx: Organization) -> __Entity__:
-        return __Entity__.from_record(service.create(ctx, body.name))
+    def create_org___entity__(body: __Entity__Create, ctx: Organization, idempotent: Idempotent) -> __Entity__ | Response:
+        """Create one of the organization's __label__."""
+        return idempotent.run(ctx, lambda: __Entity__.from_record(service.create(ctx, body.name)))
 
     @router.delete(
         "/orgs/{org_id}/__path__/{item_id}",
         status_code=204,
-        responses=WRITE_ERRORS,
+        responses=DELETE_ERRORS,
         dependencies=[requires(__ENTITY___DELETE)],
     )
-    def delete___entity___org(item_id: UUID, ctx: Organization) -> Response:
+    def delete_org___entity__(item_id: UUID, ctx: Organization) -> Response:
+        """Delete one of the organization's __label__ (admins only: see `can.delete`)."""
         service.delete(ctx, item_id, request_id_var.get())
         return Response(status_code=204)
 
