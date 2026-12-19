@@ -8,7 +8,7 @@
  * that dropping a pack's lines leaves correct code.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { MarkerError, linePacks as linePacksOf, parseMarkers as parseMarkersOf, stripPacks as stripPacksOf, syntaxFor } from "./pack-markers.mjs";
@@ -200,9 +200,62 @@ function inside(root, rel) {
 // ------------------------------------------------------------------------------------------------ removal
 
 /**
+ * Refuses an `owns` entry that `ownedBy` and the deletion would read differently: it must be a normalised,
+ * repository-relative path, a folder must end in `/` (without it `ownedBy` takes the entry for one file, and the
+ * files inside would still be rewritten), and a `/` entry must be a folder.
+ */
+function checkOwnsEntry(root, pack, entry) {
+  const refuse = (why) => {
+    throw new Error(`pack "${pack}": owns entry "${entry}" ${why}`);
+  };
+  const full = inside(root, entry); // the root, an absolute path or an escape
+  if (path.posix.normalize(entry) !== entry || entry.split("/").includes("..") || entry.includes("\\")) {
+    refuse("is not a normalised repository path (no ./, .., // or backslash)");
+  }
+  if (entry.includes("*")) return;
+  let isFolder;
+  try {
+    isFolder = lstatSync(full).isDirectory();
+  } catch (error) {
+    if (error.code === "ENOENT") return; // nothing there to delete
+    throw error;
+  }
+  if (isFolder && !entry.endsWith("/")) refuse("is a folder: end it with /");
+  if (!isFolder && entry.endsWith("/")) refuse("ends with / but is not a folder");
+}
+
+/** What an `owns` entry deletes: the tracked files a glob matches, else the entry itself when it exists. */
+function ownedPaths(root, entry, files) {
+  if (entry.includes("*")) return files.filter((rel) => ownedBy(rel, [entry]));
+  return existsSync(inside(root, entry)) ? [entry] : [];
+}
+
+const packageJsonOf = (dir) => (dir === "." ? "package.json" : `${dir}/package.json`);
+
+/**
+ * Parses a JSON file that an edit rewrites. The file must already be what `JSON.stringify(data, null, 2)` writes,
+ * in its own line endings (CRLF when it holds one, else LF) with a final line ending, so the edit changes only
+ * what it names and no reformatting hides in the diff.
+ */
+function readJson(file, text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${file}: not valid JSON (${error.message})`);
+  }
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  if (JSON.stringify(data, null, 2).replace(/\n/g, eol) + eol !== text) {
+    throw new Error(`${file}: an edit would reformat the whole file; normalise it once to 2-space JSON (whitespace only) in the template`);
+  }
+  return { data, eol };
+}
+
+/**
  * What removing the packs `remove` changes in the repository at `root`, without changing anything: the owned paths
  * that exist, the tracked text files whose markers go (not the owned ones, not those on ALLOW), the variables of
- * `.env.example` that go, and the manifest's JSON edits. `packs` is the manifest, for tests.
+ * `.env.example` that go, and the manifest's JSON edits. It refuses a manifest it cannot carry out (a malformed
+ * `owns` entry, a JSON target that is not canonical). `packs` is the manifest, for tests.
  */
 export function planRemoval(root, remove, packs = PACKS) {
   const unknown = remove.filter((name) => !packs.some((p) => p.name === name));
@@ -211,10 +264,15 @@ export function planRemoval(root, remove, packs = PACKS) {
   const removed = new Set(selected.map((p) => p.name));
   const names = namesOf(packs);
   const owns = selected.flatMap((p) => p.owns);
+  for (const p of selected) for (const entry of p.owns) checkOwnsEntry(root, p.name, entry);
+  const edits = selected.flatMap((p) => p.edits);
+  for (const rel of new Set([...edits.map((edit) => edit.file), ...selected.flatMap((p) => p.npm.map(({ dir }) => packageJsonOf(dir)))])) {
+    readJson(rel, readFileSync(inside(root, rel), "utf8"));
+  }
   const files = trackedFiles(root);
   const allowed = ALLOW.map((entry) => entry.path);
 
-  const paths = [...new Set(owns.flatMap((entry) => (entry.includes("*") ? files.filter((rel) => ownedBy(rel, [entry])) : existsSync(inside(root, entry)) ? [entry] : [])))];
+  const paths = [...new Set(owns.flatMap((entry) => ownedPaths(root, entry, files)))];
 
   const rewrites = new Map();
   for (const rel of files) {
@@ -236,19 +294,14 @@ export function planRemoval(root, remove, packs = PACKS) {
     });
   }
 
-  return { remove: selected.map((p) => p.name), paths, rewrites, envNames, edits: selected.flatMap((p) => p.edits) };
+  return { remove: selected.map((p) => p.name), paths, rewrites, envNames, edits };
 }
 
-/** Edits the JSON in `text` with `change(data)` and writes it back with 2 spaces and the trailing newline it had. */
+/** Edits the canonical JSON in `text` with `change(data)` and writes it back the same way, in the file's own line endings. */
 function editJson(file, text, change) {
-  let data;
-  try {
-    data = JSON.parse(text);
-  } catch (error) {
-    throw new Error(`${file}: not valid JSON (${error.message})`);
-  }
+  const { data, eol } = readJson(file, text);
   change(data);
-  return JSON.stringify(data, null, 2) + (text.endsWith("\n") ? "\n" : "");
+  return JSON.stringify(data, null, 2).replace(/\n/g, eol) + eol;
 }
 
 function jsonEdit(edit, data) {
@@ -294,7 +347,8 @@ function removePythonDependencies(file, text, names) {
 /**
  * Carries out a plan from `planRemoval`: deletes `paths`, writes `rewrites`, applies the JSON `edits`, removes the
  * packs' npm packages from each `<dir>/package.json` and their Python packages from `apps/api/pyproject.toml`.
- * Every new text is made first, so a drifted manifest throws before anything changes. `packs` is the manifest.
+ * Every new text is made first, and no write may land inside a path being deleted, so a drifted manifest or plan
+ * throws before anything changes. `packs` is the manifest.
  */
 export function applyRemoval(root, plan, packs = PACKS) {
   const selected = packs.filter((p) => plan.remove.includes(p.name));
@@ -306,7 +360,7 @@ export function applyRemoval(root, plan, packs = PACKS) {
   const npm = new Map();
   for (const { dir, packages } of selected.flatMap((p) => p.npm)) npm.set(dir, new Set([...(npm.get(dir) ?? []), ...packages]));
   for (const [dir, packages] of npm) {
-    const file = dir === "." ? "package.json" : `${dir}/package.json`;
+    const file = packageJsonOf(dir);
     update(file, (text) =>
       editJson(file, text, (data) => {
         for (const name of packages) {
@@ -321,11 +375,13 @@ export function applyRemoval(root, plan, packs = PACKS) {
   const python = [...new Set(selected.flatMap((p) => p.python))];
   if (python.length) update("apps/api/pyproject.toml", (text) => removePythonDependencies("apps/api/pyproject.toml", text, python));
 
+  // A file of a deleted folder must not be written back; every other target is an existing tracked file.
   const targets = plan.paths.map((rel) => inside(root, rel));
   const writes = [...out].map(([rel, text]) => [inside(root, rel), text]);
-  for (const target of targets) rmSync(target, { recursive: true, force: true });
-  for (const [file, text] of writes) {
-    mkdirSync(path.dirname(file), { recursive: true });
-    writeFileSync(file, text);
+  for (const [file] of writes) {
+    const doomed = targets.find((target) => file === target || file.startsWith(target + path.sep));
+    if (doomed) throw new Error(`${path.relative(root, file)} lies inside ${path.relative(root, doomed)}, which the removal deletes`);
   }
+  for (const target of targets) rmSync(target, { recursive: true, force: true });
+  for (const [file, text] of writes) writeFileSync(file, text);
 }

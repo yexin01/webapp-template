@@ -492,7 +492,7 @@ const fixtureRepo = (t) =>
     "apps/api/app/main.py": join(["from app import core", "from app.modules.billing import router  # pack:stripe", "", "# pack:posthog:start", "import posthog", "# pack:posthog:end", ""]),
     "package.json": JSON.stringify({ name: "root", scripts: { "setup:stripe": "node a", test: "node b" }, dependencies: { "stripe-node": "1", keep: "2" } }, null, 2) + "\n",
     "apps/web/package.json": JSON.stringify({ name: "web", dependencies: { "@stripe/stripe-js": "1", react: "19" }, devDependencies: { "@types/stripe-thing": "1", typescript: "5" } }, null, 2) + "\n",
-    "config/items.json": JSON.stringify({ items: [{ id: "stripe", n: 1 }, { id: "keep" }, { id: "stripe", n: 2, extra: true }, { id: "stripe-like" }], nested: { drop: 1, keep: 2 } }) + "\n",
+    "config/items.json": JSON.stringify({ items: [{ id: "stripe", n: 1 }, { id: "keep" }, { id: "stripe", n: 2, extra: true }, { id: "stripe-like" }], nested: { drop: 1, keep: 2 } }, null, 2) + "\n",
     "apps/api/pyproject.toml": PYPROJECT,
     ".env.example": ENV,
     "README.md": "# Readme\r\nno markers\r\n",
@@ -590,4 +590,103 @@ test("applyRemoval refuses a path outside the repository", (t) => {
   for (const bad of ["../outside", ".", "", "/etc"]) {
     assert.throws(() => applyRemoval(dir, { remove: [], paths: [bad], rewrites: new Map(), envNames: [], edits: [] }), /inside the repository/, JSON.stringify(bad));
   }
+});
+
+// ------------------------------------------------------------------------------------------------ owned folders
+
+const refusesPlan = (dir, owns, reason) =>
+  assert.throws(
+    () => planRemoval(dir, ["stripe"], [pack({ name: "stripe", owns })]),
+    (error) => error instanceof Error && reason.test(error.message) && error.message.includes(owns[0]),
+    JSON.stringify(owns),
+  );
+
+test("planRemoval refuses an owns entry that says wrongly what it is, or is not a normalised path", (t) => {
+  const { dir } = repo(t, { "mod/a.py": "a\n", "mod/b.py": "b\n", "file.py": "f\n" });
+  refusesPlan(dir, ["mod"], /folder.*end it with \//); // a folder without its slash would be an exact file to ownedBy
+  refusesPlan(dir, ["file.py/"], /not a folder/);
+  for (const entry of ["./mod/", "mod/../mod/", "mod//", "../outside", "/mod/", "mod\\a.py", "", "."]) refusesPlan(dir, [entry], /normalised|inside the repository/);
+  // What it accepts: a folder with its slash, a file, a glob, and an entry for something that is not there.
+  assert.deepEqual(planRemoval(dir, ["stripe"], [pack({ name: "stripe", owns: ["mod/", "file.py", "mod/*.py", "missing/", "missing.py"] })]).paths, ["mod/", "file.py", "mod/a.py", "mod/b.py"]);
+});
+
+test("applyRemoval refuses to write inside a folder it deletes, before deleting anything", (t) => {
+  const { dir, has, read } = repo(t, {
+    "mod/a.py": "a  # pack:posthog\n",
+    "mod/b.py": "b\n",
+    "pkg/x.json": JSON.stringify({ a: 1, b: 2 }, null, 2) + "\n",
+    "pkg/package.json": JSON.stringify({ name: "pkg", dependencies: { x: "1" } }, null, 2) + "\n",
+    "pkg/y.txt": "y\n",
+    "keep.txt": "k\n",
+  });
+  // A plan from another source, or a manifest entry of the wrong kind, must not bring back a file of a deleted folder.
+  const plan = { remove: ["posthog"], paths: ["mod"], rewrites: new Map([["mod/a.py", "a\n"]]), envNames: [], edits: [] };
+  assert.throws(() => applyRemoval(dir, plan, [pack({ name: "posthog" })]), /mod\/a\.py lies inside mod, which the removal deletes/);
+  assert.ok(has("mod/b.py"), "nothing was deleted");
+  assert.equal(read("mod/a.py"), "a  # pack:posthog\n");
+
+  // An edit of a file inside an owned folder is the same mistake in the manifest.
+  const manifest = [pack({ name: "stripe", owns: ["pkg/"], edits: [{ file: "pkg/x.json", op: "deleteKeys", at: [], keys: ["a"] }] }), pack({ name: "posthog" })];
+  assert.throws(() => applyRemoval(dir, planRemoval(dir, ["stripe"], manifest), manifest), /pkg\/x\.json lies inside pkg, which the removal deletes/);
+  assert.ok(has("pkg/y.txt"), "nothing was deleted");
+  assert.equal(read("pkg/x.json"), JSON.stringify({ a: 1, b: 2 }, null, 2) + "\n");
+
+  // The same for a package.json of an npm entry.
+  const npm = [pack({ name: "stripe", owns: ["pkg/"], npm: [{ dir: "pkg", packages: ["x"] }] }), pack({ name: "posthog" })];
+  assert.throws(() => applyRemoval(dir, planRemoval(dir, ["stripe"], npm), npm), /inside pkg/);
+});
+
+test("a folder removed with a marked file inside it stays removed, and no empty folder is made for a write", (t) => {
+  const { dir, has } = repo(t, { "mod/a.py": "a  # pack:posthog\n", "mod/b.py": "b\n", "other.py": "o  # pack:posthog\n" });
+  const manifest = [pack({ name: "stripe", owns: ["mod/"] }), pack({ name: "posthog" })];
+  applyRemoval(dir, planRemoval(dir, ["stripe", "posthog"], manifest), manifest);
+  assert.ok(!has("mod"), "the folder is gone, with the file whose marker also named a removed pack");
+  assert.ok(has("other.py"));
+  assert.throws(
+    () => applyRemoval(dir, { remove: [], paths: [], rewrites: new Map([["not/there/x.py", "x"]]), envNames: [], edits: [] }),
+    /ENOENT/,
+  );
+  assert.ok(!has("not"), "a write to a missing folder fails; it does not make the folder");
+});
+
+// ------------------------------------------------------------------------------------------------ JSON targets
+
+const canonical = (data, eol = "\n") => JSON.stringify(data, null, 2).replace(/\n/g, eol) + eol;
+const DROP_A = (file) => [pack({ name: "stripe", edits: [{ file, op: "deleteKeys", at: [], keys: ["a"] }] })];
+
+test("a JSON file that is not canonical 2-space JSON is refused before anything changes", (t) => {
+  const data = { a: 1, b: [1, 2], c: { d: "e" } };
+  const files = {
+    "compact.json": JSON.stringify(data) + "\n",
+    "four-spaces.json": JSON.stringify(data, null, 4) + "\n",
+    "no-newline.json": JSON.stringify(data, null, 2),
+    "mixed.json": canonical(data).replace("\n", "\r\n"),
+    "package.json": JSON.stringify({ name: "x", dependencies: { a: "1" } }) + "\n",
+    "owned/x.txt": "x\n",
+  };
+  const { dir, has, read } = repo(t, files);
+  for (const file of ["compact.json", "four-spaces.json", "no-newline.json", "mixed.json"]) {
+    const manifest = [pack({ name: "stripe", owns: ["owned/"], edits: DROP_A(file)[0].edits })];
+    assert.throws(() => planRemoval(dir, ["stripe"], manifest), (error) => error.message.startsWith(`${file}: `) && /normalise it once to 2-space JSON \(whitespace only\) in the template/.test(error.message), file);
+    // A plan made by hand reaches applyRemoval, which refuses the same file before it deletes or writes.
+    const plan = { remove: ["stripe"], paths: ["owned/"], rewrites: new Map(), envNames: [], edits: manifest[0].edits };
+    assert.throws(() => applyRemoval(dir, plan, manifest), /normalise it once/, file);
+    assert.equal(read(file), files[file]);
+    assert.ok(has("owned/x.txt"), "nothing was deleted");
+  }
+  const npm = [pack({ name: "stripe", npm: [{ dir: ".", packages: ["a"] }] })];
+  assert.throws(() => planRemoval(dir, ["stripe"], npm), /package\.json: .*normalise it once/);
+  assert.equal(read("package.json"), files["package.json"]);
+});
+
+test("a canonical JSON file keeps its own line endings after an edit, CRLF included", (t) => {
+  const data = { a: 1, b: { c: [1, 2] } };
+  const { dir, read } = repo(t, { "crlf.json": canonical(data, "\r\n"), "lf.json": canonical(data) });
+  for (const file of ["crlf.json", "lf.json"]) {
+    const manifest = DROP_A(file);
+    applyRemoval(dir, planRemoval(dir, ["stripe"], manifest), manifest);
+  }
+  assert.equal(read("crlf.json"), canonical({ b: { c: [1, 2] } }, "\r\n"));
+  assert.ok(!/(?<!\r)\n/.test(read("crlf.json")), "every line still ends with CRLF");
+  assert.equal(read("lf.json"), canonical({ b: { c: [1, 2] } }));
 });
