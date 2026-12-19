@@ -127,21 +127,30 @@ export const ADOPTER_TEMPLATES = "scripts/templates/adopter";
 
 /**
  * The line of the adopter AGENTS.md that init-template replaces, on the first run, with the record of the
- * integrations kept (`selectionRecord`).
+ * integrations kept (`selectionRecord`, put in place by `placeRecord`).
  */
 export const RECORD_PLACEHOLDER = "<!-- integrations: written by pnpm init-template -->";
-// The record's machine-readable line: the packs kept, comma-separated, or `none`.
-const RECORD_LINE = /^<!-- packs: (.*?) -->\r?$/m;
+/**
+ * The record is a region of the root AGENTS.md: from its machine-readable line `<!-- packs: <names> -->` (the packs
+ * kept, comma-separated, or `none`) to the line `<!-- packs:end -->`. The footprint check lets the region name every
+ * pack (scripts/check-packs.mjs). Neither line is a marker, or looks like one: `packs` is not `pack`.
+ */
+export const RECORD_END = "<!-- packs:end -->";
+const RECORD_START = /^<!-- packs: (.*?) -->$/;
+const RECORD_SECTION = "## Integrations in this app";
 
 const describe = (name) => {
   const { job, provider } = PACKS.find((pack) => pack.name === name);
   return `${job} (${provider})`;
 };
 
+/** The lines of `text`, without their line endings. */
+const linesOf = (text) => text.split("\n").map((line) => line.replace(/\r$/, ""));
+
 /**
- * The record of a selection, for the adopter AGENTS.md: the machine-readable line, the tools kept and left out (job,
- * provider), where the template came from (`origin`, its clone's remote, and `commit`; null when unknown), and how to
- * add a tool back.
+ * The record of a selection, for the copy's AGENTS.md: the machine-readable line, the tools kept and left out (job,
+ * provider), where the template came from (`origin`, its clone's remote, and `commit`; null when unknown), how to
+ * add a tool back, and the line that ends the record.
  */
 export function selectionRecord({ keep, remove, origin, commit }) {
   const tools = (names) => (names.length ? names.map(describe).join("; ") : "none");
@@ -155,20 +164,60 @@ export function selectionRecord({ keep, remove, origin, commit }) {
     `- Left out: ${tools(remove)}.`,
     "",
     `To add a tool back, copy its manifest entry in \`scripts/lib/packs.mjs\`, the files it owns and its marked regions (the \`pack:<name>\` comments) from ${commit ? "that commit" : "the template"}, then run \`pnpm verify\`.`,
+    "",
+    RECORD_END,
   ].join("\n");
 }
 
 /**
+ * The record regions of `text` (an AGENTS.md), as 0-based line ranges with both ends included: a line
+ * `<!-- packs: <names> -->` to the next line `<!-- packs:end -->`. A start without an end is no region.
+ * @returns {Array<[number, number]>}
+ */
+export function recordRegions(text) {
+  const regions = [];
+  let start = -1;
+  linesOf(text).forEach((line, index) => {
+    if (start < 0) {
+      if (RECORD_START.test(line)) start = index;
+    } else if (line === RECORD_END) {
+      regions.push([start, index]);
+      start = -1;
+    }
+  });
+  return regions;
+}
+
+/**
+ * `text` (an AGENTS.md) with `record` in place, in the file's own line endings: instead of the adopter template's
+ * placeholder, else instead of an earlier record (a run that stopped part-way and is repeated), else appended in a
+ * section of its own (the template's own AGENTS.md, kept by --keep-template-material).
+ */
+export function placeRecord(text, record) {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const recordText = record.replaceAll("\n", eol);
+  if (text.includes(RECORD_PLACEHOLDER)) return text.replace(RECORD_PLACEHOLDER, () => recordText);
+  const [region] = recordRegions(text);
+  if (region) {
+    const lines = text.split("\n");
+    const [first, last] = region;
+    return [...lines.slice(0, first), recordText + (lines[last].endsWith("\r") ? "\r" : ""), ...lines.slice(last + 1)].join("\n");
+  }
+  return `${text.replace(/(?:\r?\n)+$/, "")}${eol}${eol}${RECORD_SECTION}${eol}${eol}${recordText}${eol}`;
+}
+
+/**
  * The integrations the copy at `root` has (`keep`, pack names): its AGENTS.md record when there is one (`recorded`),
- * else what its files show, for a copy initialized before the record existed or with `--keep-template-material`
- * (which keeps the template's own AGENTS.md): a pack is kept while any path it owns exists, and a pack that owns no
- * path yet counts as kept.
+ * else what its files show, for a copy without a record (initialized before the record existed, or by a
+ * --keep-template-material run that removed nothing): a pack is kept while any path it owns exists, and a pack that
+ * owns no path yet counts as kept.
  * @returns {{ keep: string[], recorded: boolean }}
  */
 export function currentSelection(root) {
   const publicNames = resolveSelection(undefined).keep;
   const agents = path.join(root, "AGENTS.md");
-  const line = existsSync(agents) ? RECORD_LINE.exec(readFileSync(agents, "utf8"))?.[1] : undefined;
+  const text = existsSync(agents) ? readFileSync(agents, "utf8") : "";
+  const line = linesOf(text).map((each) => RECORD_START.exec(each)?.[1]).find((names) => names !== undefined);
   if (line !== undefined) {
     // In manifest order; `none`, and a name the manifest does not know (an edit by hand), keep nothing.
     const names = line.split(",").map((name) => name.trim().toLowerCase());

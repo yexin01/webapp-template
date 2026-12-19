@@ -35,7 +35,9 @@
  * consistency steps are named under `--no-install`, or, when one fails, the
  * commands that finish the job are, with the removal and the record written;
  * run, they go in order, format the files whose marked regions went, and raise
- * API_VERSION when an operation left the contract.
+ * API_VERSION when an operation left the contract. The record is a region the
+ * footprint check lets name every pack; with --keep-template-material, a run
+ * that removes integrations appends it to the kept AGENTS.md.
  * The expectations come from the manifest, so they hold while its entries fill.
  *
  * In a copy that is already initialized, the renaming checks have nothing to
@@ -807,6 +809,30 @@ try {
     "the record does not say where the template came from (no git here) and how to add a tool back",
   );
   check(!record.includes("<!-- integrations:"), "the placeholder of the record is left in AGENTS.md");
+  // The record is a region, from its line to `<!-- packs:end -->`. The footprint check, run from the template on the
+  // copy as on any initialized copy, reports nothing inside it: the record names the packs kept and left out by design.
+  // (It may still report other footprints while the manifest's entries are empty, so its exit code is not asserted.)
+  const recordAt = record.split("\n");
+  const [recordFirst, recordLast] = [recordAt.indexOf(RECORD_LINE) + 1, recordAt.indexOf("<!-- packs:end -->") + 1];
+  check(recordFirst > 0 && recordLast > recordFirst, "the record in AGENTS.md does not end with <!-- packs:end --> after its line");
+  const tracked = mkdtempSync(path.join(tmpdir(), "init-template-"));
+  dirs.push(tracked);
+  cpSync(chosen, tracked, { recursive: true });
+  for (const args of [["init", "-q"], ["add", "-A"]]) execFileSync("git", args, { cwd: tracked, env: isolatedGit });
+  const footprint = spawnSync(process.execPath, [path.join(repo, "scripts/check-packs.mjs"), "--root", tracked, "--absent", CHOSEN.remove.join(",")], {
+    encoding: "utf8",
+    maxBuffer: 1 << 28,
+  });
+  const footprintLines = `${footprint.stdout}${footprint.stderr}`.split("\n");
+  check(
+    footprintLines.some((line) => /^\S+:\d+: \[/.test(line) || line.startsWith("packs: footprint clean")),
+    `the footprint check did not run over the copy (exit ${footprint.status}): ${footprintLines.slice(0, 3).join(" ")}`,
+  );
+  const inRecord = footprintLines.filter((line) => {
+    const at = Number(/^AGENTS\.md:(\d+): /.exec(line)?.[1]);
+    return at >= recordFirst && at <= recordLast;
+  });
+  check(inRecord.length === 0, `the footprint check reports the record in AGENTS.md:\n${inRecord.join("\n")}`);
   // .env comes from the trimmed .env.example, and no link points at a removed file.
   check(textIn(chosen, ".env") === textIn(chosen, ".env.example"), ".env is not a copy of the trimmed .env.example");
   for (const name of report(real)?.packs.envNames ?? []) {
@@ -941,6 +967,41 @@ try {
     ran.stdout.includes(`API_VERSION is now ${versionAfter}`) && droppedIds.every((id) => ran.stdout.includes(id)) && /Next: continue with docs\/setup\.md/.test(ran.stdout),
     `the run does not say that API_VERSION went up for ${droppedIds.join(", ")}, or what comes next:\n${ran.stdout}`,
   );
+
+  // 11g. --keep-template-material keeps the template's own AGENTS.md; a run that removes integrations appends the record
+  // to it, and from then on the record decides: the same selection changes nothing, another is refused naming it.
+  const keptOwn = copyTrackedFiles();
+  dirs.push(keptOwn);
+  const [only] = PUBLIC;
+  const keepOne = [...IDENTITY, "--keep-template-material", "--with", only, "--no-install"];
+  const keptRecordRun = init(keptOwn, keepOne, OFFLINE);
+  check(keptRecordRun.status === 0, `--keep-template-material --with ${only} failed: ${keptRecordRun.stderr.trim()}`);
+  const ownAgents = textIn(keptOwn, "AGENTS.md") ?? "";
+  const ownLines = ownAgents.trimEnd().split("\n");
+  const section = ownLines.lastIndexOf("## Integrations in this app");
+  check(
+    !ownAgents.includes("<!-- adopter-agents -->") && ownLines[0] === "# AGENTS.md" && ownAgents.includes("\nThe authoritative specification for this repository is\n"),
+    "--keep-template-material with a removal replaced the template's own AGENTS.md",
+  );
+  check(
+    section > 0 &&
+      ownLines[section + 2] === `<!-- packs: ${only} -->` &&
+      ownLines.includes(`- Included: ${tool(only)}.`) &&
+      ownLines.includes(`- Left out: ${PUBLIC.slice(1).map(tool).join("; ")}.`) &&
+      ownLines.at(-1) === "<!-- packs:end -->",
+    `the record was not appended to the kept AGENTS.md in a section of its own: ${section > 0 ? `\n${ownLines.slice(section).join("\n")}` : "no such section"}`,
+  );
+  const keptOwnState = snapshot(keptOwn);
+  const keptAgain = init(keptOwn, keepOne, OFFLINE);
+  check(
+    report(keptAgain)?.updated.length === 0 && report(keptAgain).removed.length === 0 && sameFiles(snapshot(keptOwn), keptOwnState),
+    `--keep-template-material --with ${only} again was not a no-op: ${keptAgain.stderr.trim()}`,
+  );
+  const keptOther = init(keptOwn, [...IDENTITY, "--keep-template-material", "--with", "none"]);
+  check(
+    keptOther.status === 2 && keptOther.stderr.includes(`already picked: ${only}.`) && sameFiles(snapshot(keptOwn), keptOwnState),
+    `--with none on a copy that recorded ${only} was not refused naming it, or changed files (exit ${keptOther.status}): ${keptOther.stderr.trim()}`,
+  );
 } finally {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 }
@@ -950,5 +1011,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  "init-template check passed: renamed, contacts and code owners filled, port moved, adopter policy applied once (template records removed or kept on request, neutral AGENTS.md, inherited-reference banner, template-only prose dropped, links resolve), Compose project named (an existing one kept), .env created from the example, idempotent, different re-runs refused, dry run safe, bad input rejected, punctuated names valid, adopter text kept on later runs, placeholder check enforced, part-way runs resumable, read-only targets refused up front, copies never reach back into the repository, initialized copies checked without false failures, integrations listed and picked once with --with (the template's tooling removed, the selection recorded without the origin's credentials, the same selection a no-op and another refused, part-way runs finished, consistency steps named, run in order with API_VERSION raised for a removed operation, or their failure explained).",
+  "init-template check passed: renamed, contacts and code owners filled, port moved, adopter policy applied once (template records removed or kept on request, neutral AGENTS.md, inherited-reference banner, template-only prose dropped, links resolve), Compose project named (an existing one kept), .env created from the example, idempotent, different re-runs refused, dry run safe, bad input rejected, punctuated names valid, adopter text kept on later runs, placeholder check enforced, part-way runs resumable, read-only targets refused up front, copies never reach back into the repository, initialized copies checked without false failures, integrations listed and picked once with --with (the template's tooling removed, the selection recorded without the origin's credentials, the same selection a no-op and another refused, part-way runs finished, consistency steps named, run in order with API_VERSION raised for a removed operation, or their failure explained; the record exempt from the footprint check, and written into a kept AGENTS.md when --keep-template-material removes integrations).",
 );

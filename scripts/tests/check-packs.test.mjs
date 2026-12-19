@@ -488,6 +488,50 @@ test("an absent pack's name in an ALLOW file is not a leftover, and template reg
   assert.deepEqual(run(dir, [stripe(), template({ owns: ["scripts/check-packs.mjs"] })], { allow: [allowing("docs/")], absent: ["stripe"] }), []);
 });
 
+// ---------------------------------------------------------------------------------------------------- the record
+
+// The record of an initialized copy's selection, as init-template writes it into the root AGENTS.md: a region from
+// its machine-readable line to its end line, naming the tools kept and left out.
+const RECORD = (kept) => [`<!-- packs: ${kept} -->`, "", "- Included: Subscriptions (Stripe).", "- Left out: Analytics (PostHog).", "", "<!-- packs:end -->"];
+
+test("the record in the root AGENTS.md names packs kept and left out without a problem, under rule 4 and --absent; after its end line it may not", (t) => {
+  for (const eol of ["\n", "\r\n"]) {
+    const dir = repo(t, { "AGENTS.md": join(["# Rules", ...RECORD("stripe"), "Stripe and PostHog, after the record.", ""], eol) });
+    // Lines 2 to 7 are the record; line 8 is a problem for the kept pack (rule 4) and for the pack left out.
+    for (const options of [{}, { absent: ["posthog"] }]) {
+      assert.deepEqual(where(run(dir, [stripe(), posthog()], options)), [
+        ["AGENTS.md", 8, "stripe"],
+        ["AGENTS.md", 8, "posthog"],
+      ]);
+    }
+  }
+});
+
+test("the record counts only in the root AGENTS.md, and a record without its end line is no record", (t) => {
+  const dir = repo(t, {
+    "AGENTS.md": join([RECORD("stripe")[0], "- Included: Subscriptions (Stripe).", ""]),
+    "docs/AGENTS.md": join([...RECORD("stripe"), ""]),
+    "scripts/templates/adopter/AGENTS.md": join([...RECORD("stripe"), ""]),
+  });
+  assert.deepEqual(where(run(dir, [stripe(), posthog()], { absent: ["posthog"] })), [
+    ["AGENTS.md", 1, "stripe"],
+    ["AGENTS.md", 2, "stripe"],
+    ["docs/AGENTS.md", 1, "stripe"],
+    ["docs/AGENTS.md", 3, "stripe"],
+    ["docs/AGENTS.md", 4, "posthog"],
+    ["scripts/templates/adopter/AGENTS.md", 1, "stripe"],
+    ["scripts/templates/adopter/AGENTS.md", 3, "stripe"],
+    ["scripts/templates/adopter/AGENTS.md", 4, "posthog"],
+  ]);
+});
+
+test("neither line that bounds the record is a marker or a loose marker, in the root AGENTS.md or anywhere else", (t) => {
+  const bounds = join(["<!-- packs: none -->", "<!-- packs:end -->", ""]);
+  const dir = repo(t, { "AGENTS.md": bounds, "docs/notes.md": bounds });
+  const packs = [stripe(), posthog()];
+  assert.deepEqual(footprintReport(dir, { manifest: { packs, allow: [] } }), { problems: [], files: 2, markers: 0 });
+});
+
 // ---------------------------------------------------------------------------------------------------- the manifest
 
 test("an owns entry must be a normalised repository path", (t) => {

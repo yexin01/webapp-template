@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { PACKS, resolveSelection } from "../lib/packs.mjs";
-import { RECORD_PLACEHOLDER, currentSelection, selectionRecord } from "../lib/template.mjs";
+import { RECORD_END, RECORD_PLACEHOLDER, currentSelection, placeRecord, recordRegions, selectionRecord } from "../lib/template.mjs";
 
 /**
  * The record of the integrations a copy kept, which init-template writes into the copy's AGENTS.md, and how a later
@@ -29,7 +29,7 @@ function folder(t, files) {
   return dir;
 }
 
-test("the record: the machine-readable line, the tools kept and left out, where the template came from, how to add one back", () => {
+test("the record: the machine-readable line, the tools kept and left out, where the template came from, how to add one back, its end", () => {
   const [kept, ...left] = PUBLIC;
   const commit = "0123456789abcdef".repeat(2) + "01234567";
   const record = selectionRecord({ keep: [kept], remove: left, origin: "https://example.invalid/acme/template.git", commit });
@@ -38,7 +38,9 @@ test("the record: the machine-readable line, the tools kept and left out, where 
   assert.equal(lines.find((line) => line.startsWith("- Included: ")), `- Included: ${tool(kept)}.`);
   assert.equal(lines.find((line) => line.startsWith("- Left out: ")), `- Left out: ${left.map(tool).join("; ")}.`);
   assert.ok(record.includes(`from \`https://example.invalid/acme/template.git\` at commit \`${commit}\`.`), record);
-  assert.match(lines.at(-1), /^To add a tool back, copy its manifest entry .* from that commit, then run `pnpm verify`\.$/);
+  assert.match(lines.at(-3), /^To add a tool back, copy its manifest entry .* from that commit, then run `pnpm verify`\.$/);
+  assert.deepEqual(lines.slice(-2), ["", RECORD_END]);
+  assert.deepEqual(recordRegions(record), [[0, lines.length - 1]]);
   assert.ok(!record.includes(RECORD_PLACEHOLDER));
 });
 
@@ -47,7 +49,39 @@ test("the record of a copy that kept nothing, made where the origin and the comm
   assert.equal(lines[0], "<!-- packs: none -->");
   assert.ok(lines.includes("- Included: none."));
   assert.ok(lines.some((line) => line.includes("`pnpm init-template` from the template repository.")));
-  assert.match(lines.at(-1), / from the template, then run `pnpm verify`\.$/);
+  assert.match(lines.at(-3), / from the template, then run `pnpm verify`\.$/);
+  assert.equal(lines.at(-1), RECORD_END);
+});
+
+test("recordRegions: from a record line to the next end line, both included; a record line without an end is none", () => {
+  const record = (kept) => selectionRecord({ keep: kept, remove: PUBLIC.filter((name) => !kept.includes(name)), origin: null, commit: null });
+  const size = record([]).split("\n").length;
+  const text = ["# Rules", record(PUBLIC.slice(0, 1)), "Between.", record([]), "After.", ""].join("\n");
+  assert.deepEqual(recordRegions(text), [
+    [1, size],
+    [size + 2, 2 * size + 1],
+  ]);
+  assert.deepEqual(recordRegions(text.replaceAll("\n", "\r\n")), recordRegions(text));
+  assert.deepEqual(recordRegions(["# Rules", record([]).split("\n")[0], "No end.", ""].join("\n")), []);
+  assert.deepEqual(recordRegions(`Quoted: \`${record([]).split("\n")[0]}\` and \`${RECORD_END}\`.\n`), []);
+});
+
+test("placeRecord: instead of the placeholder, instead of an earlier record, or appended in a section of its own", () => {
+  const first = selectionRecord({ keep: PUBLIC.slice(0, 1), remove: PUBLIC.slice(1), origin: null, commit: null });
+  const second = selectionRecord({ keep: PUBLIC.slice(0, 2), remove: PUBLIC.slice(2), origin: null, commit: null });
+  // The adopter template: the placeholder line becomes the record.
+  assert.equal(placeRecord(`# A\n\n${RECORD_PLACEHOLDER}\n\n## B\n`, first), `# A\n\n${first}\n\n## B\n`);
+  // An AGENTS.md without a placeholder (the template's own, kept): a section is appended, once.
+  const kept = "# Template rules\n\nText.\n\n";
+  const appended = placeRecord(kept, first);
+  assert.equal(appended, `# Template rules\n\nText.\n\n## Integrations in this app\n\n${first}\n`);
+  assert.equal(placeRecord(appended, first), appended);
+  // An earlier record is replaced in place, and the rest stays.
+  assert.equal(placeRecord(`${appended}\n## Later\n`, second), `${placeRecord(kept, second)}\n## Later\n`);
+  // In a file with CRLF line endings, the record has them too.
+  const crlf = placeRecord(kept.replaceAll("\n", "\r\n"), first);
+  assert.equal(crlf, appended.replaceAll("\n", "\r\n"));
+  assert.equal(placeRecord(crlf, first), crlf);
 });
 
 test("currentSelection reads the record back, whatever was kept", (t) => {

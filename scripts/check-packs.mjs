@@ -31,7 +31,9 @@
  * edit applies, and every `npm` and `python` package is in the file the removal takes it from.
  *
  * `--absent <names>` (a comma-separated list) checks a tree the named packs were removed from: no owned path exists, no
- * marker names them, and their identifiers match nowhere outside ALLOW, markers or not. Without
+ * marker names them, and their identifiers match nowhere outside ALLOW, markers or not. The record of an initialized
+ * copy's selection, the region of the root AGENTS.md from `<!-- packs: <names> -->` to `<!-- packs:end -->`, names the
+ * tools kept and left out: identifier matches inside it are no problem for any pack, under rule 4 and --absent. Without
  * scripts/check-packs.mjs in the tree (an initialized copy) the internal `template` pack counts as absent and the
  * ALLOW entries missing from the tree are not problems. Files the template pack owns, and `pack:template` regions,
  * may name every pack: template tooling does by design.
@@ -59,9 +61,12 @@ import {
   syntaxFor,
   trackedFiles,
 } from "./lib/packs.mjs";
+import { recordRegions } from "./lib/template.mjs";
 
 const MANIFEST = "scripts/lib/packs.mjs";
 const SELF = "scripts/check-packs.mjs";
+// The file that holds the record of an initialized copy's selection (scripts/lib/template.mjs, `selectionRecord`).
+const RECORD_FILE = "AGENTS.md";
 const TEMPLATE = "template";
 const NPM_DIRS = [".", "apps/web"];
 
@@ -412,6 +417,10 @@ export function footprintReport(root, options = {}) {
     }
     if (ownedBy(rel, templateOwns)) continue;
     const inTemplate = (index) => sets?.[index].has(TEMPLATE);
+    // The record names the packs kept and left out by design: its lines are no footprint of any pack.
+    const recorded = new Set(
+      rel === RECORD_FILE ? recordRegions(text).flatMap(([first, last]) => Array.from({ length: last - first + 1 }, (_, offset) => first + offset)) : [],
+    );
     const isEnv = path.posix.basename(rel) === ".env.example";
 
     for (const pack of live) {
@@ -428,7 +437,7 @@ export function footprintReport(root, options = {}) {
       }
       lines.forEach((raw, index) => {
         const hit = pack.identifiers.exec(raw);
-        if (!hit || dependency.has(index) || sets?.[index].has(pack.name) || inTemplate(index) || flagged.has(index + 1)) return;
+        if (!hit || dependency.has(index) || sets?.[index].has(pack.name) || inTemplate(index) || flagged.has(index + 1) || recorded.has(index)) return;
         const variable = isEnv ? ENV_VARIABLE.exec(raw) : null;
         const token = tokenAround(raw, hit);
         let message = `"${token}" outside the pack's paths and markers: ${regionHint(syntax, pack.name)}`;
@@ -450,7 +459,7 @@ export function footprintReport(root, options = {}) {
       if (!pack.identifiers) continue;
       lines.forEach((raw, index) => {
         const hit = pack.identifiers.exec(raw);
-        if (!hit || marked.has(index + 1) || inTemplate(index)) return;
+        if (!hit || marked.has(index + 1) || inTemplate(index) || recorded.has(index)) return;
         add(rel, index + 1, pack.name, `"${tokenAround(raw, hit)}" is left in a tree that does not keep the pack: the removal should have deleted it (own it, mark it, or add a manifest edit)`);
       });
     }

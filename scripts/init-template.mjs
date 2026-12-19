@@ -44,10 +44,11 @@
  * its variables in .env.example, its dependencies), and without --with all are
  * kept. The first run also removes the template's own tooling (the internal
  * pack: its design notes, plans and footprint check) unless
- * --keep-template-material, and the new AGENTS.md records the selection. A
- * later run takes the selection from that record (or, without one, from the
- * files the packs own): the same --with changes nothing and another is
- * refused. After integrations are removed, the run brings the lockfiles, the
+ * --keep-template-material, and the new AGENTS.md records the selection
+ * (with --keep-template-material, a run that removes integrations appends the
+ * record to the template's own AGENTS.md). A later run takes the selection
+ * from that record (or, in a copy without one, from the files the packs own):
+ * the same --with changes nothing and another is refused. After integrations are removed, the run brings the lockfiles, the
  * installed dependencies, the formatting and the generated contract in line,
  * and raises API_VERSION when an operation went; --no-install prints those
  * commands instead, and a command that fails stops the run with the commands
@@ -90,7 +91,6 @@ import {
   ORIGINAL_NAME,
   ORIGINAL_SLUG,
   PLACEHOLDERS,
-  RECORD_PLACEHOLDER,
   SPEC_BANNER,
   SPEC_BANNER_MARKER,
   SPEC_FILE,
@@ -100,6 +100,7 @@ import {
   currentSelection,
   isValidName,
   isValidSlug,
+  placeRecord,
   selectionRecord,
 } from "./lib/template.mjs";
 
@@ -334,19 +335,21 @@ if (initialized && composeName === undefined) {
   );
 }
 
+// The record of the integrations picked goes into the adopter's AGENTS.md. With --keep-template-material, a run that
+// removes integrations appends it to the template's own AGENTS.md, and one that removes none leaves that file as it is.
+const record = () => selectionRecord({ keep: selection.keep, remove: selection.remove, ...templateSource() });
 if (adopterPolicy) {
   // The adopter's versions, as the removal left them (their marked regions go with the packs).
   const adopter = (rel) => pending.get(`${ADOPTER_TEMPLATES}/${rel}`) ?? read(`${ADOPTER_TEMPLATES}/${rel}`);
   const adopterAgents = adopter("AGENTS.md");
-  if (adopterAgents) {
-    const record = selectionRecord({ keep: selection.keep, remove: selection.remove, ...templateSource() });
-    create("AGENTS.md", adopterAgents.replace(RECORD_PLACEHOLDER, () => record));
-  }
+  if (adopterAgents) create("AGENTS.md", placeRecord(adopterAgents, record()));
   const evidenceReadme = adopter("evidence-README.md");
   if (evidenceReadme) create(`${EVIDENCE_DIR}/README.md`, evidenceReadme);
   rewrite(SPEC_FILE, (text) =>
     text.includes(SPEC_BANNER_MARKER) ? text : text.replace(/^(# .*\n)/, `$1\n${SPEC_BANNER}\n`),
   );
+} else if (firstRun && selection.remove.length) {
+  rewrite("AGENTS.md", (text) => placeRecord(text, record()));
 }
 // Links to what goes (the template's records, the files of the packs removed) become plain text.
 if (adopterPolicy || removals.length) {
