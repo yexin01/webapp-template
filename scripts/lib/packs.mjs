@@ -1,0 +1,331 @@
+/**
+ * The integration packs: which optional integrations the template holds, and how a copy that does not want one
+ * loses it. `pnpm init-template --with <names>` deletes the packs a developer did not choose; the footprint check
+ * (`pnpm check:packs`) keeps the manifest honest.
+ *
+ * A pack owns whole files and folders (`owns`), marked regions of shared files (the markers: pack-markers.mjs),
+ * keys of JSON files (`edits`) and dependencies (`npm`, `python`). Removal only deletes: shared code is shaped so
+ * that dropping a pack's lines leaves correct code.
+ */
+import { execFileSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import { MarkerError, linePacks as linePacksOf, parseMarkers as parseMarkersOf, stripPacks as stripPacksOf, syntaxFor } from "./pack-markers.mjs";
+
+export { MarkerError, syntaxFor };
+
+export const CORE_NAMES = ["clerk", "postgres", "supabase", "vercel"];
+
+/** The template's own tooling, which an app does not get: in the manifest, never in a catalogue or a selection. */
+const TEMPLATE = "template";
+
+// The six packs a developer chooses from, then the internal one. Each pack task fills its own entry's `owns`,
+// `npm`, `python` and `edits`; `identifiers` (no `g` flag: the check tests line by line) are first, rough patterns.
+// JsonEdit: { file, op: "deleteKeys", at: string[], keys: string[] } deletes keys of the object at the JSON path
+// `at`; { file, op: "deleteWhere", at: string[], match: Record<string, string> } deletes the elements of the
+// array at `at` whose listed fields equal `match`.
+const pack = (fields) => ({ aliases: [], owns: [], npm: [], python: [], edits: [], ...fields });
+
+/** @type {Array<{ name: string, aliases: string[], job: string, provider: string, keys: string, owns: string[], npm: Array<{ dir: string, packages: string[] }>, python: string[], edits: object[], identifiers: RegExp | null }>} */
+export const PACKS = [
+  pack({
+    name: "stripe",
+    aliases: ["billing"],
+    job: "Free and Pro subscriptions",
+    provider: "Stripe",
+    keys: "STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY",
+    identifiers: /stripe|billing/i,
+  }),
+  pack({
+    name: "sentry",
+    aliases: ["errors"],
+    job: "Error monitoring",
+    provider: "Sentry",
+    keys: "SENTRY_DSN, NEXT_PUBLIC_SENTRY_DSN",
+    identifiers: /sentry/i,
+  }),
+  pack({
+    name: "posthog",
+    aliases: ["analytics"],
+    job: "Product analytics",
+    provider: "PostHog",
+    keys: "NEXT_PUBLIC_POSTHOG_KEY, NEXT_PUBLIC_POSTHOG_HOST",
+    identifiers: /posthog/i,
+  }),
+  pack({
+    name: "resend",
+    aliases: ["email"],
+    job: "Transactional email",
+    provider: "Resend",
+    keys: "RESEND_API_KEY, EMAIL_FROM",
+    identifiers: /resend/i,
+  }),
+  pack({
+    name: "llm",
+    job: "LLM connectivity check",
+    provider: "Anthropic or OpenAI",
+    keys: "LLM_PROVIDER, LLM_API_KEY",
+    identifiers: /\bllm|anthropic|openai/i,
+  }),
+  pack({
+    name: "mcp",
+    aliases: ["agents"],
+    job: "Read-only access for AI agents",
+    provider: "MCP with Clerk OAuth",
+    keys: "MCP_ENABLED (Clerk OAuth, no new account)",
+    // `mcp` as the start of an identifier (not NEXT_DEV_MCP_ENABLED, which is Next.js's own dev tool).
+    identifiers: /(?<![a-z0-9_])mcp(?![a-z0-9])/i,
+  }),
+  pack({ name: TEMPLATE, job: "Template tooling", provider: "none", keys: "", identifiers: null }),
+];
+
+/**
+ * Files in which a mention of a provider is not a footprint: history and plans, generated files, secret rules, the
+ * lint configuration (rule 7: only the owner edits it), and this manifest. An entry ending in `/` covers a folder.
+ * `planRemoval` never rewrites a file that is listed here.
+ * @type {Array<{ path: string, packs: string[] | "*", reason: string }>}
+ */
+export const ALLOW = [
+  { path: "dev-docs/engineering-implementation-plan.md", packs: "*", reason: "the specification is history and names every provider" },
+  { path: "dev-docs/adr/", packs: "*", reason: "decision records are history" },
+  { path: "dev-docs/evidence/", packs: "*", reason: "evidence records are history" },
+  { path: "dev-docs/00-brainstorming/", packs: "*", reason: "design notes are history" },
+  { path: "dev-docs/01-plans/", packs: "*", reason: "plans are history" },
+  { path: ".gitleaks.toml", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
+  { path: ".gitleaksignore", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
+  { path: "pnpm-lock.yaml", packs: "*", reason: "generated; regenerated after a removal" },
+  { path: "apps/api/uv.lock", packs: "*", reason: "generated; regenerated after a removal" },
+  { path: "packages/contracts/openapi.json", packs: "*", reason: "generated; regenerated after a removal" },
+  { path: "apps/web/src/lib/api/schema.d.ts", packs: "*", reason: "generated; regenerated after a removal" },
+  { path: "apps/web/eslint.config.mjs", packs: "*", reason: "ESLint configuration (rule 7: only the owner edits it)" },
+  { path: "apps/web/eslint.boundaries.mjs", packs: "*", reason: "ESLint configuration (rule 7: only the owner edits it)" },
+  { path: "apps/web/eslint.guards.mjs", packs: "*", reason: "ESLint configuration (rule 7: only the owner edits it)" },
+  { path: "apps/web/eslint.guards.d.mts", packs: "*", reason: "ESLint configuration (rule 7: only the owner edits it)" },
+  { path: "apps/web/.prettierrc.json", packs: "*", reason: "Prettier configuration (rule 7: only the owner edits it)" },
+  { path: "apps/web/.prettierignore", packs: "*", reason: "Prettier configuration (rule 7: only the owner edits it)" },
+  { path: "scripts/lib/packs.mjs", packs: "*", reason: "the manifest names every pack" },
+  { path: "scripts/lib/pack-markers.mjs", packs: "*", reason: "the marker engine documents the marker forms" },
+  { path: "scripts/tests/packs.test.mjs", packs: "*", reason: "the manifest's test names every pack" },
+];
+
+// ------------------------------------------------------------------------------------------------ selection
+
+export class SelectionError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "SelectionError";
+  }
+}
+
+const publicPacks = () => PACKS.filter((p) => p.name !== TEMPLATE);
+
+/**
+ * Which packs `--with <spec>` keeps and which it removes, in manifest order. `undefined` keeps all six. Names are
+ * trimmed and case-insensitive, an alias counts, and `none` and the core names are accepted and ignored.
+ * @returns {{ keep: string[], remove: string[] }}
+ */
+export function resolveSelection(spec) {
+  const all = publicPacks();
+  if (spec === undefined) return { keep: all.map((p) => p.name), remove: [] };
+  const words = spec.split(",").map((word) => word.trim().toLowerCase()).filter(Boolean);
+  if (words.length === 0) throw new SelectionError(`--with needs at least one name: ${choices()}.`);
+  const keep = new Set();
+  const unknown = [];
+  for (const word of words) {
+    const found = all.find((p) => p.name === word || p.aliases.includes(word));
+    if (found) keep.add(found.name);
+    else if (word !== "none" && !CORE_NAMES.includes(word)) unknown.push(word);
+  }
+  if (unknown.length) throw new SelectionError(`--with does not know ${unknown.map((word) => `"${word}"`).join(", ")}: ${choices()}.`);
+  return { keep: all.filter((p) => keep.has(p.name)).map((p) => p.name), remove: all.filter((p) => !keep.has(p.name)).map((p) => p.name) };
+}
+
+function choices() {
+  const names = publicPacks().map((p) => (p.aliases.length ? `${p.name} (${p.aliases.join(", ")})` : p.name));
+  return `choose from ${names.join(", ")}, or none; ${CORE_NAMES.join(", ")} are always included`;
+}
+
+/** One row per public pack (name, alias, job, provider, keys), then the core line. */
+export function catalogue() {
+  const rows = publicPacks().map((p) => [p.name, p.aliases.join(", ") || "-", p.job, p.provider, p.keys]);
+  const widths = [0, 1, 2, 3].map((column) => Math.max(...rows.map((row) => row[column].length)));
+  const lines = rows.map((row) => row.map((cell, column) => (column < 4 ? cell.padEnd(widths[column]) : cell)).join("  ").trimEnd());
+  return [...lines, `Always included: ${CORE_NAMES.join(", ")}`].join("\n");
+}
+
+// ------------------------------------------------------------------------------------------------ markers
+
+const namesOf = (packs) => new Set(packs.map((p) => p.name));
+
+/** Every marker of a file, in order, with its 1-based line. Throws `MarkerError` for a marker the engine cannot honour. */
+export const parseMarkers = (text, rel) => parseMarkersOf(text, rel, namesOf(PACKS));
+
+/** One set per line (0-based): the packs whose block or line marker covers the line, block start and end lines included. */
+export const linePacks = (text, rel) => linePacksOf(text, rel, namesOf(PACKS));
+
+/** The text without the lines of the removed packs; a text without markers is returned as the identical string. */
+export const stripPacks = (text, rel, removed) => stripPacksOf(text, rel, removed, namesOf(PACKS));
+
+// ------------------------------------------------------------------------------------------------ files
+
+/** The files git tracks (staged ones too) that exist in the working tree: repository-relative, `/` separators. */
+export function trackedFiles(root) {
+  const list = (...args) => execFileSync("git", ["ls-files", "-z", ...args], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter(Boolean);
+  const deleted = new Set(list("--deleted"));
+  return [...new Set(list())].filter((rel) => !deleted.has(rel));
+}
+
+const patterns = new Map();
+const pattern = (entry) => {
+  if (!patterns.has(entry)) {
+    const body = entry.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*");
+    patterns.set(entry, new RegExp(entry.endsWith("/") ? `^${body}` : `^${body}$`));
+  }
+  return patterns.get(entry);
+};
+
+/** Whether `rel` is one of the `owns` entries: a file, a folder (ends in `/`) or a glob (`*` within one segment). */
+export function ownedBy(rel, owns) {
+  return owns.some((entry) => pattern(entry).test(rel));
+}
+
+/** The absolute path of a repository-relative one; refuses the root itself, an absolute path and an escape. */
+function inside(root, rel) {
+  const full = path.resolve(root, rel);
+  if (!rel || path.isAbsolute(rel) || !full.startsWith(path.resolve(root) + path.sep)) throw new Error(`"${rel}" is not a path inside the repository`);
+  return full;
+}
+
+// ------------------------------------------------------------------------------------------------ removal
+
+/**
+ * What removing the packs `remove` changes in the repository at `root`, without changing anything: the owned paths
+ * that exist, the tracked text files whose markers go (not the owned ones, not those on ALLOW), the variables of
+ * `.env.example` that go, and the manifest's JSON edits. `packs` is the manifest, for tests.
+ */
+export function planRemoval(root, remove, packs = PACKS) {
+  const unknown = remove.filter((name) => !packs.some((p) => p.name === name));
+  if (unknown.length) throw new Error(`no such pack: ${unknown.join(", ")}`);
+  const selected = packs.filter((p) => remove.includes(p.name));
+  const removed = new Set(selected.map((p) => p.name));
+  const names = namesOf(packs);
+  const owns = selected.flatMap((p) => p.owns);
+  const files = trackedFiles(root);
+  const allowed = ALLOW.map((entry) => entry.path);
+
+  const paths = [...new Set(owns.flatMap((entry) => (entry.includes("*") ? files.filter((rel) => ownedBy(rel, [entry])) : existsSync(inside(root, entry)) ? [entry] : [])))];
+
+  const rewrites = new Map();
+  for (const rel of files) {
+    if (syntaxFor(rel) === null || ownedBy(rel, owns) || ownedBy(rel, allowed)) continue;
+    const file = path.join(root, rel);
+    if (!lstatSync(file).isFile()) continue; // a symbolic link or a submodule
+    const text = readFileSync(file, "utf8");
+    const stripped = stripPacksOf(text, rel, removed, names);
+    if (stripped !== text) rewrites.set(rel, stripped);
+  }
+
+  const envNames = [];
+  if (files.includes(".env.example")) {
+    const text = readFileSync(path.join(root, ".env.example"), "utf8");
+    const sets = linePacksOf(text, ".env.example", names);
+    text.split("\n").forEach((line, index) => {
+      const name = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(line)?.[1];
+      if (name && [...sets[index]].some((pack) => removed.has(pack))) envNames.push(name);
+    });
+  }
+
+  return { remove: selected.map((p) => p.name), paths, rewrites, envNames, edits: selected.flatMap((p) => p.edits) };
+}
+
+/** Edits the JSON in `text` with `change(data)` and writes it back with 2 spaces and the trailing newline it had. */
+function editJson(file, text, change) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${file}: not valid JSON (${error.message})`);
+  }
+  change(data);
+  return JSON.stringify(data, null, 2) + (text.endsWith("\n") ? "\n" : "");
+}
+
+function jsonEdit(edit, data) {
+  let node = data;
+  for (const key of edit.at) {
+    if (node === null || typeof node !== "object" || !Object.hasOwn(node, key)) throw new Error(`${edit.file}: nothing at ${edit.at.join(".")} to edit`);
+    node = node[key];
+  }
+  if (edit.op === "deleteKeys") {
+    if (node === null || typeof node !== "object" || Array.isArray(node)) throw new Error(`${edit.file}: ${edit.at.join(".")} is not an object`);
+    for (const key of edit.keys) delete node[key];
+  } else if (edit.op === "deleteWhere") {
+    if (!Array.isArray(node)) throw new Error(`${edit.file}: ${edit.at.join(".")} is not an array`);
+    for (let index = node.length - 1; index >= 0; index--) {
+      if (Object.entries(edit.match).every(([key, value]) => node[index]?.[key] === value)) node.splice(index, 1);
+    }
+  } else {
+    throw new Error(`${edit.file}: unknown edit "${edit.op}"`);
+  }
+}
+
+const distName = (requirement) => requirement.toLowerCase().replace(/[-_.]+/g, "-");
+
+/** Removes the Python distributions `names` from the `dependencies` list of a pyproject.toml, one requirement per line. */
+function removePythonDependencies(file, text, names) {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => /^dependencies\s*=\s*\[\s*$/.test(line.replace(/\r$/, "")));
+  const end = start < 0 ? -1 : lines.findIndex((line, index) => index > start && /^\]/.test(line));
+  if (end < 0) throw new Error(`${file}: no multi-line dependencies list to edit`);
+  const wanted = new Set(names.map(distName));
+  const found = new Set();
+  const kept = lines.filter((line, index) => {
+    const dist = index > start && index < end ? /^\s*"([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(line)?.[1] : undefined;
+    if (dist === undefined || !wanted.has(distName(dist))) return true;
+    found.add(distName(dist));
+    return false;
+  });
+  const missing = [...wanted].filter((name) => !found.has(name));
+  if (missing.length) throw new Error(`${file}: dependency not found: ${missing.join(", ")}`);
+  return kept.join("\n");
+}
+
+/**
+ * Carries out a plan from `planRemoval`: deletes `paths`, writes `rewrites`, applies the JSON `edits`, removes the
+ * packs' npm packages from each `<dir>/package.json` and their Python packages from `apps/api/pyproject.toml`.
+ * Every new text is made first, so a drifted manifest throws before anything changes. `packs` is the manifest.
+ */
+export function applyRemoval(root, plan, packs = PACKS) {
+  const selected = packs.filter((p) => plan.remove.includes(p.name));
+  const out = new Map(plan.rewrites);
+  const update = (rel, change) => out.set(rel, change(out.get(rel) ?? readFileSync(inside(root, rel), "utf8")));
+
+  for (const edit of plan.edits) update(edit.file, (text) => editJson(edit.file, text, (data) => jsonEdit(edit, data)));
+
+  const npm = new Map();
+  for (const { dir, packages } of selected.flatMap((p) => p.npm)) npm.set(dir, new Set([...(npm.get(dir) ?? []), ...packages]));
+  for (const [dir, packages] of npm) {
+    const file = dir === "." ? "package.json" : `${dir}/package.json`;
+    update(file, (text) =>
+      editJson(file, text, (data) => {
+        for (const name of packages) {
+          const where = ["dependencies", "devDependencies"].filter((section) => data[section] && Object.hasOwn(data[section], name));
+          if (!where.length) throw new Error(`${file}: dependency not found: ${name}`);
+          for (const section of where) delete data[section][name];
+        }
+      }),
+    );
+  }
+
+  const python = [...new Set(selected.flatMap((p) => p.python))];
+  if (python.length) update("apps/api/pyproject.toml", (text) => removePythonDependencies("apps/api/pyproject.toml", text, python));
+
+  const targets = plan.paths.map((rel) => inside(root, rel));
+  const writes = [...out].map(([rel, text]) => [inside(root, rel), text]);
+  for (const target of targets) rmSync(target, { recursive: true, force: true });
+  for (const [file, text] of writes) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+  }
+}

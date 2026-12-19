@@ -1,0 +1,593 @@
+// No line of this file may itself be a pack marker (the engine would treat it as one): fixture texts are arrays
+// of quoted lines joined with a line ending, and marker examples in comments use the <name> placeholder.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import {
+  ALLOW,
+  CORE_NAMES,
+  MarkerError,
+  PACKS,
+  SelectionError,
+  applyRemoval,
+  catalogue,
+  linePacks,
+  ownedBy,
+  parseMarkers,
+  planRemoval,
+  resolveSelection,
+  stripPacks,
+  syntaxFor,
+  trackedFiles,
+} from "../lib/packs.mjs";
+
+const repoRoot = path.resolve(import.meta.dirname, "../..");
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "mcp"];
+const join = (lines, eol = "\n") => lines.join(eol);
+
+/** A temporary git repository holding `files` (path to text), all staged; removed after the test. */
+function repo(t, files) {
+  const dir = mkdtempSync(path.join(realpathSync.native(tmpdir()), "packs-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args) => execFileSync("git", args, { cwd: dir, env });
+  git("init", "-q");
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), text);
+  }
+  git("add", "-A");
+  return { dir, git, read: (rel) => readFileSync(path.join(dir, rel), "utf8"), has: (rel) => existsSync(path.join(dir, rel)) };
+}
+
+const pack = (fields) => ({ aliases: [], job: "", provider: "", keys: "", owns: [], npm: [], python: [], edits: [], identifiers: /x/i, ...fields });
+
+// ---------------------------------------------------------------------------------------------------- manifest
+
+test("the manifest holds the six public packs in order, then the internal template pack", () => {
+  assert.deepEqual(CORE_NAMES, ["clerk", "postgres", "supabase", "vercel"]);
+  assert.deepEqual(
+    PACKS.map((p) => [p.name, p.aliases, p.job, p.provider]),
+    [
+      ["stripe", ["billing"], "Free and Pro subscriptions", "Stripe"],
+      ["sentry", ["errors"], "Error monitoring", "Sentry"],
+      ["posthog", ["analytics"], "Product analytics", "PostHog"],
+      ["resend", ["email"], "Transactional email", "Resend"],
+      ["llm", [], "LLM connectivity check", "Anthropic or OpenAI"],
+      ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
+      ["template", [], "Template tooling", "none"],
+    ],
+  );
+  assert.deepEqual(
+    PACKS.map((p) => p.keys),
+    [
+      "STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY",
+      "SENTRY_DSN, NEXT_PUBLIC_SENTRY_DSN",
+      "NEXT_PUBLIC_POSTHOG_KEY, NEXT_PUBLIC_POSTHOG_HOST",
+      "RESEND_API_KEY, EMAIL_FROM",
+      "LLM_PROVIDER, LLM_API_KEY",
+      "MCP_ENABLED (Clerk OAuth, no new account)",
+      "",
+    ],
+  );
+  for (const p of PACKS) {
+    for (const field of ["aliases", "owns", "npm", "python", "edits"]) assert.ok(Array.isArray(p[field]), `${p.name}.${field}`);
+    assert.equal(typeof p.job, "string");
+    assert.equal(typeof p.provider, "string");
+    assert.equal(typeof p.keys, "string");
+  }
+});
+
+test("every identifiers pattern is case-insensitive and stateless; template has none", () => {
+  for (const p of PACKS.filter((p) => p.name !== "template")) {
+    assert.ok(p.identifiers instanceof RegExp, p.name);
+    assert.ok(p.identifiers.ignoreCase && !p.identifiers.global && !p.identifiers.sticky, `${p.name}: /${p.identifiers.source}/${p.identifiers.flags}`);
+  }
+  assert.equal(PACKS.find((p) => p.name === "template").identifiers, null);
+});
+
+test("the first identifiers patterns match their provider and keep Next.js's own MCP tool out of mcp", () => {
+  const by = (name) => PACKS.find((p) => p.name === name).identifiers;
+  for (const [name, hit] of [
+    ["stripe", "STRIPE_SECRET_KEY=sk_test"],
+    ["stripe", "openBillingPortal()"],
+    ["sentry", "SENTRY_DSN="],
+    ["posthog", "NEXT_PUBLIC_POSTHOG_KEY="],
+    ["resend", "RESEND_API_KEY="],
+    ["llm", "LLM_PROVIDER=anthropic"],
+    ["llm", "import OpenAI from"],
+    ["mcp", "MCP_ENABLED=true"],
+    ["mcp", "from app.mcp import server"],
+    ["mcp", "app/mcp/tools.py"],
+  ]) {
+    assert.match(hit, by(name), `${name} should match ${hit}`);
+  }
+  assert.doesNotMatch("NEXT_DEV_MCP_ENABLED=false", by("mcp"));
+  assert.doesNotMatch("next_dev_mcp_enabled", by("mcp"));
+  assert.doesNotMatch("LLM_PROVIDER=anthropic", by("stripe"));
+});
+
+// ---------------------------------------------------------------------------------------------------- selection
+
+test("resolveSelection without a value keeps every public pack", () => {
+  assert.deepEqual(resolveSelection(undefined), { keep: PUBLIC, remove: [] });
+});
+
+test("resolveSelection keeps the named packs and removes the rest, in manifest order", () => {
+  assert.deepEqual(resolveSelection("clerk,stripe,sentry"), { keep: ["stripe", "sentry"], remove: ["posthog", "resend", "llm", "mcp"] });
+  assert.deepEqual(resolveSelection("mcp,stripe"), { keep: ["stripe", "mcp"], remove: ["sentry", "posthog", "resend", "llm"] });
+});
+
+test("resolveSelection trims, folds case, drops duplicates and accepts aliases", () => {
+  const expected = { keep: ["stripe", "sentry"], remove: ["posthog", "resend", "llm", "mcp"] };
+  assert.deepEqual(resolveSelection(" Stripe , SENTRY,stripe "), expected);
+  assert.deepEqual(resolveSelection("billing,Errors"), expected);
+  assert.deepEqual(resolveSelection("billing").keep, ["stripe"]);
+  assert.deepEqual(resolveSelection("agents,analytics,email").keep, ["posthog", "resend", "mcp"]);
+});
+
+test("resolveSelection: none, and the core names alone, keep no pack", () => {
+  assert.deepEqual(resolveSelection("none"), { keep: [], remove: PUBLIC });
+  assert.deepEqual(resolveSelection("clerk"), { keep: [], remove: PUBLIC });
+  assert.deepEqual(resolveSelection("clerk, postgres,supabase,vercel").keep, []);
+});
+
+test("resolveSelection refuses an unknown name and names the choices", () => {
+  assert.throws(
+    () => resolveSelection("stripe,auth0"),
+    (error) => {
+      assert.ok(error instanceof SelectionError);
+      assert.match(error.message, /auth0/);
+      for (const name of PUBLIC) assert.ok(error.message.includes(name), `${name} is missing from: ${error.message}`);
+      return true;
+    },
+  );
+});
+
+test("resolveSelection refuses an empty list", () => {
+  for (const spec of ["", "  ", " , ,"]) {
+    assert.throws(
+      () => resolveSelection(spec),
+      (error) => error instanceof SelectionError && /--with needs at least one name/.test(error.message),
+      JSON.stringify(spec),
+    );
+  }
+});
+
+test("resolveSelection never returns the template pack and refuses it like an unknown name", () => {
+  assert.ok(![...resolveSelection("stripe").keep, ...resolveSelection("stripe").remove].includes("template"));
+  assert.throws(() => resolveSelection("template"), (error) => error instanceof SelectionError && /template/.test(error.message));
+});
+
+test("catalogue has a row per public pack, then the core line, and not the template pack", () => {
+  const lines = catalogue().split("\n");
+  assert.equal(lines.length, 7);
+  PUBLIC.forEach((name, i) => assert.ok(lines[i].startsWith(name), lines[i]));
+  assert.match(lines[0], /^stripe\s+billing\s+Free and Pro subscriptions\s+Stripe\s+STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY$/);
+  assert.match(lines[4], /^llm\s+-\s+LLM connectivity check\s+Anthropic or OpenAI\s+LLM_PROVIDER, LLM_API_KEY$/);
+  assert.match(lines[5], /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
+  assert.equal(lines[6], "Always included: clerk, postgres, supabase, vercel");
+  assert.doesNotMatch(catalogue(), /template/i);
+  assert.ok(lines.every((line) => line === line.trimEnd()));
+});
+
+// ---------------------------------------------------------------------------------------------------- syntax
+
+test("syntaxFor classifies files by extension or name, and a .tmpl file by what it becomes", () => {
+  const table = {
+    hash: ["a.py", "pyproject.toml", "ci.yml", "x/ci.yaml", "run.sh", "setup.cfg", ".env.example", "apps/web/.env.example", ".gitignore", "apps/api/Dockerfile", "Dockerfile", "test_module.py.tmpl", ".env.example.tmpl"],
+    slash: ["a.ts", "a.tsx", "a.js", "a.mjs", "a.cjs", "a.mts", "a.cts", "eslint.guards.d.mts", "scripts/new.mjs.tmpl"],
+    sql: ["a.sql", "apps/api/migrations/20260101000000_x.sql", "migration.sql.tmpl"],
+    html: ["README.md", "docs/a.md", "a.html", "AGENTS.md.tmpl"],
+    json: ["package.json", "apps/web/.prettierrc.json", "x.json.tmpl"],
+    null: ["image.png", "Makefile", "LICENSE", ".gitattributes", "constructor", "a.py.bak", "notes.txt", "x.tmpl"],
+  };
+  for (const [syntax, files] of Object.entries(table)) {
+    for (const file of files) assert.equal(syntaxFor(file), syntax === "null" ? null : syntax, file);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------- stripping
+
+const stripe = new Set(["stripe"]);
+
+test("stripPacks, hash syntax: blocks and line forms of a removed pack go; a kept pack stays byte for byte", () => {
+  const input = join([
+    "import os",
+    "# pack:stripe:start",
+    "import stripe",
+    "stripe.api_key = KEY",
+    "# pack:stripe:end",
+    "# pack:posthog:start",
+    "import posthog",
+    "# pack:posthog:end",
+    "run()  # pack:stripe",
+    "    nested()  # pack:posthog",
+    "    # pack:stripe",
+    "",
+  ]);
+  const expected = join(["import os", "# pack:posthog:start", "import posthog", "# pack:posthog:end", "    nested()  # pack:posthog", ""]);
+  assert.equal(stripPacks(input, "apps/api/app/main.py", stripe), expected);
+  assert.equal(stripPacks(input, "apps/api/app/main.py", new Set()), input);
+});
+
+test("stripPacks, slash syntax: // forms and the JSX forms", () => {
+  const input = join([
+    "import a from 'a';",
+    "// pack:stripe:start",
+    "import s from 's';",
+    "// pack:stripe:end",
+    "export const x = wrap(config); // pack:stripe",
+    "export default (",
+    "  <nav>",
+    "    {/* pack:stripe:start */}",
+    "    <Link href='/billing'>Billing</Link>",
+    "    {/* pack:stripe:end */}",
+    "    {/* pack:posthog:start */}",
+    "    <Link href='/a'>A</Link>",
+    "    {/* pack:posthog:end */}",
+    "    <Item />{/* pack:stripe */}",
+    "  </nav>",
+    ");",
+    "",
+  ]);
+  const expected = join([
+    "import a from 'a';",
+    "export default (",
+    "  <nav>",
+    "    {/* pack:posthog:start */}",
+    "    <Link href='/a'>A</Link>",
+    "    {/* pack:posthog:end */}",
+    "  </nav>",
+    ");",
+    "",
+  ]);
+  assert.equal(stripPacks(input, "apps/web/src/nav.tsx", stripe), expected);
+  assert.equal(stripPacks(input, "apps/web/src/nav.tsx", new Set(["sentry"])), input);
+});
+
+test("stripPacks, sql syntax: blocks only", () => {
+  const input = join(["create table a (id int);", "-- pack:stripe:start", "create table b (id int);", "-- pack:stripe:end", "-- pack:posthog:start", "create table c (id int);", "-- pack:posthog:end", ""]);
+  assert.equal(stripPacks(input, "m.sql", stripe), join(["create table a (id int);", "-- pack:posthog:start", "create table c (id int);", "-- pack:posthog:end", ""]));
+});
+
+test("stripPacks, html syntax (markdown): blocks and line forms", () => {
+  const input = join([
+    "# Title",
+    "<!-- pack:stripe:start -->",
+    "Billing text.",
+    "<!-- pack:stripe:end -->",
+    "| a | b |",
+    "| Stripe | yes |  <!-- pack:stripe -->",
+    "| Sentry | yes |  <!-- pack:sentry -->",
+    "",
+  ]);
+  assert.equal(stripPacks(input, "docs/a.md", stripe), join(["# Title", "| a | b |", "| Sentry | yes |  <!-- pack:sentry -->", ""]));
+});
+
+test("stripPacks: a block nested in another block goes when either pack is removed", () => {
+  const input = join(["a", "// pack:posthog:start", "b", "// pack:stripe:start", "c", "// pack:stripe:end", "d", "// pack:posthog:end", "e", ""]);
+  assert.equal(stripPacks(input, "x.ts", stripe), join(["a", "// pack:posthog:start", "b", "d", "// pack:posthog:end", "e", ""]));
+  assert.equal(stripPacks(input, "x.ts", new Set(["posthog"])), join(["a", "e", ""]));
+  assert.equal(stripPacks(input, "x.ts", new Set(["posthog", "stripe"])), join(["a", "e", ""]));
+});
+
+test("stripPacks keeps the line endings of every remaining line, CRLF included", () => {
+  const input = join(["a", "// pack:stripe:start", "b", "// pack:stripe:end", "c // pack:stripe", "d", ""], "\r\n");
+  assert.equal(stripPacks(input, "x.ts", stripe), "a\r\nd\r\n");
+  const mixed = "a\n// pack:stripe:start\r\nb\r\n// pack:stripe:end\nkept\r\nno newline at the end";
+  assert.equal(stripPacks(mixed, "x.ts", stripe), "a\nkept\r\nno newline at the end");
+  const kept = join(["a", "# pack:posthog:start", "b", "# pack:posthog:end", ""], "\r\n");
+  assert.equal(stripPacks(kept, "x.py", stripe), kept);
+});
+
+test("stripPacks returns a text without markers as the identical string, and ignores files without a syntax", () => {
+  const plain = "no markers here\r\njust text\n\n";
+  assert.equal(stripPacks(plain, "a.ts", new Set(PUBLIC)), plain);
+  assert.equal(stripPacks("", "a.ts", stripe), "");
+  const unknown = join(["# pack:stripe:start", "x", "# pack:stripe:end", ""]);
+  assert.equal(stripPacks(unknown, "notes.txt", stripe), unknown);
+});
+
+// ---------------------------------------------------------------------------------------------------- parsing
+
+test("parseMarkers lists every marker with its pack, kind and 1-based line", () => {
+  const text = join(["a = 1", "  # pack:stripe:start", "b = 2  # pack:posthog", "  # pack:stripe:end", "", "c = 3  # pack:template", ""]);
+  assert.deepEqual(parseMarkers(text, "a.py"), [
+    { pack: "stripe", kind: "start", line: 2 },
+    { pack: "posthog", kind: "line", line: 3 },
+    { pack: "stripe", kind: "end", line: 4 },
+    { pack: "template", kind: "line", line: 6 },
+  ]);
+  assert.deepEqual(parseMarkers("no markers\n", "a.py"), []);
+  assert.deepEqual(parseMarkers(join(["{/* pack:mcp:start */}", "x", "{/* pack:mcp:end */}"]), "a.tsx").map((m) => m.kind), ["start", "end"]);
+});
+
+/** Asserts that parsing throws a MarkerError at `file:line` whose reason matches. */
+function refuses(text, rel, line, reason) {
+  assert.throws(
+    () => parseMarkers(text, rel),
+    (error) => {
+      assert.ok(error instanceof MarkerError, `${error}`);
+      assert.equal(error.file, rel);
+      assert.equal(error.line, line);
+      assert.match(error.reason, reason);
+      assert.equal(error.message, `${rel}:${line}: ${error.reason}`);
+      return true;
+    },
+  );
+}
+
+test("parseMarkers refuses a start without an end, at the start", () => {
+  refuses(join(["a", "# pack:stripe:start", "b", ""]), "a.py", 2, /no end/);
+});
+
+test("parseMarkers refuses an end without a start, at the end", () => {
+  refuses(join(["a", "// pack:stripe:end", ""]), "a.ts", 2, /no start/);
+});
+
+test("parseMarkers refuses crossed blocks, at the end that crosses", () => {
+  refuses(join(["// pack:sentry:start", "// pack:stripe:start", "// pack:sentry:end", "// pack:stripe:end"]), "a.ts", 3, /cross/);
+});
+
+test("parseMarkers refuses an unknown pack, in a block and in a line form", () => {
+  refuses(join(["# pack:nope:start", "# pack:nope:end"]), "a.py", 1, /unknown pack "nope"/);
+  refuses(join(["a", "x = 1  # pack:nope"]), "a.py", 2, /unknown pack "nope"/);
+});
+
+test("parseMarkers refuses any marker in a JSON file", () => {
+  refuses(join(["{", '  "a": 1, // pack:stripe', '  "b": 2', "}"]), "package.json", 2, /JSON/);
+  refuses(join(["{", '  /* pack:stripe:start */', "}"]), "x.json", 2, /JSON/);
+});
+
+test("parseMarkers refuses a line form in SQL", () => {
+  refuses(join(["select 1;", "select 2; -- pack:stripe"]), "m.sql", 2, /SQL/);
+});
+
+test("parseMarkers refuses a block marker that shares its line with code", () => {
+  refuses("x = 1  # pack:stripe:start\n", "a.py", 1, /line of its own/);
+});
+
+test("parseMarkers reads no markers in a file type without a syntax", () => {
+  assert.deepEqual(parseMarkers("# pack:stripe:start\n", "notes.txt"), []);
+});
+
+test("linePacks gives each line the packs of its enclosing blocks, block lines included, plus its line marker", () => {
+  const text = join(["a", "# pack:posthog:start", "b", "# pack:stripe:start", "c", "# pack:stripe:end", "d  # pack:resend", "# pack:posthog:end", "e"]);
+  assert.deepEqual(
+    linePacks(text, "a.py").map((set) => [...set].sort()),
+    [[], ["posthog"], ["posthog"], ["posthog", "stripe"], ["posthog", "stripe"], ["posthog", "stripe"], ["posthog", "resend"], ["posthog"], []],
+  );
+});
+
+// ---------------------------------------------------------------------------------------------------- .env.example
+
+const ENV = join([
+  "# Where the app lives.",
+  "# > apps=both kind=config",
+  "APP_ENV=local",
+  "# Stripe secret key.",
+  "# > apps=api kind=secret pack=stripe",
+  "STRIPE_SECRET_KEY=",
+  "# > apps=web kind=public pack=sentry baked",
+  "# NEXT_PUBLIC_SENTRY_DSN=",
+  "# > apps=api kind=config",
+  "KEEP_ME=1",
+  "",
+]);
+
+test(".env.example: a tag line with pack=<name> goes with the variable line under it", () => {
+  const expected = join(["# Where the app lives.", "# > apps=both kind=config", "APP_ENV=local", "# Stripe secret key.", "# > apps=web kind=public pack=sentry baked", "# NEXT_PUBLIC_SENTRY_DSN=", "# > apps=api kind=config", "KEEP_ME=1", ""]);
+  assert.equal(stripPacks(ENV, ".env.example", stripe), expected);
+  assert.equal(stripPacks(ENV, ".env.example", new Set(["posthog"])), ENV);
+  assert.deepEqual(parseMarkers(ENV, ".env.example"), [
+    { pack: "stripe", kind: "line", line: 5 },
+    { pack: "sentry", kind: "line", line: 7 },
+  ]);
+});
+
+test(".env.example: a tag naming an unknown pack, or with no variable under it, is refused", () => {
+  refuses(join(["# > apps=api pack=nope", "X=1"]), ".env.example", 1, /unknown pack "nope"/);
+  refuses(join(["# > apps=api pack=stripe", "", "X=1"]), ".env.example", 1, /variable line/);
+  refuses(join(["X=1", "# > apps=api pack=stripe"]), ".env.example", 2, /variable line/);
+});
+
+// ---------------------------------------------------------------------------------------------------- ownership
+
+test("ownedBy: a file, a folder (trailing slash) and a glob (* within one segment)", () => {
+  assert.ok(ownedBy("apps/api/app/billing.py", ["apps/api/app/billing.py"]));
+  assert.ok(!ownedBy("apps/api/app/billing.py.bak", ["apps/api/app/billing.py"]));
+  assert.ok(!ownedBy("apps/api/app/billingXpy", ["apps/api/app/billing.py"]), "the dot is literal");
+  assert.ok(ownedBy("apps/api/app/billing/routes.py", ["apps/api/app/billing/"]));
+  assert.ok(ownedBy("apps/api/app/billing/deep/er/x.py", ["apps/api/app/billing/"]));
+  assert.ok(!ownedBy("apps/api/app/billing_extra.py", ["apps/api/app/billing/"]));
+  assert.ok(!ownedBy("apps/api/app/billing", ["apps/api/app/billing/"]), "the folder entry names what is inside");
+  assert.ok(ownedBy("apps/api/migrations/20260101000000_stripe.sql", ["apps/api/migrations/*_stripe.sql"]));
+  assert.ok(!ownedBy("apps/api/migrations/sub/20260101000000_stripe.sql", ["apps/api/migrations/*_stripe.sql"]), "* stops at a slash");
+  assert.ok(!ownedBy("apps/api/migrations/20260101000000_stripe.sql.bak", ["apps/api/migrations/*_stripe.sql"]));
+  assert.ok(ownedBy("apps/web/src/app/x/billing/page.tsx", ["apps/web/src/app/*/billing/"]));
+  assert.ok(ownedBy("b", ["a", "b"]));
+  assert.ok(!ownedBy("b", []));
+});
+
+test("trackedFiles lists what git tracks (staged files too), without untracked or deleted files", (t) => {
+  const { dir, git } = repo(t, { "a.txt": "a", "dir with space/b.txt": "b", "gone.txt": "g", "deep/er/c.txt": "c" });
+  writeFileSync(path.join(dir, "untracked.txt"), "u");
+  rmSync(path.join(dir, "gone.txt"));
+  assert.deepEqual(trackedFiles(dir).sort(), ["a.txt", "deep/er/c.txt", "dir with space/b.txt"]);
+  git("rm", "-q", "--cached", "a.txt");
+  assert.ok(!trackedFiles(dir).includes("a.txt"));
+});
+
+// ---------------------------------------------------------------------------------------------------- ALLOW
+
+test("ALLOW names its paths with a reason, and covers the repository's lint configuration", () => {
+  for (const entry of ALLOW) {
+    assert.ok(typeof entry.path === "string" && entry.path.length > 0, JSON.stringify(entry));
+    assert.ok(entry.packs === "*" || (Array.isArray(entry.packs) && entry.packs.every((name) => PACKS.some((p) => p.name === name))), entry.path);
+    assert.ok(typeof entry.reason === "string" && entry.reason.trim().length > 0, `${entry.path} has no reason`);
+  }
+  const paths = ALLOW.map((entry) => entry.path);
+  for (const required of [
+    "dev-docs/engineering-implementation-plan.md",
+    "dev-docs/adr/",
+    "dev-docs/evidence/",
+    "dev-docs/00-brainstorming/",
+    "dev-docs/01-plans/",
+    ".gitleaks.toml",
+    ".gitleaksignore",
+    "pnpm-lock.yaml",
+    "apps/api/uv.lock",
+    "packages/contracts/openapi.json",
+    "apps/web/src/lib/api/schema.d.ts",
+    "scripts/lib/packs.mjs",
+    "scripts/lib/pack-markers.mjs",
+    "scripts/tests/packs.test.mjs",
+  ]) {
+    assert.ok(paths.includes(required), `${required} is missing from ALLOW`);
+  }
+  // Rule 7 keeps agents out of these files, so a pack's mention in one needs the owner: they are allowed outright.
+  const lintConfig = trackedFiles(repoRoot).filter((file) => /(^|\/)(eslint[^/]*|\.eslintrc[^/]*|\.eslintignore|\.prettier[^/]*|prettier\.config[^/]*|\.?ruff\.toml)$/.test(file));
+  assert.ok(lintConfig.length > 0, "found no lint configuration to check");
+  for (const file of lintConfig) assert.ok(ownedBy(file, paths), `${file} is not covered by ALLOW`);
+});
+
+test("this repository's tracked files parse, and the manifest and its test hold no marker line", () => {
+  assert.doesNotThrow(() => planRemoval(repoRoot, PUBLIC));
+  for (const rel of ["scripts/lib/packs.mjs", "scripts/lib/pack-markers.mjs", "scripts/tests/packs.test.mjs"]) {
+    assert.deepEqual(parseMarkers(readFileSync(path.join(repoRoot, rel), "utf8"), rel), [], rel);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------------- removal
+
+const PYPROJECT = join([
+  "[project]",
+  'name = "app-api"',
+  "dependencies = [",
+  '  "fastapi>=0.162,<0.163",',
+  '  "stripe>=16,<17",',
+  '  "stripe-helper>=1",',
+  '  "sentry-sdk[fastapi]>=2.72,<3",',
+  '  "posthog>=7.68,<8",',
+  "]",
+  "",
+  "[dependency-groups]",
+  "dev = [",
+  '  "stripe>=16,<17",',
+  "]",
+  "",
+]);
+
+const fixtureRepo = (t) =>
+  repo(t, {
+    "apps/api/app/modules/billing/routes.py": "routes\n",
+    "apps/api/app/modules/billing/service.py": "service\n",
+    "apps/api/migrations/20260101000000_stripe.sql": "create table s ();\n",
+    "apps/api/migrations/20260101000001_core.sql": "create table c ();\n",
+    "apps/api/app/main.py": join(["from app import core", "from app.modules.billing import router  # pack:stripe", "", "# pack:posthog:start", "import posthog", "# pack:posthog:end", ""]),
+    "package.json": JSON.stringify({ name: "root", scripts: { "setup:stripe": "node a", test: "node b" }, dependencies: { "stripe-node": "1", keep: "2" } }, null, 2) + "\n",
+    "apps/web/package.json": JSON.stringify({ name: "web", dependencies: { "@stripe/stripe-js": "1", react: "19" }, devDependencies: { "@types/stripe-thing": "1", typescript: "5" } }, null, 2) + "\n",
+    "config/items.json": JSON.stringify({ items: [{ id: "stripe", n: 1 }, { id: "keep" }, { id: "stripe", n: 2, extra: true }, { id: "stripe-like" }], nested: { drop: 1, keep: 2 } }) + "\n",
+    "apps/api/pyproject.toml": PYPROJECT,
+    ".env.example": ENV,
+    "README.md": "# Readme\r\nno markers\r\n",
+    "docs/guide.md": join(["<!-- pack:posthog:start -->", "kept pack", "<!-- pack:posthog:end -->", ""]),
+    "dev-docs/adr/0001-history.md": join(["<!-- pack:stripe:start -->", "an ADR may quote a marker without closing it", ""]),
+  });
+
+const FIXTURE_PACKS = [
+  pack({
+    name: "stripe",
+    identifiers: /stripe/i,
+    owns: ["apps/api/app/modules/billing/", "apps/api/migrations/*_stripe.sql", "apps/web/src/missing/", "apps/api/missing.py"],
+    npm: [
+      { dir: ".", packages: ["stripe-node"] },
+      { dir: "apps/web", packages: ["@stripe/stripe-js", "@types/stripe-thing"] },
+    ],
+    python: ["stripe"],
+    edits: [
+      { file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["setup:stripe", "not-there"] },
+      { file: "config/items.json", op: "deleteWhere", at: ["items"], match: { id: "stripe" } },
+    ],
+  }),
+  pack({ name: "sentry", python: ["sentry-sdk"], edits: [{ file: "config/items.json", op: "deleteKeys", at: ["nested"], keys: ["drop"] }] }),
+  pack({ name: "posthog", owns: ["apps/web/src/never/"] }),
+];
+
+test("planRemoval lists what a removal changes and changes nothing itself", (t) => {
+  const { dir, read, has } = fixtureRepo(t);
+  const before = read("apps/api/app/main.py");
+  const plan = planRemoval(dir, ["stripe", "sentry"], FIXTURE_PACKS);
+  assert.deepEqual(plan.remove, ["stripe", "sentry"]);
+  assert.deepEqual(plan.paths, ["apps/api/app/modules/billing/", "apps/api/migrations/20260101000000_stripe.sql"]);
+  assert.deepEqual([...plan.rewrites.keys()].sort(), [".env.example", "apps/api/app/main.py"]);
+  assert.equal(plan.rewrites.get("apps/api/app/main.py"), join(["from app import core", "", "# pack:posthog:start", "import posthog", "# pack:posthog:end", ""]));
+  assert.deepEqual(plan.envNames, ["STRIPE_SECRET_KEY"]);
+  assert.deepEqual(plan.edits, [...FIXTURE_PACKS[0].edits, ...FIXTURE_PACKS[1].edits]);
+  assert.equal(read("apps/api/app/main.py"), before);
+  assert.ok(has("apps/api/app/modules/billing/routes.py"));
+});
+
+test("applyRemoval deletes owned paths, strips markers, edits JSON, drops dependencies, and leaves the rest byte-identical", (t) => {
+  const { dir, read, has } = fixtureRepo(t);
+  const untouched = Object.fromEntries(["README.md", "docs/guide.md", "dev-docs/adr/0001-history.md", "apps/api/migrations/20260101000001_core.sql"].map((rel) => [rel, readFileSync(path.join(dir, rel))]));
+  applyRemoval(dir, planRemoval(dir, ["stripe", "sentry"], FIXTURE_PACKS), FIXTURE_PACKS);
+
+  assert.ok(!has("apps/api/app/modules/billing"), "the owned folder is gone");
+  assert.ok(!has("apps/api/migrations/20260101000000_stripe.sql"), "the owned glob match is gone");
+  assert.ok(has("apps/api/migrations/20260101000001_core.sql"));
+  assert.equal(read("apps/api/app/main.py"), join(["from app import core", "", "# pack:posthog:start", "import posthog", "# pack:posthog:end", ""]));
+  assert.equal(
+    read(".env.example"),
+    join(["# Where the app lives.", "# > apps=both kind=config", "APP_ENV=local", "# Stripe secret key.", "# > apps=api kind=config", "KEEP_ME=1", ""]),
+    "the tag lines and variable lines of both removed packs are gone; the description comment above a tag stays",
+  );
+
+  assert.equal(read("package.json"), JSON.stringify({ name: "root", scripts: { test: "node b" }, dependencies: { keep: "2" } }, null, 2) + "\n");
+  assert.equal(read("apps/web/package.json"), JSON.stringify({ name: "web", dependencies: { react: "19" }, devDependencies: { typescript: "5" } }, null, 2) + "\n");
+  assert.equal(read("config/items.json"), JSON.stringify({ items: [{ id: "keep" }, { id: "stripe-like" }], nested: { keep: 2 } }, null, 2) + "\n");
+  assert.equal(
+    read("apps/api/pyproject.toml"),
+    PYPROJECT.replace('  "stripe>=16,<17",\n  "stripe-helper', '  "stripe-helper').replace('  "sentry-sdk[fastapi]>=2.72,<3",\n', ""),
+    "only the project dependencies lose the package; the dev group keeps its own stripe line",
+  );
+  for (const [rel, bytes] of Object.entries(untouched)) assert.ok(readFileSync(path.join(dir, rel)).equals(bytes), `${rel} changed`);
+});
+
+test("planRemoval and applyRemoval accept the internal template pack, which resolveSelection never offers", (t) => {
+  const { dir, read } = repo(t, {
+    "scripts/build.mjs": join(["const a = 1;", "// pack:template:start", "const b = 2;", "// pack:template:end", "const c = 3; // pack:template", "// pack:stripe:start", "const d = 4;", "// pack:stripe:end", ""]),
+  });
+  const plan = planRemoval(dir, ["template"]);
+  assert.deepEqual(plan.remove, ["template"]);
+  applyRemoval(dir, plan);
+  assert.equal(read("scripts/build.mjs"), join(["const a = 1;", "// pack:stripe:start", "const d = 4;", "// pack:stripe:end", ""]));
+});
+
+test("planRemoval refuses a pack the manifest does not hold", (t) => {
+  const { dir } = repo(t, { "a.txt": "a" });
+  assert.throws(() => planRemoval(dir, ["stripe", "auth0"]), /auth0/);
+});
+
+test("applyRemoval changes nothing when a listed dependency is not there", (t) => {
+  const { dir, has, read } = fixtureRepo(t);
+  const drifted = [{ ...FIXTURE_PACKS[0], npm: [{ dir: ".", packages: ["no-such-package"] }] }, ...FIXTURE_PACKS.slice(1)];
+  const plan = planRemoval(dir, ["stripe"], drifted);
+  assert.throws(() => applyRemoval(dir, plan, drifted), /no-such-package/);
+  assert.ok(has("apps/api/app/modules/billing/routes.py"), "nothing was deleted");
+  assert.ok(read("apps/api/app/main.py").includes("billing"), "nothing was written");
+  const missingPython = [{ ...FIXTURE_PACKS[0], python: ["no-such-dist"] }, ...FIXTURE_PACKS.slice(1)];
+  assert.throws(() => applyRemoval(dir, planRemoval(dir, ["stripe"], missingPython), missingPython), /no-such-dist/);
+});
+
+test("applyRemoval refuses a path outside the repository", (t) => {
+  const { dir } = repo(t, { "a.txt": "a" });
+  for (const bad of ["../outside", ".", "", "/etc"]) {
+    assert.throws(() => applyRemoval(dir, { remove: [], paths: [bad], rewrites: new Map(), envNames: [], edits: [] }), /inside the repository/, JSON.stringify(bad));
+  }
+});
