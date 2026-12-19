@@ -563,9 +563,12 @@ test("planRemoval and applyRemoval accept the internal template pack, which reso
   const { dir, read } = repo(t, {
     "scripts/build.mjs": join(["const a = 1;", "// pack:template:start", "const b = 2;", "// pack:template:end", "const c = 3; // pack:template", "// pack:stripe:start", "const d = 4;", "// pack:stripe:end", ""]),
   });
-  const plan = planRemoval(dir, ["template"]);
+  // The test is about the engine taking the pack named `template`: its owned paths and edits (which name this
+  // repository's own files, and grow with the template tooling) are left out of the manifest it runs on.
+  const packs = PACKS.map((p) => (p.name === "template" ? { ...p, owns: [], edits: [] } : p));
+  const plan = planRemoval(dir, ["template"], packs);
   assert.deepEqual(plan.remove, ["template"]);
-  applyRemoval(dir, plan);
+  applyRemoval(dir, plan, packs);
   assert.equal(read("scripts/build.mjs"), join(["const a = 1;", "// pack:stripe:start", "const d = 4;", "// pack:stripe:end", ""]));
 });
 

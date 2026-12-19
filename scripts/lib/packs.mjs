@@ -77,7 +77,15 @@ export const PACKS = [
     // `mcp` as the start of an identifier (not NEXT_DEV_MCP_ENABLED, which is Next.js's own dev tool).
     identifiers: /(?<![a-z0-9_])mcp(?![a-z0-9])/i,
   }),
-  pack({ name: TEMPLATE, job: "Template tooling", provider: "none", keys: "", identifiers: null }),
+  pack({
+    name: TEMPLATE,
+    job: "Template tooling",
+    provider: "none",
+    keys: "",
+    owns: ["scripts/check-packs.mjs", "scripts/tests/check-packs.test.mjs"],
+    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs"] }],
+    identifiers: null,
+  }),
 ];
 
 /**
@@ -107,6 +115,8 @@ export const ALLOW = [
   { path: "scripts/lib/packs.mjs", packs: "*", reason: "the manifest names every pack" },
   { path: "scripts/lib/pack-markers.mjs", packs: "*", reason: "the marker engine documents the marker forms" },
   { path: "scripts/tests/packs.test.mjs", packs: "*", reason: "the manifest's test names every pack" },
+  { path: "scripts/check-packs.mjs", packs: "*", reason: "the footprint check names every pack and documents the marker forms" },
+  { path: "scripts/tests/check-packs.test.mjs", packs: "*", reason: "the footprint check's test names every pack" },
 ];
 
 // ------------------------------------------------------------------------------------------------ selection
@@ -230,25 +240,34 @@ function ownedPaths(root, entry, files) {
   return existsSync(inside(root, entry)) ? [entry] : [];
 }
 
-const packageJsonOf = (dir) => (dir === "." ? "package.json" : `${dir}/package.json`);
+export const packageJsonOf = (dir) => (dir === "." ? "package.json" : `${dir}/package.json`);
+
+const eolOf = (text) => (text.includes("\r\n") ? "\r\n" : "\n");
 
 /**
- * Parses a JSON file that an edit rewrites. The file must already be what `JSON.stringify(data, null, 2)` writes,
- * in its own line endings (CRLF when it holds one, else LF) with a final line ending, so the edit changes only
- * what it names and no reformatting hides in the diff.
+ * Why a JSON file cannot be edited (null when it can). The file must be valid and already what
+ * `JSON.stringify(data, null, 2)` writes, in its own line endings (CRLF when it holds one, else LF) with a final line
+ * ending, so an edit changes only what it names and no reformatting hides in the diff.
  */
-function readJson(file, text) {
+export function jsonEditProblem(text) {
   let data;
   try {
     data = JSON.parse(text);
   } catch (error) {
-    throw new Error(`${file}: not valid JSON (${error.message})`);
+    return `not valid JSON (${error.message})`;
   }
-  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const eol = eolOf(text);
   if (JSON.stringify(data, null, 2).replace(/\n/g, eol) + eol !== text) {
-    throw new Error(`${file}: an edit would reformat the whole file; normalise it once to 2-space JSON (whitespace only) in the template`);
+    return "an edit would reformat the whole file; normalise it once to 2-space JSON (whitespace only) in the template";
   }
-  return { data, eol };
+  return null;
+}
+
+/** Parses a JSON file that an edit rewrites; throws when `jsonEditProblem` names one. */
+function readJson(file, text) {
+  const problem = jsonEditProblem(text);
+  if (problem) throw new Error(`${file}: ${problem}`);
+  return { data: JSON.parse(text), eol: eolOf(text) };
 }
 
 /**

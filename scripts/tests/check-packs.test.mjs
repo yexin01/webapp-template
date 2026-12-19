@@ -1,0 +1,636 @@
+// No line of this file may itself be a pack marker (the engine would treat it as one): fixture texts are arrays
+// of quoted lines joined with a line ending, and marker examples in comments use the <name> placeholder.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { footprint, footprintReport } from "../check-packs.mjs";
+import { ALLOW, PACKS, parseMarkers } from "../lib/packs.mjs";
+
+const repoRoot = path.resolve(import.meta.dirname, "../..");
+const script = path.join(repoRoot, "scripts/check-packs.mjs");
+const MANIFEST = "scripts/lib/packs.mjs";
+const join = (lines, eol = "\n") => lines.join(eol);
+const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
+
+/** A temporary git repository holding `files` (path to text), all staged; removed after the test. */
+function repo(t, files) {
+  const dir = mkdtempSync(path.join(realpathSync.native(tmpdir()), "check-packs-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
+  execFileSync("git", ["init", "-q"], { cwd: dir, env });
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), text);
+  }
+  execFileSync("git", ["add", "-A"], { cwd: dir, env });
+  return dir;
+}
+
+const pack = (fields) => ({ aliases: [], job: "", provider: "", keys: "", owns: [], npm: [], python: [], edits: [], identifiers: null, ...fields });
+const stripe = (fields) => pack({ name: "stripe", identifiers: /stripe/i, ...fields });
+const posthog = (fields) => pack({ name: "posthog", identifiers: /posthog/i, ...fields });
+const template = (fields) => pack({ name: "template", identifiers: null, ...fields });
+
+/** `footprint` on a fixture manifest; `allow` is the fixture's ALLOW list. */
+const run = (dir, packs, { allow = [], ...options } = {}) => footprint(dir, { ...options, manifest: { packs, allow } });
+const allowing = (entryPath, packs = "*") => ({ path: entryPath, packs, reason: "a fixture reason" });
+const where = (problems) => problems.map(({ file, line, pack }) => [file, line, pack]);
+
+// A stub that marks the tree as the template's own (an initialized copy has no footprint check).
+const SELF = { "scripts/check-packs.mjs": "export {};\n" };
+
+// ---------------------------------------------------------------------------------------------------- the rules
+
+test("a clean fixture gives no problem; the report counts the text files it read and the markers it found", (t) => {
+  const dir = repo(t, {
+    "src/app.ts": join(["const a = 1;", "// pack:stripe:start", "const stripeKey = 2;", "// pack:stripe:end", "const b = 3; // pack:posthog", "track(posthog); // pack:posthog", ""]),
+    "src/billing/pay.ts": "export const stripe = 1;\n",
+    "docs/history.md": "Stripe was the first provider.\n",
+    "styles/site.css": "body { margin: 0 }\n",
+    "assets/logo.dat": "\0stripe\n",
+    ".env.example": join(["# > apps=api kind=secret pack=stripe", "STRIPE_SECRET_KEY=", "", "# > apps=api", "APP_NAME=demo", ""]),
+    "package.json": json({ name: "demo", dependencies: { stripe: "1.0.0" } }),
+  });
+  const packs = [stripe({ owns: ["src/billing/"], edits: [{ file: "package.json", op: "deleteKeys", at: ["dependencies"], keys: ["stripe"] }] }), posthog()];
+  const options = { allow: [allowing("docs/history.md")] };
+  assert.deepEqual(run(dir, packs, options), []);
+  const report = footprintReport(dir, { manifest: { packs, allow: options.allow } });
+  assert.deepEqual(report, { problems: [], files: 5, markers: 5 });
+});
+
+test("an unmarked identifier is a problem with its file, line and pack, and a message that names the fix", (t) => {
+  const dir = repo(t, { "src/app.ts": join(["const a = 1;", "const key = process.env.STRIPE_SECRET_KEY;", ""]) });
+  const problems = run(dir, [stripe(), posthog()]);
+  assert.deepEqual(where(problems), [["src/app.ts", 2, "stripe"]]);
+  assert.equal(
+    problems[0].message,
+    `"STRIPE_SECRET_KEY" outside the pack's paths and markers: mark the region (// pack:stripe:start … :end) or move it into a file the pack owns`,
+  );
+});
+
+test("the fix a problem names uses the file's own comment syntax, and says when the file type holds no markers", (t) => {
+  const dir = repo(t, {
+    "a.py": "x = stripe\n",
+    "b.sql": "select stripe;\n",
+    "c.md": "Stripe\n",
+    "d.css": ".stripe {}\n",
+  });
+  const message = (file) => run(dir, [stripe()]).find((problem) => problem.file === file).message;
+  assert.match(message("a.py"), /\(# pack:stripe:start … :end\)/);
+  assert.match(message("b.sql"), /\(-- pack:stripe:start … :end\)/);
+  assert.match(message("c.md"), /\(<!-- pack:stripe:start … :end -->\)/);
+  assert.match(message("d.css"), /this file type holds no markers: move it into a file the pack owns/);
+});
+
+test("a match inside another pack's block only is a problem: the wrong pack does not cover it", (t) => {
+  const dir = repo(t, { "src/app.ts": join(["// pack:posthog:start", "const stripe = 1;", "// pack:posthog:end", ""]) });
+  assert.deepEqual(where(run(dir, [stripe(), posthog()])), [["src/app.ts", 2, "stripe"]]);
+});
+
+test("a match in the pack's own block, nested block, line marker or marker lines is not a problem", (t) => {
+  const dir = repo(t, {
+    "src/app.ts": join([
+      "// pack:posthog:start",
+      "// pack:stripe:start",
+      "const stripe = 1;",
+      "// pack:stripe:end",
+      "const x = posthog;",
+      "// pack:posthog:end",
+      "const y = stripe; // pack:stripe",
+      "",
+    ]),
+    "src/view.tsx": join(["const a = (<div>", "{/* pack:stripe:start */}", "<Stripe />", "{/* pack:stripe:end */}", "</div>);", ""]),
+  });
+  assert.deepEqual(run(dir, [stripe(), posthog()]), []);
+});
+
+test("a pack's own file that names another pack is a problem for that other pack", (t) => {
+  const dir = repo(t, { "src/billing/pay.ts": "import { posthog } from 'x';\n", "src/app.ts": "const a = 1;\n" });
+  assert.deepEqual(where(run(dir, [stripe({ owns: ["src/billing/"] }), posthog()])), [["src/billing/pay.ts", 1, "posthog"]]);
+});
+
+test("problems come in file and line order", (t) => {
+  const dir = repo(t, { "b.ts": "stripe\n", "a.ts": join(["ok", "posthog", "ok", "stripe", ""]) });
+  assert.deepEqual(where(run(dir, [stripe(), posthog()])), [
+    ["a.ts", 2, "posthog"],
+    ["a.ts", 4, "stripe"],
+    ["b.ts", 1, "stripe"],
+  ]);
+});
+
+test("a file type that cannot hold markers needs the file owned or allowed; a binary file is not read", (t) => {
+  const dir = repo(t, { "assets/site.css": ".stripe { color: red }\n", "notes/todo.txt": "stripe\n", "assets/logo.dat": "\0stripe\n" });
+  assert.deepEqual(where(run(dir, [stripe()])), [
+    ["assets/site.css", 1, "stripe"],
+    ["notes/todo.txt", 1, "stripe"],
+  ]);
+  assert.deepEqual(run(dir, [stripe({ owns: ["assets/site.css"] })], { allow: [allowing("notes/")] }), []);
+});
+
+test("an owned path that matches no tracked file is a problem; a folder, a glob and a file that exist are not", (t) => {
+  const missing = repo(t, { "src/app.ts": "const a = 1;\n" });
+  const problems = run(missing, [stripe({ owns: ["src/billing/", "src/pay/*.ts", "src/pay.ts"] })]);
+  assert.deepEqual(where(problems), [
+    [MANIFEST, 1, "stripe"],
+    [MANIFEST, 1, "stripe"],
+    [MANIFEST, 1, "stripe"],
+  ]);
+  assert.deepEqual(
+    problems.map((problem) => problem.message),
+    [
+      `owned path "src/billing/" matches no tracked file: fix the entry in ${MANIFEST} or restore the path`,
+      `owned path "src/pay/*.ts" matches no tracked file: fix the entry in ${MANIFEST} or restore the path`,
+      `owned path "src/pay.ts" matches no tracked file: fix the entry in ${MANIFEST} or restore the path`,
+    ],
+  );
+  const present = repo(t, { "src/billing/a.ts": "x\n", "src/pay/b.ts": "x\n", "src/pay.ts": "x\n" });
+  assert.deepEqual(run(present, [stripe({ owns: ["src/billing/", "src/pay/*.ts", "src/pay.ts"] })]), []);
+});
+
+test("an owned folder without its closing slash is named as such, not as missing", (t) => {
+  const dir = repo(t, { "src/billing/a.ts": "x\n" });
+  const problems = run(dir, [stripe({ owns: ["src/billing"] })]);
+  assert.deepEqual(problems.map((problem) => problem.message), [`owned path "src/billing" is a folder: end it with /`]);
+});
+
+test("a line-form marker in SQL is a problem", (t) => {
+  const dir = repo(t, { "supabase/migrations/1.sql": join(["create table a (id int);", "select 1; -- pack:stripe", ""]) });
+  const problems = run(dir, [stripe()]);
+  assert.deepEqual(where(problems), [["supabase/migrations/1.sql", 2, null]]);
+  assert.match(problems[0].message, /SQL takes block markers only/);
+});
+
+test("a block marker in SQL follows a statement end, a comment, a blank line or the file start, and nothing else", (t) => {
+  const allowed = repo(t, {
+    "a.sql": join(["-- pack:stripe:start", "create table a (id int);", "-- pack:stripe:end", ""]),
+    "b.sql": join(["create table b (id int);", "-- pack:stripe:start", "create table c (id int);", "-- pack:stripe:end", ""]),
+    "c.sql": join(["create table d (id int);", "", "-- pack:stripe:start", "create table e (id int);", "", "-- pack:stripe:end", ""]),
+    "d.sql": join(["create table f (id int);", "-- a note", "-- pack:stripe:start", "create table g (id int);", "-- another note", "-- pack:stripe:end", ""]),
+  });
+  assert.deepEqual(run(allowed, [stripe()]), []);
+
+  const inside = repo(t, { "e.sql": join(["create table h (", "  id int,", "-- pack:stripe:start", "  extra int", "-- pack:stripe:end", ");", ""]) });
+  const problems = run(inside, [stripe()]);
+  assert.deepEqual(where(problems), [
+    ["e.sql", 3, "stripe"],
+    ["e.sql", 5, "stripe"],
+  ]);
+  assert.match(problems[0].message, /between statements/);
+});
+
+test("markers that do not parse are problems in every tracked text file with a syntax, with the engine's reason", (t) => {
+  const dir = repo(t, {
+    "a.py": join(["x = 1", "# pack:stripe:start", "y = 2", ""]),
+    "b.ts": join(["// pack:stripe:end", ""]),
+    "c.ts": join(["// pack:nobody:start", "// pack:nobody:end", ""]),
+    "d.json": join(['{ "a": 1 } // pack:stripe', ""]),
+    "e.md": join(["<!-- pack:stripe:start -->", "<!-- pack:posthog:start -->", "<!-- pack:stripe:end -->", "<!-- pack:posthog:end -->", ""]),
+    "f.txt": join(["// pack:acme:start", ""]),
+  });
+  const problems = run(dir, [stripe(), posthog()]);
+  assert.deepEqual(where(problems), [
+    ["a.py", 2, null],
+    ["b.ts", 1, null],
+    ["c.ts", 1, null],
+    ["d.json", 1, null],
+    ["e.md", 3, null],
+  ]);
+  assert.match(problems[0].message, /has no end/);
+  assert.match(problems[1].message, /has no start/);
+  assert.match(problems[2].message, /unknown pack "nobody"/);
+  assert.match(problems[3].message, /JSON file takes no markers/);
+  assert.match(problems[4].message, /crosses/);
+});
+
+test("a file with a broken marker is reported once: its identifiers wait until the markers parse", (t) => {
+  const dir = repo(t, { "a.py": join(["# pack:stripe:start", "x = stripe", ""]) });
+  assert.deepEqual(where(run(dir, [stripe()])), [["a.py", 1, null]]);
+});
+
+// ---------------------------------------------------------------------------------------------------- loose markers
+
+test("a comment that holds a marker's text but does not parse as a marker is a problem", (t) => {
+  const dir = repo(t, {
+    "typos.py": join([
+      "a = 1  # pack:acme:begin",
+      "b = 2  # pack:Acme:start",
+      "# pack: acme:start",
+      "c = 3  # pack:acme (billing)",
+      "d = 4  # pack=acme",
+      "# pack:acme:START",
+      "e = 5  # pack:acme:start x",
+      "",
+    ]),
+    "typos.ts": join(["const a = 1; // pack:acme:stop", "const b = (<i>{/* pack:Acme */}</i>);", ""]),
+    "typos.sql": join(["select 1;", "-- pack:acme:begin", ""]),
+    "typos.md": join(["<!-- pack:acme:begin -->", "<!-- pack:acme (billing) -->", ""]),
+    ".env.example": join(["# > apps=api pack=Acme", "ACME=1", "# > apps=api pack=acme,stripe", "ACME_TWO=1", ""]),
+  });
+  const problems = run(dir, [stripe()]);
+  assert.deepEqual(
+    where(problems).map(([file, line]) => `${file}:${line}`),
+    [
+      ".env.example:1",
+      ".env.example:3",
+      "typos.md:1",
+      "typos.md:2",
+      "typos.py:1",
+      "typos.py:2",
+      "typos.py:3",
+      "typos.py:4",
+      "typos.py:5",
+      "typos.py:6",
+      "typos.py:7",
+      "typos.sql:2",
+      "typos.ts:1",
+      "typos.ts:2",
+    ],
+  );
+  assert.match(problems.find((problem) => problem.file === "typos.py" && problem.line === 1).message, /^loose marker "pack:acme:begin" does not parse: write # pack:<name>:start … # pack:<name>:end or # pack:<name>; /);
+  assert.match(problems.find((problem) => problem.file === "typos.md" && problem.line === 1).message, /write <!-- pack:<name>:start --> … <!-- pack:<name>:end --> or <!-- pack:<name> -->; /);
+});
+
+test("a loose marker naming a known pack is attributed to it, and hides that line's own identifier problem", (t) => {
+  const dir = repo(t, { "a.py": join(["x = 1  # pack:stripe:begin", "y = stripe", ""]) });
+  const problems = run(dir, [stripe()]);
+  assert.deepEqual(where(problems), [
+    ["a.py", 1, "stripe"],
+    ["a.py", 2, "stripe"],
+  ]);
+  assert.match(problems[0].message, /^loose marker/);
+  assert.match(problems[1].message, /outside the pack's paths and markers/);
+});
+
+test("prose about markers is not a loose marker: the <name> placeholder, and words that merely contain pack", (t) => {
+  const dir = repo(t, {
+    "docs.md": join([
+      "A marker is `pack:<name>:start` or <!-- pack:<name> -->; the tag is pack=<name>.",
+      "Each pack: stripe, sentry or resend is optional; unpack:nothing and package:json are not markers.",
+      "",
+    ]),
+    "code.py": join(["# the pack: each pack owns whole files", "# write pack:<name>:start ... pack:<name>:end", "x = 1", ""]),
+    ".env.example": join(["# > pack=<name> goes with the variable under it", "# > apps=api", "APP=1", ""]),
+  });
+  assert.deepEqual(run(dir, [posthog()]), []);
+});
+
+test("a loose marker is looked for in comments only, and a strict marker line is not one", (t) => {
+  const dir = repo(t, {
+    "a.py": join(['s = "pack:acme:begin"', "x = 1  # pack:acme", "", ""]),
+    "b.md": join(["Write pack:acme:begin in a comment.", "", ""]),
+    ".env.example": join(["# > apps=api pack=acme", "ACME=1", ""]),
+  });
+  assert.deepEqual(run(dir, [pack({ name: "acme" })]), []);
+});
+
+// ---------------------------------------------------------------------------------------------------- .env.example
+
+test("an .env.example variable that matches a pack needs pack=<that pack> in its tag line", (t) => {
+  const dir = repo(t, {
+    ".env.example": join([
+      "# > apps=api kind=secret",
+      "STRIPE_X=1",
+      "",
+      "# > apps=api pack=posthog",
+      "STRIPE_Y=1",
+      "",
+      "# > apps=api pack=stripe",
+      "STRIPE_OK=1",
+      "",
+      "# pack:stripe:start",
+      "STRIPE_BLOCK=1",
+      "# pack:stripe:end",
+      "",
+      "# STRIPE_COMMENTED=1",
+      "",
+    ]),
+  });
+  const problems = run(dir, [stripe(), posthog()]);
+  assert.deepEqual(where(problems), [
+    [".env.example", 2, "stripe"],
+    [".env.example", 5, "stripe"],
+    [".env.example", 14, "stripe"],
+  ]);
+  assert.equal(problems[0].message, ".env.example variable STRIPE_X lacks pack=stripe in its tag line");
+  assert.equal(problems[1].message, ".env.example variable STRIPE_Y lacks pack=stripe in its tag line");
+  assert.equal(problems[2].message, ".env.example variable STRIPE_COMMENTED lacks pack=stripe in its tag line");
+});
+
+test("an .env.example variable whose value names a pack needs the tag too, and a comment that names one is a plain problem", (t) => {
+  const dir = repo(t, { ".env.example": join(["# Stripe is optional", "# > apps=api", "EMAIL_FROM=billing@example.com", ""]) });
+  const problems = run(dir, [stripe({ identifiers: /stripe|billing/i })]);
+  assert.deepEqual(where(problems), [
+    [".env.example", 1, "stripe"],
+    [".env.example", 3, "stripe"],
+  ]);
+  assert.match(problems[0].message, /outside the pack's paths and markers/);
+  assert.equal(problems[1].message, ".env.example variable EMAIL_FROM lacks pack=stripe in its tag line");
+});
+
+// ---------------------------------------------------------------------------------------------------- JSON files
+
+test("a JSON file with a match needs the pack's edits, its npm package.json, ownership or ALLOW", (t) => {
+  const config = json({ plans: { stripe: 1 } });
+  const dir = repo(t, { "config/x.json": config, "apps/web/package.json": json({ dependencies: { stripe: "1" } }), "package.json": json({}) });
+  const none = run(dir, [stripe(), posthog()]);
+  assert.deepEqual(where(none), [
+    ["apps/web/package.json", 3, "stripe"],
+    ["config/x.json", 3, "stripe"],
+  ]);
+  assert.match(none[1].message, /^"stripe" in a JSON file the pack does not edit: .*edits/);
+
+  const edit = (file) => ({ file, op: "deleteKeys", at: ["plans"], keys: ["stripe"] });
+  assert.deepEqual(run(dir, [stripe({ edits: [edit("config/x.json")], npm: [{ dir: "apps/web", packages: ["stripe"] }] })]), []);
+  assert.deepEqual(run(dir, [stripe({ owns: ["config/x.json"], npm: [{ dir: "apps/web", packages: ["stripe"] }] })]), []);
+  assert.deepEqual(run(dir, [stripe({ npm: [{ dir: "apps/web", packages: ["stripe"] }] })], { allow: [allowing("config/")] }), []);
+  // another pack's edit, or its own npm dir elsewhere, does not cover the file
+  const other = run(dir, [stripe({ npm: [{ dir: ".", packages: ["stripe"] }] }), posthog({ edits: [edit("config/x.json"), edit("apps/web/package.json")] })]);
+  assert.deepEqual(where(other), [
+    ["apps/web/package.json", 3, "stripe"],
+    ["config/x.json", 3, "stripe"],
+  ]);
+});
+
+// ---------------------------------------------------------------------------------------------------- ALLOW
+
+test("an ALLOW entry covers a file or a folder for every pack, or for the listed packs only", (t) => {
+  const dir = repo(t, { "dev-docs/a.md": "stripe posthog\n", "docs/b.md": "stripe posthog\n", "c.md": "stripe posthog\n" });
+  const allow = [allowing("dev-docs/"), allowing("docs/b.md", ["stripe"])];
+  assert.deepEqual(where(run(dir, [stripe(), posthog()], { allow })), [
+    ["c.md", 1, "stripe"],
+    ["c.md", 1, "posthog"],
+    ["docs/b.md", 1, "posthog"],
+  ]);
+});
+
+test("an ALLOW entry without a reason, or with a bad pack list, makes the check throw", (t) => {
+  const dir = repo(t, { "docs/a.md": "x\n" });
+  for (const reason of ["", "   ", undefined]) {
+    assert.throws(() => run(dir, [stripe()], { allow: [{ path: "docs/", packs: "*", reason }] }), /ALLOW entry "docs\/" has no reason/);
+  }
+  assert.throws(() => run(dir, [stripe()], { allow: [{ path: "", packs: "*", reason: "x" }] }), /ALLOW entry has no path/);
+  assert.throws(() => run(dir, [stripe()], { allow: [{ path: "docs/", packs: ["nobody"], reason: "x" }] }), /ALLOW entry "docs\/": packs must be "\*" or a list of pack names/);
+  assert.throws(() => run(dir, [stripe()], { allow: [{ path: "docs/", packs: [], reason: "x" }] }), /packs must be/);
+});
+
+test("an ALLOW entry that matches no tracked file is a problem, unless the tree is an initialized copy", (t) => {
+  const allow = [allowing("docs/old/"), allowing("scripts/check-packs.mjs"), allowing("notes.md")];
+  const kept = repo(t, { ...SELF, "notes.md": "x\n" });
+  const problems = run(kept, [stripe()], { allow });
+  assert.deepEqual(where(problems), [[MANIFEST, 1, null]]);
+  assert.equal(problems[0].message, `ALLOW entry "docs/old/" matches no tracked file: remove it from ALLOW in ${MANIFEST}`);
+
+  // no scripts/check-packs.mjs: the template material is gone, and so are the files its entries name
+  const copy = repo(t, { "notes.md": "x\n" });
+  assert.deepEqual(run(copy, [stripe()], { allow }), []);
+});
+
+// ---------------------------------------------------------------------------------------------------- the template pack
+
+test("template files and pack:template regions may name any pack", (t) => {
+  const dir = repo(t, {
+    ...SELF,
+    "tools/build.mjs": "const presets = ['stripe', 'posthog'];\n",
+    "src/ci.yml": join(["# pack:template:start", "matrix: [stripe]", "# pack:template:end", "uses: stripe", ""]),
+  });
+  const problems = run(dir, [stripe(), posthog(), template({ owns: ["tools/", "scripts/check-packs.mjs"] })]);
+  assert.deepEqual(where(problems), [["src/ci.yml", 4, "stripe"]]);
+});
+
+test("without scripts/check-packs.mjs the template pack is absent: its paths and markers must be gone, and nothing else is asked of it", (t) => {
+  const packs = [stripe(), template({ owns: ["tools/", "scripts/check-packs.mjs"] })];
+  const copy = repo(t, { "src/app.ts": "const a = 1;\n" });
+  assert.deepEqual(run(copy, packs), []);
+
+  const left = repo(t, { "tools/build.mjs": "x\n", "src/app.ts": join(["const a = 1; // pack:template", ""]) });
+  assert.deepEqual(where(run(left, packs)), [
+    [MANIFEST, 1, "template"],
+    ["src/app.ts", 1, "template"],
+  ]);
+});
+
+test("with scripts/check-packs.mjs the template pack is checked like any other: its owned paths must exist", (t) => {
+  const dir = repo(t, { ...SELF });
+  assert.deepEqual(where(run(dir, [template({ owns: ["tools/", "scripts/check-packs.mjs"] })])), [[MANIFEST, 1, "template"]]);
+});
+
+// ---------------------------------------------------------------------------------------------------- --pack
+
+test("packs limits rules 3 to 6 to the named packs; rules 1, 2 and 7 still run", (t) => {
+  const dir = repo(t, {
+    ...SELF,
+    "a.ts": join(["stripe", "posthog", ""]),
+    "b.py": join(["# pack:posthog:start", ""]),
+  });
+  const packs = [stripe({ owns: ["gone/"] }), posthog()];
+  const allow = [allowing("missing.md")];
+  assert.deepEqual(where(run(dir, packs, { allow, packs: ["posthog"] })), [
+    ["a.ts", 2, "posthog"],
+    ["b.py", 1, null],
+    [MANIFEST, 1, null],
+  ]);
+  assert.deepEqual(where(run(dir, packs, { allow, packs: ["stripe"] })), [
+    ["a.ts", 1, "stripe"],
+    ["b.py", 1, null],
+    [MANIFEST, 1, "stripe"],
+    [MANIFEST, 1, null],
+  ]);
+});
+
+test("a pack name that the manifest does not hold is refused, in packs and in absent", (t) => {
+  const dir = repo(t, { "a.ts": "x\n" });
+  assert.throws(() => run(dir, [stripe()], { packs: ["nobody"] }), /no such pack: nobody/);
+  assert.throws(() => run(dir, [stripe()], { absent: ["stripe", "nobody"] }), /no such pack: nobody/);
+});
+
+// ---------------------------------------------------------------------------------------------------- --absent
+
+test("an absent pack: a marker, an identifier or an owned path left in the tree is a problem, markers or not", (t) => {
+  const dir = repo(t, {
+    "src/app.ts": join(["const a = 1;", "// pack:stripe:start", "const x = 2;", "// pack:stripe:end", "const b = 3; // pack:posthog", ""]),
+    "src/b.ts": join(["import stripe from 'stripe';", ""]),
+    "src/billing/a.ts": "const z = 1;\n",
+    "docs/history.md": "Stripe\n",
+    ".env.example": join(["# > apps=api", "STRIPE_X=1", ""]),
+  });
+  const problems = run(dir, [stripe({ owns: ["src/billing/"] }), posthog()], { allow: [allowing("docs/")], absent: ["stripe"] });
+  assert.deepEqual(where(problems), [
+    [".env.example", 2, "stripe"],
+    [MANIFEST, 1, "stripe"],
+    ["src/app.ts", 2, "stripe"],
+    ["src/app.ts", 4, "stripe"],
+    ["src/b.ts", 1, "stripe"],
+  ]);
+  assert.match(problems[0].message, /^"STRIPE_X" is left in a tree that does not keep the pack/);
+  assert.match(problems[1].message, /^owned path "src\/billing\/" still exists although the pack is absent/);
+  assert.match(problems[2].message, /^a marker of the absent pack is left \(start\)/);
+  assert.match(problems[4].message, /^"stripe" is left in a tree that does not keep the pack/);
+});
+
+test("an absent pack asks nothing else: a missing owned path is fine, and the packs that are not absent are checked as usual", (t) => {
+  const dir = repo(t, { "src/app.ts": join(["const a = 1; // pack:posthog", "const b = posthog;", ""]) });
+  const packs = [stripe({ owns: ["src/billing/"] }), posthog()];
+  assert.deepEqual(where(run(dir, packs, { absent: ["stripe"] })), [["src/app.ts", 2, "posthog"]]);
+  assert.deepEqual(run(repo(t, { "src/app.ts": "const a = 1;\n" }), packs, { absent: ["stripe", "posthog"] }), []);
+});
+
+test("an absent pack's marker in an ALLOW file is not a leftover, and template regions are not either", (t) => {
+  const dir = repo(t, {
+    "docs/a.md": join(["<!-- pack:stripe -->", ""]),
+    "src/ci.yml": join(["# pack:template:start", "matrix: [stripe]", "# pack:template:end", ""]),
+    ...SELF,
+  });
+  assert.deepEqual(run(dir, [stripe(), template({ owns: ["scripts/check-packs.mjs"] })], { allow: [allowing("docs/")], absent: ["stripe"] }), []);
+});
+
+// ---------------------------------------------------------------------------------------------------- the manifest
+
+test("an owns entry must be a normalised repository path", (t) => {
+  const dir = repo(t, { "a.ts": "x\n" });
+  for (const entry of ["./a.ts", "src/../a.ts", "../a.ts", "src\\a.ts", "src//a.ts", "/a.ts", "src/./a.ts", ""]) {
+    const problems = run(dir, [stripe({ owns: [entry] })]);
+    assert.deepEqual(problems.map((problem) => [problem.file, problem.pack]), [[MANIFEST, "stripe"]], JSON.stringify(entry));
+    assert.match(problems[0].message, /is not a normalised repository path \(no \.\/, \.\., \/\/ or backslash\)|is empty/, JSON.stringify(entry));
+  }
+});
+
+test("a deleteWhere edit needs a non-empty match, and an npm dir is . or apps/web", (t) => {
+  const dir = repo(t, { "x.json": json({ list: [{ name: "a" }] }), "package.json": json({}), "apps/web/package.json": json({}), "apps/api/package.json": json({}) });
+  const deleteWhere = (match) => ({ file: "x.json", op: "deleteWhere", at: ["list"], match });
+  assert.deepEqual(run(dir, [stripe({ edits: [deleteWhere({ name: "a" })] })]), []);
+  const empty = run(dir, [stripe({ edits: [deleteWhere({})] })]);
+  assert.deepEqual(where(empty), [[MANIFEST, 1, "stripe"]]);
+  assert.match(empty[0].message, /deleteWhere on "x\.json" needs a non-empty match: an empty one deletes every element/);
+
+  assert.deepEqual(run(dir, [stripe({ npm: [{ dir: ".", packages: [] }, { dir: "apps/web", packages: [] }] })]), []);
+  const dirs = run(dir, [stripe({ npm: [{ dir: "apps/api", packages: [] }, { dir: "apps/web/", packages: [] }] })]);
+  assert.deepEqual(dirs.map((problem) => problem.message), [`npm dir "apps/api" must be "." or "apps/web"`, `npm dir "apps/web/" must be "." or "apps/web"`]);
+});
+
+test("an edited file must not lie inside the pack's own folders, which removal deletes", (t) => {
+  const dir = repo(t, { "pkg/data.json": json({ a: 1 }), "apps/web/package.json": json({}), "apps/web/src/a.ts": "x\n" });
+  const edit = { file: "pkg/data.json", op: "deleteKeys", at: [], keys: ["a"] };
+  const problems = run(dir, [stripe({ owns: ["pkg/", "apps/web/"], edits: [edit], npm: [{ dir: "apps/web", packages: [] }] })]);
+  assert.deepEqual(
+    problems.map((problem) => problem.message),
+    [
+      `"pkg/data.json" is edited by the pack but lies inside its own paths, which removal deletes: drop the edit or the owned entry`,
+      `"apps/web/package.json" is edited by the pack but lies inside its own paths, which removal deletes: drop the edit or the owned entry`,
+    ],
+  );
+});
+
+test("a JSON file the manifest edits must be tracked and in the canonical form, with the fix in the message", (t) => {
+  const edit = (file) => ({ file, op: "deleteKeys", at: [], keys: ["a"] });
+  const dir = repo(t, {
+    "ok.json": json({ a: 1 }),
+    "crlf.json": json({ a: 1 }).replace(/\n/g, "\r\n"),
+    "four.json": `${JSON.stringify({ a: 1 }, null, 4)}\n`,
+    "nonewline.json": JSON.stringify({ a: 1 }, null, 2),
+    "broken.json": "{ not json\n",
+  });
+  const files = ["ok.json", "crlf.json", "four.json", "nonewline.json", "broken.json", "gone.json"];
+  const problems = run(dir, [stripe({ edits: files.map(edit) })]);
+  assert.deepEqual(where(problems), [
+    ["broken.json", 1, "stripe"],
+    ["four.json", 1, "stripe"],
+    ["nonewline.json", 1, "stripe"],
+    [MANIFEST, 1, "stripe"],
+  ]);
+  assert.match(problems[0].message, /^the pack's edits rewrite this file, which cannot be edited as it is: not valid JSON \(/);
+  for (const index of [1, 2]) {
+    assert.equal(
+      problems[index].message,
+      "the pack's edits rewrite this file, which cannot be edited as it is: an edit would reformat the whole file; normalise it once to 2-space JSON (whitespace only) in the template",
+    );
+  }
+  assert.equal(problems[3].message, `the pack edits "gone.json", which is not a tracked file: fix the edit or restore the file`);
+});
+
+// ---------------------------------------------------------------------------------------------------- this repository
+
+test("the manifest allows the footprint check and its test, and the template pack owns them with the package.json script", () => {
+  const allowed = ALLOW.map((entry) => entry.path);
+  for (const rel of ["scripts/check-packs.mjs", "scripts/tests/check-packs.test.mjs"]) {
+    assert.ok(allowed.includes(rel), `${rel} is missing from ALLOW`);
+    assert.deepEqual(parseMarkers(readFileSync(path.join(repoRoot, rel), "utf8"), rel), [], `${rel} holds a marker line`);
+  }
+  const owner = PACKS.find((p) => p.name === "template");
+  assert.ok(owner.owns.includes("scripts/check-packs.mjs") && owner.owns.includes("scripts/tests/check-packs.test.mjs"));
+  assert.ok(owner.edits.some((edit) => edit.file === "package.json" && edit.op === "deleteKeys" && edit.keys.includes("check:packs")));
+  assert.equal(JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")).scripts["check:packs"], "node scripts/check-packs.mjs");
+});
+
+test("this repository: every tracked marker parses, every ALLOW entry exists and the template pack is whole", () => {
+  assert.deepEqual(footprint(repoRoot, { packs: ["template"] }), []);
+});
+
+// ---------------------------------------------------------------------------------------------------- the command line
+
+const cli = (args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+const dirty = { "src/app.ts": join(["const a = 1;", "const key = process.env.STRIPE_SECRET_KEY;", ""]) };
+
+test("the command prints the clean line and exits 0 on a clean tree", (t) => {
+  const dir = repo(t, { "src/app.ts": join(["const a = 1;", "// pack:stripe:start", "const key = process.env.STRIPE_SECRET_KEY;", "// pack:stripe:end", ""]) });
+  const result = cli(["--root", dir]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, "packs: footprint clean (1 files, 2 markers)\n");
+  assert.equal(result.stderr, "");
+});
+
+test("the command prints one line per problem and exits 1", (t) => {
+  const dir = repo(t, { ...dirty, "src/other.py": "# pack:stripe:start\n" });
+  const result = cli(["--root", dir]);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, "");
+  assert.deepEqual(result.stderr.trimEnd().split("\n"), [
+    `src/app.ts:2: [stripe] "STRIPE_SECRET_KEY" outside the pack's paths and markers: mark the region (// pack:stripe:start … :end) or move it into a file the pack owns`,
+    "src/other.py:1: [-] pack:stripe:start has no end",
+  ]);
+});
+
+test("--pack limits the packs checked, and repeats", (t) => {
+  const dir = repo(t, dirty);
+  assert.equal(cli(["--root", dir, "--pack", "sentry"]).status, 0);
+  assert.equal(cli(["--root", dir, "--pack", "sentry", "--pack", "stripe"]).status, 1);
+  assert.equal(cli(["--root", dir, "--pack", "stripe"]).status, 1);
+});
+
+test("--absent takes a comma-separated list; an empty list means none", (t) => {
+  const dir = repo(t, { "src/app.ts": join(["const a = 1;", "// pack:stripe:start", "const x = 2;", "// pack:stripe:end", ""]) });
+  assert.equal(cli(["--root", dir]).status, 0);
+  assert.equal(cli(["--root", dir, "--absent", ""]).status, 0);
+  assert.equal(cli(["--root", dir, "--absent", "sentry,posthog"]).status, 0);
+  const result = cli(["--root", dir, "--absent", "sentry,stripe"]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^src\/app\.ts:2: \[stripe\] a marker of the absent pack is left \(start\)/);
+});
+
+test("the command refuses an unknown pack, an unknown option and a root that is not a repository, and says how to use it", (t) => {
+  const dir = repo(t, dirty);
+  const unknown = cli(["--root", dir, "--pack", "nobody"]);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /^packs: no such pack: nobody/);
+  const absent = cli(["--root", dir, "--absent", "stripe,nobody"]);
+  assert.equal(absent.status, 2);
+  assert.match(absent.stderr, /^packs: no such pack: nobody/);
+  const option = cli(["--root", dir, "--nope"]);
+  assert.equal(option.status, 2);
+  assert.match(option.stderr, /^packs: .*--nope/);
+  assert.match(option.stderr, /Usage: node scripts\/check-packs\.mjs/);
+  const notRepo = mkdtempSync(path.join(realpathSync.native(tmpdir()), "check-packs-plain-"));
+  t.after(() => rmSync(notRepo, { recursive: true, force: true }));
+  const plain = cli(["--root", notRepo]);
+  assert.equal(plain.status, 2);
+  assert.match(plain.stderr, /^packs: .*git/);
+});
+
+test("--help prints the usage and exits 0", () => {
+  const result = cli(["--help"]);
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /Usage: node scripts\/check-packs\.mjs \[--root <dir>\] \[--pack <name>\]… \[--absent <names>\]/);
+});
