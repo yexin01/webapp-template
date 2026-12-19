@@ -2,11 +2,12 @@
 // of quoted lines joined with a line ending, and marker examples in comments use the <name> placeholder.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { judgeVersions } from "../check-contract-compat.mjs";
 import {
   ALLOW,
   CORE_NAMES,
@@ -14,12 +15,15 @@ import {
   PACKS,
   SelectionError,
   applyRemoval,
+  bumpApiVersion,
   catalogue,
   linePacks,
   ownedBy,
   parseMarkers,
   planRemoval,
+  removalWrites,
   resolveSelection,
+  sourceFiles,
   stripPacks,
   syntaxFor,
   trackedFiles,
@@ -28,18 +32,24 @@ import {
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "mcp"];
 const join = (lines, eol = "\n") => lines.join(eol);
+const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
 
-/** A temporary git repository holding `files` (path to text), all staged; removed after the test. */
-function repo(t, files) {
+/** A temporary folder holding `files` (path to text), without git, as a downloaded copy is; removed after the test. */
+function plain(t, files) {
   const dir = mkdtempSync(path.join(realpathSync.native(tmpdir()), "packs-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
-  const git = (...args) => execFileSync("git", args, { cwd: dir, env });
-  git("init", "-q");
   for (const [rel, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     writeFileSync(path.join(dir, rel), text);
   }
+  return dir;
+}
+
+/** A temporary git repository holding `files` (path to text), all staged; removed after the test. */
+function repo(t, files) {
+  const dir = plain(t, files);
+  const git = (...args) => execFileSync("git", args, { cwd: dir, env: gitEnv });
+  git("init", "-q");
   git("add", "-A");
   return { dir, git, read: (rel) => readFileSync(path.join(dir, rel), "utf8"), has: (rel) => existsSync(path.join(dir, rel)) };
 }
@@ -79,6 +89,13 @@ test("the manifest holds the six public packs in order, then the internal templa
     assert.equal(typeof p.job, "string");
     assert.equal(typeof p.provider, "string");
     assert.equal(typeof p.keys, "string");
+  }
+});
+
+test("the template pack owns the template's own tooling, design notes and plans, which an app does not get", () => {
+  const owner = PACKS.find((p) => p.name === "template");
+  for (const entry of ["scripts/check-packs.mjs", "scripts/tests/check-packs.test.mjs", "dev-docs/00-brainstorming/", "dev-docs/01-plans/"]) {
+    assert.ok(owner.owns.includes(entry), `the template pack does not own ${entry}`);
   }
 });
 
@@ -423,6 +440,52 @@ test("trackedFiles lists what git tracks (staged files too), without untracked o
   assert.ok(!trackedFiles(dir).includes("a.txt"));
 });
 
+// What a removal works on outside git: a download of the template, or a folder that `git init` made and nothing was
+// added to. Dependencies, virtual environments, build output, caches and reports are not the template's files.
+const NOT_SOURCE = {
+  "node_modules/dep/index.js": "x",
+  "apps/web/node_modules/dep/index.js": "x",
+  "apps/web/.next/server/page.js": "x",
+  "apps/api/.venv/lib/site.py": "x",
+  "apps/api/app/__pycache__/main.cpython-312.pyc": "x",
+  "apps/api/.ruff_cache/0.1/cache": "x",
+  "apps/web/test-results/report.md": "x",
+  "apps/web/playwright-report/index.html": "x",
+  "apps/web/coverage/index.html": "x",
+};
+
+test("sourceFiles: in a git checkout, the files git tracks; untracked files are the developer's", (t) => {
+  const { dir } = repo(t, { "a.txt": "a", "src/b.ts": "b" });
+  writeFileSync(path.join(dir, "untracked.ts"), "u");
+  assert.deepEqual(sourceFiles(dir).sort(), ["a.txt", "src/b.ts"]);
+});
+
+test("sourceFiles: without git, or where git tracks nothing yet, every file outside dependency, build and cache folders", (t) => {
+  const files = { "a.txt": "a", "src/b.ts": "b", ".env.example": "A=1\n", ...NOT_SOURCE };
+  const download = plain(t, files);
+  symlinkSync("src", path.join(download, "linked"), "dir");
+  assert.deepEqual(sourceFiles(download).sort(), [".env.example", "a.txt", "linked", "src/b.ts"], "a linked folder is listed, not entered");
+  const fresh = plain(t, files);
+  execFileSync("git", ["init", "-q"], { cwd: fresh, env: gitEnv });
+  assert.deepEqual(sourceFiles(fresh).sort(), [".env.example", "a.txt", "src/b.ts"]);
+});
+
+test("planRemoval and applyRemoval work in a copy without git, and never read a dependency folder", (t) => {
+  const dir = plain(t, {
+    "apps/api/app/modules/billing/routes.py": "routes\n",
+    "apps/api/app/main.py": join(["from app import core", "from app.modules.billing import router  # pack:stripe", ""]),
+    // A marker the engine would refuse (a start without an end): read, it would stop the removal.
+    "node_modules/dep/index.js": join(["// pack:stripe:start", "never closed", ""]),
+  });
+  const manifest = [pack({ name: "stripe", owns: ["apps/api/app/modules/billing/"] })];
+  const plan = planRemoval(dir, ["stripe"], manifest);
+  assert.deepEqual(plan.paths, ["apps/api/app/modules/billing/"]);
+  assert.deepEqual([...plan.rewrites.keys()], ["apps/api/app/main.py"]);
+  applyRemoval(dir, plan, manifest);
+  assert.ok(!existsSync(path.join(dir, "apps/api/app/modules/billing")));
+  assert.equal(readFileSync(path.join(dir, "apps/api/app/main.py"), "utf8"), join(["from app import core", ""]));
+});
+
 // ---------------------------------------------------------------------------------------------------- ALLOW
 
 test("ALLOW names its paths with a reason, and covers the repository's lint configuration", () => {
@@ -559,6 +622,20 @@ test("applyRemoval deletes owned paths, strips markers, edits JSON, drops depend
   for (const [rel, bytes] of Object.entries(untouched)) assert.ok(readFileSync(path.join(dir, rel)).equals(bytes), `${rel} changed`);
 });
 
+test("removalWrites gives every text applyRemoval writes, and changes nothing itself", (t) => {
+  const { dir, read, has } = fixtureRepo(t);
+  const before = read("package.json");
+  const plan = planRemoval(dir, ["stripe", "sentry"], FIXTURE_PACKS);
+  const writes = removalWrites(dir, plan, FIXTURE_PACKS);
+  assert.deepEqual([...writes.keys()].sort(), [".env.example", "apps/api/app/main.py", "apps/api/pyproject.toml", "apps/web/package.json", "config/items.json", "package.json"]);
+  assert.equal(read("package.json"), before, "nothing was written");
+  assert.ok(has("apps/api/app/modules/billing/routes.py"), "nothing was deleted");
+  applyRemoval(dir, plan, FIXTURE_PACKS);
+  for (const [rel, text] of writes) assert.equal(read(rel), text, rel);
+  const inside = { remove: ["posthog"], paths: ["apps/api/app/modules/"], rewrites: new Map([["apps/api/app/modules/x.py", "x\n"]]), envNames: [], edits: [] };
+  assert.throws(() => removalWrites(dir, inside, FIXTURE_PACKS), /lies inside apps\/api\/app\/modules/);
+});
+
 test("planRemoval and applyRemoval accept the internal template pack, which resolveSelection never offers", (t) => {
   const { dir, read } = repo(t, {
     "scripts/build.mjs": join(["const a = 1;", "// pack:template:start", "const b = 2;", "// pack:template:end", "const c = 3; // pack:template", "// pack:stripe:start", "const d = 4;", "// pack:stripe:end", ""]),
@@ -692,4 +769,37 @@ test("a canonical JSON file keeps its own line endings after an edit, CRLF inclu
   assert.equal(read("crlf.json"), canonical({ b: { c: [1, 2] } }, "\r\n"));
   assert.ok(!/(?<!\r)\n/.test(read("crlf.json")), "every line still ends with CRLF");
   assert.equal(read("lf.json"), canonical({ b: { c: [1, 2] } }));
+});
+
+// ------------------------------------------------------------------------------------------------ API version
+
+/** apps/api/app/kernel/http/app.py in small: a comment that quotes versions, the assignment, the next line. */
+const appWith = (version, eol = "\n") =>
+  join(['API_PREFIX = "/api/v1"', "# raises its leading non-zero component (0.2.0 -> 0.3.0, 1.4.0 -> 2.0.0) in the same diff", `API_VERSION = "${version}"`, '_SCHEMAS = "#/components/schemas/"', ""], eol);
+
+test("bumpApiVersion raises the leading non-zero component of API_VERSION, the bump the contract check asks for", () => {
+  for (const [before, after] of [["0.4.1", "0.5.0"], ["1.2.0", "2.0.0"], ["0.0.3", "0.0.4"], ["0.0.0", "0.0.1"], ["2.10.7", "3.0.0"]]) {
+    assert.equal(bumpApiVersion(appWith(before)), appWith(after), `${before} -> ${after}`);
+    assert.deepEqual(judgeVersions(before, after), { acknowledged: true, required: after }, `the contract check on ${before} -> ${after}`);
+  }
+  assert.equal(bumpApiVersion(appWith("0.4.1", "\r\n")), appWith("0.5.0", "\r\n"), "CRLF line endings are kept");
+});
+
+test("bumpApiVersion refuses a text without an API_VERSION assignment of MAJOR.MINOR.PATCH", () => {
+  for (const text of ["x = 1\n", "API_VERSION = '0.1.0'\n", 'API_VERSION = "0.1"\n', '# API_VERSION = "0.1.0"\n']) {
+    assert.throws(() => bumpApiVersion(text), /API_VERSION/, JSON.stringify(text));
+  }
+});
+
+test("bumpApiVersion changes only the API_VERSION line of the API's app.py", () => {
+  const text = readFileSync(path.join(repoRoot, "apps/api/app/kernel/http/app.py"), "utf8");
+  const before = text.split("\n");
+  const after = bumpApiVersion(text).split("\n");
+  assert.equal(after.length, before.length);
+  const changed = before.flatMap((line, index) => (line === after[index] ? [] : [[line, after[index]]]));
+  assert.equal(changed.length, 1, JSON.stringify(changed));
+  const [[from, to]] = changed;
+  const version = (line) => /^API_VERSION = "(\d+\.\d+\.\d+)"$/.exec(line)?.[1];
+  assert.ok(version(from) && version(to), `${from} -> ${to}`);
+  assert.equal(judgeVersions(version(from), version(to)).acknowledged, true);
 });

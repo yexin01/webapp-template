@@ -20,6 +20,10 @@ Instructions for AI coding agents and for contributors. Add this project's own c
 - Inherited reference: [`dev-docs/engineering-implementation-plan.md`](dev-docs/engineering-implementation-plan.md) is the specification this code was built against. Requirement IDs in code and tests (for example `ENV-02`) refer to it. Its open-decisions register, phase plan, and status describe the template's own history: they do not block work here.
 - This project's verification evidence: [`dev-docs/evidence/`](dev-docs/evidence/README.md).
 
+## Integrations in this app
+
+<!-- integrations: written by pnpm init-template -->
+
 ## Verify before claiming anything works
 
 ```bash

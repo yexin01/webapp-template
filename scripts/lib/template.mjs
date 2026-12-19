@@ -1,7 +1,13 @@
 /**
- * Values that identify an un-initialized copy of the template. Shared by
- * init-template, its test, and check-placeholders so they cannot drift.
+ * Values that identify an un-initialized copy of the template, and the record of
+ * the integrations an initialized copy kept. Shared by init-template, its test,
+ * and check-placeholders so they cannot drift.
  */
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+import { PACKS, ownedBy, resolveSelection, sourceFiles } from "./packs.mjs";
+
 export const ORIGINAL_NAME = "SaaS Template";
 export const ORIGINAL_SLUG = "saas-template";
 export const ORIGINAL_DB_PORT = "54329";
@@ -118,3 +124,62 @@ export const TEMPLATE_ONLY_BLOCK = /<!-- template-only:start -->[\s\S]*?<!-- tem
 
 /** Where init-template reads the adopter's versions of files that are the template's own. */
 export const ADOPTER_TEMPLATES = "scripts/templates/adopter";
+
+/**
+ * The line of the adopter AGENTS.md that init-template replaces, on the first run, with the record of the
+ * integrations kept (`selectionRecord`).
+ */
+export const RECORD_PLACEHOLDER = "<!-- integrations: written by pnpm init-template -->";
+// The record's machine-readable line: the packs kept, comma-separated, or `none`.
+const RECORD_LINE = /^<!-- packs: (.*?) -->\r?$/m;
+
+const describe = (name) => {
+  const { job, provider } = PACKS.find((pack) => pack.name === name);
+  return `${job} (${provider})`;
+};
+
+/**
+ * The record of a selection, for the adopter AGENTS.md: the machine-readable line, the tools kept and left out (job,
+ * provider), where the template came from (`origin`, its clone's remote, and `commit`; null when unknown), and how to
+ * add a tool back.
+ */
+export function selectionRecord({ keep, remove, origin, commit }) {
+  const tools = (names) => (names.length ? names.map(describe).join("; ") : "none");
+  const source = `${origin ? `\`${origin}\`` : "the template repository"}${commit ? ` at commit \`${commit}\`` : ""}`;
+  return [
+    `<!-- packs: ${keep.join(",") || "none"} -->`,
+    "",
+    `This app was created with \`pnpm init-template\` from ${source}. Its optional integrations:`,
+    "",
+    `- Included: ${tools(keep)}.`,
+    `- Left out: ${tools(remove)}.`,
+    "",
+    `To add a tool back, copy its manifest entry in \`scripts/lib/packs.mjs\`, the files it owns and its marked regions (the \`pack:<name>\` comments) from ${commit ? "that commit" : "the template"}, then run \`pnpm verify\`.`,
+  ].join("\n");
+}
+
+/**
+ * The integrations the copy at `root` has (`keep`, pack names): its AGENTS.md record when there is one (`recorded`),
+ * else what its files show, for a copy initialized before the record existed or with `--keep-template-material`
+ * (which keeps the template's own AGENTS.md): a pack is kept while any path it owns exists, and a pack that owns no
+ * path yet counts as kept.
+ * @returns {{ keep: string[], recorded: boolean }}
+ */
+export function currentSelection(root) {
+  const publicNames = resolveSelection(undefined).keep;
+  const agents = path.join(root, "AGENTS.md");
+  const line = existsSync(agents) ? RECORD_LINE.exec(readFileSync(agents, "utf8"))?.[1] : undefined;
+  if (line !== undefined) {
+    // In manifest order; `none`, and a name the manifest does not know (an edit by hand), keep nothing.
+    const names = line.split(",").map((name) => name.trim().toLowerCase());
+    return { keep: publicNames.filter((name) => names.includes(name)), recorded: true };
+  }
+  let files;
+  const exists = (entry) =>
+    entry.includes("*") ? (files ??= sourceFiles(root)).some((rel) => ownedBy(rel, [entry])) : existsSync(path.join(root, entry));
+  const keep = publicNames.filter((name) => {
+    const { owns } = PACKS.find((pack) => pack.name === name);
+    return owns.length === 0 || owns.some(exists);
+  });
+  return { keep, recorded: false };
+}

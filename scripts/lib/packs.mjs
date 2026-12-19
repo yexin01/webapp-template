@@ -8,7 +8,7 @@
  * that dropping a pack's lines leaves correct code.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { MarkerError, linePacks as linePacksOf, parseMarkers as parseMarkersOf, stripPacks as stripPacksOf, syntaxFor } from "./pack-markers.mjs";
@@ -82,7 +82,7 @@ export const PACKS = [
     job: "Template tooling",
     provider: "none",
     keys: "",
-    owns: ["scripts/check-packs.mjs", "scripts/tests/check-packs.test.mjs"],
+    owns: ["scripts/check-packs.mjs", "scripts/tests/check-packs.test.mjs", "dev-docs/00-brainstorming/", "dev-docs/01-plans/"],
     edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs"] }],
     identifiers: null,
   }),
@@ -181,9 +181,40 @@ export const stripPacks = (text, rel, removed) => stripPacksOf(text, rel, remove
 
 /** The files git tracks (staged ones too) that exist in the working tree: repository-relative, `/` separators. */
 export function trackedFiles(root) {
-  const list = (...args) => execFileSync("git", ["ls-files", "-z", ...args], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter(Boolean);
+  const list = (...args) => execFileSync("git", ["ls-files", "-z", ...args], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "pipe"] }).split("\0").filter(Boolean);
   const deleted = new Set(list("--deleted"));
   return [...new Set(list())].filter((rel) => !deleted.has(rel));
+}
+
+// Folders of a working tree that hold no file of the template: dependencies, virtual environments, build output,
+// caches and test reports. Only names no module of the template could take.
+const NOT_SOURCE = new Set([
+  ".git", "node_modules", ".pnpm-store", ".venv", ".next", ".turbo", ".vercel",
+  "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "coverage", "test-results", "playwright-report",
+]);
+
+/** Every file under `root` outside the NOT_SOURCE folders; a symbolic link is listed, never entered. */
+function walk(root, rel = "") {
+  return readdirSync(path.join(root, rel), { withFileTypes: true }).flatMap((entry) => {
+    const child = rel ? `${rel}/${entry.name}` : entry.name;
+    if (!entry.isDirectory()) return [child];
+    return NOT_SOURCE.has(entry.name) ? [] : walk(root, child);
+  });
+}
+
+/**
+ * The files a removal works on: in a git checkout, the files git tracks (`trackedFiles`); in a copy git tracks nothing
+ * of (a download of the template, a folder that `git init` made and nothing was added to, no git installed), every file
+ * outside dependency, build and cache folders. Repository-relative, `/` separators.
+ */
+export function sourceFiles(root) {
+  let tracked = [];
+  try {
+    tracked = trackedFiles(root);
+  } catch {
+    // Not a git checkout, or no git.
+  }
+  return tracked.length > 0 ? tracked : walk(root);
 }
 
 const patterns = new Map();
@@ -272,8 +303,8 @@ function readJson(file, text) {
 
 /**
  * What removing the packs `remove` changes in the repository at `root`, without changing anything: the owned paths
- * that exist, the tracked text files whose markers go (not the owned ones, not those on ALLOW), the variables of
- * `.env.example` that go, and the manifest's JSON edits. It refuses a manifest it cannot carry out (a malformed
+ * that exist, the text files (of `sourceFiles`) whose markers go (not the owned ones, not those on ALLOW), the
+ * variables of `.env.example` that go, and the manifest's JSON edits. It refuses a manifest it cannot carry out (a malformed
  * `owns` entry, a JSON target that is not canonical). `packs` is the manifest, for tests.
  */
 export function planRemoval(root, remove, packs = PACKS) {
@@ -288,7 +319,7 @@ export function planRemoval(root, remove, packs = PACKS) {
   for (const rel of new Set([...edits.map((edit) => edit.file), ...selected.flatMap((p) => p.npm.map(({ dir }) => packageJsonOf(dir)))])) {
     readJson(rel, readFileSync(inside(root, rel), "utf8"));
   }
-  const files = trackedFiles(root);
+  const files = sourceFiles(root);
   const allowed = ALLOW.map((entry) => entry.path);
 
   const paths = [...new Set(owns.flatMap((entry) => ownedPaths(root, entry, files)))];
@@ -390,12 +421,14 @@ export function removeNpmDependencies(data, packages) {
 }
 
 /**
- * Carries out a plan from `planRemoval`: deletes `paths`, writes `rewrites`, applies the JSON `edits`, removes the
- * packs' npm packages from each `<dir>/package.json` and their Python packages from `apps/api/pyproject.toml`.
- * Every new text is made first, and no write may land inside a path being deleted, so a drifted manifest or plan
- * throws before anything changes. `packs` is the manifest.
+ * The new text of every file a plan from `planRemoval` changes: its `rewrites`, the JSON `edits`, and the packs' npm
+ * packages removed from each `<dir>/package.json` and their Python packages from `apps/api/pyproject.toml`. It writes
+ * nothing, and throws for a drifted manifest or plan (an edit or a dependency that cannot be applied, a write that
+ * would land inside a path being deleted), so a caller that writes these texts can check everything first.
+ * `packs` is the manifest.
+ * @returns {Map<string, string>} repository-relative path to text
  */
-export function applyRemoval(root, plan, packs = PACKS) {
+export function removalWrites(root, plan, packs = PACKS) {
   const selected = packs.filter((p) => plan.remove.includes(p.name));
   const out = new Map(plan.rewrites);
   const update = (rel, change) => out.set(rel, change(out.get(rel) ?? readFileSync(inside(root, rel), "utf8")));
@@ -419,11 +452,40 @@ export function applyRemoval(root, plan, packs = PACKS) {
 
   // A file of a deleted folder must not be written back; every other target is an existing tracked file.
   const targets = plan.paths.map((rel) => inside(root, rel));
-  const writes = [...out].map(([rel, text]) => [inside(root, rel), text]);
-  for (const [file] of writes) {
+  for (const rel of out.keys()) {
+    const file = inside(root, rel);
     const doomed = targets.find((target) => file === target || file.startsWith(target + path.sep));
-    if (doomed) throw new Error(`${path.relative(root, file)} lies inside ${path.relative(root, doomed)}, which the removal deletes`);
+    if (doomed) throw new Error(`${rel} lies inside ${path.relative(root, doomed)}, which the removal deletes`);
   }
-  for (const target of targets) rmSync(target, { recursive: true, force: true });
-  for (const [file, text] of writes) writeFileSync(file, text);
+  return out;
+}
+
+/**
+ * Carries out a plan from `planRemoval`: deletes `paths` and writes the texts of `removalWrites`. Every new text is
+ * made first, so a drifted manifest or plan throws before anything changes. `packs` is the manifest.
+ */
+export function applyRemoval(root, plan, packs = PACKS) {
+  const writes = removalWrites(root, plan, packs);
+  for (const rel of plan.paths) rmSync(inside(root, rel), { recursive: true, force: true });
+  for (const [rel, text] of writes) writeFileSync(inside(root, rel), text);
+}
+
+// ------------------------------------------------------------------------------------------------ API version
+
+const API_VERSION_LINE = /^(API_VERSION = ")(\d+)\.(\d+)\.(\d+)(")/m;
+
+/**
+ * `text` (apps/api/app/kernel/http/app.py) with `API_VERSION = "x.y.z"` raised in its leading non-zero component and
+ * the components after it zeroed (`0.4.1` to `0.5.0`, `1.2.0` to `2.0.0`; `0.0.0` to `0.0.1`): the bump that
+ * `scripts/check-contract-compat.mjs` takes as acknowledging a breaking change, made when a removal took operations
+ * out of the API document. Throws when the text has no such line.
+ */
+export function bumpApiVersion(text) {
+  const found = API_VERSION_LINE.exec(text);
+  if (!found) throw new Error('no line API_VERSION = "MAJOR.MINOR.PATCH" to raise');
+  const parts = found.slice(2, 5).map(BigInt);
+  const leading = parts.findIndex((part) => part !== 0n);
+  const index = leading < 0 ? parts.length - 1 : leading;
+  const raised = parts.map((part, position) => (position < index ? part : position === index ? part + 1n : 0n)).join(".");
+  return text.replace(API_VERSION_LINE, (_, open, _major, _minor, _patch, close) => `${open}${raised}${close}`);
 }

@@ -25,10 +25,24 @@
  * resolves every relative Markdown link; --keep-template-material changes
  * none of that; and a finished copy is never touched by the policy again.
  *
+ * Integrations (scripts/lib/packs.mjs): `--list` prints the catalogue without
+ * any other option; `--with` picks the integrations on the first run only, with
+ * the template's own tooling removed as well, and an unknown name is refused;
+ * a dry run lists what would go; the copy records its integrations in AGENTS.md
+ * (where the template came from, how to add one back, never the credentials of
+ * its origin); the same selection again changes nothing, another is refused
+ * naming the recorded one, also after a run that stopped part-way; and the
+ * consistency steps are named under `--no-install`, or, when one fails, the
+ * commands that finish the job are, with the removal and the record written;
+ * run, they go in order, format the files whose marked regions went, and raise
+ * API_VERSION when an operation left the contract.
+ * The expectations come from the manifest, so they hold while its entries fill.
+ *
  * In a copy that is already initialized, the renaming checks have nothing to
  * rename; it checks only that re-running init with the copy's own identity
- * changes nothing and that a different identity is refused. An identity edited
- * by hand into one init-template does not accept as input skips those checks.
+ * changes nothing and that a different identity is refused, and the same for
+ * its integrations. An identity edited by hand into one init-template does not
+ * accept as input skips those checks.
  * Runs on copies of the tracked files (scripts/lib/tracked-copy.mjs) and never
  * touches the working tree.
  */
@@ -42,6 +56,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -50,13 +65,16 @@ import {
 import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 
+import { judgeVersions } from "./check-contract-compat.mjs";
 import { brokenLinks } from "./lib/doc-links.mjs";
+import { PACKS, catalogue, ownedBy, resolveSelection } from "./lib/packs.mjs";
 import {
   ORIGINAL_NAME,
   ORIGINAL_SLUG,
   SPEC_BANNER_MARKER,
   SPEC_FILE,
   TAKEN_PORTS,
+  currentSelection,
   isValidName,
   isValidSlug,
 } from "./lib/template.mjs";
@@ -83,9 +101,9 @@ const check = (condition, message) => {
 
 const copyTrackedFiles = () => copyTracked(repo, "init-template-");
 
-function init(dir, args) {
+function init(dir, args, env = {}) {
   return spawnSync(process.execPath, [path.join(dir, "scripts/init-template.mjs"), ...args], {
-    env: { PATH: process.env.PATH, TEMPLATE_ROOT: dir },
+    env: { PATH: process.env.PATH, TEMPLATE_ROOT: dir, ...env },
     encoding: "utf8",
   });
 }
@@ -107,6 +125,14 @@ function walk(dir, base = dir) {
 const snapshot = (dir) => Object.fromEntries(walk(dir).map((rel) => [rel, readFileSync(path.join(dir, rel), "utf8")]));
 const report = (result) =>
   result.status === 0 ? JSON.parse(result.stdout.slice(0, result.stdout.lastIndexOf("}") + 1)) : null;
+// Two snapshots hold the same files with the same contents, whatever order the folders listed them in.
+const sameFiles = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+
+// The integrations a developer picks from (never the template's internal pack), and whether an `owns` entry of the
+// manifest (a file, a folder, or a glob) still names something in a copy.
+const PUBLIC = resolveSelection(undefined).keep;
+const packNamed = (name) => PACKS.find((p) => p.name === name);
+const present = (dir, entry) => (entry.includes("*") ? walk(dir).some((rel) => ownedBy(rel, [entry])) : existsSync(path.join(dir, entry)));
 
 const currentSlug = JSON.parse(readFileSync(path.join(repo, "package.json"), "utf8")).name;
 if (currentSlug !== ORIGINAL_SLUG) {
@@ -139,9 +165,10 @@ function checkInitializedCopy() {
   try {
     const pristine = snapshot(dir);
     const same = init(dir, ["--name", currentName, "--slug", currentSlug]);
-    if (same.status === 2 && /is required: .* still contains/.test(same.stderr)) {
+    const placeholdersRemain = same.status === 2 && /is required: .* still contains/.test(same.stderr);
+    if (placeholdersRemain) {
       console.log(
-        "Adopter placeholders remain (community contacts or code owners; see `pnpm check:placeholders`); the re-run check is skipped.",
+        "Adopter placeholders remain (community contacts or code owners; see `pnpm check:placeholders`); the re-run checks are skipped.",
       );
     } else {
       const updated = report(same)?.updated;
@@ -158,6 +185,24 @@ function checkInitializedCopy() {
     ]) {
       check(init(dir, args).status === 2, `a re-run with a different identity was not refused: ${args.join(" ")}`);
     }
+    // The integrations were picked on the first run (REPO-13): the copy's own change nothing, any other is refused.
+    if (!placeholdersRemain) {
+      const { keep } = currentSelection(dir);
+      const recorded = keep.length ? keep.join(", ") : "none";
+      const identity = ["--name", currentName, "--slug", currentSlug];
+      const kept = report(init(dir, [...identity, "--with", keep.join(",") || "none"]));
+      check(
+        kept?.updated.length === 0 && kept.removed.length === 0,
+        `a re-run with this copy's own integrations (${recorded}) was not a no-op: ${JSON.stringify(kept)}`,
+      );
+      const other = keep.length ? "none" : PUBLIC[0];
+      const refused = init(dir, [...identity, "--with", other]);
+      check(
+        refused.status === 2 && refused.stderr.includes(recorded),
+        `a re-run with other integrations (--with ${other}) was not refused naming this copy's (${recorded}): ${refused.stderr.trim()}`,
+      );
+      check(unchanged(snapshot(dir)), "a re-run with this copy's own or other integrations changed tracked files");
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -165,7 +210,9 @@ function checkInitializedCopy() {
     console.error(`init-template check FAILED:\n- ${failures.join("\n- ")}`);
     process.exit(1);
   }
-  console.log("init-template check passed: re-running with this copy's identity changes nothing; another identity is refused.");
+  console.log(
+    "init-template check passed: re-running with this copy's identity and integrations changes nothing; another identity or selection is refused.",
+  );
 }
 
 const dirs = [];
@@ -241,6 +288,15 @@ try {
   for (const [, command] of agents.matchAll(/pnpm ([a-z][\w:-]*)/g)) {
     check(command in scripts, `the adopter AGENTS.md names pnpm ${command}, which package.json does not define`);
   }
+  // The template's own tooling (the manifest's internal pack) goes too, and AGENTS.md records that every integration
+  // was kept: no --with keeps them all.
+  const tooling = packNamed("template");
+  for (const entry of tooling.owns) check(!present(dir, entry), `${entry}, the template's own tooling, was not removed`);
+  for (const edit of tooling.edits.filter(({ op }) => op === "deleteKeys")) {
+    const target = edit.at.reduce((node, key) => node?.[key], JSON.parse(read(edit.file) ?? "null"));
+    for (const key of edit.keys) check(!Object.hasOwn(target ?? {}, key), `${edit.file} keeps ${[...edit.at, key].join(".")}, the template's own`);
+  }
+  check(agents.split("\n").includes(`<!-- packs: ${PUBLIC.join(",")} -->`), "AGENTS.md does not record that every integration was kept");
   const broken = brokenLinks(dir);
   check(
     broken.length === 0,
@@ -675,6 +731,216 @@ try {
     stagedGit("ls-files", "--", "dev-docs/evidence/README.md").trim() === "dev-docs/evidence/README.md",
     "init-template did not stage dev-docs/evidence/README.md",
   );
+
+  // 11. Integrations (REPO-07, REPO-13). `--list` needs no other option; `--with` picks them on the first run only.
+  const IDENTITY = ["--name", NAME, "--slug", SLUG, ...CONTACTS];
+  // Clerk (core: accepted and ignored) and the manifest's first two integrations. The names come from the manifest, so
+  // this file names no pack (pnpm check:packs) and the cases hold while the manifest changes.
+  const CHOSEN = resolveSelection(["clerk", ...PUBLIC.slice(0, 2)].join(","));
+  const WITH = ["--with", ["clerk", ...CHOSEN.keep].join(",")];
+  const RECORD_LINE = `<!-- packs: ${CHOSEN.keep.join(",")} -->`;
+  const API_RULE =
+    "if pnpm contracts:compat reports a removed operation, raise the leading component of API_VERSION in apps/api/app/kernel/http/app.py and run pnpm contracts again";
+  const tool = (name) => `${packNamed(name).job} (${packNamed(name).provider})`;
+  const textIn = (dir, rel) => (existsSync(path.join(dir, rel)) ? readFileSync(path.join(dir, rel), "utf8") : null);
+  // A pnpm and a uv that fail, first on PATH: a run that reaches a consistency step stops there, and none runs for real.
+  const offlineBin = mkdtempSync(path.join(tmpdir(), "init-template-bin-"));
+  dirs.push(offlineBin);
+  for (const command of ["pnpm", "uv"]) writeFileSync(path.join(offlineBin, command), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const OFFLINE = { PATH: `${offlineBin}${path.delimiter}${process.env.PATH}` };
+
+  // 11a. The catalogue, an unknown name, and a dry run change nothing.
+  const pick = copyTrackedFiles();
+  dirs.push(pick);
+  const template = snapshot(pick);
+  const listed = init(pick, ["--list"]);
+  check(
+    listed.status === 0 && listed.stdout === `${catalogue()}\n`,
+    `--list did not print the catalogue and exit 0 (exit ${listed.status}): ${listed.stderr.trim()}`,
+  );
+  for (const name of PUBLIC) check(listed.stdout.split("\n").some((line) => line.startsWith(`${name} `)), `--list does not name ${name}`);
+  check(!/^template\b/m.test(listed.stdout), "--list names the template's internal pack");
+  const unknown = init(pick, [...IDENTITY, "--with", "auth0"]);
+  check(
+    unknown.status === 2 && unknown.stderr.includes('"auth0"'),
+    `--with auth0 was not refused as a usage error naming it (exit ${unknown.status}): ${unknown.stderr.trim()}`,
+  );
+  const preview = init(pick, [...IDENTITY, "--with", "clerk", "--dry-run"]);
+  const planned = report(preview)?.packs;
+  check(
+    planned?.kept.length === 0 && PUBLIC.every((name) => planned.removed.includes(name)),
+    `the dry run of --with clerk does not list every integration as removed: ${JSON.stringify(planned) ?? preview.stderr.trim()}`,
+  );
+  for (const name of [...PUBLIC, "template"]) {
+    for (const entry of packNamed(name).owns.filter((owned) => !owned.includes("*") && present(pick, owned))) {
+      check(planned?.paths.includes(entry), `the dry run of --with clerk does not list ${entry} (${name})`);
+    }
+  }
+  check(sameFiles(snapshot(pick), template) && !existsSync(path.join(pick, ".env")), "--list, a refused --with or a dry run changed files");
+
+  // 11b. The first run removes what was left out, with the template's own tooling, and records what was kept.
+  const chosen = copyTrackedFiles();
+  dirs.push(chosen);
+  const real = init(chosen, [...IDENTITY, ...WITH, "--no-install"], OFFLINE);
+  check(real.status === 0, `${WITH.join(" ")} --no-install failed, or ran a consistency step: ${real.stderr.trim()}`);
+  for (const name of [...CHOSEN.remove, "template"]) {
+    for (const entry of packNamed(name).owns) check(!present(chosen, entry), `${entry} (${name}) was not removed`);
+  }
+  for (const name of CHOSEN.keep) {
+    for (const entry of packNamed(name).owns) check(present(chosen, entry) === present(pick, entry), `${entry} of ${name}, which was kept, was removed`);
+  }
+  for (const gone of report(real)?.packs.paths ?? []) check(!existsSync(path.join(chosen, gone)), `${gone} is listed as removed but is still there`);
+  const record = textIn(chosen, "AGENTS.md") ?? "";
+  check(record.split("\n").includes(RECORD_LINE), `AGENTS.md does not record ${RECORD_LINE}`);
+  const recordLine = (label) => record.split("\n").find((line) => line.startsWith(`- ${label}: `)) ?? "";
+  check(
+    CHOSEN.keep.every((name) => recordLine("Included").includes(tool(name))) &&
+      CHOSEN.remove.every((name) => !recordLine("Included").includes(tool(name))),
+    `the record does not list the kept tools (job, provider) as included: ${recordLine("Included")}`,
+  );
+  check(
+    CHOSEN.remove.every((name) => recordLine("Left out").includes(tool(name))),
+    `the record does not list the other tools as left out: ${recordLine("Left out")}`,
+  );
+  check(
+    record.includes("from the template repository") && /copy its manifest entry.*then run `pnpm verify`/.test(record),
+    "the record does not say where the template came from (no git here) and how to add a tool back",
+  );
+  check(!record.includes("<!-- integrations:"), "the placeholder of the record is left in AGENTS.md");
+  // .env comes from the trimmed .env.example, and no link points at a removed file.
+  check(textIn(chosen, ".env") === textIn(chosen, ".env.example"), ".env is not a copy of the trimmed .env.example");
+  for (const name of report(real)?.packs.envNames ?? []) {
+    check(!new RegExp(`^${name}=`, "m").test(textIn(chosen, ".env") ?? ""), `.env keeps ${name}, a setting of an integration left out`);
+  }
+  const brokenAfterRemoval = brokenLinks(chosen);
+  check(
+    brokenAfterRemoval.length === 0,
+    `links do not resolve after --with: ${brokenAfterRemoval.map((b) => `${b.file} -> ${b.target}`).join(", ")}`,
+  );
+  check(
+    /Next: .*pnpm install --lockfile-only && \(cd apps\/api && uv lock\) && pnpm bootstrap && .*pnpm contracts\b/.test(real.stdout) &&
+      real.stdout.includes(API_RULE),
+    `--no-install did not name the consistency steps and the API_VERSION rule as the next commands:\n${real.stdout}`,
+  );
+
+  // 11c. The same selection again changes nothing; another is refused, naming the recorded one.
+  const chosenState = snapshot(chosen);
+  const repeat = init(chosen, [...IDENTITY, ...WITH, "--no-install"], OFFLINE);
+  check(
+    report(repeat)?.updated.length === 0 && report(repeat).removed.length === 0,
+    `the same --with again was not a no-op: ${repeat.stderr.trim()}`,
+  );
+  const another = init(chosen, [...IDENTITY, "--with", "clerk"]);
+  check(
+    another.status === 2 && another.stderr.includes(CHOSEN.keep.join(", ")),
+    `--with clerk on a copy that kept ${CHOSEN.keep.join(", ")} was not refused naming them (exit ${another.status}): ${another.stderr.trim()}`,
+  );
+  check(sameFiles(snapshot(chosen), chosenState), "a re-run with the same or another --with changed files");
+
+  // 11d. A run that stopped before its last write (package.json) is finished by the same command; another is refused.
+  const stopped = mkdtempSync(path.join(tmpdir(), "init-template-"));
+  dirs.push(stopped);
+  cpSync(chosen, stopped, { recursive: true });
+  writeFileSync(path.join(stopped, "package.json"), template["package.json"]);
+  const partway = snapshot(stopped);
+  check(
+    init(stopped, [...IDENTITY, "--with", "clerk"]).status === 2 && sameFiles(snapshot(stopped), partway),
+    "another --with was accepted, or changed files, after a run that stopped part-way",
+  );
+  const finished = init(stopped, [...IDENTITY, ...WITH, "--no-install"], OFFLINE);
+  check(
+    finished.status === 0 && sameFiles(snapshot(stopped), chosenState),
+    `the same --with did not finish a run that stopped part-way: ${finished.stderr.trim()}`,
+  );
+
+  // 11e. A consistency step that fails (no network) stops the run and names the commands that finish it; the removal
+  // and the record stay written. The record names where the template came from, never the credentials of the origin.
+  const offline = copyTrackedFiles();
+  dirs.push(offline);
+  const offlineGit = (...args) => execFileSync("git", args, { cwd: offline, env: isolatedGit, encoding: "utf8" });
+  offlineGit("init", "-q");
+  offlineGit("add", "-A");
+  offlineGit("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "template");
+  offlineGit("remote", "add", "origin", "https://adopter:s3cr3t-t0ken@example.invalid/acme/template.git?private=1");
+  const head = offlineGit("rev-parse", "HEAD").trim();
+  const failed = init(offline, [...IDENTITY, ...WITH], OFFLINE);
+  check(
+    failed.status === 1 && /^init-template: .+ failed\. Finish with: pnpm install --lockfile-only && /m.test(failed.stderr),
+    `a failing consistency step did not stop the run with the commands that finish it (exit ${failed.status}):\n${failed.stderr}`,
+  );
+  for (const command of ["(cd apps/api && uv lock)", "pnpm bootstrap", "pnpm contracts", API_RULE]) {
+    check(failed.stderr.includes(command), `the commands that finish a failed run do not include: ${command}`);
+  }
+  for (const name of [...CHOSEN.remove, "template"]) {
+    for (const entry of packNamed(name).owns) check(!present(offline, entry), `after a failed consistency step, ${entry} (${name}) is there`);
+  }
+  const offlineRecord = textIn(offline, "AGENTS.md") ?? "";
+  check(
+    offlineRecord.split("\n").includes(RECORD_LINE) && JSON.parse(textIn(offline, "package.json")).name === SLUG,
+    "a failed consistency step left the record or the rename unwritten",
+  );
+  check(
+    offlineRecord.includes("`https://example.invalid/acme/template.git`") && offlineRecord.includes(`\`${head}\``),
+    `the record does not name the template's origin and commit:\n${offlineRecord.slice(offlineRecord.indexOf("<!-- packs:"))}`,
+  );
+  check(!/s3cr3t|adopter:|private=1/.test(offlineRecord), "the record carries the credentials or the query of the origin");
+
+  // 11f. The consistency steps run in order (stand-ins for pnpm and uv log each call and where it ran): the files whose
+  // marked regions went are formatted, and an operation the removal took out of the contract raises API_VERSION
+  // before the contract is generated again.
+  const formatted = copyTrackedFiles();
+  dirs.push(formatted);
+  const [api, perf, web] = CHOSEN.remove;
+  const marked = {
+    "apps/api/app/doctor.py": `# pack:${api}:start\nPROBE = 1\n# pack:${api}:end\n`,
+    "perf/server.py": `# pack:${perf}:start\nPROBE = 1\n# pack:${perf}:end\n`,
+    "apps/web/src/lib/api/errors.ts": `// pack:${web}:start\nexport const probe = 1;\n// pack:${web}:end\n`,
+  };
+  for (const [rel, block] of Object.entries(marked)) writeFileSync(path.join(formatted, rel), `${template[rel]}${block}`);
+  const contract = JSON.parse(template["packages/contracts/openapi.json"]);
+  const [route, item] = Object.entries(contract.paths).find(([, operations]) => Object.values(operations).some((op) => op?.operationId));
+  const droppedIds = Object.values(item).map((op) => op?.operationId).filter(Boolean);
+  const workingBin = mkdtempSync(path.join(tmpdir(), "init-template-bin-"));
+  dirs.push(workingBin);
+  const stepsLog = path.join(workingBin, "steps.log");
+  const dropRoute = `const fs = require("node:fs"); const file = "packages/contracts/openapi.json"; const doc = JSON.parse(fs.readFileSync(file, "utf8")); delete doc.paths[process.env.DROP_ROUTE]; fs.writeFileSync(file, JSON.stringify(doc, null, 2) + "\\n");`;
+  writeFileSync(
+    path.join(workingBin, "pnpm"),
+    `#!/bin/sh\necho "pnpm $* @ $(pwd -P)" >> "${stepsLog}"\nif [ "$1" = contracts ]; then exec "${process.execPath}" -e '${dropRoute}'; fi\n`,
+    { mode: 0o755 },
+  );
+  writeFileSync(path.join(workingBin, "uv"), `#!/bin/sh\necho "uv $* @ $(pwd -P)" >> "${stepsLog}"\n`, { mode: 0o755 });
+  const ran = init(formatted, [...IDENTITY, ...WITH], {
+    PATH: `${workingBin}${path.delimiter}${process.env.PATH}`,
+    DROP_ROUTE: route,
+  });
+  check(ran.status === 0, `a run whose consistency steps succeed failed (exit ${ran.status}): ${ran.stderr.trim()}`);
+  const at = realpathSync(formatted);
+  const calls = (textIn(workingBin, "steps.log") ?? "").trimEnd().split("\n").map((line) => line.replace(` @ ${at}/`, " @ ").replace(` @ ${at}`, " @ ."));
+  const expectedCalls = [
+    "pnpm install --lockfile-only @ .",
+    "uv lock @ apps/api",
+    "pnpm bootstrap @ .",
+    "uv run ruff format app/doctor.py ../../perf/server.py @ apps/api",
+    "pnpm --filter web exec prettier --write src/lib/api/errors.ts @ .",
+    "pnpm contracts @ .",
+    "pnpm contracts @ .",
+  ];
+  check(
+    JSON.stringify(calls) === JSON.stringify(expectedCalls),
+    `the consistency steps did not run in order, where they belong, on the changed files:\n${calls.join("\n")}`,
+  );
+  for (const rel of Object.keys(marked)) check(textIn(formatted, rel) === template[rel], `the marked region of ${rel} was not removed`);
+  const apiVersion = (text) => /^API_VERSION = "([^"]+)"/m.exec(text ?? "")?.[1];
+  const [versionBefore, versionAfter] = [apiVersion(template["apps/api/app/kernel/http/app.py"]), apiVersion(textIn(formatted, "apps/api/app/kernel/http/app.py"))];
+  check(
+    JSON.stringify(judgeVersions(versionBefore, versionAfter)) === JSON.stringify({ acknowledged: true, required: versionAfter }),
+    `the removed operations (${droppedIds.join(", ")}) did not raise API_VERSION as the contract check requires: ${versionBefore} -> ${versionAfter}`,
+  );
+  check(
+    ran.stdout.includes(`API_VERSION is now ${versionAfter}`) && droppedIds.every((id) => ran.stdout.includes(id)) && /Next: continue with docs\/setup\.md/.test(ran.stdout),
+    `the run does not say that API_VERSION went up for ${droppedIds.join(", ")}, or what comes next:\n${ran.stdout}`,
+  );
 } finally {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 }
@@ -684,5 +950,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  "init-template check passed: renamed, contacts and code owners filled, port moved, adopter policy applied once (template records removed or kept on request, neutral AGENTS.md, inherited-reference banner, template-only prose dropped, links resolve), Compose project named (an existing one kept), .env created from the example, idempotent, different re-runs refused, dry run safe, bad input rejected, punctuated names valid, adopter text kept on later runs, placeholder check enforced, part-way runs resumable, read-only targets refused up front, copies never reach back into the repository, initialized copies checked without false failures.",
+  "init-template check passed: renamed, contacts and code owners filled, port moved, adopter policy applied once (template records removed or kept on request, neutral AGENTS.md, inherited-reference banner, template-only prose dropped, links resolve), Compose project named (an existing one kept), .env created from the example, idempotent, different re-runs refused, dry run safe, bad input rejected, punctuated names valid, adopter text kept on later runs, placeholder check enforced, part-way runs resumable, read-only targets refused up front, copies never reach back into the repository, initialized copies checked without false failures, integrations listed and picked once with --with (the template's tooling removed, the selection recorded without the origin's credentials, the same selection a no-op and another refused, part-way runs finished, consistency steps named, run in order with API_VERSION raised for a removed operation, or their failure explained).",
 );
