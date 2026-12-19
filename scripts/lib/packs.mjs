@@ -323,7 +323,8 @@ function editJson(file, text, change) {
   return JSON.stringify(data, null, 2).replace(/\n/g, eol) + eol;
 }
 
-function jsonEdit(edit, data) {
+/** Applies one JSON edit of the manifest to parsed data, as `applyRemoval` does; throws for a path or an operation it cannot follow. */
+export function jsonEdit(edit, data) {
   let node = data;
   for (const key of edit.at) {
     if (node === null || typeof node !== "object" || !Object.hasOwn(node, key)) throw new Error(`${edit.file}: nothing at ${edit.at.join(".")} to edit`);
@@ -342,25 +343,50 @@ function jsonEdit(edit, data) {
   }
 }
 
-const distName = (requirement) => requirement.toLowerCase().replace(/[-_.]+/g, "-");
+export const distName = (requirement) => requirement.toLowerCase().replace(/[-_.]+/g, "-");
 
-/** Removes the Python distributions `names` from the `dependencies` list of a pyproject.toml, one requirement per line. */
-function removePythonDependencies(file, text, names) {
+/** The file whose `dependencies` list a pack's `python` packages are removed from. */
+export const PYTHON_MANIFEST = "apps/api/pyproject.toml";
+
+/**
+ * The requirement lines of the multi-line `dependencies = [` list of a pyproject.toml, one per line: `{ index }` (0-based
+ * line) and `dist` (the distribution name, normalised as `distName` does). Throws when the file has no such list.
+ */
+export function pythonDependencyLines(file, text) {
   const lines = text.split("\n");
   const start = lines.findIndex((line) => /^dependencies\s*=\s*\[\s*$/.test(line.replace(/\r$/, "")));
   const end = start < 0 ? -1 : lines.findIndex((line, index) => index > start && /^\]/.test(line));
   if (end < 0) throw new Error(`${file}: no multi-line dependencies list to edit`);
+  const found = [];
+  for (let index = start + 1; index < end; index++) {
+    const dist = /^\s*"([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(lines[index])?.[1];
+    if (dist !== undefined) found.push({ index, dist: distName(dist) });
+  }
+  return found;
+}
+
+/** Removes the Python distributions `names` from the `dependencies` list of a pyproject.toml, one requirement per line. */
+function removePythonDependencies(file, text, names) {
   const wanted = new Set(names.map(distName));
-  const found = new Set();
-  const kept = lines.filter((line, index) => {
-    const dist = index > start && index < end ? /^\s*"([A-Za-z0-9][A-Za-z0-9._-]*)/.exec(line)?.[1] : undefined;
-    if (dist === undefined || !wanted.has(distName(dist))) return true;
-    found.add(distName(dist));
-    return false;
-  });
-  const missing = [...wanted].filter((name) => !found.has(name));
+  const doomed = pythonDependencyLines(file, text).filter(({ dist }) => wanted.has(dist));
+  const missing = [...wanted].filter((name) => !doomed.some(({ dist }) => dist === name));
   if (missing.length) throw new Error(`${file}: dependency not found: ${missing.join(", ")}`);
-  return kept.join("\n");
+  const gone = new Set(doomed.map(({ index }) => index));
+  return text.split("\n").filter((_, index) => !gone.has(index)).join("\n");
+}
+
+/**
+ * Removes `packages` from the `dependencies` and `devDependencies` of parsed package.json data, as `applyRemoval` does.
+ * @returns {string[]} the names found in neither section (nothing is removed for them)
+ */
+export function removeNpmDependencies(data, packages) {
+  const missing = [];
+  for (const name of packages) {
+    const where = ["dependencies", "devDependencies"].filter((section) => data[section] && Object.hasOwn(data[section], name));
+    if (!where.length) missing.push(name);
+    for (const section of where) delete data[section][name];
+  }
+  return missing;
 }
 
 /**
@@ -382,17 +408,14 @@ export function applyRemoval(root, plan, packs = PACKS) {
     const file = packageJsonOf(dir);
     update(file, (text) =>
       editJson(file, text, (data) => {
-        for (const name of packages) {
-          const where = ["dependencies", "devDependencies"].filter((section) => data[section] && Object.hasOwn(data[section], name));
-          if (!where.length) throw new Error(`${file}: dependency not found: ${name}`);
-          for (const section of where) delete data[section][name];
-        }
+        const [missing] = removeNpmDependencies(data, packages);
+        if (missing !== undefined) throw new Error(`${file}: dependency not found: ${missing}`);
       }),
     );
   }
 
   const python = [...new Set(selected.flatMap((p) => p.python))];
-  if (python.length) update("apps/api/pyproject.toml", (text) => removePythonDependencies("apps/api/pyproject.toml", text, python));
+  if (python.length) update(PYTHON_MANIFEST, (text) => removePythonDependencies(PYTHON_MANIFEST, text, python));
 
   // A file of a deleted folder must not be written back; every other target is an existing tracked file.
   const targets = plan.paths.map((rel) => inside(root, rel));

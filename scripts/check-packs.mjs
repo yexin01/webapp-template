@@ -10,19 +10,25 @@
  *                                          a copy the packs were removed from (run from the template: the copy has
  *                                          no footprint check)
  *
- * Rules, over the files git tracks. A file on ALLOW for every pack (`packs: "*"`) is exempt from 1, 2, 4, 5 and 6 and is
- * not read; an entry that lists packs exempts the file from 4, 5 and 6 for those packs only:
- *   1  markers parse in every tracked text file with a comment syntax, and a comment that holds a marker's text but
- *      does not parse as a marker (a typo) is refused;
+ * Rules, over the files git tracks. A file on ALLOW is never rewritten by the removal, so a marker in it never takes
+ * effect: it is a problem, whatever the entry, and no marker in it covers anything. A file on ALLOW for every pack
+ * (`packs: "*"`) is exempt from every other rule and is not counted; an entry that lists packs exempts the file from
+ * rules 4 to 6 for those packs only, and another pack's identifiers there are problems as anywhere else:
+ *   1  markers parse in every other tracked text file with a comment syntax, and a comment that holds a marker's text
+ *      but does not parse as a marker (a typo) is refused;
  *   2  in SQL, a marker sits between statements: after a line ending in `;`, a comment, a blank line or the file start;
  *   3  every `owns` entry matches at least one tracked path;
  *   4  a pack's identifiers appear only in the files it owns, in ALLOW, and inside its own markers (a match in another
- *      pack's region is a match outside its own);
+ *      pack's region is a match outside its own); the lines of pyproject.toml's `dependencies` list that name one of
+ *      the pack's `python` packages are covered, and a marker on such a line is a problem (the removal would not find it);
  *   5  every .env.example variable that matches a pack carries `pack=<that pack>` in its tag line;
- *   6  a JSON file with a match is one of the pack's `edits` (or the package.json of one of its `npm` dirs);
+ *   6  a JSON file with a match is one of the pack's `edits` (or the package.json of one of its `npm` dirs), and then it
+ *      is checked after the edits: the pack's edits and npm removals are applied to the parsed file in memory, and every
+ *      match they leave is a problem naming its JSON path and its line in the file as it is;
  *   7  every ALLOW entry has a reason (else the check throws) and matches a tracked file.
  * The manifest itself is validated too: `owns` entries are normalised, a `deleteWhere` has a match, an `npm` dir is `.`
- * or `apps/web`, no edited file lies inside the pack's own folders, and an edited JSON file is in the canonical form.
+ * or `apps/web`, no edited file lies inside the pack's own folders, an edited JSON file is in the canonical form, every
+ * edit applies, and every `npm` and `python` package is in the file the removal takes it from.
  *
  * `--absent <names>` (a comma-separated list) checks a tree the named packs were removed from: no owned path exists, no
  * marker names them, and their identifiers match nowhere outside ALLOW, markers or not. Without
@@ -39,7 +45,20 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { MarkerError, linePacks, parseMarkers } from "./lib/pack-markers.mjs";
-import { ALLOW, PACKS, jsonEditProblem, ownedBy, packageJsonOf, syntaxFor, trackedFiles } from "./lib/packs.mjs";
+import {
+  ALLOW,
+  PACKS,
+  PYTHON_MANIFEST,
+  distName,
+  jsonEdit,
+  jsonEditProblem,
+  ownedBy,
+  packageJsonOf,
+  pythonDependencyLines,
+  removeNpmDependencies,
+  syntaxFor,
+  trackedFiles,
+} from "./lib/packs.mjs";
 
 const MANIFEST = "scripts/lib/packs.mjs";
 const SELF = "scripts/check-packs.mjs";
@@ -87,14 +106,33 @@ function looseMarker(content, syntax) {
   return found ? { text: found[1], name: found[2].toLowerCase() } : null;
 }
 
+const clip = (token) => (token.length > 60 ? `${token.slice(0, 57)}...` : token);
+
 /** The identifier around a match, for a message: the match widened over word characters and hyphens. */
 function tokenAround(line, hit) {
   let start = hit.index;
   let end = hit.index + hit[0].length;
   while (start > 0 && /[\w-]/.test(line[start - 1])) start--;
   while (end < line.length && /[\w-]/.test(line[end])) end++;
-  const token = line.slice(start, end);
-  return token.length > 60 ? `${token.slice(0, 57)}...` : token;
+  return clip(line.slice(start, end));
+}
+
+/**
+ * The 1-based lines of a text that are markers, each read alone: for a file whose markers never take effect (on ALLOW)
+ * balance and nesting do not matter, only that the line is a marker. A line the engine refuses is one too.
+ */
+function markerLines(lines, rel, names) {
+  const found = [];
+  lines.forEach((line, index) => {
+    if (!line.includes("pack:") && !line.includes("pack=")) return;
+    try {
+      if (parseMarkers(line, rel, names).length > 0) found.push(index + 1);
+    } catch (error) {
+      if (!(error instanceof MarkerError)) throw error;
+      found.push(index + 1);
+    }
+  });
+  return found;
 }
 
 // ------------------------------------------------------------------------------------------------ files
@@ -107,11 +145,12 @@ function readText(root, rel) {
   return bytes.subarray(0, 8192).includes(0) ? null : bytes.toString("utf8");
 }
 
-/** Which packs the ALLOW entries cover for a file: `all`, or the listed `packs`. */
+/** What the ALLOW entries cover for a file: whether any does (`any`), every pack (`all`), or the listed `packs`. */
 function allowance(allow, rel) {
-  const covered = { all: false, packs: new Set() };
+  const covered = { any: false, all: false, packs: new Set() };
   for (const entry of allow) {
     if (!ownedBy(rel, [entry.path])) continue;
+    covered.any = true;
     if (entry.packs === "*") covered.all = true;
     else for (const name of entry.packs) covered.packs.add(name);
   }
@@ -159,26 +198,131 @@ function manifestProblems(pack) {
   return out;
 }
 
-/** What is wrong with a manifest entry against the tree (rule 3, and the edited JSON files): `{ file, message }`. */
+/**
+ * Applies a pack's edits and npm removals for the JSON file `rel` to its parsed `data`, as `applyRemoval` does.
+ * @returns {string[]} what cannot be applied
+ */
+function applyEdits(pack, rel, data) {
+  const failures = [];
+  for (const edit of pack.edits.filter((entry) => entry.file === rel)) {
+    try {
+      jsonEdit(edit, data);
+    } catch (error) {
+      failures.push(`the pack's edit cannot be applied: ${error.message}`);
+    }
+  }
+  for (const { dir, packages } of pack.npm.filter((entry) => packageJsonOf(entry.dir) === rel)) {
+    for (const name of removeNpmDependencies(data, packages)) failures.push(`npm package "${name}" is not a dependency in ${rel}: fix the entry or restore the dependency`);
+  }
+  return failures;
+}
+
+/** The lines of pyproject.toml's `dependencies` list that the pack's `python` packages name: line index to distribution. */
+function pythonLines(pack, rel, text) {
+  if (rel !== PYTHON_MANIFEST || pack.python.length === 0) return new Map();
+  const wanted = new Set(pack.python.map(distName));
+  try {
+    return new Map(pythonDependencyLines(rel, text).filter(({ dist }) => wanted.has(dist)).map(({ index, dist }) => [index, dist]));
+  } catch {
+    return new Map(); // no list: the manifest problem says so
+  }
+}
+
+/** What is wrong with a manifest entry against the tree (rule 3, the edited JSON files, the packages): `{ file, message }`. */
 function treeProblems(pack, root, files, fileSet) {
   const out = [];
+  const manifestProblem = (message) => out.push({ file: MANIFEST, message });
   for (const entry of pack.owns) {
     if (ownsEntryProblem(entry) || files.some((rel) => ownedBy(rel, [entry]))) continue;
     const folder = !entry.endsWith("/") && !entry.includes("*") && files.some((rel) => rel.startsWith(`${entry}/`));
-    out.push({
-      file: MANIFEST,
-      message: folder ? `owned path "${entry}" is a folder: end it with /` : `owned path "${entry}" matches no tracked file: fix the entry in ${MANIFEST} or restore the path`,
-    });
+    manifestProblem(folder ? `owned path "${entry}" is a folder: end it with /` : `owned path "${entry}" matches no tracked file: fix the entry in ${MANIFEST} or restore the path`);
   }
   for (const rel of editTargets(pack)) {
     if (!fileSet.has(rel)) {
-      out.push({ file: MANIFEST, message: `the pack edits "${rel}", which is not a tracked file: fix the edit or restore the file` });
+      manifestProblem(`the pack edits "${rel}", which is not a tracked file: fix the edit or restore the file`);
       continue;
     }
-    const why = jsonEditProblem(readFileSync(path.join(root, rel), "utf8"));
+    const text = readFileSync(path.join(root, rel), "utf8");
+    const why = jsonEditProblem(text);
     if (why) out.push({ file: rel, message: `the pack's edits rewrite this file, which cannot be edited as it is: ${why}` });
+    else for (const message of applyEdits(pack, rel, JSON.parse(text))) manifestProblem(message);
+  }
+  if (pack.python.length > 0) {
+    if (!fileSet.has(PYTHON_MANIFEST)) {
+      manifestProblem(`the pack lists python packages, but ${PYTHON_MANIFEST} is not a tracked file: fix the entry or restore the file`);
+    } else {
+      try {
+        const present = new Set(pythonDependencyLines(PYTHON_MANIFEST, readFileSync(path.join(root, PYTHON_MANIFEST), "utf8")).map(({ dist }) => dist));
+        for (const name of pack.python) {
+          if (!present.has(distName(name))) manifestProblem(`python package "${name}" is not in the dependencies list of ${PYTHON_MANIFEST}: fix the entry or restore the dependency`);
+        }
+      } catch (error) {
+        manifestProblem(`the pack lists python packages, but ${error.message}`);
+      }
+    }
   }
   return out;
+}
+
+// ------------------------------------------------------------------------------------------------ JSON after the edits
+
+/**
+ * Where each property and array element of canonical JSON (`JSON.stringify(data, null, 2)`) sits in the text: node to a
+ * map from property name (array element: the element itself) to `{ line, key }`, lines 1-based, `key` the property name
+ * or array index. Built before the edits change `data`, so a match they leave is named where the file has it.
+ */
+function locate(data) {
+  const positions = new Map();
+  let line = 1;
+  const visit = (node) => {
+    if (node === null || typeof node !== "object") return;
+    const array = Array.isArray(node);
+    const entries = array ? node.map((value, index) => [index, value]) : Object.entries(node);
+    if (entries.length === 0) return; // `{}` and `[]` end on the line they start
+    const here = new Map();
+    positions.set(node, here);
+    for (const [key, value] of entries) {
+      line++;
+      if (!here.has(array ? value : key)) here.set(array ? value : key, { line, key });
+      visit(value);
+    }
+    line++; // the closing bracket
+  };
+  visit(data);
+  return positions;
+}
+
+/**
+ * The matches of a pack's identifiers that its edits and npm removals leave in a JSON file (a key or a string value),
+ * each once, with the JSON path (`scripts.billing:reconcile`, `crons[1].path`) and its line in the file as it is.
+ * @returns {Array<{ line: number, message: string }>}
+ */
+function leftAfterEdits(pack, rel, text) {
+  if (jsonEditProblem(text) !== null) return []; // reported with the pack's tree problems
+  const data = JSON.parse(text);
+  if (data === null || typeof data !== "object") return [];
+  const positions = locate(data);
+  applyEdits(pack, rel, data); // what cannot be applied is a manifest problem, reported once with the pack's other tree checks
+  const left = [];
+  const walk = (node, trail) => {
+    const array = Array.isArray(node);
+    for (const [key, value] of array ? node.map((element, index) => [index, element]) : Object.entries(node)) {
+      const home = positions.get(node)?.get(array ? value : key);
+      const name = array ? `${trail}[${home?.key ?? key}]` : trail ? `${trail}.${key}` : key;
+      const inKey = array ? null : pack.identifiers.exec(key);
+      const inValue = typeof value === "string" ? pack.identifiers.exec(value) : null;
+      const token = inKey ? clip(key) : inValue ? tokenAround(value, inValue) : null;
+      if (token !== null) {
+        left.push({
+          line: home?.line ?? 1,
+          message: `"${token}" is left at ${name} after the pack's edits and npm removals: add it to the pack's edits (deleteKeys or deleteWhere) or npm, or move it into a file the pack owns`,
+        });
+      }
+      if (value !== null && typeof value === "object") walk(value, name);
+    }
+  };
+  walk(data, "");
+  return left;
 }
 
 // ------------------------------------------------------------------------------------------------ the check
@@ -220,17 +364,25 @@ export function footprintReport(root, options = {}) {
   let markerCount = 0;
   for (const rel of files) {
     const allowed = allowance(allow, rel);
-    if (allowed.all) continue;
     const text = readText(root, rel);
     if (text === null) continue;
-    scanned++;
-
     const syntax = syntaxFor(rel);
     const lines = text.split("\n");
+    // `flagged`: lines that already have a problem about their markers, so no identifier problem is added to them.
+    const flagged = new Set();
+    // The removal never rewrites a file on ALLOW: a marker there takes effect nowhere, and it covers nothing.
+    if (allowed.any && syntax !== null) {
+      for (const line of markerLines(lines, rel, names)) {
+        flagged.add(line);
+        add(rel, line, null, "a marker in a file on ALLOW never takes effect: the removal does not rewrite ALLOW files; delete the marker, or take the file off ALLOW");
+      }
+    }
+    if (allowed.all) continue;
+    scanned++;
+
     let markers = [];
     let sets = null;
-    const loose = new Set();
-    if (syntax !== null) {
+    if (syntax !== null && !allowed.any) {
       try {
         markers = parseMarkers(text, rel, names);
         sets = linePacks(text, rel, names);
@@ -253,7 +405,7 @@ export function footprintReport(root, options = {}) {
         lines.forEach((raw, index) => {
           const found = strict.has(index + 1) ? null : looseMarker(raw.replace(/\r$/, ""), syntax);
           if (!found) return;
-          loose.add(index + 1);
+          flagged.add(index + 1);
           add(rel, index + 1, names.has(found.name) ? found.name : null, `loose marker "${found.text}" does not parse: write ${spell(syntax)}; the marker must be the whole comment`);
         });
       }
@@ -263,11 +415,20 @@ export function footprintReport(root, options = {}) {
     const isEnv = path.posix.basename(rel) === ".env.example";
 
     for (const pack of live) {
-      if (!pack.identifiers || allowed.packs.has(pack.name) || ownedBy(rel, pack.owns)) continue;
-      if (syntax === "json" && edited.get(pack.name).has(rel)) continue;
+      if (allowed.packs.has(pack.name) || ownedBy(rel, pack.owns)) continue;
+      // The lines the removal deletes from pyproject.toml are the pack's own; a marker on one would strip it first.
+      const dependency = pythonLines(pack, rel, text);
+      for (const [index, dist] of dependency) {
+        if (sets?.[index].size) add(rel, index + 1, pack.name, `"${dist}" is a python package the manifest removes: a marker on its line would remove it first and the removal would fail; delete the marker`);
+      }
+      if (!pack.identifiers) continue;
+      if (syntax === "json" && edited.get(pack.name).has(rel)) {
+        for (const { line, message } of leftAfterEdits(pack, rel, text)) add(rel, line, pack.name, message);
+        continue;
+      }
       lines.forEach((raw, index) => {
         const hit = pack.identifiers.exec(raw);
-        if (!hit || sets?.[index].has(pack.name) || inTemplate(index) || loose.has(index + 1)) return;
+        if (!hit || dependency.has(index) || sets?.[index].has(pack.name) || inTemplate(index) || flagged.has(index + 1)) return;
         const variable = isEnv ? ENV_VARIABLE.exec(raw) : null;
         const token = tokenAround(raw, hit);
         let message = `"${token}" outside the pack's paths and markers: ${regionHint(syntax, pack.name)}`;
@@ -326,12 +487,16 @@ Names every place where a pack's code or text appears outside the places marked 
 
 Exit 0: clean. Exit 1: one line per problem, <file>:<line>: [<pack>] <message>. Exit 2: wrong usage.`;
 
-const fail = (message) => {
-  console.error(`packs: ${message}`);
-  return 2;
-};
-
-function main(argv) {
+/**
+ * The command, returning its exit code. `io.manifest` (`{ packs, allow }`) replaces the real manifest and `io.log` and
+ * `io.error` replace `console.log` and `console.error`: the tests run it in this process on fixture manifests.
+ */
+export function main(argv, io = {}) {
+  const { manifest, log = console.log, error: report = console.error } = io;
+  const fail = (message) => {
+    report(`packs: ${message}`);
+    return 2;
+  };
   let values;
   try {
     ({ values } = parseArgs({
@@ -339,11 +504,11 @@ function main(argv) {
       options: { root: { type: "string" }, pack: { type: "string", multiple: true }, absent: { type: "string" }, help: { type: "boolean", short: "h" } },
     }));
   } catch (error) {
-    console.error(`packs: ${error.message}\n${USAGE}`);
+    report(`packs: ${error.message}\n${USAGE}`);
     return 2;
   }
   if (values.help) {
-    console.log(USAGE);
+    log(USAGE);
     return 0;
   }
   const root = path.resolve(values.root ?? path.join(import.meta.dirname, ".."));
@@ -353,18 +518,18 @@ function main(argv) {
     return fail(`${root} is not a git repository: the check reads the files git tracks`);
   }
   const absent = (values.absent ?? "").split(",").map((name) => name.trim()).filter(Boolean);
-  let report;
+  let result;
   try {
-    report = footprintReport(root, { packs: values.pack, absent });
+    result = footprintReport(root, { packs: values.pack, absent, manifest });
   } catch (error) {
     if (error instanceof FootprintError) return fail(error.message);
     throw error;
   }
-  if (report.problems.length === 0) {
-    console.log(`packs: footprint clean (${report.files} files, ${report.markers} markers)`);
+  if (result.problems.length === 0) {
+    log(`packs: footprint clean (${result.files} files, ${result.markers} markers)`);
     return 0;
   }
-  for (const { file, line, pack, message } of report.problems) console.error(`${file}:${line}: [${pack ?? "-"}] ${message}`);
+  for (const { file, line, pack, message } of result.problems) report(`${file}:${line}: [${pack ?? "-"}] ${message}`);
   return 1;
 }
 

@@ -7,8 +7,8 @@ import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { footprint, footprintReport } from "../check-packs.mjs";
-import { ALLOW, PACKS, parseMarkers } from "../lib/packs.mjs";
+import { footprint, footprintReport, main } from "../check-packs.mjs";
+import { ALLOW, PACKS, applyRemoval, parseMarkers, planRemoval } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const script = path.join(repoRoot, "scripts/check-packs.mjs");
@@ -348,7 +348,8 @@ test("a JSON file with a match needs the pack's edits, its npm package.json, own
   assert.deepEqual(run(dir, [stripe({ owns: ["config/x.json"], npm: [{ dir: "apps/web", packages: ["stripe"] }] })]), []);
   assert.deepEqual(run(dir, [stripe({ npm: [{ dir: "apps/web", packages: ["stripe"] }] })], { allow: [allowing("config/")] }), []);
   // another pack's edit, or its own npm dir elsewhere, does not cover the file
-  const other = run(dir, [stripe({ npm: [{ dir: ".", packages: ["stripe"] }] }), posthog({ edits: [edit("config/x.json"), edit("apps/web/package.json")] })]);
+  const dependencies = { file: "apps/web/package.json", op: "deleteKeys", at: ["dependencies"], keys: ["stripe"] };
+  const other = run(dir, [stripe({ npm: [{ dir: ".", packages: [] }] }), posthog({ edits: [edit("config/x.json"), dependencies] })]);
   assert.deepEqual(where(other), [
     ["apps/web/package.json", 3, "stripe"],
     ["config/x.json", 3, "stripe"],
@@ -478,9 +479,9 @@ test("an absent pack asks nothing else: a missing owned path is fine, and the pa
   assert.deepEqual(run(repo(t, { "src/app.ts": "const a = 1;\n" }), packs, { absent: ["stripe", "posthog"] }), []);
 });
 
-test("an absent pack's marker in an ALLOW file is not a leftover, and template regions are not either", (t) => {
+test("an absent pack's name in an ALLOW file is not a leftover, and template regions are not either", (t) => {
   const dir = repo(t, {
-    "docs/a.md": join(["<!-- pack:stripe -->", ""]),
+    "docs/a.md": join(["Stripe was the first provider.", ""]),
     "src/ci.yml": join(["# pack:template:start", "matrix: [stripe]", "# pack:template:end", ""]),
     ...SELF,
   });
@@ -551,6 +552,216 @@ test("a JSON file the manifest edits must be tracked and in the canonical form, 
   assert.equal(problems[3].message, `the pack edits "gone.json", which is not a tracked file: fix the edit or restore the file`);
 });
 
+// ---------------------------------------------------------------------------------------------------- python dependencies
+
+const PYPROJECT = (...stripeLines) =>
+  join([
+    "[project]",
+    'name = "app-api"',
+    "dependencies = [",
+    '  "fastapi>=0.1",',
+    ...stripeLines,
+    '  "stripe-helper>=1",',
+    "]",
+    "",
+    "[dependency-groups]",
+    "dev = [",
+    '  "stripe-mock>=1",',
+    "]",
+    "",
+  ]);
+
+test("a line of pyproject.toml's dependencies list that names one of the pack's python packages is covered, like an npm package.json", (t) => {
+  const dir = repo(t, { "apps/api/pyproject.toml": PYPROJECT('  "stripe>=16,<17",') });
+  const problems = run(dir, [stripe({ python: ["stripe"] })]);
+  // only the lines the removal does not delete are left: another distribution, and the dev group
+  assert.deepEqual(where(problems), [
+    ["apps/api/pyproject.toml", 6, "stripe"],
+    ["apps/api/pyproject.toml", 11, "stripe"],
+  ]);
+  assert.deepEqual(where(run(dir, [stripe()])), [
+    ["apps/api/pyproject.toml", 5, "stripe"],
+    ["apps/api/pyproject.toml", 6, "stripe"],
+    ["apps/api/pyproject.toml", 11, "stripe"],
+  ]);
+  // names are compared as the removal compares them: normalised, and whole
+  const renamed = repo(t, { "apps/api/pyproject.toml": PYPROJECT('  "Stripe_Sdk>=1",') });
+  assert.deepEqual(where(run(renamed, [stripe({ python: ["stripe-sdk"] })])), [
+    ["apps/api/pyproject.toml", 6, "stripe"],
+    ["apps/api/pyproject.toml", 11, "stripe"],
+  ]);
+});
+
+test("a marker on a python dependency line the manifest removes is a problem: the markers would strip it before the removal looks for it", (t) => {
+  const line = repo(t, { "apps/api/pyproject.toml": PYPROJECT('  "stripe>=16,<17",  # pack:stripe') });
+  const block = repo(t, { "apps/api/pyproject.toml": PYPROJECT("  # pack:stripe:start", '  "stripe>=16,<17",', "  # pack:stripe:end") });
+  const other = repo(t, { "apps/api/pyproject.toml": PYPROJECT("  # pack:posthog:start", '  "stripe>=16,<17",', "  # pack:posthog:end") });
+  const packs = [stripe({ python: ["stripe"] }), posthog()];
+  for (const [name, dir, expected] of [["line", line, 5], ["block", block, 6], ["other pack's block", other, 6]]) {
+    const problems = run(dir, packs).filter((problem) => problem.line === expected);
+    assert.deepEqual(where(problems), [["apps/api/pyproject.toml", expected, "stripe"]], name);
+    assert.match(problems[0].message, /^"stripe" is a python package the manifest removes: a marker on its line would remove it first and the removal would fail; delete the marker$/, name);
+  }
+});
+
+test("a python package the manifest lists must be in the dependencies list of apps/api/pyproject.toml", (t) => {
+  const dir = repo(t, { "apps/api/pyproject.toml": PYPROJECT('  "stripe>=16,<17",') });
+  const problems = run(dir, [stripe({ python: ["stripe", "no-such-dist"] })]).filter((problem) => problem.file === MANIFEST);
+  assert.deepEqual(problems.map((problem) => problem.message), [
+    `python package "no-such-dist" is not in the dependencies list of apps/api/pyproject.toml: fix the entry or restore the dependency`,
+  ]);
+  // the dev group is not the list the removal edits
+  const dev = run(dir, [stripe({ python: ["stripe-mock"] })]).filter((problem) => problem.file === MANIFEST);
+  assert.equal(dev.length, 1);
+
+  const missing = repo(t, { "a.ts": "x\n" });
+  assert.deepEqual(
+    run(missing, [stripe({ python: ["stripe"] })]).map((problem) => problem.message),
+    [`the pack lists python packages, but apps/api/pyproject.toml is not a tracked file: fix the entry or restore the file`],
+  );
+  const inline = repo(t, { "apps/api/pyproject.toml": join(["[project]", 'dependencies = ["stripe"]', ""]) });
+  const problem = run(inline, [stripe({ python: ["stripe"] })]).find((entry) => entry.file === MANIFEST);
+  assert.match(problem.message, /^the pack lists python packages, but apps\/api\/pyproject\.toml: no multi-line dependencies list to edit/);
+});
+
+test("the check and the removal agree about a python dependency line: unmarked it is removed, marked the removal would throw", (t) => {
+  const packs = [stripe({ python: ["stripe"] })];
+  const unmarked = repo(t, { "apps/api/pyproject.toml": PYPROJECT('  "stripe>=16,<17",') });
+  assert.ok(!run(unmarked, packs).some((problem) => problem.line === 5));
+  applyRemoval(unmarked, planRemoval(unmarked, ["stripe"], packs), packs);
+  assert.ok(!readFileSync(path.join(unmarked, "apps/api/pyproject.toml"), "utf8").includes('"stripe>='));
+
+  const marked = repo(t, { "apps/api/pyproject.toml": PYPROJECT('  "stripe>=16,<17",  # pack:stripe') });
+  assert.ok(run(marked, packs).some((problem) => problem.line === 5));
+  assert.throws(() => applyRemoval(marked, planRemoval(marked, ["stripe"], packs), packs), /apps\/api\/pyproject\.toml: dependency not found: stripe/);
+});
+
+// ---------------------------------------------------------------------------------------------------- what a JSON edit leaves
+
+const jsonEdits = (...edits) => edits.map((edit) => ({ op: "deleteKeys", at: ["scripts"], ...edit }));
+const BILLING = /stripe|billing/i;
+
+test("a JSON file the pack edits is checked after the edits: a match the edits leave is a problem naming its JSON path and its original line", (t) => {
+  const scripts = { build: "next build", "setup:stripe": "uv run setup", "billing:reconcile": "uv run reconcile", test: "vitest" };
+  const dir = repo(t, { "package.json": json({ name: "demo", scripts }) });
+  const partial = run(dir, [stripe({ identifiers: BILLING, edits: jsonEdits({ file: "package.json", keys: ["setup:stripe"] }) })]);
+  assert.deepEqual(where(partial), [["package.json", 6, "stripe"]]);
+  assert.equal(
+    partial[0].message,
+    `"billing:reconcile" is left at scripts.billing:reconcile after the pack's edits and npm removals: add it to the pack's edits (deleteKeys or deleteWhere) or npm, or move it into a file the pack owns`,
+  );
+  const complete = run(dir, [stripe({ identifiers: BILLING, edits: jsonEdits({ file: "package.json", keys: ["setup:stripe", "billing:reconcile"] }) })]);
+  assert.deepEqual(complete, []);
+  // a value that names the pack counts too, once, with its key's path
+  const value = repo(t, { "package.json": json({ scripts: { lint: "run stripe-lint", test: "vitest" } }) });
+  assert.deepEqual(where(run(value, [stripe({ edits: jsonEdits({ file: "package.json", keys: ["test"] }) })])), [["package.json", 3, "stripe"]]);
+});
+
+test("what the check names after a JSON edit is what the removal leaves in the file", (t) => {
+  const scripts = { build: "next build", "setup:stripe": "uv run setup", "billing:reconcile": "uv run reconcile", test: "vitest" };
+  const dir = repo(t, { "package.json": json({ name: "demo", scripts }) });
+  const packs = [stripe({ identifiers: BILLING, edits: jsonEdits({ file: "package.json", keys: ["setup:stripe"] }) })];
+  assert.deepEqual(where(run(dir, packs)), [["package.json", 6, "stripe"]]);
+  applyRemoval(dir, planRemoval(dir, ["stripe"], packs), packs);
+  assert.deepEqual(Object.keys(JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")).scripts), ["build", "billing:reconcile", "test"]);
+});
+
+test("the JSON path and line of a leftover survive an edit that moves array elements, and nesting", (t) => {
+  const config = { crons: [{ path: "/api/stripe-sync", schedule: "0 * * * *" }, { path: "/api/billing-cron", schedule: "1 * * * *" }], other: { nested: [{ billing: true }] } };
+  const dir = repo(t, { "vercel.json": json(config) });
+  const drop = (path) => ({ file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path } });
+  const left = run(dir, [stripe({ identifiers: BILLING, edits: [drop("/api/stripe-sync")] })]);
+  assert.deepEqual(where(left), [
+    ["vercel.json", 8, "stripe"],
+    ["vercel.json", 15, "stripe"],
+  ]);
+  assert.match(left[0].message, /^"billing-cron" is left at crons\[1\]\.path after/);
+  assert.match(left[1].message, /^"billing" is left at other\.nested\[0\]\.billing after/);
+  const dropped = [drop("/api/stripe-sync"), drop("/api/billing-cron"), { file: "vercel.json", op: "deleteKeys", at: [], keys: ["other"] }];
+  assert.deepEqual(run(dir, [stripe({ identifiers: BILLING, edits: dropped })]), []);
+});
+
+test("an npm package the manifest removes leaves its siblings, and the check sees them", (t) => {
+  const dependencies = { "@stripe/stripe-js": "2", react: "19", stripe: "1" };
+  const dir = repo(t, { "apps/web/package.json": json({ dependencies, devDependencies: { "stripe-mock": "1" } }) });
+  const left = run(dir, [stripe({ npm: [{ dir: "apps/web", packages: ["stripe"] }] })]);
+  assert.deepEqual(where(left), [
+    ["apps/web/package.json", 3, "stripe"],
+    ["apps/web/package.json", 8, "stripe"],
+  ]);
+  assert.match(left[0].message, /^"@stripe\/stripe-js" is left at dependencies\.@stripe\/stripe-js after/);
+  assert.match(left[1].message, /^"stripe-mock" is left at devDependencies\.stripe-mock after/);
+  const all = run(dir, [stripe({ npm: [{ dir: "apps/web", packages: ["@stripe/stripe-js", "stripe", "stripe-mock"] }] })]);
+  assert.deepEqual(all, []);
+});
+
+test("an edit or an npm package the manifest names must apply to the file as it is", (t) => {
+  const dir = repo(t, { "apps/web/package.json": json({ dependencies: { react: "19" } }), "package.json": json({ scripts: { build: "x" } }) });
+  const problems = run(dir, [
+    stripe({
+      edits: jsonEdits({ file: "package.json", at: ["nothing"], keys: ["x"] }),
+      npm: [{ dir: "apps/web", packages: ["react", "no-such-package"] }],
+    }),
+  ]);
+  assert.deepEqual(where(problems), [
+    [MANIFEST, 1, "stripe"],
+    [MANIFEST, 1, "stripe"],
+  ]);
+  assert.deepEqual(problems.map((problem) => problem.message), [
+    `the pack's edit cannot be applied: package.json: nothing at nothing to edit`,
+    `npm package "no-such-package" is not a dependency in apps/web/package.json: fix the entry or restore the dependency`,
+  ]);
+});
+
+test("a JSON file with a match that no edit of the pack covers stays a problem line by line", (t) => {
+  const dir = repo(t, { "package.json": json({ scripts: { "setup:stripe": "x", build: "y" } }), "other.json": json({ stripe: 1 }) });
+  const problems = run(dir, [stripe({ edits: jsonEdits({ file: "other.json", at: [], keys: ["stripe"] }) })]);
+  assert.deepEqual(where(problems), [["package.json", 3, "stripe"]]);
+  assert.match(problems[0].message, /^"stripe" in a JSON file the pack does not edit: /);
+});
+
+// ---------------------------------------------------------------------------------------------------- markers in ALLOW files
+
+test("a marker in a file on ALLOW is a problem for each marker line, whatever its balance: the removal never rewrites the file", (t) => {
+  const dir = repo(t, {
+    "docs/a.md": join(["<!-- pack:stripe:start -->", "Stripe notes.", "<!-- pack:stripe:end -->", "<!-- pack:posthog -->", "<!-- pack:posthog:start -->", "Quoted, not closed.", ""]),
+    "docs/clean.md": join(["A marker looks like pack:<name>:start or <!-- pack:<name> -->.", ""]),
+  });
+  const problems = run(dir, [stripe(), posthog()], { allow: [allowing("docs/")] });
+  assert.deepEqual(where(problems), [
+    ["docs/a.md", 1, null],
+    ["docs/a.md", 3, null],
+    ["docs/a.md", 4, null],
+    ["docs/a.md", 5, null],
+  ]);
+  assert.equal(problems[0].message, "a marker in a file on ALLOW never takes effect: the removal does not rewrite ALLOW files; delete the marker, or take the file off ALLOW");
+});
+
+test("an ALLOW entry for some packs exempts only those packs; another pack's identifiers there are problems even inside its own markers", (t) => {
+  const dir = repo(t, {
+    "docs/b.md": join(["Stripe is allowed here.", "<!-- pack:posthog:start -->", "PostHog is marked, but the marker never takes effect.", "<!-- pack:posthog:end -->", "PostHog again.", ""]),
+  });
+  const problems = run(dir, [stripe(), posthog()], { allow: [allowing("docs/b.md", ["stripe"])] });
+  assert.deepEqual(where(problems), [
+    ["docs/b.md", 2, null],
+    ["docs/b.md", 3, "posthog"],
+    ["docs/b.md", 4, null],
+    ["docs/b.md", 5, "posthog"],
+  ]);
+  assert.match(problems[0].message, /never takes effect/);
+  assert.match(problems[1].message, /^"PostHog" outside the pack's paths and markers/);
+});
+
+test("template regions in a file on ALLOW exempt nothing either", (t) => {
+  const dir = repo(t, { ...SELF, "docs/c.md": join(["<!-- pack:template:start -->", "Stripe notes.", "<!-- pack:template:end -->", ""]) });
+  const problems = run(dir, [stripe(), template({ owns: ["scripts/check-packs.mjs"] })], { allow: [allowing("docs/c.md", ["template"])] });
+  assert.deepEqual(where(problems), [
+    ["docs/c.md", 1, null],
+    ["docs/c.md", 2, "stripe"],
+    ["docs/c.md", 3, null],
+  ]);
+});
+
 // ---------------------------------------------------------------------------------------------------- this repository
 
 test("the manifest allows the footprint check and its test, and the template pack owns them with the package.json script", () => {
@@ -571,7 +782,16 @@ test("this repository: every tracked marker parses, every ALLOW entry exists and
 
 // ---------------------------------------------------------------------------------------------------- the command line
 
-const cli = (args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+/** The command in this process on a fixture manifest, with what a spawned run would give: `{ status, stdout, stderr }`. */
+function cli(args) {
+  const out = [];
+  const err = [];
+  const status = main(args, { manifest: { packs: [stripe(), posthog()], allow: [] }, log: (text) => out.push(text), error: (text) => err.push(text) });
+  const text = (lines) => lines.map((line) => `${line}\n`).join("");
+  return { status, stdout: text(out), stderr: text(err) };
+}
+/** The script as a process, for the cases that do not read the manifest: usage, a bad option, a bad root, an unknown pack. */
+const spawned = (args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
 const dirty = { "src/app.ts": join(["const a = 1;", "const key = process.env.STRIPE_SECRET_KEY;", ""]) };
 
 test("the command prints the clean line and exits 0 on a clean tree", (t) => {
@@ -595,8 +815,8 @@ test("the command prints one line per problem and exits 1", (t) => {
 
 test("--pack limits the packs checked, and repeats", (t) => {
   const dir = repo(t, dirty);
-  assert.equal(cli(["--root", dir, "--pack", "sentry"]).status, 0);
-  assert.equal(cli(["--root", dir, "--pack", "sentry", "--pack", "stripe"]).status, 1);
+  assert.equal(cli(["--root", dir, "--pack", "posthog"]).status, 0);
+  assert.equal(cli(["--root", dir, "--pack", "posthog", "--pack", "stripe"]).status, 1);
   assert.equal(cli(["--root", dir, "--pack", "stripe"]).status, 1);
 });
 
@@ -604,33 +824,43 @@ test("--absent takes a comma-separated list; an empty list means none", (t) => {
   const dir = repo(t, { "src/app.ts": join(["const a = 1;", "// pack:stripe:start", "const x = 2;", "// pack:stripe:end", ""]) });
   assert.equal(cli(["--root", dir]).status, 0);
   assert.equal(cli(["--root", dir, "--absent", ""]).status, 0);
-  assert.equal(cli(["--root", dir, "--absent", "sentry,posthog"]).status, 0);
-  const result = cli(["--root", dir, "--absent", "sentry,stripe"]);
+  assert.equal(cli(["--root", dir, "--absent", "posthog"]).status, 0);
+  const result = cli(["--root", dir, "--absent", "posthog,stripe"]);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /^src\/app\.ts:2: \[stripe\] a marker of the absent pack is left \(start\)/);
 });
 
-test("the command refuses an unknown pack, an unknown option and a root that is not a repository, and says how to use it", (t) => {
+test("the command refuses an unknown pack in --pack and in --absent with exit 2, naming the packs it knows", (t) => {
   const dir = repo(t, dirty);
-  const unknown = cli(["--root", dir, "--pack", "nobody"]);
+  for (const args of [["--pack", "nobody"], ["--absent", "stripe,nobody"]]) {
+    const result = cli(["--root", dir, ...args]);
+    assert.equal(result.status, 2, args.join(" "));
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, "packs: no such pack: nobody; the packs are stripe, posthog\n");
+  }
+});
+
+test("the script refuses an unknown pack, an unknown option and a root that is not a repository, and says how to use it", (t) => {
+  const dir = repo(t, dirty);
+  const unknown = spawned(["--root", dir, "--pack", "nobody"]);
   assert.equal(unknown.status, 2);
   assert.match(unknown.stderr, /^packs: no such pack: nobody/);
-  const absent = cli(["--root", dir, "--absent", "stripe,nobody"]);
+  const absent = spawned(["--root", dir, "--absent", "stripe,nobody"]);
   assert.equal(absent.status, 2);
   assert.match(absent.stderr, /^packs: no such pack: nobody/);
-  const option = cli(["--root", dir, "--nope"]);
+  const option = spawned(["--root", dir, "--nope"]);
   assert.equal(option.status, 2);
   assert.match(option.stderr, /^packs: .*--nope/);
   assert.match(option.stderr, /Usage: node scripts\/check-packs\.mjs/);
   const notRepo = mkdtempSync(path.join(realpathSync.native(tmpdir()), "check-packs-plain-"));
   t.after(() => rmSync(notRepo, { recursive: true, force: true }));
-  const plain = cli(["--root", notRepo]);
+  const plain = spawned(["--root", notRepo]);
   assert.equal(plain.status, 2);
   assert.match(plain.stderr, /^packs: .*git/);
 });
 
 test("--help prints the usage and exits 0", () => {
-  const result = cli(["--help"]);
+  const result = spawned(["--help"]);
   assert.equal(result.status, 0);
   assert.match(result.stdout, /Usage: node scripts\/check-packs\.mjs \[--root <dir>\] \[--pack <name>\]… \[--absent <names>\]/);
 });
