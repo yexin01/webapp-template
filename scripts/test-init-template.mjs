@@ -34,14 +34,15 @@
  * naming the recorded one, also after a run that stopped part-way; and the
  * consistency steps are named under `--no-install`, or, when one fails, the
  * commands that finish the job are, with the removal and the record written;
- * run, they go in order, format the files whose marked regions went, and raise
- * API_VERSION when an operation left the contract. The record is a region the
- * footprint check lets name every pack; with --keep-template-material, a run
- * that removes integrations appends it to the kept AGENTS.md. A file of a folder
- * the first run deletes is not written back; the record is written before the
- * deletions, so a run that stopped part-way through them is finished by the
- * same command; and before the record, the files decide only that a pack whose
- * files are all gone cannot be kept.
+ * run, they go in order, format the tree (the files whose marked regions went
+ * among them), and raise API_VERSION when an operation left the contract. The
+ * record is a region the footprint check lets name every pack; with
+ * --keep-template-material, a run that removes integrations appends it to the
+ * kept AGENTS.md. A file of a folder the first run deletes is not written back;
+ * the record is written before the deletions, so a run that stopped part-way
+ * through them is finished by the same command, which names the same next steps
+ * as a run that never stopped (the stop names them too); and before the record,
+ * the files decide only that a pack whose files are all gone cannot be kept.
  * The expectations come from the manifest, so they hold while its entries fill.
  *
  * In a copy that is already initialized, the renaming checks have nothing to
@@ -901,7 +902,7 @@ try {
     failed.status === 1 && /^init-template: .+ failed\. Finish with: pnpm install --lockfile-only && /m.test(failed.stderr),
     `a failing consistency step did not stop the run with the commands that finish it (exit ${failed.status}):\n${failed.stderr}`,
   );
-  for (const command of ["(cd apps/api && uv lock)", "pnpm bootstrap", "pnpm contracts", API_RULE]) {
+  for (const command of ["(cd apps/api && uv lock)", "pnpm bootstrap", "pnpm format", "pnpm contracts", API_RULE]) {
     check(failed.stderr.includes(command), `the commands that finish a failed run do not include: ${command}`);
   }
   for (const name of [...CHOSEN.remove, "template"]) {
@@ -918,9 +919,9 @@ try {
   );
   check(!/s3cr3t|adopter:|private=1/.test(offlineRecord), "the record carries the credentials or the query of the origin");
 
-  // 11f. The consistency steps run in order (stand-ins for pnpm and uv log each call and where it ran): the files whose
-  // marked regions went are formatted, and an operation the removal took out of the contract raises API_VERSION
-  // before the contract is generated again.
+  // 11f. The consistency steps run in order (stand-ins for pnpm and uv log each call and where it ran): the formatter
+  // runs once the dependencies are installed (`pnpm format`, over the files whose marked regions went among others), and
+  // an operation the removal took out of the contract raises API_VERSION before the contract is generated again.
   const formatted = copyTrackedFiles();
   dirs.push(formatted);
   const [api, perf, web] = CHOSEN.remove;
@@ -954,14 +955,13 @@ try {
     "pnpm install --lockfile-only @ .",
     "uv lock @ apps/api",
     "pnpm bootstrap @ .",
-    "uv run ruff format app/doctor.py ../../perf/server.py @ apps/api",
-    "pnpm --filter web exec prettier --write src/lib/api/errors.ts @ .",
+    "pnpm format @ .",
     "pnpm contracts @ .",
     "pnpm contracts @ .",
   ];
   check(
     JSON.stringify(calls) === JSON.stringify(expectedCalls),
-    `the consistency steps did not run in order, where they belong, on the changed files:\n${calls.join("\n")}`,
+    `the consistency steps did not run in order, where they belong:\n${calls.join("\n")}`,
   );
   for (const rel of Object.keys(marked)) check(textIn(formatted, rel) === template[rel], `the marked region of ${rel} was not removed`);
   const apiVersion = (text) => /^API_VERSION = "([^"]+)"/m.exec(text ?? "")?.[1];
@@ -1050,17 +1050,27 @@ try {
   // 11i. A first run that stops part-way through its deletions has written the record already (AGENTS.md is written
   // before anything of an integration is touched, and the deletions come after every other write but package.json):
   // another --with is refused, and the same command finishes the run, leaving the copy as a run that never stopped. The
-  // failure is real: a folder the run deletes holds one it may not empty (root ignores permissions).
+  // marked region of a kept file went before the stop, and the repeated run still names the formatting that file needs,
+  // as the clean run does, and so does the stop. The failure is real: a folder the run deletes holds one it may not
+  // empty (root ignores permissions).
   if (process.getuid?.() !== 0) {
     const [firstGone, lastGone] = [CHOSEN.remove[0], CHOSEN.remove.at(-1)];
+    const keptFile = "apps/web/src/lib/api/errors.ts";
     const prepared = () => {
       const dir = copyTrackedFiles();
       dirs.push(dir);
       giveOwns(dir, [firstGone, lastGone]);
       mkdirSync(path.join(dir, ownedFolder(lastGone), "locked"));
       writeFileSync(path.join(dir, ownedFolder(lastGone), "locked", "README.md"), "A file the run cannot delete.\n");
+      writeFileSync(path.join(dir, keptFile), `${template[keptFile]}// pack:${firstGone}:start\nexport const probe = 1;\n// pack:${firstGone}:end\n`);
       return dir;
     };
+    // The next steps a run prints, and whether one of them formats the kept file: `pnpm format` runs Prettier over
+    // apps/web (the root package.json's script), where the file is.
+    const nextSteps = (result) => result.stdout.split("\n").filter((line) => /^(?:Next: |Then[, ])/.test(line));
+    const formatScript = JSON.parse(template["package.json"]).scripts.format ?? "";
+    check(/^pnpm --filter web format\b/.test(formatScript) && /ruff format app tests index\.py \.\.\/\.\.\/perf/.test(formatScript), `pnpm format no longer formats apps/web and the API: ${formatScript}`);
+    const formats = (text) => text.includes("pnpm format");
     const clean = prepared();
     const cleanRun = init(clean, [...IDENTITY, ...WITH, "--no-install"], OFFLINE);
     check(
@@ -1081,6 +1091,8 @@ try {
       `a run that cannot empty ${ownedFolder(lastGone)}/ did not stop part-way through its deletions, saying how to finish (exit ${haltedRun.status}): ${haltedRun.stderr.trim()}`,
     );
     check((textIn(halted, "AGENTS.md") ?? "").split("\n").includes(RECORD_LINE), "a run that stopped part-way through its deletions left no record of its selection");
+    check(textIn(halted, keptFile) === template[keptFile], `the marked region of ${keptFile} was not removed before the stop, so this case does not cover a repeated run that finds it gone`);
+    check(formats(haltedRun.stderr), `the stop does not name the formatting the run still needs:\n${haltedRun.stderr.trim()}`);
     const halfway = snapshot(halted);
     check(
       init(halted, [...IDENTITY, "--with", "clerk", "--no-install"], OFFLINE).status === 2 && sameFiles(snapshot(halted), halfway),
@@ -1091,6 +1103,10 @@ try {
     check(
       resumedRun.status === 0 && unfinished.length === 0,
       `the same command did not finish a run that stopped part-way through its deletions as a clean run does (exit ${resumedRun.status}; differs: ${unfinished.join(", ")}): ${resumedRun.stderr.trim()}`,
+    );
+    check(
+      nextSteps(cleanRun).some(formats) && JSON.stringify(nextSteps(resumedRun)) === JSON.stringify(nextSteps(cleanRun)),
+      `the repeated run does not name the next steps of a clean run, the formatting of ${keptFile} included:\nclean:\n${nextSteps(cleanRun).join("\n")}\nrepeated:\n${nextSteps(resumedRun).join("\n")}`,
     );
   }
 
