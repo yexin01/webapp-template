@@ -1,0 +1,257 @@
+// The selection runs (scripts/test-compose.mjs): the presets, which together put every pair of packs in each of its
+// four on/off states; the command line; the order of the gates and why one is skipped; the verdict of a selection;
+// and the wiring that keeps the harness out of an app (the template pack) and runs every preset on CI.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { PACKS, SELECTIONS, linePacks, resolveSelection } from "../lib/packs.mjs";
+import { FAIL, NOT_RUN, PASS, SKIPPED } from "../lib/steps.mjs";
+import { GATE_IDS, gates, offlineProblem, parseArguments, setupSteps, UsageError, verdict } from "../test-compose.mjs";
+
+const repoRoot = path.resolve(import.meta.dirname, "../..");
+const script = path.join(repoRoot, "scripts/test-compose.mjs");
+const PUBLIC = resolveSelection(undefined).keep;
+const compose = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+
+/** The on/off states of each pair of packs that none of `selections` (specs for --with; undefined keeps all) realizes. */
+function missingPairStates(selections) {
+  const kept = selections.map((spec) => new Set(resolveSelection(spec).keep));
+  const missing = [];
+  for (const [index, a] of PUBLIC.entries()) {
+    for (const b of PUBLIC.slice(index + 1)) {
+      for (const [onA, onB] of [[true, true], [true, false], [false, true], [false, false]]) {
+        if (!kept.some((set) => set.has(a) === onA && set.has(b) === onB)) missing.push(`${a} ${onA ? "on" : "off"}, ${b} ${onB ? "on" : "off"}`);
+      }
+    }
+  }
+  return missing;
+}
+
+// ---------------------------------------------------------------------------------------------------- the presets
+
+test("the presets are the core app, each pack left out alone, and the README's example", () => {
+  assert.deepEqual(Object.keys(SELECTIONS), ["core", ...PUBLIC.map((name) => `no-${name}`), "readme-example"]);
+  assert.equal(SELECTIONS.core, "clerk");
+  assert.equal(SELECTIONS["readme-example"], "clerk,stripe,sentry");
+});
+
+test("every preset resolves without error", () => {
+  for (const [name, spec] of Object.entries(SELECTIONS)) assert.doesNotThrow(() => resolveSelection(spec), `preset ${name}`);
+  assert.deepEqual(resolveSelection(SELECTIONS.core), { keep: [], remove: PUBLIC });
+  assert.deepEqual(resolveSelection(SELECTIONS["readme-example"]).keep, ["stripe", "sentry"]);
+});
+
+test("no-<pack> removes exactly that pack, and lists every other one", () => {
+  for (const name of PUBLIC) {
+    const spec = SELECTIONS[`no-${name}`];
+    assert.deepEqual(resolveSelection(spec), { keep: PUBLIC.filter((other) => other !== name), remove: [name] });
+    assert.deepEqual(spec.split(","), PUBLIC.filter((other) => other !== name));
+  }
+});
+
+test("for every pair of packs, each of the four on/off states is realized by a preset or the complete template", () => {
+  assert.deepEqual(missingPairStates([undefined, ...Object.values(SELECTIONS)]), []);
+  // The control: without the core preset, pairs miss their off/off state (stripe and sentry, which the README's example
+  // keeps, among them).
+  const withoutCore = missingPairStates([undefined, ...Object.entries(SELECTIONS).filter(([name]) => name !== "core").map(([, spec]) => spec)]);
+  assert.ok(withoutCore.includes("stripe off, sentry off") && withoutCore.every((state) => / off, .* off$/.test(state)), withoutCore.join("; "));
+});
+
+// ---------------------------------------------------------------------------------------------------- the command line
+
+test("no option runs every preset in turn; --selection runs one; --with runs any selection", () => {
+  const all = parseArguments([]);
+  assert.deepEqual(all.runs, Object.entries(SELECTIONS).map(([name, spec]) => ({ name, spec })));
+  assert.deepEqual([all.e2e, all.install, all.keep], [false, false, false]);
+  assert.deepEqual(parseArguments(["--selection", "no-mcp", "--e2e", "--install", "--keep"]), {
+    runs: [{ name: "no-mcp", spec: SELECTIONS["no-mcp"] }],
+    e2e: true,
+    install: true,
+    keep: true,
+    help: false,
+  });
+  assert.deepEqual(parseArguments(["--with", "billing,errors"]).runs, [{ name: "--with billing,errors", spec: "billing,errors" }]);
+});
+
+test("an unknown preset, --selection with --with, and other wrong usage are usage errors (exit 2) before any work", () => {
+  assert.throws(() => parseArguments(["--selection", "no-such"]), (error) => error instanceof UsageError && /unknown preset "no-such" \(presets: core, no-stripe, .*, readme-example\)/.test(error.message));
+  assert.throws(() => parseArguments(["--selection", "core", "--with", "stripe"]), UsageError);
+  for (const args of [["--selection", "no-such"], ["--selection", "core", "--with", "stripe"], ["--with", "nonsense"], ["--with", ""], ["--bogus"], ["stray"]]) {
+    const result = compose(...args);
+    assert.equal(result.status, 2, `${args.join(" ")}: exit ${result.status}\n${result.stderr}`);
+    assert.match(result.stderr, /^test:compose: .+\n\nUsage: node scripts\/test-compose\.mjs /, args.join(" "));
+    assert.equal(result.stdout, "", `${args.join(" ")} started work`);
+  }
+  assert.match(compose("--selection", "core", "--with", "stripe").stderr, /--selection and --with both name a selection: give one/);
+  assert.match(compose("--with", "nonsense").stderr, /--with does not know "nonsense"/);
+});
+
+/** The scripts and package.json in a folder with no git repository in it or above it, and a git that reads no user configuration. */
+function scratch(t) {
+  const dir = mkdtempSync(path.join(realpathSync.native(tmpdir()), "compose-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  cpSync(path.join(repoRoot, "scripts"), path.join(dir, "scripts"), { recursive: true });
+  cpSync(path.join(repoRoot, "package.json"), path.join(dir, "package.json"));
+  const env = { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(dir), GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
+  return { dir, env, git: (...args) => execFileSync("git", args, { cwd: dir, env }) };
+}
+
+test("in a copy without .git it ends with the instruction, in one line", (t) => {
+  const { dir, env } = scratch(t);
+  const run = spawnSync(process.execPath, [path.join(dir, "scripts/test-compose.mjs"), "--selection", "core"], { cwd: dir, env, encoding: "utf8" });
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stderr, /^test:compose: this step needs a git repository, because it works on a copy of the tracked files: run `git init && git add -A`/);
+  assert.equal(run.stderr.trim().split("\n").length, 1, run.stderr);
+});
+
+test("files git does not track yet stop it before it copies anything, named with the command that adds them", (t) => {
+  const { dir, env, git } = scratch(t);
+  git("init", "-q");
+  git("add", "package.json", "scripts");
+  writeFileSync(path.join(dir, "stray.txt"), "");
+  // Any copy the script made would land here.
+  const temporary = path.join(dir, "tmp-for-copies");
+  mkdirSync(temporary);
+  const run = spawnSync(process.execPath, [path.join(dir, "scripts/test-compose.mjs"), "--selection", "core"], {
+    cwd: dir,
+    env: { ...env, TMPDIR: temporary, TMP: temporary, TEMP: temporary },
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+  assert.equal(
+    run.stderr.trim(),
+    "test:compose: 1 file is not in git yet (stray.txt): this check copies the files git tracks, so run `git add -A` (or delete or ignore it) and run the command again.",
+  );
+  assert.equal(run.stdout, "");
+  assert.deepEqual(readdirSync(temporary), [], "it copied the repository before stopping");
+});
+
+test("--help prints the usage with the presets and exits 0", () => {
+  const result = compose("--help");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^Usage: node scripts\/test-compose\.mjs \[--selection <preset> \| --with <names>\] \[--e2e\] \[--install\] \[--keep\]/);
+  for (const name of Object.keys(SELECTIONS)) assert.match(result.stdout, new RegExp(`^ {2}${name} +--with ${SELECTIONS[name]}$`, "m"));
+});
+
+// ---------------------------------------------------------------------------------------------------- the setup
+
+const setup = (install) => setupSteps({ spec: "clerk", module: "zz000000_compose_items", install }, {}, () => {});
+
+test("the setup locks and installs offline from the local caches, and with the network under --install", () => {
+  assert.deepEqual(setup(false).map((step) => step.id), ["copy", "init", "lock", "install", "format", "module", "contracts", "commit"]);
+  const labels = (install) => Object.fromEntries(setup(install).map((step) => [step.id, step.label]));
+  assert.equal(labels(false).lock, "Lockfiles, offline: pnpm install --offline --lockfile-only, uv lock --offline");
+  assert.equal(labels(false).install, "Dependencies, offline: pnpm install --offline --frozen-lockfile, uv sync --locked");
+  assert.equal(labels(true).lock, "Lockfiles: pnpm install --lockfile-only, uv lock");
+  assert.equal(labels(true).install, "Dependencies: pnpm install --frozen-lockfile, uv sync --locked");
+});
+
+test("a copy gets no link to the working tree's node_modules, and its files are committed", (t) => {
+  const state = {};
+  const failures = [];
+  const [copy] = setupSteps({ spec: "clerk", module: "zz000000_compose_items", install: false }, state, () => {});
+  t.after(() => state.dir && rmSync(state.dir, { recursive: true, force: true }));
+  copy.run(failures);
+  assert.deepEqual(failures, []);
+  assert.ok(existsSync(path.join(state.dir, "scripts/test-compose.mjs")));
+  for (const rel of ["node_modules", "apps/web/node_modules", "packages/contracts/node_modules"]) {
+    assert.throws(() => lstatSync(path.join(state.dir, rel)), { code: "ENOENT" }, `${rel} is in the copy before its install`);
+  }
+  assert.equal(execFileSync("git", ["log", "--format=%s"], { cwd: state.dir, encoding: "utf8" }), "The template\n");
+  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: state.dir, encoding: "utf8" }), "");
+});
+
+test("an offline lock that the cache cannot serve FAILS, naming the cause and --install", (t) => {
+  // A package no cache holds: pnpm's offline lock cannot resolve it.
+  const dir = mkdtempSync(path.join(realpathSync.native(tmpdir()), "compose-offline-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, "package.json"), `${JSON.stringify({ name: "offline-probe", private: true, dependencies: { "zz-compose-never-published": "1.0.0" } })}\n`);
+  const failures = [];
+  const lock = setupSteps({ spec: "clerk", module: "zz000000_compose_items", install: false }, { dir }, () => {}).find((step) => step.id === "lock");
+  lock.run(failures);
+  assert.equal(failures[0], "pnpm install --offline --lockfile-only: the local cache lacks the package metadata this offline lock needs: run again with --install, which locks with the network");
+  assert.match(failures[1], /^pnpm install --offline --lockfile-only failed:\n[\s\S]*ERR_PNPM_NO_OFFLINE_META/, "the output follows");
+  assert.equal(failures.length, 2, "uv does not run after pnpm failed");
+});
+
+test("an offline lock or install that the cache cannot serve names the cause and --install as the remedy", () => {
+  const uv = "  × No solution found when resolving dependencies:\n      hint: Packages were unavailable because the network was disabled. When\n      the network is disabled, registry packages may only be read from the\n      cache.";
+  const pnpmMeta = " ERR_PNPM_NO_OFFLINE_META  Failed to resolve path-to-regexp@6.3.0 in package mirror /cache/metadata-ff-v1.3/registry.npmjs.org/path-to-regexp.json";
+  const pnpmStore = " ERR_PNPM_NO_OFFLINE_TARBALL  A package is missing from the store but cannot download it in offline mode.";
+  for (const output of [uv.replace(/\n\s+/g, " "), pnpmMeta]) {
+    assert.equal(offlineProblem(output), "the local cache lacks the package metadata this offline lock needs: run again with --install, which locks with the network");
+  }
+  assert.equal(offlineProblem(pnpmStore), "the pnpm store lacks a package this offline install needs: run again with --install, which downloads it");
+  assert.equal(offlineProblem("error: Failed to parse `pyproject.toml`"), null, "a control: another failure keeps its own words");
+});
+
+// ---------------------------------------------------------------------------------------------------- the gates
+
+const plan = (context) => gates({ dir: "/nowhere", template: "/template", module: "zz000000_compose_items", removed: ["stripe"], e2e: true, chromium: () => process.execPath, ...context });
+
+test("the gates run in the ruled order", () => {
+  assert.deepEqual(plan().map((gate) => gate.id), GATE_IDS);
+  assert.deepEqual(GATE_IDS, [
+    "api-lint", "api-format", "api-types", "api-imports", "api-migrations", "api-tests", "module-tests",
+    "web-types", "web-lint", "web-format", "web-tests", "links", "footprint", "build", "e2e",
+    "scripts-tests", "contracts-compat", "placeholders", "init-template",
+  ]);
+  assert.deepEqual(plan().filter((gate) => gate.skip), [], "a control: with a pack removed and --e2e, every gate runs");
+});
+
+test("with nothing removed the footprint gate is SKIPPED with its reason, never run as a pass", () => {
+  const footprint = plan({ removed: [] }).find((gate) => gate.id === "footprint");
+  assert.equal(footprint.skip, "nothing removed: the complete app keeps every pack, so no pack must be absent");
+});
+
+test("the end-to-end gate is SKIPPED with its reason without --e2e or without Chromium, and Chromium is looked for only when asked", () => {
+  let asked = 0;
+  const chromium = () => ((asked += 1), null);
+  assert.equal(plan({ e2e: false, chromium }).find((gate) => gate.id === "e2e").skip, "not asked for: add --e2e to run the account-free browser tests");
+  assert.equal(asked, 0);
+  assert.match(plan({ chromium }).find((gate) => gate.id === "e2e").skip, /^Chromium for Playwright is not installed \(pnpm --filter web exec playwright install chromium\)$/);
+  assert.equal(asked, 1);
+  assert.equal(plan({ chromium: () => "/no/such/chromium" }).find((gate) => gate.id === "e2e").skip, "Chromium for Playwright is not installed (pnpm --filter web exec playwright install chromium)");
+});
+
+test("a selection passes only when no step failed or did not run; a skip is named, never counted as a pass", () => {
+  const result = (id, status) => ({ id, label: id, status, ms: 0, detail: status === SKIPPED ? "a reason" : "" });
+  assert.deepEqual(verdict([result("init", PASS), result("footprint", SKIPPED)]), { status: PASS, failed: [], skipped: ["footprint (a reason)"] });
+  assert.deepEqual(verdict([result("init", PASS), result("api-lint", FAIL), result("web-lint", FAIL)]), { status: FAIL, failed: ["api-lint", "web-lint"], skipped: [] });
+  assert.deepEqual(verdict([result("init", FAIL), result("api-lint", NOT_RUN)]), { status: FAIL, failed: ["init"], skipped: [] });
+  assert.equal(verdict([result("footprint", SKIPPED)]).status, FAIL, "nothing ran is no pass");
+});
+
+// ---------------------------------------------------------------------------------------------------- the wiring
+
+test("the template pack owns the harness and its test and removes the test:compose script; the copy helpers are core", () => {
+  const owner = PACKS.find((p) => p.name === "template");
+  for (const rel of ["scripts/test-compose.mjs", "scripts/tests/compose.test.mjs"]) assert.ok(owner.owns.includes(rel), `${rel} is not the template pack's`);
+  assert.ok(!owner.owns.some((entry) => "scripts/lib/copy-run.mjs".startsWith(entry)), "test:new-module uses the copy helpers in every app");
+  assert.ok(owner.edits.some((edit) => edit.file === "package.json" && edit.op === "deleteKeys" && edit.at.join(".") === "scripts" && edit.keys.includes("test:compose")));
+  assert.equal(JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")).scripts["test:compose"], "node scripts/test-compose.mjs");
+});
+
+test("CI's compose job runs every preset with --e2e and --install, inside the template pack's markers", () => {
+  const rel = ".github/workflows/ci.yml";
+  const text = readFileSync(path.join(repoRoot, rel), "utf8");
+  const lines = text.split("\n");
+  const start = lines.indexOf("  compose:");
+  assert.ok(start > 0, "ci.yml has no compose job");
+  const length = lines.slice(start + 1).findIndex((line) => /^ {2}\S/.test(line) || /^\S/.test(line));
+  const job = lines.slice(start, length < 0 ? lines.length : start + 1 + length).join("\n").trimEnd().split("\n");
+  const sets = linePacks(text, rel);
+  const outside = job.map((line, index) => [start + index + 1, line]).filter(([number]) => !sets[number - 1].has("template"));
+  assert.deepEqual(outside, [], "every line of the compose job is the template pack's");
+
+  const matrix = /^ {8}selection: \[(.*)\]$/m.exec(job.join("\n"));
+  assert.deepEqual(matrix?.[1].split(", "), Object.keys(SELECTIONS), "the matrix lists every preset, in order");
+  assert.doesNotMatch(job.join("\n"), /^\s+(include|exclude):/m, "every preset runs the same command");
+  // A runner's caches start empty, so every copy locks and installs with the network.
+  const commands = job.map((line) => line.trim()).filter((line) => line.startsWith("run: ") && line.includes("scripts/test-compose.mjs"));
+  assert.deepEqual(commands, ["run: node scripts/test-compose.mjs --selection ${{ matrix.selection }} --e2e --install"]);
+});

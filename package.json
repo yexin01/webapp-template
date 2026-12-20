@@ -54,6 +54,7 @@
     "check:setup": "node scripts/check-setup.mjs",
     "new:module": "node scripts/new-module.mjs",
     "test:new-module": "node scripts/test-new-module.mjs",
+    "test:compose": "node scripts/test-compose.mjs",
     "test:supabase": "node scripts/test-supabase-image.mjs",
     "test:vercel-build": "node scripts/test-vercel-build.mjs",
     "security:licenses": "node scripts/check-licenses.mjs",

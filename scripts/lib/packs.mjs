@@ -82,8 +82,15 @@ export const PACKS = [
     job: "Template tooling",
     provider: "none",
     keys: "",
-    owns: ["scripts/check-packs.mjs", "scripts/tests/check-packs.test.mjs", "dev-docs/00-brainstorming/", "dev-docs/01-plans/"],
-    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs"] }],
+    owns: [
+      "scripts/check-packs.mjs",
+      "scripts/tests/check-packs.test.mjs",
+      "scripts/test-compose.mjs",
+      "scripts/tests/compose.test.mjs",
+      "dev-docs/00-brainstorming/",
+      "dev-docs/01-plans/",
+    ],
+    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "test:compose"] }],
     identifiers: null,
   }),
 ];
@@ -129,6 +136,19 @@ export class SelectionError extends Error {
 }
 
 const publicPacks = () => PACKS.filter((p) => p.name !== TEMPLATE);
+
+/**
+ * The selections `pnpm test:compose` runs, as `--with` takes them: the core app, each pack left out alone (the others
+ * listed), and the README's example. Together they put every pair of packs in each of its four on/off states, where
+ * interactions between tools hide.
+ */
+export const SELECTIONS = {
+  core: "clerk",
+  ...Object.fromEntries(
+    publicPacks().map(({ name }) => [`no-${name}`, publicPacks().filter((other) => other.name !== name).map((other) => other.name).join(",")]),
+  ),
+  "readme-example": "clerk,stripe,sentry",
+};
 
 /**
  * Which packs `--with <spec>` keeps and which it removes, in manifest order. `undefined` keeps all six. Names are

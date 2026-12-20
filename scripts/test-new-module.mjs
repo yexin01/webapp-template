@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Generator check (ADR-0003): copies the repository's tracked files
- * (scripts/lib/tracked-copy.mjs) to a temporary git checkout, runs
+ * (scripts/lib/copy-run.mjs) to a temporary git checkout, runs
  * `new:module` there, and proves the generated modules pass the same gates as
  * hand-written code, so that `pnpm test` and `pnpm lint` stay green after
  * `pnpm new:module`:
@@ -41,23 +41,12 @@
  */
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import {
-  appendFileSync,
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
-import { devNull } from "node:os";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { plainText, resultCounts } from "./lib/steps.mjs";
+import { copyRepo, gitEnv, ownTests, runIn } from "./lib/copy-run.mjs";
 import { ORIGINAL_SLUG } from "./lib/template.mjs";
-import { copyTrackedFiles, requireGitRepository, untrackedFilesProblem } from "./lib/tracked-copy.mjs";
+import { requireGitRepository, untrackedFilesProblem } from "./lib/tracked-copy.mjs";
 
 const repo = path.resolve(import.meta.dirname, "..");
 requireGitRepository(repo, "test:new-module");
@@ -76,55 +65,7 @@ const prefix = `zz${hex}`;
 const Prefix = `Zz${hex}`;
 const fresh = (suffix) => `${prefix}_${suffix}`;
 
-function copyRepo() {
-  const dir = copyTrackedFiles(repo, "new-module-");
-  for (const rel of ["node_modules", "apps/web/node_modules", "packages/contracts/node_modules"]) {
-    if (existsSync(path.join(repo, rel))) symlinkSync(path.join(repo, rel), path.join(dir, rel), "dir");
-  }
-  // A git checkout (nothing committed), so the generator's ignore check runs.
-  spawnSync("git", ["init", "-q"], { cwd: dir, env: gitEnv(dir) });
-  return dir;
-}
-
-// The copy's own virtual environment: `uv run` syncs whichever environment it is given.
-const env = (dir) => ({ ...process.env, UV_PROJECT_ENVIRONMENT: path.join(dir, "apps/api/.venv"), TEMPLATE_ROOT: dir });
-// The copy's git sees only the copy's ignore rules: no global or system config,
-// and no default global ignore file ($XDG_CONFIG_HOME/git/ignore).
-const gitEnv = (dir) => ({
-  ...env(dir),
-  GIT_CONFIG_GLOBAL: devNull,
-  GIT_CONFIG_NOSYSTEM: "1",
-  XDG_CONFIG_HOME: path.join(dir, ".git", "no-global-config"),
-});
-
-function run(dir, cwd, cmd, args, label, extraEnv = {}) {
-  // A failing suite prints far more than spawnSync's default 1 MiB buffer.
-  const result = spawnSync(cmd, args, {
-    cwd: path.join(dir, cwd),
-    encoding: "utf8",
-    env: { ...env(dir), ...extraEnv },
-    maxBuffer: 256 * 1024 * 1024,
-  });
-  if (result.status !== 0) {
-    const output = `${result.stdout ?? ""}${result.stderr ?? ""}${result.error?.message ?? ""}`;
-    failures.push(`${label} failed:\n${output.slice(-3000)}`);
-  }
-  // Plain text: in CI the runners color their result lines, which the counts below read.
-  return { ...result, stdout: plainText(result.stdout ?? "") };
-}
-
-// The whole suites have thousands of tests, so a floor on their total holds while a generated module's own
-// tests are all skipped. Each module's tests also run alone: at least the template's count must pass, none skipped.
-function ownTests(label, kind, result, minimum) {
-  const counts = resultCounts(kind, result.stdout.split("\n"));
-  const others = Object.entries(counts ?? {}).filter(([outcome, count]) => outcome !== "passed" && count > 0);
-  check(
-    counts && counts.passed >= minimum && others.length === 0,
-    `${label}: expected at least ${minimum} passed and nothing skipped or failed, got ${counts ? JSON.stringify(counts) : "no result line"}:\n${result.stdout.slice(-800)}`,
-  );
-}
-
-const dir = copyRepo();
+const dir = copyRepo("new-module-");
 try {
   const generator = path.join(dir, "scripts/new-module.mjs");
   const gen = (args) => spawnSync(process.execPath, [generator, ...args], { cwd: dir, encoding: "utf8", env: gitEnv(dir) });
@@ -377,7 +318,7 @@ try {
   }
   check(/is an existing module/.test(gen([MAIN]).stderr), "generating the same module twice was accepted");
 
-  const uv = (args, label, extraEnv) => run(dir, "apps/api", "uv", ["run", "--frozen", ...args], label, extraEnv);
+  const uv = (args, label, extraEnv) => runIn(dir, "apps/api", "uv", ["run", "--frozen", ...args], label, failures, extraEnv);
   uv(["ruff", "check", "."], "ruff check");
   uv(["ruff", "format", "--check", "."], "ruff format");
   uv(["mypy"], "mypy");
@@ -387,7 +328,7 @@ try {
   // The document first, as the next steps tell an adopter: the tests compare every response with it, and the
   // contract sweep looks up each generated operation in it.
   uv(["python", "-m", "app.cli", "openapi", "--output", "../../packages/contracts/openapi.json"], "OpenAPI export");
-  run(dir, "apps/web", "node_modules/.bin/openapi-typescript", ["../../packages/contracts/openapi.json", "-o", "src/lib/api/schema.d.ts"], "web contract types");
+  runIn(dir, "apps/web", "node_modules/.bin/openapi-typescript", ["../../packages/contracts/openapi.json", "-o", "src/lib/api/schema.d.ts"], "web contract types", failures);
 
   // `pnpm test:api`: in parallel, --require-db makes a database that is down a failure, not a skip, and the Stripe
   // sandbox suite (which would call Stripe) stays off whatever the shell exports. The runs of one file below are
@@ -401,14 +342,14 @@ try {
   );
   for (const [name] of modules) {
     const own = uv(["pytest", "-q", "-p", "no:cacheprovider", "-rfEs", "--require-db", `tests/integration/test_${name}.py`], `API tests of ${name}`, { STRIPE_SANDBOX_TESTS: "" });
-    ownTests(`API tests of ${name}`, "pytest", own, perModule);
+    ownTests(`API tests of ${name}`, "pytest", own, perModule, failures);
   }
 
-  run(dir, "apps/web", "node_modules/.bin/tsc", ["--noEmit"], "web typecheck");
-  run(dir, "apps/web", "node_modules/.bin/eslint", [".", "--max-warnings=0"], "web lint");
-  run(dir, "apps/web", "node_modules/.bin/prettier", ["--check", "."], "web format");
+  runIn(dir, "apps/web", "node_modules/.bin/tsc", ["--noEmit"], "web typecheck", failures);
+  runIn(dir, "apps/web", "node_modules/.bin/eslint", [".", "--max-warnings=0"], "web lint", failures);
+  runIn(dir, "apps/web", "node_modules/.bin/prettier", ["--check", "."], "web format", failures);
   // Caches off: they would be written into the working tree's node_modules through the symlink.
-  const vitest = run(dir, "apps/web", "node_modules/.bin/vitest", ["run", "--no-cache", "--no-fsModuleCache"], "web tests");
+  const vitest = runIn(dir, "apps/web", "node_modules/.bin/vitest", ["run", "--no-cache", "--no-fsModuleCache"], "web tests", failures);
   const webPerModule = (inCopy("scripts/templates/module/web/panel.test.tsx.tmpl").match(/^\s*(it|test)\(/gm) ?? []).length;
   const webPassed = Number(/Tests\s+(\d+) passed/.exec(vitest.stdout)?.[1] ?? 0);
   check(
@@ -417,8 +358,8 @@ try {
   );
   for (const [name] of modules) {
     // The trailing slash keeps the one-letter module's filter from matching every folder that starts with it.
-    const own = run(dir, "apps/web", "node_modules/.bin/vitest", ["run", "--no-cache", "--no-fsModuleCache", `src/features/${name.replaceAll("_", "-")}/`], `web tests of ${name}`);
-    ownTests(`web tests of ${name}`, "vitest", own, Math.max(1, webPerModule));
+    const own = runIn(dir, "apps/web", "node_modules/.bin/vitest", ["run", "--no-cache", "--no-fsModuleCache", `src/features/${name.replaceAll("_", "-")}/`], `web tests of ${name}`, failures);
+    ownTests(`web tests of ${name}`, "vitest", own, Math.max(1, webPerModule), failures);
   }
 } finally {
   rmSync(dir, { recursive: true, force: true });
