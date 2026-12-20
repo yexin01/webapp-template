@@ -14,10 +14,11 @@
  *
  * A gate that cannot run is SKIPPED with the reason, never PASS: the footprint check when nothing was removed, and the
  * browser tests without --e2e or without Chromium. The footprint check runs from this repository against the copy,
- * which no longer has it. Each copy has its own node_modules and virtual environment, the API tests make their own
- * database (apps/api/tests/conftest.py), and the copy is deleted at the end unless --keep. Its node_modules are a real
- * install, never links to the working tree's: Turbopack builds only files inside the project, and links would keep a
- * removed package importable. Without --install, both lockfiles are pruned and the packages installed offline, from
+ * which no longer has it, and audits only the packs left out, which must be gone: the kept packs are audited in the
+ * template by `pnpm check:packs`. Each copy has its own node_modules and virtual environment, the API tests make their
+ * own database (apps/api/tests/conftest.py), and the copy is deleted at the end unless --keep. Its node_modules are a
+ * real install, never links to the working tree's: Turbopack builds only files inside the project, and links would keep
+ * a removed package importable. Without --install, both lockfiles are pruned and the packages installed offline, from
  * the local caches (pnpm's store and metadata, uv's cache); a cache that lacks what a lock needs fails that step, and
  * --install, which uses the network, is the remedy. Needs `pnpm bootstrap` (it fills the caches) and PostgreSQL
  * (`pnpm db:up`), and stops at once when git does not track every file (`git add -A` first).
@@ -124,8 +125,21 @@ export const GATE_IDS = [
 ];
 
 const summary = (kind, result) => summarizeOutput(kind, result.stdout.split("\n")) ?? "";
+
 /** The test functions a generated module brings, counted in the generator's templates (as test:new-module counts them). */
 const countIn = (dir, rel, pattern) => (readFileSync(path.join(dir, rel), "utf8").match(pattern) ?? []).length;
+
+/**
+ * The template's footprint check on the copy `dir`, for the packs `removed`: its rules for those packs only (one
+ * `--pack` each), and that they are gone (`--absent`). A kept pack is audited in the template, where its unmarked
+ * footprint is a problem of the template's own.
+ */
+export const footprintArguments = (template, dir, removed) => [
+  path.join(template, "scripts/check-packs.mjs"),
+  ...["--root", dir],
+  ...removed.flatMap((name) => ["--pack", name]),
+  ...["--absent", removed.join(",")],
+];
 
 /**
  * The gates of one trimmed copy, in order: `{ id, label, skip?, run(failures) }`, where `run` adds a message to
@@ -188,7 +202,7 @@ export function gates({ dir, template, module, removed, e2e, chromium }) {
       id: "footprint",
       label: `Footprint: the packs left out are gone (${removed.join(", ") || "none"}; the template's check-packs)`,
       skip: removed.length ? undefined : "nothing removed: the complete app keeps every pack, so no pack must be absent",
-      run: (f) => void node([path.join(template, "scripts/check-packs.mjs"), "--root", dir, "--absent", removed.join(",")], "check-packs --absent", f),
+      run: (f) => void node(footprintArguments(template, dir, removed), "check-packs --absent", f),
     },
     { id: "build", label: "Web: account-free build and bundle secret scan", run: (f) => void node(["scripts/build-check.mjs"], "build-check", f) },
     {

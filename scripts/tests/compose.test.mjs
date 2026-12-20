@@ -10,7 +10,7 @@ import test from "node:test";
 
 import { PACKS, SELECTIONS, linePacks, resolveSelection } from "../lib/packs.mjs";
 import { FAIL, NOT_RUN, PASS, SKIPPED } from "../lib/steps.mjs";
-import { GATE_IDS, gates, offlineProblem, parseArguments, setupSteps, UsageError, verdict } from "../test-compose.mjs";
+import { GATE_IDS, footprintArguments, gates, offlineProblem, parseArguments, setupSteps, UsageError, verdict } from "../test-compose.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const script = path.join(repoRoot, "scripts/test-compose.mjs");
@@ -201,6 +201,16 @@ test("the gates run in the ruled order", () => {
     "scripts-tests", "contracts-compat", "placeholders", "init-template",
   ]);
   assert.deepEqual(plan().filter((gate) => gate.skip), [], "a control: with a pack removed and --e2e, every gate runs");
+});
+
+test("the footprint gate audits only the packs left out, and that they are gone: the template audits the kept ones", () => {
+  assert.deepEqual(footprintArguments("/template", "/copy", ["sentry", "resend"]), [
+    path.join("/template", "scripts/check-packs.mjs"),
+    ...["--root", "/copy", "--pack", "sentry", "--pack", "resend", "--absent", "sentry,resend"],
+  ]);
+  const footprint = plan({ removed: ["sentry", "resend"] }).find((gate) => gate.id === "footprint");
+  assert.equal(footprint.label, "Footprint: the packs left out are gone (sentry, resend; the template's check-packs)");
+  assert.equal(footprint.skip, undefined);
 });
 
 test("with nothing removed the footprint gate is SKIPPED with its reason, never run as a pass", () => {
