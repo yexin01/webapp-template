@@ -6,6 +6,7 @@ import path from "node:path";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 import { SERVER_VARIABLES } from "./env.server";
+import { PACKS } from "./packs.testing";
 
 /**
  * `.env.example` names the variables the web app reads, tagged for it (ENV-06). The web half of a check
@@ -38,7 +39,8 @@ const TOOLING: Record<string, { file: string; why: string }> = {
   },
 };
 
-type Tag = { apps?: string; kind?: string; baked: boolean };
+/** `pack`: the integration pack the variable belongs to (optional); init-template removes the variable with it. */
+type Tag = { apps?: string; kind?: string; baked: boolean; pack?: string };
 type Entry = { name: string; line: number; tag: Tag | null };
 
 const VARIABLE = /^(?:# )?([A-Z][A-Z0-9_]*)=/;
@@ -51,6 +53,7 @@ function parseTag(text: string): Tag {
     if (token === "baked") tag.baked = true;
     else if (token.startsWith("apps=")) tag.apps = token.slice("apps=".length);
     else if (token.startsWith("kind=")) tag.kind = token.slice("kind=".length);
+    else if (token.startsWith("pack=")) tag.pack = token.slice("pack=".length);
   }
   return tag;
 }
@@ -232,7 +235,12 @@ function problems(text: string, facts: Facts): string[] {
   }
   for (const [name, entry] of entries) {
     if (name in TOOLING || !entry.tag) continue;
-    const { apps, kind, baked } = entry.tag;
+    const { apps, kind, baked, pack } = entry.tag;
+    if (pack !== undefined && !PACKS.includes(pack)) {
+      found.push(
+        `${name}: the tag has pack=${pack}, which names no integration pack (the packs: ${PACKS.join(", ") || "none"})`,
+      );
+    }
     if ((apps === "web" || apps === "both") && !read.includes(name)) {
       found.push(
         `${name}: tagged apps=${apps}, but the web app reads no variable of that name. Remove the line, or fix the tag`,
@@ -378,6 +386,11 @@ const DRIFT: [string, (text: string) => string, string][] = [
     replaced("VERCEL, VERCEL_ENV, ", "VERCEL, "),
     "VERCEL_ENV: Vercel sets it and the web app reads it",
   ],
+  [
+    "a tag naming no pack",
+    replaced(API_ORIGIN, API_ORIGIN.replace("scopes=not-on-vercel", "scopes=not-on-vercel pack=nosuch")),
+    "API_ORIGIN: the tag has pack=nosuch, which names no integration pack",
+  ],
 ];
 
 describe("each kind of drift", () => {
@@ -397,6 +410,18 @@ describe("each kind of drift", () => {
     expect(found.some((line) => line.startsWith("API_ORIGIN: add an environment that changes only it"))).toBe(
       true,
     );
+  });
+
+  it("reads the pack a tag names", () => {
+    for (const name of PACKS) {
+      expect(parseTag(`apps=api kind=config pack=${name}`)).toEqual({
+        apps: "api",
+        kind: "config",
+        baked: false,
+        pack: name,
+      });
+    }
+    expect(parseTag("apps=api kind=config pack=nosuch").pack).toBe("nosuch");
   });
 
   it("reads the tag above a variable, or the default of its section", () => {

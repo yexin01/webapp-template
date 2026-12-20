@@ -1,0 +1,14 @@
+/**
+ * Test support (not a test file itself): the integration packs that a `.env.example` tag (`pack=<name>`) and a
+ * case of packages/contracts/config-cases.json (`"pack"`) may name, as scripts/lib/packs.mjs lists them.
+ * init-template removes a pack's variables and cases with it, and its line here. env-example-parity.test.ts and
+ * env-cases.test.ts read this list.
+ */
+export const PACKS: readonly string[] = [
+  "stripe", // pack:stripe
+  "sentry", // pack:sentry
+  "posthog", // pack:posthog
+  "resend", // pack:resend
+  "llm", // pack:llm
+  "mcp", // pack:mcp
+];

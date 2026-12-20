@@ -33,6 +33,16 @@ VOCABULARY = {
     "need": {"always", "deployed", "mode", "optional"},
     "scopes": {"all", "preview+production", "production", "not-on-vercel", "build"},
 }
+# The integration packs a tag may name (``pack=<name>``, optional): init-template removes a variable with its
+# pack, and a pack's line here (scripts/lib/packs.mjs). tests/unit/test_config_cases.py reads them too.
+PACKS = (
+    "stripe",  # pack:stripe
+    "sentry",  # pack:sentry
+    "posthog",  # pack:posthog
+    "resend",  # pack:resend
+    "llm",  # pack:llm
+    "mcp",  # pack:mcp
+)
 PLATFORM_LEAD = "# Set by the platform"
 # Names Vercel sets on a deployment that the API reads. Read, never written: the header lists them, the file has no line.
 PLATFORM = {"VERCEL_ENV", "VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_GIT_COMMIT_SHA"}
@@ -94,11 +104,18 @@ def parse_tag(text: str) -> tuple[Tag, list[str]]:
         key, _, value = token.partition("=")
         if token == "baked":
             tag["baked"] = True
-        elif value in VOCABULARY.get(key, ()):
+        elif value in VOCABULARY.get(key, ()) or (key == "pack" and value in PACKS):
             tag[key] = value
         else:
             unknown.append(token)
     return tag, unknown
+
+
+def undefined(token: str) -> str:
+    """Why a tag's token is refused."""
+    if token.startswith("pack="):
+        return f"the tag has {token!r}, which names no integration pack (the packs: {', '.join(PACKS) or 'none'})"
+    return f"the tag has {token!r}, which the legend does not define"
 
 
 def parse(text: str) -> tuple[dict[str, Entry], list[str]]:
@@ -123,7 +140,7 @@ def parse(text: str) -> tuple[dict[str, Entry], list[str]]:
                 break
             if (tagged := TAG_LINE.fullmatch(above)) is not None:
                 tag, unknown = parse_tag(tagged.group(1))
-                problems += [f"{name}: the tag has {token!r}, which the legend does not define" for token in unknown]
+                problems += [f"{name}: {undefined(token)}" for token in unknown]
                 break
         if tag is not None and (missing := [key for key in VOCABULARY if key not in tag]):
             problems.append(f"{name}: the tag lacks {', '.join(f'{key}=' for key in missing)}")
@@ -358,6 +375,11 @@ DRIFT = [
         replaced(CRON, CRON.replace("kind=secret", "kind=config")),
         "CRON_SECRET: a secret setting (cron_secret), but tagged kind=config",
     ),
+    (
+        "a tag naming no pack",
+        replaced(CRON, CRON.replace("scopes=production", "scopes=production pack=nosuch")),
+        "CRON_SECRET: the tag has 'pack=nosuch', which names no integration pack",
+    ),
 ]
 
 
@@ -371,3 +393,12 @@ def test_a_secret_the_bundle_scan_does_not_compare_is_reported() -> None:
     found = problems(TEXT, scanned_names() - {"CRON_SECRET", "LLM_API_KEY"})
     assert any("CRON_SECRET: tagged kind=secret. Add it to SERVER_ONLY_NAMES" in line for line in found), found
     assert any("LLM_API_KEY: a secret setting. Add it to SERVER_ONLY_NAMES" in line for line in found), found
+
+
+def test_a_tag_may_name_the_pack_its_variable_belongs_to() -> None:
+    """``pack=<name>``: init-template removes the variable with the pack."""
+    tag = "apps=api kind=config need=optional scopes=all"
+    for name in PACKS:
+        assert parse_tag(f"{tag} pack={name}") == ({**parse_tag(tag)[0], "pack": name}, [])
+    assert parse_tag(f"{tag} pack=nosuch")[1] == ["pack=nosuch"]
+    assert parse_tag(f"{tag} pack=")[1] == ["pack="]
