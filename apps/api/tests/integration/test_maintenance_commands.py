@@ -5,6 +5,7 @@ refuses beyond a checksum mismatch: a database the Supabase CLI migrated, and a 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -584,6 +585,49 @@ def test_a_ledger_row_without_a_file_is_a_warning_and_migrate_ignores_it(scratch
     assert (planned.applied, planned.pending, planned.problems, planned.orphans) == (1, (), (), ("1",))
     assert "no migration file here: 1." in planned.report()
     assert migrations.migrate(scratch_url, tmp_path) == []
+
+
+def test_migrate_reports_applied_versions_whose_file_is_gone(
+    scratch_url: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Applied migrations whose files are gone (an integration removed with its migrations after the database applied
+    them, or a checkout older than the database): the plan lists their versions, and migrate names them in a warning
+    that says what rebuilds a local database, then applies what is pending."""
+    _write(tmp_path, "1_probe.sql", SQL_PROBE)
+    _write(tmp_path, "2_alter.sql", "ALTER TABLE public.probe ADD COLUMN x int;")
+    _write(tmp_path, "3_more.sql", "CREATE TABLE public.more (id int);")
+    migrations.migrate(scratch_url, tmp_path)
+    (tmp_path / "1_probe.sql").unlink()
+    (tmp_path / "3_more.sql").unlink()
+    _write(tmp_path, "4_new.sql", "CREATE TABLE public.newer (id int);")
+    planned = migrations.plan(scratch_url, tmp_path)
+    assert (planned.applied, planned.pending, planned.problems, planned.orphans) == (1, ("4_new.sql",), (), ("1", "3"))
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger=migrations.__name__):
+        assert migrations.migrate(scratch_url, tmp_path) == ["4_new.sql"]
+    [warning] = [record for record in caplog.records if record.name == migrations.__name__]
+    assert warning.levelno == logging.WARNING
+    message = warning.getMessage()
+    assert "no migration file here: 1, 3." in message
+    assert "`pnpm db:reset --yes`" in message
+    assert "deletes" in message  # a reset is not free: it says what it costs
+    assert f"  - {message}" in planned.report().splitlines()  # the plan's warning, word for word
+    assert sorted(ledger_versions(scratch_url), key=int) == ["1", "2", "3", "4"]  # the rows stay as they were
+
+
+def test_the_migrate_command_prints_the_warning_about_files_that_are_gone_and_goes_on(scratch_url: str) -> None:
+    """``pnpm db:migrate`` configures no logging: the warning still reaches the terminal, on stderr."""
+    expected = [migration.path.name for migration in migrations.discover()]
+    assert json.loads(run_migrate_command(scratch_url).stdout) == {"applied": expected}
+    gone = "20260101000000"  # before every file here, so it holds no file back
+    superuser_query(
+        scratch_url, "INSERT INTO public.app_schema_migrations (version, checksum) VALUES (%s, 'x')", (gone,)
+    )
+    again = run_migrate_command(scratch_url)
+    assert again.returncode == 0, again.stderr[-2000:]
+    assert json.loads(again.stdout) == {"applied": []}
+    assert f"no migration file here: {gone}." in again.stderr
+    assert "`pnpm db:reset --yes`" in again.stderr
 
 
 def test_migrate_refuses_a_database_the_supabase_cli_migrated_and_applies_nothing(

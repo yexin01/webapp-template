@@ -5,8 +5,8 @@
 --   2. app_worker loses what no worker path uses: its read of app.projects (the example module's tenant table),
 --      and UPDATE on the columns of app.users it never writes. Of a user, the worker writes three stamps.
 --   3. A request (app_api) may append only the event types requests record. Handlers act on an event after commit,
---      as the worker: billing ends the subscription of the user an identity.user_deleted names (BILL-16), so a
---      request that could append one could end anyone's subscription.
+--      as the worker: the handlers of identity.user_deleted end what the user it names holds, so a request that could
+--      append one could end that for anyone.
 --   4. An audit entry a request writes names the organization the request resolved (none in a personal request),
 --      not any organization: requests write it from the context (kernel/application/tenant_writes.py).
 --
@@ -99,8 +99,8 @@ GRANT UPDATE (memberships_verified_at, memberships_checked_at, has_memberships) 
 -- 3. The events a request may append
 -- ---------------------------------------------------------------------------
 
--- The event types requests record: projects.created (ProjectService.create). identity.user_deleted and
--- billing.entitlement_changed are recorded by system work, as the worker, whose policy is unchanged. A module that
+-- The event types requests record: projects.created (ProjectService.create). identity.user_deleted, and the event
+-- types modules record in their own system work, are recorded as the worker, whose policy is unchanged. A module that
 -- records an event type in a request adds a policy of its own that lists it, as the module template does;
 -- tests/integration/test_rls.py compares the policies with the event types the modules declare.
 ALTER POLICY outbox_api_insert ON app.outbox

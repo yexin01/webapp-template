@@ -23,6 +23,7 @@ migration is recorded as applied).
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 from collections.abc import Collection, Mapping, Sequence
@@ -86,6 +87,8 @@ _CLI_LEDGER_SCHEMA = "supabase_migrations"
 _CLI_LEDGER_TABLE = "schema_migrations"
 # How this role finds it: not there, there but unreadable (no privilege), or read.
 CliLedgerState = Literal["absent", "unreadable", "read"]
+
+logger = logging.getLogger(__name__)
 
 
 class MigrationError(RuntimeError):
@@ -373,10 +376,7 @@ class MigrationPlan:
     def _warnings(self) -> list[str]:
         warnings: list[str] = []
         if self.orphans:
-            warnings.append(
-                f"public.app_schema_migrations has versions with no migration file here: {', '.join(self.orphans)}. "
-                "This checkout is older than the database, or a file was deleted."
-            )
+            warnings.append(_orphans_warning(self.orphans))
         if self.invalid_indexes:
             warnings.append(
                 f"Schema app has INVALID indexes: {', '.join(self.invalid_indexes)}. Queries ignore an invalid index "
@@ -396,6 +396,22 @@ class MigrationPlan:
                 "public.app_schema_migrations (see the problems)."
             )
         return "present, and it lists nothing of ours that public.app_schema_migrations lacks."
+
+
+def _orphans(files: Sequence[Migration], ledger: Collection[str]) -> tuple[str, ...]:
+    """The versions in ``ledger`` that no file of ``files`` has, in numeric order: applied migrations whose files are
+    gone."""
+    versions = {m.version for m in files}
+    return tuple(sorted((v for v in ledger if v not in versions), key=int))
+
+
+def _orphans_warning(orphans: Sequence[str]) -> str:
+    """What ``plan`` reports and ``migrate`` logs for ``orphans``: a warning, which does not stop ``migrate``."""
+    return (
+        f"public.app_schema_migrations has versions with no migration file here: {', '.join(orphans)}. This checkout "
+        "is older than the database, or a file was deleted (removing an integration deletes its migrations). "
+        "`pnpm db:reset --yes` rebuilds a local database from the files here, and deletes its data."
+    )
 
 
 def _plan_from(
@@ -433,12 +449,11 @@ def _plan_from(
             _refuse_invalid_index(migration, migration.path.read_text(encoding="utf-8"), invalid)
         except MigrationError as problem:
             problems.append(str(problem))
-    versions = {m.version for m in files}
     return MigrationPlan(
         applied=applied,
         pending=tuple(pending),
         problems=tuple(problems),
-        orphans=tuple(sorted((v for v in ledger if v not in versions), key=int)),
+        orphans=_orphans(files, ledger),
         invalid_indexes=tuple(_qualified(index) for index in invalid),
         cli_ledger=cli_ledger,
         cli_overlap=overlap,
@@ -469,6 +484,9 @@ def migrate(url: str, directory: Path | None = None) -> list[str]:
     Refuses with ``MigrationError``, before it applies anything, when the Supabase CLI's ledger lists a migration of
     ours that our ledger lacks. Stops at, and does not apply, a file the ledger contradicts (``_is_applied``) and a
     pending migration that names an INVALID index (``_refuse_invalid_index``). ``plan`` reports all of these.
+
+    Applied versions whose files are gone are logged as a warning, which names them and what rebuilds a local
+    database (``plan`` lists them too), and the run goes on.
     """
     files = discover(directory)  # the CLI-ledger check below needs the versions before the first migration
     applied_now: list[str] = []
@@ -478,8 +496,11 @@ def migrate(url: str, directory: Path | None = None) -> list[str]:
             conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
             conn.execute(_LEDGER_DDL)
             _, cli_versions = _read_cli_ledger(conn)
-            if overlap := _cli_overlap(files, _read_ledger(conn), cli_versions):
+            ledger = _read_ledger(conn)
+            if overlap := _cli_overlap(files, ledger, cli_versions):
                 raise MigrationError(_cli_refusal(overlap))
+        if orphans := _orphans(files, ledger):
+            logger.warning("%s", _orphans_warning(orphans))
         for migration in files:
             with conn.transaction():
                 # Serializes concurrent runs; the ledger is re-read under the lock.

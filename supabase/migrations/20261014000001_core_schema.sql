@@ -1,5 +1,5 @@
--- Core schema: identity mirror, tenancy, example resource, billing, audit,
--- webhook ledgers, and rate-limit counters.
+-- Core schema: identity mirror, tenancy, example resource, audit, the
+-- identity webhook ledger, and rate-limit counters.
 --
 -- Security model (DEC-008, ADR-0001):
 --   * Tables live in schema "app", which is not exposed to Supabase client roles.
@@ -90,43 +90,7 @@ CREATE TABLE app.projects (
 CREATE INDEX projects_org_page_idx ON app.projects (org_id, created_at DESC, id DESC) WHERE org_id IS NOT NULL;
 CREATE INDEX projects_owner_page_idx ON app.projects (owner_user_id, created_at DESC, id DESC) WHERE owner_user_id IS NOT NULL;
 
-CREATE TABLE app.billing_customers (
-  user_id            uuid PRIMARY KEY REFERENCES app.users (id) ON DELETE RESTRICT,
-  stripe_customer_id text NOT NULL UNIQUE CHECK (stripe_customer_id LIKE 'cus\_%'),
-  created_at         timestamptz NOT NULL DEFAULT now()
-);
-
-CREATE TABLE app.subscriptions (
-  stripe_subscription_id text PRIMARY KEY CHECK (stripe_subscription_id LIKE 'sub\_%'),
-  user_id                uuid NOT NULL REFERENCES app.users (id) ON DELETE RESTRICT,
-  stripe_customer_id     text NOT NULL REFERENCES app.billing_customers (stripe_customer_id) ON DELETE RESTRICT,
-  status                 text NOT NULL CHECK (status IN (
-                           'incomplete', 'incomplete_expired', 'trialing', 'active',
-                           'past_due', 'canceled', 'unpaid', 'paused')),
-  plan_key               text NOT NULL CHECK (plan_key IN ('pro_monthly', 'pro_yearly', 'unknown')),
-  price_id               text,
-  current_period_end     timestamptz,
-  cancel_at_period_end   boolean NOT NULL DEFAULT false,
-  cancel_at              timestamptz,
-  ended_at               timestamptz,
-  synced_at              timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX subscriptions_user_idx ON app.subscriptions (user_id);
-CREATE INDEX subscriptions_customer_idx ON app.subscriptions (stripe_customer_id);
-
--- Webhook ledgers. Full payloads are not stored (DEC-004).
-CREATE TABLE app.billing_events (
-  stripe_event_id    text PRIMARY KEY,
-  event_type         text NOT NULL,
-  stripe_customer_id text,
-  event_created_at   timestamptz NOT NULL,
-  received_at        timestamptz NOT NULL DEFAULT now(),
-  processed_at       timestamptz,
-  status             text NOT NULL CHECK (status IN ('received', 'processed', 'ignored', 'needs_reconciliation', 'failed')),
-  attempts           integer NOT NULL DEFAULT 0
-);
-CREATE INDEX billing_events_status_idx ON app.billing_events (status) WHERE status <> 'processed';
-
+-- Webhook ledger. Full payloads are not stored (DEC-004).
 CREATE TABLE app.identity_events (
   event_id     text PRIMARY KEY,
   event_type   text NOT NULL,
@@ -165,9 +129,6 @@ ALTER TABLE app.users                    ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.organizations            ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.organization_memberships ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.projects                 ENABLE ROW LEVEL SECURITY;
-ALTER TABLE app.billing_customers        ENABLE ROW LEVEL SECURITY;
-ALTER TABLE app.subscriptions            ENABLE ROW LEVEL SECURITY;
-ALTER TABLE app.billing_events           ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.identity_events          ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.audit_log                ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.rate_limit_counters      ENABLE ROW LEVEL SECURITY;
@@ -176,9 +137,6 @@ ALTER TABLE app.users                    FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.organizations            FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.organization_memberships FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.projects                 FORCE ROW LEVEL SECURITY;
-ALTER TABLE app.billing_customers        FORCE ROW LEVEL SECURITY;
-ALTER TABLE app.subscriptions            FORCE ROW LEVEL SECURITY;
-ALTER TABLE app.billing_events           FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.identity_events          FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.audit_log                FORCE ROW LEVEL SECURITY;
 ALTER TABLE app.rate_limit_counters      FORCE ROW LEVEL SECURITY;
@@ -219,17 +177,6 @@ CREATE POLICY projects_api_access ON app.projects FOR ALL TO app_api
             WHERE m.org_id = projects.org_id AND m.user_id = app.ctx_user_id())))
   );
 
--- billing: requests read their own records and may create their own customer link.
-GRANT SELECT, INSERT ON app.billing_customers TO app_api;
-CREATE POLICY billing_customers_api_select ON app.billing_customers FOR SELECT TO app_api
-  USING (user_id = app.ctx_user_id());
-CREATE POLICY billing_customers_api_insert ON app.billing_customers FOR INSERT TO app_api
-  WITH CHECK (user_id = app.ctx_user_id());
-
-GRANT SELECT ON app.subscriptions TO app_api;
-CREATE POLICY subscriptions_api_select ON app.subscriptions FOR SELECT TO app_api
-  USING (user_id = app.ctx_user_id());
-
 -- audit: requests may append entries attributed to themselves; never read.
 GRANT INSERT ON app.audit_log TO app_api;
 CREATE POLICY audit_api_insert ON app.audit_log FOR INSERT TO app_api
@@ -240,9 +187,6 @@ GRANT SELECT, INSERT, UPDATE ON app.users TO app_worker;
 GRANT SELECT, INSERT, UPDATE ON app.organizations TO app_worker;
 GRANT SELECT, INSERT, UPDATE, DELETE ON app.organization_memberships TO app_worker;
 GRANT SELECT ON app.projects TO app_worker;
-GRANT SELECT, INSERT ON app.billing_customers TO app_worker;
-GRANT SELECT, INSERT, UPDATE ON app.subscriptions TO app_worker;
-GRANT SELECT, INSERT, UPDATE ON app.billing_events TO app_worker;
 GRANT SELECT, INSERT, UPDATE ON app.identity_events TO app_worker;
 GRANT SELECT, INSERT ON app.audit_log TO app_worker;
 GRANT SELECT, INSERT, UPDATE, DELETE ON app.rate_limit_counters TO app_worker;
@@ -251,9 +195,6 @@ CREATE POLICY users_worker ON app.users FOR ALL TO app_worker USING (true) WITH 
 CREATE POLICY organizations_worker ON app.organizations FOR ALL TO app_worker USING (true) WITH CHECK (true);
 CREATE POLICY memberships_worker ON app.organization_memberships FOR ALL TO app_worker USING (true) WITH CHECK (true);
 CREATE POLICY projects_worker_select ON app.projects FOR SELECT TO app_worker USING (true);
-CREATE POLICY billing_customers_worker ON app.billing_customers FOR ALL TO app_worker USING (true) WITH CHECK (true);
-CREATE POLICY subscriptions_worker ON app.subscriptions FOR ALL TO app_worker USING (true) WITH CHECK (true);
-CREATE POLICY billing_events_worker ON app.billing_events FOR ALL TO app_worker USING (true) WITH CHECK (true);
 CREATE POLICY identity_events_worker ON app.identity_events FOR ALL TO app_worker USING (true) WITH CHECK (true);
 CREATE POLICY audit_worker ON app.audit_log FOR ALL TO app_worker USING (true) WITH CHECK (true);
 CREATE POLICY rate_limits_worker ON app.rate_limit_counters FOR ALL TO app_worker USING (true) WITH CHECK (true);
