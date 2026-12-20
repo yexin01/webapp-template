@@ -37,7 +37,11 @@
  * run, they go in order, format the files whose marked regions went, and raise
  * API_VERSION when an operation left the contract. The record is a region the
  * footprint check lets name every pack; with --keep-template-material, a run
- * that removes integrations appends it to the kept AGENTS.md.
+ * that removes integrations appends it to the kept AGENTS.md. A file of a folder
+ * the first run deletes is not written back; the record is written before the
+ * deletions, so a run that stopped part-way through them is finished by the
+ * same command; and before the record, the files decide only that a pack whose
+ * files are all gone cannot be kept.
  * The expectations come from the manifest, so they hold while its entries fill.
  *
  * In a copy that is already initialized, the renaming checks have nothing to
@@ -833,6 +837,9 @@ try {
     return at >= recordFirst && at <= recordLast;
   });
   check(inRecord.length === 0, `the footprint check reports the record in AGENTS.md:\n${inRecord.join("\n")}`);
+  // The template's own records go with its tooling (REPO-13), and stay gone (11h: a marked region inside them too).
+  for (const gone of ["proofs", "docs-notes"]) check(!existsSync(path.join(chosen, gone)), `${gone} is still there after ${WITH.join(" ")}`);
+  check(readdirSync(path.join(chosen, "dev-docs/evidence")).join() === "README.md", `dev-docs/evidence keeps the template's records after ${WITH.join(" ")}`);
   // .env comes from the trimmed .env.example, and no link points at a removed file.
   check(textIn(chosen, ".env") === textIn(chosen, ".env.example"), ".env is not a copy of the trimmed .env.example");
   for (const name of report(real)?.packs.envNames ?? []) {
@@ -1002,6 +1009,114 @@ try {
     keptOther.status === 2 && keptOther.stderr.includes(`already picked: ${only}.`) && sameFiles(snapshot(keptOwn), keptOwnState),
     `--with none on a copy that recorded ${only} was not refused naming it, or changed files (exit ${keptOther.status}): ${keptOther.stderr.trim()}`,
   );
+
+  // Until the pack tasks give the integrations files of their own, a copy's manifest is given some here: each pack of
+  // `names` owns a folder holding a file, as an `owns` entry of the manifest will.
+  const ownedFolder = (name) => `owned-by-${name}`;
+  const giveOwns = (dir, names) => {
+    const manifest = path.join(dir, "scripts/lib/packs.mjs");
+    const extra = `\nfor (const entry of PACKS) if (${JSON.stringify(names)}.includes(entry.name)) entry.owns = [...entry.owns, \`owned-by-\${entry.name}/\`];\n`;
+    writeFileSync(manifest, `${readFileSync(manifest, "utf8")}${extra}`);
+    for (const name of names) {
+      mkdirSync(path.join(dir, ownedFolder(name)), { recursive: true });
+      writeFileSync(path.join(dir, ownedFolder(name), "README.md"), "A file of the pack.\n");
+    }
+  };
+  const differing = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((rel) => a[rel] !== b[rel]).sort();
+
+  // 11h. A marked region of an integration left out, in a file of the template's records (proofs/, docs-notes/), goes
+  // with its folder: the first run does not write the file back.
+  const records = copyTrackedFiles();
+  dirs.push(records);
+  const [leftOut] = CHOSEN.remove;
+  const regionOf = (rel) =>
+    rel.endsWith(".py") ? `# pack:${leftOut}:start\nPROBE = 1\n# pack:${leftOut}:end\n` : `<!-- pack:${leftOut}:start -->\nProbe.\n<!-- pack:${leftOut}:end -->\n`;
+  const inRecords = ["proofs", "docs-notes"].flatMap((folder) =>
+    [".md", ".py"]
+      .map((ext) => (existsSync(path.join(records, folder)) ? walk(path.join(records, folder)).sort().find((rel) => rel.endsWith(ext)) : undefined))
+      .filter(Boolean)
+      .map((rel) => `${folder}/${rel.split(path.sep).join("/")}`),
+  );
+  check(inRecords.some((rel) => rel.startsWith("proofs/")) && inRecords.some((rel) => rel.startsWith("docs-notes/")), `no file to mark in proofs/ and docs-notes/: ${inRecords.join(", ")}`);
+  for (const rel of inRecords) writeFileSync(path.join(records, rel), `${textIn(records, rel)}${regionOf(rel)}`);
+  const recordsRun = init(records, [...IDENTITY, ...WITH, "--no-install"], OFFLINE);
+  check(recordsRun.status === 0, `${WITH.join(" ")} failed with a marked region in the template's records: ${recordsRun.stderr.trim()}`);
+  for (const folder of ["proofs", "docs-notes"]) {
+    check(!existsSync(path.join(records, folder)), `${folder}/ came back after the first run: a marked region in it was written back (${inRecords.join(", ")})`);
+  }
+  const writtenBack = [...(report(recordsRun)?.updated ?? []), ...(report(recordsRun)?.packs.rewrites ?? [])].filter((rel) => /^(?:proofs|docs-notes)\//.test(rel));
+  check(writtenBack.length === 0, `the first run lists files of the folders it deletes as rewritten: ${writtenBack.join(", ")}`);
+
+  // 11i. A first run that stops part-way through its deletions has written the record already (AGENTS.md is written
+  // before anything of an integration is touched, and the deletions come after every other write but package.json):
+  // another --with is refused, and the same command finishes the run, leaving the copy as a run that never stopped. The
+  // failure is real: a folder the run deletes holds one it may not empty (root ignores permissions).
+  if (process.getuid?.() !== 0) {
+    const [firstGone, lastGone] = [CHOSEN.remove[0], CHOSEN.remove.at(-1)];
+    const prepared = () => {
+      const dir = copyTrackedFiles();
+      dirs.push(dir);
+      giveOwns(dir, [firstGone, lastGone]);
+      mkdirSync(path.join(dir, ownedFolder(lastGone), "locked"));
+      writeFileSync(path.join(dir, ownedFolder(lastGone), "locked", "README.md"), "A file the run cannot delete.\n");
+      return dir;
+    };
+    const clean = prepared();
+    const cleanRun = init(clean, [...IDENTITY, ...WITH, "--no-install"], OFFLINE);
+    check(
+      cleanRun.status === 0 && ![firstGone, lastGone].some((name) => existsSync(path.join(clean, ownedFolder(name)))),
+      `${WITH.join(" ")} failed, or kept the files of the integrations left out (exit ${cleanRun.status}): ${cleanRun.stderr.trim()}`,
+    );
+    const halted = prepared();
+    const locked = path.join(halted, ownedFolder(lastGone), "locked");
+    chmodSync(locked, 0o555);
+    const haltedRun = init(halted, [...IDENTITY, ...WITH, "--no-install"], OFFLINE);
+    chmodSync(locked, 0o755);
+    check(
+      haltedRun.status === 1 &&
+        /run the same command again/.test(haltedRun.stderr) &&
+        !existsSync(path.join(halted, ownedFolder(firstGone))) &&
+        existsSync(path.join(halted, ownedFolder(lastGone))) &&
+        JSON.parse(textIn(halted, "package.json")).name === ORIGINAL_SLUG,
+      `a run that cannot empty ${ownedFolder(lastGone)}/ did not stop part-way through its deletions, saying how to finish (exit ${haltedRun.status}): ${haltedRun.stderr.trim()}`,
+    );
+    check((textIn(halted, "AGENTS.md") ?? "").split("\n").includes(RECORD_LINE), "a run that stopped part-way through its deletions left no record of its selection");
+    const halfway = snapshot(halted);
+    check(
+      init(halted, [...IDENTITY, "--with", "clerk", "--no-install"], OFFLINE).status === 2 && sameFiles(snapshot(halted), halfway),
+      "another --with was accepted, or changed files, after a run that stopped part-way through its deletions",
+    );
+    const resumedRun = init(halted, [...IDENTITY, ...WITH, "--no-install"], OFFLINE);
+    const unfinished = differing(snapshot(halted), snapshot(clean));
+    check(
+      resumedRun.status === 0 && unfinished.length === 0,
+      `the same command did not finish a run that stopped part-way through its deletions as a clean run does (exit ${resumedRun.status}; differs: ${unfinished.join(", ")}): ${resumedRun.stderr.trim()}`,
+    );
+  }
+
+  // 11j. In a copy not renamed yet and without a record, nothing is picked yet: any --with goes, also one that leaves
+  // out more than the files show, except one that keeps an integration whose files are all gone (the run would not
+  // bring them back). Without --with, that integration is left out.
+  const pruned = copyTrackedFiles();
+  dirs.push(pruned);
+  giveOwns(pruned, [leftOut]);
+  rmSync(path.join(pruned, ownedFolder(leftOut)), { recursive: true, force: true });
+  const prunedState = snapshot(pruned);
+  const keepsPruned = init(pruned, [...IDENTITY, "--with", leftOut, "--no-install"], OFFLINE);
+  check(
+    keepsPruned.status === 2 && keepsPruned.stderr.includes(`--with: ${leftOut} cannot be kept`) && sameFiles(snapshot(pruned), prunedState),
+    `--with ${leftOut}, whose files are gone, was not refused naming it, or changed files (exit ${keepsPruned.status}): ${keepsPruned.stderr.trim()}`,
+  );
+  const byDefault = report(init(pruned, [...IDENTITY, "--dry-run"]))?.packs;
+  check(
+    JSON.stringify(byDefault?.kept) === JSON.stringify(PUBLIC.filter((name) => name !== leftOut)),
+    `without --with, an integration whose files are gone is not left out: ${JSON.stringify(byDefault)}`,
+  );
+  const leavesMore = init(pruned, [...IDENTITY, ...WITH, "--no-install"], OFFLINE);
+  check(
+    leavesMore.status === 0 && (textIn(pruned, "AGENTS.md") ?? "").split("\n").includes(RECORD_LINE),
+    `${WITH.join(" ")}, which leaves out more than the files show, was not accepted on a first run (exit ${leavesMore.status}): ${leavesMore.stderr.trim()}`,
+  );
 } finally {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 }
@@ -1011,5 +1126,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  "init-template check passed: renamed, contacts and code owners filled, port moved, adopter policy applied once (template records removed or kept on request, neutral AGENTS.md, inherited-reference banner, template-only prose dropped, links resolve), Compose project named (an existing one kept), .env created from the example, idempotent, different re-runs refused, dry run safe, bad input rejected, punctuated names valid, adopter text kept on later runs, placeholder check enforced, part-way runs resumable, read-only targets refused up front, copies never reach back into the repository, initialized copies checked without false failures, integrations listed and picked once with --with (the template's tooling removed, the selection recorded without the origin's credentials, the same selection a no-op and another refused, part-way runs finished, consistency steps named, run in order with API_VERSION raised for a removed operation, or their failure explained; the record exempt from the footprint check, and written into a kept AGENTS.md when --keep-template-material removes integrations).",
+  "init-template check passed: renamed, contacts and code owners filled, port moved, adopter policy applied once (template records removed or kept on request, neutral AGENTS.md, inherited-reference banner, template-only prose dropped, links resolve), Compose project named (an existing one kept), .env created from the example, idempotent, different re-runs refused, dry run safe, bad input rejected, punctuated names valid, adopter text kept on later runs, placeholder check enforced, part-way runs resumable, read-only targets refused up front, copies never reach back into the repository, initialized copies checked without false failures, integrations listed and picked once with --with (the template's tooling removed, the selection recorded without the origin's credentials, the same selection a no-op and another refused, part-way runs finished, consistency steps named, run in order with API_VERSION raised for a removed operation, or their failure explained; the record exempt from the footprint check, and written into a kept AGENTS.md when --keep-template-material removes integrations; no file written back into a folder the run deletes, a run stopped part-way through its deletions finished by the same command, and a pack whose files are gone never kept).",
 );

@@ -46,9 +46,12 @@
  * pack: its design notes, plans and footprint check) unless
  * --keep-template-material, and the new AGENTS.md records the selection
  * (with --keep-template-material, a run that removes integrations appends the
- * record to the template's own AGENTS.md). A later run takes the selection
- * from that record (or, in a copy without one, from the files the packs own):
- * the same --with changes nothing and another is refused. After integrations are removed, the run brings the lockfiles, the
+ * record to the template's own AGENTS.md), before it deletes anything. A later
+ * run takes the selection from that record (or, in a finished copy without one,
+ * from the files the packs own): the same --with changes nothing and another is
+ * refused, also after a run that stopped part-way. Before the record, a --with
+ * that keeps a pack whose files are all gone is refused (the run cannot bring
+ * them back). After integrations are removed, the run brings the lockfiles, the
  * installed dependencies, the formatting and the generated contract in line,
  * and raises API_VERSION when an operation went; --no-install prints those
  * commands instead, and a command that fails stops the run with the commands
@@ -247,18 +250,27 @@ const renameDone =
   initialized && currentName !== ORIGINAL_NAME && !read(OPENAPI).includes(`"title": "${ORIGINAL_NAME} API"`);
 const firstRun = !renameDone;
 
-// The integrations are picked once (REPO-13). The copy's AGENTS.md records the pick; a copy without the record
-// (initialized before it existed, or with --keep-template-material) shows it in the files its packs own. Once picked,
-// the same --with changes nothing and another is refused: what was removed does not come back this way.
+// The integrations are picked once (REPO-13). The copy's AGENTS.md records the pick, written before the first run
+// deletes anything, so a run that stopped part-way is finished by the same --with. A finished copy without the record
+// (initialized before it existed, or with --keep-template-material and nothing removed) shows it in the files its packs
+// own. Once picked, the same --with changes nothing and another is refused: what was removed does not come back this
+// way. A copy not renamed yet and without a record has picked nothing, and any selection goes but one that keeps a pack
+// whose owned paths are all gone: the run would not bring them back. Without --with, such a pack is left out.
 const current = currentSelection(root);
-const picked = renameDone || current.recorded || current.keep.length < PUBLIC.length;
+const picked = renameDone || current.recorded;
 if (chosen && picked && (chosen.keep.length !== current.keep.length || chosen.keep.some((pack) => !current.keep.includes(pack)))) {
   usage(
     `--with: this copy's integrations are already picked: ${current.keep.join(", ") || "none"}. init-template picks them once: re-run it with --with ${current.keep.join(",") || "none"} or without --with${current.recorded ? '; to add a tool back, follow "Integrations in this app" in AGENTS.md' : ""}.`,
   );
 }
-const selection =
-  chosen ?? (picked ? { keep: current.keep, remove: PUBLIC.filter((pack) => !current.keep.includes(pack)) } : resolveSelection(undefined));
+const lost = chosen && !picked ? chosen.keep.filter((pack) => !current.keep.includes(pack)) : [];
+if (lost.length) {
+  const [it, its] = lost.length === 1 ? ["it", "its"] : ["them", "their"];
+  usage(
+    `--with: ${lost.join(", ")} cannot be kept: the files ${lost.length === 1 ? "it owns are" : "they own are"} gone from this copy, and init-template does not bring them back. Leave ${it} out of --with, or restore ${its} files from the template first.`,
+  );
+}
+const selection = chosen ?? { keep: current.keep, remove: PUBLIC.filter((pack) => !current.keep.includes(pack)) };
 
 /** Files and folders the copy drops (repository-relative), computed before anything is changed. */
 const removals = [];
@@ -280,22 +292,6 @@ function create(rel, text) {
   else pending.delete(rel);
 }
 
-// What the first run removes: the integrations left out and, unless the template's material is kept, the template's
-// own tooling. The removal is planned in full before anything else and gives the first new contents, which the
-// renaming below then edits.
-const removedPacks = firstRun ? [...selection.remove, ...(keepTemplateMaterial ? [] : ["template"])] : [];
-let plan = { remove: [], paths: [], rewrites: new Map(), envNames: [], edits: [] };
-if (removedPacks.length) {
-  try {
-    const manifest = applicableManifest();
-    plan = planRemoval(root, removedPacks, manifest);
-    for (const [rel, text] of removalWrites(root, plan, manifest)) if (text !== read(rel)) pending.set(rel, text);
-  } catch (error) {
-    console.error(`init-template: ${removedPacks.join(", ")} cannot be removed, so nothing was changed: ${error.message}`);
-    process.exit(1);
-  }
-  for (const rel of plan.paths) removals.push(rel.replace(/\/$/, ""));
-}
 // The adopter policy applies until the copy has finished initializing (package.json, written last, is renamed): a run
 // that failed part-way repeats it harmlessly, and a finished copy keeps whatever its owner has done since.
 const adopterPolicy = firstRun && !keepTemplateMaterial;
@@ -306,6 +302,23 @@ if (adopterPolicy) {
       if (entry !== "README.md") removals.push(`${EVIDENCE_DIR}/${entry}`);
     }
   }
+}
+
+// What the first run removes: the integrations left out and, unless the template's material is kept, the template's
+// own tooling. The removal is planned in full before anything else and gives the first new contents, which the
+// renaming below then edits. A file the run deletes (one of the template's records above) is not written back.
+const removedPacks = firstRun ? [...selection.remove, ...(keepTemplateMaterial ? [] : ["template"])] : [];
+let plan = { remove: [], paths: [], rewrites: new Map(), envNames: [], edits: [] };
+if (removedPacks.length) {
+  try {
+    const manifest = applicableManifest();
+    plan = planRemoval(root, removedPacks, manifest);
+    for (const [rel, text] of removalWrites(root, plan, manifest)) if (!removing(rel) && text !== read(rel)) pending.set(rel, text);
+  } catch (error) {
+    console.error(`init-template: ${removedPacks.join(", ")} cannot be removed, so nothing was changed: ${error.message}`);
+    process.exit(1);
+  }
+  for (const rel of plan.paths) removals.push(rel.replace(/\/$/, ""));
 }
 
 if (!renameDone) {
@@ -377,15 +390,25 @@ if (!dryRun) {
       process.exit(2);
     }
   }
-  // bootstrap.py first and package.json last: they mark a run in progress and
-  // a finished one (see the identity check above).
-  const rank = (rel) => (rel === "apps/api/app/bootstrap.py" ? 0 : rel === "package.json" ? 2 : 1);
+  // bootstrap.py first and package.json last: they mark a run in progress and a finished one (see the identity check
+  // above). AGENTS.md, which records the integrations picked, comes next, before anything of a pack is touched, and the
+  // deletions come after every other write but package.json: a run that stops part-way leaves its selection behind
+  // and its links to what goes already plain text, and the same command finishes it.
+  const LAST = 3;
+  const rank = (rel) => (rel === "apps/api/app/bootstrap.py" ? 0 : rel === "AGENTS.md" ? 1 : rel === "package.json" ? LAST : 2);
   const order = [...pending.keys()].sort((a, b) => rank(a) - rank(b));
   const added = order.filter((rel) => !existsSync(path.join(root, rel)));
-  for (const rel of removals) rmSync(path.join(root, rel), { recursive: true, force: true });
-  for (const rel of order) {
+  const write = (rel) => {
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     writeFileSync(path.join(root, rel), pending.get(rel));
+  };
+  try {
+    for (const rel of order.filter((rel) => rank(rel) < LAST)) write(rel);
+    for (const rel of removals) rmSync(path.join(root, rel), { recursive: true, force: true });
+    for (const rel of order.filter((rel) => rank(rel) === LAST)) write(rel);
+  } catch (error) {
+    console.error(`init-template: stopped part-way: ${error.message}. Fix the cause, then run the same command again to finish.`);
+    process.exit(1);
   }
   // .env comes from .env.example as the removal left it: no setting of an integration left out.
   if (envCreated) copyFileSync(path.join(root, ".env.example"), envFile);
@@ -399,7 +422,8 @@ const packs = {
   kept: selection.keep,
   removed: plan.remove,
   paths: plan.paths,
-  rewrites: [...plan.rewrites.keys()].sort(),
+  // The files whose marked regions went and that stay (the formatting step's): not those of a folder the run deletes.
+  rewrites: [...plan.rewrites.keys()].filter((rel) => !removing(rel)).sort(),
   envNames: plan.envNames,
   edits: plan.edits,
 };
