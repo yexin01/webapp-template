@@ -46,8 +46,9 @@ class Journal:
             self.block.wait(10)
 
 
-@pytest.fixture
-def journal() -> Iterator[Journal]:
+# Named apart from its fixture so that a test module can import it and still take ``journal`` as an argument.
+@pytest.fixture(name="journal")
+def journal_fixture() -> Iterator[Journal]:
     journal = Journal()
     yield journal
     journal.block.set()
