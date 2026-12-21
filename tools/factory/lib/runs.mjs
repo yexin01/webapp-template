@@ -16,8 +16,9 @@
  *
  * startStage, recordStage and answerStage change the record under the feature's lock (updateFeature) and refuse
  * before they change anything they can check first; startStage writes the clone under the clone's lock too, which it
- * takes inside the feature's (withCloneLock). checkStage and `factory exec` take no feature lock while their command
- * runs (a full check may take an hour and a half): they read the record and go.
+ * takes inside the feature's (withCloneLock). checkStage, recordStage and `factory exec` read the repository's
+ * configuration under the clone's lock (lockedRepoConfig), for the read only. checkStage and `factory exec` take no
+ * feature lock while their command runs (a full check may take an hour and a half): they read the record and go.
  */
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
@@ -143,6 +144,17 @@ function repoConfig({ home, info }) {
     throw new FactoryError(`the configuration of ${info.name} has ${problemsText(problems)}`, { hint });
   }
   return config;
+}
+
+/**
+ * `fn(config)` with the repository's configuration (repoConfig), under the clone's lock (R70): a start brings the
+ * clone's main up to the owner's, and the committed configuration with it, under that lock, so what is read under it
+ * is one commit's configuration, never a working tree that is being updated. Resolves to what `fn` returns (the
+ * configuration itself, without `fn`). The lock is held for the read and what `fn` derives from it, never while a
+ * command runs.
+ */
+function lockedRepoConfig({ home, info, purpose, now }, fn = (config) => config) {
+  return withCloneLock({ home, name: info.name, purpose, now }, async () => fn(repoConfig({ home, info })));
 }
 
 /** The global configuration; one with problems is a FactoryError that lists them. */
@@ -398,8 +410,9 @@ async function servicesUp({ config, cwd, env, log, timeoutMs, now }) {
  * Runs the `kind` check ("quick" or "full") of the feature's active run in its worktree and records it in the run's
  * folder (see runCheck): resolves to the record. The repository's services come up first. Both get the
  * repository's environment and `config.timeouts[kind]` minutes each (`servicesTimeoutMs`, for a test, replaces
- * the services' timeout); the check is heavy when it is the full one or its command is in `config.heavy`. A check
- * that a signal stopped is recorded too (signalOf names the signal).
+ * the services' timeout); the check is heavy when it is the full one or its command is in `config.heavy`. The
+ * configuration and the environment are read under the clone's lock, which the services and the check run without.
+ * A check that a signal stopped is recorded too (signalOf names the signal).
  */
 export async function checkStage({ home, id, repo, kind, servicesTimeoutMs, now = () => new Date(), env = process.env }) {
   if (!CHECK_KINDS.includes(kind)) throw new FactoryError(`${JSON.stringify(kind)} is not a kind of check`, { hint: `the kinds are ${CHECK_KINDS.join(" and ")}` });
@@ -407,10 +420,12 @@ export async function checkStage({ home, id, repo, kind, servicesTimeoutMs, now 
   if (record.run === null) {
     throw new FactoryError(`${id} has no active run to record a check in (it is ${record.state})`, { hint: `a check belongs to a run: factory run start ${id} --stage <stage>` });
   }
-  const config = repoConfig({ home, info });
+  const { config, commandEnv } = await lockedRepoConfig({ home, info, purpose: `${id}: check ${kind}`, now }, (config) => ({
+    config,
+    commandEnv: prepareCommandEnv({ home, name: info.name, config, base: withoutRepositoryVariables(env) }),
+  }));
   const worktree = existingWorktree(home, record);
   const layout = featureLayout(home, info.name, id);
-  const commandEnv = prepareCommandEnv({ home, name: info.name, config, base: withoutRepositoryVariables(env) });
   const timeoutMs = config.timeouts[kind] * MINUTE_MS;
   await servicesUp({ config, cwd: worktree, env: commandEnv, log: path.join(layout.root, SERVICES_LOG), timeoutMs: servicesTimeoutMs ?? timeoutMs, now });
   const command = config.checks[kind];
@@ -433,13 +448,15 @@ export async function checkStage({ home, id, repo, kind, servicesTimeoutMs, now 
  * Where `factory exec` runs a command of the feature `id`, and with what: `{worktree, env}`, `env` being the
  * repository's environment (prepareCommandEnv over `env`), after the repository's services have come up, within
  * the quick check's timeout (`servicesTimeoutMs`, for a test, replaces it). It needs the feature's worktree, not an
- * active run.
+ * active run. The configuration and the environment are read under the clone's lock, which the services run without.
  */
 export async function execEnvironment({ home, id, repo, servicesTimeoutMs, now = () => new Date(), env = process.env }) {
   const { info, record } = locate({ home, id, repo });
   const worktree = existingWorktree(home, record);
-  const config = repoConfig({ home, info });
-  const commandEnv = prepareCommandEnv({ home, name: info.name, config, base: withoutRepositoryVariables(env) });
+  const { config, commandEnv } = await lockedRepoConfig({ home, info, purpose: `${id}: exec`, now }, (config) => ({
+    config,
+    commandEnv: prepareCommandEnv({ home, name: info.name, config, base: withoutRepositoryVariables(env) }),
+  }));
   const log = path.join(featureLayout(home, info.name, id).root, SERVICES_LOG);
   await servicesUp({ config, cwd: worktree, env: commandEnv, log, timeoutMs: servicesTimeoutMs ?? config.timeouts.quick * MINUTE_MS, now });
   return { worktree, env: commandEnv };
@@ -562,12 +579,16 @@ function refuseOwnConfigChange({ record, commit, worktree, env }) {
   }
 }
 
-/** Refuses the approval of build or verify without a passing check that counts at `commit`, the commit approved, among the checks of all the feature's runs. */
-function refuseWithoutCheck({ stage, id, commit, paths, runsDir, env }) {
+/**
+ * Refuses the approval of build or verify without a passing check that counts at `commit`, the commit approved, among
+ * the checks of all the feature's runs: one that ran the command `commands` (the configuration's checks, as they are
+ * now) gives its kind.
+ */
+function refuseWithoutCheck({ stage, id, commit, commands, paths, runsDir, env }) {
   const gate = GATES[stage];
   if (gate === undefined) return;
   const docsDir = path.relative(paths.worktree, paths.docsDir).split(path.sep).join("/");
-  if (passingCheckFor({ records: allChecks(runsDir), kinds: gate.kinds, head: commit, dir: paths.worktree, docsDir, env }) === null) {
+  if (passingCheckFor({ records: allChecks(runsDir), kinds: gate.kinds, commands, head: commit, dir: paths.worktree, docsDir, env }) === null) {
     throw new FactoryError(`approving ${stage} needs ${gate.wanted} at ${commit}`, { hint: `run factory check ${id} --kind ${gate.kinds[0]}, then record the result again` });
   }
 }
@@ -630,8 +651,9 @@ function logDecisions({ layout, result, now }) {
  * run's (feature, run, stage). An approval is of one commit, the worktree's HEAD, read once: its gates judge that
  * commit, which HEAD moved meanwhile does not change, and the record keeps it as `approved[<stage>]`. It needs, for a
  * record of kind feature, a branch that leaves `.factory` alone up to it (build, verify, review, retro), for build a
- * passing quick or full check at it and for verify a passing full one (a later commit of the feature's documents
- * only does not make it stale), and then the stage's onApproved hook (whose ctx has the commit as `commit`). A
+ * passing quick or full check at it and for verify a passing full one, of the command the configuration gives its
+ * kind (a later commit of the feature's documents only does not make it stale), and then the stage's onApproved hook
+ * (whose ctx has the commit as `commit`). The configuration is read under the clone's lock, inside the feature's. A
  * parked result's questions are appended as `Q-<n>`, and every result's decisions are logged.
  * Then, under the lock still, `runs/<runId>/result.json` and the transition are written (in that order, so that a
  * transition never lacks its result); then the stage's onRecorded hook runs, whose failure is a FactoryError that
@@ -653,7 +675,7 @@ export async function recordStage({ home, id, repo, payload, now = () => new Dat
     const commit = approving ? headOf(existingWorktree(home, record), { env: gitEnv }) : undefined;
     const next = transition(record, { type: "result", runId: result.runId, outcome: result.outcome, commit }, now);
     if (result.stage !== record.run.stage) throw new FactoryError(`the result is of the ${result.stage} stage, and the active run ${record.run.id} is of ${record.run.stage}`);
-    const config = repoConfig({ home, info });
+    const config = await lockedRepoConfig({ home, info, purpose: `${id}: record ${result.stage}`, now });
     const worktree = worktreeOf(home, record);
     const paths = stagePaths({ home, name: info.name, id, stage: record.run.stage, runId: record.run.id, worktree, config });
     ctx = { home, repo: info, config, record, run: record.run, result, commit, paths, env: gitEnv, now };
@@ -661,7 +683,7 @@ export async function recordStage({ home, id, repo, payload, now = () => new Dat
     if (approving) {
       refuseWithoutBase(record);
       refuseOwnConfigChange({ record, commit, worktree, env: gitEnv });
-      refuseWithoutCheck({ stage: record.run.stage, id, commit, paths, runsDir: layout.runs, env: gitEnv });
+      refuseWithoutCheck({ stage: record.run.stage, id, commit, commands: config.checks, paths, runsDir: layout.runs, env: gitEnv });
       await hooks.onApproved?.(ctx);
     }
     if (result.outcome === "parked") askQuestions({ layout, result, id, now });

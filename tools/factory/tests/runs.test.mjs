@@ -416,6 +416,30 @@ test("approved verify accepts later docs-only commits, and refuses a quick or di
   assert.equal((await fx.result(approved)).state, "reviewing");
 });
 
+/** Sets the command of the `kind` check in the configuration of `fx`'s repository (in the data directory). */
+function setCheck(fx, kind, command) {
+  const file = repoLayout(fx.home, fx.name).config;
+  const config = readJson(file);
+  writeJsonAtomic(file, { ...config, checks: { ...config.checks, [kind]: command } });
+}
+
+test("a passing check counts for an approval only when it ran the command the configuration gives its kind now", async (t) => {
+  const fx = await fixture(t);
+  const build = await toBuild(fx);
+  assert.equal((await fx.check("quick")).command, "true");
+  // the quick check's command changes after the check ran: what ran is not what the configuration asks for now
+  setCheck(fx, "quick", "test 1 = 1");
+  await assert.rejects(fx.result(resultOf(build.record)), /needs a passing quick or full check at [0-9a-f]{40}/);
+  assert.equal(fx.load().state, "building");
+  // and so for a full check
+  assert.equal((await fx.check("full")).command, "true");
+  setCheck(fx, "full", "test 2 = 2");
+  await assert.rejects(fx.result(resultOf(build.record)), /needs a passing quick or full check at [0-9a-f]{40}/);
+  // a check that ran the command the configuration gives now counts
+  assert.equal((await fx.check("quick")).command, "test 1 = 1");
+  assert.equal((await fx.result(resultOf(build.record))).state, "verifying");
+});
+
 test("the decisions of a result are logged in the feature's events", async (t) => {
   const fx = await fixture(t);
   const { record } = await fx.start("plan");
@@ -1462,6 +1486,62 @@ test("run start writes the clone under the clone's lock, which it takes inside t
   assert.equal(cloneMain(), ownerMain);
   assert.ok(existsSync(path.join(args.paths.worktree, ".git")));
   assert.equal(readLock({ home: fx.home, name: `clone-${fx.name}` }), null, "the start gave the clone's lock back");
+});
+
+/** Holds the lock of `fx`'s clone until the function it resolves to is called (or the test ends). */
+async function holdCloneLock(t, fx) {
+  const held = await acquireLock({ home: fx.home, name: `clone-${fx.name}`, purpose: "a test holds it" });
+  let given = false;
+  t.after(() => (given ? undefined : held.release()));
+  return () => {
+    given = true;
+    return held.release();
+  };
+}
+
+test("check, exec and record read the configuration under the clone's lock: they wait for it, and run and change nothing meanwhile", async (t) => {
+  const fx = await fixture(t);
+  const build = await toBuild(fx);
+  const checksDir = path.join(build.args.paths.runDir, "checks");
+  let release = await holdCloneLock(t, fx);
+  const settled = [];
+  const check = fx.check("quick").finally(() => settled.push("check"));
+  const exec = execEnvironment({ home: fx.home, id: SPEC_ID, now: FIXED, env: fx.env }).finally(() => settled.push("exec"));
+  await sleep(300);
+  assert.deepEqual(settled, [], "the check and the exec wait for the clone's lock");
+  assert.equal(existsSync(checksDir), false, "no check has run");
+  assert.equal(readLock({ home: fx.home, name: `clone-${fx.name}` })?.purpose, "a test holds it");
+  // what they read is the configuration as it is when they have the lock
+  setCheck(fx, "quick", "test 1 = 1");
+  await release();
+  assert.equal((await check).command, "test 1 = 1");
+  assert.equal((await exec).worktree, fx.worktree);
+
+  // a record waits for it holding the feature's lock, and changes nothing until it has it
+  release = await holdCloneLock(t, fx);
+  const stateText = readFileSync(fx.layout.state, "utf8");
+  const recorded = fx.result(resultOf(build.record));
+  await until(() => readLock({ home: fx.home, name: `feature-${fx.name}-${SPEC_ID}` }) !== null);
+  await sleep(300);
+  assert.equal(readFileSync(fx.layout.state, "utf8"), stateText, "the record is as it was");
+  assert.equal(existsSync(path.join(build.args.paths.runDir, "result.json")), false, "no result is written");
+  await release();
+  assert.equal((await recorded).state, "verifying");
+  assert.equal(readLock({ home: fx.home, name: `clone-${fx.name}` }), null, "the record gave the clone's lock back");
+});
+
+test("a check holds the clone's lock to read the configuration only, not while its command runs", async (t) => {
+  const fx = await fixture(t);
+  const build = await toBuild(fx);
+  const go = path.join(tempDir(t), "go");
+  setCheck(fx, "quick", `while [ ! -e '${go}' ]; do sleep 0.05; done`);
+  const running = fx.check("quick");
+  await until(() => existsSync(path.join(build.args.paths.runDir, "checks", "1-quick.log")));
+  // the command runs, and the lock is free for another reader, a start, an init
+  const other = await acquireLock({ home: fx.home, name: `clone-${fx.name}`, purpose: "another reader", waitMs: 0 });
+  await other.release();
+  writeFileSync(go, "");
+  assert.equal((await running).status, "pass");
 });
 
 test("run start refuses a clone whose main cannot fast-forward, before it makes a worktree", async (t) => {

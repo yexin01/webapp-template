@@ -387,8 +387,10 @@ function resolveRepository({ home, checkout, name, mainBranch, env }) {
  * Runs `fn` holding the lock `clone-<name>`, which the steps that write the clone of the repository `name` and what
  * its features share in it (its main, `owner/` refs, branches, worktrees) run under: `factory init`'s registration,
  * the clone that `feature create` makes on demand, and a stage start's update of main, fetch of an `owner/` base and
- * new worktree. A command waits for it up to ten minutes. A command that holds a feature's lock takes this one inside
- * it, and never the other way round, so that no two commands wait on each other.
+ * new worktree. The reads of the configuration that `check`, `record` and `exec` make from the clone run under it too,
+ * so that they never see a main being updated (runs.mjs). A command waits for it up to ten minutes. A command that
+ * holds a feature's lock takes this one inside it, and never the other way round, so that no two commands wait on
+ * each other.
  */
 export function withCloneLock({ home, name, purpose, now }, fn) {
   return withLock({ home, name: `clone-${name}`, purpose, waitMs: CLONE_LOCK_WAIT_MS, pollMs: CLONE_LOCK_POLL_MS, now }, fn);

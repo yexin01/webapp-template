@@ -223,17 +223,20 @@ function docsPrefix(docsDir) {
  * equal times the later in `records`) with status "pass", not dirty, a kind in `kinds`, and either its `head` that
  * commit, or only files under `docsDir` (relative to the top of `dir`, with `/`) changed between its `head` and
  * that commit: documents moved after a check do not make it stale. A record whose `head` git cannot compare with the
- * commit does not count. `null` when none counts. `head` is a full object name, not a ref: the caller reads HEAD
- * once and judges that commit, which HEAD moved meanwhile does not change. `env` is the environment the git
- * commands run with.
+ * commit does not count, and neither does one whose `command` is not the command `commands` (the configuration's
+ * `checks`, as it is now) gives its kind: a check of another command shows nothing about this one. `null` when none
+ * counts. `head` is a full object name, not a ref: the caller reads HEAD once and judges that commit, which HEAD
+ * moved meanwhile does not change. `env` is the environment the git commands run with.
  */
-export function passingCheckFor({ records, kinds, head, dir, docsDir, env }) {
+export function passingCheckFor({ records, kinds, commands, head, dir, docsDir, env }) {
   if (!(typeof head === "string" && OBJECT_ID.test(head))) throw new TypeError(`head must be the full object name of the commit judged, not ${JSON.stringify(head)}`);
+  if (commands === null || typeof commands !== "object" || Array.isArray(commands)) throw new TypeError(`commands must map each kind of check to its command, not ${JSON.stringify(commands)}`);
   const prefix = docsPrefix(docsDir);
   const time = (record) => (Number.isNaN(Date.parse(record.endedAt)) ? 0 : Date.parse(record.endedAt));
+  const ranTheCommand = (record) => Object.hasOwn(commands, record.kind) && typeof commands[record.kind] === "string" && record.command === commands[record.kind];
   const candidates = records
     .map((record, index) => ({ record, index }))
-    .filter(({ record }) => record.status === "pass" && record.dirty === false && kinds.includes(record.kind) && typeof record.head === "string" && OBJECT_ID.test(record.head))
+    .filter(({ record }) => record.status === "pass" && record.dirty === false && kinds.includes(record.kind) && ranTheCommand(record) && typeof record.head === "string" && OBJECT_ID.test(record.head))
     .sort((a, b) => time(b.record) - time(a.record) || b.index - a.index);
   if (candidates.length === 0) return null;
 

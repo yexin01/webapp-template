@@ -585,11 +585,13 @@ const recordOf = (overrides) => ({
   tail: "",
   ...overrides,
 });
+/** The commands of the configuration that `recordOf`'s records ran. */
+const COMMANDS = { quick: "true", full: "true" };
 
 test("passingCheckFor accepts later commits only when they touch the docs folder", async (t) => {
   const { wt, runDir } = fixture(t);
   const docsDir = "docs/f";
-  const find = (records, kinds = ["quick", "full"]) => passingCheckFor({ records, kinds, head: headOf(wt, { env }), dir: wt, docsDir, env });
+  const find = (records, kinds = ["quick", "full"]) => passingCheckFor({ records, kinds, commands: { quick: "echo ok", full: "echo ok" }, head: headOf(wt, { env }), dir: wt, docsDir, env });
 
   const record = await runCheck({ command: "echo ok", kind: "quick", cwd: wt, runDir, env });
   const records = listChecks(runDir);
@@ -618,7 +620,7 @@ test("passingCheckFor accepts later commits only when they touch the docs folder
 test("passingCheckFor: only a passing, clean record of a wanted kind counts, the newest first", async (t) => {
   const { wt } = fixture(t);
   const head = headOf(wt, { env });
-  const find = (records, kinds = ["quick", "full"], extra = {}) => passingCheckFor({ records, kinds, head: headOf(wt, { env }), dir: wt, docsDir: "docs/f", env, ...extra });
+  const find = (records, kinds = ["quick", "full"], extra = {}) => passingCheckFor({ records, kinds, commands: COMMANDS, head: headOf(wt, { env }), dir: wt, docsDir: "docs/f", env, ...extra });
 
   const failed = recordOf({ id: "1-quick", head, status: "fail", exitCode: 1 });
   const timedOut = recordOf({ id: "2-quick", head, status: "timeout", exitCode: null, signal: "SIGTERM" });
@@ -651,13 +653,13 @@ test("passingCheckFor: only a passing, clean record of a wanted kind counts, the
   assert.equal(find([unknown, pass]), pass);
 
   // without a docs folder only the head counts
-  assert.equal(passingCheckFor({ records: [pass], kinds: ["quick"], head: headOf(wt, { env }), dir: wt, env }), null);
+  assert.equal(passingCheckFor({ records: [pass], kinds: ["quick"], commands: COMMANDS, head: headOf(wt, { env }), dir: wt, env }), null);
   commitAll(wt, "an empty commit");
-  assert.equal(passingCheckFor({ records: [pass], kinds: ["quick"], head: headOf(wt, { env }), dir: wt, env }), null);
+  assert.equal(passingCheckFor({ records: [pass], kinds: ["quick"], commands: COMMANDS, head: headOf(wt, { env }), dir: wt, env }), null);
   for (const docsDir of ["", ".", "..", "../x", "/abs/docs", "docs/../.."]) {
-    assert.throws(() => passingCheckFor({ records: [pass], kinds: ["quick"], head: headOf(wt, { env }), dir: wt, docsDir, env }), TypeError, docsDir);
+    assert.throws(() => passingCheckFor({ records: [pass], kinds: ["quick"], commands: COMMANDS, head: headOf(wt, { env }), dir: wt, docsDir, env }), TypeError, docsDir);
   }
-  assert.equal(passingCheckFor({ records: [pass], kinds: ["quick"], head: headOf(wt, { env }), dir: wt, docsDir: "docs/f/", env }), pass, "a trailing slash is not part of the folder's name");
+  assert.equal(passingCheckFor({ records: [pass], kinds: ["quick"], commands: COMMANDS, head: headOf(wt, { env }), dir: wt, docsDir: "docs/f/", env }), pass, "a trailing slash is not part of the folder's name");
 });
 
 test("passingCheckFor reads the repository as it is, whatever its configuration says", async (t) => {
@@ -670,7 +672,7 @@ test("passingCheckFor reads the repository as it is, whatever its configuration 
   // a configuration that hides paths from diffs must not make the code commit look like no change at all
   const hostile = path.join(tempDir(t), "gitconfig");
   writeFileSync(hostile, "[diff]\n\tnoprefix = true\n\trenames = true\n[core]\n\tquotePath = true\n");
-  assert.equal(passingCheckFor({ records: [record], kinds: ["quick"], head: headOf(wt, { env }), dir: wt, docsDir: "docs/f", env: gitEnv({ GIT_CONFIG_GLOBAL: hostile }) }), null);
+  assert.equal(passingCheckFor({ records: [record], kinds: ["quick"], commands: COMMANDS, head: headOf(wt, { env }), dir: wt, docsDir: "docs/f", env: gitEnv({ GIT_CONFIG_GLOBAL: hostile }) }), null);
 });
 
 test("passingCheckFor judges the commit it is given, wherever HEAD is, and takes only a full commit id", async (t) => {
@@ -679,7 +681,7 @@ test("passingCheckFor judges the commit it is given, wherever HEAD is, and takes
   const checked = headOf(wt, { env });
   write(wt, "src/y.js");
   const later = commitAll(wt, "code");
-  const find = (head) => passingCheckFor({ records: [record], kinds: ["quick"], head, dir: wt, docsDir: "docs/f", env });
+  const find = (head) => passingCheckFor({ records: [record], kinds: ["quick"], commands: COMMANDS, head, dir: wt, docsDir: "docs/f", env });
   assert.deepEqual(find(checked), record, "the commit it ran at counts, although HEAD has moved on");
   assert.equal(find(later), null, "a commit with a change to code since does not");
   gitOk(["checkout", "--quiet", "--detach", checked], { cwd: wt, env });
@@ -688,4 +690,21 @@ test("passingCheckFor judges the commit it is given, wherever HEAD is, and takes
   for (const head of [undefined, null, "", "HEAD", "main", checked.slice(0, 12), checked.toUpperCase(), `${checked}\n`]) {
     assert.throws(() => find(head), TypeError, String(head));
   }
+});
+
+test("passingCheckFor counts a record only when it ran the command that `commands` gives its kind", async (t) => {
+  const { wt } = fixture(t);
+  const head = headOf(wt, { env });
+  const find = (records, commands, kinds = ["quick", "full"]) => passingCheckFor({ records, kinds, commands, head, dir: wt, docsDir: "docs/f", env });
+  const quick = recordOf({ id: "1-quick", head, command: "pnpm test" });
+  const full = recordOf({ id: "2-full", head, kind: "full", command: "pnpm verify", endedAt: "2026-12-21T10:00:09.000Z" });
+  assert.equal(find([quick, full], { quick: "pnpm test", full: "pnpm verify" }), full);
+  assert.equal(find([quick, full], { quick: "pnpm test", full: "pnpm verify --all" }), quick, "a full check of another command does not count, and hides none that does");
+  assert.equal(find([quick, full], { quick: "pnpm test ", full: "pnpm  verify" }), null, "the command as it is written, not one like it");
+  assert.equal(find([quick], { quick: "pnpm verify", full: "pnpm test" }), null, "another kind's command");
+  assert.equal(find([quick], { full: "pnpm test" }), null, "a kind the configuration gives no command");
+  assert.equal(find([recordOf({ head, command: undefined })], {}), null, "a record without a command, for a kind without one");
+  assert.equal(find([recordOf({ head, command: undefined })], { quick: undefined }), null);
+  assert.equal(find([quick], Object.create({ quick: "pnpm test" })), null, "a command the configuration does not give itself");
+  for (const commands of [undefined, null, [], "pnpm test"]) assert.throws(() => find([quick], commands), TypeError, String(commands));
 });
