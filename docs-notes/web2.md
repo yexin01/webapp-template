@@ -80,10 +80,9 @@ The deferred patch of `docs-notes/web.md`, adapted to `config`:
   `run()` keeps its audit-on-refusal flow on the same two primitives. The route (`diagnostics/routes.py`) declares `requires(Access.OWN_ACCOUNT)`,
   answers any signed-in caller with `200 {"available": bool}`, writes no audit entry and no rate-limit counter, and carries nothing else. The
   integrations endpoints are unchanged. Contracts regenerated in their own commit.
-- Web: `api.diagnosticsAccess()`; `DiagnosticsAccessProvider` (behind `OperatorOnly`: header link, home button) asks it once
+- Web: `api.diagnosticsAccess()`; `DiagnosticsAccessProvider` (behind `OperatorOnly`: header link, home button, dashboard LLM card) asks it once
   per page load for a signed-in user and grants only on `available: true`. A 401, an unreachable API or any failure means no access. A
   customer's answer is a 200, so the 404 line in the browser console is gone. No component file changed (`features/workspace` is untouched).
-  The dashboard LLM card is behind `OperatorOnly` too. <!-- pack:llm -->
 - Tests (`local`, database): `tests/integration/test_diagnostics_access.py` (9 test functions, 16 cases: 401 anonymous; declared access;
   operator / second operator / non-operator; disabled; local with no operators listed and with operators; test environment with none;
   an impersonated session; **agreement with the integrations route for eight configurations**; zero audit rows and zero counters after 12

@@ -131,6 +131,7 @@ export const ALLOW = [
   { path: "dev-docs/engineering-implementation-plan.md", packs: "*", reason: "the specification is history and names every provider" },
   { path: "dev-docs/adr/", packs: "*", reason: "decision records are history" },
   { path: "dev-docs/evidence/", packs: "*", reason: "evidence records are history" },
+  { path: "docs-notes/", packs: "*", reason: "the October 2026 review's integration notes are history" },
   { path: "dev-docs/00-brainstorming/", packs: "*", reason: "design notes are history" },
   { path: "dev-docs/01-plans/", packs: "*", reason: "plans are history" },
   { path: ".gitleaks.toml", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
