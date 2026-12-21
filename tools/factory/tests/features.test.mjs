@@ -603,6 +603,31 @@ test("a checkout with no entry works with a proposed configuration, and the fact
   assert.equal((listFeatures({ home })).length, 3);
 });
 
+test("feature create makes the clone of an unregistered checkout under the clone's lock, and keeps a registration made meanwhile", { timeout: 60_000 }, async (t) => {
+  const { root, checkout } = makeCheckout(t);
+  const home = path.join(root, "factory-home");
+  const env = gitEnv({ FACTORY_HOME: home });
+  const file = writeSpec(path.join(root, "specs"));
+  const layout = repoLayout(home, "app");
+  const held = await acquireLock({ home, name: "clone-app", purpose: "factory init" });
+  let given = false;
+  t.after(() => (given ? undefined : held.release()));
+
+  const pending = runCli(["feature", "create", file, "--checkout", checkout], { env, cwd: root, now: FIXED });
+  await sleep(500);
+  assert.equal(existsSync(layout.clone), false, "nothing is cloned while the lock is held");
+  assert.equal(loadFeature({ home, repo: "app", id: SPEC_ID }), null);
+  // what factory init does while it holds the lock: the clone, and the entry of a registered repository
+  register({ home, checkout, now: FIXED, env });
+  await held.release();
+  given = true;
+  const r = await pending;
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(readJson(layout.repoJson).registered, true, "the registration stands");
+  assert.equal(loadFeature({ home, repo: "app", id: SPEC_ID }).state, "queued");
+  assert.equal(readLock({ home, name: "clone-app" }), null, "feature create gave the lock back");
+});
+
 test("factory init registers a checkout that was used on demand, and its features stay", async (t) => {
   const { root, checkout } = makeCheckout(t, { name: "other" });
   const home = path.join(root, "factory-home");

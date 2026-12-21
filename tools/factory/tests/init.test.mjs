@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { loadRepoConfig } from "../lib/config.mjs";
 import { addWorktree, git as runGit, gitOk, headOf } from "../lib/git.mjs";
+import { acquireLock, readLock } from "../lib/locks.mjs";
 import { repoLayout } from "../lib/paths.mjs";
 import { ensureClone } from "../lib/repos.mjs";
 import { readJson, writeJsonAtomic } from "../lib/store.mjs";
@@ -59,6 +60,28 @@ test("init clones the checkout, creates factory/next and the factory remote, and
   assert.equal(result.config.checks.full, "npm test");
   assert.equal(result.actions.length, 5 + STAGES.length);
   assert.deepEqual(result.actions.slice(0, 2).map((action) => action.split(" ")[0]), ["clone", "create"]);
+});
+
+test("init writes the clone under the clone's lock, which a stage start of the repository takes too; a dry run takes none", { timeout: 60_000 }, async (t) => {
+  const { root, checkout } = makeCheckout(t);
+  const home = path.join(root, "factory-home");
+  const clone = repoLayout(home, "app").clone;
+  const held = await acquireLock({ home, name: "clone-app", purpose: "a stage start" });
+  let given = false;
+  t.after(() => (given ? undefined : held.release()));
+
+  const dry = await init(home, [checkout, "--dry-run"]);
+  assert.equal(dry.code, 0, dry.stderr);
+  const pending = init(home, [checkout]);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(existsSync(clone), false, "nothing is cloned while the lock is held");
+  await held.release();
+  given = true;
+  const r = await pending;
+  assert.equal(r.code, 0, r.stderr);
+  assert.ok(existsSync(path.join(clone, ".git")));
+  assert.equal(readJson(path.join(home, "repos/app/repo.json")).registered, true);
+  assert.equal(readLock({ home, name: "clone-app" }), null, "init gave the lock back");
 });
 
 test("init prints what it did, and what it would do with --dry-run", async (t) => {

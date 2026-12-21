@@ -1,9 +1,13 @@
 /**
- * How the factory supervises a command it starts (a check, the command of `factory lock`): the command runs in a
- * process group of its own, it is stopped at a timeout or when this process is asked to stop, and what it leaves
- * running when it ends is stopped too. The two callers start the command their own way (a check writes into a log
- * file, `factory lock` reads pipes) and hand the child to `superviseGroup`.
+ * How the factory supervises a command it starts (a check, a setup command, `services.up`, the command of `factory
+ * lock` or `factory exec`): the command runs in a process group of its own, it is stopped at a timeout or when this
+ * process is asked to stop, and what it leaves running when it ends is stopped too, unless the caller wants it left
+ * (the services that `services.up` starts). A caller starts the command its own way (a check writes into a log
+ * file) and hands the child to `superviseGroup`; `runPassedThrough` is the way of the commands whose output is the
+ * CLI's.
  */
+import { spawn } from "node:child_process";
+import { constants as osConstants } from "node:os";
 import { performance } from "node:perf_hooks";
 
 import { FactoryError } from "./cli.mjs";
@@ -89,14 +93,16 @@ async function closedWithin(closed, ms) {
  *  - A SIGINT, SIGTERM or SIGHUP that this process gets while the child runs is passed on to the group in the same
  *    way (see `forwardSignals`); the handlers are gone when the call returns.
  *  - When the child has ended, what it left running in its group is stopped the same way, so that nothing of the
- *    command outlives the call. The output the child was writing to pipes is then read to its end (for up to a
- *    second; a process that left the group and kept the pipe cannot hold the call).
+ *    command outlives the call; with `leaveRunning` it is left running (a command that starts services ends before
+ *    they do), the timeout and a signal passed on having stopped the whole group already. The output the child
+ *    was writing to pipes is then read to its end (for up to a second; a process that left the group, or was left
+ *    running, and kept the pipe cannot hold the call).
  *
  * Resolves to `{exitCode, signal, timedOut, forwarded}`: the child's own end (its exit code, or the signal that
  * ended it), whether the timeout stopped it, and the signal that was passed on, if any. A child that could not be
  * started rejects with the error of `spawn`.
  */
-export async function superviseGroup({ child, graceMs = KILL_GRACE_MS, timeoutMs, onSpawn }) {
+export async function superviseGroup({ child, graceMs = KILL_GRACE_MS, timeoutMs, onSpawn, leaveRunning = false }) {
   const ended = new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("exit", (exitCode, signal) => resolve({ exitCode, signal }));
@@ -141,12 +147,32 @@ export async function superviseGroup({ child, graceMs = KILL_GRACE_MS, timeoutMs
     const { exitCode, signal } = await ended;
     await stopping;
     await watch.pending;
-    if (groupExists(pid)) await stopGroup(pid, graceMs);
+    if (!leaveRunning && groupExists(pid)) await stopGroup(pid, graceMs);
     await closedWithin(closed, CLOSE_WAIT_MS);
     for (const stream of [child.stdout, child.stderr]) stream?.destroy();
     return { exitCode, signal, timedOut, forwarded: watch.received };
   } finally {
     clearTimeout(timer);
     watch.dispose();
+  }
+}
+
+/**
+ * Runs `argv` (a program and its arguments; no shell) in `cwd` with `env`, its stdout and stderr passed through to
+ * `io`'s streams and nothing given on its stdin, supervised (see `superviseGroup`, to which `onSpawn` is passed).
+ * Resolves to the exit status the way a shell reports it: the command's, or 128 plus the number of the signal that
+ * ended it, or of the one that was passed on. A program that cannot be started is a FactoryError.
+ */
+export async function runPassedThrough(argv, { io, cwd, env, onSpawn }) {
+  const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  child.stdout.setEncoding("utf8").on("data", (chunk) => io.stdout.write(chunk));
+  child.stderr.setEncoding("utf8").on("data", (chunk) => io.stderr.write(chunk));
+  try {
+    const { exitCode, signal, forwarded } = await superviseGroup({ child, onSpawn });
+    const ended = forwarded ?? signal;
+    return ended === null ? exitCode : 128 + osConstants.signals[ended];
+  } catch (error) {
+    if (child.pid === undefined) throw new FactoryError(`cannot run ${JSON.stringify(argv[0])}: ${error.message}`);
+    throw error;
   }
 }

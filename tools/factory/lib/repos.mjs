@@ -18,6 +18,7 @@ import { isDeepStrictEqual } from "node:util";
 import { FactoryError, UsageError } from "./cli.mjs";
 import { loadRepoConfig, setPath, validateRepoConfig } from "./config.mjs";
 import { GitError, defaultBranch, fileAt, gitDirs, gitOk, gitRead, gitReadOk, hasRef, headOf, isBranchName, sameFolder, toplevel } from "./git.mjs";
+import { withLock } from "./locks.mjs";
 import { assertUsableHome, homeLayout, realPathOfNearest, repoLayout, safeName } from "./paths.mjs";
 import { readJson, writeJsonAtomic } from "./store.mjs";
 
@@ -25,6 +26,10 @@ import { readJson, writeJsonAtomic } from "./store.mjs";
 const NEXT_BRANCH = "factory/next";
 /** The remote of the clone that names the owner's checkout, and the remote of the checkout that names the clone. */
 export const OWNER_REMOTE = "owner";
+/** How long a command waits for another one's clone steps to end: a clone or a fetch of a large repository takes minutes. */
+const CLONE_LOCK_WAIT_MS = 10 * 60_000;
+/** How often it looks while it waits: the steps it waits for are usually short. */
+const CLONE_LOCK_POLL_MS = 50;
 const FACTORY_REMOTE = "factory";
 /** The configuration a repository may commit, from the top of its working tree. */
 const COMMITTED_CONFIG = ".factory/config.json";
@@ -364,6 +369,29 @@ function resolveRepository({ home, checkout, name, mainBranch, env }) {
 }
 
 /**
+ * Runs `fn` holding the lock `clone-<name>`, which the steps that write the clone of the repository `name` and what
+ * its features share in it (its main, `owner/` refs, branches, worktrees) run under: `factory init`'s registration,
+ * the clone that `feature create` makes on demand, and a stage start's update of main, fetch of an `owner/` base and
+ * new worktree. A command waits for it up to ten minutes. A command that holds a feature's lock takes this one inside
+ * it, and never the other way round, so that no two commands wait on each other.
+ */
+export function withCloneLock({ home, name, purpose, now }, fn) {
+  return withLock({ home, name: `clone-${name}`, purpose, waitMs: CLONE_LOCK_WAIT_MS, pollMs: CLONE_LOCK_POLL_MS, now }, fn);
+}
+
+/**
+ * `register` (see there) under the clone's lock (see `withCloneLock`), what `factory init` does. It plans first, as
+ * a dry run, so that whatever it refuses is refused with nothing written, the lock's folder included; then it
+ * registers under the lock, planning again there, so that what it does is planned from the clone as it is. A dry
+ * run takes no lock.
+ */
+export async function registerLocked(opts) {
+  const planned = register({ ...opts, dryRun: true });
+  if (opts.dryRun) return planned;
+  return withCloneLock({ home: opts.home, name: planned.name, purpose: `init ${planned.name}`, now: opts.now }, async () => register(opts));
+}
+
+/**
  * Registers the checkout `checkout` (a path in a git repository with a commit) as the repository `name` (the safe
  * form of the checkout's folder name unless given), with `mainBranch` as its main branch (`main`, `master` or
  * `trunk` unless given or already registered). `sets` is a list of `key=value` changes to its configuration.
@@ -378,7 +406,8 @@ function resolveRepository({ home, checkout, name, mainBranch, env }) {
  * crash finishes the work. `dryRun` returns the same `actions` and performs none of them.
  *
  * Returns `{name, actions, config, unchanged, dryRun}`: `actions` has a line for each step, `config` is the
- * configuration the repository now has, and `unchanged` is true when there was nothing to do.
+ * configuration the repository now has, and `unchanged` is true when there was nothing to do. It takes no lock:
+ * `registerLocked` is the call that runs it under the clone's.
  */
 export function register({ home, checkout, name, mainBranch, sets = [], dryRun = false, now = () => new Date(), env }) {
   const pairs = parseSets(sets);

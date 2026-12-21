@@ -15,8 +15,9 @@
  *   execEnvironment  the worktree and the environment in which `factory exec` runs a command
  *
  * startStage, recordStage and answerStage change the record under the feature's lock (updateFeature) and refuse
- * before they change anything they can check first. checkStage and `factory exec` take no feature lock while their
- * command runs (a full check may take an hour and a half): they read the record and go.
+ * before they change anything they can check first; startStage writes the clone under the clone's lock too, which it
+ * takes inside the feature's (withCloneLock). checkStage and `factory exec` take no feature lock while their command
+ * runs (a full check may take an hour and a half): they read the record and go.
  */
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
@@ -28,13 +29,14 @@ import { isHeavy, listChecks, passingCheckFor, runCheck } from "./checks.mjs";
 import { loadGlobalConfig, loadRepoConfig, prepareCommandEnv, validateGlobalConfig, validateRepoConfig } from "./config.mjs";
 import { fnv1a32 } from "./digest.mjs";
 import { readReadySpec, resolveFeature, updateFeature } from "./features.mjs";
-import { GitError, addWorktree, changedFiles, fileAt, gitOk, gitReadOk, hasRef, headOf, isBranchName } from "./git.mjs";
+import { GitError, addWorktree, changedFiles, fileAt, gitOk, gitRead, gitReadOk, hasRef, headOf, isBranchName } from "./git.mjs";
 import { featureLayout, homeLayout, repoLayout } from "./paths.mjs";
-import { OWNER_REMOTE, findRepo, syncCloneMain } from "./repos.mjs";
+import { superviseGroup } from "./proc.mjs";
+import { OWNER_REMOTE, findRepo, syncCloneMain, withCloneLock } from "./repos.mjs";
 import { buildStageArgs, docsFolder, pathInWorktree, readAnswers, readQuestions, stagePaths } from "./stage-args.mjs";
 import { STAGE_HOOKS } from "./stage-hooks.mjs";
 import { OUTCOMES, STAGES, transition } from "./state.mjs";
-import { appendEvent, readEvents, readTextOrNull, writeJsonAtomic, writeTextAtomic } from "./store.mjs";
+import { appendEvent, readEvents, readJson, readTextOrNull, writeJsonAtomic, writeTextAtomic } from "./store.mjs";
 
 const MINUTE_MS = 60_000;
 /** The kinds of check that `factory check` runs: the configuration's two commands. */
@@ -47,6 +49,8 @@ const REPOSITORY_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT
 const OWN_CONFIG = ".factory";
 /** The stages whose approval a change to it refuses, for a record of kind feature (a review of the owner's branch may change it). */
 const OWN_CONFIG_STAGES = ["build", "verify", "review", "retro"];
+/** A full object name: SHA-1's 40 hexadecimal digits, or SHA-256's 64. */
+const OBJECT_NAME = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** What approving build and verify needs: a passing check of one of `kinds` that counts at HEAD (see passingCheckFor). */
 const GATES = {
   build: { kinds: ["quick", "full"], wanted: "a passing quick or full check" },
@@ -83,6 +87,20 @@ export class StoppedBySignal extends FactoryError {
 /** The signal that the CLI passed on and that stopped the recorded check `check`, or null when none did. */
 export function signalOf(check) {
   return check.status === "fail" && PASSED_ON.includes(check.signal) ? check.signal : null;
+}
+
+/**
+ * What a command of the CLI resolves to: what `fn` resolves to, or, when `fn` throws a StoppedBySignal, its exit
+ * code, the error printed to `io.stderr` as the CLI prints one. The CLI then ends as the signal would have ended it.
+ */
+export async function endingAsSignalled(io, fn) {
+  try {
+    return await fn();
+  } catch (error) {
+    if (!(error instanceof StoppedBySignal)) throw error;
+    io.stderr.write(`factory: ${error.message}\n`);
+    return error.exitCode;
+  }
 }
 
 // where things are
@@ -249,13 +267,15 @@ function moveDocs({ worktree, from, to, id, env }) {
  * `{record, args}`, the stored record with its new run and the run's StageArgs. Under the feature's lock, in order:
  *
  *  1. the start is checked against the machine, and the queued spec against its hash: refused, nothing changes
- *  2. the clone's main is brought up to the owner's (R47), then both configurations are read from the clone and
- *     validated: problems are refused, listed
- *  3. an owner's branch as the base is fetched; the worktree `<wtRoot>/<id>` is made on the feature's branch
- *  4. the run's folder is made, and setup runs in it until it has passed (`setup.json`, R22)
- *  5. plan commits the spec into `<stages.plans>/<id>/`, and build moves that folder to `<stages.ongoing>/<id>`,
+ *  2. under the clone's lock (withCloneLock), which another feature's start, `factory init` and `feature create`
+ *     take too: the clone's main is brought up to the owner's (R47), then both configurations are read from the
+ *     clone and validated (problems are refused, listed); an owner's branch as the base is fetched, and the
+ *     worktree `<wtRoot>/<id>` is made on the feature's branch
+ *  3. the run's folder is made, and setup runs in it until it has passed (`setup.json`, R22)
+ *  4. plan commits the spec into `<stages.plans>/<id>/`, and build moves that folder to `<stages.ongoing>/<id>`,
  *     whenever HEAD does not have them yet (R23)
- *  6. the start transition, with the worktree's HEAD, and `runs/<runId>/args.json`
+ *  5. the start transition, with the worktree's HEAD, and `runs/<runId>/args.json`, whose `git.baseSha` is the
+ *     commit that approvals tell the branch's changes from
  *
  * A start that fails in setup keeps its run folder as the evidence and changes nothing else. `env` is the
  * environment the CLI runs with (the commands get `prepareCommandEnv` over it).
@@ -274,15 +294,17 @@ export async function startStage({ home, id, repo, stage, sessionId = null, now 
     transition(current, { type: "start", stage, runId, sessionId }, at); // the machine's refusals, before any change
     const { text, spec } = queuedSpec({ home, info, record: current });
 
-    syncCloneMain({ clone: info.clone, checkout: info.checkout, main: info.mainBranch, env: gitEnv });
-    const config = repoConfig({ home, info });
-    const global = globalConfig(home);
-    const commandEnv = prepareCommandEnv({ home, name: info.name, config, base: gitEnv });
-
-    const base = resolveBase({ clone: info.clone, base: current.base, env: gitEnv });
     const worktree = worktreeOf(home, current);
+    const { config, global, commandEnv, base, created } = await withCloneLock({ home, name: info.name, purpose: `${id}: start ${stage}`, now }, async () => {
+      syncCloneMain({ clone: info.clone, checkout: info.checkout, main: info.mainBranch, env: gitEnv });
+      const config = repoConfig({ home, info });
+      const global = globalConfig(home);
+      const commandEnv = prepareCommandEnv({ home, name: info.name, config, base: gitEnv });
+      const base = resolveBase({ clone: info.clone, base: current.base, env: gitEnv });
+      const { created } = addWorktree({ clone: info.clone, dir: worktree, branch: current.branch, base: base.ref, env: gitEnv });
+      return { config, global, commandEnv, base, created };
+    });
     const setupFile = path.join(layout.root, SETUP_FILE);
-    const { created } = addWorktree({ clone: info.clone, dir: worktree, branch: current.branch, base: base.ref, env: gitEnv });
     if (created) rmSync(setupFile, { force: true }); // a new worktree has nothing installed, whatever an old one had
     const runDir = path.join(layout.runs, runId);
     mkdirSync(runDir, { recursive: true });
@@ -301,29 +323,39 @@ export async function startStage({ home, id, repo, stage, sessionId = null, now 
 
 // checks and exec
 
+/** `ms` in words: in minutes when it is whole minutes (as the configuration gives timeouts), else in milliseconds. */
+const durationText = (ms) => (ms % MINUTE_MS === 0 ? `${ms / MINUTE_MS} minute${ms === MINUTE_MS ? "" : "s"}` : `${ms} ms`);
+
 /**
  * Brings the repository's services up (`config.services.up`, through `sh -c`, in `cwd` with `env`), when it has
- * that command. Its output goes to the log `log`, so that a service it leaves running holds no pipe of the CLI's. A
- * command that fails is a FactoryError that names the log.
+ * that command. Its output goes to the log `log`, so that a service it leaves running holds no pipe of the CLI's.
+ * It runs in a process group of its own, supervised (proc.mjs): what it leaves running when it returns within
+ * `timeoutMs` stays, as services do; at the timeout, or on a signal that the CLI passes on, the whole group is
+ * stopped. A command that fails or times out is a FactoryError that names the log; one that a signal passed on
+ * stopped, a StoppedBySignal.
  */
-async function servicesUp({ config, cwd, env, log, now }) {
+async function servicesUp({ config, cwd, env, log, timeoutMs, now }) {
   const command = config.services?.up;
   if (!command) return;
   mkdirSync(path.dirname(log), { recursive: true });
   const fd = openSync(log, "a");
   let child;
   try {
-    writeSync(fd, `--- ${now().toISOString()} services.up: ${command}\n`);
-    child = spawn("sh", ["-c", command], { cwd, env, stdio: ["ignore", fd, fd] });
+    writeSync(fd, `--- ${now().toISOString()} services.up, within ${durationText(timeoutMs)}: ${command}\n`);
+    child = spawn("sh", ["-c", command], { cwd, env, detached: true, stdio: ["ignore", fd, fd] });
   } finally {
     closeSync(fd); // the shell has its own copy
   }
-  const { code, signal } = await new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("exit", (exitCode, exitSignal) => resolve({ code: exitCode, signal: exitSignal }));
-  });
-  if (code !== 0) {
-    throw new FactoryError(`the services did not come up: ${JSON.stringify(command)} ${signal === null ? `exited with ${code}` : `was stopped by ${signal}`}; its output is in ${log}`, {
+  const { exitCode, signal, timedOut, forwarded } = await superviseGroup({ child, timeoutMs, leaveRunning: true });
+  const failed = (end) => `the services did not come up: ${JSON.stringify(command)} ${end}; its output is in ${log}`;
+  if (forwarded !== null) throw new StoppedBySignal(failed(`was stopped by ${forwarded}`), forwarded);
+  if (timedOut) {
+    throw new FactoryError(failed(`did not return within ${durationText(timeoutMs)}, and was stopped`), {
+      hint: "services.up must return once the services are up, and leave them running; correct it in the repository's configuration",
+    });
+  }
+  if (exitCode !== 0) {
+    throw new FactoryError(failed(signal === null ? `exited with ${exitCode}` : `was stopped by ${signal}`), {
       hint: "correct services.up in the repository's configuration, or bring the services up by hand",
     });
   }
@@ -332,10 +364,11 @@ async function servicesUp({ config, cwd, env, log, now }) {
 /**
  * Runs the `kind` check ("quick" or "full") of the feature's active run in its worktree and records it in the run's
  * folder (see runCheck): resolves to the record. The repository's services come up first. Both get the
- * repository's environment; the check gets `config.timeouts[kind]` minutes, and is heavy when it is the full one or
- * its command is in `config.heavy`. A check that a signal stopped is recorded too (signalOf names the signal).
+ * repository's environment and `config.timeouts[kind]` minutes each (`servicesTimeoutMs`, for a test, replaces
+ * the services' timeout); the check is heavy when it is the full one or its command is in `config.heavy`. A check
+ * that a signal stopped is recorded too (signalOf names the signal).
  */
-export async function checkStage({ home, id, repo, kind, now = () => new Date(), env = process.env }) {
+export async function checkStage({ home, id, repo, kind, servicesTimeoutMs, now = () => new Date(), env = process.env }) {
   if (!CHECK_KINDS.includes(kind)) throw new FactoryError(`${JSON.stringify(kind)} is not a kind of check`, { hint: `the kinds are ${CHECK_KINDS.join(" and ")}` });
   const { info, record } = locate({ home, id, repo });
   if (record.run === null) {
@@ -345,9 +378,9 @@ export async function checkStage({ home, id, repo, kind, now = () => new Date(),
   const worktree = existingWorktree(home, record);
   const layout = featureLayout(home, info.name, id);
   const commandEnv = prepareCommandEnv({ home, name: info.name, config, base: withoutRepositoryVariables(env) });
-  await servicesUp({ config, cwd: worktree, env: commandEnv, log: path.join(layout.root, SERVICES_LOG), now });
-  const command = config.checks[kind];
   const timeoutMs = config.timeouts[kind] * MINUTE_MS;
+  await servicesUp({ config, cwd: worktree, env: commandEnv, log: path.join(layout.root, SERVICES_LOG), timeoutMs: servicesTimeoutMs ?? timeoutMs, now });
+  const command = config.checks[kind];
   return runCheck({
     command,
     cwd: worktree,
@@ -365,15 +398,17 @@ export async function checkStage({ home, id, repo, kind, now = () => new Date(),
 
 /**
  * Where `factory exec` runs a command of the feature `id`, and with what: `{worktree, env}`, `env` being the
- * repository's environment (prepareCommandEnv over `env`), after the repository's services have come up. It needs
- * the feature's worktree, not an active run.
+ * repository's environment (prepareCommandEnv over `env`), after the repository's services have come up, within
+ * the quick check's timeout (`servicesTimeoutMs`, for a test, replaces it). It needs the feature's worktree, not an
+ * active run.
  */
-export async function execEnvironment({ home, id, repo, now = () => new Date(), env = process.env }) {
+export async function execEnvironment({ home, id, repo, servicesTimeoutMs, now = () => new Date(), env = process.env }) {
   const { info, record } = locate({ home, id, repo });
   const worktree = existingWorktree(home, record);
   const config = repoConfig({ home, info });
   const commandEnv = prepareCommandEnv({ home, name: info.name, config, base: withoutRepositoryVariables(env) });
-  await servicesUp({ config, cwd: worktree, env: commandEnv, log: path.join(featureLayout(home, info.name, id).root, SERVICES_LOG), now });
+  const log = path.join(featureLayout(home, info.name, id).root, SERVICES_LOG);
+  await servicesUp({ config, cwd: worktree, env: commandEnv, log, timeoutMs: servicesTimeoutMs ?? config.timeouts.quick * MINUTE_MS, now });
   return { worktree, env: commandEnv };
 }
 
@@ -459,13 +494,37 @@ function allChecks(runsDir) {
     .flatMap((name) => listChecks(path.join(runsDir, name)));
 }
 
-/** Refuses the approval of a kind-feature record whose branch changes `.factory` (R31 c): such a stage parks for the owner. */
-function refuseOwnConfigChange({ record, worktree, env }) {
+/**
+ * The commit that the active run's start resolved the feature's base to (`git.baseSha` of the run's `args.json`):
+ * what the branch changed is told from it, and not from the base's ref, which anything that writes to the clone (an
+ * agent in a worktree shares its refs) can move. One that is not recorded as a full object name refuses the
+ * approval.
+ */
+function recordedBase({ record, runDir }) {
+  const file = path.join(runDir, "args.json");
+  const sha = readJson(file, null)?.git?.baseSha;
+  if (typeof sha === "string" && OBJECT_NAME.test(sha)) return sha;
+  throw new FactoryError(`the base commit of ${record.run.id} is not recorded in ${file}, so what ${record.id}'s branch changed cannot be told, and ${record.run.stage} cannot be approved`, {
+    hint: `end the run with an interrupted result, then start ${record.run.stage} again, which records it: factory run start ${record.id} --stage ${record.run.stage}`,
+  });
+}
+
+/**
+ * Refuses the approval of a kind-feature record whose branch changes `.factory` (R31 c): such a stage parks for the
+ * owner. What the branch changed is read from where it left the base commit its run recorded (recordedBase).
+ */
+function refuseOwnConfigChange({ record, worktree, runDir, env }) {
   if (record.kind !== "feature" || !OWN_CONFIG_STAGES.includes(record.run.stage)) return;
-  const base = baseRefOf(record.base);
-  if (!hasRef(worktree, `${base}^{commit}`, { env })) throw new FactoryError(`the base ${record.base} of ${record.id} is not in the clone`, { hint: "the base the branch was made from is needed to tell what the branch changed" });
+  const base = recordedBase({ record, runDir });
   // what the branch changed since it left its base, `.factory` in any case (a disk that ignores case reads .FACTORY as it)
-  const fork = gitReadOk(["merge-base", base, "HEAD"], { cwd: worktree, env });
+  const found = gitRead(["merge-base", base, "HEAD"], { cwd: worktree, env });
+  if (found.status !== 0) {
+    const reason = found.stderr.split("\n").find((line) => line.trim() !== "")?.trim() ?? "it has no commit in common with HEAD";
+    throw new FactoryError(`the base commit ${base} that ${record.run.id} recorded does not lead to ${record.id}'s branch (${reason}), so what the branch changed cannot be told, and ${record.run.stage} cannot be approved`, {
+      hint: `end the run with an interrupted result, then start ${record.run.stage} again, which records the base anew: factory run start ${record.id} --stage ${record.run.stage}`,
+    });
+  }
+  const fork = found.stdout.trim();
   const changed = changedFiles({ dir: worktree, from: fork, to: "HEAD", env }).filter((file) => {
     const name = file.toLowerCase();
     return name === OWN_CONFIG || name.startsWith(`${OWN_CONFIG}/`);
@@ -568,7 +627,7 @@ export async function recordStage({ home, id, repo, payload, now = () => new Dat
     ctx = { home, repo: info, config, record, run: record.run, result, paths, env: gitEnv, now };
 
     if (result.outcome === "approved") {
-      refuseOwnConfigChange({ record, worktree, env: gitEnv });
+      refuseOwnConfigChange({ record, worktree, runDir: paths.runDir, env: gitEnv });
       refuseWithoutCheck({ stage: record.run.stage, id, paths, runsDir: layout.runs, env: gitEnv });
       await hooks.onApproved?.(ctx);
     }

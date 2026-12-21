@@ -5,7 +5,7 @@ import { FactoryError, UsageError, command, emit } from "../cli.mjs";
 import { assertBase, createFeature, loadFeature, readReadySpec } from "../features.mjs";
 import { defaultBranch, sameFolder, toplevel } from "../git.mjs";
 import { assertUsableHome, factoryHome, repoLayout } from "../paths.mjs";
-import { ensureClone, findRepo, readRepoInfo } from "../repos.mjs";
+import { ensureClone, findRepo, readRepoInfo, withCloneLock } from "../repos.mjs";
 import { writeJsonAtomic } from "../store.mjs";
 
 /** The text of the spec file `file`, as it is (a byte-order mark and CRLF included). */
@@ -51,13 +51,17 @@ function planOnDemand(repo, { home, env }) {
 
 /**
  * The factory's clone of a checkout that is used on demand, and its entry (`registered: false`) in the data
- * directory. Nothing is added to the owner's checkout: no remote, no branch. `factory init` registers it later.
+ * directory. Nothing is added to the owner's checkout: no remote, no branch. `factory init` registers it later. It
+ * runs under the clone's lock, and plans again there: an entry that a registration wrote meanwhile is kept.
  */
-function prepareOnDemand(repo, { layout, stored, mainBranch }, { home, env, now }) {
-  ensureClone({ home, checkout: repo.checkout, name: repo.name, mainBranch, env });
-  if (stored === null) {
-    writeJsonAtomic(layout.repoJson, { name: repo.name, checkout: repo.checkout, clone: layout.clone, mainBranch, registeredAt: now().toISOString(), registered: false });
-  }
+async function prepareOnDemand(repo, { home, env, now }) {
+  await withCloneLock({ home, name: repo.name, purpose: `feature create: clone ${repo.checkout}`, now }, async () => {
+    const { layout, stored, mainBranch } = planOnDemand(repo, { home, env });
+    ensureClone({ home, checkout: repo.checkout, name: repo.name, mainBranch, env });
+    if (stored === null) {
+      writeJsonAtomic(layout.repoJson, { name: repo.name, checkout: repo.checkout, clone: layout.clone, mainBranch, registeredAt: now().toISOString(), registered: false });
+    }
+  });
 }
 
 function createdText(record) {
@@ -97,12 +101,12 @@ export const create = command({
     const home = factoryHome(env);
     const repo = resolveRepo(ctx, home);
     const onDemand = repo.registered === false;
-    const plan = onDemand ? planOnDemand(repo, { home, env }) : null;
+    if (onDemand) planOnDemand(repo, { home, env });
     assertUsableHome(home, { home: env.HOME || undefined });
 
     if (onDemand) {
       io.stderr.write(`not registered: using a proposed configuration (factory init ${repo.checkout} to register)\n`);
-      prepareOnDemand(repo, plan, { home, env, now });
+      await prepareOnDemand(repo, { home, env, now });
     }
     const existed = loadFeature({ home, repo: repo.name, id: parsed.id }) !== null;
     const record = await createFeature({ home, repo: repo.name, spec, hold: values.hold, base: values.base, now, env });

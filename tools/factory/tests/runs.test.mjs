@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -12,20 +15,21 @@ import { createFeature, loadFeature, updateFeature } from "../lib/features.mjs";
 import { git, gitOk, headOf } from "../lib/git.mjs";
 import { parseSpec } from "../lib/intake.mjs";
 import { serializeLessons } from "../lib/lessons.mjs";
-import { readLock } from "../lib/locks.mjs";
+import { acquireLock, readLock } from "../lib/locks.mjs";
 import { featureLayout, homeLayout, repoLayout } from "../lib/paths.mjs";
-import { answerStage, checkStage, recordStage, startStage } from "../lib/runs.mjs";
+import { answerStage, checkStage, execEnvironment, recordStage, startStage } from "../lib/runs.mjs";
 import { STAGE_HOOKS } from "../lib/stage-hooks.mjs";
 import { transition } from "../lib/state.mjs";
 import { readEvents, readJson, writeJsonAtomic, writeTextAtomic } from "../lib/store.mjs";
 import { runCli } from "./helpers/cli.mjs";
 import { commitAll, gitEnv } from "./helpers/git.mjs";
-import { until } from "./helpers/proc.mjs";
+import { processes, until } from "./helpers/proc.mjs";
 import { FIXED, FIXED_ISO, makeCheckout, registerFixture } from "./helpers/repo.mjs";
 import { SPEC_ID, specText, writeSpec } from "./helpers/spec.mjs";
 import { tempDir } from "./helpers/tmp.mjs";
 
 const CLI = fileURLToPath(new URL("../bin/factory.mjs", import.meta.url));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const at = (iso) => () => new Date(iso);
 const LATER_ISO = "2026-12-21T11:30:00.000Z";
 const LATER = at(LATER_ISO);
@@ -463,6 +467,66 @@ test("an approval is refused for a feature whose branch changes .factory, throug
   assert.equal((await review.result(resultOf(started.record))).state, "reviewed");
 });
 
+/** Takes `fx` to build, commits `.factory/x` on its branch and checks it: `{build, before, changed}`, the commits around the change. */
+async function factoryChangeInBuild(fx) {
+  const build = await toBuild(fx);
+  const before = headOf(fx.worktree, { env: fx.env });
+  mkdirSync(path.join(fx.worktree, ".factory"));
+  writeFileSync(path.join(fx.worktree, ".factory", "x"), "x\n");
+  const changed = commitAll(fx.worktree, "chore: x");
+  assert.equal((await fx.check("quick")).status, "pass");
+  return { build, before, changed };
+}
+
+/** git in `dir` as an agent runs it: with the clone's replace refs and grafts in effect. */
+const plainGit = (dir, env, ...args) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
+
+test("an approval reads the branch from the base commit its run recorded: moving the base ref hides no change to .factory", async (t) => {
+  const fx = await fixture(t);
+  const { build } = await factoryChangeInBuild(fx);
+  // the worktree shares the clone's refs, so an agent can move the base to its own head
+  fx.inWorktree("update-ref", "refs/heads/factory/next", "HEAD");
+  assert.equal(gitOk(["rev-parse", "refs/heads/factory/next"], { cwd: fx.clone, env: fx.env }), headOf(fx.worktree, { env: fx.env }));
+  await assert.rejects(fx.result(resultOf(build.record)), /\.factory\/x/);
+  assert.equal(fx.load().state, "building");
+});
+
+test("a replace ref that hides a change to .factory does not hide it from an approval", async (t) => {
+  const fx = await fixture(t);
+  const { build, before, changed } = await factoryChangeInBuild(fx);
+  // a commit with the tree of the one before, put in place of the change for any git that reads replace refs
+  const fake = plainGit(fx.worktree, fx.env, "commit-tree", plainGit(fx.worktree, fx.env, "rev-parse", `${before}^{tree}`), "-p", before, "-m", "chore: x");
+  plainGit(fx.worktree, fx.env, "replace", changed, fake);
+  assert.equal(plainGit(fx.worktree, fx.env, "diff", "--name-only", before, "HEAD"), "", "git that reads replace refs sees no change");
+  await assert.rejects(fx.result(resultOf(build.record)), /\.factory\/x/);
+  assert.equal(fx.load().state, "building");
+});
+
+test("an approval whose run has no recorded base commit is refused", async (t) => {
+  const fx = await fixture(t);
+  const build = await toBuild(fx);
+  assert.equal((await fx.check("quick")).status, "pass");
+  const file = path.join(build.args.paths.runDir, "args.json");
+  const args = readJson(file);
+  // a base commit that is missing, is not a full object name (a ref names whatever it points at now), or is not in the repository
+  for (const baseSha of [undefined, "", "1234", "HEAD", "factory/next", "z".repeat(40), `${args.git.baseSha}\n`, 7, "0".repeat(40)]) {
+    writeJsonAtomic(file, { ...args, git: { ...args.git, baseSha } });
+    await assert.rejects(fx.result(resultOf(build.record)), /base commit/, JSON.stringify(baseSha));
+  }
+  rmSync(file);
+  await assert.rejects(fx.result(resultOf(build.record)), (error) => {
+    assert.match(error.message, /base commit/);
+    assert.match(error.hint, /interrupted result/);
+    return true;
+  });
+  assert.equal(fx.load().state, "building");
+  // the way out that the refusal names: the run ends as interrupted, and build starts again, which records its base
+  assert.equal((await fx.result(resultOf(build.record, { outcome: "interrupted" }))).state, "interrupted");
+  const again = await fx.start("build", { now: LATEST });
+  assert.equal(readJson(path.join(again.args.paths.runDir, "args.json")).git.baseSha, args.git.baseSha);
+  assert.equal((await fx.result(resultOf(again.record), { now: LATEST })).state, "verifying");
+});
+
 // ---------------------------------------------------------------------------------------------------------------
 // questions and answers
 
@@ -671,6 +735,81 @@ test("a check needs an active run, brings the services up first, and holds the h
   assert.equal(listChecks(args.paths.runDir).length, 3);
 });
 
+/** Whether the process `pid` is there (one that ended and is not reaped yet counts). */
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+
+/** The pids listed in `file`, one a line. */
+const listedPids = (file) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map(Number) : []);
+
+/**
+ * A file for the commands of a test to list the pids of what they start, one a line. When the test ends, whether it
+ * passed, failed or timed out, every listed process that is still there is killed, and then the file's folder is
+ * removed (in that order, in one hook: a folder removed first would hide the pids).
+ */
+function pidFile(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), "factory-pids-"));
+  const file = path.join(dir, "pids");
+  t.after(() => {
+    for (const pid of listedPids(file)) if (alive(pid)) process.kill(pid, "SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return file;
+}
+
+test("a services.up that does not return in time fails the check and exec, and leaves nothing of it running", { timeout: 60_000 }, async (t) => {
+  const pids = pidFile(t);
+  // the shell, and a child of its that it waits for: both would run for a quarter of an hour
+  const up = `sleep 900 & echo $! >> "${pids}"; echo $$ >> "${pids}"; wait`;
+  const fx = await fixture(t, { sets: [`services=${JSON.stringify({ up })}`] });
+  const { args } = await fx.start("plan");
+  const log = path.join(fx.layout.root, "services.log");
+  const attempts = {
+    check: () => fx.check("quick", { servicesTimeoutMs: 500 }),
+    exec: () => execEnvironment({ home: fx.home, id: SPEC_ID, now: FIXED, env: fx.env, servicesTimeoutMs: 500 }),
+  };
+  for (const [name, attempt] of Object.entries(attempts)) {
+    rmSync(pids, { force: true });
+    const began = performance.now();
+    await assert.rejects(attempt(), (error) => {
+      assert.ok(error instanceof FactoryError, error.message);
+      assert.match(error.message, /services did not come up/);
+      assert.match(error.message, /stopped/);
+      assert.ok(error.message.includes(log), `${name}: the log is named: ${error.message}`);
+      return true;
+    });
+    const took = performance.now() - began;
+    assert.ok(took >= 450 && took < 5000, `${name}: the services had their 500 ms and no more (${Math.round(took)} ms)`);
+    const listed = listedPids(pids);
+    assert.equal(listed.length, 2);
+    await until(() => listed.every((pid) => !alive(pid)), 5000);
+  }
+  assert.deepEqual(listChecks(args.paths.runDir), [], "no check ran");
+});
+
+test("a services.up that starts a service and returns leaves the service running, and has the timeout of what it comes before", async (t) => {
+  const pids = pidFile(t);
+  const up = `sleep 900 > /dev/null 2>&1 & echo $! >> "${pids}"`;
+  const fx = await fixture(t, { sets: [`services=${JSON.stringify({ up })}`, "timeouts.quick=7", "timeouts.full=11"] });
+  await fx.start("plan");
+  assert.equal((await fx.check("quick")).status, "pass");
+  assert.equal((await fx.check("full")).status, "pass");
+  assert.equal((await fx.cli(["exec", SPEC_ID, "--", "true"])).code, 0);
+  const listed = listedPids(pids);
+  assert.equal(listed.length, 3, "services.up ran before each check and before exec");
+  await sleep(300);
+  for (const pid of listed) assert.ok(alive(pid), `the service ${pid} runs on after services.up returned`);
+  // the configuration's timeouts: the quick check's, the full check's, and the quick check's for exec
+  const log = readFileSync(path.join(fx.layout.root, "services.log"), "utf8");
+  assert.deepEqual([...log.matchAll(/^--- \S+ services\.up, within (.+?): /gm)].map((match) => match[1]), ["7 minutes", "11 minutes", "7 minutes"]);
+});
+
 test("a signal passed on to a check, a setup or an exec'd command ends the CLI with 128 plus its number", async (t) => {
   const dir = tempDir(t);
   const started = path.join(dir, "started");
@@ -705,6 +844,21 @@ test("a signal passed on to a check, a setup or an exec'd command ends the CLI w
   assert.match(stopped.stderr, /SIGHUP/);
   assert.equal(readFileSync(other.layout.state, "utf8"), stateText, "the start was not made");
   assert.equal(existsSync(path.join(other.layout.root, "setup.json")), false);
+
+  // a signal while services.up runs, before a check or an exec'd command: neither runs, and the CLI ends the same way
+  const services = await fixture(t, { sets: [`services=${JSON.stringify({ up: waits })}`] });
+  const run = await services.start("plan");
+  for (const args of [["check", SPEC_ID, "--kind", "quick"], ["exec", SPEC_ID, "--", "true"]]) {
+    rmSync(started, { force: true });
+    const pending = services.cli(args);
+    await until(() => existsSync(started));
+    process.emit("SIGHUP", "SIGHUP");
+    const ended = await pending;
+    assert.equal(ended.code, 129, `${args[0]}: ${ended.stderr}`);
+    assert.match(ended.stderr, /services/);
+    assert.match(ended.stderr, /SIGHUP/);
+  }
+  assert.deepEqual(listChecks(run.args.paths.runDir), [], "no check ran");
 });
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -843,6 +997,64 @@ test("a CLI that a git hook started works on the feature's worktree, not on the 
   // the checkout is as it was
   assert.equal(refs(), checkoutRefs);
   assert.equal(gitOk(["--no-optional-locks", "status", "--porcelain"], { cwd: fx.checkout, env: fx.env }), "");
+});
+
+test("two starts of two features of one repository at once both succeed", async (t) => {
+  const fx = await fixture(t);
+  const other = "20261221-pdf-export";
+  await createFeature({ home: fx.home, repo: fx.name, spec: parseSpec(specText({ id: other, title: "PDF export" }), { file: `${other}.md` }).spec, now: FIXED, env: fx.env });
+  // the owner's main moved on, so that both starts bring the clone up to it as well as make their worktrees
+  writeFileSync(path.join(fx.checkout, "later.txt"), "later\n");
+  const ownerMain = commitAll(fx.checkout, "a later commit");
+  const next = gitOk(["rev-parse", "refs/heads/factory/next"], { cwd: fx.clone, env: fx.env });
+
+  const procs = processes();
+  t.after(() => procs.cleanup());
+  const startIn = (id) =>
+    new Promise((resolve) => {
+      const child = procs.spawn(process.execPath, [CLI, "run", "start", id, "--stage", "plan", "--json"], { cwd: fx.root, env: fx.env, stdio: ["ignore", "pipe", "pipe"] });
+      const out = { stdout: "", stderr: "" };
+      child.stdout.setEncoding("utf8").on("data", (chunk) => (out.stdout += chunk));
+      child.stderr.setEncoding("utf8").on("data", (chunk) => (out.stderr += chunk));
+      child.once("close", (code) => resolve({ ...out, code }));
+    });
+  const results = await Promise.all([startIn(SPEC_ID), startIn(other)]);
+
+  for (const [id, r] of [SPEC_ID, other].map((id, index) => [id, results[index]])) {
+    assert.equal(r.code, 0, `${id}: ${r.stderr}`);
+    const args = JSON.parse(r.stdout);
+    assert.equal(args.feature.id, id);
+    assert.equal(gitOk(["-C", args.paths.worktree, "branch", "--show-current"], { env: fx.env }), `factory/feat/${id}`);
+    assert.equal(gitOk(["-C", args.paths.worktree, "rev-parse", "HEAD~1"], { env: fx.env }), next);
+    assert.equal(git(["-C", args.paths.worktree, "status", "--porcelain"], { env: fx.env }).stdout, "");
+    assert.equal(loadFeature({ home: fx.home, repo: fx.name, id }).state, "planning");
+  }
+  assert.equal(gitOk(["rev-parse", "refs/heads/main"], { cwd: fx.clone, env: fx.env }), ownerMain);
+  assert.equal(readLock({ home: fx.home, name: `clone-${fx.name}` }), null);
+});
+
+test("run start writes the clone under the clone's lock, which it takes inside the feature's", async (t) => {
+  const fx = await fixture(t);
+  const cloneMain = () => gitOk(["rev-parse", "refs/heads/main"], { cwd: fx.clone, env: fx.env });
+  const before = cloneMain();
+  writeFileSync(path.join(fx.checkout, "later.txt"), "later\n");
+  const ownerMain = commitAll(fx.checkout, "a later commit");
+  const held = await acquireLock({ home: fx.home, name: `clone-${fx.name}`, purpose: "a test holds it" });
+  let given = false;
+  t.after(() => (given ? undefined : held.release()));
+  const start = fx.start("plan");
+  // the start holds the feature's lock and waits for the clone's: the clone's main has not moved, no worktree is made
+  await until(() => readLock({ home: fx.home, name: `feature-${fx.name}-${SPEC_ID}` }) !== null);
+  await sleep(300);
+  assert.equal(cloneMain(), before, "the clone's main waits for the lock");
+  assert.equal(existsSync(fx.worktree), false, "the worktree waits for the lock");
+  assert.equal(readLock({ home: fx.home, name: `clone-${fx.name}` })?.purpose, "a test holds it");
+  await held.release();
+  given = true;
+  const { args } = await start;
+  assert.equal(cloneMain(), ownerMain);
+  assert.ok(existsSync(path.join(args.paths.worktree, ".git")));
+  assert.equal(readLock({ home: fx.home, name: `clone-${fx.name}` }), null, "the start gave the clone's lock back");
 });
 
 test("run start refuses a clone whose main cannot fast-forward, before it makes a worktree", async (t) => {

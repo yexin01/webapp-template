@@ -2,7 +2,7 @@ import path from "node:path";
 
 import { UsageError, command, emit } from "../cli.mjs";
 import { factoryHome } from "../paths.mjs";
-import { register } from "../repos.mjs";
+import { registerLocked } from "../repos.mjs";
 
 /** What `factory init` prints without --json. */
 function text({ name, actions, unchanged, dryRun }) {
@@ -24,7 +24,7 @@ export const init = command({
   async run(ctx) {
     const { positionals, values, env, cwd, now } = ctx;
     if (positionals.length !== 1) throw new UsageError("factory init needs one checkout", { hint: "run: factory init <checkout>" });
-    const result = register({
+    const result = await registerLocked({
       home: factoryHome(env),
       checkout: path.resolve(cwd, positionals[0]),
       name: values.name,

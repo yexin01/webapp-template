@@ -2,7 +2,7 @@ import path from "node:path";
 
 import { UsageError, command, emit } from "../cli.mjs";
 import { assertUsableHome, factoryHome } from "../paths.mjs";
-import { StoppedBySignal, startStage } from "../runs.mjs";
+import { endingAsSignalled, startStage } from "../runs.mjs";
 import { STAGES } from "../state.mjs";
 
 function startedText(args) {
@@ -34,15 +34,11 @@ export const start = command({
 
     const home = factoryHome(env);
     assertUsableHome(home, { home: env.HOME || undefined });
-    try {
+    // a setup command that a signal stopped ends the CLI as the signal would have ended it
+    return endingAsSignalled(io, async () => {
       const { args } = await startStage({ home, id: positionals[0], repo: values.repo, stage: values.stage, sessionId: values.session ?? null, now, env });
       emit(ctx, args, startedText);
       return 0;
-    } catch (error) {
-      // a setup command that a signal stopped: the CLI ends as the signal would have ended it
-      if (!(error instanceof StoppedBySignal)) throw error;
-      io.stderr.write(`factory: ${error.message}\n`);
-      return error.exitCode;
-    }
+    });
   },
 });

@@ -2,7 +2,7 @@ import { constants as osConstants } from "node:os";
 
 import { UsageError, command, emit } from "../cli.mjs";
 import { assertUsableHome, factoryHome } from "../paths.mjs";
-import { CHECK_KINDS, checkStage, signalOf } from "../runs.mjs";
+import { CHECK_KINDS, checkStage, endingAsSignalled, signalOf } from "../runs.mjs";
 
 function checkText(record) {
   const end = [record.exitCode === null ? null : `exit ${record.exitCode}`, record.signal].filter((part) => part !== null).join(", ");
@@ -23,7 +23,7 @@ export const check = command({
     repo: { type: "string" },
   },
   async run(ctx) {
-    const { positionals, values, env, now } = ctx;
+    const { positionals, values, env, now, io } = ctx;
     const usage = { hint: `run: factory check <id> --kind ${CHECK_KINDS.join("|")}` };
     if (positionals.length !== 1) throw new UsageError("factory check needs one feature id", usage);
     if (values.kind === undefined) throw new UsageError("factory check needs --kind, the check to run", usage);
@@ -31,11 +31,14 @@ export const check = command({
 
     const home = factoryHome(env);
     assertUsableHome(home, { home: env.HOME || undefined });
-    const record = await checkStage({ home, id: positionals[0], repo: values.repo, kind: values.kind, now, env });
-    emit(ctx, record, checkText);
-    // recorded either way; a check that a signal passed on to stopped ends the CLI as the signal would have
-    const signal = signalOf(record);
-    if (signal !== null) return 128 + osConstants.signals[signal];
-    return record.status === "pass" ? 0 : 1;
+    // a signal passed on to services.up, before the check, ends the CLI as the signal would have ended it
+    return endingAsSignalled(io, async () => {
+      const record = await checkStage({ home, id: positionals[0], repo: values.repo, kind: values.kind, now, env });
+      emit(ctx, record, checkText);
+      // recorded either way; a check that a signal passed on to stopped ends the CLI as the signal would have
+      const signal = signalOf(record);
+      if (signal !== null) return 128 + osConstants.signals[signal];
+      return record.status === "pass" ? 0 : 1;
+    });
   },
 });

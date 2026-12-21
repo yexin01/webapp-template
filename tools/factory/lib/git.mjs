@@ -7,7 +7,8 @@
  * Every function that only reads runs `git --no-optional-locks`: a plain `git status` rewrites `.git/index` to
  * refresh it, and the owner's checkout is never touched, so a read there must not be the first write. The functions
  * take `env` in their last argument (the CLI passes its own; the default is the process's), so that a test can run
- * git with its configuration isolated.
+ * git with its configuration isolated. Every call reads the commits as they are stored, whatever replace refs or
+ * grafts the repository has (see AS_STORED).
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
@@ -19,6 +20,15 @@ import { FactoryError } from "./cli.mjs";
 const MAIN_BRANCHES = ["main", "master", "trunk"];
 /** The most output of one git command we keep (a log of a long branch is large; the default of 1 MiB is too little). */
 const MAX_OUTPUT = 256 * 1024 * 1024;
+/**
+ * What every git call runs with, whatever its environment. A replace ref changes what a commit holds and a graft
+ * which commits are its parents, for any git that reads them, and anyone who can write the clone can make them (an
+ * agent in a worktree shares its refs and its `info/`): with these, the factory's git ignores both and reads the
+ * commits as they are stored. Git warns that a graft file is deprecated whenever it reads one, `/dev/null` included,
+ * so that warning is turned off (with `-c`, which every version of git takes): it would stand first in every error.
+ */
+const AS_STORED = { GIT_NO_REPLACE_OBJECTS: "1", GIT_GRAFT_FILE: "/dev/null" };
+const AS_STORED_ARGS = ["-c", "advice.graftFileDeprecated=false"];
 
 /** A git command that exited with a status other than 0. `status` and `stderr` are what it returned. */
 export class GitError extends FactoryError {
@@ -33,10 +43,17 @@ export class GitError extends FactoryError {
 /**
  * Runs `git <args>` in `cwd` (the current folder when not given) and returns `{status, stdout, stderr}`, whatever
  * the status is; a command killed by a signal has status -1. `raw` gives stdout as a Buffer, for bytes that are not
- * text. Git that cannot be started, or a `cwd` that is not there, is a FactoryError.
+ * text. It runs with replace refs and grafts ignored (AS_STORED). Git that cannot be started, or a `cwd` that is
+ * not there, is a FactoryError.
  */
 export function git(args, { cwd, env, raw = false } = {}) {
-  const result = spawnSync("git", args, { cwd, env: env ?? process.env, encoding: raw ? "buffer" : "utf8", maxBuffer: MAX_OUTPUT, stdio: ["ignore", "pipe", "pipe"] });
+  const result = spawnSync("git", [...AS_STORED_ARGS, ...args], {
+    cwd,
+    env: { ...(env ?? process.env), ...AS_STORED },
+    encoding: raw ? "buffer" : "utf8",
+    maxBuffer: MAX_OUTPUT,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   if (result.error) {
     if (result.error.code === "ENOENT" && cwd !== undefined && !existsSync(cwd)) throw new FactoryError(`${cwd} does not exist`);
     throw new FactoryError(`git could not be run: ${result.error.message}`, { hint: "install git, and make sure it is on PATH" });

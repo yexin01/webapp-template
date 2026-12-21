@@ -90,6 +90,31 @@ scenario("a child that ended in time is not timed out because what it left behin
   assert.equal(result.exitCode, 0);
 });
 
+scenario("with leaveRunning, what a child that ends in time started stays; a timeout or a signal passed on still stops its group", async (procs, dir) => {
+  const kept = path.join(dir, "kept");
+  const result = await superviseGroup({ child: shell(procs, `${heartbeat(kept)} & ${untilBeating(kept)}`), graceMs: 500, leaveRunning: true });
+  assert.deepEqual(result, { exitCode: 0, signal: null, timedOut: false, forwarded: null });
+  const size = statSync(kept).size;
+  await sleep(300);
+  assert.ok(statSync(kept).size > size, "the job runs on after the child ended (the scenario stops it)");
+
+  const late = path.join(dir, "late");
+  const timed = await superviseGroup({ child: shell(procs, `${heartbeat(late)} & wait`), graceMs: 500, timeoutMs: 300, leaveRunning: true });
+  assert.equal(timed.timedOut, true);
+  const lateSize = statSync(late).size;
+  await sleep(300);
+  assert.equal(statSync(late).size, lateSize, "a timeout stops the job too");
+
+  const signalled = path.join(dir, "signalled");
+  const running = superviseGroup({ child: shell(procs, `${heartbeat(signalled)} & wait`), graceMs: 500, leaveRunning: true });
+  await until(() => existsSync(signalled) && statSync(signalled).size > 0);
+  process.emit("SIGHUP", "SIGHUP");
+  assert.equal((await running).forwarded, "SIGHUP");
+  const signalledSize = statSync(signalled).size;
+  await sleep(300);
+  assert.equal(statSync(signalled).size, signalledSize, "a signal passed on stops the job too");
+});
+
 scenario("a signal this process gets while the child runs is passed on to its group", async (procs, dir) => {
   const started = path.join(dir, "started");
   const before = handlerCounts();

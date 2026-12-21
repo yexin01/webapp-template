@@ -410,3 +410,32 @@ test("what isDirty, trailerCommits, changedFiles and removeWorktree read does no
   removeWorktree({ clone: dir, dir: wt, force: true, env: hostile });
   assert.equal(existsSync(wt), false);
 });
+
+test("a replace ref or a graft in the repository changes nothing that the factory's git reads, and adds nothing to its stderr", (t) => {
+  const { dir } = repoIn(t, { "x.txt": "1\n" });
+  const first = headOf(dir, { env });
+  write(dir, "x.txt", "2\n");
+  commitAll(dir, "feat: two\n\nFactory-Task: T1");
+  const second = headOf(dir, { env });
+  write(dir, "x.txt", "3\n");
+  const third = commitAll(dir, "feat: three");
+  /** git as anyone else runs it, with the repository's replace refs and grafts in effect. */
+  const plain = (...args) => spawnSync("git", args, { cwd: dir, env, encoding: "utf8" });
+
+  // a replace ref that gives the last commit the tree of the first
+  const fake = plain("commit-tree", plain("rev-parse", `${first}^{tree}`).stdout.trim(), "-p", second, "-m", "feat: three").stdout.trim();
+  assert.equal(plain("replace", third, fake).status, 0);
+  assert.equal(plain("show", "HEAD:x.txt").stdout, "1\n", "git that reads replace refs sees the replacement");
+  assert.equal(fileAt({ dir, rev: "HEAD", file: "x.txt", env }).toString(), "3\n");
+  assert.deepEqual(changedFiles({ dir, from: second, to: "HEAD", env }), ["x.txt"]);
+  assert.equal(plain("replace", "-d", third).status, 0);
+
+  // a graft that makes the first commit the parent of the last, which takes the second and its trailer out of the history
+  writeFileSync(path.join(dir, ".git", "info", "grafts"), `${third} ${first}\n`);
+  const grafted = plain("log", "--format=%s", `${first}..HEAD`);
+  assert.equal(grafted.stdout.trim(), "feat: three", "git that reads grafts follows them");
+  assert.match(grafted.stderr, /graft/, "and says that grafts are deprecated");
+  assert.deepEqual([...trailerCommits({ dir, base: first, key: "Factory-Task", env }).keys()], ["T1"]);
+  const read = git(["log", "--format=%s", `${first}..HEAD`], { cwd: dir, env });
+  assert.deepEqual([read.status, read.stdout.trim().split("\n"), read.stderr], [0, ["feat: three", "feat: two"], ""]);
+});
