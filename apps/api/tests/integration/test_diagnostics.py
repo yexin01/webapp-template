@@ -13,16 +13,22 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from app.kernel.errors import ForbiddenError
 from app.kernel.infrastructure.config import AppEnv
 from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.ports import ConnectionDescription
 from app.kernel.tenancy import Role
-from app.modules.billing.domain import PortalConfiguration
-from app.modules.billing.ports import PriceDescription
+from app.modules.billing.domain import PortalConfiguration  # pack:stripe
+from app.modules.billing.ports import PriceDescription  # pack:stripe
 from app.modules.identity.domain import ExternalMembership
 from app.settings import Settings
-from tests.conftest import PRICE_MONTHLY, PRICE_YEARLY, PRODUCT_PRO, Harness, grant_to_administrator, superuser_query
+from tests.conftest import (
+    PRICE_MONTHLY,  # pack:stripe
+    PRICE_YEARLY,  # pack:stripe
+    PRODUCT_PRO,  # pack:stripe
+    Harness,
+    grant_to_administrator,
+    superuser_query,
+)
 from tests.integration.test_email_check import FakeEmailSender  # pack:resend
 
 pytestmark = pytest.mark.db
@@ -33,7 +39,7 @@ PUBLISHABLE = "pk_test_" + base64.b64encode(b"example.clerk.accounts.dev$").deco
 SECRETS = {
     "clerk_secret_key": "sk_test_" + "c" * 30,
     "clerk_webhook_signing_secret": "whsec_" + "w" * 30,
-    "stripe_secret_key": "sk_test_" + "s" * 30,
+    "stripe_secret_key": "sk_test_" + "s" * 30,  # pack:stripe
     "llm_api_key": "llm-" + "k" * 30,  # pack:llm
     "resend_api_key": "re_" + "r" * 30,  # pack:resend
     "sentry_dsn": "https://" + "d" * 32 + "@o1.ingest.sentry.invalid/2",  # pack:sentry
@@ -43,7 +49,7 @@ SANDBOX = {
     **OPERATORS,
     "clerk_publishable_key": PUBLISHABLE,
     "clerk_authorized_parties": "http://localhost:3000",
-    "billing_mode": "sandbox",
+    "billing_mode": "sandbox",  # pack:stripe
     "email_mode": "sandbox",  # pack:resend
     "email_from": "Example <noreply@example.com>",  # pack:resend
     "llm_mode": "sandbox",  # pack:llm
@@ -65,6 +71,7 @@ class FakeErrorReporter:
         return self.event_id
 
 
+# pack:stripe:start
 def _price(price_id: str, interval: str, **kwargs: Any) -> PriceDescription:
     values: dict[str, Any] = {
         "price_id": price_id,
@@ -94,15 +101,28 @@ def _portal(**kwargs: Any) -> PortalConfiguration:
     return PortalConfiguration(**values)
 
 
-@pytest.fixture
-def sandbox(make_harness: Callable[..., Harness]) -> Callable[..., Harness]:
+def _stripe_configured(h: Harness) -> None:
+    """Stripe's fake as a sandbox that ``pnpm setup:stripe`` set up: both prices, and the Customer Portal."""
+    h.billing.set_price(_price(PRICE_MONTHLY, "month"))
+    h.billing.set_price(_price(PRICE_YEARLY, "year"))
+    h.billing.set_portal(_portal())
+
+
+# pack:stripe:end
+# What each pack's fake provider holds before a check runs: one entry per line, each with its pack.
+CONFIGURED: list[Callable[[Harness], None]] = [
+    _stripe_configured,  # pack:stripe
+]
+
+
+@pytest.fixture(name="sandbox")
+def sandbox_fixture(make_harness: Callable[..., Harness]) -> Callable[..., Harness]:
     def factory(settings: dict[str, Any] | None = None, **overrides: Any) -> Harness:
         overrides.setdefault("error_reporter", FakeErrorReporter())
         overrides.setdefault("email_sender", FakeEmailSender())  # pack:resend
         h = make_harness({**SANDBOX, **(settings or {})}, **overrides)
-        h.billing.set_price(_price(PRICE_MONTHLY, "month"))
-        h.billing.set_price(_price(PRICE_YEARLY, "year"))
-        h.billing.set_portal(_portal())
+        for configure in CONFIGURED:
+            configure(h)
         return h
 
     return factory
@@ -135,7 +155,7 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
     assert modes == {
         "database": "local",
         "identity": "sandbox",
-        "billing": "sandbox",
+        "billing": "sandbox",  # pack:stripe
         "email": "sandbox",  # pack:resend
         "llm": "sandbox",  # pack:llm
         "analytics": "sandbox",  # pack:posthog
@@ -166,7 +186,7 @@ def test_non_operators_cannot_see_or_run_diagnostics(make_harness: Callable[...,
 def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness: Harness) -> None:
     h = operator_harness
     for key in (
-        "billing",
+        "billing",  # pack:stripe
         "llm",  # pack:llm
         "identity",
         "analytics",  # pack:posthog
@@ -175,7 +195,7 @@ def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness:
         body = check(h, key)
         assert body["outcome"] == "skipped", key
         assert body["mode"] in ("mock", "disabled")
-    assert h.billing.calls == []
+    assert h.billing.calls == []  # pack:stripe
     assert h.analytics.events == []
 
 
@@ -297,166 +317,6 @@ def test_identity_check_reports_directory_outage(sandbox: Callable[..., Harness]
     assert body["error_code"] == "dependency_unavailable"
 
 
-def test_billing_check_verifies_both_prices(sandbox: Callable[..., Harness]) -> None:
-    h = sandbox()
-    body = check(h, "billing")
-    assert body["outcome"] == "passed", body
-    assert "monthly (month, eur)" in body["summary"]
-    assert "yearly (year, eur)" in body["summary"]
-
-
-@pytest.mark.parametrize(
-    ("monthly", "expected"),
-    [
-        ({"recurring_interval": "year"}, "bills every year, expected every month"),
-        ({"active": False}, "archived"),
-        ({"livemode": True}, "belongs to live mode"),
-        ({"currency": "usd"}, "different currencies"),
-    ],
-)
-def test_billing_check_flags_misconfigured_prices(
-    sandbox: Callable[..., Harness], monthly: dict[str, Any], expected: str
-) -> None:
-    h = sandbox()
-    h.billing.set_price(_price(PRICE_MONTHLY, "month", **monthly))
-    body = check(h, "billing")
-    assert body["outcome"] == "failed"
-    assert body["error_code"] == "price_mismatch"
-    assert expected in body["summary"]
-
-
-def test_billing_check_names_the_product_a_price_belongs_to_when_it_is_not_the_pro_product(
-    sandbox: Callable[..., Harness],
-) -> None:
-    """The owner can copy the product ID from the message into STRIPE_PRODUCT_PRO."""
-    h = sandbox()
-    h.billing.set_price(_price(PRICE_MONTHLY, "month", product_id="prod_other"))
-    body = check(h, "billing")
-    assert body["outcome"] == "failed"
-    assert body["error_code"] == "price_mismatch"
-    assert f"Monthly price belongs to product prod_other, but STRIPE_PRODUCT_PRO is {PRODUCT_PRO}" in body["summary"]
-    assert "Yearly price belongs to" not in body["summary"]
-
-
-def test_billing_check_names_each_price_that_belongs_to_another_product(sandbox: Callable[..., Harness]) -> None:
-    h = sandbox()
-    h.billing.set_price(_price(PRICE_MONTHLY, "month", product_id="prod_a"))
-    h.billing.set_price(_price(PRICE_YEARLY, "year", product_id=None))
-    summary = check(h, "billing")["summary"]
-    assert f"Monthly price belongs to product prod_a, but STRIPE_PRODUCT_PRO is {PRODUCT_PRO}" in summary
-    assert f"Yearly price belongs to product ?, but STRIPE_PRODUCT_PRO is {PRODUCT_PRO}" in summary
-
-
-def test_billing_check_passes_with_the_portal_verified_and_the_webhook_not_checked(
-    sandbox: Callable[..., Harness],
-) -> None:
-    h = sandbox()
-    body = check(h, "billing")
-    assert body["outcome"] == "passed", body
-    assert "Customer Portal default configuration matches DEC-010" in body["summary"]
-    assert "Webhook endpoint and signing secret: not checked" in body["summary"]
-    assert "describe_portal" in h.billing.calls
-
-
-@pytest.mark.parametrize(
-    ("portal", "expected"),
-    [
-        (None, "no default Customer Portal configuration"),
-        (_portal(payment_method_update=False), "update their payment method"),
-        (_portal(invoice_history=False), "invoice history"),
-        (_portal(cancel_mode="immediately"), "cancels immediately"),
-        (_portal(cancel_enabled=False), "does not let customers cancel"),
-        (_portal(switch_enabled=False), "switch between the Pro prices"),
-        (_portal(switch_prices=frozenset({PRICE_MONTHLY})), f"cannot switch to the pro_yearly price {PRICE_YEARLY}"),
-        (
-            _portal(switch_prices=frozenset({PRICE_MONTHLY, PRICE_YEARLY, "price_extra"})),
-            "also offers price_extra, which checkout does not sell",
-        ),
-    ],
-)
-def test_billing_check_flags_a_portal_that_departs_from_the_policy(
-    sandbox: Callable[..., Harness], portal: PortalConfiguration | None, expected: str
-) -> None:
-    h = sandbox()
-    h.billing.set_portal(portal)
-    body = check(h, "billing")
-    assert body["outcome"] == "failed"
-    assert body["error_code"] == "portal_mismatch"
-    assert expected in body["summary"]
-
-
-def test_billing_check_reports_prices_and_portal_together(sandbox: Callable[..., Harness]) -> None:
-    h = sandbox()
-    h.billing.set_price(_price(PRICE_MONTHLY, "month", active=False))
-    h.billing.set_portal(_portal(invoice_history=False))
-    body = check(h, "billing")
-    assert body["error_code"] == "price_mismatch"
-    assert "archived" in body["summary"]
-    assert "invoice history" in body["summary"]
-
-
-def test_billing_check_says_so_when_the_key_cannot_read_the_portal(sandbox: Callable[..., Harness]) -> None:
-    """A restricted key without portal access still verifies the prices; the portal is reported as not checked."""
-    h = sandbox()
-    h.billing.set_portal(ForbiddenError("The Stripe API key cannot read Customer Portal configurations."))
-    body = check(h, "billing")
-    assert body["outcome"] == "passed"
-    assert "Customer Portal: not checked" in body["summary"]
-
-
-def test_billing_check_reads_subscriptions_and_says_so(sandbox: Callable[..., Harness]) -> None:
-    h = sandbox()
-    body = check(h, "billing")
-    assert body["outcome"] == "passed", body
-    assert "Subscriptions readable" in body["summary"]
-    assert "check_subscriptions_readable" in h.billing.calls
-
-
-def test_billing_check_says_it_does_not_test_write_access_to_subscriptions(sandbox: Callable[..., Harness]) -> None:
-    """A key that reads subscriptions passes, and ending a deleted user's subscription needs more: a PASS that said
-    nothing would let the first deletion be where a missing permission is found (BILL-16)."""
-    h = sandbox()
-    body = check(h, "billing")
-    assert body["outcome"] == "passed", body
-    assert (
-        "Write access to Subscriptions, which BILLING_ON_USER_DELETED needs to end a deleted user's subscription, "
-        "is not checked." in body["summary"]
-    )
-    written = [call for call in h.billing.calls if call.startswith(("cancel_", "expire_"))]
-    assert written == [], "the check wrote to Stripe"
-
-
-def test_billing_check_fails_when_the_key_cannot_read_subscriptions(sandbox: Callable[..., Harness]) -> None:
-    """A restricted key can retrieve prices and still fail every synchronization (503): found here, not by a user."""
-    h = sandbox()
-    h.billing.refuse_subscriptions_access(ForbiddenError("The Stripe API key cannot read Subscriptions."))
-    body = check(h, "billing")
-    assert body["outcome"] == "failed"
-    assert body["error_code"] == "permission_denied"
-    assert "cannot read Subscriptions" in body["summary"]
-    assert "Subscriptions readable" not in body["summary"]
-
-
-def test_billing_check_reports_a_missing_permission_with_the_price_and_portal_problems(
-    sandbox: Callable[..., Harness],
-) -> None:
-    h = sandbox()
-    h.billing.refuse_subscriptions_access(ForbiddenError())
-    h.billing.set_price(_price(PRICE_MONTHLY, "month", active=False))
-    h.billing.set_portal(_portal(invoice_history=False))
-    body = check(h, "billing")
-    assert body["error_code"] == "price_mismatch"  # the first kind of problem names the failure
-    for expected in ("archived", "invoice history", "cannot read Subscriptions"):
-        assert expected in body["summary"]
-
-
-def test_billing_check_reports_unknown_price(sandbox: Callable[..., Harness]) -> None:
-    h = sandbox({"stripe_price_pro_yearly": "price_missing"})
-    body = check(h, "billing")
-    assert body["outcome"] == "failed"
-    assert body["error_code"] == "invalid_request"
-
-
 def audit_rows(h: Harness) -> list[tuple[Any, ...]]:
     return superuser_query(
         h.database_url,
@@ -574,10 +434,10 @@ def test_diagnostics_default_off_in_production_only() -> None:
     def s(**kw: Any) -> Settings:
         return Settings.model_construct(**kw)
 
-    prod_default = s(app_env=AppEnv.PRODUCTION, diagnostics_enabled=None)
-    assert diagnostics_active(prod_default, prod_default) is False
-    prod_on = s(app_env=AppEnv.PRODUCTION, diagnostics_enabled=True)
-    assert diagnostics_active(prod_on, prod_on) is True
+    production_default = s(app_env=AppEnv.PRODUCTION, diagnostics_enabled=None)
+    assert diagnostics_active(production_default, production_default) is False
+    production_on = s(app_env=AppEnv.PRODUCTION, diagnostics_enabled=True)
+    assert diagnostics_active(production_on, production_on) is True
     for env in (AppEnv.LOCAL, AppEnv.PREVIEW, AppEnv.TEST):
         other = s(app_env=env, diagnostics_enabled=None)
         assert diagnostics_active(other, other) is True

@@ -104,8 +104,11 @@ _DROPPED_DATA = re.compile(r"(?:http|url)\.(?:query|fragment)|user\..+")
 # Span and breadcrumb data holding a URL or a request target.
 _URL_DATA = frozenset({"url", "http.url", "http.target", "url.full", "url.path"})
 # A path segment shaped like a provider's ID: a short lower-case prefix, then 10 or more letters and digits
-# (user_2abc..., org_..., cus_..., price_..., and cs_test_... for a Checkout Session). Any such segment goes, so
-# an ID of a kind nobody listed does not get through. The outgoing Clerk and Stripe calls carry their IDs in the path.
+# (user_2abc... and org_... for Clerk). Any such segment goes, so an ID of a kind nobody listed does not get through.
+# The outgoing provider calls carry their IDs in the path.
+# pack:stripe:start
+# Stripe's are cus_..., price_..., and cs_test_... for a Checkout Session.
+# pack:stripe:end
 _ID_SEGMENT = re.compile(r"(?<=/)[a-z]{2,6}_(?:(?:test|live)_)?[A-Za-z0-9]{10,}(?![A-Za-z0-9_])")
 # The scheme and host of an absolute URL.
 _ORIGIN = re.compile(r"[a-z][a-z0-9+.-]*://[^/]*", re.IGNORECASE)
@@ -115,7 +118,7 @@ LOG_EVENT_INTERVAL_SECONDS = 60.0
 _LOG_EVENT_KEYS = 256
 # Log fields that name internal things an operator searches by: Sentry searches tags, not ``extra``.
 _TAGGED_FIELDS = ("job", "event_type", "handler", "error_code")
-# What a copied value may look like: an internal name (``drain-outbox``, ``billing.entitlement_changed``).
+# What a copied value may look like: an internal name (``drain-outbox``, ``identity.user_deleted``).
 _TAG_VALUE = re.compile(r"[A-Za-z0-9_.:-]{1,100}")
 # The name of a request no route matched (OBS-02). The SDK names such a request after its URL (source "url"), whose
 # path holds whatever the caller sent: a scanner's probe, a token in a link. Neither redaction nor the {id} rule can
@@ -548,7 +551,7 @@ def sentry_options(settings: SentryConfiguration) -> dict[str, Any]:
         "traces_sampler": None if settings.sentry_traces_sample_rate else _never_sample,
         # Spans then travel only inside transactions, which before_send_transaction scrubs.
         "trace_lifecycle": "static",
-        # No outgoing call to a provider (Clerk, Stripe, any other) carries sentry-trace or baggage: they hold the
+        # No outgoing call to a provider (Clerk, or any other) carries sentry-trace or baggage: they hold the
         # release, environment, trace ID and route names, and no provider has a use for them.
         "trace_propagation_targets": [],
         "before_send": before_send(ErrorThrottle(LOG_EVENT_INTERVAL_SECONDS, _LOG_EVENT_KEYS)),

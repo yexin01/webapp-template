@@ -25,7 +25,6 @@ from app.kernel.errors import (
     ConflictError,
     DependencyUnavailableError,
     DomainError,
-    EntitlementRequiredError,
     InvalidRequestError,
     NotConfiguredError,
 )
@@ -42,6 +41,7 @@ from app.modules.billing.domain import (
     CheckoutBlock,
     EntitlementChanged,
     EntitlementDecision,
+    EntitlementRequiredError,
     PlanKey,
     PriceCatalog,
     SubscriptionSnapshot,

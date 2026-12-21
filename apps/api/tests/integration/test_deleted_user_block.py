@@ -3,12 +3,12 @@
 Clerk reports ``user.deleted``. Processing it removes the user's memberships, as before, and marks the user
 (``app.users.deleted_at``). A token issued before the deletion verifies offline until it expires (a session token for
 about a minute), so the mark is what refuses it: its context gets 401 wherever it is resolved, on every route, so it
-reads and writes no application data, and opens no Checkout Session and no Stripe customer (the billing effect the
-owner approved). What is answered before a context is resolved is answered as for any token: the rate limits, which
+reads and writes no application data, and calls no provider on the user's behalf: no payment customer and no checkout
+(the effect on payments the owner approved). What is answered before a context is resolved is answered as for any token: the rate limits, which
 count requests by Clerk user ID. No membership event and no membership read gives the user a row or a membership
 again. The mark erases nothing (DEC-004).
 
-Evidence: mocked (tokens, the membership directory, Stripe), local (PostgreSQL).
+Evidence: mocked (tokens, the membership directory, the providers), local (PostgreSQL).
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.identity.adapters.repository import PgIdentityRepository
 from app.modules.identity.domain import ExternalMembership, UserRecord
 from tests.conftest import Harness, superuser_query
-from tests.integration.test_billing import start_checkout
+from tests.integration.test_billing import start_checkout  # pack:stripe
 from tests.integration.test_membership_reconcile import migrate_before
 from tests.integration.test_platform import SVIX_SECRET, clerk_send
 from tests.integration.test_rls import as_role, as_role_rolled_back
@@ -91,8 +91,7 @@ def refused(response: httpx.Response) -> None:
 
 def test_a_deleted_users_remaining_session_token_is_refused_everywhere(make_harness: Make) -> None:
     """Before the deletion the token reads, writes and reaches the organization; after it, the same token gets 401 for
-    each, and the checkout neither makes a Stripe customer nor opens a Checkout Session. What the user made is kept:
-    the mark erases nothing."""
+    each, and calls no provider on the user's behalf. What the user made is kept: the mark erases nothing."""
     h = world(make_harness)
     alice = h.login("user_alice")
     h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
@@ -106,13 +105,13 @@ def test_a_deleted_users_remaining_session_token_is_refused_everywhere(make_harn
         h.client.get("/api/v1/me", headers=alice),
         h.client.post("/api/v1/projects", json={"name": "after"}, headers=alice),
         h.client.get(f"/api/v1/orgs/{ACME}/projects", headers=alice),
-        start_checkout(h, alice),
+        start_checkout(h, alice),  # pack:stripe
         h.client.get("/api/v1/me", headers=h.login("user_alice")),  # any token that names the user
     ]
     for response in after:
         refused(response)
         assert response.headers["www-authenticate"] == "Bearer"
-    assert (h.billing.customer_requests, h.billing.checkout_requests, h.billing.calls) == ([], [], [])
+    assert (h.billing.customer_requests, h.billing.checkout_requests, h.billing.calls) == ([], [], [])  # pack:stripe
     assert superuser_query(h.database_url, "SELECT name FROM app.projects") == [("kept",)]
 
 
@@ -203,7 +202,7 @@ def test_a_user_the_app_never_saw_is_marked_so_that_nothing_provisions_them(make
     assert delete(h, "user_never", msg_id="msg_never_again") == "processed"  # another event for the same deletion
 
     assert (marks(h), memberships_of(h, "user_never"), h.directory.calls) == ({"user_never": deleted_at}, 0, 0)
-    assert h.billing.calls == []
+    assert h.billing.calls == []  # pack:stripe
 
 
 def test_a_deletion_that_races_the_users_first_request_marks_the_row_that_request_made(
@@ -211,7 +210,7 @@ def test_a_deletion_that_races_the_users_first_request_marks_the_row_that_reques
 ) -> None:
     """The webhook finds no row for the user, and the user's first request makes one, and stores a membership, before
     the webhook writes its mark-only row. That insert then does nothing, and the webhook reads the row again and handles
-    the user as one it knew: marked, the membership removed, the event recorded (billing ends what the user left), and
+    the user as one it knew: marked, the membership removed, the event recorded (the modules end what the user left), and
     the token refused. Were the row not read again, the user would stay unmarked and keep the membership, while the
     event is stored as processed and never retried."""
     h = world(make_harness)
@@ -302,9 +301,10 @@ def test_a_user_who_was_not_deleted_is_unaffected(make_harness: Make) -> None:
     assert h.client.get("/api/v1/me", headers=bob).status_code == 200
     assert h.client.post("/api/v1/projects", json={"name": "bob's"}, headers=bob).status_code == 201
     assert h.client.get(f"/api/v1/orgs/{ACME}/projects", headers=bob).status_code == 200
-    assert start_checkout(h, bob).status_code == 200
+    assert start_checkout(h, bob).status_code == 200  # pack:stripe
     assert membership_event(h, "user_bob") == "processed"
-    assert (len(h.billing.checkout_requests), memberships_of(h, "user_bob")) == (1, 1)
+    assert memberships_of(h, "user_bob") == 1
+    assert len(h.billing.checkout_requests) == 1  # pack:stripe
     assert marks(h) == {"user_alice": h.clock.now(), "user_bob": None}
 
 

@@ -2,14 +2,14 @@
 
 A dependency or configuration failure is a ``DomainError`` mapped to 503. Sentry's logging
 integration turns only ERROR records into events and its Starlette hook captures only exceptions
-with a ``status_code``, so these failures (a revoked Stripe key, a Clerk outage) used to leave no
-event at all (mocked: a capturing transport, a loopback Stripe stub).
+with a ``status_code``, so these failures (a revoked provider key, a Clerk outage) used to leave no
+event at all (mocked: a capturing transport, and loopback stubs of the providers).
 """
 
 from __future__ import annotations
 
-import json
-import uuid
+import json  # pack:stripe
+import uuid  # pack:stripe
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -34,17 +34,19 @@ from app.kernel.http.app import build_fastapi
 from app.kernel.infrastructure import sentry as adapter
 from app.kernel.infrastructure.observability import ErrorThrottle
 from app.kernel.infrastructure.sentry import sentry_options
-from app.modules.billing.adapters.stripe import StripeBillingProvider
-from app.modules.billing.domain import PlanKey, PriceCatalog
+from app.modules.billing.adapters.stripe import StripeBillingProvider  # pack:stripe
+from app.modules.billing.domain import PlanKey, PriceCatalog  # pack:stripe
 from tests.conftest import make_settings
-from tests.stub_server import stub_server
+from tests.stub_server import stub_server  # pack:stripe
 
 DSN = "https://public@o0.ingest.example/0"
+# pack:stripe:start
 STRIPE_KEY = "sk_" + "live_CANARY1234567890"
 TOKEN = "CANARYBEARER0987654321"
 QUERY_SECRET = "CANARYQUERY42"
 CANARIES = [STRIPE_KEY, TOKEN, QUERY_SECRET]
 CATALOG = PriceCatalog({PlanKey.PRO_MONTHLY: "price_m", PlanKey.PRO_YEARLY: "price_y"})
+# pack:stripe:end
 
 
 class _Capture(Transport):
@@ -90,13 +92,9 @@ class RejectedKeyError(DomainError):
     status = 503
 
 
-def build_client(provider: StripeBillingProvider | None = None) -> TestClient:
+def build_client(*more: APIRouter) -> TestClient:
+    """An app with routes that fail in each way below, and ``more``'s."""
     router = APIRouter()
-
-    @router.get("/checkout")
-    def checkout() -> None:
-        assert provider is not None
-        provider.create_customer(uuid.uuid4())
 
     @router.get("/not-configured")
     def not_configured() -> None:
@@ -104,7 +102,7 @@ def build_client(provider: StripeBillingProvider | None = None) -> TestClient:
 
     @router.get("/provider-rejected")
     def provider_rejected() -> None:
-        raise ProviderRejectedError("Billing is not configured correctly for this Stripe account.")
+        raise ProviderRejectedError("The provider rejected the configured key.")
 
     @router.get("/conflict")
     def conflict() -> None:
@@ -116,7 +114,7 @@ def build_client(provider: StripeBillingProvider | None = None) -> TestClient:
 
     @router.get("/cause/{kind}")
     def cause(kind: str) -> None:
-        raise DependencyUnavailableError("Billing is temporarily unavailable.") from CAUSES[kind]("down")
+        raise DependencyUnavailableError("The provider is temporarily unavailable.") from CAUSES[kind]("down")
 
     @router.get("/bare")
     def bare() -> None:
@@ -126,8 +124,20 @@ def build_client(provider: StripeBillingProvider | None = None) -> TestClient:
     def bug() -> None:
         raise RuntimeError("bug")
 
-    app = build_fastapi(settings=make_settings(), title="t", routers=[router], worker_threads=4)
+    app = build_fastapi(settings=make_settings(), title="t", routers=[router, *more], worker_threads=4)
     return TestClient(SentryAsgiMiddleware(app), raise_server_exceptions=False)
+
+
+# pack:stripe:start
+def checkout_through(provider: StripeBillingProvider) -> APIRouter:
+    """A route that creates a customer through ``provider``, as checkout does."""
+    router = APIRouter()
+
+    @router.get("/checkout")
+    def checkout() -> None:
+        provider.create_customer(uuid.uuid4())
+
+    return router
 
 
 def stripe_rejects_the_key(_request: Any) -> tuple[int, dict[str, Any]]:
@@ -138,7 +148,7 @@ def stripe_rejects_the_key(_request: Any) -> tuple[int, dict[str, Any]]:
 def test_a_rejected_stripe_key_reaches_sentry_as_one_scrubbed_event_with_the_request_id(reports: Reports) -> None:
     with stub_server(stripe_rejects_the_key) as stub:
         provider = StripeBillingProvider(secret_key=STRIPE_KEY, catalog=CATALOG, api_base=stub.url)
-        response = build_client(provider).get(
+        response = build_client(checkout_through(provider)).get(
             f"/api/v1/checkout?token={QUERY_SECRET}", headers={"Authorization": f"Bearer {TOKEN}"}
         )
     assert response.status_code == 503
@@ -153,6 +163,7 @@ def test_a_rejected_stripe_key_reaches_sentry_as_one_scrubbed_event_with_the_req
     assert not [canary for canary in CANARIES if canary in json.dumps(event)]
 
 
+# pack:stripe:end
 def test_a_repeat_of_the_same_cause_is_sent_once_a_minute(reports: Reports) -> None:
     client = build_client()
     assert client.get("/api/v1/cause/pool").status_code == 503

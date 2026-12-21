@@ -36,7 +36,51 @@ export const PACKS = [
     job: "Free and Pro subscriptions",
     provider: "Stripe",
     keys: "STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY",
-    identifiers: /stripe|billing/i,
+    // The billing module (Stripe's adapters, the entitlement error, the probe, the setup command's work), its tables
+    // and their migrations, and the tests of billing and of Stripe, the sandbox suite among them.
+    owns: [
+      "apps/api/app/modules/billing/",
+      "apps/api/tests/sandbox/",
+      "apps/api/tests/integration/test_billing.py",
+      "apps/api/tests/integration/test_billing_constraints.py",
+      "apps/api/tests/integration/test_billing_outbox.py",
+      "apps/api/tests/integration/test_billing_query_counts.py",
+      "apps/api/tests/integration/test_billing_rls.py",
+      "apps/api/tests/integration/test_billing_security.py",
+      "apps/api/tests/integration/test_stripe_check.py",
+      "apps/api/tests/integration/test_stripe_perf_harness.py",
+      "apps/api/tests/integration/test_org_entitlements.py",
+      "apps/api/tests/integration/test_user_deleted.py",
+      "apps/api/tests/unit/test_billing_settings.py",
+      "apps/api/tests/unit/test_diagnostics_adapters.py",
+      "apps/api/tests/unit/test_entitlements.py",
+      "apps/api/tests/unit/test_portal_policy.py",
+      "apps/api/tests/unit/test_price_catalog.py",
+      "apps/api/tests/unit/test_stripe_adapter.py",
+      "apps/api/tests/unit/test_stripe_doctor.py",
+      "apps/api/tests/unit/test_stripe_event_docs.py",
+      "apps/api/tests/unit/test_stripe_setup.py",
+      "apps/api/tests/unit/test_stripe_test_helpers.py",
+      "apps/api/tests/unit/test_stripe_webhooks.py",
+      "apps/api/tests/unit/test_webhook_windows.py",
+      "supabase/migrations/20261014000003_billing_reconciliation.sql",
+      "supabase/migrations/20261030000020_billing_checkout_sessions.sql",
+      "supabase/migrations/20261031000070_billing_customer_relink.sql",
+    ],
+    python: ["stripe"],
+    // The reconcile-billing job's schedule: Vercel runs the crons of the root vercel.json, which lists the registered jobs.
+    // The shared configuration cases of billing's own settings.
+    edits: [
+      { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/reconcile-billing" } },
+      { file: "packages/contracts/config-cases.json", op: "deleteWhere", at: ["cases"], match: { pack: "stripe" } },
+    ],
+    // Stripe and billing by name, the entitlements only billing grants, Pro's routes, keys and plan values, checkout and
+    // the Customer Portal, the subscriptions billing stores, Stripe's object IDs and restricted keys, and the pack's
+    // requirements and decisions (BILL-*, DEC-002, DEC-010, DEC-013). Never a bare plan, subscription, checkout or Pro: the
+    // kernel's event subscriptions, a migration plan, a repository checkout and Vercel's Pro plan are core, and so are the
+    // key prefixes Clerk and Svix share with Stripe (sk_test_, whsec_).
+    identifiers:
+      /stripe|billing|entitle(?!ments-contacts)|(?<![a-z])pro_(?:monthly|yearly|insight|features?)|_pro\b|\bProInsight\b|\bPlan\.(?:PRO|FREE)\b|\/pro\b|"pro"(?! \+)|\bPlanKey\b|\bplan_(?:key|changed)\b|\bX-Plan\b|\bPriceCatalog\b|\bprice_|checkout(?:_started|s?_per_user|[ _-]?sessions?)|\bstart_checkout\b|open_checkouts?\b|\bCheckout(?:Block|Request)\b|\bportal_|\bPortalConfiguration\b|customer portal|\bSubscription(?:Status|Snapshot)\b|\bapp\.subscriptions\b|\bsubscriptions_|(?<=_)subscriptions?\b|customer\.subscription\b|\b(?:cus|sub|prod)_\w|\b(?:cs|rk)_(?:test|live)_|\bBILL-(?:ORG-)?\d|\bDEC-0(?:02|10|13)\b/i,
   }),
   pack({
     name: "sentry",

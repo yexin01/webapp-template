@@ -6,10 +6,10 @@
   provider before access is granted (DEC-009, TEN-07). If the provider cannot
   be reached, the request fails closed. Provider reads are bounded per
   instance, and concurrent requests of one user share a read.
-- ``IdentitySyncService`` applies identity webhooks. Like billing webhooks,
-  they are triggers: membership events cause a re-read of the user's current
-  memberships from the provider. So out-of-order delivery cannot resurrect a
-  removed membership, and duplicates are harmless. A user's deletion marks the
+- ``IdentitySyncService`` applies identity webhooks. They are triggers:
+  membership events cause a re-read of the user's current memberships from
+  the provider. So out-of-order delivery cannot resurrect a removed
+  membership, and duplicates are harmless. A user's deletion marks the
   user, and the resolver refuses a marked user's remaining tokens (AUTH-07).
 - ``MembershipReconciler`` is the scheduled job that re-verifies stale
   mirrors, so they stay fresh even for users who are not active.
@@ -457,7 +457,7 @@ class IdentitySyncService:
                 # adopter decision (DEC-004, ADR-0002) and is not decided here: the mark erases nothing.
                 repo.mark_user_deleted(user.user_id, now)
                 repo.remove_user_memberships(user.user_id, now)
-                # Billing and others end what the user left behind, after this commits.
+                # Other modules end what the user left behind, after this commits.
                 t.record(UserDeleted(user_id=user.user_id))
             return EventStatus.PROCESSED, None
 

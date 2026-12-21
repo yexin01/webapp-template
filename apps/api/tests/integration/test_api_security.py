@@ -29,8 +29,8 @@ ACME = "org_acme"
 GLOBEX = "org_globex"
 
 
-@pytest.fixture
-def world(harness: Harness) -> dict[str, Any]:
+@pytest.fixture(name="world")
+def world_fixture(harness: Harness) -> dict[str, Any]:
     h = harness
     h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
     h.directory.set("user_bob", [ExternalMembership(ACME, Role.MEMBER), ExternalMembership(GLOBEX, Role.ADMIN)])
@@ -66,7 +66,7 @@ def test_nt03_non_member_cannot_access_org(harness: Harness, world: dict[str, An
     for path in (
         f"/api/v1/orgs/{ACME}/projects",
         f"/api/v1/orgs/{ACME}/projects?limit=100",
-        f"/api/v1/orgs/{ACME}/entitlement",
+        f"/api/v1/orgs/{ACME}/entitlement",  # pack:stripe
     ):
         r = harness.client.get(path, headers=world["carol"])
         assert r.status_code == 404, path
@@ -303,24 +303,27 @@ def test_admin_delete_succeeds_and_is_audited(harness: Harness, world: dict[str,
 
 
 def test_nt09_client_supplied_authority_fields_are_rejected(harness: Harness, world: dict[str, Any]) -> None:
-    for body in ({"name": "x", "org_id": GLOBEX}, {"name": "x", "role": "admin"}, {"name": "x", "plan": "pro"}):
+    for body in (
+        {"name": "x", "org_id": GLOBEX},
+        {"name": "x", "role": "admin"},
+        {"name": "x", "plan": "pro"},  # pack:stripe
+    ):
         r = harness.client.post("/api/v1/projects", json=body, headers=world["carol"])
         assert r.status_code == 422, body
         assert r.json()["code"] == "VALIDATION_FAILED"
         # Submitted values are never echoed back.
         assert GLOBEX not in r.text
         assert "admin" not in r.text
-    # Headers claiming identity or plan are ignored.
+    # Headers claiming identity are ignored.
+    carol = harness.client.get("/api/v1/me", headers=world["carol"]).json()
+    assert harness.client.get("/api/v1/me", headers={**world["carol"], "X-User-Id": "user_alice"}).json() == carol
+    # pack:stripe:start
+    # And so are those claiming a plan.
     r = harness.client.get(
         "/api/v1/entitlement", headers={**world["carol"], "X-User-Id": "user_alice", "X-Plan": "pro"}
     )
     assert r.json() == {"plan": "free", "context": "personal"}
-
-
-def test_nt10_redirect_and_client_claims_never_grant_pro(harness: Harness, world: dict[str, Any]) -> None:
-    r = harness.client.get("/api/v1/pro/insight?session_id=cs_forged&status=active", headers=world["carol"])
-    assert r.status_code == 403
-    assert r.json()["code"] == "ENTITLEMENT_REQUIRED"
+    # pack:stripe:end
 
 
 def test_nt11_missing_and_unknown_tokens_rejected(harness: Harness) -> None:
@@ -348,18 +351,6 @@ def test_nt11_revoked_token_rejected(harness: Harness) -> None:
     assert harness.client.get("/api/v1/me", headers=headers).status_code == 200
     harness.verifier.revoke(headers["Authorization"].split()[1])
     assert harness.client.get("/api/v1/me", headers=headers).status_code == 401
-
-
-def test_nt12_subscribers_pro_is_not_shared_with_org_members(harness: Harness, world: dict[str, Any]) -> None:
-    """DEC-002 (b): Alice's Pro covers her own actions in Acme, never Bob's (full table: test_org_entitlements)."""
-    from tests.integration.test_billing import make_pro
-
-    make_pro(harness, "user_alice")
-    assert harness.client.get(f"/api/v1/orgs/{ACME}/pro/insight", headers=world["alice"]).status_code == 200
-    r = harness.client.get(f"/api/v1/orgs/{ACME}/pro/insight", headers=world["bob"])
-    assert r.status_code == 403
-    assert r.json()["code"] == "ENTITLEMENT_REQUIRED"
-    assert harness.client.get(f"/api/v1/orgs/{ACME}/entitlement", headers=world["bob"]).json()["plan"] == "free"
 
 
 def test_real_verifier_end_to_end(make_harness: Any) -> None:

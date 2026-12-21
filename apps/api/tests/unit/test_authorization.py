@@ -23,7 +23,7 @@ from app.kernel.authorization import (
 )
 from app.kernel.errors import ForbiddenError, NotFoundError
 from app.kernel.tenancy import ContextKind, Role, TenantContext
-from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE
+from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE  # pack:stripe
 from app.modules.identity.domain import is_valid_external_org_id, role_from_external
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ
@@ -34,8 +34,8 @@ ALL = (
     PROJECT_READ,
     PROJECT_CREATE,
     PROJECT_DELETE,
-    BILLING_MANAGE,
-    PRO_FEATURE_USE,
+    BILLING_MANAGE,  # pack:stripe
+    PRO_FEATURE_USE,  # pack:stripe
     LLM_CHECK,  # pack:llm
 )
 
@@ -72,18 +72,18 @@ def test_permission_names_are_validated() -> None:
         Permission("Delete Everything", personal=True)
 
 
-def test_member_cannot_delete_or_manage_billing() -> None:
+def test_a_member_reads_and_creates_but_cannot_delete() -> None:
     ctx = org(Role.MEMBER)
     assert is_allowed(ctx, PROJECT_READ)
     assert is_allowed(ctx, PROJECT_CREATE)
     assert not is_allowed(ctx, PROJECT_DELETE)
-    assert not is_allowed(ctx, BILLING_MANAGE)
+    assert not is_allowed(ctx, BILLING_MANAGE)  # pack:stripe
 
 
-def test_admin_can_delete_but_never_manages_billing_in_org() -> None:
+def test_an_admin_can_delete_in_the_organization() -> None:
     ctx = org(Role.ADMIN)
     assert is_allowed(ctx, PROJECT_DELETE)
-    assert not is_allowed(ctx, BILLING_MANAGE)
+    assert not is_allowed(ctx, BILLING_MANAGE)  # pack:stripe
 
 
 def test_authorize_raises_forbidden() -> None:
@@ -254,7 +254,8 @@ def test_one_grant_in_the_fitting_context_is_enough() -> None:
         is_allowed(org(Role.MEMBER), PROJECT_DELETE)  # refused
         is_allowed(personal(), PROJECT_DELETE)  # granted, in the wrong context
         is_allowed(org(Role.ADMIN, "org_y"), PROJECT_DELETE)  # granted, in the wrong organization
-        is_allowed(org(Role.MEMBER), BILLING_MANAGE)  # another permission, refused
+        is_allowed(org(Role.MEMBER), Permission("thing:do", personal=False))  # another permission, refused
+        is_allowed(org(Role.MEMBER), BILLING_MANAGE)  # pack:stripe
         authorize(resolved(org(Role.ADMIN)), PROJECT_DELETE)  # granted where the path names
         return {}
 

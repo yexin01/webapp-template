@@ -1,10 +1,9 @@
 """Single flight and minimum spacing for jobs started over HTTP (SEC-09).
 
 ``GET /api/v1/jobs/<name>`` runs a job on every authorized call. Whoever holds ``CRON_SECRET`` could
-start the same job many times at once, or in a loop (``reconcile-billing`` makes up to
-``BILLING_RECONCILE_BATCH_SIZE`` Stripe calls a run). The guard lets one run of a job proceed at a time,
-across every instance, and no sooner than ``JOB_MIN_SPACING_SECONDS`` after the previous start. The
-command line does not use it.
+start the same job many times at once, or in a loop (a job may make many provider calls a run). The guard
+lets one run of a job proceed at a time, across every instance, and no sooner than
+``JOB_MIN_SPACING_SECONDS`` after the previous start. The command line does not use it.
 
 A run claims the job's row in PostgreSQL, runs, and releases the row. Claim and release are single
 statements in transactions of their own; nothing is held while the job runs, so a transaction pooler is

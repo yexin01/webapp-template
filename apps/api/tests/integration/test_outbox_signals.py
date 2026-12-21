@@ -10,14 +10,15 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
 from app.kernel.application import outbox as outbox_module
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.events import EventHandlers, StoredEvent
-from app.kernel.tenancy import VerifiedIdentity
-from app.modules.billing.domain import EntitlementChanged, Plan
+from app.kernel.tenancy import ContextKind, VerifiedIdentity
+from app.modules.projects.domain import ProjectCreated
 from tests.conftest import Harness, superuser_query
 
 pytestmark = pytest.mark.db
@@ -54,7 +55,7 @@ def record(harness: Harness, user: str) -> None:
     """Record one event outside any request, so nothing dispatches it."""
     ctx = harness.container.identity.resolver.personal(VerifiedIdentity(user))
     with harness.container.kernel.store.as_system() as t:
-        t.record(EntitlementChanged(user_id=ctx.user_id, plan=Plan.PRO))
+        t.record(ProjectCreated(project_id=uuid4(), user_id=ctx.user_id, org_id=None, context=ContextKind.PERSONAL))
 
 
 def dispatcher(harness: Harness, handlers: EventHandlers, max_attempts: int = 3) -> OutboxDispatcher:
@@ -67,7 +68,7 @@ def subscribed(**named: Callable[[StoredEvent], None]) -> EventHandlers:
     """Handlers for the event the tests record, in the order given."""
     handlers = EventHandlers()
     for name, handler in named.items():
-        handlers.subscribe(EntitlementChanged, f"test.{name}", handler)
+        handlers.subscribe(ProjectCreated, f"test.{name}", handler)
     return handlers
 
 
@@ -112,7 +113,7 @@ def test_a_failing_handlers_line_names_the_attempt_and_the_time_spent_in_that_ha
         ("test.fast", 2, 250),
         ("test.slow", 2, 1500),
     ]
-    assert {(r.levelno, r.event_type) for r in failed} == {(logging.ERROR, "billing.entitlement_changed")}
+    assert {(r.levelno, r.event_type) for r in failed} == {(logging.ERROR, "projects.created")}
 
 
 def test_a_dead_events_line_names_its_type_and_the_handlers_that_failed(
@@ -128,7 +129,7 @@ def test_a_dead_events_line_names_its_type_and_the_handlers_that_failed(
     assert dead.levelno == logging.ERROR
     assert (dead.attempts, dead.event_type, dead.handlers) == (
         1,
-        "billing.entitlement_changed",
+        "projects.created",
         ["test.first", "test.second"],
     )
     assert dead.event_id == str(event_ids(harness)[0])

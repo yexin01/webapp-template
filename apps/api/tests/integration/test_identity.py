@@ -638,7 +638,7 @@ def test_a_new_active_organization_is_found_at_once(signed: tuple[Harness, Any])
     # ... but the organization the signed session names as active is re-checked.
     on_b = _bearer(private, "user_alice", o={"id": "org_b", "rol": "admin"})
     assert h.client.get("/api/v1/orgs/org_b/projects", headers=on_b).status_code == 200
-    assert h.client.get("/api/v1/orgs/org_b/entitlement", headers=on_b).status_code == 200
+    assert h.client.get("/api/v1/orgs/org_b/entitlement", headers=on_b).status_code == 200  # pack:stripe
 
 
 def test_an_active_organization_claim_never_grants_access_by_itself(signed: tuple[Harness, Any]) -> None:
@@ -671,7 +671,7 @@ def test_a_failed_read_for_a_new_active_organization_is_retried_within_the_windo
 
 
 def test_parallel_first_requests_for_a_new_active_organization_on_two_instances(make_harness: Any) -> None:
-    """The workspace loads an organization's entitlement and projects together right after the switch,
+    """The workspace loads several of an organization's resources together right after the switch,
     and the two requests may land on two instances: each reads Clerk, and neither gets 404."""
     a: Harness = make_harness()
     b: Harness = make_harness()  # another instance on the same database, so the same claims
@@ -680,8 +680,8 @@ def test_parallel_first_requests_for_a_new_active_organization_on_two_instances(
     alice = VerifiedIdentity("user_alice", active_org_id="org_new")
     clerk_api = BlockingDirectory(a)
     on_a: list[str] = []
-    entitlement = threading.Thread(target=_resolve, args=(a, alice, "org_new", on_a))
-    entitlement.start()
+    first = threading.Thread(target=_resolve, args=(a, alice, "org_new", on_a))
+    first.start()
     try:
         assert _wait_until(lambda: clerk_api.inside == 1)  # instance A's read is in flight
         on_b: list[str] = []
@@ -689,7 +689,7 @@ def test_parallel_first_requests_for_a_new_active_organization_on_two_instances(
         assert on_b == ["found"]
     finally:
         clerk_api.finish.set()
-        entitlement.join(10)
+        first.join(10)
     assert on_a == ["found"]
 
 
@@ -714,7 +714,7 @@ def test_concurrent_requests_for_a_left_active_organization_make_one_read(harnes
 
 
 def test_parallel_first_requests_for_a_new_active_organization_share_its_read(harness: Harness) -> None:
-    """The workspace loads an organization's entitlement and projects together right after the switch:
+    """The workspace loads several of an organization's resources together right after the switch:
     on one instance both wait for the same read instead of one of them getting 404."""
     h = harness
     alice = VerifiedIdentity("user_alice", active_org_id="org_new")
@@ -1195,7 +1195,14 @@ def test_a_token_is_verified_once_per_request(make_harness: Any, path: str) -> N
     assert verifier.calls == 1
 
 
-@pytest.mark.parametrize("path", ["/api/v1/projects", "/api/v1/me", "/api/v1/billing/status"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/projects",
+        "/api/v1/me",
+        "/api/v1/billing/status",  # pack:stripe
+    ],
+)
 def test_a_bad_token_never_waits_for_an_admission_place(make_harness: Any, path: str) -> None:
     """A request with an invalid token is rejected before it takes a place in
     the request-transaction admission gate, so it cannot queue behind (or hold

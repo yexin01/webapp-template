@@ -1,7 +1,7 @@
 """A job started over HTTP runs once at a time, and no sooner than JOB_MIN_SPACING_SECONDS after its last start (SEC-09).
 
 GET /api/v1/jobs/<name> runs the job on every authorized call, so whoever holds CRON_SECRET could start the same
-job many times at once (reconcile-billing makes up to BILLING_RECONCILE_BATCH_SIZE Stripe calls a run). The guard
+job many times at once (a reconcile job calls a provider for each item of its batch). The guard
 is a row per job in PostgreSQL, claimed in one statement and released in another, so it works across instances
 and through a transaction pooler. The command line is not guarded.
 """
@@ -263,15 +263,16 @@ def test_a_run_whose_release_fails_still_answers_with_its_outcome(
 
 
 def test_the_shipped_jobs_answer_through_the_guard(cron: Harness) -> None:
-    for name in ("drain-outbox", "prune-expired", "reconcile-billing", "reconcile-memberships"):
-        assert call(cron, name).status_code == 200, name
-        assert call(cron, name).status_code == 429, name
-    assert sorted(name for name, _, _ in job_rows(cron)) == [
+    shipped = [
         "drain-outbox",
         "prune-expired",
-        "reconcile-billing",
+        "reconcile-billing",  # pack:stripe
         "reconcile-memberships",
     ]
+    for name in shipped:
+        assert call(cron, name).status_code == 200, name
+        assert call(cron, name).status_code == 429, name
+    assert sorted(name for name, _, _ in job_rows(cron)) == shipped
 
 
 def test_the_command_line_is_not_guarded(

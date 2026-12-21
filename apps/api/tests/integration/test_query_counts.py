@@ -23,10 +23,8 @@ import pytest
 
 from app.kernel.infrastructure.db import API_ROLE, WORKER_ROLE, Database
 from app.kernel.tenancy import Role
-from app.modules.billing.domain import SubscriptionStatus
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
-from tests.integration.test_billing import event_payload, make_pro, send_webhook, snapshot
 
 pytestmark = pytest.mark.db
 
@@ -93,27 +91,18 @@ def test_project_list_query_count_is_independent_of_rows(make_harness: Callable[
     assert len(body["items"]) == 60
 
 
-def test_billing_status_query_count_is_independent_of_subscription_history(harness: Harness) -> None:
-    customer = make_pro(harness, "user_a")
-    headers = harness.login("user_a")
-    small = round_trips_for(harness, lambda: harness.client.get("/api/v1/billing/status", headers=headers))
-
-    history = [
-        snapshot(customer, SubscriptionStatus.CANCELED, stripe_subscription_id=f"sub_old_{i}") for i in range(40)
-    ]
-    harness.billing.set_subscriptions(customer, [snapshot(customer, SubscriptionStatus.ACTIVE), *history])
-    assert send_webhook(harness, event_payload(customer)).json()["status"] == "processed"
-    large = round_trips_for(harness, lambda: harness.client.get("/api/v1/billing/status", headers=headers))
-    assert large == small
-    assert 0 < small <= MAX_ROUND_TRIPS_PER_REQUEST
-
-
-def test_organization_entitlement_query_count_is_independent_of_membership_count(harness: Harness) -> None:
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/api/v1/orgs/org_q/projects",
+        "/api/v1/orgs/org_q/entitlement",  # pack:stripe
+    ],
+)
+def test_an_organization_routes_query_count_is_independent_of_membership_count(harness: Harness, url: str) -> None:
     few = [ExternalMembership("org_q", Role.MEMBER)]
     many = few + [ExternalMembership(f"org_{i}", Role.MEMBER) for i in range(50)]
     harness.directory.set("user_a", few)
     headers = harness.login("user_a")
-    url = "/api/v1/orgs/org_q/entitlement"
     harness.client.get(url, headers=headers)  # first request mirrors memberships
     small = round_trips_for(harness, lambda: harness.client.get(url, headers=headers))
 

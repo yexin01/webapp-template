@@ -1,8 +1,8 @@
 """Deny-by-default authorization (TEN-02).
 
 Authorization answers "may this actor do this in this tenant?". Whether the
-actor has paid for a feature is a separate question, answered by the billing
-module.
+actor has paid for a feature is a separate question, which authorization does
+not answer.
 
 Each module declares its own permissions next to its domain rules. A
 permission lists exactly where it is granted: in the personal context, and to

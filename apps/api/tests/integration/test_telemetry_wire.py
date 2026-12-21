@@ -32,7 +32,13 @@ from sentry_sdk.envelope import Envelope  # pack:sentry
 from app.kernel.infrastructure import migrations
 from tests.conftest import superuser_query
 from tests.stub_server import Recorded, Stub, stub_server
-from tests.telemetry_child import CANARIES, CLERK_ORG, CLERK_USER, EMAIL, STRIPE_CUSTOMER
+from tests.telemetry_child import (
+    CANARIES,
+    CLERK_ORG,
+    CLERK_USER,
+    EMAIL,
+    STRIPE_CUSTOMER,  # pack:stripe
+)
 
 pytestmark = pytest.mark.db
 
@@ -44,6 +50,14 @@ TRACE_HEADERS = {
     "baggage",
     "traceparent",
 }
+# The app's own calls to the provider stub, in order: the signed-in user's memberships, with their Clerk ID in the
+# path, and the canary route's calls, with a query string and with a provider's ID in the path.
+PROVIDER_CALLS = [
+    f"/v1/users/{CLERK_USER}/organization_memberships",
+    "/v1/customers",
+    f"/v1/organizations/{CLERK_ORG}",
+    f"/v1/customers/{STRIPE_CUSTOMER}",  # pack:stripe
+]
 # The telemetry providers the child sends to: with none, nothing is sent at all.
 PROVIDERS = [
     "sentry",  # pack:sentry
@@ -178,12 +192,8 @@ def test_the_run_exercised_what_it_claims_to(run: tuple[dict[str, Any], list[Rec
         "body": 500,
         "capture": 200,
     }
-    # The app's own calls went out: the signed-in user's memberships, with their Clerk ID in the path, and the rest.
-    assert [p.split("?")[0] for p in outcome["provider_calls"]] == [
-        f"/v1/users/{CLERK_USER}/organization_memberships",
-        "/v1/customers",
-        f"/v1/customers/{STRIPE_CUSTOMER}",
-    ]
+    # The app's own calls went out.
+    assert [p.split("?")[0] for p in outcome["provider_calls"]] == PROVIDER_CALLS
     telemetry = Telemetry(wire)
     assert bool(telemetry.wire) == bool(PROVIDERS)
     # pack:sentry:start
@@ -200,10 +210,10 @@ def test_the_run_exercised_what_it_claims_to(run: tuple[dict[str, Any], list[Rec
     # pack:posthog:start
     # The queued event and the one sent at once, which PostHog received in whichever order.
     sent = {e["event"]: e for e in telemetry.sent}
-    assert sorted(sent) == ["billing_portal_opened", "checkout_started"]
-    assert sent["checkout_started"]["properties"]["plan"] == "pro_monthly"
+    assert sorted(sent) == ["integration_test_sent", "project_created"]
+    assert sent["integration_test_sent"]["properties"]["source"] == "api"
     assert all(e["distinct_id"] for e in sent.values())
-    assert "email" not in sent["billing_portal_opened"]["properties"]
+    assert "email" not in sent["project_created"]["properties"]
     # pack:posthog:end
 
 
@@ -216,10 +226,12 @@ def test_ids_in_paths_are_replaced_not_dropped(run: tuple[dict[str, Any], list[R
     calls = {s["data"]["url"] for t in transactions for s in t.get("spans", []) if s.get("op") == "http.client"}
     assert {u.partition("/v1/")[2] for u in calls} >= {
         "users/{id}/organization_memberships",
-        "customers/{id}",
+        "organizations/{id}",
+        "customers/{id}",  # pack:stripe
     }
     crumbs = {c.get("data", {}).get("url") for e in events for c in e.get("breadcrumbs", {}).get("values", [])}
-    assert any(u and u.endswith("/v1/customers/{id}") for u in crumbs)
+    assert any(u and u.endswith("/v1/organizations/{id}") for u in crumbs)
+    assert any(u and u.endswith("/v1/customers/{id}") for u in crumbs)  # pack:stripe
     assert "http://testserver/api/v1/orgs/{org_id}/projects" in {t["request"]["url"] for t in transactions}
     assert "http://testserver/api/v1/_canary/orgs/{org_id}/boom" in {e["request"]["url"] for e in events}
 
@@ -279,12 +291,12 @@ def test_no_payload_holds_a_home_or_repository_path(run: tuple[dict[str, Any], l
 def test_no_trace_header_reaches_a_provider(run: tuple[dict[str, Any], list[Recorded], str]) -> None:
     """A provider gets no trace header: one holds the trace ID, and the baggage the release, environment and routes.
 
-    Clerk and the Stripe shaped path are httpx calls, and the analytics provider's batches are sent from the request
+    The calls to the provider stub are httpx calls, and the analytics provider's batches are sent from the request
     here too.
     """
     outcome = run[0]
-    assert len(outcome["provider_headers"]) == 3
-    assert [headers & TRACE_HEADERS for headers in outcome["provider_headers"]] == [set()] * 3
+    assert len(outcome["provider_headers"]) == len(PROVIDER_CALLS)
+    assert [headers & TRACE_HEADERS for headers in outcome["provider_headers"]] == [set()] * len(PROVIDER_CALLS)
     # pack:posthog:start
     # PostHog's is a ``requests`` call.
     # The child calls it by another name than the error monitor's host: that SDK never adds a header to its own.

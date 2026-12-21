@@ -2,7 +2,7 @@
 
 Transactions (and the spans inside them) skip ``before_send``. Their names,
 request data, span descriptions and span data can hold URLs with query
-strings: Clerk tickets, handshake tokens, Checkout session IDs, API keys.
+strings: Clerk tickets, handshake tokens, providers' session IDs, API keys.
 """
 
 from __future__ import annotations
@@ -259,9 +259,11 @@ class TestScrubTransaction:
         assert scrubbed["spans"][0]["data"]["url"] == "https://h/"
 
 
-# The IDs of the identity provider and the payment provider, as they appear in the paths of calls the API makes.
+# The IDs of the providers, as they appear in the paths of calls the API makes.
 CLERK_USER, CLERK_ORG = "user_CANARYCLERKUSER1", "org_CANARYCLERKORG1"
-STRIPE_CUSTOMER, STRIPE_SESSION = "cus_CANARYCUSTOMER1", "cs_test_CANARYSESSION1"
+STRIPE_CUSTOMER, STRIPE_SESSION = "cus_CANARYCUSTOMER1", "cs_test_CANARYSESSION1"  # pack:stripe
+# An ID with a mode in it, as some providers give their objects: two underscores.
+SESSION_IN_TEST_MODE = "sess_test_CANARYSESSION1"
 
 
 class TestProviderIds:
@@ -289,6 +291,22 @@ class TestProviderIds:
                 id="a Clerk user",
             ),
             pytest.param(
+                f"https://api.clerk.com/v1/users/{CLERK_USER}",
+                "https://api.clerk.com/v1/users/{id}",
+                id="a Clerk user, at the end",
+            ),
+            pytest.param(
+                f"https://api.example.com/v1/sessions/{SESSION_IN_TEST_MODE}/expire",
+                "https://api.example.com/v1/sessions/{id}/expire",
+                id="an ID with its mode, which has two underscores",
+            ),
+            pytest.param(
+                f"https://api.clerk.com/v1/organizations/{CLERK_ORG}?include_members_count=true",
+                "https://api.clerk.com/v1/organizations/{id}",
+                id="a Clerk organization, before a query string",
+            ),
+            # pack:stripe:start
+            pytest.param(
                 f"https://api.stripe.com/v1/customers/{STRIPE_CUSTOMER}",
                 "https://api.stripe.com/v1/customers/{id}",
                 id="a Stripe customer, at the end",
@@ -303,16 +321,24 @@ class TestProviderIds:
                 "https://api.stripe.com/v1/prices/{id}",
                 id="a price, before a query string",
             ),
+            # pack:stripe:end
             pytest.param(
                 f"https://api.example.com/v1/{CLERK_USER}/a/{CLERK_ORG}/b",
                 "https://api.example.com/v1/{id}/a/{id}/b",
                 id="two IDs of a kind nobody listed",
             ),
             pytest.param(
-                "https://api.stripe.com/v1/billing_portal/configurations",
-                "https://api.stripe.com/v1/billing_portal/configurations",
+                "https://api.clerk.com/v1/jwks",
+                "https://api.clerk.com/v1/jwks",
                 id="a path without an ID",
             ),
+            # pack:stripe:start
+            pytest.param(
+                "https://api.stripe.com/v1/billing_portal/configurations",
+                "https://api.stripe.com/v1/billing_portal/configurations",
+                id="a Stripe path without an ID",
+            ),
+            # pack:stripe:end
             pytest.param(
                 "https://api.clerk.com/v1/users/me/organization_memberships",
                 "https://api.clerk.com/v1/users/me/organization_memberships",

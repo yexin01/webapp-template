@@ -41,7 +41,11 @@ CANARIES = [
 def test_sentry_event_scrubbed() -> None:
     sentry_event: dict[str, Any] = {
         "request": {
-            "headers": {"Authorization": f"Bearer {CANARIES[3]}", "Stripe-Signature": "t=1,v1=x", "Accept": "x"},
+            "headers": {
+                "Authorization": f"Bearer {CANARIES[3]}",
+                "Stripe-Signature": "t=1,v1=x",  # pack:stripe
+                "Accept": "x",
+            },
             "cookies": {"__session": CANARIES[3]},
             "data": {"email": CANARIES[4]},
             "query_string": f"token={CANARIES[0]}",

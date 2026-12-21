@@ -15,7 +15,7 @@ from app import cli
 from app.bootstrap import build_container
 from app.kernel.errors import DependencyUnavailableError
 from app.kernel.infrastructure.config import DatabaseSettings
-from app.modules.billing.adapters.fakes import InMemoryBillingProvider
+from app.modules.billing.adapters.fakes import InMemoryBillingProvider  # pack:stripe
 from tests.conftest import make_settings
 
 SECRET = "not-a-real-password-just-a-marker"
@@ -38,8 +38,11 @@ def unreachable_database(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
     monkeypatch.setenv("API_DB_PASSWORD", "x" * 20)
 
-    def container() -> Any:  # reconcile and job build the whole application; its database is the unreachable one too
-        return build_container(make_settings(database_url=URL), billing_provider=InMemoryBillingProvider())
+    def container() -> Any:  # the runtime commands build the whole application; its database is the unreachable one
+        return build_container(
+            make_settings(database_url=URL),
+            billing_provider=InMemoryBillingProvider(),  # pack:stripe
+        )
 
     monkeypatch.setattr("app.bootstrap.bootstrap", container)
 
@@ -61,7 +64,13 @@ def test_the_commands_that_connect_as_the_schema_owner_say_where_and_what_to_do(
     assert one_line(capsys) == SCHEMA_OWNER_LINE
 
 
-@pytest.mark.parametrize("argv", [["reconcile"], ["job", "prune-expired"]])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["reconcile"],  # pack:stripe
+        ["job", "prune-expired"],
+    ],
+)
 def test_the_commands_that_connect_as_the_api_say_where_and_what_to_do(
     argv: list[str], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -93,9 +102,9 @@ def test_an_error_the_server_answered_keeps_its_traceback(monkeypatch: pytest.Mo
 
 
 def test_another_unavailable_service_keeps_its_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
-    def stripe_down(_: Any) -> int:
-        raise DependencyUnavailableError("Stripe is temporarily unavailable.")
+    def provider_down(_: Any) -> int:
+        raise DependencyUnavailableError("The provider is temporarily unavailable.")
 
-    monkeypatch.setattr(cli, "cmd_reconcile", stripe_down)
+    monkeypatch.setattr(cli, "cmd_job", provider_down)
     with pytest.raises(DependencyUnavailableError):
-        cli.main(["reconcile"])
+        cli.main(["job", "prune-expired"])

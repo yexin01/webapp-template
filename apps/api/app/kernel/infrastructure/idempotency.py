@@ -66,7 +66,7 @@ class PgIdempotencyKeys:
         so the row must be written in the same one.
 
         The lock is a pair of 32-bit values, a key space PostgreSQL keeps apart from the single 64-bit values that the
-        migration runner and billing lock (the ``hashtextextended`` of a name), so no key a client chooses can collide
+        migration runner and modules lock (the ``hashtextextended`` of a name), so no key a client chooses can collide
         with theirs. The first value stands for this table, the second is the hash of the scope. Two scopes with the
         same hash only make the later one a 409 while the first is in flight: a row is read by its whole scope."""
         row = self._conn.execute(

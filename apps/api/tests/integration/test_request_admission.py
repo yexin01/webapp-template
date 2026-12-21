@@ -785,7 +785,7 @@ def unscoped_call(database: Database, role: str, refused: list[str]) -> None:
 @pytest.mark.parametrize("stalled", [WORKER_ROLE, API_ROLE])
 def test_a_stalled_pool_never_refuses_calls_on_the_other(db: str, stalled: str) -> None:
     """Waiters of both pools share one budget, but neither pool can take all of it. While every
-    connection of one pool is held (billing synchronization across slow Stripe calls, say) and its
+    connection of one pool is held (system work across slow provider calls, say) and its
     callers queue, a call on the other, idle pool still finds a waiter place and succeeds."""
     database = Database(
         db, api_pool_size=2, worker_pool_size=2, connect_timeout=5, statement_timeout_ms=5000, request_threads=6

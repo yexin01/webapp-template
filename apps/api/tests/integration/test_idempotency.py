@@ -306,7 +306,7 @@ def test_another_key_is_not_held_up_by_a_create_still_in_flight(
 
 
 def test_a_keys_lock_is_apart_from_the_single_value_advisory_locks(harness: Harness) -> None:
-    """The migration runner and billing lock one 64-bit value, the ``hashtextextended`` of a name. A key's lock is in
+    """The migration runner and the modules lock one 64-bit value, the ``hashtextextended`` of a name. A key's lock is in
     PostgreSQL's other advisory-lock space, a pair of 32-bit values, so no key a client chooses can collide with theirs:
     here the one 64-bit value the key's own scope hashes to is held, and the create still goes on."""
     h = harness

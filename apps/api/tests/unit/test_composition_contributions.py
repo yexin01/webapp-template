@@ -34,10 +34,10 @@ from app.kernel.jobs import Job, JobRegistry
 from app.kernel.ports import Analytics
 from app.kernel.tenancy import TenantContext
 from app.kernel.wiring import Contribution, Subscription
-from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE, EntitlementChanged
-from app.modules.billing.module import build_billing
+from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE, EntitlementChanged  # pack:stripe
+from app.modules.billing.module import build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule
-from app.modules.identity.domain import UserDeleted
+from app.modules.identity.domain import UserDeleted  # pack:stripe
 from app.modules.identity.module import build_identity
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ, ProjectCreated
@@ -48,17 +48,17 @@ from tests.conftest import make_settings
 if TYPE_CHECKING:
     from fractions import Fraction as OnlyWhileTypeChecking
 
-# What a built container registers: the kernel's two jobs, and the two jobs and three handlers of the modules, exactly
-# as the builders registered them before they contributed them. A module that adds a job or a handler adds it here.
+# What a built container registers: the kernel's two jobs, and the jobs and handlers of the modules, exactly as the
+# builders registered them before they contributed them. A module that adds a job or a handler adds it here.
 JOBS = [
     ("drain-outbox", "15 2 * * *"),
     ("prune-expired", "0 5 * * *"),
-    ("reconcile-billing", "0 4 * * *"),
+    ("reconcile-billing", "0 4 * * *"),  # pack:stripe
     ("reconcile-memberships", "30 3 * * *"),
 ]
 HANDLERS = {
-    "billing.entitlement_changed": ["billing.analytics"],
-    "identity.user_deleted": ["billing.end_deleted_users_subscription"],
+    "billing.entitlement_changed": ["billing.analytics"],  # pack:stripe
+    "identity.user_deleted": ["billing.end_deleted_users_subscription"],  # pack:stripe
     "projects.created": ["projects.analytics"],
 }
 
@@ -278,7 +278,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
         }
         assert {
             "identity",
-            "billing",
+            "billing",  # pack:stripe
             "email",  # pack:resend
             "projects",
             "llm",  # pack:llm
@@ -386,16 +386,15 @@ def test_handlers_of_one_event_type_run_in_the_order_of_the_contributions_then_o
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Patched last to first, so that the order is not the order the builders were wrapped in."""
-    also_contribute(monkeypatch, "build_projects", subscriptions=[Subscription(Pinged, "projects.pinged", ignore)])
     also_contribute(
         monkeypatch,
-        "build_billing",
-        subscriptions=[Subscription(Pinged, "billing.first", ignore), Subscription(Pinged, "billing.second", ignore)],
+        "build_projects",
+        subscriptions=[Subscription(Pinged, "projects.pinged", ignore), Subscription(Pinged, "projects.also", ignore)],
     )
     also_contribute(monkeypatch, "build_identity", subscriptions=[Subscription(Pinged, "identity.pinged", ignore)])
     container = build_container(make_settings())
     try:
-        expected = ["identity.pinged", "billing.first", "billing.second", "projects.pinged"]
+        expected = ["identity.pinged", "projects.pinged", "projects.also"]
         assert names(container.kernel.handlers, Pinged.event_type) == expected
     finally:
         container.close()
@@ -407,20 +406,26 @@ def test_a_builder_registers_nothing_on_the_kernel_and_returns_what_it_contribut
     try:
         kernel = dataclasses.replace(built.kernel, handlers=EventHandlers(), jobs=JobRegistry())
         identity = build_identity(settings, settings, kernel, {})
-        billing = build_billing(settings, settings, kernel, identity.auth, {})
+        billing = build_billing(settings, settings, kernel, identity.auth, {})  # pack:stripe
         projects = build_projects(kernel, identity.auth)
-        contributions = [identity.contribution, billing.contribution, projects.contribution]
+        contributions = [
+            identity.contribution,
+            billing.contribution,  # pack:stripe
+            projects.contribution,
+        ]
         try:
             assert kernel.jobs.all() == []
             assert subscribed(kernel.handlers) == {}
             assert [registered.name for c in contributions for registered in c.jobs] == [
                 "reconcile-memberships",
-                "reconcile-billing",
+                "reconcile-billing",  # pack:stripe
             ]
             assert identity.contribution.jobs[0].run == identity.reconciler.run
             assert [(s.event, s.name, s.handler) for c in contributions for s in c.subscriptions] == [
+                # pack:stripe:start
                 (EntitlementChanged, "billing.analytics", billing.service.capture_entitlement_change),
                 (UserDeleted, "billing.end_deleted_users_subscription", billing.service.end_deleted_users_subscription),
+                # pack:stripe:end
                 (ProjectCreated, "projects.analytics", projects.service.capture_created),
             ]
         finally:
@@ -448,7 +453,7 @@ def test_a_builder_registers_nothing_on_the_kernel_and_returns_what_it_contribut
             [], [Subscription(Unreadable, "tests.unreadable", ignore)], TypeError, "cannot hold", id="unreadable-event"
         ),
         pytest.param([job("drain-outbox")], [], ValueError, "already registered", id="job-of-the-kernel"),
-        pytest.param([job("reconcile-billing")], [], ValueError, "already registered", id="job-of-another-module"),
+        pytest.param([job("reconcile-memberships")], [], ValueError, "already registered", id="job-of-another-module"),
         # Not only the refusals above: whatever stops composition closes what is open.
         pytest.param(
             [],
@@ -489,7 +494,7 @@ def test_closing_a_built_container_runs_every_closer_once_in_order(monkeypatch: 
 # The module builders, in the order build_container calls them.
 BUILDERS = [
     "build_identity",
-    "build_billing",
+    "build_billing",  # pack:stripe
     "build_email",  # pack:resend
     "build_projects",
     "build_llm",  # pack:llm
@@ -574,15 +579,14 @@ def test_a_closer_that_fails_after_a_builder_failed_is_logged_and_the_others_sti
 ) -> None:
     """The builder's error is the one that propagates, whatever closing what came before it meets."""
     closed = also_contribute(monkeypatch, "build_identity")
-    also_contribute(monkeypatch, "build_billing", closed=closed)
-    build_billing = bootstrap.build_billing
+    build_identity = bootstrap.build_identity
 
-    def billing_that_cannot_close(*args: Any, **kwargs: Any) -> Any:
-        module = build_billing(*args, **kwargs)
+    def identity_that_cannot_close(*args: Any, **kwargs: Any) -> Any:
+        module = build_identity(*args, **kwargs)
         module.contribution.closers.insert(0, refuse_to_close)
         return module
 
-    monkeypatch.setattr(bootstrap, "build_billing", billing_that_cannot_close)
+    monkeypatch.setattr(bootstrap, "build_identity", identity_that_cannot_close)
     note_analytics_shutdown(monkeypatch, closed)
     note_database_close(monkeypatch, closed)
     error = BuilderError()
@@ -590,8 +594,8 @@ def test_a_closer_that_fails_after_a_builder_failed_is_logged_and_the_others_sti
     with caplog.at_level(logging.WARNING, logger="app.bootstrap"), pytest.raises(BuilderError) as caught:
         build_container(make_settings())
     assert caught.value is error
-    # billing's own closer still ran after the one that failed, and so did everything opened before billing.
-    assert closed == ["build_billing", "build_identity", "analytics", "database"]
+    # identity's own closer still ran after the one that failed, and so did everything opened before identity.
+    assert closed == ["build_identity", "analytics", "database"]
     [record] = [record for record in caplog.records if record.getMessage() == "startup_close_failed"]
     assert (record.levelno, record.closer, record.error_type) == (logging.WARNING, "refuse_to_close", "RuntimeError")
     # Never the message, which could quote a connection string: not in the line, and in no field of the record either,
@@ -605,16 +609,16 @@ def test_a_modules_own_closers_run_in_the_order_it_registered_them_at_shutdown_a
 ) -> None:
     """A failed startup closes the last module built first, but runs each module's own closers in the order the module
     registered them, as ``Container.close`` does at shutdown: a module lists its closers in the order they must run."""
-    closed = also_contribute(monkeypatch, "build_billing", note="billing: first")
-    also_contribute(monkeypatch, "build_billing", closed=closed, note="billing: second")
+    closed = also_contribute(monkeypatch, "build_identity", note="identity: first")
+    also_contribute(monkeypatch, "build_identity", closed=closed, note="identity: second")
     note_database_close(monkeypatch, closed)
     build_container(make_settings()).close()
-    assert closed == ["billing: first", "billing: second", "database"]
+    assert closed == ["identity: first", "identity: second", "database"]
     closed.clear()
     fail_to_build(monkeypatch, "build_projects", BuilderError())
     with pytest.raises(BuilderError):
         build_container(make_settings())
-    assert closed == ["billing: first", "billing: second", "database"]
+    assert closed == ["identity: first", "identity: second", "database"]
 
 
 class CloserError(Exception):
@@ -655,8 +659,8 @@ def test_closing_a_container_runs_every_closer_though_some_fail_then_raises_the_
     from the modules and the kernel's (the database) all run, in the order they always run. Each failure is logged, and
     once all have run, the first is raised: the closer's own error, with a note naming those that failed after it."""
     closed = also_contribute(monkeypatch, "build_identity")
-    first, second = CloserError("billing could not close"), CloserError("projects could not close")
-    add_closer(monkeypatch, "build_billing", raising("billing_closer", first, closed))
+    first, second = CloserError("identity could not close"), CloserError("projects could not close")
+    add_closer(monkeypatch, "build_identity", raising("identity_closer", first, closed))
     add_closer(monkeypatch, "build_projects", raising("projects_closer", second, closed))
     note_diagnostics_close(monkeypatch, closed)
     note_analytics_shutdown(monkeypatch, closed)
@@ -665,10 +669,10 @@ def test_closing_a_container_runs_every_closer_though_some_fail_then_raises_the_
     with caplog.at_level(logging.WARNING, logger="app.bootstrap"), pytest.raises(CloserError) as caught:
         container.close()
     assert caught.value is first
-    assert closed == ["analytics", "build_identity", "billing_closer", "projects_closer", "diagnostics", "database"]
+    assert closed == ["analytics", "build_identity", "identity_closer", "projects_closer", "diagnostics", "database"]
     records = logged(caplog, "container_close_failed")
     assert [(record.levelno, record.closer, record.error_type) for record in records] == [
-        (logging.WARNING, "billing_closer", "CloserError"),
+        (logging.WARNING, "identity_closer", "CloserError"),
         (logging.WARNING, "projects_closer", "CloserError"),
     ]
     assert first.__notes__ == [
@@ -676,7 +680,7 @@ def test_closing_a_container_runs_every_closer_though_some_fail_then_raises_the_
     ]
     # Never an error's message, which could quote a connection string: not in a line, in no field of a record (the JSON
     # formatter writes every extra field out), and not in the note.
-    for message in ("billing could not close", "projects could not close"):
+    for message in ("identity could not close", "projects could not close"):
         assert message not in caplog.text
         assert all(message not in repr(vars(record)) for record in records)
     assert not logged(caplog, "startup_close_failed")
@@ -713,20 +717,23 @@ def test_the_note_names_every_closer_that_failed_after_the_first_in_order_each_w
     closed: list[str] = []
     first = CloserError("identity could not close")
     add_closer(monkeypatch, "build_identity", raising("identity_closer", first, closed))
-    add_closer(monkeypatch, "build_billing", raising("billing_closer", TimeoutError("billing could not close"), closed))
-    add_closer(monkeypatch, "build_projects", raising("projects_closer", OSError("projects could not close"), closed))
+    add_closer(
+        monkeypatch, "build_projects", raising("projects_closer", TimeoutError("projects could not close"), closed)
+    )
+    diagnostics_error = OSError("diagnostics could not close")
+    add_closer(monkeypatch, "build_diagnostics", raising("diagnostics_closer", diagnostics_error, closed))
     container = build_container(make_settings())
     with caplog.at_level(logging.WARNING, logger="app.bootstrap"), pytest.raises(CloserError) as caught:
         container.close()
     assert caught.value is first
-    assert closed == ["identity_closer", "billing_closer", "projects_closer"]
+    assert closed == ["identity_closer", "projects_closer", "diagnostics_closer"]
     assert [(record.name, record.closer, record.error_type) for record in logged(caplog, "container_close_failed")] == [
         ("app.bootstrap", "identity_closer", "CloserError"),
-        ("app.bootstrap", "billing_closer", "TimeoutError"),
-        ("app.bootstrap", "projects_closer", "OSError"),
+        ("app.bootstrap", "projects_closer", "TimeoutError"),
+        ("app.bootstrap", "diagnostics_closer", "OSError"),
     ]
     assert first.__notes__ == [
-        "Closers that failed after it: billing_closer (TimeoutError), projects_closer (OSError); "
+        "Closers that failed after it: projects_closer (TimeoutError), diagnostics_closer (OSError); "
         "each is logged as container_close_failed."
     ]
 
@@ -736,15 +743,15 @@ def test_a_closer_that_fails_alone_raises_its_own_error_with_no_note(
 ) -> None:
     """No other closer failed, so the caller gets the closer's error as it was raised: nothing is added to it."""
     closed: list[str] = []
-    error = CloserError("billing could not close")
-    add_closer(monkeypatch, "build_billing", raising("billing_closer", error, closed))
+    error = CloserError("identity could not close")
+    add_closer(monkeypatch, "build_identity", raising("identity_closer", error, closed))
     container = build_container(make_settings())
     with caplog.at_level(logging.WARNING, logger="app.bootstrap"), pytest.raises(CloserError) as caught:
         container.close()
     assert caught.value is error
     assert not hasattr(error, "__notes__")
     [record] = logged(caplog, "container_close_failed")
-    assert (record.name, record.closer, record.error_type) == ("app.bootstrap", "billing_closer", "CloserError")
+    assert (record.name, record.closer, record.error_type) == ("app.bootstrap", "identity_closer", "CloserError")
 
 
 def test_a_closer_that_fails_when_composition_fails_after_the_container_exists_is_logged_and_composition_error_propagates(
@@ -753,22 +760,24 @@ def test_a_closer_that_fails_when_composition_fails_after_the_container_exists_i
     """Composition's own error is the one that propagates, as when a builder fails before the container exists, and the
     container's closers all run; a closer that fails there is logged as ``startup_close_failed``."""
     closed = also_contribute(monkeypatch, "build_projects", jobs=[job("drain-outbox")])
-    add_closer(monkeypatch, "build_billing", raising("billing_closer", CloserError("billing could not close"), closed))
+    add_closer(
+        monkeypatch, "build_identity", raising("identity_closer", CloserError("identity could not close"), closed)
+    )
     note_database_close(monkeypatch, closed)
     with (
         caplog.at_level(logging.WARNING, logger="app.bootstrap"),
         pytest.raises(ValueError, match="already registered"),
     ):
         build_container(make_settings())
-    assert closed == ["billing_closer", "build_projects", "database"]
+    assert closed == ["identity_closer", "build_projects", "database"]
     [record] = logged(caplog, "startup_close_failed")
     assert (record.name, record.levelno, record.closer, record.error_type) == (
         "app.bootstrap",
         logging.WARNING,
-        "billing_closer",
+        "identity_closer",
         "CloserError",
     )
-    assert "billing could not close" not in repr(vars(record))
+    assert "identity could not close" not in repr(vars(record))
     assert not logged(caplog, "container_close_failed")
 
 
@@ -807,11 +816,11 @@ def test_a_builder_that_fails_after_the_pools_opened_closes_them_the_newest_firs
     pools: list[Any] = []
     error = BuilderError()
 
-    def billing_that_opens_the_pools_then_fails(settings: Settings, core: Settings, kernel: Any, *args: Any) -> Any:
+    def projects_that_open_the_pools_then_fail(kernel: Any, *args: Any) -> Any:
         pools.extend(open_the_pools(kernel.database, closed))
         raise error
 
-    monkeypatch.setattr(bootstrap, "build_billing", billing_that_opens_the_pools_then_fails)
+    monkeypatch.setattr(bootstrap, "build_projects", projects_that_open_the_pools_then_fail)
     with pytest.raises(BuilderError) as caught:
         build_container(make_settings())
     assert caught.value is error
@@ -832,11 +841,11 @@ def test_a_pool_or_a_closer_that_fails_while_a_failed_startup_closes_stops_none_
     pools: list[Any] = []
     error = BuilderError()
 
-    def billing_that_opens_the_pools_then_fails(settings: Settings, core: Settings, kernel: Any, *args: Any) -> Any:
+    def projects_that_open_the_pools_then_fail(kernel: Any, *args: Any) -> Any:
         pools.extend(open_the_pools(kernel.database, closed, failing=(WORKER_ROLE,)))
         raise error
 
-    monkeypatch.setattr(bootstrap, "build_billing", billing_that_opens_the_pools_then_fails)
+    monkeypatch.setattr(bootstrap, "build_projects", projects_that_open_the_pools_then_fail)
     with caplog.at_level(logging.WARNING, logger="app.bootstrap"), pytest.raises(BuilderError) as caught:
         build_container(make_settings())
     assert caught.value is error
@@ -1091,7 +1100,7 @@ def test_an_agent_tool_that_declares_a_permission_no_module_registers_stops_star
 def test_the_refusal_names_every_declaration_of_one_in_the_order_of_the_contributions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    also_contribute(monkeypatch, "build_billing", routers=[router_declaring(REDEFINED, "/first-probe")])
+    also_contribute(monkeypatch, "build_identity", routers=[router_declaring(REDEFINED, "/first-probe")])
     also_contribute(
         monkeypatch,
         "build_projects",
@@ -1119,8 +1128,8 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         PROJECT_READ,
         PROJECT_CREATE,
         PROJECT_DELETE,
-        BILLING_MANAGE,
-        PRO_FEATURE_USE,
+        BILLING_MANAGE,  # pack:stripe
+        PRO_FEATURE_USE,  # pack:stripe
         LLM_CHECK,  # pack:llm
     } <= registered
     assert registered == {value for _, value in _domain_members() if isinstance(value, Permission)}

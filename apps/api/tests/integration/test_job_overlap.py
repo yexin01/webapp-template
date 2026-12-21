@@ -17,9 +17,9 @@ from typing import Any
 import pytest
 
 from app.kernel.jobs import Job
-from app.kernel.tenancy import Role, VerifiedIdentity
-from app.modules.billing.domain import EntitlementChanged, Plan
+from app.kernel.tenancy import ContextKind, Role, VerifiedIdentity
 from app.modules.identity.domain import ExternalMembership
+from app.modules.projects.domain import ProjectCreated
 from tests.conftest import Harness, superuser_query
 
 pytestmark = pytest.mark.db
@@ -29,12 +29,14 @@ BACKLOG = 2_500  # rows past retention: more than two prune batches, so two runs
 
 
 def seed_work(h: Harness) -> None:
-    """Give every job something to do: events to dispatch and to prune, windows and idempotency keys to prune, a
-    customer to compare with Stripe, and an organization membership that is stale."""
+    """Give every job something to do: events to dispatch and to prune, windows and idempotency keys to prune, and the
+    work of each module's own job, such as an organization membership that is stale."""
     for i in range(10):
         ctx = h.container.identity.resolver.personal(VerifiedIdentity(f"user_{i}"))
         with h.container.kernel.store.as_system() as t:
-            t.record(EntitlementChanged(user_id=ctx.user_id, plan=Plan.PRO))
+            t.record(
+                ProjectCreated(project_id=uuid.uuid4(), user_id=ctx.user_id, org_id=None, context=ContextKind.PERSONAL)
+            )
     superuser_query(
         h.database_url,
         "INSERT INTO app.outbox (id, event_type, payload, occurred_at, available_at, status, attempts, processed_at) "
@@ -55,12 +57,15 @@ def seed_work(h: Harness) -> None:
         "FROM generate_series(1, %s) g",
         (ctx.user_id, OLD - timedelta(hours=24), OLD, BACKLOG),
     )
+    # pack:stripe:start
+    # A customer for reconcile-billing to compare with Stripe.
     checkout = h.client.post(
         "/api/v1/billing/checkout",
         json={"plan": "pro_monthly"},
         headers={**h.login("user_payer"), "Idempotency-Key": uuid.uuid4().hex},
     )
     assert checkout.status_code == 200
+    # pack:stripe:end
     h.directory.set("user_member", [ExternalMembership("org_q", Role.MEMBER)])
     assert h.client.get("/api/v1/orgs/org_q/projects", headers=h.login("user_member")).status_code == 200
     h.directory.set("user_member", [])  # removed in the identity provider, and the mirror is now past its staleness

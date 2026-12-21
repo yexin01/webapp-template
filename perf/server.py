@@ -42,7 +42,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, datetime  # pack:stripe
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -60,8 +60,8 @@ from app.kernel.infrastructure import migrations  # noqa: E402
 from app.kernel.infrastructure.observability import NoopAnalytics, configure_logging  # noqa: E402
 from app.kernel.infrastructure.sentry import init_error_reporting  # noqa: E402  # pack:sentry
 from app.kernel.tenancy import Role, VerifiedIdentity  # noqa: E402
-from app.modules.billing.adapters.fakes import InMemoryBillingProvider  # noqa: E402
-from app.modules.billing.domain import PlanKey, SubscriptionSnapshot, SubscriptionStatus  # noqa: E402
+from app.modules.billing.adapters.fakes import InMemoryBillingProvider  # noqa: E402  # pack:stripe
+from app.modules.billing.domain import PlanKey, SubscriptionSnapshot, SubscriptionStatus  # noqa: E402  # pack:stripe
 from app.modules.identity.adapters.fakes import StaticMembershipDirectory  # noqa: E402
 from app.modules.identity.domain import ExternalMembership  # noqa: E402
 from app.modules.llm.adapters import MockLLMProvider  # noqa: E402  # pack:llm
@@ -69,11 +69,13 @@ from app.settings import load_settings  # noqa: E402
 
 ADMIN_URL = os.environ.get("PERF_ADMIN_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54329/app")
 PERF_DB = "app_perf"
+# pack:stripe:start
 # Test-only signing secret shared with perf/k6/scenarios.js. Not a credential.
 WEBHOOK_SECRET = "whsec_perf_test_only_not_a_real_secret"  # noqa: S105  # gitleaks:allow
 PRICE_MONTHLY = "price_perf_monthly"
 PRICE_YEARLY = "price_perf_yearly"
 PERIOD_END = datetime(2099, 1, 1, tzinfo=UTC)
+# pack:stripe:end
 
 
 def user_id(i: int) -> str:
@@ -84,10 +86,12 @@ def org_id(i: int) -> str:
     return f"org_perf{i:03d}"
 
 
+# pack:stripe:start
 def customer_id(i: int) -> str:
     return f"cus_perf{i:04d}"
 
 
+# pack:stripe:end
 class TokenTable:
     """Maps ``perf-token-<clerk user id>`` to that user; everything else is rejected."""
 
@@ -150,6 +154,7 @@ def seed(url: str, users: int, orgs: int, projects: int) -> dict[str, int]:
                    WHERE m.org_id = o.id AND m.role = 'admin' LIMIT 1),
                   'Organization project ' || p, timestamptz '2026-01-01' + p * interval '1 minute'
            FROM app.organizations o CROSS JOIN generate_series(1, %(projects)s) p""",
+        # pack:stripe:start
         # Every user has a billing customer. Even-numbered users are Pro (active
         # monthly subscription). Odd-numbered ones have no subscription: PERF-06
         # sends its events for them, so a deployed preview's empty Stripe mock has
@@ -163,6 +168,7 @@ def seed(url: str, users: int, orgs: int, projects: int) -> dict[str, int]:
                   'cus_perf' || pg_temp.padded(i, 4), 'active', 'pro_monthly', 'price_perf_monthly',
                   timestamptz '2099-01-01'
            FROM generate_series(0, %(users)s - 1, 2) i""",
+        # pack:stripe:end
     ]
     with psycopg.connect(url) as conn, conn.transaction():
         conn.execute(padded)
@@ -176,8 +182,8 @@ def seed(url: str, users: int, orgs: int, projects: int) -> dict[str, int]:
                 "organizations",
                 "organization_memberships",
                 "projects",
-                "billing_customers",
-                "subscriptions",
+                "billing_customers",  # pack:stripe
+                "subscriptions",  # pack:stripe
             )
         }
 
@@ -337,7 +343,7 @@ def build_app(
     provider_latency_ms: float = 0,
     telemetry_port: int | None = None,
     traces_sample_rate: float = 0.0,  # pack:sentry
-) -> tuple[Any, InMemoryBillingProvider]:
+) -> Any:
     pools: dict[str, Any] = {"database_pool_max_size": pool_size}
     if worker_pool_size is not None:
         pools["database_worker_pool_max_size"] = worker_pool_size
@@ -346,10 +352,12 @@ def build_app(
         app_env="test",
         app_base_url="http://localhost:3000",
         database_url=url,
+        # pack:stripe:start
         billing_mode="mock",
         stripe_price_pro_monthly=PRICE_MONTHLY,
         stripe_price_pro_yearly=PRICE_YEARLY,
         stripe_webhook_secret=WEBHOOK_SECRET,
+        # pack:stripe:end
         # pack:llm:start
         llm_mode="mock",
         # Generous limits so the LLM class measures latency, not the rate limiter.
@@ -373,10 +381,11 @@ def build_app(
         init_error_reporting(settings)
     # pack:sentry:end
     directory = StaticMembershipDirectory()
-    billing = InMemoryBillingProvider()
     for i in range(users):
         role = Role.ADMIN if i < orgs else Role.MEMBER
         directory.set(user_id(i), [ExternalMembership(org_id(i % orgs), role)])
+    # pack:stripe:start
+    billing = InMemoryBillingProvider()
     for i in range(0, users, 2):
         snapshot = SubscriptionSnapshot(
             stripe_subscription_id=f"sub_perf{i:04d}",
@@ -390,23 +399,23 @@ def build_app(
             ended_at=None,
         )
         billing.set_subscriptions(customer_id(i), [snapshot])
-    overrides: dict[str, Any] = {
-        "verifier": TokenTable(users),
+    # pack:stripe:end
+    # The in-memory providers the app runs on, as the reports read their calls: without the latency added below.
+    providers: dict[str, Any] = {
         "directory": directory,
-        "billing_provider": billing,
+        "billing_provider": billing,  # pack:stripe
         "llm_provider": MockLLMProvider(),  # pack:llm
     }
+    overrides: dict[str, Any] = {"verifier": TokenTable(users), **providers}
     if provider_latency_ms > 0:
-        for name in (
-            "directory",
-            "billing_provider",
-            "llm_provider",  # pack:llm
-        ):
-            overrides[name] = Delayed(overrides[name], provider_latency_ms)
+        for name, provider in providers.items():
+            overrides[name] = Delayed(provider, provider_latency_ms)
     if telemetry_port is None:
         overrides["analytics"] = NoopAnalytics()
-    container = build_container(settings, **overrides)
-    return create_app(container), billing
+    app = create_app(build_container(settings, **overrides))
+    # The PERF-06 report counts the calls of the mocked Stripe API among them.  # pack:stripe
+    app.state.providers = providers
+    return app
 
 
 class ConnectionSampler(threading.Thread):
@@ -427,6 +436,7 @@ class ConnectionSampler(threading.Thread):
         self._stop.set()
 
 
+# pack:stripe:start
 def ledger_stats(url: str) -> dict[str, Any]:
     """Ledger rows by status. ``claims`` counts deliveries that reached the ledger (duplicates included)."""
     with psycopg.connect(url) as conn:
@@ -460,14 +470,17 @@ def webhook_report(url: str, billing: InMemoryBillingProvider) -> dict[str, Any]
     }
 
 
+# pack:stripe:end
 def pool_report(app: Any) -> dict[str, int]:
     settings = app.state.container.settings
     worker = settings.database_worker_pool_max_size
     return {
         "api_pool_max_size": settings.database_pool_max_size,
         "worker_pool_max_size": worker,
+        # pack:stripe:start
         # As wired in app/modules/billing/module.py: one worker connection stays free.
         "billing_sync_slots": worker - 1,
+        # pack:stripe:end
     }
 
 
@@ -524,7 +537,7 @@ def main() -> None:
         sink = TelemetrySink()
         sink.start()
 
-    app, billing = build_app(
+    app = build_app(
         app_url,
         args.users,
         args.orgs,
@@ -560,23 +573,25 @@ def main() -> None:
         serve(app, args.port)
     finally:
         sampler.stop()
-        webhooks = webhook_report(url, billing)
+        webhooks = webhook_report(url, app.state.providers["billing_provider"])  # pack:stripe
         print(
             json.dumps(
                 {
                     "peak_database_connections": sampler.peak,
                     "pools": pools,
-                    "webhooks": webhooks,
+                    "webhooks": webhooks,  # pack:stripe
                     "telemetry_sink_requests": dict(sink.requests) if sink else None,
                 }
             ),
             flush=True,
         )
+    # pack:stripe:start
     if webhooks["exactly_once"] is False:
         sys.exit(
             f"PERF-06 FAILED: {webhooks['stripe_resyncs']} Stripe re-reads for {webhooks['events_processed']} "
             "processed events. Exactly-once is violated, unless deliveries that got a non-200 explain the difference."
         )
+    # pack:stripe:end
 
 
 if __name__ == "__main__":

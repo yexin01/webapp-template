@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from app.bootstrap import build_container
 from app.kernel.infrastructure.config import ConfigError
 from app.kernel.infrastructure.db import REQUEST_THREADS
 from app.kernel.infrastructure.reservations import Reservation
@@ -29,8 +28,8 @@ KEY_SET_LOOKUPS = Reservation(None, CLERK_KEY_SET_THREADS, "Clerk key-set lookup
 # The threads each bound of the default settings reserves.
 DEFAULT_RESERVATIONS = {
     "CLERK_MAX_CONCURRENT_READS": 8,
-    "BILLING_MAX_CONCURRENT_STRIPE_CALLS": 4,
-    "DATABASE_WORKER_POOL_MAX_SIZE": 3 - 1,
+    "BILLING_MAX_CONCURRENT_STRIPE_CALLS": 4,  # pack:stripe
+    "DATABASE_WORKER_POOL_MAX_SIZE": 3 - 1,  # pack:stripe
     "EMAIL_MAX_CONCURRENT_SENDS": 0,  # pack:resend
     "LLM_MAX_CONCURRENT_CHECKS": 4,  # pack:llm
 }
@@ -66,24 +65,13 @@ def test_every_reservation_says_why_and_names_a_setting_that_exists(overrides: d
         assert reservation.setting is None or reservation.setting.lower() in Settings.model_fields
 
 
-@pytest.mark.parametrize("worker_pool", [2, 3, 10])
-def test_billing_reserves_as_many_threads_as_it_gives_synchronizations_slots(worker_pool: int) -> None:
-    """BILL-10: synchronizations hold all but one worker connection across Stripe calls."""
-    settings = make_settings(database_worker_pool_max_size=worker_pool)
-    [reserved] = [r for r in request_thread_reservations(settings) if r.setting == "DATABASE_WORKER_POOL_MAX_SIZE"]
-    container = build_container(settings)
-    try:
-        assert container.billing.service.sync_slots == reserved.threads == worker_pool - 1
-    finally:
-        container.close()
-
-
-# The pools' sizes, then the bounds that hold threads, in the order the modules declare them.
+# The pools' sizes, then the bounds that hold threads, in the order the modules declare them. The worker pool's is
+# named while work holds threads for its connections.
 REFUSAL_ORDER = [
     "DATABASE_POOL_MAX_SIZE",
-    "DATABASE_WORKER_POOL_MAX_SIZE",
+    "DATABASE_WORKER_POOL_MAX_SIZE",  # pack:stripe
     "LLM_MAX_CONCURRENT_CHECKS",  # pack:llm
-    "BILLING_MAX_CONCURRENT_STRIPE_CALLS",
+    "BILLING_MAX_CONCURRENT_STRIPE_CALLS",  # pack:stripe
     "CLERK_MAX_CONCURRENT_READS",
 ]
 REFUSAL_NAMES = f"{', '.join(REFUSAL_ORDER[:-1])} and {REFUSAL_ORDER[-1]}"
@@ -117,7 +105,7 @@ def test_startup_refuses_with_the_names_in_the_order_the_operations_guide_lists_
 def test_the_refusal_names_the_databases_own_settings_first_and_the_rest_in_the_order_declared() -> None:
     reservations = [
         Reservation("EXAMPLE_MAX_CONCURRENT_CALLS", 4, "example calls"),
-        Reservation("DATABASE_WORKER_POOL_MAX_SIZE", 2, "billing synchronizations"),
+        Reservation("DATABASE_WORKER_POOL_MAX_SIZE", 2, "work that holds worker connections"),
         Reservation("CLERK_MAX_CONCURRENT_READS", 8, "Clerk membership reads"),
     ]
     assert thread_budget_message(reservations, left=7).startswith(
@@ -150,7 +138,7 @@ def test_the_refusal_names_what_holds_threads_and_what_no_setting_sizes() -> Non
 
 def test_the_refusal_names_each_setting_once_and_each_unnamed_reservation_in_turn() -> None:
     reservations = [
-        Reservation("DATABASE_WORKER_POOL_MAX_SIZE", 2, "billing synchronizations"),
+        Reservation("DATABASE_WORKER_POOL_MAX_SIZE", 2, "work that holds worker connections"),
         Reservation("DATABASE_WORKER_POOL_MAX_SIZE", 1, "another module's work on the worker pool"),
         Reservation(None, 5, "key-set lookups"),
         Reservation(None, 0, "something that holds no thread"),

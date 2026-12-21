@@ -15,6 +15,7 @@ from typing import ClassVar
 from uuid import UUID
 
 from app.kernel.authorization import ALL_ROLES, Permission
+from app.kernel.errors import DomainError
 from app.kernel.events import DomainEvent
 
 
@@ -97,6 +98,15 @@ class BillingSummary:
 # What the Pro plan unlocks. A feature that no plan lists is refused to everyone, so a misspelled name fails closed.
 PRO_INSIGHT = "pro_insight"
 PRO_FEATURES = frozenset({PRO_INSIGHT})
+
+
+class EntitlementRequiredError(DomainError):
+    """A feature of a plan the caller does not have: only billing grants and refuses one."""
+
+    code = "ENTITLEMENT_REQUIRED"
+    status = 403
+    default_message = "This feature requires the Pro plan."
+
 
 # Subscriptions that are over: they never block a new checkout and are never read again.
 FINAL_STATUSES = frozenset({SubscriptionStatus.CANCELED, SubscriptionStatus.INCOMPLETE_EXPIRED})

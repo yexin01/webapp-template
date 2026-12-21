@@ -214,8 +214,8 @@ def test_another_call_site_is_another_event(sentry: Sentry) -> None:
 def test_a_line_without_an_exception_is_throttled_by_its_call_site_whatever_it_quotes(sentry: Sentry) -> None:
     """The message's arguments can name what was handled: they do not make a line new."""
     for user in ("user_1", "user_2", "user_3"):
-        log.error("billing_lookup_failed for %s", user)
-    assert messages(sentry.events) == ["billing_lookup_failed for %s"]
+        log.error("membership_lookup_failed for %s", user)
+    assert messages(sentry.events) == ["membership_lookup_failed for %s"]
 
 
 def test_the_same_failure_is_sent_again_once_the_minute_is_over(sentry: Sentry) -> None:
@@ -275,7 +275,7 @@ def test_the_fields_an_operator_searches_by_become_tags(sentry: Sentry) -> None:
         "outbox_handler_failed",
         extra={
             "job": "drain-outbox",
-            "event_type": "billing.entitlement_changed",
+            "event_type": "projects.created",
             "handler": "analytics.export",
             "error_code": "DEPENDENCY_UNAVAILABLE",
             "event_id": "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
@@ -285,7 +285,7 @@ def test_the_fields_an_operator_searches_by_become_tags(sentry: Sentry) -> None:
     [event] = sentry.events
     assert {k: v for k, v in event["tags"].items() if k != "request_id"} == {
         "job": "drain-outbox",
-        "event_type": "billing.entitlement_changed",
+        "event_type": "projects.created",
         "handler": "analytics.export",
         "error_code": "DEPENDENCY_UNAVAILABLE",
     }

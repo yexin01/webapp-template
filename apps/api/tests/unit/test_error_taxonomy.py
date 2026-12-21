@@ -80,7 +80,6 @@ def test_a_kernel_error_keeps_its_status() -> None:
     expected = {
         errors.AuthenticationError: 401,
         errors.ForbiddenError: 403,
-        errors.EntitlementRequiredError: 403,
         errors.NotFoundError: 404,
         errors.ConflictError: 409,
         errors.InvalidRequestError: 400,

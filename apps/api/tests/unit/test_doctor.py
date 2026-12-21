@@ -31,13 +31,13 @@ from tests.conftest import make_settings
 assert REPO_ROOT is not None
 ENV_EXAMPLE = REPO_ROOT / ".env.example"
 # Assembled at runtime so secret scanners do not flag them.
-STRIPE_KEY = "sk_" + "test_" + "x" * 30
+STRIPE_KEY = "sk_" + "test_" + "x" * 30  # pack:stripe
 CLERK_WEBHOOK_SECRET = "whsec_" + "w" * 30
 PUBLISHABLE = "pk_test_" + base64.b64encode(b"example.clerk.accounts.dev$").decode()
 
 
-@pytest.fixture
-def env_file(tmp_path: Path) -> Callable[[str], str]:
+@pytest.fixture(name="env_file")
+def env_file_fixture(tmp_path: Path) -> Callable[[str], str]:
     def write(text: str) -> str:
         path = tmp_path / "env"
         path.write_text(text, encoding="utf-8")
@@ -71,7 +71,7 @@ def test_the_shipped_env_example_is_valid_and_reports_clerk_as_not_configured() 
     for name in (
         "PostgreSQL",
         "Clerk",
-        "Stripe",
+        "Stripe",  # pack:stripe
         "LLM provider",  # pack:llm
         "PostHog",  # pack:posthog
         "Sentry",  # pack:sentry
@@ -111,20 +111,16 @@ def test_the_old_placeholder_pair_is_refused_without_a_traceback(env_file: Calla
     assert "docs/setup.md" in err
 
 
-def test_each_problem_is_on_its_own_line_and_names_variables_only(env_file: Callable[[str], str]) -> None:
-    path = example_with(env_file, BILLING_MODE="sandbox", STRIPE_SECRET_KEY="sk_" + "live_" + "z" * 30)
+def test_each_problem_of_a_deployment_is_on_its_own_line_and_names_variables_only(
+    env_file: Callable[[str], str],
+) -> None:
+    path = example_with(env_file, APP_ENV="production", CLERK_SECRET_KEY="sk_" + "test_" + "z" * 30)
     status, _, err = run(doctor.check_config, path)
     assert status == 1
     problem_lines = [line for line in err.splitlines() if line.startswith("  - ")]
-    for name in (
-        "STRIPE_SECRET_KEY",
-        "STRIPE_WEBHOOK_SECRET",
-        "STRIPE_PRICE_PRO_MONTHLY",
-        "STRIPE_PRICE_PRO_YEARLY",
-        "STRIPE_PRODUCT_PRO",
-    ):
+    for name in ("APP_BASE_URL", "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", "CLERK_SECRET_KEY"):
         assert any(line.startswith(f"  - {name}") for line in problem_lines), name
-    assert all("; " not in line.removeprefix("  - ").split(" is a live key")[0] for line in problem_lines)
+    assert all("; " not in line for line in problem_lines)
     assert "z" * 30 not in err
 
 
@@ -197,7 +193,7 @@ def sandbox_probes() -> dict[IntegrationKey, FakeProbe]:
     modes = {
         IntegrationKey.DATABASE: IntegrationMode.LOCAL,
         IntegrationKey.IDENTITY: IntegrationMode.SANDBOX,
-        IntegrationKey.BILLING: IntegrationMode.SANDBOX,
+        IntegrationKey.BILLING: IntegrationMode.SANDBOX,  # pack:stripe
         IntegrationKey.EMAIL: IntegrationMode.SANDBOX,  # pack:resend
         IntegrationKey.LLM: IntegrationMode.SANDBOX,  # pack:llm
         IntegrationKey.ANALYTICS: IntegrationMode.SANDBOX,  # pack:posthog
@@ -240,7 +236,7 @@ def test_test_events_are_sent_only_when_asked() -> None:
 
 def test_results_follow_the_catalog_and_reuse_the_pages_skip_and_failure_wording() -> None:
     probes = sandbox_probes()
-    probes[IntegrationKey.BILLING] = FakeProbe(IntegrationKey.BILLING, IntegrationMode.MOCK)
+    probes[IntegrationKey.BILLING] = FakeProbe(IntegrationKey.BILLING, IntegrationMode.MOCK)  # pack:stripe
     probes[IntegrationKey.IDENTITY] = FakeProbe(IntegrationKey.IDENTITY, IntegrationMode.DISABLED)
     probes[IntegrationKey.DATABASE] = FakeProbe(
         IntegrationKey.DATABASE, IntegrationMode.LOCAL, DependencyUnavailableError()
@@ -248,9 +244,11 @@ def test_results_follow_the_catalog_and_reuse_the_pages_skip_and_failure_wording
     results = doctor.run_checks(list(reversed(probes.values())), send_test_events=True)
     assert [r.key for r in results] == list(IntegrationKey)
     by_key = {r.key: r for r in results}
+    # pack:stripe:start
     assert by_key[IntegrationKey.BILLING].outcome is Outcome.SKIPPED
     assert by_key[IntegrationKey.BILLING].summary.startswith("Mock mode: no network call was made")
     assert probes[IntegrationKey.BILLING].calls == 0
+    # pack:stripe:end
     assert by_key[IntegrationKey.IDENTITY].summary.startswith("Disabled: set its mode to sandbox")
     assert by_key[IntegrationKey.DATABASE].outcome is Outcome.FAILED
     assert by_key[IntegrationKey.DATABASE].error_code == "dependency_unavailable"
@@ -307,7 +305,14 @@ def test_the_evidence_block_follows_spec_section_20_and_labels_by_mode() -> None
     results = results_of(
         (IntegrationKey.DATABASE, IntegrationMode.LOCAL, Outcome.PASSED, "Connected."),
         (IntegrationKey.IDENTITY, IntegrationMode.SANDBOX, Outcome.PASSED, "Accepted | the key."),
-        (IntegrationKey.BILLING, IntegrationMode.MOCK, Outcome.SKIPPED, "Mock mode: no network call was made."),
+        # pack:stripe:start
+        (
+            IntegrationKey.BILLING,
+            IntegrationMode.MOCK,
+            Outcome.SKIPPED,
+            "Mock mode: no network call was made.",
+        ),
+        # pack:stripe:end
         # pack:sentry:start
         (
             IntegrationKey.ERROR_REPORTING,
@@ -324,7 +329,7 @@ def test_the_evidence_block_follows_spec_section_20_and_labels_by_mode() -> None
     assert "| Commit | abc1234 |" in block
     assert "| Environment | APP_ENV=test |" in block
     assert "| Test events sent | none" in block
-    assert "| Billing | mocked | SKIPPED | NOT VERIFIED |" in block
+    assert "| Billing | mocked | SKIPPED | NOT VERIFIED |" in block  # pack:stripe
     assert "| Database | local | PASS | PASS |" in block
     assert "| Identity | sandbox | PASS | PASS | Accepted \\| the key. |" in block
     assert "| Error_Reporting | sandbox | FAIL | FAIL |" in block  # pack:sentry
@@ -333,7 +338,18 @@ def test_the_evidence_block_follows_spec_section_20_and_labels_by_mode() -> None
         "Error_Reporting",  # pack:sentry
     ]
     assert f"| Providers contacted | {', '.join(contacted)} |" in block
-    assert "| mocked |" in block
+    assert "| mocked |" in block  # pack:stripe
+    assert "| mock |" not in block
+
+
+def test_a_result_in_mock_mode_is_labelled_mocked() -> None:
+    """Spec section 20's label, never the mode's own name."""
+    result = CheckResult(
+        IntegrationKey.IDENTITY, IntegrationMode.MOCK, Outcome.SKIPPED, "Mock mode: no network call was made."
+    )
+    infos = {IntegrationKey.IDENTITY: IntegrationInfo(IntegrationKey.IDENTITY, "Clerk", IntegrationMode.MOCK)}
+    block = doctor.evidence_block(make_settings(), [result], infos, commit="c", today="d", send_test_events=False)
+    assert "| Clerk | mocked | SKIPPED | NOT VERIFIED |" in block
     assert "| mock |" not in block
 
 
@@ -393,7 +409,7 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
     results = results_of(
         (IntegrationKey.DATABASE, IntegrationMode.LOCAL, Outcome.FAILED, "x"),
         (IntegrationKey.IDENTITY, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),
-        (IntegrationKey.BILLING, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),
+        (IntegrationKey.BILLING, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:stripe
         (IntegrationKey.LLM, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:llm
         (IntegrationKey.ANALYTICS, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),  # pack:posthog
         (IntegrationKey.ERROR_REPORTING, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),  # pack:sentry
@@ -402,7 +418,7 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
     for expected in (
         "pnpm db:up",
         "Clerk: create a free development instance",
-        "pnpm setup:stripe",
+        "pnpm setup:stripe",  # pack:stripe
         "LLM_MODE=sandbox",  # pack:llm
         "PostHog (optional)",  # pack:posthog
         "Sentry (optional)",  # pack:sentry
@@ -424,7 +440,7 @@ def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
     )
     results = results_of(
         (IntegrationKey.IDENTITY, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),
-        (IntegrationKey.BILLING, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),
+        (IntegrationKey.BILLING, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:stripe
         (IntegrationKey.LLM, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:llm
         (IntegrationKey.ANALYTICS, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),  # pack:posthog
         (IntegrationKey.ERROR_REPORTING, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),  # pack:sentry
@@ -433,8 +449,8 @@ def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
     assert "Organizations enabled" in steps
     assert_clerk_step_names_membership_optional(steps)
     assert "Clerk membership webhook" in steps
-    assert "Customer Portal" in steps
-    assert "api/v1/webhooks/stripe" in steps
+    assert "Customer Portal" in steps  # pack:stripe
+    assert "api/v1/webhooks/stripe" in steps  # pack:stripe
     assert "spending limit" in steps  # pack:llm
     # Each integration that sends a test event (``_TEST_EVENT_KEYS``) offers the command while its event is unsent.
     assert ("pnpm check:setup --send-test-events" in steps) == bool(doctor._TEST_EVENT_KEYS)
@@ -554,7 +570,10 @@ def test_the_policy_the_doctor_names_is_the_one_the_module_template_writes() -> 
 def test_the_types_requests_record_are_the_declared_ones_but_the_worker_only_types() -> None:
     declared = doctor.declared_event_types()
     assert declared["projects.created"] == "projects"
-    assert {declared[event_type] for event_type in doctor.WORKER_EVENT_TYPES} == {"identity", "billing"}
+    assert {declared[event_type] for event_type in doctor.WORKER_EVENT_TYPES} == {
+        "identity",
+        "billing",  # pack:stripe
+    }
     requests = doctor.request_event_types()
     assert requests == {t: m for t, m in declared.items() if t not in doctor.WORKER_EVENT_TYPES}
     assert doctor.request_event_types({"notes.created": "notes", "identity.user_deleted": "identity"}) == {

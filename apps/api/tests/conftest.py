@@ -22,7 +22,7 @@ from urllib.parse import urlparse, urlunparse
 
 import psycopg
 import pytest
-import stripe
+import stripe  # pack:stripe
 from fastapi.testclient import TestClient
 from psycopg import sql
 
@@ -31,8 +31,8 @@ from app.kernel.errors import AuthenticationError
 from app.kernel.infrastructure import migrations
 from app.kernel.infrastructure.observability import AnalyticsEvents
 from app.kernel.tenancy import VerifiedIdentity
-from app.modules.billing.adapters.fakes import InMemoryBillingProvider
-from app.modules.billing.adapters.stripe import StripeWebhookVerifier
+from app.modules.billing.adapters.fakes import InMemoryBillingProvider  # pack:stripe
+from app.modules.billing.adapters.stripe import StripeWebhookVerifier  # pack:stripe
 from app.modules.email.adapters import MockEmailSender  # pack:resend
 from app.modules.identity.adapters.fakes import StaticMembershipDirectory
 from app.modules.llm.adapters import MockLLMProvider  # pack:llm
@@ -40,18 +40,18 @@ from app.settings import Settings, load_settings
 from tests.openapi_contract import RECORDS, STATUS_EXEMPTIONS, Contract, Pair, Recorder
 
 DEFAULT_TEST_DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:54329/app"
-TEST_STRIPE_WEBHOOK_SECRET = "whsec_test_only_not_a_real_secret_000000"
-PRICE_MONTHLY = "price_test_monthly"
-PRICE_YEARLY = "price_test_yearly"
-PRODUCT_PRO = "prod_test_pro"
+TEST_STRIPE_WEBHOOK_SECRET = "whsec_test_only_not_a_real_secret_000000"  # pack:stripe
+PRICE_MONTHLY = "price_test_monthly"  # pack:stripe
+PRICE_YEARLY = "price_test_yearly"  # pack:stripe
+PRODUCT_PRO = "prod_test_pro"  # pack:stripe
 
 _ENV_PREFIXES = (
     "APP_",
     "DATABASE_",
     "CLERK_",
     "NEXT_PUBLIC_",
-    "STRIPE_",
-    "BILLING_",
+    "STRIPE_",  # pack:stripe
+    "BILLING_",  # pack:stripe
     "LLM_",  # pack:llm
     "ANALYTICS_",  # pack:posthog
     "POSTHOG_",  # pack:posthog
@@ -63,8 +63,8 @@ _ENV_PREFIXES = (
     "VERCEL_BRANCH_URL",
     "MEMBERSHIP_",
     "MIGRATION_",
-    "CHECKOUTS_",
-    "PORTAL_",
+    "CHECKOUTS_",  # pack:stripe
+    "PORTAL_",  # pack:stripe
     "MAX_REQUEST_",
     "LOG_LEVEL",
     "DIAGNOSTICS_",
@@ -92,6 +92,7 @@ def _isolate_environment() -> Iterator[None]:
     os.environ.update(saved)
 
 
+# pack:stripe:start
 @pytest.fixture(autouse=True)
 def _stripe_retries_without_backoff(request: pytest.FixtureRequest) -> Iterator[None]:
     """The Stripe SDK sleeps between the adapter's retries (``HTTPClient.INITIAL_DELAY``, 0.5 s and doubling): against a
@@ -109,6 +110,7 @@ def _stripe_retries_without_backoff(request: pytest.FixtureRequest) -> Iterator[
         yield
 
 
+# pack:stripe:end
 # ---------------------------------------------------------------------------
 # Clock and identity fakes (test code only; never shipped in the application)
 # ---------------------------------------------------------------------------
@@ -665,11 +667,11 @@ def make_settings(**overrides: Any) -> Settings:
         "app_env": "test",
         "app_base_url": "http://localhost:3000",
         "database_url": "postgresql://unused:unused@127.0.0.1:1/unused",
-        "billing_mode": "mock",
-        "stripe_price_pro_monthly": PRICE_MONTHLY,
-        "stripe_price_pro_yearly": PRICE_YEARLY,
-        "stripe_product_pro": PRODUCT_PRO,
-        "stripe_webhook_secret": TEST_STRIPE_WEBHOOK_SECRET,
+        "billing_mode": "mock",  # pack:stripe
+        "stripe_price_pro_monthly": PRICE_MONTHLY,  # pack:stripe
+        "stripe_price_pro_yearly": PRICE_YEARLY,  # pack:stripe
+        "stripe_product_pro": PRODUCT_PRO,  # pack:stripe
+        "stripe_webhook_secret": TEST_STRIPE_WEBHOOK_SECRET,  # pack:stripe
         "llm_mode": "mock",  # pack:llm
         "email_mode": "mock",  # pack:resend
         "analytics_mode": "disabled",  # pack:posthog
@@ -685,7 +687,7 @@ class Harness:
     client: TestClient
     verifier: TokenTableVerifier
     directory: StaticMembershipDirectory
-    billing: InMemoryBillingProvider
+    billing: InMemoryBillingProvider  # pack:stripe
     clock: FrozenClock
     analytics: RecordingAnalytics
     database_url: str
@@ -702,14 +704,14 @@ def make_harness(db: str) -> Iterator[Callable[..., Harness]]:
         settings = make_settings(database_url=db, **(settings_overrides or {}))
         verifier = TokenTableVerifier()
         directory = StaticMembershipDirectory()
-        billing = InMemoryBillingProvider()
+        billing = InMemoryBillingProvider()  # pack:stripe
         clock = FrozenClock()
         analytics = RecordingAnalytics()
         overrides: dict[str, Any] = {
             "verifier": verifier,
             "directory": directory,
-            "billing_provider": billing,
-            "billing_webhook_verifier": StripeWebhookVerifier(TEST_STRIPE_WEBHOOK_SECRET),
+            "billing_provider": billing,  # pack:stripe
+            "billing_webhook_verifier": StripeWebhookVerifier(TEST_STRIPE_WEBHOOK_SECRET),  # pack:stripe
             "clock": clock,
             "analytics": analytics,
             "llm_provider": MockLLMProvider(),  # pack:llm
@@ -721,7 +723,16 @@ def make_harness(db: str) -> Iterator[Callable[..., Harness]]:
         app = create_app(container)
         app.add_middleware(Recorder, sink=RECORDS)  # outermost: sees every response, for the contract check below
         client = TestClient(app, raise_server_exceptions=False)
-        harness = Harness(container, client, verifier, directory, billing, clock, analytics, db)
+        harness = Harness(
+            container=container,
+            client=client,
+            verifier=verifier,
+            directory=directory,
+            billing=billing,  # pack:stripe
+            clock=clock,
+            analytics=analytics,
+            database_url=db,
+        )
         created.append(harness)
         return harness
 

@@ -545,7 +545,7 @@ def test_a_transaction_idle_past_the_configured_limit_is_reported_as_unavailable
 
 
 def test_a_worker_transaction_idle_past_the_configured_limit_is_reported_as_unavailable(db: str) -> None:
-    """Billing synchronization holds a worker transaction across slow calls: the limit applies to it as well."""
+    """System work can hold a worker transaction across slow provider calls: the limit applies to it as well."""
     database = make_database(db, idle_in_transaction_timeout_ms=CONFIGURED_IDLE_LIMIT_MS)
 
     def idle_past_the_limit() -> None:

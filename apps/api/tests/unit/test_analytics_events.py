@@ -52,7 +52,7 @@ def test_registrations_do_not_leak_between_containers() -> None:
 @pytest.mark.parametrize(
     ("events", "why"),
     [
-        pytest.param({"plan_changed": frozenset({"plan"})}, "already registered", id="a kernel event's name"),
+        pytest.param({"project_created": frozenset({"context"})}, "already registered", id="a kernel event's name"),
         pytest.param({"Note-Created": frozenset()}, "lower-case snake case", id="a malformed event name"),
         pytest.param({"nc": frozenset()}, "lower-case snake case", id="a name that is too short"),
         pytest.param({"note_created": frozenset({"Source"})}, "lower-case snake case", id="a malformed property"),
@@ -89,7 +89,7 @@ def test_a_registration_the_allowlist_exists_to_prevent_is_refused(events: dict[
         "ip_address",
         "client_ip",
         "address",
-        "billing_address",
+        "shipping_address",
         "birthday",
         "date_of_birth",
         "dob",
@@ -140,7 +140,7 @@ def test_the_policy_is_these_words_and_no_others() -> None:
     "prop",
     [
         # Properties the template and a module may well send.
-        *("plan", "context", "source", "provider", "format", "length", "plan_key", "project_count"),
+        *("plan", "context", "source", "provider", "format", "length", "plan_tier", "project_count"),
         "is_first_visit",
         # Letters of a personal data word inside another word.
         *("ipsum", "recipe", "shipping_method", "nameplate", "usernames", "emailed"),

@@ -71,7 +71,9 @@ def with_clients(queued: FakeClient, sent: FakeClient | None = None, **options: 
 
 def handle(analytics: PostHogAnalytics, event_id: uuid.UUID | None = None) -> bool:
     """What an outbox handler does: send its event with the outbox event's ID, then confirm it."""
-    analytics.capture(USER, "plan_changed", {"plan": "pro"}, event_id=event_id or uuid.uuid4(), occurred_at=OCCURRED_AT)
+    analytics.capture(
+        USER, "project_created", {"context": "personal"}, event_id=event_id or uuid.uuid4(), occurred_at=OCCURRED_AT
+    )
     return analytics.flush()
 
 
@@ -91,13 +93,13 @@ def test_an_outbox_capture_is_sent_on_its_own_with_the_event_id_and_occurrence_t
     queued, sent = FakeClient(), FakeClient()
     event_id = uuid.uuid4()
     analytics = with_clients(queued, sent)
-    analytics.capture(USER, "plan_changed", {"plan": "pro"}, event_id=event_id, occurred_at=OCCURRED_AT)
+    analytics.capture(USER, "project_created", {"context": "personal"}, event_id=event_id, occurred_at=OCCURRED_AT)
     assert queued.captures == []
     assert sent.captures == [
         {
-            "event": "plan_changed",
+            "event": "project_created",
             "distinct_id": str(USER),
-            "properties": {"plan": "pro"},
+            "properties": {"context": "personal"},
             "uuid": str(event_id),
             "timestamp": OCCURRED_AT,
         }
@@ -108,8 +110,8 @@ def test_an_outbox_capture_is_sent_on_its_own_with_the_event_id_and_occurrence_t
 def test_a_capture_without_an_event_id_is_queued() -> None:
     """The request path never waits for PostHog (OBS-06)."""
     queued, sent = FakeClient(), FakeClient()
-    with_clients(queued, sent).capture(USER, "checkout_started", {"plan": "pro"})
-    assert [c["event"] for c in queued.captures] == ["checkout_started"]
+    with_clients(queued, sent).capture(USER, "integration_test_sent", {"source": "api"})
+    assert [c["event"] for c in queued.captures] == ["integration_test_sent"]
     assert sent.captures == []
 
 
@@ -117,8 +119,8 @@ def test_a_queued_capture_keeps_the_time_it_occurred() -> None:
     """Without an occurrence time, PostHog stamps the event with the current time."""
     queued = FakeClient()
     analytics = with_clients(queued, FakeClient())
-    analytics.capture(USER, "checkout_started", {"plan": "pro"}, occurred_at=OCCURRED_AT)
-    analytics.capture(USER, "checkout_started", {"plan": "pro"})
+    analytics.capture(USER, "integration_test_sent", {"source": "api"}, occurred_at=OCCURRED_AT)
+    analytics.capture(USER, "integration_test_sent", {"source": "api"})
     assert [c["timestamp"] for c in queued.captures] == [OCCURRED_AT, None]
 
 
@@ -129,15 +131,17 @@ def test_a_redelivery_is_the_same_posthog_event_on_the_wire() -> None:
         analytics = PostHogAnalytics(api_key="phc_test_only", host=stub.url, flush_timeout_seconds=10)
         try:
             for _ in range(2):  # the first delivery, then a redelivery of the same outbox event
-                analytics.capture(USER, "plan_changed", {"plan": "pro"}, event_id=event_id, occurred_at=OCCURRED_AT)
+                analytics.capture(
+                    USER, "project_created", {"context": "personal"}, event_id=event_id, occurred_at=OCCURRED_AT
+                )
                 assert analytics.flush() is True
-            analytics.capture(USER, "plan_changed", {"plan": "pro"})
+            analytics.capture(USER, "project_created", {"context": "personal"})
             assert analytics.flush() is True
         finally:
             analytics.shutdown()
     sent = [e for r in stub.requests if r.method == "POST" for e in r.json().get("batch", [])]
     identities = [(e["event"], e["distinct_id"], e["uuid"], e["timestamp"]) for e in sent]
-    redelivered = ("plan_changed", str(USER), str(event_id), "2026-06-01T12:00:00+00:00")
+    redelivered = ("project_created", str(USER), str(event_id), "2026-06-01T12:00:00+00:00")
     assert identities[:2] == [redelivered, redelivered]
     assert identities[2][2] != str(event_id)  # without an event ID, PostHog sees a new event
 
@@ -156,10 +160,10 @@ def test_a_handler_confirms_its_own_event_while_requests_keep_queueing() -> None
         analytics = PostHogAnalytics(api_key="phc_test_only", host=stub.url)
         flowing, stop = threading.Event(), threading.Event()
 
-        def requests_capturing() -> None:  # 50 a second, never flushed, as checkout_started is
+        def requests_capturing() -> None:  # 50 a second, never flushed, as integration_test_sent is
             captured = 0
             while not stop.wait(1 / 50):
-                analytics.capture(uuid.uuid4(), "checkout_started", {"plan": "pro"})
+                analytics.capture(uuid.uuid4(), "integration_test_sent", {"source": "api"})
                 captured += 1
                 if captured == 5:
                     flowing.set()
@@ -170,7 +174,9 @@ def test_a_handler_confirms_its_own_event_while_requests_keep_queueing() -> None
         try:
             assert flowing.wait(10)
             started = time.monotonic()
-            analytics.capture(USER, "plan_changed", {"plan": "pro"}, event_id=event_id, occurred_at=OCCURRED_AT)
+            analytics.capture(
+                USER, "project_created", {"context": "personal"}, event_id=event_id, occurred_at=OCCURRED_AT
+            )
             confirmed = analytics.flush()
             elapsed = time.monotonic() - started
         finally:
@@ -240,7 +246,9 @@ def test_a_send_that_outlasts_its_own_timeout_is_given_up_in_time() -> None:
     analytics = with_clients(FakeClient(), Stalled(), confirm_timeout_seconds=0.2)
     started = time.monotonic()
     try:
-        analytics.capture(USER, "plan_changed", {"plan": "pro"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT)
+        analytics.capture(
+            USER, "project_created", {"context": "personal"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT
+        )
         confirmed = analytics.flush()
         elapsed = time.monotonic() - started
     finally:
@@ -348,7 +356,9 @@ def test_an_event_posthog_rejects_is_not_confirmed() -> None:
     with stub_server(lambda req: (500, {"error": "down"})) as stub:
         analytics = PostHogAnalytics(api_key="phc_test_only", host=stub.url)
         try:
-            analytics.capture(USER, "plan_changed", {"plan": "pro"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT)
+            analytics.capture(
+                USER, "project_created", {"context": "personal"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT
+            )
             assert analytics.flush() is False
             assert analytics.flush() is True  # reported once
         finally:
@@ -359,7 +369,7 @@ def test_an_event_posthog_rejects_is_not_confirmed() -> None:
 def test_a_handler_that_sends_several_events_needs_every_one_accepted() -> None:
     sent = FakeClient(admit=False)
     analytics = with_clients(FakeClient(), sent)
-    analytics.capture(USER, "plan_changed", {"plan": "pro"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT)
+    analytics.capture(USER, "project_created", {"context": "personal"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT)
     sent.admit = True
     analytics.capture(USER, "project_created", {"context": "personal"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT)
     assert analytics.flush() is False
@@ -369,7 +379,7 @@ def test_after_shutdown_a_handlers_event_is_not_confirmed() -> None:
     sent = FakeClient()
     analytics = with_clients(FakeClient(), sent)
     analytics.shutdown()
-    analytics.capture(USER, "plan_changed", {"plan": "pro"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT)
+    analytics.capture(USER, "project_created", {"context": "personal"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT)
     assert analytics.flush() is False
     assert sent.captures == []
 
@@ -394,7 +404,9 @@ def test_a_refusal_fails_only_the_flush_on_the_thread_that_captured() -> None:
     results: dict[str, bool] = {}
 
     def refused_handler() -> None:
-        analytics.capture(USER, "plan_changed", {"plan": "pro"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT)
+        analytics.capture(
+            USER, "project_created", {"context": "personal"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT
+        )
         captured.set()
         other_flushed.wait(5)
         results["refused"] = analytics.flush()
@@ -415,9 +427,9 @@ def test_a_refused_request_path_capture_never_fails_a_handlers_flush() -> None:
     ID, never flushed, made before it in the same caller, is not the handler's event."""
     client = FakeClient(admit=False)
     analytics = with_clients(client)
-    analytics.capture(uuid.uuid4(), "checkout_started", {"plan": "pro"})  # refused, never flushed
+    analytics.capture(uuid.uuid4(), "integration_test_sent", {"source": "api"})  # refused, never flushed
     client.admit = True
-    analytics.capture(USER, "plan_changed", {"plan": "pro"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT)
+    analytics.capture(USER, "project_created", {"context": "personal"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT)
     assert analytics.flush() is True
 
 
@@ -429,8 +441,10 @@ def test_what_one_caller_captured_never_decides_another_callers_flush() -> None:
     analytics = with_clients(client)
 
     def earlier_caller() -> None:
-        analytics.capture(USER, "plan_changed", {"plan": "pro"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT)
-        analytics.capture(uuid.uuid4(), "checkout_started", {"plan": "pro"})
+        analytics.capture(
+            USER, "project_created", {"context": "personal"}, event_id=uuid.uuid4(), occurred_at=OCCURRED_AT
+        )
+        analytics.capture(uuid.uuid4(), "integration_test_sent", {"source": "api"})
 
     def integrations_check() -> bool:
         analytics.capture(USER, "integration_test_sent", {"source": "api"})
@@ -542,9 +556,9 @@ def test_an_analytics_event_a_request_queued_is_exported_before_the_request_retu
         analytics = PostHogAnalytics(api_key="phc_test_only", host=posthog.url)
         router = APIRouter()
 
-        @router.get("/checkout")
-        async def checkout() -> dict[str, str]:
-            analytics.capture(uuid.uuid4(), "checkout_started", {"plan": "pro_monthly"})
+        @router.get("/send-test")
+        async def send_test() -> dict[str, str]:
+            analytics.capture(uuid.uuid4(), "integration_test_sent", {"source": "api"})
             return {"ok": "yes"}
 
         app = build_fastapi(
@@ -556,9 +570,9 @@ def test_an_analytics_event_a_request_queued_is_exported_before_the_request_retu
         )
         try:
             started = time.monotonic()
-            assert TestClient(app).get("/api/v1/checkout").status_code == 200
+            assert TestClient(app).get("/api/v1/send-test").status_code == 200
             batches = [r for r in posthog.requests if r.path.startswith("/batch")]
-            assert [e["event"] for r in batches for e in r.json()["batch"]] == ["checkout_started"]
+            assert [e["event"] for r in batches for e in r.json()["batch"]] == ["integration_test_sent"]
             assert time.monotonic() - started < 4  # not the 5 s interval
         finally:
             analytics.shutdown()

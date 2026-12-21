@@ -1,4 +1,4 @@
-"""Inbound webhook ledger status (BILL-09, BILL-12).
+"""Inbound webhook ledger status.
 
 Every provider's webhooks are recorded in a ledger keyed by the provider's
 event ID, which makes duplicate, delayed, and concurrent deliveries

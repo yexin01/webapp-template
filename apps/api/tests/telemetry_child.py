@@ -39,12 +39,24 @@ EMAIL = "canary.person" + "@example.com"
 TOKEN = "eyJhbGciOiJSUzI1NiJ9." + "eyJzdWIiOiJDQU5BUlkifQ." + "c2lnbmF0dXJlQ0FOQVJZ"
 TICKET = "CANARYTICKET42"
 PROMPT = "Summarize the confidential merger plan of Initech"
-# The IDs of the identity provider's user and organization, and of a payment provider's customer: they travel in the
-# paths of requests to this API and of its calls to those providers, never in telemetry.
+# The IDs of the identity provider's user and organization: they travel in the paths of requests to this API and of
+# its calls to that provider, never in telemetry.
 CLERK_USER = "user_" + "CANARYCLERKUSER1"
 CLERK_ORG = "org_" + "CANARYCLERKORG1"
-STRIPE_CUSTOMER = "cus_" + "CANARYCUSTOMER1"
-CANARIES = [SECRET, WEBHOOK_SECRET, EMAIL, TOKEN, TICKET, PROMPT, CLERK_USER, CLERK_ORG, STRIPE_CUSTOMER, "CANARY"]
+# A payment provider's customer, whose ID travels in the path of a call to that provider.  # pack:stripe
+STRIPE_CUSTOMER = "cus_" + "CANARYCUSTOMER1"  # pack:stripe
+CANARIES = [
+    SECRET,
+    WEBHOOK_SECRET,
+    EMAIL,
+    TOKEN,
+    TICKET,
+    PROMPT,
+    CLERK_USER,
+    CLERK_ORG,
+    STRIPE_CUSTOMER,  # pack:stripe
+    "CANARY",
+]
 # An opaque token in a path no route matches (OBS-08); the "CANARY" canary finds it.
 PROBE_TOKEN = "CANARYPROBE" + "7Q2"
 ORIGIN = "http://localhost:3000"
@@ -76,9 +88,10 @@ def build_router(container: Container, provider_url: str) -> APIRouter:
         sentry_sdk.add_breadcrumb(category="app", message=f"looked up {EMAIL}", data={"prompt": PROMPT, "key": SECRET})
         # pack:sentry:end
         canary.warning("looked up %s with %s", EMAIL, SECRET, extra={"prompt": PROMPT, "authorization": TOKEN})
-        with httpx.Client() as client:  # calls an SDK may record: with a query string, and with the provider's ID
+        with httpx.Client() as client:  # calls an SDK may record: with a query string, and with a provider's ID
             client.get(f"{provider_url}/v1/customers?email={EMAIL}&api_key={SECRET}#{TICKET}")
-            client.get(f"{provider_url}/v1/customers/{STRIPE_CUSTOMER}")
+            client.get(f"{provider_url}/v1/organizations/{CLERK_ORG}")
+            client.get(f"{provider_url}/v1/customers/{STRIPE_CUSTOMER}")  # pack:stripe
         canary.error("lookup failed for %s", EMAIL)
         raise RuntimeError("lookup failed")
 
@@ -96,10 +109,10 @@ def build_router(container: Container, provider_url: str) -> APIRouter:
     def capture() -> dict[str, bool]:
         user = uuid.uuid4()
         analytics = container.kernel.analytics
-        analytics.capture(user, "checkout_started", {"plan": "pro_monthly", "email": EMAIL, "prompt": PROMPT})
+        analytics.capture(user, "integration_test_sent", {"source": "api", "email": EMAIL, "prompt": PROMPT})
         analytics.capture(user, "customer_emailed", {"email": EMAIL})
         # An outbox handler's way: sent at once, on a thread of its own, from within the request here.
-        analytics.capture(user, "billing_portal_opened", {"email": EMAIL}, event_id=uuid.uuid4())
+        analytics.capture(user, "project_created", {"context": "personal", "email": EMAIL}, event_id=uuid.uuid4())
         return {"queued": True}
 
     return router
@@ -144,7 +157,12 @@ def main(telemetry_url: str, provider_url: str, database_url: str, result: Path)
     app = create_app(container)
     app.include_router(build_router(container, provider_url))
     client = TestClient(app, raise_server_exceptions=False)
-    auth = {"Authorization": f"Bearer {TOKEN}", "X-Api-Key": SECRET, "Stripe-Signature": WEBHOOK_SECRET}
+    auth = {
+        "Authorization": f"Bearer {TOKEN}",
+        "X-Api-Key": SECRET,
+        "Svix-Signature": WEBHOOK_SECRET,
+        "Stripe-Signature": WEBHOOK_SECRET,  # pack:stripe
+    }
     query = f"?token={SECRET}&email={EMAIL}&__clerk_ticket={TICKET}&q={PROMPT.replace(' ', '+')}"
 
     statuses: dict[str, int] = {}
@@ -170,7 +188,7 @@ def main(telemetry_url: str, provider_url: str, database_url: str, result: Path)
         headers=auth,
     ).status_code
     statuses["capture"] = client.get(f"/api/v1/_canary/capture{query}", headers=auth).status_code
-    arrived["capture"] = seen(telemetry_url, "checkout_started")  # pack:posthog
+    arrived["capture"] = seen(telemetry_url, "integration_test_sent")  # pack:posthog
 
     sentry_sdk.flush(timeout=5)  # pack:sentry
     container.close()

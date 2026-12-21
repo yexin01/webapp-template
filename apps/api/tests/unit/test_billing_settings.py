@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
+from app.bootstrap import build_container
 from app.kernel.infrastructure.config import ConfigError, Mode
 from app.modules.billing.module import describe
 from app.modules.billing.settings import BillingSettings, cancels_on_user_deleted, reconcile_applies
-from tests.conftest import PRODUCT_PRO, make_settings
+from app.settings import request_thread_reservations
+from tests.conftest import PRICE_MONTHLY, PRODUCT_PRO, make_settings
+from tests.unit.test_config import SECRET_MARKER
+from tests.unit.test_platform_config import PRODUCTION, refusal, settings
 
 SANDBOX = {"billing_mode": "sandbox", "stripe_secret_key": "sk_test_" + "o" * 24}
 
@@ -129,3 +135,65 @@ def test_any_other_value_of_the_user_deleted_setting_is_refused(monkeypatch: pyt
     monkeypatch.setenv("BILLING_ON_USER_DELETED", "cancel_now")  # immediate cancellation is not built
     with pytest.raises(ConfigError, match="BILLING_ON_USER_DELETED"):
         make_settings()
+
+
+# Live billing in a production deployment (moved from test_platform_config.py).
+
+
+@pytest.mark.parametrize("prefix", ["sk_" + "test_", "rk_" + "test_"])
+def test_live_billing_refuses_a_test_mode_stripe_key(prefix: str) -> None:
+    """ENV-04: a production deployment must not start charging through a sandbox. The reverse is in test_config.py."""
+    key = prefix + "x" * 24
+    message = refusal(PRODUCTION, stripe_secret_key=key)
+    assert "STRIPE_SECRET_KEY does not match BILLING_MODE=live" in message
+    assert key not in message
+
+
+@pytest.mark.parametrize("prefix", ["sk_" + "live_", "rk_" + "live_"])
+def test_live_billing_takes_a_secret_or_a_restricted_live_key(prefix: str) -> None:
+    assert settings(PRODUCTION, stripe_secret_key=prefix + "x" * 24).billing_mode.value == "live"
+
+
+@pytest.mark.parametrize("product", [..., "", PRICE_MONTHLY, "pro"])
+def test_live_billing_needs_the_pro_product_as_a_stripe_product_id(product: Any) -> None:
+    assert "STRIPE_PRODUCT_PRO is required and must be a Stripe product ID" in refusal(
+        PRODUCTION, stripe_product_pro=product
+    )
+
+
+def test_live_mode_rejected_outside_production() -> None:
+    with pytest.raises(ConfigError, match="BILLING_MODE=live is only allowed"):
+        make_settings(billing_mode="live")
+
+
+def test_live_stripe_key_in_sandbox_mode_rejected_without_echoing_value() -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        make_settings(billing_mode="sandbox", stripe_secret_key=SECRET_MARKER)
+    message = str(excinfo.value)
+    assert "STRIPE_SECRET_KEY does not match BILLING_MODE=sandbox" in message
+    assert SECRET_MARKER not in message
+
+
+def test_sandbox_billing_requires_prices_and_webhook_secret() -> None:
+    with pytest.raises(ConfigError) as excinfo:
+        make_settings(
+            billing_mode="sandbox",
+            stripe_secret_key="sk_test_only_abcdefghijklmnop",
+            stripe_webhook_secret="",
+            stripe_price_pro_monthly="",
+        )
+    message = str(excinfo.value)
+    assert "STRIPE_WEBHOOK_SECRET" in message
+    assert "STRIPE_PRICE_PRO_MONTHLY" in message
+
+
+@pytest.mark.parametrize("worker_pool", [2, 3, 10])
+def test_billing_reserves_as_many_threads_as_it_gives_synchronizations_slots(worker_pool: int) -> None:
+    """BILL-10: synchronizations hold all but one worker connection across Stripe calls."""
+    settings = make_settings(database_worker_pool_max_size=worker_pool)
+    [reserved] = [r for r in request_thread_reservations(settings) if r.setting == "DATABASE_WORKER_POOL_MAX_SIZE"]
+    container = build_container(settings)
+    try:
+        assert container.billing.service.sync_slots == reserved.threads == worker_pool - 1
+    finally:
+        container.close()

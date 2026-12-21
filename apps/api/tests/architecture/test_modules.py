@@ -32,7 +32,7 @@ def _module_of(name: str) -> str | None:
 
 def test_modules_are_discovered() -> None:
     assert {
-        "billing",
+        "billing",  # pack:stripe
         "diagnostics",
         "identity",
         "llm",  # pack:llm

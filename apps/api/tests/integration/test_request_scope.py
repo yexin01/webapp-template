@@ -62,9 +62,9 @@ def member(harness: Harness) -> dict[str, str]:
         "/api/v1/me",
         "/api/v1/projects",
         "/api/v1/orgs/org_q/projects",
-        "/api/v1/entitlement",
-        "/api/v1/orgs/org_q/entitlement",
-        "/api/v1/billing/status",
+        "/api/v1/entitlement",  # pack:stripe
+        "/api/v1/orgs/org_q/entitlement",  # pack:stripe
+        "/api/v1/billing/status",  # pack:stripe
     ],
 )
 def test_database_only_routes_use_one_transaction(harness: Harness, member: dict[str, str], path: str) -> None:

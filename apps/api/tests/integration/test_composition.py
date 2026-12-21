@@ -60,7 +60,7 @@ def test_a_probe_contributed_by_any_module_is_listed(
     assert set(listed) == {
         "database",
         "identity",
-        "billing",
+        "billing",  # pack:stripe
         "email",  # pack:resend
         "llm",  # pack:llm
         "analytics",  # pack:posthog

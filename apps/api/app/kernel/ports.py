@@ -125,8 +125,8 @@ class Transactions(Protocol[R_co]):
     def release(self) -> None:
         """Commit and end the request-scoped transaction, if one is open.
 
-        Call this before each slow external call (an identity provider, Stripe,
-        any other provider), so a pooled connection is never held idle in a
+        Call this before each slow external call (an identity provider, or any
+        other provider), so a pooled connection is never held idle in a
         transaction. It lasts until the request's next block, which opens a new
         request-scoped transaction that commits or rolls back with the request.
         """

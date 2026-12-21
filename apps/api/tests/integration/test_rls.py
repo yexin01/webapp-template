@@ -32,26 +32,10 @@ ALICE_PERSONAL = "00000000-0000-4000-8000-000000000101"
 EDIT_GRANT = "GRANT UPDATE (name, org_id, owner_user_id) ON app.projects TO app_api"
 
 
-@pytest.fixture
-def seeded(db: str) -> str:
+@pytest.fixture(name="seeded")
+def seeded_fixture(db: str) -> str:
     migrations.seed(db)
     return db
-
-
-@pytest.fixture
-def billed(seeded: str) -> str:
-    """The seed plus a customer and an active subscription for each of Alice and Bob (the seed has none)."""
-    with psycopg.connect(seeded) as conn, conn.transaction():
-        for user, name in ((ALICE, "alice"), (BOB, "bob")):
-            conn.execute(
-                "INSERT INTO app.billing_customers (user_id, stripe_customer_id) VALUES (%s, %s)", (user, f"cus_{name}")
-            )
-            conn.execute(
-                "INSERT INTO app.subscriptions (stripe_subscription_id, user_id, stripe_customer_id, status, plan_key) "
-                "VALUES (%s, %s, %s, 'active', 'pro_monthly')",
-                (f"sub_{name}", user, f"cus_{name}"),
-            )
-    return seeded
 
 
 @contextmanager
@@ -91,12 +75,12 @@ def names(conn: psycopg.Connection, sql: str = "SELECT name FROM app.projects OR
     return [r[0] for r in conn.execute(sql).fetchall()]
 
 
-def test_api_role_without_context_sees_nothing(billed: str) -> None:
-    tables = ("users", "organizations", "organization_memberships", "projects", "billing_customers", "subscriptions")
-    with psycopg.connect(billed) as conn:  # every table has rows, so the zero counts below come from RLS
+def test_api_role_without_context_sees_nothing(seeded: str) -> None:
+    tables = ("users", "organizations", "organization_memberships", "projects")
+    with psycopg.connect(seeded) as conn:  # every table has rows, so the zero counts below come from RLS
         empty = [table for table in tables if conn.execute(f"SELECT count(*) FROM app.{table}").fetchone() == (0,)]
     assert empty == []
-    with as_role(billed, "app_api") as conn:
+    with as_role(seeded, "app_api") as conn:
         for table in tables:
             assert conn.execute(f"SELECT count(*) FROM app.{table}").fetchone() == (0,), table
         assert conn.execute("DELETE FROM app.projects").rowcount == 0
@@ -105,8 +89,6 @@ def test_api_role_without_context_sees_nothing(billed: str) -> None:
 @pytest.mark.parametrize(
     ("sql", "alices", "bobs"),
     [
-        ("SELECT stripe_subscription_id FROM app.subscriptions", [("sub_alice",)], [("sub_bob",)]),
-        ("SELECT stripe_customer_id FROM app.billing_customers", [("cus_alice",)], [("cus_bob",)]),
         ("SELECT id::text FROM app.organizations", [(ACME,)], [(ACME,), (GLOBEX,)]),
         (
             "SELECT org_id::text, user_id::text, role FROM app.organization_memberships",
@@ -114,14 +96,14 @@ def test_api_role_without_context_sees_nothing(billed: str) -> None:
             [(ACME, BOB, "member"), (GLOBEX, BOB, "admin")],
         ),
     ],
-    ids=["subscriptions", "billing_customers", "organizations", "organization_memberships"],
+    ids=["organizations", "organization_memberships"],
 )
 def test_reads_return_only_the_callers_rows(
-    billed: str, sql: str, alices: list[tuple[str, ...]], bobs: list[tuple[str, ...]]
+    seeded: str, sql: str, alices: list[tuple[str, ...]], bobs: list[tuple[str, ...]]
 ) -> None:
     """DB-07: each user's context reads its own rows (permitted) and never the other user's (wrong context)."""
     for user, expected in ((ALICE, alices), (BOB, bobs)):
-        with as_role(billed, "app_api", user_id=user) as conn:
+        with as_role(seeded, "app_api", user_id=user) as conn:
             assert sorted(conn.execute(sql).fetchall()) == sorted(expected), user
 
 
@@ -287,81 +269,19 @@ def test_a_member_may_delete_a_row_of_their_organization_by_id(seeded: str) -> N
         assert deleted.rowcount == 1
 
 
-def test_api_role_cannot_modify_memberships_or_subscriptions(seeded: str) -> None:
+def test_api_role_cannot_modify_memberships(seeded: str) -> None:
     with pytest.raises(psycopg.errors.InsufficientPrivilege), as_role(seeded, "app_api", user_id=BOB) as conn:
         conn.execute("UPDATE app.organization_memberships SET role = 'admin' WHERE user_id = %s", (BOB,))
-    with pytest.raises(psycopg.errors.InsufficientPrivilege), as_role(seeded, "app_api", user_id=BOB) as conn:
-        conn.execute(
-            "INSERT INTO app.subscriptions (stripe_subscription_id, user_id, stripe_customer_id, status, plan_key) "
-            "VALUES ('sub_x', %s, 'cus_x', 'active', 'pro_monthly')",
-            (BOB,),
-        )
 
 
 def test_api_role_cannot_read_audit_or_ledgers(seeded: str) -> None:
-    for table in ("audit_log", "billing_events", "identity_events"):
+    for table in (
+        "audit_log",
+        "billing_events",  # pack:stripe
+        "identity_events",
+    ):
         with pytest.raises(psycopg.errors.InsufficientPrivilege), as_role(seeded, "app_api", user_id=ALICE) as conn:
             conn.execute(f"SELECT * FROM app.{table}")
-
-
-@pytest.fixture
-def with_open_checkouts(seeded: str) -> str:
-    """The seed plus an open Checkout Session for each of Alice and Bob (DEC-013)."""
-    with psycopg.connect(seeded) as conn, conn.transaction():
-        for user, name in ((ALICE, "alice"), (BOB, "bob")):
-            conn.execute(
-                "INSERT INTO app.billing_checkout_sessions (user_id, stripe_session_id, idempotency_key) "
-                "VALUES (%s, %s, 'key')",
-                (user, f"cs_test_{name}"),
-            )
-    return seeded
-
-
-def test_each_user_reaches_only_their_own_open_checkout_session(with_open_checkouts: str) -> None:
-    for user, name in ((ALICE, "alice"), (BOB, "bob")):
-        with as_role(with_open_checkouts, "app_api", user_id=user) as conn:
-            assert conn.execute("SELECT stripe_session_id FROM app.billing_checkout_sessions").fetchall() == [
-                (f"cs_test_{name}",)
-            ]
-    with as_role(with_open_checkouts, "app_api") as conn:  # no user in the context
-        assert conn.execute("SELECT count(*) FROM app.billing_checkout_sessions").fetchone() == (0,)
-
-
-def test_a_user_cannot_change_or_delete_another_users_open_checkout_session(with_open_checkouts: str) -> None:
-    with as_role(with_open_checkouts, "app_api", user_id=ALICE) as conn:
-        assert conn.execute("UPDATE app.billing_checkout_sessions SET stripe_session_id = 'cs_x'").rowcount == 1
-        assert conn.execute("DELETE FROM app.billing_checkout_sessions WHERE user_id = %s", (BOB,)).rowcount == 0
-    with as_role(with_open_checkouts, "app_api", user_id=BOB) as conn:
-        assert conn.execute("SELECT stripe_session_id FROM app.billing_checkout_sessions").fetchall() == [
-            ("cs_test_bob",)
-        ]
-
-
-@pytest.mark.parametrize("user", [BOB, None])
-def test_a_user_cannot_save_an_open_checkout_session_for_someone_else(seeded: str, user: str | None) -> None:
-    context = {"user_id": user} if user else {}
-    with (
-        pytest.raises(psycopg.errors.InsufficientPrivilege),
-        as_role(seeded, "app_api", **context) as conn,
-    ):
-        conn.execute(
-            "INSERT INTO app.billing_checkout_sessions (user_id, stripe_session_id, idempotency_key) "
-            "VALUES (%s, 'cs_test_x', 'key')",
-            (ALICE,),
-        )
-
-
-def test_the_worker_role_has_no_access_to_open_checkout_sessions(with_open_checkouts: str) -> None:
-    with pytest.raises(psycopg.errors.InsufficientPrivilege), as_role(with_open_checkouts, "app_worker") as conn:
-        conn.execute("SELECT * FROM app.billing_checkout_sessions")
-
-
-def test_open_checkout_sessions_are_removed_with_their_user(with_open_checkouts: str) -> None:
-    with psycopg.connect(with_open_checkouts) as conn, conn.transaction():
-        conn.execute("DELETE FROM app.projects WHERE owner_user_id = %s OR created_by = %s", (BOB, BOB))
-        conn.execute("DELETE FROM app.organization_memberships WHERE user_id = %s", (BOB,))
-        conn.execute("DELETE FROM app.users WHERE id = %s", (BOB,))
-        assert conn.execute("SELECT user_id::text FROM app.billing_checkout_sessions").fetchall() == [(ALICE,)]
 
 
 def test_users_visible_only_to_themselves(seeded: str) -> None:
@@ -505,11 +425,13 @@ def test_the_membership_lock_owner_holds_only_what_the_function_reads(db: str) -
             "INSERT INTO app.users (clerk_user_id) VALUES (%s)",
             ("user_new_by_alice",),
         ),
+        # pack:stripe:start
         # billing_customers: only the caller's own customer link.
         (
             "INSERT INTO app.billing_customers (user_id, stripe_customer_id) VALUES (%s, 'cus_wrongctx')",
             (BOB,),
         ),
+        # pack:stripe:end
         # audit_log: entries are attributed to the caller only.
         (
             "INSERT INTO app.audit_log (actor_user_id, action, target_type, outcome) "
@@ -523,7 +445,12 @@ def test_the_membership_lock_owner_holds_only_what_the_function_reads(db: str) -
             (),
         ),
     ],
-    ids=["users", "billing_customers", "audit_log", "outbox"],
+    ids=[
+        "users",
+        "billing_customers",  # pack:stripe
+        "audit_log",
+        "outbox",
+    ],
 )
 def test_insert_policies_reject_wrong_context(seeded: str, sql: str, params: tuple[Any, ...]) -> None:
     """DB-07: a wrong context is denied for every insert policy, not only for reads."""
@@ -548,11 +475,13 @@ def test_insert_policies_reject_wrong_context(seeded: str, sql: str, params: tup
             "INSERT INTO app.projects (org_id, created_by, name) VALUES (%s, %s, 'x')",
             (ACME, ALICE),
         ),
+        # pack:stripe:start
         (
             {"user_id": ALICE},
             "INSERT INTO app.billing_customers (user_id, stripe_customer_id) VALUES (%s, 'cus_own')",
             (ALICE,),
         ),
+        # pack:stripe:end
         (
             {"user_id": ALICE},
             "INSERT INTO app.audit_log (actor_user_id, action, target_type, outcome) VALUES (%s, 'x', 'p', 'allowed')",
@@ -564,7 +493,14 @@ def test_insert_policies_reject_wrong_context(seeded: str, sql: str, params: tup
             (),
         ),
     ],
-    ids=["users", "projects_personal", "projects_organization", "billing_customers", "audit_log", "outbox"],
+    ids=[
+        "users",
+        "projects_personal",
+        "projects_organization",
+        "billing_customers",  # pack:stripe
+        "audit_log",
+        "outbox",
+    ],
 )
 def test_insert_policies_permit_the_callers_own_rows(
     seeded: str, context: dict[str, str], sql: str, params: tuple[Any, ...]
@@ -581,7 +517,12 @@ def test_insert_policies_reject_missing_context(seeded: str) -> None:
             (ALICE,),
         ),
         ("INSERT INTO app.outbox (id, event_type) VALUES (gen_random_uuid(), 'projects.created')", ()),
-        ("INSERT INTO app.billing_customers (user_id, stripe_customer_id) VALUES (%s, 'cus_noctx')", (ALICE,)),
+        # pack:stripe:start
+        (
+            "INSERT INTO app.billing_customers (user_id, stripe_customer_id) VALUES (%s, 'cus_noctx')",
+            (ALICE,),
+        ),
+        # pack:stripe:end
         ("INSERT INTO app.users (clerk_user_id) VALUES ('user_noctx')", ()),
         ("INSERT INTO app.projects (owner_user_id, created_by, name) VALUES (%s, %s, 'x')", (ALICE, ALICE)),
         ("INSERT INTO app.projects (org_id, created_by, name) VALUES (%s, %s, 'x')", (ACME, ALICE)),
@@ -762,8 +703,8 @@ def test_the_worker_role_writes_a_users_stamps_but_not_who_the_user_is(seeded: s
 
 
 # -- Which events a request may append (DB-06) ----------------------------------------------------------------------
-# Handlers act on an event after commit, as the worker: billing ends the subscription of the user an
-# identity.user_deleted names. So app_api may append only the event types requests record: the outbox insert policy
+# Handlers act on an event after commit, as the worker, on what it names: the user an identity.user_deleted names, for
+# one. So app_api may append only the event types requests record: the outbox insert policy
 # for app_api lists them, and each module made with `pnpm new:module` adds a policy that lists its own. The declared
 # types, and those only system work records (WORKER_EVENT_TYPES), come from the doctor, which compares them with the
 # policies too (`pnpm check:setup`, decided by the owner on 2026-12-16).
@@ -841,7 +782,7 @@ def test_the_doctor_finds_refused_exactly_the_types_a_request_may_not_append(db:
 
 
 def test_a_request_cannot_append_another_users_deletion(db: str) -> None:
-    """After commit, billing would end the subscription of the user the event names (BILL-16)."""
+    """After commit, the event's handlers would act on the user it names, who is not the caller."""
     assert not appends(db, "identity.user_deleted", payload={"user_id": BOB})
 
 

@@ -1,4 +1,4 @@
-"""The helpers the tests share: the loopback stub server, the Stripe SDK's retry delay, and ``wait_until``.
+"""The helpers the tests share: the loopback stub server, the conftest's patches, and ``wait_until``.
 
 Each used to make tests wait for nothing. These pin what removed the wait, with no bound on elapsed time: that
 would depend on the machine.
@@ -13,18 +13,10 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-import stripe
 
-from app.kernel.errors import DependencyUnavailableError
-from app.modules.billing.adapters.stripe import StripeBillingProvider
-from app.modules.billing.domain import PlanKey, PriceCatalog
 from tests.stub_server import stub_server
 from tests.waiting import wait_until
 
-# What the SDK ships, read when this file is imported: before the fixture that removes the delay for a test runs.
-SDK_INITIAL_DELAY = stripe.HTTPClient.INITIAL_DELAY
-CATALOG = PriceCatalog({PlanKey.PRO_MONTHLY: "price_m", PlanKey.PRO_YEARLY: "price_y"}, "prod_pro")
-FAKE_KEY = "sk_test_" + "0" * 24
 API_DIR = Path(__file__).resolve().parents[2]
 
 # A test of the CLI tests' shape: it patches what a fixture it uses calls in its teardown, as they patch
@@ -70,18 +62,6 @@ def test_the_stub_server_polls_for_its_shutdown_often(monkeypatch: pytest.Monkey
     assert intervals[0] <= 0.05
 
 
-def test_the_stripe_sdk_retries_without_waiting_between_tries() -> None:
-    """The SDK sleeps between a request's retries (``INITIAL_DELAY``, 0.5 s and doubling): against a loopback stub that
-    is lost time. The retries themselves stay."""
-    assert stripe.HTTPClient.INITIAL_DELAY == 0
-    outage = {"error": {"type": "api_error", "message": "Stripe could not answer"}}
-    with stub_server(lambda req: (500, outage)) as stub:
-        provider = StripeBillingProvider(secret_key=FAKE_KEY, catalog=CATALOG, api_base=stub.url)
-        with pytest.raises(DependencyUnavailableError):
-            provider.list_customer_subscriptions("cus_1")
-    assert len(stub.requests) == 3  # a server error is retried at most twice
-
-
 def test_a_tests_own_patches_are_undone_before_the_fixtures_it_uses_end(tmp_path: Path) -> None:
     """An autouse fixture that takes the ``monkeypatch`` fixture sets it up before every other fixture, so a test's
     patches are undone after all of them: three CLI tests patch ``harness.container.close``, and the harness then
@@ -109,16 +89,10 @@ def test_a_tests_own_patches_are_undone_before_the_fixtures_it_uses_end(tmp_path
         check=False,
     )
     output = result.stdout + result.stderr
-    assert re.search(r"SETUP\s+F _stripe_retries_without_backoff", output), output  # the conftest's fixtures ran
+    assert re.search(r"SETUP\s+F _contract_exempt", output), output  # the conftest's fixtures ran
+    assert re.search(r"SETUP\s+F _stripe_retries_without_backoff", output), output  # pack:stripe
     assert result.returncode == 0, output
     assert "1 passed" in output, output
-
-
-@pytest.mark.sandbox
-def test_the_sandbox_suite_keeps_the_sdks_own_delay() -> None:
-    """The suite that talks to Stripe itself keeps the SDK's backoff: a real API is not asked again at once."""
-    assert SDK_INITIAL_DELAY > 0
-    assert stripe.HTTPClient.INITIAL_DELAY == SDK_INITIAL_DELAY
 
 
 def test_wait_until_returns_once_the_condition_holds() -> None:
@@ -134,5 +108,5 @@ def test_wait_until_returns_once_the_condition_holds() -> None:
 
 def test_wait_until_fails_with_what_never_happened() -> None:
     with pytest.raises(AssertionError) as caught:
-        wait_until(lambda: False, "the syncs never reached Stripe's read", seconds=0.05)
-    assert str(caught.value) == "the syncs never reached Stripe's read"
+        wait_until(lambda: False, "the job never reached the provider", seconds=0.05)
+    assert str(caught.value) == "the job never reached the provider"

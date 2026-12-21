@@ -3,7 +3,7 @@
 Anyone on the internet can send a request, so one that ends in a 500 costs the operator an error log, an error report
 and quota for as long as it is sent. A header value is bytes. Starlette decodes it as Latin-1, so every byte is a
 character, and code that hands the text to something that takes ASCII only (``hmac.compare_digest``, ``base64``, an
-HTTP client) raises. A ``Stripe-Signature`` with bytes above 0x7F did that in the Stripe SDK: the public webhook answered
+HTTP client) raises. A webhook signature with bytes above 0x7F did that in a provider's SDK: the public webhook answered
 500 INTERNAL_ERROR and logged ``unhandled_exception`` for every such request, before any signature check could refuse it.
 
 The sweeps send every case to every route of the app, found as ``test_platform.py`` finds them (the jobs route, which
@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -48,6 +49,18 @@ PATH_PARAMETERS = {
     "name": "prune-expired",  # a job that exists, so that a request with the secret would get as far as running it
     "key": "identity",  # an integration the test settings mock: its check calls no provider
 }
+# The routes the sweeps reach at least, and how many of them are behind a session: the core's, and those each
+# integration pack adds. A sweep that lost routes fails; a module added later only adds to them.
+SWEPT_AT_LEAST = [
+    (16, 10),  # the core
+    (1, 1),  # pack:llm
+    (9, 8),  # pack:stripe
+]
+# The signature headers each webhook's verifier reads: one hostile case for each.
+WEBHOOK_HEADERS = {
+    "/api/v1/webhooks/clerk": 3,
+    "/api/v1/webhooks/stripe": 1,  # pack:stripe
+}
 
 
 @dataclass(frozen=True)
@@ -72,11 +85,13 @@ def hostile_cases() -> list[Hostile]:
     """Every kind of hostile request the sweeps send: non-ASCII bytes in each header the API reads, then bad bodies."""
     now = str(int(time.time())).encode()
     return [
+        # pack:stripe:start
         Hostile(
             "a Stripe-Signature of non-ASCII bytes",
             {"Stripe-Signature": b"t=" + now + b",v1=" + b"\xe9" * 64},
             webhook="/api/v1/webhooks/stripe",
         ),
+        # pack:stripe:end
         # The Clerk verifier needs all three svix headers, so each case gives the other two plausible values.
         Hostile(
             "an svix-id of non-ASCII bytes",
@@ -103,9 +118,17 @@ def hostile_cases() -> list[Hostile]:
         Hostile(
             "an Idempotency-Key of non-ASCII bytes",
             {"Idempotency-Key": b"\xe9" * 16, **JSON},
+            body=b'{"name": "a project"}',  # a create that is valid otherwise
+            signed_in=True,
+        ),
+        # pack:stripe:start
+        Hostile(
+            "an Idempotency-Key of non-ASCII bytes, with a checkout request",
+            {"Idempotency-Key": b"\xe9" * 16, **JSON},
             body=b'{"plan": "pro_monthly"}',  # a checkout request that is valid otherwise
             signed_in=True,
         ),
+        # pack:stripe:end
         Hostile(
             "a Content-Type of non-ASCII bytes",
             {"Content-Type": b"application/\xe9json; charset=\xe9"},
@@ -224,10 +247,10 @@ def test_the_sweep_reaches_every_route_of_the_app(stranger: Harness) -> None:
     assert {
         ("GET", "/api/v1/jobs/{name}"),  # hidden from the contract
         ("GET", "/api/v1/openapi.json"),  # a plain route, not an operation
-        ("POST", "/api/v1/webhooks/stripe"),
+        ("POST", "/api/v1/webhooks/stripe"),  # pack:stripe
         ("POST", "/api/v1/webhooks/clerk"),
     } <= set(routes)
-    assert len(routes) >= 20
+    assert len(routes) >= sum(every for every, _ in SWEPT_AT_LEAST)
     assert len(hostile_cases()) >= 10
 
 
@@ -237,8 +260,10 @@ def test_no_route_answers_hostile_input_from_a_stranger_with_a_server_error(
     """SEC-01, SEC-08, SEC-13: every case to every route, with no session. For a route behind a session that is the
     gate: what a stranger can make it do before it refuses. The public routes, the webhooks among them, read the input."""
     caplog.set_level(logging.ERROR)
-    sent, problems = sweep(stranger, caplog, swept_routes(stranger), hostile_cases())
-    assert sent >= 200, f"only {sent} requests were sent"
+    routes, cases = swept_routes(stranger), hostile_cases()
+    sent, problems = sweep(stranger, caplog, routes, cases)
+    assert len(routes) >= sum(every for every, _ in SWEPT_AT_LEAST)
+    assert sent == len(routes) * len(cases), f"only {sent} requests were sent"
     assert not problems, "\n".join(problems)
 
 
@@ -251,18 +276,20 @@ def test_no_route_answers_hostile_input_from_a_signed_in_user_with_a_server_erro
     behind_a_session = [route for route in swept_routes(signed_in) if route not in public]
     cases = [case for case in hostile_cases() if case.signed_in]
     sent, problems = sweep(signed_in, caplog, behind_a_session, cases, signed_in.login(OPERATOR))
-    assert sent >= 80, f"only {sent} requests were sent"
+    assert len(behind_a_session) >= sum(behind for _, behind in SWEPT_AT_LEAST)
+    assert sent == len(behind_a_session) * len(cases), f"only {sent} requests were sent"
     assert not problems, "\n".join(problems)
 
 
 def test_a_webhook_signature_of_non_ascii_bytes_is_refused_as_a_forgery(
     stranger: Harness, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """BILL-08, SEC-13, T-07: a signature that is not valid is 400 WEBHOOK_SIGNATURE_INVALID, whatever it holds. The
-    sweep asks for "below 500"; this asks for the answer the contract gives."""
+    """SEC-13, T-07: a signature that is not valid is 400 WEBHOOK_SIGNATURE_INVALID, whatever it holds. The sweep
+    asks for "below 500"; this asks for the answer the contract gives."""
+    # BILL-08 for billing's webhook.  # pack:stripe
     caplog.set_level(logging.WARNING)
     forgeries = [case for case in hostile_cases() if case.webhook]
-    assert len(forgeries) == 4
+    assert Counter(case.webhook for case in forgeries) == WEBHOOK_HEADERS
     for case in forgeries:
         caplog.clear()
         response = stranger.client.post(case.webhook or "", headers=headers_of(case), content=b'{"type":"x"}')

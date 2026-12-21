@@ -42,7 +42,15 @@ def audit(harness: Harness) -> list[tuple[Any, ...]]:
     )
 
 
-@pytest.mark.parametrize("path", ["/api/v1/me", "/api/v1/projects", PROJECTS, "/api/v1/entitlement"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/v1/me",
+        "/api/v1/projects",
+        PROJECTS,
+        "/api/v1/entitlement",  # pack:stripe
+    ],
+)
 def test_a_session_someone_else_started_is_refused_by_default(
     acme: Harness, path: str, caplog: pytest.LogCaptureFixture
 ) -> None:

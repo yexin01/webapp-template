@@ -104,7 +104,7 @@ def next_hop_seconds(
 
 
 def test_a_scoped_request_finds_a_thread_while_external_work_and_every_waiter_hold_the_rest(db: str) -> None:
-    """Every external slot is busy (provider calls such as Stripe calls and Clerk reads, and synchronization:
+    """Every external slot is busy (provider calls such as Clerk reads, and the work an integration bounds:
     threads held until a provider answers), every connection is taken, and a burst on both pools fills the
     waiter budget. Scoped holders + waiters + reserved threads then use every request thread but
     the one the scoped request needs for its next hop, so it finishes at once instead of waiting
@@ -147,18 +147,17 @@ def test_clerk_key_set_lookups_are_among_the_reserved_threads(db: str, monkeypat
         database_pool_max_size=1,
         database_worker_pool_max_size=2,
         llm_max_concurrent_checks=1,  # pack:llm
-        billing_max_concurrent_stripe_calls=1,
+        billing_max_concurrent_stripe_calls=1,  # pack:stripe
         clerk_max_concurrent_reads=3,
         clerk_publishable_key=PUBLISHABLE,
         clerk_authorized_parties=ORIGIN,
     )
-    # The threads that the bounded external work holds: each bulkhead's, and the synchronizations (the worker pool
-    # but one).
+    # The threads that the bounded external work holds: each bulkhead's, and the work's that holds worker connections.
+    # Billing's synchronizations hold the worker pool but one.  # pack:stripe
     providers = (
         settings.clerk_max_concurrent_reads
-        + settings.database_worker_pool_max_size
-        - 1
-        + settings.billing_max_concurrent_stripe_calls
+        + (settings.database_worker_pool_max_size - 1)  # pack:stripe
+        + settings.billing_max_concurrent_stripe_calls  # pack:stripe
         + settings.llm_max_concurrent_checks  # pack:llm
     )
     key_set_threads = 1 + clerk._JWKS_MAX_WAITERS  # the fetch, and the requests that may wait for it

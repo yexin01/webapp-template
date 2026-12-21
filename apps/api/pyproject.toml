@@ -45,7 +45,7 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
   "db: requires a PostgreSQL test database (TEST_DATABASE_URL)",
-  "sandbox: calls the Stripe test mode with a real key; skipped unless STRIPE_SANDBOX_TESTS=1 (tests/sandbox)",
+  "sandbox: calls the Stripe test mode with a real key; skipped unless STRIPE_SANDBOX_TESTS=1 (tests/sandbox)",  # pack:stripe
   "contract_exempt: the test makes a route raise an error it cannot raise, so its responses are not checked against the OpenAPI document",
 ]
 
@@ -98,7 +98,8 @@ source_modules = [
 ]
 forbidden_modules = [
   "app.kernel.infrastructure", "app.kernel.http", "app.kernel.wiring",
-  "fastapi", "starlette", "psycopg", "psycopg_pool", "stripe", "httpx", "jwt", "svix",
+  "fastapi", "starlette", "psycopg", "psycopg_pool", "httpx", "jwt", "svix",
+  "stripe",  # pack:stripe
   "sentry_sdk",  # pack:sentry
   "posthog",  # pack:posthog
 ]
@@ -129,7 +130,8 @@ type = "forbidden"
 source_modules = ["app.modules.*.domain"]
 forbidden_modules = [
   "app.kernel.infrastructure", "app.kernel.http", "app.kernel.wiring", "app.kernel.application",
-  "fastapi", "starlette", "pydantic", "psycopg", "stripe", "httpx", "jwt", "svix",
+  "fastapi", "starlette", "pydantic", "psycopg", "httpx", "jwt", "svix",
+  "stripe",  # pack:stripe
   "sentry_sdk",  # pack:sentry
   "posthog",  # pack:posthog
 ]
@@ -140,7 +142,8 @@ type = "forbidden"
 source_modules = ["app.modules.*.service", "app.modules.*.ports", "app.modules.*.probe"]
 forbidden_modules = [
   "app.kernel.infrastructure", "app.kernel.http", "app.kernel.wiring",
-  "fastapi", "starlette", "psycopg", "stripe", "httpx", "jwt", "svix",
+  "fastapi", "starlette", "psycopg", "httpx", "jwt", "svix",
+  "stripe",  # pack:stripe
   "sentry_sdk",  # pack:sentry
   "posthog",  # pack:posthog
 ]
@@ -150,7 +153,8 @@ name = "Module routes use no vendor SDKs or infrastructure"
 type = "forbidden"
 source_modules = ["app.modules.*.routes"]
 forbidden_modules = [
-  "app.kernel.infrastructure", "psycopg", "stripe", "svix", "jwt", "httpx",
+  "app.kernel.infrastructure", "psycopg", "svix", "jwt", "httpx",
+  "stripe",  # pack:stripe
   "sentry_sdk",  # pack:sentry
   "posthog",  # pack:posthog
 ]

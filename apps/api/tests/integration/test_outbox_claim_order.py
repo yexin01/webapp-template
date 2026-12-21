@@ -24,8 +24,8 @@ from psycopg.types.json import Jsonb
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.events import EventHandlers, StoredEvent
 from app.kernel.infrastructure.store import PgKernelStore
-from app.kernel.tenancy import VerifiedIdentity
-from app.modules.billing.domain import EntitlementChanged, Plan
+from app.kernel.tenancy import ContextKind, VerifiedIdentity
+from app.modules.projects.domain import ProjectCreated
 from tests.conftest import Harness, superuser_query
 
 pytestmark = pytest.mark.db
@@ -44,13 +44,13 @@ def record(harness: Harness, user: str) -> str:
     """Record one event outside any request, so nothing dispatches it; return the user's internal ID."""
     ctx = harness.container.identity.resolver.personal(VerifiedIdentity(user))
     with harness.container.kernel.store.as_system() as t:
-        t.record(EntitlementChanged(user_id=ctx.user_id, plan=Plan.PRO))
+        t.record(ProjectCreated(project_id=uuid4(), user_id=ctx.user_id, org_id=None, context=ContextKind.PERSONAL))
     return str(ctx.user_id)
 
 
 def dispatcher(harness: Harness, handler: Any, max_attempts: int = 10) -> OutboxDispatcher:
     handlers = EventHandlers()
-    handlers.subscribe(EntitlementChanged, "test.handler", handler)
+    handlers.subscribe(ProjectCreated, "test.handler", handler)
     return OutboxDispatcher(
         harness.container.kernel.store, handlers, harness.clock, max_attempts=max_attempts, lease_seconds=LEASE_SECONDS
     )
@@ -146,7 +146,7 @@ def test_a_claim_of_several_events_returns_them_in_the_order_claimed(harness: Ha
         superuser_query(
             harness.database_url,
             "INSERT INTO app.outbox (id, event_type, payload, occurred_at, available_at, attempts) "
-            "VALUES (%s, 'billing.entitlement_changed', %s, %s, %s, %s)",
+            "VALUES (%s, 'projects.created', %s, %s, %s, %s)",
             (ids[name], Jsonb({"name": name}), occurred, due, attempts),
         )
     with harness.container.kernel.store.as_system() as t:
@@ -239,7 +239,7 @@ def seed(harness: Harness, *, first_due: int, retries_due: int, retries_later: i
         harness.database_url,
         """
         INSERT INTO app.outbox (id, event_type, occurred_at, available_at, status, attempts, processed_at)
-        SELECT gen_random_uuid(), 'billing.entitlement_changed', at - interval '1 hour', at, status, attempts,
+        SELECT gen_random_uuid(), 'projects.created', at - interval '1 hour', at, status, attempts,
                CASE WHEN status = 'processed' THEN at + interval '1 second' END
         FROM (
           SELECT %(now)s - interval '3 hours' + make_interval(secs => g), 'pending', 0

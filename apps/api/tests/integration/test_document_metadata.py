@@ -28,7 +28,7 @@ OPEN_OPERATIONS = {
     ("GET", "/api/v1/health"),
     ("GET", "/api/v1/ready"),
     # Authenticated by the provider's signature on the raw body instead of a session.
-    ("POST", "/api/v1/webhooks/stripe"),
+    ("POST", "/api/v1/webhooks/stripe"),  # pack:stripe
     ("POST", "/api/v1/webhooks/clerk"),
     # The browser's CSP violation reports: anyone may send one, and no session is read.
     ("POST", "/api/v1/csp-reports"),
@@ -131,7 +131,10 @@ def test_the_webhooks_declare_the_signed_json_body_they_read(harness: Harness) -
     """Their handlers read the raw bytes the signature covers, so FastAPI sees no body: each declares it."""
     operations = _operations(harness.client.app.openapi())  # type: ignore[attr-defined]
     webhooks = sorted(key for key in OPEN_OPERATIONS if "/webhooks/" in key[1])
-    assert len(webhooks) == 2
+    assert webhooks == [
+        ("POST", "/api/v1/webhooks/clerk"),
+        ("POST", "/api/v1/webhooks/stripe"),  # pack:stripe
+    ]
     # Any JSON object: the provider's event, which the API does not describe field by field.
     any_object = {"application/json": {"schema": {"type": "object", "additionalProperties": True}}}
     for key in webhooks:

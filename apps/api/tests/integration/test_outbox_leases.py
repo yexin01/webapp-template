@@ -6,13 +6,14 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.events import EventHandlers, StoredEvent
-from app.kernel.tenancy import VerifiedIdentity
-from app.modules.billing.domain import EntitlementChanged, Plan
+from app.kernel.tenancy import ContextKind, VerifiedIdentity
+from app.modules.projects.domain import ProjectCreated
 from tests.conftest import Harness, superuser_query
 
 pytestmark = pytest.mark.db
@@ -28,13 +29,13 @@ def record(harness: Harness, user: str) -> str:
     """Record one event outside any request, so nothing dispatches it; return the user's internal ID."""
     ctx = harness.container.identity.resolver.personal(VerifiedIdentity(user))
     with harness.container.kernel.store.as_system() as t:
-        t.record(EntitlementChanged(user_id=ctx.user_id, plan=Plan.PRO))
+        t.record(ProjectCreated(project_id=uuid4(), user_id=ctx.user_id, org_id=None, context=ContextKind.PERSONAL))
     return str(ctx.user_id)
 
 
 def dispatcher(harness: Harness, handler: Any, max_attempts: int = 3) -> OutboxDispatcher:
     handlers = EventHandlers()
-    handlers.subscribe(EntitlementChanged, "test.handler", handler)
+    handlers.subscribe(ProjectCreated, "test.handler", handler)
     return OutboxDispatcher(
         harness.container.kernel.store, handlers, harness.clock, max_attempts=max_attempts, lease_seconds=LEASE_SECONDS
     )
@@ -133,7 +134,7 @@ def test_a_lease_outlasts_the_longest_function_run(harness: Harness) -> None:
     lease = harness.container.settings.outbox_lease_seconds
     assert lease > 800  # Vercel: 300 s by default, at most 800 s
     record(harness, "user_a")
-    harness.container.kernel.handlers.subscribe(EntitlementChanged, "test.crash", _crash)
+    harness.container.kernel.handlers.subscribe(ProjectCreated, "test.crash", _crash)
     with pytest.raises(WorkerDied):
         harness.container.kernel.outbox.drain()
     locked_until = superuser_query(harness.database_url, "SELECT locked_until FROM app.outbox")[0][0]

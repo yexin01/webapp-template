@@ -60,7 +60,7 @@ from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.jobs import TIME_BUDGET_SECONDS, Job, JobRegistry
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
-from app.modules.billing.module import BillingModule, build_billing
+from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
 from app.modules.identity.module import IdentityModule, build_identity
@@ -84,7 +84,7 @@ class Container:
     settings: Settings
     kernel: Kernel
     identity: IdentityModule
-    billing: BillingModule
+    billing: BillingModule  # pack:stripe
     email: EmailModule  # pack:resend
     projects: ProjectsModule
     llm: LLMModule  # pack:llm
@@ -332,7 +332,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # No container exists yet to close what a builder opens (pools, threads, clients): ``built`` keeps each module, so
     # that a later failure closes it.
     identity = built.add(build_identity(settings, settings, kernel, overrides))
-    billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))
+    billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))  # pack:stripe
     email = built.add(build_email(settings, overrides))  # pack:resend
     projects = built.add(build_projects(kernel, identity.auth))
     # new:module:build
@@ -353,7 +353,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         settings=settings,
         kernel=kernel,
         identity=identity,
-        billing=billing,
+        billing=billing,  # pack:stripe
         email=email,  # pack:resend
         projects=projects,
         llm=llm,  # pack:llm

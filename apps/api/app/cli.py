@@ -1,12 +1,10 @@
 """Maintenance commands: ``python -m app.cli <command>``.
 
 Destructive and development-only commands refuse non-local databases, need
-``APP_ENV`` set to local or test, and need ``--yes`` (ENV-05). Reconciliation
-is a dry run unless ``--apply`` is given (BILL-19).
+``APP_ENV`` set to local or test, and need ``--yes`` (ENV-05).
 ``migrate``, ``seed``, ``reset``, and ``api-login`` connect as the schema owner:
 ``MIGRATION_DATABASE_URL``, or ``DATABASE_URL`` when it is not set.
 ``migrate --plan`` only reads, and exits 1 when ``migrate`` would refuse.
-``setup-stripe`` changes only a Stripe sandbox and prints the .env lines to set.
 ``check-config`` only loads the settings; ``diagnose`` runs the integration probes without signing in (see app.doctor).
 ``job <name>`` runs any registered job (the same ones Vercel Cron calls).
 """
@@ -14,14 +12,14 @@ is a dry run unless ``--apply`` is given (BILL-19).
 from __future__ import annotations
 
 import argparse
-import dataclasses
+import dataclasses  # pack:stripe
 import getpass
 import json
 import os
-import re
+import re  # pack:stripe
 import sys
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID  # pack:stripe
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
@@ -33,7 +31,7 @@ from app.kernel.infrastructure.config import (
     load_database_url,
     load_migration_database_url,
     require_development_environment,
-    secret,
+    secret,  # pack:stripe
 )
 from app.kernel.infrastructure.db import DATABASE_UNAVAILABLE
 from app.settings import load_settings
@@ -123,7 +121,9 @@ def cmd_reset(args: argparse.Namespace) -> int:
     return 0
 
 
+# pack:stripe:start
 def cmd_reconcile(args: argparse.Namespace) -> int:
+    """Compare billing records with Stripe: a dry run unless ``--apply`` is given (BILL-19)."""
     from app.bootstrap import bootstrap
 
     container = bootstrap()
@@ -160,6 +160,7 @@ def cmd_setup_stripe(args: argparse.Namespace) -> int:
     return 0
 
 
+# pack:stripe:end
 def cmd_check_config(args: argparse.Namespace) -> int:
     from app import doctor
 
@@ -198,25 +199,37 @@ def cmd_job(args: argparse.Namespace) -> int:
 def cmd_openapi(args: argparse.Namespace) -> int:
     """Export the OpenAPI document without connecting to any service."""
     from app.bootstrap import build_container, create_app
-    from app.modules.billing.adapters.fakes import InMemoryBillingProvider
+    from app.modules.billing.adapters.fakes import InMemoryBillingProvider  # pack:stripe
 
     settings = load_settings(
         _env_file=None,
         app_env="test",
         database_url="postgresql://unused:unused@127.0.0.1:1/unused",
-        stripe_price_pro_monthly="price_placeholder_monthly",
-        stripe_price_pro_yearly="price_placeholder_yearly",
+        stripe_price_pro_monthly="price_placeholder_monthly",  # pack:stripe
+        stripe_price_pro_yearly="price_placeholder_yearly",  # pack:stripe
     )
-    app = create_app(build_container(settings, billing_provider=InMemoryBillingProvider()))
+    app = create_app(
+        build_container(
+            settings,
+            billing_provider=InMemoryBillingProvider(),  # pack:stripe
+        )
+    )
     document = json.dumps(app.openapi(), indent=2, sort_keys=True) + "\n"
     Path(args.output).write_text(document, encoding="utf-8")
     print(json.dumps({"written": args.output}))
     return 0
 
 
+# The commands that connect as the API does; the others connect as the schema owner.
+_RUNTIME_COMMANDS = (
+    "reconcile",  # pack:stripe
+    "job",
+)
+
+
 def _database_down(command: str) -> str:
     """One line for a database that cannot be reached: where, and what to do. Never the credentials."""
-    runtime = command in ("reconcile", "job")  # these connect as the API does, the others as the schema owner
+    runtime = command in _RUNTIME_COMMANDS
     try:
         params = conninfo_to_dict(load_database_url() if runtime else load_migration_database_url())
         port = params.get("port")
@@ -230,6 +243,7 @@ def _database_down(command: str) -> str:
     )
 
 
+# pack:stripe:start
 def _currency(value: str) -> str:
     if not re.fullmatch(r"[A-Za-z]{3}", value):
         raise argparse.ArgumentTypeError("must be a three-letter ISO 4217 code such as usd")
@@ -242,6 +256,7 @@ def _amount(value: str) -> int:
     return int(value)
 
 
+# pack:stripe:end
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -273,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--seed", action="store_true")
     p.set_defaults(func=cmd_reset)
 
+    # pack:stripe:start
     p = sub.add_parser("reconcile", help="Compare billing records with Stripe (dry run by default)")
     p.add_argument("--user", help="Internal user UUID to reconcile")
     p.add_argument("--apply", action="store_true")
@@ -286,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--monthly", required=True, type=_amount, help="Monthly price in minor units (cents)")
     p.add_argument("--yearly", required=True, type=_amount, help="Yearly price in minor units (cents)")
     p.set_defaults(func=cmd_setup_stripe)
+    # pack:stripe:end
 
     p = sub.add_parser("check-config", help="Validate the settings and print each integration's mode (no network)")
     p.add_argument("--env-file", help="Read this file instead of the repository .env")

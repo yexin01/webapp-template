@@ -6,6 +6,7 @@ import json
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -13,11 +14,10 @@ import pytest
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.events import EventHandlers, StoredEvent
 from app.kernel.infrastructure.config import REPO_ROOT
-from app.kernel.tenancy import Role
-from app.modules.billing.domain import EntitlementChanged, Plan, SubscriptionStatus
+from app.kernel.tenancy import ContextKind, Role
 from app.modules.identity.domain import ExternalMembership
+from app.modules.projects.domain import ProjectCreated
 from tests.conftest import Harness, superuser_query
-from tests.integration.test_billing import customer_of, event_payload, make_pro, send_webhook, snapshot
 
 pytestmark = pytest.mark.db
 
@@ -242,7 +242,7 @@ def _record(harness: Harness, user: str = "user_a") -> None:
 
     ctx = harness.container.identity.resolver.personal(VerifiedIdentity(user))
     with harness.container.kernel.store.as_system() as t:
-        t.record(EntitlementChanged(user_id=ctx.user_id, plan=Plan.PRO))
+        t.record(ProjectCreated(project_id=uuid4(), user_id=ctx.user_id, org_id=None, context=ContextKind.PERSONAL))
 
 
 def test_failed_handler_retries_with_backoff_then_dead_letters(harness: Harness) -> None:
@@ -253,7 +253,7 @@ def test_failed_handler_retries_with_backoff_then_dead_letters(harness: Harness)
         raise RuntimeError("downstream down")
 
     handlers = EventHandlers()
-    handlers.subscribe(EntitlementChanged, "test.flaky", flaky)
+    handlers.subscribe(ProjectCreated, "test.flaky", flaky)
     dispatcher = _dispatcher(harness, handlers, max_attempts=3)
     _record(harness)
 
@@ -275,7 +275,7 @@ def test_failed_handler_retries_with_backoff_then_dead_letters(harness: Harness)
 def test_expired_lease_is_reclaimed(harness: Harness) -> None:
     seen: list[StoredEvent] = []
     handlers = EventHandlers()
-    handlers.subscribe(EntitlementChanged, "test.ok", seen.append)
+    handlers.subscribe(ProjectCreated, "test.ok", seen.append)
     _record(harness)
     # Simulate a worker that leased the event and died.
     superuser_query(
@@ -293,28 +293,11 @@ def test_expired_lease_is_reclaimed(harness: Harness) -> None:
     assert len(seen) == 1
 
 
-def test_billing_sync_emits_entitlement_change_once(harness: Harness) -> None:
-    customer = make_pro(harness, "user_a")
-    rows = [r for r in outbox_rows(harness) if r[0] == "billing.entitlement_changed"]
-    assert [(r[1], r[3]["plan"]) for r in rows] == [("processed", "pro")]
-    assert ("plan_changed", {"plan": "pro"}) in [(e, p) for _, e, p in harness.analytics.events]
-
-    # A duplicate or no-op sync changes nothing, so no new event.
-    assert send_webhook(harness, event_payload(customer)).json()["status"] == "processed"
-    assert len([r for r in outbox_rows(harness) if r[0] == "billing.entitlement_changed"]) == 1
-
-    harness.billing.set_subscriptions(customer, [snapshot(customer, SubscriptionStatus.CANCELED)])
-    assert send_webhook(harness, event_payload(customer)).json()["status"] == "processed"
-    plans = [r[3]["plan"] for r in outbox_rows(harness) if r[0] == "billing.entitlement_changed"]
-    assert plans == ["pro", "free"]
-    assert customer_of(harness, "user_a") == customer
-
-
 # -- Jobs ----------------------------------------------------------------------------
 
 
-@pytest.fixture
-def cron(make_harness: Any) -> Harness:
+@pytest.fixture(name="cron")
+def cron_fixture(make_harness: Any) -> Harness:
     return make_harness(settings_overrides={"cron_secret": CRON_SECRET})
 
 
@@ -366,15 +349,6 @@ def test_reconcile_memberships_job_refreshes_stale_mirrors(cron: Harness) -> Non
     assert superuser_query(cron.database_url, "SELECT count(*) FROM app.organization_memberships")[0][0] == 0
 
 
-def test_reconcile_billing_job_reports_without_applying_by_default(cron: Harness) -> None:
-    customer = make_pro(cron, "user_a")
-    cron.billing.set_subscriptions(customer, [snapshot(customer, SubscriptionStatus.PAST_DUE)])
-    r = cron.client.get("/api/v1/jobs/reconcile-billing", headers={"Authorization": f"Bearer {CRON_SECRET}"})
-    assert r.json()["summary"] == {"customers": 1, "divergences": 1, "unlinked": 0, "rejected": 0, "applied": False}
-    status = superuser_query(cron.database_url, "SELECT status FROM app.subscriptions")[0][0]
-    assert status == "active"
-
-
 def test_vercel_cron_config_matches_the_job_registry(harness: Harness) -> None:
     """The root vercel.json must schedule exactly the registered jobs, at their declared schedules.
 
@@ -393,7 +367,12 @@ def test_cli_lists_jobs(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.
     monkeypatch.setattr(harness.container, "close", lambda: None)
     assert cli.main(["job"]) == 0
     names = {j["name"] for j in json.loads(capsys.readouterr().out)}
-    assert names == {"drain-outbox", "prune-expired", "reconcile-billing", "reconcile-memberships"}
+    assert names == {
+        "drain-outbox",
+        "prune-expired",
+        "reconcile-billing",  # pack:stripe
+        "reconcile-memberships",
+    }
 
 
 def test_repo_root_is_resolved() -> None:
@@ -418,7 +397,7 @@ def test_completion_is_fenced_to_the_current_lease(harness: Harness) -> None:
         first = t.repo.claim_outbox(limit=1, now=harness.clock.now(), lease_seconds=1, max_attempts=3, ids=None)[0]
     harness.clock.advance(seconds=2)  # the first lease expires
     handlers = EventHandlers()
-    handlers.subscribe(EntitlementChanged, "test.ok", lambda event: None)
+    handlers.subscribe(ProjectCreated, "test.ok", lambda event: None)
     dispatcher = _dispatcher(harness, handlers)
     assert dispatcher.drain().retried == 1  # the expired lease is recorded as a failed attempt
     harness.clock.advance(seconds=30)
@@ -441,7 +420,7 @@ def test_an_event_whose_worker_keeps_dying_is_dead_lettered(harness: Harness) ->
         raise WorkerDied
 
     handlers = EventHandlers()
-    handlers.subscribe(EntitlementChanged, "test.crash", crash)
+    handlers.subscribe(ProjectCreated, "test.crash", crash)
     dispatcher = _dispatcher(harness, handlers, max_attempts=3)
     for attempt in (1, 2, 3):
         with pytest.raises(WorkerDied):
@@ -471,7 +450,7 @@ def test_a_crashing_handler_never_costs_other_events_an_attempt(harness: Harness
         raise WorkerDied
 
     handlers = EventHandlers()
-    handlers.subscribe(EntitlementChanged, "test.crash", crash)
+    handlers.subscribe(ProjectCreated, "test.crash", crash)
     with pytest.raises(WorkerDied):
         _dispatcher(harness, handlers).drain()
     rows = superuser_query(harness.database_url, "SELECT status, attempts FROM app.outbox ORDER BY status")
@@ -482,7 +461,7 @@ def test_the_drain_job_stops_starting_work_when_its_budget_is_spent(harness: Har
     for i in range(5):
         _record(harness, f"user_{i}")
     handlers = EventHandlers()
-    handlers.subscribe(EntitlementChanged, "test.ok", lambda event: None)
+    handlers.subscribe(ProjectCreated, "test.ok", lambda event: None)
     dispatcher = _dispatcher(harness, handlers)
     assert dispatcher.drain(time_budget_seconds=0).processed == 1  # spent after the first event
     assert dispatcher.drain(time_budget_seconds=30).processed == 4  # the job: until nothing is due

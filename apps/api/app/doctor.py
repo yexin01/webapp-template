@@ -46,7 +46,7 @@ from app.kernel.infrastructure.posthog import describe_analytics  # pack:posthog
 from app.kernel.infrastructure.sentry import describe_error_reporting, init_error_reporting  # pack:sentry
 from app.kernel.infrastructure.store import OutboxInsertNotGrantedError, refused_outbox_event_types
 from app.kernel.tenancy import ContextKind, TenantContext
-from app.modules.billing.module import describe as describe_billing
+from app.modules.billing.module import describe as describe_billing  # pack:stripe
 from app.modules.diagnostics.service import run_probe
 from app.modules.email.module import describe as describe_email  # pack:resend
 from app.modules.identity.module import clerk_not_configured
@@ -126,7 +126,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
     return [
         describe_database(settings),
         describe_identity(settings),
-        describe_billing(settings),
+        describe_billing(settings),  # pack:stripe
         describe_email(settings),  # pack:resend
         describe_llm(settings),  # pack:llm
         describe_analytics(settings),  # pack:posthog
@@ -295,6 +295,7 @@ def manual_steps(
                 "<your-api-host>/api/v1/webhooks/clerk in the Clerk dashboard and put its signing secret in "
                 "CLERK_WEBHOOK_SIGNING_SECRET."
             )
+    # pack:stripe:start
     if mode(IntegrationKey.BILLING) is IntegrationMode.MOCK:
         steps.append(
             "Stripe: create a sandbox, put its sk_test_ key in STRIPE_SECRET_KEY, run "
@@ -309,6 +310,7 @@ def manual_steps(
             "environment needs the endpoint <your-api-host>/api/v1/webhooks/stripe (payload format Snapshot) and its "
             "own signing secret in STRIPE_WEBHOOK_SECRET."
         )
+    # pack:stripe:end
     # pack:llm:start
     if mode(IntegrationKey.LLM) is IntegrationMode.MOCK:
         steps.append(
@@ -363,13 +365,13 @@ def manual_steps(
 # -- The outbox insert policies (DB-06; decided by the owner on 2026-12-16) -------------------------------------------
 
 # Event types only system work records, and where. A request may not append them, so no app_api outbox insert policy
-# lists them: a request that could append identity.user_deleted could end another user's subscription (BILL-16). A
-# module that records a type only in system work (a webhook, a job, an event handler) lists it here. Every other type
+# lists them: a request that could append identity.user_deleted could have that event's handlers act on another user.
+# A module that records a type only in system work (a webhook, a job, an event handler) lists it here. Every other type
 # a module's events declare needs a policy, which `pnpm new:module` writes into the module's migration.
 WORKER_EVENT_TYPES: Mapping[str, str] = MappingProxyType(
     {
         "identity.user_deleted": "the Clerk webhook (IdentityWebhookService._apply)",
-        "billing.entitlement_changed": "synchronization and reconciliation (BillingService._store)",
+        "billing.entitlement_changed": "synchronization and reconciliation (BillingService._store)",  # pack:stripe
     }
 )
 

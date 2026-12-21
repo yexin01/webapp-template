@@ -454,6 +454,110 @@ test("sentry's identifiers match Sentry, its mode, settings, scrubbers and check
   }
 });
 
+test("stripe's identifiers match Stripe, billing, its plans, sessions, records and requirements, and never a core plan, subscription or checkout", () => {
+  const stripe = PACKS.find((p) => p.name === "stripe").identifiers;
+  for (const hit of [
+    "import stripe",
+    "STRIPE_SECRET_KEY=sk_test",
+    "Stripe's own guidance is to fulfil from the landing page too",
+    '    patch.setattr(stripe.HTTPClient, "INITIAL_DELAY", 0)',
+    '"Stripe-Signature": sign(body),',
+    "from app.modules.billing.module import BillingModule, build_billing",
+    "BILLING_MODE=sandbox",
+    "billing's handler",
+    '"reconcile-billing",',
+    "IntegrationKey.BILLING: IntegrationMode.MOCK,",
+    // Entitlements: the error only billing raises, its code, its event and its routes.
+    "class EntitlementRequiredError(DomainError):",
+    'assert r.json()["code"] == "ENTITLEMENT_REQUIRED"',
+    "t.record(EntitlementChanged(user_id=ctx.user_id, plan=Plan.PRO))",
+    '    "/api/v1/entitlement",',
+    'f"/api/v1/orgs/{ACME}/entitlement"',
+    // The plans: Pro's routes, keys, product and the plan values, never the word in prose.
+    'r = harness.client.get("/api/v1/pro/insight", headers=alice)',
+    "CATALOG = PriceCatalog({PlanKey.PRO_MONTHLY: PRICE_MONTHLY, PlanKey.PRO_YEARLY: PRICE_YEARLY}, PRODUCT_PRO)",
+    '    json={"plan": "pro_monthly"},',
+    "        PRO_FEATURE_USE,",
+    "customer = make_pro(harness, \"user_a\")",
+    'PRODUCT_PRO = "prod_test_pro"',
+    '{"name": "x", "plan": "pro"}',
+    'headers={**world["carol"], "X-User-Id": "user_alice", "X-Plan": "pro"}',
+    "assert snap.plan_key is PlanKey.PRO_YEARLY",
+    '    "plan_changed": frozenset({"plan"}),',
+    // Checkout, the Customer Portal and their limits.
+    '    "checkout_started": frozenset({"plan"}),',
+    "        start_checkout(h, alice),",
+    "The seed plus an open Checkout Session for each of Alice and Bob",
+    "def with_open_checkouts(seeded: str) -> str:",
+    "CHECKOUTS_PER_USER_PER_HOUR=10",
+    "PORTAL_SESSIONS_PER_USER_PER_HOUR=20",
+    '    "PORTAL_",',
+    "A default Customer Portal configuration",
+    "def _portal(**kwargs: Any) -> PortalConfiguration:",
+    // Subscriptions as billing records, never the kernel's event subscriptions.
+    "SubscriptionStatus.PAST_DUE",
+    'superuser_query(cron.database_url, "SELECT status FROM app.subscriptions")',
+    '"subscriptions_user_id_fkey",',
+    'provider.list_customer_subscriptions("cus_1")',
+    "def test_api_role_cannot_modify_memberships_or_subscriptions(seeded: str) -> None:",
+    '"type": "customer.subscription.updated",',
+    // Stripe's object IDs, and a restricted key.
+    "VALUES ('sub_c1', '{USER}', 'cus_c1', 'active', 'pro_monthly')",
+    '_price(price_id: str, interval: str | None = "month", product: Any = "prod_pro")',
+    'for kept_out in ("cs_test_123", "person@example.com"):',
+    "STRIPE_SECRET_KEY=rk_test_...",
+    "rk_live_",
+    // The pack's requirements and decisions.
+    "could end another user's subscription (BILL-16)",
+    "Organization entitlement truth table (spec §9.9, BILL-ORG-02; DEC-002 option (b), ADR-0002).",
+    "A default Customer Portal configuration that follows DEC-010.",
+    "(DEC-013)",
+    "--selection no-stripe",
+  ]) {
+    assert.match(hit, stripe, hit);
+  }
+  for (const miss of [
+    // "bill", a plan and a subscription that are not billing's.
+    "the check itself is not billed",
+    "the provider's bill",
+    "const plan = planRemoval(root, remove);",
+    "class MigrationPlan:",
+    "the plan lists their versions, and migrate names them in a warning",
+    "A commercial launch needs the Pro plan: your cost decision.",
+    "6. **[YOU D6]** Choose the plan: Pro for a commercial product",
+    "Environments for private repositories need GitHub Pro or Team",
+    "up to 800 s on Pro and Enterprise",
+    "    contribution.subscriptions += [",
+    '        Subscription(UserDeleted, "identity.revoke", service.revoke),',
+    "    handlers.subscribe(UserDeleted, \"test.handler\", handler)",
+    "``EventHandlers.subscribe`` checks the event class it is given",
+    'drain = dispatcher(harness, subscribed(quick=taking(stopwatch, 1)))',
+    // "Pro" inside another word, and a word that only starts like a Stripe ID.
+    "provider",
+    "class ProviderRejectedError(NotConfiguredError):",
+    "ProviderRejectedError",
+    "the project's production proxy",
+    'assert domain.sanitize(f"pro{hidden}ject") == "project"',
+    'assert domain.sanitize("pro" + "".join(map(chr, points)) + "ject") == "project"',
+    "focus_ring",
+    // A repository checkout, the CI's, a pool's, and anyio's blocking portal.
+    "In a repository checkout this file is apps/api/app/kernel/infrastructure/config.py,",
+    "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
+    '        checkouts = pool.get_stats()["requests_num"]',
+    "borrowed = client.portal.call(lambda: anyio.to_thread.current_default_thread_limiter().borrowed_tokens)",
+    // ADR-0002's file name, linked for the adopter decisions every app keeps.
+    "[ADR-0002](../dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)",
+    // Clerk's keys and Svix's signing secrets look like Stripe's; an identity event and a token's subject are core.
+    "CLERK_SECRET_KEY=sk_test_",
+    'SVIX_SECRET = "whsec_" + base64.b64encode(b"x" * 24).decode()',
+    "VALUES ('evt_c1', 'x', 'received')",
+    '{"sub": "user_2abc", "sid": "sess_1"}',
+    "LLM_PROVIDER=anthropic",
+  ]) {
+    assert.doesNotMatch(miss, stripe, miss);
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------- selection
 
 test("resolveSelection without a value keeps every public pack", () => {

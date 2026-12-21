@@ -14,7 +14,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -22,8 +22,8 @@ import pytest
 from app.kernel.application import outbox as outbox_module
 from app.kernel.application.outbox import DrainReport, OutboxDispatcher
 from app.kernel.events import EventHandlers, StoredEvent
-from app.kernel.tenancy import VerifiedIdentity
-from app.modules.billing.domain import EntitlementChanged, Plan
+from app.kernel.tenancy import ContextKind, VerifiedIdentity
+from app.modules.projects.domain import ProjectCreated
 from tests.conftest import Harness, superuser_query
 
 pytestmark = pytest.mark.db
@@ -35,12 +35,12 @@ def record(harness: Harness, user: str) -> None:
     """Record one event outside any request, so nothing dispatches it."""
     ctx = harness.container.identity.resolver.personal(VerifiedIdentity(user))
     with harness.container.kernel.store.as_system() as t:
-        t.record(EntitlementChanged(user_id=ctx.user_id, plan=Plan.PRO))
+        t.record(ProjectCreated(project_id=uuid4(), user_id=ctx.user_id, org_id=None, context=ContextKind.PERSONAL))
 
 
 def dispatcher(harness: Harness, handler: Callable[[StoredEvent], None], max_attempts: int = 3) -> OutboxDispatcher:
     handlers = EventHandlers()
-    handlers.subscribe(EntitlementChanged, "test.handler", handler)
+    handlers.subscribe(ProjectCreated, "test.handler", handler)
     return OutboxDispatcher(
         harness.container.kernel.store, handlers, harness.clock, max_attempts=max_attempts, lease_seconds=LEASE_SECONDS
     )

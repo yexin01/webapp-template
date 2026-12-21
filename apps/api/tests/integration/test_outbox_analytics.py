@@ -5,12 +5,13 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
 from app.kernel.events import StoredEvent
-from app.kernel.tenancy import VerifiedIdentity
-from app.modules.billing.domain import EntitlementChanged, Plan
+from app.kernel.tenancy import ContextKind, VerifiedIdentity
+from app.modules.projects.domain import ProjectCreated
 from tests.conftest import Harness, superuser_query
 
 pytestmark = pytest.mark.db
@@ -20,11 +21,11 @@ class WorkerDied(BaseException):
     """The process running the handlers died, or the platform stopped it."""
 
 
-def record_plan_change(harness: Harness, user: str = "user_a") -> None:
+def record_project_created(harness: Harness, user: str = "user_a") -> None:
     """Record one event outside any request, so nothing dispatches it."""
     ctx = harness.container.identity.resolver.personal(VerifiedIdentity(user))
     with harness.container.kernel.store.as_system() as t:
-        t.record(EntitlementChanged(user_id=ctx.user_id, plan=Plan.PRO))
+        t.record(ProjectCreated(project_id=uuid4(), user_id=ctx.user_id, org_id=None, context=ContextKind.PERSONAL))
 
 
 def outbox_row(harness: Harness) -> tuple[Any, ...]:
@@ -40,7 +41,7 @@ def test_an_unconfirmed_export_is_retried_with_backoff_then_processed(harness: H
     """The handler waits for the analytics provider to confirm the export. Until it does, the event
     is a failed attempt, retried with backoff, and the retry is the same provider event: the outbox
     event's ID and the time it occurred, never the time of the retry."""
-    record_plan_change(harness)
+    record_project_created(harness)
     event_id, occurred_at, *_ = outbox_row(harness)
     outbox = harness.container.kernel.outbox
     harness.analytics.export_ok = False
@@ -56,14 +57,14 @@ def test_an_unconfirmed_export_is_retried_with_backoff_then_processed(harness: H
     _, _, status, attempts, available_at, error = outbox_row(harness)
     assert (status, attempts) == ("pending", 1)
     assert available_at == harness.clock.now() + timedelta(seconds=30)
-    assert "billing.analytics" in error
+    assert "projects.analytics" in error
     assert outbox.drain().claimed == 0  # backoff: not due yet
 
     harness.analytics.export_ok = True
     harness.clock.advance(seconds=30)
     assert outbox.drain().processed == 1
     assert outbox_row(harness)[2:4] == ("processed", 2)
-    assert [e[1:] for e in harness.analytics.events] == [("plan_changed", {"plan": "pro"})] * 2
+    assert [e[1:] for e in harness.analytics.events] == [("project_created", {"context": "personal"})] * 2
     assert harness.analytics.identities == [(event_id, occurred_at)] * 2
 
 
@@ -95,8 +96,8 @@ def test_a_redelivery_after_the_worker_died_sends_the_same_event(harness: Harnes
             died.append(event)
             raise WorkerDied
 
-    kernel.handlers.subscribe(EntitlementChanged, "test.worker_dies", die_once)  # runs after billing.analytics
-    record_plan_change(harness)
+    kernel.handlers.subscribe(ProjectCreated, "test.worker_dies", die_once)  # runs after projects.analytics
+    record_project_created(harness)
     event_id, occurred_at, *_ = outbox_row(harness)
     with pytest.raises(WorkerDied):
         kernel.outbox.drain()
@@ -104,5 +105,5 @@ def test_a_redelivery_after_the_worker_died_sends_the_same_event(harness: Harnes
     assert kernel.outbox.drain().retried == 1  # the expired lease is a failed attempt
     harness.clock.advance(seconds=30)
     assert kernel.outbox.drain().processed == 1
-    assert [e[1] for e in harness.analytics.events] == ["plan_changed", "plan_changed"]
+    assert [e[1] for e in harness.analytics.events] == ["project_created", "project_created"]
     assert harness.analytics.identities == [(event_id, occurred_at)] * 2

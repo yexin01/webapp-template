@@ -1,8 +1,8 @@
 """The replay window of the Stripe webhook is 300 seconds (SEC-13, BILL-08, T-07).
 
 The signature covers the timestamp, so a captured delivery stays valid for exactly as long as the window is open.
-``test_adapters.py`` signs an hour back, which every window below an hour refuses alike. Here the clock is fixed, and
-these two stand on the last second inside the window and the first outside it, so any other window fails one of them.
+``test_stripe_webhooks.py`` signs an hour back, which every window below an hour refuses alike. Here the clock is fixed,
+and these two stand on the last second inside the window and the first outside it, so any other window fails one of them.
 """
 
 from __future__ import annotations

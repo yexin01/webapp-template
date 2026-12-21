@@ -23,7 +23,7 @@ SENSITIVE_KEYS = frozenset(
         "cookie",
         "set-cookie",
         "x-api-key",
-        "stripe-signature",
+        "stripe-signature",  # pack:stripe
         "svix-signature",
         "webhook-signature",
         "password",
@@ -85,7 +85,7 @@ def _dsn_password(match: re.Match[str]) -> str:
 
 # Each pattern runs in linear time: no long run of characters is rescanned from every position in it.
 _PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
-    (re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{6,}"), REDACTED),  # Stripe and Clerk keys
+    (re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{6,}"), REDACTED),  # Clerk's keys and keys of their shape
     (re.compile(r"\bwhsec_[A-Za-z0-9+/=]{6,}"), REDACTED),  # webhook secrets
     (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}"), REDACTED),  # the sk- key shape several providers use
     # A JWT ([\w-] is [A-Za-z0-9_-]): tried once per run of token characters, from its first "eyJ".

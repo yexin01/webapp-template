@@ -165,7 +165,8 @@ def test_a_members_route_that_only_authenticates_fails_closed(probed: Harness) -
     # The same route resolving the organization: the members are served, the others get the 404 of a non-member. So does the real one.
     served = {"op": 404, "admin": 200, "member": 200, "outsider": 404}
     assert statuses(probed, "GET", f"{PROBES}/orgs/{ACME}/members/resolves", *CALLERS) == served
-    assert statuses(probed, "GET", f"/api/v1/orgs/{ACME}/entitlement", *CALLERS) == served
+    assert statuses(probed, "GET", f"/api/v1/orgs/{ACME}/projects", *CALLERS) == served
+    assert statuses(probed, "GET", f"/api/v1/orgs/{ACME}/entitlement", *CALLERS) == served  # pack:stripe
 
 
 def test_a_members_route_that_resolves_the_organization_before_its_declaration_is_served(probed: Harness) -> None:

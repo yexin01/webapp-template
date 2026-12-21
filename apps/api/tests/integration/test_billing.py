@@ -20,13 +20,14 @@ from urllib.parse import urlsplit
 import psycopg
 import pytest
 
-from app.kernel.errors import DependencyUnavailableError, EntitlementRequiredError, InvalidRequestError
+from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.billing.adapters.fakes import InMemoryBillingProvider
 from app.modules.billing.adapters.repository import PgBillingRepository
 from app.modules.billing.adapters.stripe import StripeBillingProvider, to_snapshot
 from app.modules.billing.domain import (
     PRO_INSIGHT,
+    EntitlementRequiredError,
     Plan,
     PlanKey,
     PriceCatalog,

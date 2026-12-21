@@ -49,7 +49,7 @@ class MembershipRecord:
 class UserDeleted(DomainEvent):
     """The identity provider reports that the user's account was deleted.
 
-    Other modules end what the user left behind (billing ends the subscription); identity knows none of them.
+    Other modules end what the user left behind; identity knows none of them.
     """
 
     event_type: ClassVar[str] = "identity.user_deleted"

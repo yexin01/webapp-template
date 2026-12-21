@@ -54,12 +54,6 @@ class NotFoundError(DomainError):
     default_message = "The requested resource was not found."
 
 
-class EntitlementRequiredError(DomainError):
-    code = "ENTITLEMENT_REQUIRED"
-    status = 403
-    default_message = "This feature requires the Pro plan."
-
-
 class ConflictError(DomainError):
     code = "CONFLICT"
     status = 409

@@ -79,7 +79,7 @@ def configure_logging(level: str) -> None:
     for noisy in (
         "httpx",
         "httpcore",
-        "stripe",
+        "stripe",  # pack:stripe
         "posthog",  # pack:posthog
         "urllib3",
     ):
@@ -172,9 +172,9 @@ def flush_telemetry(analytics: Analytics, timeout_seconds: float) -> None:
 # lists, and the ones a module registers at wiring time (``AnalyticsEvents``, ``Contribution.analytics_events``).
 ANALYTICS_ALLOWLIST: Mapping[str, frozenset[str]] = {
     "project_created": frozenset({"context"}),
-    "plan_changed": frozenset({"plan"}),
-    "checkout_started": frozenset({"plan"}),
-    "billing_portal_opened": frozenset(),
+    "plan_changed": frozenset({"plan"}),  # pack:stripe
+    "checkout_started": frozenset({"plan"}),  # pack:stripe
+    "billing_portal_opened": frozenset(),  # pack:stripe
     "llm_check_run": frozenset({"ok", "provider"}),  # pack:llm
     "integration_test_sent": frozenset({"source"}),
 }

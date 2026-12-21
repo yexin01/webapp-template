@@ -23,7 +23,7 @@ from app.kernel.infrastructure.db import REQUEST_THREADS
 from app.kernel.infrastructure.posthog import PostHogSettings, posthog_problems  # pack:posthog
 from app.kernel.infrastructure.reservations import Reservation
 from app.kernel.infrastructure.sentry import SentrySettings, sentry_problems  # pack:sentry
-from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations
+from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations  # pack:stripe
 from app.modules.diagnostics.settings import DiagnosticsSettings
 from app.modules.email.settings import EmailSettings, email_problems, email_reservations  # pack:resend
 from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET_THREADS  # re-exported
@@ -40,7 +40,7 @@ class Settings(
     PostHogSettings,  # pack:posthog
     SentrySettings,  # pack:sentry
     IdentitySettings,
-    BillingSettings,
+    BillingSettings,  # pack:stripe
     EmailSettings,  # pack:resend
     LLMSettings,  # pack:llm
     DiagnosticsSettings,
@@ -54,7 +54,7 @@ class Settings(
             *posthog_problems(self, self),  # pack:posthog
             *sentry_problems(self, self),  # pack:sentry
             *identity_problems(self, self),
-            *billing_problems(self, self),
+            *billing_problems(self, self),  # pack:stripe
             *email_problems(self, self),  # pack:resend
             *llm_problems(self, self),  # pack:llm
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
@@ -73,7 +73,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
     """
     return [
         *llm_reservations(s),  # pack:llm
-        *billing_reservations(s, s),
+        *billing_reservations(s, s),  # pack:stripe
         *identity_reservations(s),
         *email_reservations(s),  # pack:resend
     ]

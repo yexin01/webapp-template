@@ -26,7 +26,7 @@ from app.kernel import events
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.events import Delivered, DomainEvent, EventHandlers, EventPayloadError, StoredEvent
 from app.kernel.tenancy import ContextKind
-from app.modules.billing.domain import EntitlementChanged, Plan
+from app.modules.billing.domain import EntitlementChanged, Plan  # pack:stripe
 from app.modules.identity.domain import UserDeleted
 from app.modules.projects.domain import ProjectCreated
 from app.modules.projects.service import ProjectService
@@ -601,7 +601,8 @@ def test_the_real_events_keep_the_payload_they_had_before_versions() -> None:
         "context": "personal",
     }
     assert UserDeleted(user_id=USER).payload() == {"user_id": str(USER)}
-    assert EntitlementChanged(user_id=USER, plan=Plan.PRO).payload() == {"user_id": str(USER), "plan": "pro"}
+    entitled = EntitlementChanged(user_id=USER, plan=Plan.PRO)  # pack:stripe
+    assert entitled.payload() == {"user_id": str(USER), "plan": "pro"}  # pack:stripe
 
 
 @pytest.mark.parametrize(
@@ -610,9 +611,14 @@ def test_the_real_events_keep_the_payload_they_had_before_versions() -> None:
         ProjectCreated(project_id=PROJECT, user_id=USER, org_id=None, context=ContextKind.PERSONAL),
         ProjectCreated(project_id=PROJECT, user_id=USER, org_id=OTHER, context=ContextKind.ORGANIZATION),
         UserDeleted(user_id=USER),
-        EntitlementChanged(user_id=USER, plan=Plan.FREE),
+        EntitlementChanged(user_id=USER, plan=Plan.FREE),  # pack:stripe
     ],
-    ids=["personal project", "organization project", "user deleted", "entitlement changed"],
+    ids=[
+        "personal project",
+        "organization project",
+        "user deleted",
+        "entitlement changed",  # pack:stripe
+    ],
 )
 def test_the_real_events_read_back(event: DomainEvent) -> None:
     assert type(event).from_payload(through_json(event)) == event

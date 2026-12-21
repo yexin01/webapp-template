@@ -340,7 +340,8 @@
       },
       "names": [
         "STRIPE_CUSTOM_DOMAIN"
-      ]
+      ],
+      "pack": "stripe"
     },
     {
       "name": "the origin of APP_BASE_URL stands in for an unset list, in the form a browser sends it",

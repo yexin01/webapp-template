@@ -25,7 +25,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.kernel.infrastructure.db import REQUEST_THREADS
 
 # Both pools together leave request threads for threads waiting for a connection and
-# for bounded blocking work, such as billing synchronization across Stripe calls.
+# for bounded blocking work, such as a module's calls to its provider.
 POOLS_MAX_TOTAL = REQUEST_THREADS - 10
 
 # In a repository checkout this file is apps/api/app/kernel/infrastructure/config.py,
@@ -311,20 +311,25 @@ class CoreSettings(BaseSettings):
     # Well below the request threads (40, db.REQUEST_THREADS): admitted scoped
     # requests plus threads waiting for a connection must fit in them.
     database_pool_max_size: int = Field(default=5, ge=1, le=30)
+    # System work (the outbox, jobs, webhooks) takes its connections from this pool.
+    # pack:stripe:start
     # At least two: billing synchronization may hold all but one (BILL-10). At most
     # ten: each of those slots holds a request thread across Stripe calls.
+    # pack:stripe:end
     database_worker_pool_max_size: int = Field(default=3, ge=2, le=10)
     database_connect_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
     database_statement_timeout_ms: int = Field(default=10_000, ge=100, le=60_000)
     # The longest a transaction may wait for its next statement before the server ends the session (the caller gets
     # a 503, and nothing commits). It bounds each idle gap inside a transaction, not the whole transaction. A client
     # that stops mid-transaction (a frozen or killed function instance, a hung thread, a partition) then gives back
-    # its row locks, the per-customer advisory lock, and its pooled connection. It is set per transaction, so a
+    # its row locks, its advisory locks, and its pooled connection. It is set per transaction, so a
     # transaction-mode pooler is not affected. 0 is off: nothing is set, and the server's own setting (a role's or a
     # database's) stays in force. Otherwise 1000 to 3600000 (see ``_idle_in_transaction_limit``).
+    # pack:stripe:start
     # Billing synchronization holds a worker transaction across its Stripe reads (one, and one more for each stored
     # subscription the listing lacks), each up to about 32 s (three attempts of 10 s): a limit below about 70 s can
     # end a synchronization while Stripe is slow. It rolls back, and the webhook or the job retries it.
+    # pack:stripe:end
     database_idle_in_transaction_timeout_ms: int = 0
 
     # Jobs and the outbox (ADR-0003). Without CRON_SECRET the job endpoint is off.

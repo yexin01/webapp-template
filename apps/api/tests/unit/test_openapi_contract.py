@@ -353,7 +353,7 @@ def test_the_committed_document_declares_what_every_authenticated_operation_can_
     open_routes = {
         "/api/v1/health",
         "/api/v1/ready",
-        "/api/v1/webhooks/stripe",
+        "/api/v1/webhooks/stripe",  # pack:stripe
         "/api/v1/webhooks/clerk",
         "/api/v1/csp-reports",
     }
@@ -368,6 +368,7 @@ def test_the_committed_document_declares_what_every_authenticated_operation_can_
     assert missing == []
 
 
+# pack:stripe:start
 def test_the_committed_document_declares_no_conflict_for_a_billing_sync() -> None:
     """Nothing on the path of ``POST /billing/sync`` answers 409. Its one ``ConflictError`` is in ``link_customer``,
     behind ``BillingService._adopt_customer``, which a sync reaches only once its customer was replaced: Stripe had
@@ -378,6 +379,7 @@ def test_the_committed_document_declares_no_conflict_for_a_billing_sync() -> Non
     assert sorted(responses) == ["200", "401", "403", "429", "503"]
 
 
+# pack:stripe:end
 def test_the_committed_document_declares_the_header_every_401_and_429_carries() -> None:
     """problem.py sends ``WWW-Authenticate`` with every 401 and ``Retry-After`` with every 429 (API-05)."""
     real = Contract()

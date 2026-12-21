@@ -11,11 +11,10 @@ import pytest
 
 from app import cli, doctor
 from app.bootstrap import build_container
-from app.kernel.errors import ProviderRejectedError
 from app.kernel.infrastructure.config import REPO_ROOT
 from app.kernel.infrastructure.observability import NoopAnalytics, NoopErrorReporter
-from tests.conftest import PRICE_MONTHLY, PRICE_YEARLY, Harness
-from tests.integration.test_diagnostics import SANDBOX, SECRETS, FakeErrorReporter, _portal, _price
+from tests.conftest import Harness
+from tests.integration.test_diagnostics import CONFIGURED, SANDBOX, SECRETS, FakeErrorReporter
 from tests.integration.test_email_check import FakeEmailSender  # pack:resend
 
 pytestmark = pytest.mark.db
@@ -35,15 +34,14 @@ def local_env(tmp_path: Path, database_url: str) -> str:
     return str(path)
 
 
-@pytest.fixture
-def sandbox_container(make_harness: Callable[..., Harness]) -> Callable[..., Harness]:
+@pytest.fixture(name="sandbox_container")
+def sandbox_container_fixture(make_harness: Callable[..., Harness]) -> Callable[..., Harness]:
     def factory(settings: dict[str, Any] | None = None, **overrides: Any) -> Harness:
         overrides.setdefault("error_reporter", FakeErrorReporter())
         overrides.setdefault("email_sender", FakeEmailSender())  # pack:resend
         h = make_harness({**SANDBOX, **(settings or {})}, **overrides)
-        h.billing.set_price(_price(PRICE_MONTHLY, "month"))
-        h.billing.set_price(_price(PRICE_YEARLY, "year"))
-        h.billing.set_portal(_portal())
+        for configure in CONFIGURED:
+            configure(h)
         return h
 
     return factory
@@ -57,14 +55,14 @@ def test_the_shipped_defaults_pass_the_database_and_skip_everything_else(
     assert "PASS     PostgreSQL" in out
     for name in (
         "Clerk",
-        "Stripe",
+        "Stripe",  # pack:stripe
         "LLM provider",  # pack:llm
         "PostHog",  # pack:posthog
         "Sentry",  # pack:sentry
     ):
         assert f"SKIPPED  {name}" in out
     assert "| PostgreSQL | local | PASS | PASS |" in out
-    assert "| Stripe | mocked | SKIPPED | NOT VERIFIED |" in out
+    assert "| Stripe | mocked | SKIPPED | NOT VERIFIED |" in out  # pack:stripe
     assert "Manual steps still needed:" in out
     assert "Membership optional (Personal accounts)" in out
     assert "(docs/setup.md#clerk)" in out
@@ -102,14 +100,14 @@ def test_sandbox_checks_pass_and_test_events_wait_for_the_flag(sandbox_container
     for line in (
         "PASS     PostgreSQL",
         "PASS     Clerk",
-        "PASS     Stripe",
+        "PASS     Stripe",  # pack:stripe
         "PASS     LLM provider",  # pack:llm
     ):
         assert line in text, line
     assert "SKIPPED  PostHog" in text  # pack:posthog
     assert "SKIPPED  Sentry" in text  # pack:sentry
     assert "no session token was verified" in text
-    assert "| Stripe | sandbox | PASS | PASS |" in text
+    assert "| Stripe | sandbox | PASS | PASS |" in text  # pack:stripe
     assert "| Commit | abc1234 |" in text
     assert h.container.kernel.error_reporter.sent == 0  # type: ignore[attr-defined]
     assert not [e for e in h.analytics.events if e[1] == "integration_test_sent"]
@@ -133,17 +131,6 @@ def test_with_the_flag_each_test_event_is_sent(
     assert [e[1] for e in h.analytics.events].count("integration_test_sent") == 1  # pack:posthog
 
 
-def test_a_failed_check_is_reported_and_fails_the_run(sandbox_container: Callable[..., Harness]) -> None:
-    h = sandbox_container()
-    h.billing.set_price(_price(PRICE_MONTHLY, "year"))  # bills yearly, expected monthly
-    out = io.StringIO()
-    assert doctor.run_diagnose(h.container, send_test_events=False, out=out, **FIXED) == 1
-    text = out.getvalue()
-    assert "FAIL     Stripe" in text
-    assert "error code: price_mismatch" in text
-    assert "Fix the FAIL lines above" in text
-
-
 def assert_no_secret(text: str) -> None:
     for name, value in SECRETS.items():
         assert value not in text, name
@@ -154,23 +141,6 @@ def test_nothing_secret_reaches_the_output(sandbox_container: Callable[..., Harn
     out = io.StringIO()
     assert doctor.run_diagnose(h.container, send_test_events=True, out=out, **FIXED) == 0
     # An output with nothing in it holds no secret either: the checks must have run and been reported.
-    assert "PASS     Stripe" in out.getvalue()
+    assert "PASS     Clerk" in out.getvalue()
+    assert "PASS     Stripe" in out.getvalue()  # pack:stripe
     assert_no_secret(out.getvalue())
-
-
-def test_a_failed_check_reports_its_public_message_and_not_the_key_its_provider_rejected(
-    sandbox_container: Callable[..., Harness],
-) -> None:
-    """Stripe's own error can carry the key it refused. The adapter replaces it with a fixed message and keeps the
-    original as the cause; the report prints the message only."""
-    h = sandbox_container()
-    rejected = ProviderRejectedError("Billing is not configured correctly for this Stripe account.")
-    rejected.__cause__ = RuntimeError(f"Invalid API Key provided: {SECRETS['stripe_secret_key']}")
-    h.billing.fail_with = lambda: rejected
-    out = io.StringIO()
-    assert doctor.run_diagnose(h.container, send_test_events=True, out=out, **FIXED) == 1
-    text = out.getvalue()
-    assert "FAIL     Stripe" in text
-    assert "Billing is not configured correctly for this Stripe account." in text
-    assert "error code: not_configured" in text
-    assert_no_secret(text)

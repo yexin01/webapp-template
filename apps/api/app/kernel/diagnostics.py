@@ -25,7 +25,7 @@ class IntegrationKey(StrEnum):
 
     DATABASE = "database"
     IDENTITY = "identity"
-    BILLING = "billing"
+    BILLING = "billing"  # pack:stripe
     EMAIL = "email"  # pack:resend
     LLM = "llm"  # pack:llm
     ANALYTICS = "analytics"  # pack:posthog

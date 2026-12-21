@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 import time
-import uuid
+import uuid  # pack:stripe
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -33,7 +33,7 @@ from app.kernel.tenancy import Role, VerifiedIdentity
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, TokenTableVerifier
-from tests.integration.test_billing import event_payload, make_pro, sign
+from tests.integration.test_billing import event_payload, make_pro, sign  # pack:stripe
 from tests.integration.test_platform import SVIX_SECRET
 from tests.integration.test_write_limit import NOT_COUNTED
 from tests.openapi_contract import RECORDS, Contract, Operation, Record
@@ -91,8 +91,8 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/health", 200)
     sweep("GET", f"{api}/ready", 200)
     sweep("GET", f"{api}/me", 200, headers=a)
-    sweep("GET", f"{api}/entitlement", 200, headers=a)
-    sweep("GET", f"{api}/orgs/{ORG}/entitlement", 200, headers=a)
+    sweep("GET", f"{api}/entitlement", 200, headers=a)  # pack:stripe
+    sweep("GET", f"{api}/orgs/{ORG}/entitlement", 200, headers=a)  # pack:stripe
 
     personal = sweep("POST", f"{api}/projects", 201, json={"name": "one"}, headers=a).json()["id"]
     sweep("GET", f"{api}/projects?limit=1", 200, headers=a)
@@ -101,6 +101,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/orgs/{ORG}/projects", 200, headers=a)
     sweep("DELETE", f"{api}/orgs/{ORG}/projects/{shared}", 204, headers=a)
 
+    # pack:stripe:start
     sweep("GET", f"{api}/billing/status", 200, headers=a)
     sweep("POST", f"{api}/billing/portal", 409, headers=a)  # no billing account yet
     sweep(
@@ -117,6 +118,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     customer = make_pro(h, "user_a")
     sweep("GET", f"{api}/pro/insight", 200, headers=a)
     sweep("GET", f"{api}/orgs/{ORG}/pro/insight", 200, headers=a)
+    # pack:stripe:end
 
     sweep("POST", f"{api}/llm/check", 200, headers=a)  # pack:llm
     sweep("GET", f"{api}/diagnostics/access", 200, headers=a)
@@ -126,6 +128,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 
+    # pack:stripe:start
     event = event_payload(customer)
     sweep(
         "POST",
@@ -141,6 +144,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         content=b"{}",
         headers={"Stripe-Signature": "t=1,v1=bad", "Content-Type": "application/json"},
     )
+    # pack:stripe:end
     organization = json.dumps({"type": "organization.deleted", "data": {"id": "org_gone", "deleted": True}}).encode()
     signed = _clerk_signed(organization)
     sweep("POST", f"{api}/webhooks/clerk", 200, content=organization, headers=signed)
@@ -150,8 +154,8 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
 
     # Errors a client must be able to type: 404 for an organization the caller is not in, 422, 400, 403, 409.
     sweep("GET", f"{api}/orgs/{OTHER_ORG}/projects", 404, headers=a)
-    sweep("GET", f"{api}/orgs/{OTHER_ORG}/entitlement", 404, headers=a)
-    sweep("GET", f"{api}/orgs/{OTHER_ORG}/pro/insight", 404, headers=a)
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/entitlement", 404, headers=a)  # pack:stripe
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/pro/insight", 404, headers=a)  # pack:stripe
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/projects", 404, json={"name": "x"}, headers=a)
     sweep("DELETE", f"{api}/orgs/{OTHER_ORG}/projects/{UNKNOWN}", 404, headers=a)
     sweep("DELETE", f"{api}/projects/{UNKNOWN}", 404, headers=a)
@@ -161,7 +165,9 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/projects?cursor=!!!", 400, headers=a)
     sweep("POST", f"{api}/projects", 422, json={}, headers=a)
     sweep("GET", f"{api}/projects?limit=0", 422, headers=a)
+    # pack:stripe:start
     sweep("POST", f"{api}/billing/checkout", 422, json={"plan": "pro_monthly"}, headers=a)  # no Idempotency-Key
+    # pack:stripe:end
     sweep("POST", f"{api}/diagnostics/integrations/nope/check", 422, headers=a)
 
     covered = {key for key, statuses in sweep.answered.items() if any(200 <= s < 300 for s in statuses)}
@@ -185,7 +191,7 @@ def test_every_operation_that_needs_a_session_answers_401_as_a_problem(sweep: Sw
     open_routes = {
         "/api/v1/health",
         "/api/v1/ready",
-        "/api/v1/webhooks/stripe",
+        "/api/v1/webhooks/stripe",  # pack:stripe
         "/api/v1/webhooks/clerk",
         "/api/v1/csp-reports",
     }

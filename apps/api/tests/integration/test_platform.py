@@ -36,7 +36,7 @@ PUBLIC_ROUTES = {
     ("GET", "/api/v1/ready"),
     ("GET", "/api/v1/openapi.json"),
     # Authenticated by webhook signature on the raw body instead of a session.
-    ("POST", "/api/v1/webhooks/stripe"),
+    ("POST", "/api/v1/webhooks/stripe"),  # pack:stripe
     ("POST", "/api/v1/webhooks/clerk"),
     # The browser's CSP violation reports: no session is read, and nothing is stored (kernel/http/csp_reports.py).
     ("POST", "/api/v1/csp-reports"),
@@ -165,8 +165,19 @@ def test_route_manifest_every_route_declares_what_authorizes_it(harness: Harness
     app = harness.client.app
     assert authorization_problems(app) == []
     declared = [d for _, _, route, _ in _api_routes(list(app.routes)) for d in _declarations(route.dependant)]  # type: ignore[attr-defined]
-    assert {Access.OWN_ACCOUNT, Access.ANY_MEMBER, Access.OPERATOR} <= set(declared)
-    assert len({d for d in declared if isinstance(d, Permission)}) >= 5
+    kinds = {
+        Access.OWN_ACCOUNT,
+        Access.OPERATOR,
+        Access.ANY_MEMBER,  # pack:stripe
+    }
+    assert kinds <= set(declared)
+    # The permissions the routes declare, at least: the core's projects (read, create, delete), and each pack's.
+    permissions = [
+        3,
+        1,  # pack:llm
+        2,  # pack:stripe
+    ]
+    assert len({d for d in declared if isinstance(d, Permission)}) >= sum(permissions)
 
 
 def test_startup_reads_what_every_route_the_app_serves_declares(harness: Harness) -> None:
@@ -624,8 +635,8 @@ def test_analytics_events_are_allowlisted(harness: Harness) -> None:
     assert "example.com" not in serialized
     assert {e[1] for e in harness.analytics.events} <= {
         "project_created",
-        "checkout_started",
-        "billing_portal_opened",
+        "checkout_started",  # pack:stripe
+        "billing_portal_opened",  # pack:stripe
         "llm_check_run",  # pack:llm
     }
 

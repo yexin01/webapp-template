@@ -55,7 +55,7 @@ def test_the_application_composes_several_settings_classes() -> None:
     assert {
         "CoreSettings",
         "IdentitySettings",
-        "BillingSettings",
+        "BillingSettings",  # pack:stripe
         "LLMSettings",  # pack:llm
         "DiagnosticsSettings",
     } <= bases

@@ -27,7 +27,11 @@ import pytest
 import app.modules
 from app.kernel.events import DomainEvent, EventHandlers
 
-KNOWN_EVENT_TYPES = {"projects.created", "identity.user_deleted", "billing.entitlement_changed"}
+KNOWN_EVENT_TYPES = {
+    "projects.created",
+    "identity.user_deleted",
+    "billing.entitlement_changed",  # pack:stripe
+}
 IDENTIFIER = UUID("00000000-0000-4000-8000-000000000001")
 MOMENT = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 

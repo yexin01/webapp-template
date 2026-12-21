@@ -47,19 +47,6 @@ def test_local_env_requires_clerk() -> None:
         make_settings(app_env="local")
 
 
-def test_live_mode_rejected_outside_production() -> None:
-    with pytest.raises(ConfigError, match="BILLING_MODE=live is only allowed"):
-        make_settings(billing_mode="live")
-
-
-def test_live_stripe_key_in_sandbox_mode_rejected_without_echoing_value() -> None:
-    with pytest.raises(ConfigError) as excinfo:
-        make_settings(billing_mode="sandbox", stripe_secret_key=SECRET_MARKER)
-    message = str(excinfo.value)
-    assert "STRIPE_SECRET_KEY does not match BILLING_MODE=sandbox" in message
-    assert SECRET_MARKER not in message
-
-
 def test_live_clerk_key_rejected_outside_production() -> None:
     with pytest.raises(ConfigError, match="live key"):
         make_settings(**{**LOCAL_CLERK, "clerk_secret_key": "sk_" + "live_abcdefghijklmnop"})
@@ -69,21 +56,14 @@ def test_production_rejects_mock_and_sandbox_modes() -> None:
     with pytest.raises(ConfigError) as excinfo:
         make_settings(app_env="production", app_base_url="https://app.example.com")
     message = str(excinfo.value)
-    assert "BILLING_MODE=mock is not allowed" in message
-    assert "LLM_MODE=mock is not allowed" in message  # pack:llm
-
-
-def test_sandbox_billing_requires_prices_and_webhook_secret() -> None:
-    with pytest.raises(ConfigError) as excinfo:
-        make_settings(
-            billing_mode="sandbox",
-            stripe_secret_key="sk_test_only_abcdefghijklmnop",
-            stripe_webhook_secret="",
-            stripe_price_pro_monthly="",
-        )
-    message = str(excinfo.value)
-    assert "STRIPE_WEBHOOK_SECRET" in message
-    assert "STRIPE_PRICE_PRO_MONTHLY" in message
+    # The modes whose default is mock: each is refused by name, and nothing else is.
+    refused = [
+        "BILLING_MODE",  # pack:stripe
+        "EMAIL_MODE",  # pack:resend
+        "LLM_MODE",  # pack:llm
+    ]
+    assert [name for name in refused if f"{name}=mock is not allowed" in message] == refused
+    assert message.count("=mock is not allowed") == len(refused)
 
 
 def test_authorized_parties_parsed_from_comma_list() -> None:
@@ -113,8 +93,8 @@ def test_the_request_pool_stays_well_below_the_request_threads() -> None:
 
 
 def test_the_worker_pool_is_capped_below_the_request_threads() -> None:
-    """Billing synchronization holds a request thread in each of its DATABASE_WORKER_POOL_MAX_SIZE - 1
-    slots, across Stripe calls, so the worker pool cannot be large enough to take every thread."""
+    """Work may hold a request thread in each worker connection but one, so the worker pool cannot be large enough
+    to take every thread."""
     assert make_settings(database_worker_pool_max_size=10).database_worker_pool_max_size == 10
     with pytest.raises(ConfigError) as excinfo:
         make_settings(database_worker_pool_max_size=11)
@@ -122,15 +102,18 @@ def test_the_worker_pool_is_capped_below_the_request_threads() -> None:
 
 
 def test_both_pools_together_leave_request_threads_for_everything_else() -> None:
-    """Billing synchronization holds a request thread in all but one worker connection, so a larger
-    worker pool leaves room for a smaller request pool: with a worker pool of 10, the largest leaves 8."""
+    """The two pools together have at most 30 connections, and leave the request threads everything else needs."""
     defaults = make_settings()
     assert defaults.database_pool_max_size + defaults.database_worker_pool_max_size <= 30
+    # pack:stripe:start
+    # Billing synchronization holds a request thread in all but one worker connection, so a larger worker pool
+    # leaves room for a smaller request pool: with a worker pool of 10, the largest leaves 8.
     largest = REQUEST_THREADS - MIN_WAITER_PLACES - reserved(10)
     settings = make_settings(database_pool_max_size=largest, database_worker_pool_max_size=10)
     assert settings.database_pool_max_size == largest
     with pytest.raises(ConfigError, match="DATABASE_POOL_MAX_SIZE, DATABASE_WORKER_POOL_MAX_SIZE"):
         make_settings(database_pool_max_size=largest + 1, database_worker_pool_max_size=10)
+    # pack:stripe:end
     with pytest.raises(ConfigError) as excinfo:
         make_settings(database_pool_max_size=21, database_worker_pool_max_size=10)
     message = str(excinfo.value)

@@ -37,7 +37,7 @@ REGISTRY = {
     "notes.archived": "notes",
     "tags.created": "tags",
     "identity.user_deleted": "identity",
-    "billing.entitlement_changed": "billing",
+    "billing.entitlement_changed": "billing",  # pack:stripe
 }
 NOTES_POLICY = """\
 CREATE POLICY notes_outbox_api_insert ON app.outbox FOR INSERT TO app_api

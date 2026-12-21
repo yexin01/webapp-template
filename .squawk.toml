@@ -22,7 +22,7 @@ excluded_rules = [
 excluded_paths = [
   "*20261014000001_core_schema.sql",
   "*20261014000002_outbox.sql",
-  "*20261014000003_billing_reconciliation.sql",
+  "*20261014000003_billing_reconciliation.sql",  # pack:stripe
   "*20261014000004_membership_verification.sql",
   "*20261015000003_outbox_lease_index.sql",
   "*20261015000004_projects_policy_keyset.sql",

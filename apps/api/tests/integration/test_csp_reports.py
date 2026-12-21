@@ -23,12 +23,12 @@ URL = "/api/v1/csp-reports"
 REPORT = [
     {
         "type": "csp-violation",
-        "url": "https://app.example.com/billing?session_id=cs_test_123",
+        "url": "https://app.example.com/settings?session_id=sess_test_123",
         "body": {
             "effectiveDirective": "require-trusted-types-for",
             "disposition": "report",
             "blockedURL": "trusted-types-sink",
-            "documentURL": "https://app.example.com/billing?session_id=cs_test_123",
+            "documentURL": "https://app.example.com/settings?session_id=sess_test_123",
             "sample": "Element innerHTML|<b>person@example.com</b>",
         },
     }
@@ -85,11 +85,11 @@ def test_a_report_needs_no_session_writes_nothing_and_is_logged_without_identity
         "csp_directive": "require-trusted-types-for",
         "csp_disposition": "report",
         "csp_blocked": "trusted-types-sink",
-        "csp_document": "/billing",
+        "csp_document": "/settings",
     }
     assert not hasattr(line, "user_id")
     written = json.dumps({k: str(v) for k, v in vars(line).items()})
-    for kept_out in ("cs_test_123", "person@example.com", "innerHTML", "user_a"):
+    for kept_out in ("sess_test_123", "person@example.com", "innerHTML", "user_a"):
         assert kept_out not in written
 
 

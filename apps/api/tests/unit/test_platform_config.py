@@ -12,6 +12,7 @@ from app.kernel.infrastructure.config import (
     AppEnv,
     ConfigError,
     DatabaseSettings,
+    Mode,
     VercelEnv,
     http_origin,
     platform_problems,
@@ -19,10 +20,10 @@ from app.kernel.infrastructure.config import (
 )
 from app.settings import Settings, load_settings
 from tests.conftest import (
-    PRICE_MONTHLY,
-    PRICE_YEARLY,
-    PRODUCT_PRO,
-    TEST_STRIPE_WEBHOOK_SECRET,
+    PRICE_MONTHLY,  # pack:stripe
+    PRICE_YEARLY,  # pack:stripe
+    PRODUCT_PRO,  # pack:stripe
+    TEST_STRIPE_WEBHOOK_SECRET,  # pack:stripe
     _is_settings_variable,
 )
 from tests.unit.test_config import SECRET_MARKER, pk
@@ -37,7 +38,7 @@ PREVIEW: dict[str, Any] = {
     "app_base_url": PREVIEW_URL,
     "clerk_publishable_key": pk("example-app.clerk.accounts.dev"),
     "clerk_secret_key": "sk_test_only_abcdefghijklmnop",
-    "billing_mode": "mock",
+    "billing_mode": "mock",  # pack:stripe
     "email_mode": "mock",  # pack:resend
     "llm_mode": "mock",  # pack:llm
     "analytics_mode": "disabled",  # pack:posthog
@@ -50,12 +51,14 @@ PRODUCTION: dict[str, Any] = {
     "app_base_url": PRODUCTION_URL,
     "clerk_publishable_key": pk("clerk.example.com", live=True),
     "clerk_secret_key": "sk_" + "live_only_abcdefghijklmnop",
+    # pack:stripe:start
     "billing_mode": "live",
     "stripe_secret_key": "sk_" + "live_only_abcdefghijklmnop",
     "stripe_webhook_secret": TEST_STRIPE_WEBHOOK_SECRET,
     "stripe_price_pro_monthly": PRICE_MONTHLY,
     "stripe_price_pro_yearly": PRICE_YEARLY,
     "stripe_product_pro": PRODUCT_PRO,
+    # pack:stripe:end
     # pack:resend:start
     "email_mode": "live",
     "resend_api_key": "re_" + "k" * 30,
@@ -250,37 +253,22 @@ def test_production_still_requires_https() -> None:
     assert "APP_BASE_URL must use https in production" in refusal(PRODUCTION, app_base_url="http://app.example.com")
 
 
-@pytest.mark.parametrize("prefix", ["sk_" + "test_", "rk_" + "test_"])
-def test_live_billing_refuses_a_test_mode_stripe_key(prefix: str) -> None:
-    """ENV-04: a production deployment must not start charging through a sandbox. The reverse is in test_config.py."""
-    key = prefix + "x" * 24
-    message = refusal(PRODUCTION, stripe_secret_key=key)
-    assert "STRIPE_SECRET_KEY does not match BILLING_MODE=live" in message
-    assert key not in message
+# The integration modes: each pack's setting of type Mode.
+MODES = [
+    "billing_mode",  # pack:stripe
+    "email_mode",  # pack:resend
+    "llm_mode",  # pack:llm
+    "analytics_mode",  # pack:posthog
+    "error_reporting_mode",  # pack:sentry
+]
 
 
-@pytest.mark.parametrize("prefix", ["sk_" + "live_", "rk_" + "live_"])
-def test_live_billing_takes_a_secret_or_a_restricted_live_key(prefix: str) -> None:
-    assert settings(PRODUCTION, stripe_secret_key=prefix + "x" * 24).billing_mode.value == "live"
+def test_the_modes_below_are_every_setting_of_type_mode() -> None:
+    """So the cases below cover every mode, and with no pack, the list is rightly empty."""
+    assert sorted(MODES) == sorted(name for name, field in Settings.model_fields.items() if field.annotation is Mode)
 
 
-@pytest.mark.parametrize("product", [..., "", PRICE_MONTHLY, "pro"])
-def test_live_billing_needs_the_pro_product_as_a_stripe_product_id(product: Any) -> None:
-    assert "STRIPE_PRODUCT_PRO is required and must be a Stripe product ID" in refusal(
-        PRODUCTION, stripe_product_pro=product
-    )
-
-
-@pytest.mark.parametrize(
-    "name",
-    [
-        "billing_mode",
-        "email_mode",  # pack:resend
-        "llm_mode",  # pack:llm
-        "analytics_mode",  # pack:posthog
-        "error_reporting_mode",  # pack:sentry
-    ],
-)
+@pytest.mark.parametrize("name", MODES)
 @pytest.mark.parametrize("app_env", ["preview", "production"])
 def test_a_deployment_names_every_integration_mode(name: str, app_env: str) -> None:
     base = PRODUCTION if app_env == "production" else {**PREVIEW, "app_env": "preview"}
@@ -292,13 +280,14 @@ def test_local_development_falls_back_to_default_modes() -> None:
     local = settings(
         values,
         app_env="local",
-        billing_mode=...,
+        billing_mode=...,  # pack:stripe
         email_mode=...,  # pack:resend
         llm_mode=...,  # pack:llm
         analytics_mode=...,  # pack:posthog
         error_reporting_mode=...,  # pack:sentry
     )
-    assert local.billing_mode.value == "mock"
+    assert local.app_env is AppEnv.LOCAL
+    assert local.billing_mode.value == "mock"  # pack:stripe
 
 
 # --- CLERK_AUTHORIZED_PARTIES --------------------------------------------------------------------------------

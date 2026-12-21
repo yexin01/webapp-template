@@ -11,6 +11,7 @@ from app.modules.billing.domain import (
     PRO_FEATURES,
     BillingState,
     CheckoutBlock,
+    EntitlementRequiredError,
     Plan,
     PlanKey,
     SubscriptionSnapshot,
@@ -208,3 +209,8 @@ def test_the_summary_blocks_exactly_when_it_does_not_offer_checkout() -> None:
                 status,
                 plan_key,
             )
+
+
+def test_a_feature_of_a_plan_the_caller_lacks_is_a_403() -> None:
+    """Billing's own error, which the kernel maps by its declared status like any module's."""
+    assert (EntitlementRequiredError.status, EntitlementRequiredError.code) == (403, "ENTITLEMENT_REQUIRED")

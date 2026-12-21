@@ -1,29 +1,19 @@
 """Measurement harnesses outside the app: perf/ and the DEC-001 proof.
 
-For perf/: its dataset and the identifiers k6 sends for it, its PERF-06 oracle,
-its per-stage k6 results, its exit report, and the settings of its telemetry
-variant. The k6 parts run under Node:
-perf/k6 keeps them in modules that import no k6 modules. For proofs/dec-001: the
-database sampler of ``proof.py probe`` and the session tokens it mints, and the key
-files ``proof.py env`` writes for probing a preview.
-
-The PERF-06 oracle must tell exactly-once processing from reprocessing. The
-webhook ledger alone cannot: a duplicate delivery that runs the
-synchronization again leaves the same final row (status and attempts). The
-harness therefore also counts Stripe re-reads. These tests drive the harness's
-own ``seed``, ``build_app``, and ``webhook_report`` with concurrent duplicate
-deliveries, in this suite's throwaway database (never ``app_perf``). Stripe is
-the harness's in-memory mock.
+For perf/: its dataset and the identifiers k6 sends for it, its per-stage k6
+results, its exit report, and the settings of its telemetry variant. The k6 parts
+run under Node: perf/k6 keeps them in modules that import no k6 modules. For
+proofs/dec-001: the database sampler of ``proof.py probe`` and the session tokens
+it mints, and the key files ``proof.py env`` writes for probing a preview. They
+drive the harness's own ``seed`` and ``build_app`` in this suite's throwaway
+database (never ``app_perf``).
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
-import hmac
 import importlib.util
 import json
-import math
 import shutil
 import signal
 import socket
@@ -32,9 +22,7 @@ import sys
 import textwrap
 import time
 import uuid
-from collections import Counter
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -50,26 +38,18 @@ from fastapi.testclient import TestClient
 from app.kernel.errors import AuthenticationError
 from app.kernel.infrastructure.config import REPO_ROOT, Mode
 from app.kernel.infrastructure.posthog import PostHogAnalytics  # pack:posthog
-from app.kernel.webhooks import EventStatus
-from app.modules.billing.adapters.repository import PgBillingRepository
 from app.modules.identity.module import _verifier
 from app.modules.identity.settings import is_clerk_jwt_key_pem, normalize_pem
 from app.settings import Settings  # pack:sentry
 from tests.conftest import make_settings, superuser_query
 
-USERS = 8  # PERF-06's four customers: cus_perf0001, cus_perf0003, ...
+USERS = 8  # in two organizations
 ORGS = 2
-EVENTS = 12
-COPIES = 3  # concurrent deliveries of each event, as PERF-06 sends them
-EVENTS_PER_CUSTOMER = 2  # distinct events that contend for one customer's lock
-# One sync slot per copy (slots = worker pool - 1), so the copies of an event
-# reach the ledger row together instead of queueing for admission.
-WORKER_POOL = COPIES + 1
 SINK_PORT = 54321  # where --telemetry would point the SDKs; nothing listens, and no test sends an event
 
 
-@pytest.fixture(scope="module")
-def perf_server() -> ModuleType:
+@pytest.fixture(name="perf_server", scope="module")
+def perf_server_fixture() -> ModuleType:
     assert REPO_ROOT is not None  # a repository checkout, not a bundle
     spec = importlib.util.spec_from_file_location("perf_server", REPO_ROOT / "perf" / "server.py")
     assert spec is not None
@@ -80,10 +60,10 @@ def perf_server() -> ModuleType:
 
 
 @pytest.fixture
-def harness(perf_server: ModuleType, db: str) -> Iterator[tuple[TestClient, Any]]:
+def harness(perf_server: ModuleType, db: str) -> Iterator[TestClient]:
     perf_server.seed(db, USERS, ORGS, 1)
-    app, billing = perf_server.build_app(db, USERS, ORGS, 4, worker_pool_size=WORKER_POOL)
-    yield TestClient(app, raise_server_exceptions=False), billing
+    app = perf_server.build_app(db, USERS, ORGS, 4)
+    yield TestClient(app, raise_server_exceptions=False)
     app.state.container.close()
 
 
@@ -112,60 +92,11 @@ def _node(module: str, expression: str, *args: Any) -> Any:
     return json.loads(result.stdout)
 
 
-@pytest.fixture(scope="module")
-def k6_customers() -> list[str]:
-    """The customer of each group of EVENTS_PER_CUSTOMER events, as perf/k6/scenarios.js chooses it."""
-    groups = list(range(math.ceil(EVENTS / EVENTS_PER_CUSTOMER)))
-    return list(_node("dataset.mjs", "args[0].map((g) => m.customerFor(g, args[1]))", groups, USERS))
-
-
-def _payload(n: int, customers: list[str]) -> bytes:
-    """The event perf/k6/scenarios.js sends for event ``n``."""
-    customer = customers[n // EVENTS_PER_CUSTOMER]
-    return json.dumps(
-        {
-            "id": f"evt_perf_{n:05d}",
-            "object": "event",
-            "type": "customer.subscription.updated",
-            "created": int(time.time()),
-            "data": {"object": {"id": f"sub_{customer[4:]}", "object": "subscription", "customer": customer}},
-        }
-    ).encode()
-
-
-def _deliver_all(perf_server: ModuleType, client: TestClient, customers: list[str]) -> Counter[tuple[int, Any]]:
-    """Every event COPIES times, consecutive copies at once. A 503 is retried, as Stripe would.
-
-    Counts (HTTP status, ledger status in the body) per delivery.
-    """
-    secret = perf_server.WEBHOOK_SECRET.encode()
-
-    def deliver(iteration: int) -> tuple[int, Any]:
-        payload = _payload(iteration // COPIES, customers)
-        for _ in range(20):
-            stamp = int(time.time())
-            digest = hmac.new(secret, f"{stamp}.".encode() + payload, hashlib.sha256).hexdigest()
-            response = client.post(
-                "/api/v1/webhooks/stripe",
-                content=payload,
-                headers={"Content-Type": "application/json", "Stripe-Signature": f"t={stamp},v1={digest}"},
-            )
-            if response.status_code != 503:
-                return int(response.status_code), response.json().get("status")
-            time.sleep(0.05)
-        return 503, None
-
-    with ThreadPoolExecutor(max_workers=2 * COPIES) as pool:
-        return Counter(pool.map(deliver, range(EVENTS * COPIES)))
-
-
 # pack:llm:start
 @pytest.mark.db
-def test_the_llm_check_class_of_the_load_test_gets_its_200(
-    perf_server: ModuleType, harness: tuple[TestClient, Any]
-) -> None:
+def test_the_llm_check_class_of_the_load_test_gets_its_200(perf_server: ModuleType, harness: TestClient) -> None:
     """INCLUDE_LLM=1 expects 200 from POST /llm/check, an operator tool: the synthetic users are operators."""
-    client, _ = harness
+    client = harness
     token = f"perf-token-{perf_server.user_id(1)}"
     assert client.post("/api/v1/llm/check", headers={"Authorization": f"Bearer {token}"}).status_code == 200
 
@@ -216,7 +147,7 @@ def test_the_telemetry_variant_hands_its_settings_to_the_telemetry_adapters(
     started: list[Settings] = []
     monkeypatch.setattr(perf_server, "init_error_reporting", started.append)
     # pack:sentry:end
-    app, _ = perf_server.build_app(
+    app = perf_server.build_app(
         db,
         USERS,
         ORGS,
@@ -247,8 +178,8 @@ def test_seeded_ids_keep_every_digit_beyond_the_padding_width(perf_server: Modul
     assert present("users", "clerk_user_id", perf_server.user_id(10_000))
     assert present("users", "clerk_user_id", perf_server.user_id(1_000))
     assert present("organizations", "clerk_org_id", perf_server.org_id(1_000))
-    assert present("billing_customers", "stripe_customer_id", perf_server.customer_id(10_000))
-    assert present("subscriptions", "stripe_subscription_id", "sub_perf10000")
+    assert present("billing_customers", "stripe_customer_id", perf_server.customer_id(10_000))  # pack:stripe
+    assert present("subscriptions", "stripe_subscription_id", "sub_perf10000")  # pack:stripe
     # User 10000 belongs to organization 10000 % orgs, as the harness's directory says.
     member = superuser_query(
         db,
@@ -273,8 +204,8 @@ def test_seeded_users_carry_the_membership_flag_the_application_keeps(perf_serve
     assert mismatched == [(0,)]
 
 
-def test_k6_addresses_the_users_and_customers_the_server_seeds(perf_server: ModuleType) -> None:
-    """perf/k6/dataset.mjs names perf/server.py's users, organizations, and customers, past the padding width too."""
+def test_k6_addresses_the_users_the_server_seeds(perf_server: ModuleType) -> None:
+    """perf/k6/dataset.mjs names perf/server.py's users and organizations, past the padding width too."""
     users, orgs = 10_002, 1_001
     indexes = [0, 1, 2, 999, 1_000, 1_001, 9_999, 10_000, 10_001]
     k6_users = _node("dataset.mjs", "args[0].map((i) => m.syntheticUser(i, args[1]))", indexes, orgs)
@@ -282,71 +213,6 @@ def test_k6_addresses_the_users_and_customers_the_server_seeds(perf_server: Modu
     for i, user in zip(indexes, k6_users, strict=True):
         assert tokens.verify(user["token"]).external_user_id == perf_server.user_id(i)
         assert user["org"] == perf_server.org_id(i % orgs)
-        assert user["pro"] is (i % 2 == 0)  # seed() gives the even-numbered users a subscription
-    # PERF-06 cycles through the odd-numbered users' customers, which have no subscription.
-    groups = [0, 1, 4_999, 5_000, 5_001]
-    customers = _node("dataset.mjs", "args[0].map((g) => m.customerFor(g, args[1]))", groups, users)
-    assert customers == [perf_server.customer_id(i) for i in (1, 3, 9_999, 10_001, 1)]
-
-
-@pytest.mark.db
-def test_concurrent_duplicates_resync_each_event_exactly_once(
-    perf_server: ModuleType, harness: tuple[TestClient, Any], db: str, k6_customers: list[str]
-) -> None:
-    client, billing = harness
-    assert _deliver_all(perf_server, client, k6_customers) == {(200, "processed"): EVENTS * COPIES}
-    report = perf_server.webhook_report(db, billing)
-    assert report["billing_events"] == {"processed": {"events": EVENTS, "claims": EVENTS * COPIES}}
-    assert report["stripe_resyncs"] == EVENTS
-    assert report["stripe_calls"] == {"list_customer_subscriptions": EVENTS}
-    assert report["exactly_once"] is True
-
-
-@pytest.mark.db
-def test_a_deployed_mock_with_no_stripe_state_still_processes_every_delivery(
-    perf_server: ModuleType, db: str, monkeypatch: pytest.MonkeyPatch, k6_customers: list[str]
-) -> None:
-    """A preview with mocked billing starts with an empty Stripe mock that nothing can fill.
-
-    PERF-06's customers must not need it: a stored subscription that is not
-    final would be re-read by its ID, rejected by the empty mock, and every
-    delivery would come back needs_reconciliation.
-    """
-    monkeypatch.setattr(perf_server.InMemoryBillingProvider, "set_subscriptions", lambda *_: None)
-    perf_server.seed(db, USERS, ORGS, 1)
-    app, billing = perf_server.build_app(db, USERS, ORGS, 4, worker_pool_size=WORKER_POOL)
-    try:
-        delivered = _deliver_all(perf_server, TestClient(app, raise_server_exceptions=False), k6_customers)
-    finally:
-        app.state.container.close()
-    assert delivered == {(200, "processed"): EVENTS * COPIES}
-    assert perf_server.webhook_report(db, billing)["exactly_once"] is True
-
-
-@pytest.mark.db
-def test_reprocessed_duplicates_are_reported_although_the_ledger_looks_identical(
-    perf_server: ModuleType,
-    harness: tuple[TestClient, Any],
-    db: str,
-    monkeypatch: pytest.MonkeyPatch,
-    k6_customers: list[str],
-) -> None:
-    """Control: a ledger claim that never sees the earlier delivery must fail the report."""
-    claim = PgBillingRepository.claim_billing_event
-
-    def forgetful_claim(self: PgBillingRepository, event: Any) -> EventStatus:
-        claim(self, event)
-        return EventStatus.RECEIVED
-
-    monkeypatch.setattr(PgBillingRepository, "claim_billing_event", forgetful_claim)
-    client, billing = harness
-    assert _deliver_all(perf_server, client, k6_customers) == {(200, "processed"): EVENTS * COPIES}
-    report = perf_server.webhook_report(db, billing)
-    # Exactly what the correct run leaves behind ...
-    assert report["billing_events"] == {"processed": {"events": EVENTS, "claims": EVENTS * COPIES}}
-    # ... but every copy re-synchronized.
-    assert report["stripe_resyncs"] == EVENTS * COPIES
-    assert report["exactly_once"] is False
 
 
 def _stage_results(profile: list[dict[str, Any]], metrics: dict[str, Any], elapsed: float) -> dict[str, Any]:

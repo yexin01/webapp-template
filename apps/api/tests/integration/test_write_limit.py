@@ -17,9 +17,10 @@ from app.kernel.authorization import Access
 from app.kernel.http.auth import requires
 from app.kernel.http.write_limit import limits_writes
 from app.kernel.tenancy import Role
+from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
-from tests.integration.test_platform import _api_routes
+from tests.integration.test_platform import SVIX_SECRET, _api_routes
 
 pytestmark = pytest.mark.db
 
@@ -165,13 +166,18 @@ def test_the_token_is_still_verified_once_per_request(harness: Harness, monkeypa
 def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice(
     make_harness: Callable[..., Harness],
 ) -> None:
-    h = make_harness({"writes_per_user_per_minute": 1, "diagnostics_operator_ids": "user_a"})
+    h = make_harness(
+        {"writes_per_user_per_minute": 1, "diagnostics_operator_ids": "user_a"},
+        identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET),
+    )
     headers = h.login("user_a")
     assert h.client.post("/api/v1/llm/check", headers=headers).status_code == 200  # pack:llm
-    assert h.client.post("/api/v1/billing/portal", headers=headers).status_code == 409  # no billing account yet
-    assert h.client.post("/api/v1/billing/sync", headers=headers).status_code == 200
+    # The portal answers 409: no billing account yet.  # pack:stripe
+    assert h.client.post("/api/v1/billing/portal", headers=headers).status_code == 409  # pack:stripe
+    assert h.client.post("/api/v1/billing/sync", headers=headers).status_code == 200  # pack:stripe
     assert h.client.post("/api/v1/diagnostics/integrations/database/check", headers=headers).status_code == 200
-    assert h.client.post("/api/v1/webhooks/stripe", content=b"{}").status_code == 400
+    assert h.client.post("/api/v1/webhooks/clerk", content=b"{}").status_code == 400
+    assert h.client.post("/api/v1/webhooks/stripe", content=b"{}").status_code == 400  # pack:stripe
     assert counters(h) == {}
     assert write(h, "user_a") == 201  # the whole allowance is still there
     kinds = {
@@ -181,7 +187,7 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     # The others counted under their own keys.
     assert {
         "llm",  # pack:llm
-        "billing-sync",
+        "billing-sync",  # pack:stripe
         "diagnostics",
         "writes",
     } <= kinds
@@ -191,12 +197,12 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
 
 # Write routes that do not use the router dependency, and why. A new write route is limited unless it is listed here.
 NOT_COUNTED = {
-    ("POST", "/api/v1/billing/checkout"): "its own limit: CHECKOUTS_PER_USER_PER_HOUR",
-    ("POST", "/api/v1/billing/portal"): "its own limit: PORTAL_SESSIONS_PER_USER_PER_HOUR",
-    ("POST", "/api/v1/billing/sync"): "its own limit: BILLING_SYNCS_PER_USER_PER_HOUR",
+    ("POST", "/api/v1/billing/checkout"): "its own limit: CHECKOUTS_PER_USER_PER_HOUR",  # pack:stripe
+    ("POST", "/api/v1/billing/portal"): "its own limit: PORTAL_SESSIONS_PER_USER_PER_HOUR",  # pack:stripe
+    ("POST", "/api/v1/billing/sync"): "its own limit: BILLING_SYNCS_PER_USER_PER_HOUR",  # pack:stripe
     ("POST", "/api/v1/llm/check"): "its own limit: LLM_CHECKS_PER_USER_PER_MINUTE",  # pack:llm
     ("POST", "/api/v1/diagnostics/integrations/{key}/check"): "its own limit: DIAGNOSTICS_RUNS_PER_USER_PER_MINUTE",
-    ("POST", "/api/v1/webhooks/stripe"): "signature on the raw body, no user",
+    ("POST", "/api/v1/webhooks/stripe"): "signature on the raw body, no user",  # pack:stripe
     ("POST", "/api/v1/webhooks/clerk"): "signature on the raw body, no user",
     ("POST", "/api/v1/csp-reports"): "no user, and nothing written: a budget per instance of its own",
 }
