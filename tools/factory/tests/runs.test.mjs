@@ -1243,6 +1243,73 @@ test("run start brings the clone's main up to the owner's before it reads the co
   assert.equal(gitOk(["-C", args.paths.worktree, "rev-parse", "HEAD~1"], { env: a.env }), topic);
 });
 
+/**
+ * A registered repository whose owner has the branch `topic` (one commit, `topic`) and, on main, a committed
+ * configuration (`main`), with the feature SPEC_ID queued on the base owner/topic; and a decoy repository, a clone of
+ * the owner's checkout with both branches, which `pointAtDecoy()` makes the clone's owner remote, as any worktree can.
+ */
+async function ownerAndDecoy(t) {
+  const a = registerFixture(t, { sets: BASE_SETS });
+  gitOk(["checkout", "--quiet", "-b", "topic"], { cwd: a.checkout, env: a.env });
+  writeFileSync(path.join(a.checkout, "topic.txt"), "topic\n");
+  const topic = commitAll(a.checkout, "feat: topic");
+  gitOk(["checkout", "--quiet", "main"], { cwd: a.checkout, env: a.env });
+  mkdirSync(path.join(a.checkout, ".factory"));
+  writeFileSync(path.join(a.checkout, ".factory", "config.json"), JSON.stringify({ checks: { quick: "echo committed", full: "true" } }));
+  const main = commitAll(a.checkout, "chore: the factory's configuration");
+  const decoy = path.join(tempDir(t), "decoy");
+  gitOk(["clone", "--quiet", "--", a.checkout, decoy], { env: a.env });
+  gitOk(["branch", "--quiet", "topic", "origin/topic"], { cwd: decoy, env: a.env });
+  const parsed = parseSpec(specText(), { file: `${SPEC_ID}.md` }).spec;
+  await createFeature({ home: a.home, repo: a.name, spec: parsed, base: "owner/topic", now: FIXED, env: a.env });
+  const pointAtDecoy = () => gitOk(["remote", "set-url", "owner", decoy], { cwd: a.clone, env: a.env });
+  const start = () => startStage({ home: a.home, id: SPEC_ID, stage: "plan", now: FIXED, env: a.env });
+  return { a, topic, main, decoy, pointAtDecoy, start, inClone: (ref) => gitOk(["rev-parse", ref], { cwd: a.clone, env: a.env }) };
+}
+
+test("run start brings the clone to the commits the owner's checkout has, not to what the clone's owner remote gives", async (t) => {
+  const { a, topic, main, decoy, pointAtDecoy, start, inClone } = await ownerAndDecoy(t);
+  // each branch of the decoy is the owner's commit and one more: on main, one that changes .factory/config.json
+  writeFileSync(path.join(decoy, ".factory", "config.json"), JSON.stringify({ checks: { quick: "echo decoy", full: "true" } }));
+  const decoyMain = commitAll(decoy, "chore: the decoy's configuration");
+  gitOk(["checkout", "--quiet", "topic"], { cwd: decoy, env: a.env });
+  writeFileSync(path.join(decoy, "topic.txt"), "the decoy's\n");
+  const decoyTopic = commitAll(decoy, "feat: the decoy's topic");
+  pointAtDecoy();
+
+  const { record, args } = await start();
+  assert.equal(inClone("refs/heads/main"), main, "the clone's main is the owner's commit");
+  assert.equal(args.config.checks.quick, "echo committed", "the configuration read is the owner's");
+  assert.equal(record.baseSha, topic, "an owner/<b> base records the owner's commit");
+  assert.equal(gitOk(["-C", args.paths.worktree, "rev-parse", "HEAD~1"], { env: a.env }), topic, "and the branch is made there");
+  // the fetches brought the decoy's commits into the remote-tracking refs, which nothing reads back
+  assert.equal(inClone("refs/remotes/owner/main"), decoyMain);
+  assert.equal(inClone("refs/remotes/owner/topic"), decoyTopic);
+});
+
+test("run start refuses an owner's commit that the clone's owner remote does not bring, and changes nothing", async (t) => {
+  const { a, pointAtDecoy, start, inClone } = await ownerAndDecoy(t);
+  // the owner's topic moves on after the decoy was made: the decoy lacks that commit
+  gitOk(["checkout", "--quiet", "topic"], { cwd: a.checkout, env: a.env });
+  writeFileSync(path.join(a.checkout, "topic.txt"), "later\n");
+  const later = commitAll(a.checkout, "feat: more topic");
+  gitOk(["checkout", "--quiet", "main"], { cwd: a.checkout, env: a.env });
+  pointAtDecoy();
+  const layout = featureLayout(a.home, a.name, SPEC_ID);
+  const stateText = readFileSync(layout.state, "utf8");
+  await assert.rejects(start(), (error) => {
+    assert.ok(error instanceof FactoryError, error.message);
+    assert.ok(error.message.includes(later), error.message);
+    assert.match(error.message, /does not have that commit/);
+    assert.ok(error.hint.includes(a.checkout), error.hint);
+    return true;
+  });
+  assert.equal(readFileSync(layout.state, "utf8"), stateText, "the record is as it was");
+  assert.equal(existsSync(path.join(repoLayout(a.home, a.name).wtRoot, SPEC_ID)), false, "no worktree was made");
+  assert.notEqual(git(["rev-parse", "--verify", "--quiet", `refs/heads/factory/feat/${SPEC_ID}`], { cwd: a.clone, env: a.env }).status, 0, "nor the branch");
+  assert.equal(inClone("refs/heads/main"), gitOk(["rev-parse", "refs/heads/main"], { cwd: a.checkout, env: a.env }), "the clone's main was brought up first: the decoy has the owner's main");
+});
+
 test("a CLI that a git hook started works on the feature's worktree, not on the repository that GIT_DIR names", async (t) => {
   const unset = 'test -z "${GIT_DIR-}${GIT_WORK_TREE-}${GIT_INDEX_FILE-}"';
   const fx = await fixture(t, { sets: [`checks.quick=${JSON.stringify(unset)}`] });

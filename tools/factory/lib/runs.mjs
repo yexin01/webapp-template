@@ -32,7 +32,7 @@ import { readReadySpec, resolveFeature, updateFeature } from "./features.mjs";
 import { GitError, addWorktree, changedFiles, fileAt, gitOk, gitRead, gitReadOk, hasRef, headOf, isBranchName } from "./git.mjs";
 import { featureLayout, homeLayout, repoLayout } from "./paths.mjs";
 import { superviseGroup } from "./proc.mjs";
-import { OWNER_REMOTE, findRepo, syncCloneMain, withCloneLock } from "./repos.mjs";
+import { OWNER_REMOTE, findRepo, requireOwnerCommit, syncCloneMain, withCloneLock } from "./repos.mjs";
 import { buildStageArgs, docsFolder, pathInWorktree, readAnswers, readQuestions, stagePaths } from "./stage-args.mjs";
 import { STAGE_HOOKS } from "./stage-hooks.mjs";
 import { OUTCOMES, STAGES, transition } from "./state.mjs";
@@ -159,20 +159,28 @@ function baseRefOf(base) {
 }
 
 /**
- * The commit the base `base` is at in the clone. An owner's branch is fetched first (the clone holds the owner's main
- * alone: R44); a base that is not there is a FactoryError.
+ * The commit the base `base` is at. An owner's branch (`owner/<b>`) is at the commit the owner's checkout `checkout`
+ * has on `<b>` (R68: read there, outside every agent's fence, and never back from a ref of the clone, which any
+ * worktree can write): it is fetched into the clone (which holds the owner's main alone: R44), and a clone that then
+ * lacks that commit is a FactoryError (requireOwnerCommit). Any other base is a branch of the clone. A base that is
+ * not there is a FactoryError.
  */
-function resolveBase({ clone, base, env }) {
+function resolveBase({ clone, checkout, base, env }) {
   const ref = baseRefOf(base);
   if (base.startsWith(`${OWNER_REMOTE}/`)) {
     const branch = base.slice(OWNER_REMOTE.length + 1);
     if (!isBranchName(branch, { env })) throw new FactoryError(`${JSON.stringify(base)} does not name a branch of the owner's`, { hint: "queue the feature with --base owner/<branch>" });
+    const owned = `refs/heads/${branch}^{commit}`;
+    if (!hasRef(checkout, owned, { env })) throw new FactoryError(`the owner's checkout ${checkout} has no branch ${branch}, the base of the feature`, { hint: `check that the owner's checkout has the branch ${branch}` });
+    const commit = gitReadOk(["rev-parse", "--verify", owned], { cwd: checkout, env });
     try {
       gitOk(["fetch", "--quiet", "--no-tags", "--", OWNER_REMOTE, `refs/heads/${branch}:${ref}`], { cwd: clone, env });
     } catch (error) {
       if (!(error instanceof GitError)) throw error;
       throw new FactoryError(`the owner's branch ${branch} could not be fetched into the clone: ${error.message}`, { hint: `check that the owner's checkout has the branch ${branch}, and that it was not rewritten` });
     }
+    requireOwnerCommit({ clone, checkout, branch, commit, env });
+    return commit;
   }
   if (!hasRef(clone, `${ref}^{commit}`, { env })) {
     throw new FactoryError(`the base ${base} of the feature is not in the clone ${clone}`, { hint: "factory init <checkout> makes factory/next; any other base is a branch of the clone, or owner/<branch>" });
@@ -182,16 +190,17 @@ function resolveBase({ clone, base, env }) {
 
 /**
  * The feature's base commit, the commit its branch is made from (R66, R67): the record's, once a start has fixed it.
- * With none recorded, the base is resolved now (resolveBase: an owner's branch is fetched first). A branch that is not
- * there is made at that commit. A branch that is there already, whoever made it (the clone's refs are every
- * worktree's), takes where it leaves the base's history: the merge base of its tip and that commit, never its tip.
+ * With none recorded, the base is resolved now (resolveBase: an owner's branch is at the commit the owner's checkout
+ * has). A branch that is not there is made at that commit. A branch that is there already, whoever made it (the
+ * clone's refs are every worktree's), takes where it leaves the base's history: the merge base of its tip and that
+ * commit, never its tip.
  * That commit is in the base's history, so whatever the branch has beyond it is the branch's change, and shows in
  * `<baseSha>..HEAD`. A branch with no history in common with the base is a FactoryError: what it changed cannot be
  * told, so the owner checks it.
  */
-function baseCommit({ clone, record, stateFile, env }) {
+function baseCommit({ clone, checkout, record, stateFile, env }) {
   if (record.baseSha !== null) return record.baseSha;
-  const base = resolveBase({ clone, base: record.base, env });
+  const base = resolveBase({ clone, checkout, base: record.base, env });
   const branchRef = `refs/heads/${record.branch}`;
   if (!hasRef(clone, branchRef, { env })) return base;
   const found = gitRead(["merge-base", base, branchRef], { cwd: clone, env });
@@ -323,7 +332,7 @@ export async function startStage({ home, id, repo, stage, sessionId = null, now 
       const config = repoConfig({ home, info });
       const global = globalConfig(home);
       const commandEnv = prepareCommandEnv({ home, name: info.name, config, base: gitEnv });
-      const baseSha = baseCommit({ clone: info.clone, record: current, stateFile: layout.state, env: gitEnv });
+      const baseSha = baseCommit({ clone: info.clone, checkout: info.checkout, record: current, stateFile: layout.state, env: gitEnv });
       // a branch that is not there is made at that very commit, not at a ref: agents take no lock, and move refs
       const { created } = addWorktree({ clone: info.clone, dir: worktree, branch: current.branch, base: baseSha, env: gitEnv });
       return { config, global, commandEnv, baseSha, created };

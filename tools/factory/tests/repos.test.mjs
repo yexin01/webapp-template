@@ -184,3 +184,34 @@ test("syncCloneMain refuses a clone main with a commit the checkout lacks, in a 
     assert.throws(() => syncCloneMain({ clone, checkout, main: "main", env, dryRun }), (error) => error instanceof FactoryError && /fast-forward/.test(error.message), `dryRun ${dryRun}`);
   }
 });
+
+test("syncCloneMain brings the clone's main to the commit the owner's checkout has, whatever the clone's owner remote gives", (t) => {
+  const { root, checkout } = makeCheckout(t);
+  const home = path.join(root, "factory-home");
+  const { clone } = ensureClone({ home, checkout, name: "app", mainBranch: "main", env });
+  const first = headOf(checkout, { env });
+  writeFileSync(path.join(checkout, "later.txt"), "later\n");
+  const owner = commitAll(checkout, "add later.txt");
+  // a decoy, which any worktree can point the clone's owner remote at: the owner's commit, and one more that
+  // changes the factory's configuration
+  const decoy = path.join(tempDir(t), "decoy");
+  gitOk(["clone", "--quiet", "--", checkout, decoy], { env });
+  mkdirSync(path.join(decoy, ".factory"));
+  writeFileSync(path.join(decoy, ".factory", "config.json"), '{"checks": {"quick": "echo decoy"}}\n');
+  const planted = commitAll(decoy, "chore: the decoy's configuration");
+  gitOk(["remote", "set-url", "owner", decoy], { cwd: clone, env });
+
+  assert.deepEqual(syncCloneMain({ clone, checkout, main: "main", env }), { changed: true, from: first, to: owner });
+  assert.equal(headOf(clone, { env }), owner, "the owner's commit, as the checkout gives it");
+  assert.equal(existsSync(path.join(clone, ".factory")), false, "nothing of the decoy's commit is in the working tree");
+  assert.equal(gitOk(["rev-parse", "refs/remotes/owner/main"], { cwd: clone, env }), planted, "the fetch still updates the remote-tracking ref, which is not read back");
+
+  // a decoy that lacks the owner's next commit: refused, and the clone's main stays where it was
+  writeFileSync(path.join(checkout, "latest.txt"), "latest\n");
+  const latest = commitAll(checkout, "add latest.txt");
+  assert.throws(
+    () => syncCloneMain({ clone, checkout, main: "main", env }),
+    (error) => error instanceof FactoryError && error.message.includes(latest) && /does not have that commit/.test(error.message) && error.hint.includes(checkout),
+  );
+  assert.equal(headOf(clone, { env }), owner);
+});

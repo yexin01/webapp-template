@@ -167,13 +167,27 @@ export function ensureClone({ home, checkout, name, mainBranch, env }) {
 }
 
 /**
+ * Refuses a clone that lacks `commit`, the commit the owner's checkout `checkout` has on `branch`, after a fetch
+ * from the clone's `owner` remote (R68): the commit is read from the checkout, which is outside every agent's
+ * fence, and the fetch only brings it. A clone without it has a remote that does not lead to the owner's checkout.
+ */
+export function requireOwnerCommit({ clone, checkout, branch, commit, env }) {
+  if (gitRead(["cat-file", "-e", `${commit}^{commit}`], { cwd: clone, env }).status === 0) return;
+  throw new FactoryError(`the owner's ${branch} is at ${commit} in ${checkout}, and the clone ${clone} does not have that commit after a fetch from its remote ${OWNER_REMOTE}: the remote does not lead to the owner's checkout`, {
+    hint: `point it at the owner's checkout again: git -C ${clone} remote set-url ${OWNER_REMOTE} ${checkout}`,
+  });
+}
+
+/**
  * Brings the main branch of the clone, and the clone's working tree (where no agent works: the conductor reads its
- * configuration there), up to the checkout's: it fetches `refs/heads/<main>` from `owner` into
- * `refs/remotes/owner/<main>` without tags and fast-forwards the clone's `<main>` with `merge --ff-only`. Returns
- * `{changed, from, to}`; `changed` is false when the clone is up to date. A clone main that cannot fast-forward (it has
- * a commit the checkout lacks, or the checkout's main was rewritten), or a clone that is not on `<main>`, is a
- * FactoryError, and so is a working tree that the fast-forward would overwrite. With `dryRun` nothing is written, and
- * the refusals that can be known without fetching are still made: the clone's commit is looked for in the checkout.
+ * configuration there), up to the checkout's: to the commit the checkout's `<main>` is at (R68: read there, and
+ * never back from a ref of the clone, which any worktree can write). It fetches `refs/heads/<main>` from `owner`
+ * into `refs/remotes/owner/<main>` without tags, checks that the clone has that commit (requireOwnerCommit), and
+ * fast-forwards the clone's `<main>` to it with `merge --ff-only <commit>`. Returns `{changed, from, to}`; `changed`
+ * is false when the clone is up to date. A clone main that cannot fast-forward (it has a commit the checkout lacks,
+ * or the checkout's main was rewritten), or a clone that is not on `<main>`, is a FactoryError, and so is a working
+ * tree that the fast-forward would overwrite. With `dryRun` nothing is written, and the refusals that can be known
+ * without fetching are still made: the clone's commit is looked for in the checkout.
  */
 export function syncCloneMain({ clone, checkout, main, env, dryRun = false }) {
   const ref = `refs/heads/${main}`;
@@ -193,8 +207,9 @@ export function syncCloneMain({ clone, checkout, main, env, dryRun = false }) {
   }
   if (!dryRun) {
     gitOk(["fetch", "--no-tags", "--", OWNER_REMOTE, `+${ref}:refs/remotes/${OWNER_REMOTE}/${main}`], { cwd: clone, env });
+    requireOwnerCommit({ clone, checkout, branch: main, commit: target, env });
     try {
-      gitOk(["merge", "--ff-only", "--quiet", `refs/remotes/${OWNER_REMOTE}/${main}`], { cwd: clone, env });
+      gitOk(["merge", "--ff-only", "--quiet", target], { cwd: clone, env });
     } catch (error) {
       if (!(error instanceof GitError)) throw error;
       throw new FactoryError(`the clone's ${main} could not be fast-forwarded: ${error.message}`, { hint: `clear what is in the way in ${clone}, then run factory init again` });
