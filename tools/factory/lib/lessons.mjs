@@ -39,8 +39,15 @@ const STATUSES = ["active", "promoted", "retired"];
 const ID = /^L-\d{4}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const HEADER = /^<!-- factory-lessons v1 retros: (\d+) -->$/;
-const SECTION = /^## (L-\d{4}): (.*)$/;
-const BULLET = /^- ([a-z_]+):(?: (.*))?$/;
+/**
+ * What a line of the file holds: `.` is every character except the four that end a line in ECMAScript (LF, CR, U+2028
+ * and U+2029). The patterns of the parser and the check of a candidate's values are both made of this, so that what the
+ * check lets through is what the parser reads back; a definition of a line in two places would drift.
+ */
+const LINE_TEXT = ".*";
+const ONE_LINE = new RegExp(`^${LINE_TEXT}$`);
+const SECTION = new RegExp(`^## (L-\\d{4}): (${LINE_TEXT})$`);
+const BULLET = new RegExp(`^- ([a-z_]+):(?: (${LINE_TEXT}))?$`);
 /** The bullets of a section, in the order they are written; `check` is the only one that may be left out. */
 const BULLETS = ["what", "why", "rule", "detect", "tags", "globs", "evidence", "count", "last_seen", "last_retro", "status", "check"];
 
@@ -232,29 +239,32 @@ export function lessonsLocation({ home, name, root }) {
 // the candidates
 
 const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const isLine = (value) => typeof value === "string" && value.trim() !== "" && !/[\r\n]/.test(value);
+/** Whether `value` is text that the file keeps as it is: on one line, and well-formed UTF-16 (a lone surrogate is written as U+FFFD, which is not what was given). */
+const isStorable = (value) => typeof value === "string" && value.isWellFormed() && ONE_LINE.test(value);
+const isLine = (value) => isStorable(value) && value.trim() !== "";
 const isListItem = (value) => isLine(value) && !value.includes(",");
 
 /**
  * Checks `candidates` (a candidate is `{title, what, why, rule, detect, tags, globs, evidenceKey, matches, scope}`):
  * a value that the file format cannot hold and read back as it is would damage the store for everyone who reads it
  * later, so the first thing that is wrong is a FactoryError naming its place, `candidates[2].rule`, and nothing is
- * merged. The texts are non-empty and on one line (`detect` may be empty), `tags` and `globs` are lists of items
- * with no comma (the file keeps them as a comma list), so is the `evidenceKey` (it joins the evidence list),
- * `matches` is null or an id, and `scope` is "repo" or "global".
+ * merged. The texts are non-empty, on one line (U+2028 and U+2029 end a line as LF and CR do) and well-formed UTF-16
+ * (`detect` may be empty), `tags` and `globs` are lists of items like that with no comma (the file keeps them as a
+ * comma list), so is the `evidenceKey` (it joins the evidence list), `matches` is null or an id, and `scope` is
+ * "repo" or "global". Whatever this lets through, `parseLessons` reads back as `mergeCandidates` stored it.
  */
 export function assertValidCandidates(candidates) {
   if (!Array.isArray(candidates)) throw new FactoryError("the candidates must be a list");
   candidates.forEach((candidate, index) => {
-    const bad = (field, message) => new FactoryError(`candidates[${index}].${field} ${message}`, { hint: "a lesson's text is one line, with no comma in a tag, a glob or an evidence key" });
+    const bad = (field, message) => new FactoryError(`candidates[${index}].${field} ${message}`, { hint: "a lesson's text is one line of well-formed text (U+2028 and U+2029 end a line too), with no comma in a tag, a glob or an evidence key" });
     if (!isPlainObject(candidate)) throw new FactoryError(`candidates[${index}] must be an object`);
     for (const field of ["title", "what", "why", "rule"]) {
-      if (!isLine(candidate[field])) throw bad(field, "must be text, not empty, on one line");
+      if (!isLine(candidate[field])) throw bad(field, "must be text, not empty, on one line, well-formed");
     }
-    if (typeof candidate.detect !== "string" || /[\r\n]/.test(candidate.detect)) throw bad("detect", "must be text on one line (it may be empty)");
-    if (!isListItem(candidate.evidenceKey)) throw bad("evidenceKey", "must be text, not empty, on one line, without a comma");
+    if (!isStorable(candidate.detect)) throw bad("detect", "must be text on one line, well-formed (it may be empty)");
+    if (!isListItem(candidate.evidenceKey)) throw bad("evidenceKey", "must be text, not empty, on one line, well-formed, without a comma");
     for (const field of ["tags", "globs"]) {
-      if (!Array.isArray(candidate[field]) || !candidate[field].every(isListItem)) throw bad(field, "must be a list of texts, none empty, each on one line, without a comma");
+      if (!Array.isArray(candidate[field]) || !candidate[field].every(isListItem)) throw bad(field, "must be a list of texts, none empty, each on one line, well-formed, without a comma");
     }
     if (candidate.matches !== null && !(typeof candidate.matches === "string" && ID.test(candidate.matches))) throw bad("matches", 'must be null or a lesson id such as "L-0007"');
     if (candidate.scope !== "repo" && candidate.scope !== "global") throw bad("scope", 'must be "repo" or "global"');

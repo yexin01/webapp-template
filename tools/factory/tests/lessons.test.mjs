@@ -450,6 +450,13 @@ test("every field of a candidate is checked, and a bad one is named by its index
     ["matches", "L-7"], ["matches", "L-00007"], ["matches", "l-0007"], ["matches", undefined], ["matches", 7],
     ["scope", "team"], ["scope", undefined],
   ];
+  // a line break of any kind, and text that is not well-formed (a lone surrogate is written as U+FFFD), in the middle of a value, at its start and at its end
+  for (const mark of ["\n", "\r", "\u2028", "\u2029", "\ud800", "\udbff", "\udc00", "\udfff"]) {
+    for (const text of [`a${mark}b`, `a${mark}`, `${mark}a`, mark]) {
+      for (const field of ["title", "what", "why", "rule", "detect", "evidenceKey"]) bad.push([field, text]);
+      bad.push(["tags", ["ok", text]], ["globs", [text]]);
+    }
+  }
   for (const [field, value] of bad) {
     const candidates = [candidate(), candidate({ [field]: value })];
     assert.throws(() => assertValidCandidates(candidates), isFactoryError(new RegExp(`candidates\\[1\\]\\.${field}\\b`)), `${field}: ${JSON.stringify(value)}`);
@@ -461,6 +468,95 @@ test("every field of a candidate is checked, and a bad one is named by its index
   assert.throws(() => assertValidCandidates([candidate(), "text"]), isFactoryError(/candidates\[1\] must be an object/));
   assert.throws(() => assertValidCandidates([null]), isFactoryError(/candidates\[0\] must be an object/));
   assert.throws(() => assertValidCandidates({}), isFactoryError(/candidates must be a list/));
+});
+
+/** A candidate whose every text carries `text` between two letters. */
+const carrying = (text, over = {}) =>
+  candidate({
+    title: `t${text}t`,
+    what: `w${text}w`,
+    why: `y${text}y`,
+    rule: `r${text}r`,
+    detect: `d${text}d`,
+    tags: [`g${text}g`, "plain"],
+    globs: [`apps/${text}/**`],
+    evidenceKey: `k${text}k`,
+    ...over,
+  });
+
+test("a value that the check lets through is written and read back as it was merged, awkward characters and all", () => {
+  const awkward = [
+    "\t", "\u0085", "\u00a0", "\u000b\u000c", "\u0000", "\u200b", "\ufeff", "\u0301", "é", "😀", "\ud83d\ude00\u200d\ud83d\udc4d",
+    "#", ":", "`", "'", '"', "\\", "<!--", "-->", "**", "*", "?", "[x](y)", "- ", "- what: ", "## L-0009: ", "L-0001", "<!-- factory-lessons v1 retros: 9 -->", "  ", " : ",
+  ];
+  for (const text of awkward) {
+    const r = merge({ candidates: [carrying(text)] });
+    assert.deepEqual(r.added, ["L-0009"], JSON.stringify(text));
+    const stored = byId(r.store, "L-0009");
+    // what was stored is what the candidate said, trimmed
+    assert.equal(stored.title, `t${text}t`);
+    assert.equal(stored.rule, `r${text}r`);
+    assert.deepEqual(stored.tags, [`g${text}g`, "plain"]);
+    assert.deepEqual(stored.evidence, [`${FEATURE}#k${text}k`]);
+    // and the file reads back as the store, field for field, and is in the canonical form
+    const written = serializeLessons(r.store);
+    assert.deepEqual(parseLessons(written), r.store, JSON.stringify(text));
+    assert.equal(serializeLessons(parseLessons(written)), written, JSON.stringify(text));
+  }
+  // the awkward ones together, in one lesson, beside a lesson of the store that is read back too
+  const all = merge({ candidates: [carrying(awkward.join(""))] });
+  assert.deepEqual(parseLessons(serializeLessons(all.store)), all.store);
+  // a value that only needs trimming comes back trimmed, which is what was stored
+  const spaced = merge({ candidates: [candidate({ title: "\u00a0 a title\t\ufeff", tags: ["\u00a0x\u00a0"] })] });
+  assert.equal(byId(spaced.store, "L-0009").title, "a title");
+  assert.deepEqual(parseLessons(serializeLessons(spaced.store)), spaced.store);
+});
+
+test("whatever the check lets through, for any one UTF-16 code unit in the middle of a value, reads back as it was stored", () => {
+  // The parser and the check must agree on what a line is and on what text is: every code unit is tried, in the texts and in the lists.
+  const texts = (c) => carrying(c, { tags: [], globs: [], evidenceKey: "k" });
+  const lists = (c) => candidate({ tags: [`x${c}y`], globs: [`x${c}y`], evidenceKey: `x${c}y` });
+  const accepted = [];
+  const refused = new Set();
+  for (let unit = 0; unit <= 0xffff; unit++) {
+    for (const make of [texts, lists]) {
+      const c = String.fromCharCode(unit);
+      try {
+        assertValidCandidates([make(c)]);
+        accepted.push({ unit, candidate: make(c) });
+      } catch (error) {
+        assert.ok(error instanceof FactoryError);
+        refused.add(unit);
+      }
+    }
+  }
+  // the accepted ones are merged a couple of thousand to a store, which is written and read back; one that does not read back is named
+  const readsBack = (store) => {
+    try {
+      return JSON.stringify(parseLessons(serializeLessons(store))) === JSON.stringify(store);
+    } catch {
+      return false;
+    }
+  };
+  const mergeInto = (batch) => mergeCandidates({ store: { retros: 0, lessons: [] }, candidates: batch.map((entry) => entry.candidate), featureId: FEATURE, today: TODAY, promoteAt: 3 }).store;
+  for (let from = 0; from < accepted.length; from += 2000) {
+    const batch = accepted.slice(from, from + 2000);
+    if (readsBack(mergeInto(batch))) continue;
+    for (const entry of batch) assert.ok(readsBack(mergeInto([entry])), `U+${entry.unit.toString(16).padStart(4, "0")} does not read back: ${JSON.stringify(String.fromCharCode(entry.unit))}`);
+    assert.fail("a batch does not read back, though each of its lessons does");
+  }
+  // the four line terminators, every lone surrogate and the comma (lists only) are what is refused; nothing else is
+  assert.deepEqual([0x0a, 0x0d, 0x2028, 0x2029].filter((unit) => !refused.has(unit)), []);
+  assert.equal([...refused].filter((unit) => unit >= 0xd800 && unit <= 0xdfff).length, 2048);
+  assert.deepEqual([...refused].filter((unit) => (unit < 0xd800 || unit > 0xdfff) && ![0x0a, 0x0d, 0x2028, 0x2029, 0x2c].includes(unit)), [], "no other code unit is refused: only what cannot be written and read back");
+  // each unit was tried as a text and as a list item: all but the four terminators and the surrogates passed both, and the comma failed the list item only
+  assert.equal(accepted.length, 2 * 0x10000 - 2 * (4 + 2048) - 1);
+});
+
+test("a value that is well-formed but for a pair, and a pair in the middle of text, are text", () => {
+  assertValidCandidates([candidate({ title: "pair \ud83d\ude00 here", tags: ["\ud83d\ude00"] })]);
+  assert.throws(() => assertValidCandidates([candidate({ title: "half \ud83d here" })]), isFactoryError(/candidates\[0\]\.title/));
+  assert.throws(() => assertValidCandidates([candidate({ title: "half \ude00\ud83d here" })]), isFactoryError(/candidates\[0\]\.title/));
 });
 
 test("a stored lesson is written and read back as it was merged, whatever the spacing of the candidate", () => {
@@ -1045,6 +1141,10 @@ test("lessons merge refuses what is wrong with its command line and its input, a
   const damaged = JSON.stringify([candidate(), candidate({ scope: "global", rule: "a rule\non two lines" }), candidate({ evidenceKey: "R3:F3" })]);
   await refused([...base, "--feature", FEATURE, "-"], damaged, 1, /candidates\[1\]\.rule/);
   await refused([...base, "--feature", FEATURE, "-"], JSON.stringify([candidate({ tags: ["a,b"] })]), 1, /candidates\[0\]\.tags/);
+  // JSON can carry what a line break is not written as, and text that is not well-formed: the file could not read them back
+  await refused([...base, "--feature", FEATURE, "-"], JSON.stringify([candidate({ what: "a\u2028b" })]), 1, /candidates\[0\]\.what/);
+  await refused([...base, "--feature", FEATURE, "-"], JSON.stringify([candidate(), candidate({ scope: "global", title: "x\u2029" })]), 1, /candidates\[1\]\.title/);
+  await refused([...base, "--feature", FEATURE, "-"], '[{"title": "t", "what": "w", "why": "\\ud800", "rule": "r", "detect": "", "tags": [], "globs": [], "evidenceKey": "k", "matches": null, "scope": "repo"}]', 1, /candidates\[0\]\.why/);
 });
 
 test("lessons merge counts a day in UTC, as every factory timestamp, whatever the machine's time zone", async (t) => {
