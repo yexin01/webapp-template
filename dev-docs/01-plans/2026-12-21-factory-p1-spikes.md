@@ -148,7 +148,7 @@ Run each under `timeout 300`. Keep each run's stream as `data/s2/<id>.jsonl`.
 ### Task 3: S2b, the fence
 
 **Files (spike only):**
-- Create: `wt-clone/`, from `git clone --no-hardlinks ~/Documents/GitHub/webapp-template ~/Developer/factory-spikes/wt-clone`. This only reads the owner's checkout.
+- Create: `wt-clone/`, from `git --no-optional-locks clone --no-local --single-branch --origin owner --branch main -- ~/Documents/GitHub/webapp-template ~/Developer/factory-spikes/wt-clone`, the form `factory init` uses ([ADR-0008](../adr/0008-factory.md), EC-10). This only reads the owner's checkout.
 - Create: `wt-clone-compose.override.yml`. It sets the `postgres` service's `ports: !override ["127.0.0.1:54339:5432"]`.
 - Create: `fence-settings.json`. It is `spike-settings.json` plus the sandbox keys found in Step 1:
   - the sandbox on;

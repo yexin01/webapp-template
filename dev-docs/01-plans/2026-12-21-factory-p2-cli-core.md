@@ -601,6 +601,8 @@ test("missing stage folders are created empty in the checkout; --set is validate
 
   Each step appends a human-readable line to `actions`. `--dry-run` computes the actions without performing them.
 
+  Changed in execution: step 4's clone command is now `git --no-optional-locks clone --no-local --single-branch --origin owner --branch <main> -- <checkout> <clone>`, so that only the main branch's committed history reaches the clone ([ADR-0008](../adr/0008-factory.md), EC-10).
+
 - [ ] **Step 4: Run the tests and see them pass**
 
   Run: `pnpm test:factory`
@@ -630,7 +632,7 @@ test("missing stage folders are created empty in the checkout; --set is validate
   - `runCheck({command, cwd, env, runDir, kind, timeoutMs, heavy, home, purpose, lockWaitMs, now}) → Promise<CheckRecord>`;
   - `isHeavy(command, patterns) → boolean`;
   - `listChecks(runDir) → CheckRecord[]`;
-  - `passingCheckFor({records, kinds, dir, docsDir}) → CheckRecord | null`.
+  - `passingCheckFor({records, kinds, commands, head, dir, docsDir, env}) → CheckRecord | null`. Changed in execution: it takes the commit to judge (`head`, a full object name, read once by the caller) and the configuration's check commands ([ADR-0008](../adr/0008-factory.md), EC-33).
 - `CheckRecord` = `{id: "<n>-<kind>", kind, command, cwd, head, dirty, status: "pass" | "fail" | "timeout", exitCode, signal, startedAt, endedAt, durationMs, lockWaitMs, logPath, tail}`. `tail` holds the last 60 lines. Records are written to `<runDir>/checks/<n>-<kind>.{json,log}`.
 - Produces the command `factory lock <name> --purpose <p> [--wait <seconds>] -- <command...>`. It runs the command under the lock and exits with its code.
 
@@ -682,7 +684,7 @@ test("factory lock runs the command under the lock and passes its exit code", as
   - **How a check runs.** `spawn("sh", ["-c", command], {cwd, env})`. Its stdout and stderr are both written to the log file and to a ring buffer of 60 lines.
   - **A timeout.** Send SIGTERM, then SIGKILL 10 s later.
   - **`isAlive(pid)`.** `process.kill(pid, 0)`, where `ESRCH` means dead.
-  - **Which record `passingCheckFor` returns.** The newest record that has status `pass`, is not dirty, has a kind in `kinds`, and either has `head` equal to `HEAD`, or every changed file between its `head` and `HEAD` is under `docsDir`.
+  - **Which record `passingCheckFor` returns.** The newest record that has status `pass`, is not dirty, has a kind in `kinds`, and either has `head` equal to the commit judged (`head`; the caller resolves HEAD once, and the commit judged is the one the approval records), or every changed file between its `head` and that commit is under `docsDir`; and its `command` is the one `commands` gives its kind now.
 
 - [ ] **Step 4: Run the tests and see them pass**
 
@@ -707,7 +709,7 @@ test("factory lock runs the command under the lock and passes its exit code", as
   - `selectBrief({lessons, paths, tags, limit}) → Lesson[]` and `formatBrief(lessons, {as: "rules" | "checklist"}) → string`;
   - `mergeCandidates({store, candidates, featureId, today, promoteAt}) → {store, added, bumped, proposals: [{id, title, count}]}`;
   - `retireStale({store, retireAfterRetros, cap}) → {store, retired}`;
-  - `globToRegExp(glob) → RegExp`;
+  - `globToRegExp(glob) → RegExp`. Changed in execution: `matchGlob(glob, path) → boolean` replaces it. No regular expression is built from a glob, because a backtracking pattern made from an agent's glob took seconds for a few stars; the match is a linear wildcard match ([ADR-0008](../adr/0008-factory.md), EC-36);
   - `lessonsLocation({home, name, root}) → {file, committed}`.
 - Produces the commands:
   - `factory lessons list [--repo r | --global] [--json]`;
@@ -799,7 +801,7 @@ test("factory lessons merge writes both stores under their locks", async (t) => 
   - `resolveFeature({home, id, repo?}) → {repo, record}`;
   - `updateFeature({home, repo, id, now}, fn) → record`, which runs under the lock `feature-<repo>-<id>` and appends `{type, from, to}` to `events.jsonl`.
 - Produces the commands `factory feature create <spec-file> [--repo r | --checkout dir] [--hold] [--base ref] [--json]` and `factory status [--repo r] [--json]`.
-- **The record** = `{version: 1, id, repo, kind: "feature" | "review", state, resume, run: null | {id, stage, attempt, startedAt, sessionId, headAtStart}, attempts: {<stage>: n}, hold, base, branch, worktree, title, specHash, notes: [], createdAt, updatedAt}`.
+- **The record** = `{version: 1, id, repo, kind: "feature" | "review", state, resume, run: null | {id, stage, attempt, startedAt, sessionId, headAtStart}, attempts: {<stage>: n}, hold, base, baseSha, branch, worktree, title, specHash, notes: [], approved: {}, createdAt, updatedAt}`. Changed in execution: `baseSha` is the commit the feature's branch was made from, null until the first start, and `approved` maps a stage to the commit last approved there. Only the CLI writes them, under the feature lock; no decision reads either back from a ref or from `args.json` ([ADR-0008](../adr/0008-factory.md), EC-33).
 
 **The transitions** (an event in any other state throws `TransitionError` naming both):
 
@@ -1046,7 +1048,7 @@ test("a signed-out Claude Code fails claude:auth, and no field of its output is 
 });
 test("the installed plugin is found, and a version mismatch is a warning", async (t) => { /* a fake installed_plugins.json in a temp CLAUDE_CONFIG_DIR */ });
 test("each registered repository's clone, branch, remotes and stage folders are checked", async (t) => {
-  // register one with Task 5's helper; remove the checkout's factory remote → repo:<name>:remote fails with the fix "git -C <checkout> remote add factory <clone>"
+  // register one with Task 5's helper; remove the checkout's factory remote → repo:<name>:remote fails with the fix "git -C '<checkout>' remote add --no-tags factory '<clone>'" (changed in execution: ADR-0008, EC-37); a clone whose owner remote points elsewhere → repo:<name>:clone fails with "git -C '<clone>' remote set-url owner '<checkout>'"
 });
 test("the shim runs the installed plugin's CLI; --dev runs this one", async (t) => {
   // fake installed_plugins.json whose installPath is tools/factory → `sh <shim> --version` prints the package version
