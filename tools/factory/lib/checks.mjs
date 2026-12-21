@@ -1,8 +1,9 @@
 /**
  * Recorded checks: a command the configuration names (a test run, a full verification) run in a worktree with a
  * timeout, its output kept in a log, and its outcome stored as a record. An approval is gated on these records, so a
- * record says exactly what ran: the commit it ran at, whether the worktree was clean when it started, whether HEAD or
- * the tracked files had changed when it ended, and how it ended.
+ * record says what ran: the commit it ran at, whether the worktree was clean when it started, whether HEAD or the
+ * tracked files had changed when it ended, and how it ended. Clean is as git sees it, through the clone's metadata
+ * and the worktree's index, which an agent can write; isDirty (git.mjs) names what it does not catch.
  *
  * A check of run `<runDir>` is two files in `<runDir>/checks/`: `<n>-<kind>.log` (the output) and `<n>-<kind>.json`
  * (the record, written after the log is complete and all at once). `n` counts the records of the run.

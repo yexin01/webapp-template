@@ -130,12 +130,14 @@ export function headOf(dir, { env } = {}) {
 }
 
 /**
- * The settings of git's change detection that the reads of `isDirty` run with, whatever the repository's configuration
- * says (R78). Every worktree of the factory's clone shares the clone's configuration and can write it, and these
- * settings decide whether git looks at a file at all: an fsmonitor hook (a program git runs) says which files changed,
- * the untracked cache which folders need no new look, and `trustctime`, `checkStat` and `ignoreStat` how much of a
- * file's stat data is compared. They change only how git reads the working tree, unlike `core.hooksPath` or
- * `commit.gpgSign`, which decide which hooks run and whether commits sign (the owner's to decide, ADR-0008).
+ * The settings of git's change detection that the reads of `isDirty` run with, whatever the user's or the
+ * repository's configuration says (R78), so that such a setting (a global fsmonitor or `checkStat`, say) does not hide
+ * a change by accident. These settings decide whether git looks at a file at all: an fsmonitor hook (a program git
+ * runs) says which files changed, the untracked cache which folders need no new look, and `trustctime`, `checkStat`
+ * and `ignoreStat` how much of a file's stat data is compared. They stop accidents, not an agent that writes the
+ * clone's git metadata, which every worktree can (see isDirty: R80). They change only how git reads the working tree,
+ * unlike `core.hooksPath` or `commit.gpgSign`, which decide which hooks run and whether commits sign (the owner's to
+ * decide, ADR-0008).
  */
 const PINNED_DETECTION = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.trustctime=true", "-c", "core.checkStat=default", "-c", "core.ignoreStat=false"];
 
@@ -153,6 +155,14 @@ function hasFlaggedEntry(dir, env) {
  * skip-worktree or assume-unchanged (dirty even when its file has not changed: whether it has cannot be told, so a
  * sparse checkout is always dirty), or, unless `untracked` is false, a file that is neither tracked nor ignored
  * (whatever status.showUntrackedFiles says). Both reads run with git's change detection pinned (PINNED_DETECTION).
+ *
+ * What it does not catch (R80): git still obeys the rest of the repository's metadata, which every worktree of the
+ * factory's clone can write. A clean or process filter (`filter.*`, assigned in `.gitattributes` or `info/attributes`)
+ * decides what a file is compared as, and runs its command during these reads; `core.worktree` sends them to another
+ * tree; `info/exclude` or `core.excludesFile` hides a file that is not tracked; an index written to give a changed
+ * file's stat data with the committed blob id makes git skip that file. Ignored files are never looked at. So it
+ * stops a change from being hidden by accident, not by an agent that writes the repository's metadata or its ignored
+ * files (ADR-0008, EC-40).
  */
 export function isDirty(dir, { env, untracked = true } = {}) {
   const status = readOk([...PINNED_DETECTION, "status", "--porcelain", `--untracked-files=${untracked ? "normal" : "no"}`, "--ignore-submodules=none"], { cwd: dir, env });
