@@ -41,7 +41,7 @@ async function boundaryErrors(file: string, importPath: string) {
 }
 
 describe("import boundaries", { timeout: 30_000 }, () => {
-  it.each(["src/app/page.tsx", "src/features/billing/index.ts", "src/ui/state-views.tsx", "src/lib/csp.ts"])(
+  it.each(["src/app/page.tsx", "src/features/projects/index.ts", "src/ui/state-views.tsx", "src/lib/csp.ts"])(
     "is configured for %s",
     async (file) => {
       const config = (await eslint.calculateConfigForFile(path.join(webRoot, file))) as {
@@ -55,22 +55,22 @@ describe("import boundaries", { timeout: 30_000 }, () => {
     [
       "a feature deep-imports another feature",
       "src/features/workspace/probe.ts",
-      "@/features/billing/plan-badge",
+      "@/features/projects/projects-panel",
     ],
     [
       "a feature deep-imports another feature relatively",
       "src/features/workspace/probe.ts",
-      "../billing/plan-badge",
+      "../projects/projects-panel",
     ],
-    ["a route deep-imports a feature", "src/app/probe/page.tsx", "@/features/billing/billing-panel"],
+    ["a route deep-imports a feature", "src/app/probe/page.tsx", "@/features/workspace/workspace"],
     ["a root file deep-imports a feature", "src/proxy.ts", "@/features/integrations/browser-checks"],
-    ["an e2e test deep-imports a feature", "e2e/pages.spec.ts", "@/features/billing/paywall"],
-    ["lib imports a feature, even its index", "src/lib/probe.ts", "@/features/billing"],
+    ["an e2e test deep-imports a feature", "e2e/pages.spec.ts", "@/features/projects/projects-panel"],
+    ["lib imports a feature, even its index", "src/lib/probe.ts", "@/features/projects"],
     ["lib imports ui", "src/lib/probe.ts", "@/ui/state-views"],
     ["lib imports app", "src/lib/probe.ts", "@/app/not-found"],
-    ["ui imports a feature", "src/ui/probe.tsx", "@/features/billing"],
+    ["ui imports a feature", "src/ui/probe.tsx", "@/features/projects"],
     ["ui imports app", "src/ui/probe.tsx", "@/app/not-found"],
-    ["a feature imports app", "src/features/billing/probe.ts", "@/app/not-found"],
+    ["a feature imports app", "src/features/projects/probe.ts", "@/app/not-found"],
   ])("rejects: %s", async (_case, file, importPath) => {
     expect(await boundaryErrors(file, importPath)).toHaveLength(1);
   });
@@ -79,23 +79,23 @@ describe("import boundaries", { timeout: 30_000 }, () => {
     [
       "a feature uses another feature's public index",
       "src/features/workspace/probe.ts",
-      "@/features/billing",
+      "@/features/projects",
     ],
-    ["a feature uses its own internals", "src/features/billing/probe.ts", "./paywall"],
-    ["a route uses a feature's public index", "src/app/probe/page.tsx", "@/features/billing"],
+    ["a feature uses its own internals", "src/features/projects/probe.ts", "./projects-panel"],
+    ["a route uses a feature's public index", "src/app/probe/page.tsx", "@/features/workspace"],
     ["a root file uses a feature's public index", "src/proxy.ts", "@/features/integrations"],
     ["a route uses ui", "src/app/probe/page.tsx", "@/ui/state-views"],
-    ["a feature uses ui", "src/features/billing/probe.ts", "@/ui/state-views"],
+    ["a feature uses ui", "src/features/projects/probe.ts", "@/ui/state-views"],
     ["ui uses lib", "src/ui/probe.tsx", "@/lib/api/errors"],
   ])("allows: %s", async (_case, file, importPath) => {
     expect(await boundaryErrors(file, importPath)).toEqual([]);
   });
 
   it("keeps the FE-02 and ENV-07 rules", async () => {
-    const file = "src/features/billing/probe.ts";
+    const file = "src/features/projects/probe.ts";
     const fe02 = await errors(file, 'import Stripe from "stripe";\nexport default Stripe;\n');
     expect(fe02.map((message) => message.ruleId)).toContain("no-restricted-imports");
-    const env07 = await errors(file, "export const key = process.env.STRIPE_SECRET_KEY;\n");
+    const env07 = await errors(file, "export const key = process.env.CLERK_SECRET_KEY;\n");
     expect(env07.map((message) => message.ruleId)).toContain("no-restricted-syntax");
   });
 
@@ -106,7 +106,7 @@ describe("import boundaries", { timeout: 30_000 }, () => {
       const { ESLint } = await import(${JSON.stringify(import.meta.resolve("eslint"))});
       const { guardConfigs } = await import(${JSON.stringify(import.meta.resolve("../eslint.guards.mjs"))});
       const eslint = new ESLint({ cwd: ${JSON.stringify(webRoot)}, overrideConfig: guardConfigs(${JSON.stringify(webRoot)}) });
-      const [result] = await eslint.lintText('import * as probe from "@/features/billing/plan-badge";\\nexport default probe;\\n', {
+      const [result] = await eslint.lintText('import * as probe from "@/features/projects/projects-panel";\\nexport default probe;\\n', {
         filePath: ${JSON.stringify(path.join(webRoot, "src/features/workspace/probe.ts"))},
       });
       console.log(JSON.stringify(result.messages.map((message) => message.ruleId)));
@@ -121,7 +121,7 @@ describe("import boundaries", { timeout: 30_000 }, () => {
 });
 
 describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
-  const app = "src/features/billing/probe.ts";
+  const app = "src/features/projects/probe.ts";
 
   it("are applied by eslint.config.mjs", async () => {
     const config = (await eslint.calculateConfigForFile(path.join(webRoot, app))) as Linter.Config;
@@ -137,22 +137,22 @@ describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
   it.each([
     [
       "destructuring process.env",
-      "const { STRIPE_SECRET_KEY } = process.env;\nexport default STRIPE_SECRET_KEY;\n",
+      "const { CLERK_SECRET_KEY } = process.env;\nexport default CLERK_SECRET_KEY;\n",
     ],
-    ["aliasing process.env", "const e = process.env;\nexport const key = e.STRIPE_SECRET_KEY;\n"],
+    ["aliasing process.env", "const e = process.env;\nexport const key = e.CLERK_SECRET_KEY;\n"],
     ["spreading process.env", "export const all = { ...process.env };\n"],
     ["passing process.env", "export const names = Object.keys(process.env);\n"],
-    ["computed access", 'export const key = process.env["STRIPE_SECRET_KEY"];\n'],
+    ["computed access", 'export const key = process.env["CLERK_SECRET_KEY"];\n'],
     ["computed access to a public name", 'export const key = process.env["NEXT_PUBLIC_POSTHOG_KEY"];\n'],
-    ["process['env']", 'export const key = process["env"].STRIPE_SECRET_KEY;\n'],
-    ["globalThis.process", "export const key = globalThis.process.env.STRIPE_SECRET_KEY;\n"],
+    ["process['env']", 'export const key = process["env"].CLERK_SECRET_KEY;\n'],
+    ["globalThis.process", "export const key = globalThis.process.env.CLERK_SECRET_KEY;\n"],
     ["dynamic import of stripe", 'export const stripe = import("stripe");\n'],
     ["dynamic import of a scoped package", 'export const stripe = import("@stripe/stripe-js");\n'],
     ["dynamic import of a subpath", 'export const pg = import("pg/lib/client");\n'],
     ["require of an AI SDK", 'export const sdk = require("ai");\n'],
-    ["destructuring process itself", "const { env } = process;\nexport const key = env.STRIPE_SECRET_KEY;\n"],
-    ["aliasing process", "const p = process;\nexport const key = p.env.STRIPE_SECRET_KEY;\n"],
-    ["Reflect.get on process", 'export const key = Reflect.get(process, "env").STRIPE_SECRET_KEY;\n'],
+    ["destructuring process itself", "const { env } = process;\nexport const key = env.CLERK_SECRET_KEY;\n"],
+    ["aliasing process", "const p = process;\nexport const key = p.env.CLERK_SECRET_KEY;\n"],
+    ["Reflect.get on process", 'export const key = Reflect.get(process, "env").CLERK_SECRET_KEY;\n'],
     ["another property of process", "export const argv = process.argv;\n"],
     ["dynamic import of the server configuration", 'export const config = import("@/lib/env.server");\n'],
     ["dynamic import of the env-file loader", 'export const loader = import("../../lib/env-files.ts");\n'],
@@ -168,61 +168,61 @@ describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
       "require of the server configuration as a template literal",
       "export const c = require(`./env.server`);\n",
     ],
-    ['globalThis["process"]', 'export const key = globalThis["process"].env.STRIPE_SECRET_KEY;\n'],
-    ['window["process"]', 'export const key = window["process"].env.STRIPE_SECRET_KEY;\n'],
-    ["a computed key on self", 'const k = "process";\nexport const key = self[k].env.STRIPE_SECRET_KEY;\n'],
-    ["aliasing globalThis", "const g = globalThis;\nexport const key = g.process.env.STRIPE_SECRET_KEY;\n"],
-    ["aliasing global", "const g = global;\nexport const key = g.process.env.STRIPE_SECRET_KEY;\n"],
+    ['globalThis["process"]', 'export const key = globalThis["process"].env.CLERK_SECRET_KEY;\n'],
+    ['window["process"]', 'export const key = window["process"].env.CLERK_SECRET_KEY;\n'],
+    ["a computed key on self", 'const k = "process";\nexport const key = self[k].env.CLERK_SECRET_KEY;\n'],
+    ["aliasing globalThis", "const g = globalThis;\nexport const key = g.process.env.CLERK_SECRET_KEY;\n"],
+    ["aliasing global", "const g = global;\nexport const key = g.process.env.CLERK_SECRET_KEY;\n"],
     [
       "destructuring process from globalThis",
-      "const { process: p } = globalThis;\nexport const key = p.env.STRIPE_SECRET_KEY;\n",
+      "const { process: p } = globalThis;\nexport const key = p.env.CLERK_SECRET_KEY;\n",
     ],
     [
       "destructuring process from window",
-      "const { process: p } = window;\nexport const key = p.env.STRIPE_SECRET_KEY;\n",
+      "const { process: p } = window;\nexport const key = p.env.CLERK_SECRET_KEY;\n",
     ],
     [
       "Reflect.get on globalThis",
-      'export const key = Reflect.get(globalThis, "process").env.STRIPE_SECRET_KEY;\n',
+      'export const key = Reflect.get(globalThis, "process").env.CLERK_SECRET_KEY;\n',
     ],
-    ["Reflect.get on window", 'export const key = Reflect.get(window, "process").env.STRIPE_SECRET_KEY;\n'],
+    ["Reflect.get on window", 'export const key = Reflect.get(window, "process").env.CLERK_SECRET_KEY;\n'],
     ["dynamic import of node:module", 'export const m = import("node:module");\n'],
     [
       "globalThis reached through itself",
-      "export const key = globalThis.globalThis.process.env.STRIPE_SECRET_KEY;\n",
+      "export const key = globalThis.globalThis.process.env.CLERK_SECRET_KEY;\n",
     ],
     [
       "global reached through globalThis",
-      "export const key = globalThis.global.process.env.STRIPE_SECRET_KEY;\n",
+      "export const key = globalThis.global.process.env.CLERK_SECRET_KEY;\n",
     ],
-    ["self reached through window", "export const key = window.self.process.env.STRIPE_SECRET_KEY;\n"],
+    ["self reached through window", "export const key = window.self.process.env.CLERK_SECRET_KEY;\n"],
     // self is the global object in the edge runtime, where process.env holds server-only values.
-    ["aliasing self", "const s = self;\nexport const key = s.process.env.STRIPE_SECRET_KEY;\n"],
-    ["self in a sequence", "export const key = (0, self).process.env.STRIPE_SECRET_KEY;\n"],
+    ["aliasing self", "const s = self;\nexport const key = s.process.env.CLERK_SECRET_KEY;\n"],
+    ["self in a sequence", "export const key = (0, self).process.env.CLERK_SECRET_KEY;\n"],
     ["self in an object shorthand", "export const scope = { self };\n"],
     [
       "Reflect.get on self with a template literal",
-      "export const key = Reflect.get(self, `process`).env.STRIPE_SECRET_KEY;\n",
+      "export const key = Reflect.get(self, `process`).env.CLERK_SECRET_KEY;\n",
     ],
     [
       "Reflect.get on window with a template literal",
-      "export const key = Reflect.get(window, `process`).env.STRIPE_SECRET_KEY;\n",
+      "export const key = Reflect.get(window, `process`).env.CLERK_SECRET_KEY;\n",
     ],
     [
       "Function reached through a function's constructor",
-      'export const key = (() => 0).constructor("return process.env.STRIPE_SECRET_KEY")();\n',
+      'export const key = (() => 0).constructor("return process.env.CLERK_SECRET_KEY")();\n',
     ],
     [
       "Function reached through computed constructor keys",
-      'export const key = []["constructor"]["constructor"]("return process.env.STRIPE_SECRET_KEY")();\n',
+      'export const key = []["constructor"]["constructor"]("return process.env.CLERK_SECRET_KEY")();\n',
     ],
     [
       "an async Function constructed through a constructor",
-      'export const f = new (async () => undefined).constructor("return process.env.STRIPE_SECRET_KEY");\n',
+      'export const f = new (async () => undefined).constructor("return process.env.CLERK_SECRET_KEY");\n',
     ],
     [
       "an aliased function constructor",
-      'const C = (() => 0).constructor;\nexport const key = C("return process.env.STRIPE_SECRET_KEY")();\n',
+      'const C = (() => 0).constructor;\nexport const key = C("return process.env.CLERK_SECRET_KEY")();\n',
     ],
     [
       "a function constructor passed on",
@@ -230,38 +230,38 @@ describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
     ],
     [
       "Reflect.get of a constructor",
-      'export const key = Reflect.get(() => 0, "constructor")("return process.env.STRIPE_SECRET_KEY")();\n',
+      'export const key = Reflect.get(() => 0, "constructor")("return process.env.CLERK_SECRET_KEY")();\n',
     ],
     [
       "Function reached through the global object",
-      'export const key = globalThis.Function("return process.env.STRIPE_SECRET_KEY")();\n',
+      'export const key = globalThis.Function("return process.env.CLERK_SECRET_KEY")();\n',
     ],
   ])("rejects %s with no-restricted-syntax", async (_case, code) => {
     expect(await guardErrors(app, code)).toContain("no-restricted-syntax");
   });
 
   it.each([
-    ["eval", 'export const key = eval("process.env.STRIPE_SECRET_KEY");\n', "no-eval"],
-    ["indirect eval", 'export const key = globalThis.eval("process.env.STRIPE_SECRET_KEY");\n', "no-eval"],
+    ["eval", 'export const key = eval("process.env.CLERK_SECRET_KEY");\n', "no-eval"],
+    ["indirect eval", 'export const key = globalThis.eval("process.env.CLERK_SECRET_KEY");\n', "no-eval"],
     [
       "new Function",
-      'export const key = new Function("return process.env.STRIPE_SECRET_KEY")();\n',
+      'export const key = new Function("return process.env.CLERK_SECRET_KEY")();\n',
       "no-new-func",
     ],
-    ["Function()", 'export const key = Function("return process.env.STRIPE_SECRET_KEY")();\n', "no-new-func"],
+    ["Function()", 'export const key = Function("return process.env.CLERK_SECRET_KEY")();\n', "no-new-func"],
     [
       "an aliased Function",
-      'const F = Function;\nexport const key = F("return process.env.STRIPE_SECRET_KEY")();\n',
+      'const F = Function;\nexport const key = F("return process.env.CLERK_SECRET_KEY")();\n',
       "no-restricted-globals",
     ],
     [
       "Function passed to Reflect.construct",
-      'export const key = Reflect.construct(Function, ["return process.env.STRIPE_SECRET_KEY"])();\n',
+      'export const key = Reflect.construct(Function, ["return process.env.CLERK_SECRET_KEY"])();\n',
       "no-restricted-globals",
     ],
     [
       "code in a string timer",
-      'setTimeout("globalThis.leak = process.env.STRIPE_SECRET_KEY", 0);\n',
+      'setTimeout("globalThis.leak = process.env.CLERK_SECRET_KEY", 0);\n',
       "no-implied-eval",
     ],
     [
@@ -277,9 +277,9 @@ describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
   it.each([
     [
       "env from node:process",
-      'import { env } from "node:process";\nexport const key = env.STRIPE_SECRET_KEY;\n',
+      'import { env } from "node:process";\nexport const key = env.CLERK_SECRET_KEY;\n',
     ],
-    ["the process module", 'import proc from "process";\nexport const key = proc.env.STRIPE_SECRET_KEY;\n'],
+    ["the process module", 'import proc from "process";\nexport const key = proc.env.CLERK_SECRET_KEY;\n'],
     [
       "the server configuration",
       'import { loadServerEnv } from "@/lib/env.server";\nexport default loadServerEnv;\n',
@@ -336,7 +336,7 @@ describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
       await guardErrors("src/lib/analytics.ts", 'import Stripe from "stripe";\nexport default Stripe;\n'),
     ).toContain("no-restricted-imports");
     expect(
-      await guardErrors("src/lib/analytics.ts", "export const key = process.env.STRIPE_SECRET_KEY;\n"),
+      await guardErrors("src/lib/analytics.ts", "export const key = process.env.CLERK_SECRET_KEY;\n"),
     ).toContain("no-restricted-syntax");
     expect(await guardErrors("src/lib/analytics.ts", 'export const sdk = import("stripe");\n')).toContain(
       "no-restricted-syntax",
@@ -360,8 +360,11 @@ describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
     ["a public variable", "export const key = process.env.NEXT_PUBLIC_POSTHOG_KEY;\n"],
     ["NODE_ENV", "export const dev = process.env.NODE_ENV !== 'production';\n"],
     ["the public configuration", 'import { publicEnv } from "@/lib/env";\nexport default publicEnv;\n'],
-    ["a lazily loaded local module", 'export const view = import("./paywall");\n'],
-    ["a lazily loaded local module as a template literal", "export const view = import(`./paywall`);\n"],
+    ["a lazily loaded local module", 'export const view = import("./projects-panel");\n'],
+    [
+      "a lazily loaded local module as a template literal",
+      "export const view = import(`./projects-panel`);\n",
+    ],
     ["a package whose name only starts like a banned one", 'export const lib = import("aim");\n'],
     ["a property named process", "export const step = { process: 1 }.process;\n"],
     [
@@ -404,7 +407,7 @@ describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
   it("lets tests use process for tooling, but still not read server-only variables", async () => {
     const test = "src/lib/probe.test.ts";
     expect(await guardErrors(test, "export const node = process.execPath;\n")).toEqual([]);
-    expect(await guardErrors(test, "export const key = process.env.STRIPE_SECRET_KEY;\n")).toContain(
+    expect(await guardErrors(test, "export const key = process.env.CLERK_SECRET_KEY;\n")).toContain(
       "no-restricted-syntax",
     );
     expect(await guardErrors(test, 'export const config = import("@/lib/env.server");\n')).toContain(
@@ -433,7 +436,7 @@ describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
  * for one need (spec §23 next step 4: what the guards met in the test files). Application code keeps every guard.
  */
 describe("the guards' exceptions for tests and test tooling", { timeout: 30_000 }, () => {
-  const app = "src/features/billing/probe.ts";
+  const app = "src/features/projects/probe.ts";
   /** Application code of each layer: none of it gets an exception. */
   const applicationCode = [app, "src/lib/probe.ts", "src/ui/probe.tsx", "src/app/probe/page.tsx"];
   const effective = async (file: string) =>
@@ -540,7 +543,7 @@ describe("the guards' exceptions for tests and test tooling", { timeout: 30_000 
     it.each(configurationTests)("may be imported by %s, a test of it", async (file) => {
       for (const code of imports) expect(await guardErrors(file, code)).toEqual([]);
       // Its other guards hold: no server-only variable read, no banned package.
-      expect(await guardErrors(file, "export const key = process.env.STRIPE_SECRET_KEY;\n")).toContain(
+      expect(await guardErrors(file, "export const key = process.env.CLERK_SECRET_KEY;\n")).toContain(
         "no-restricted-syntax",
       );
       expect(await guardErrors(file, 'import Stripe from "stripe";\nexport default Stripe;\n')).toContain(
@@ -581,8 +584,8 @@ describe("the guards' exceptions for tests and test tooling", { timeout: 30_000 
     });
 
     it.each([
-      ["destructured", "const { STRIPE_SECRET_KEY } = process.env;\nexport default STRIPE_SECRET_KEY;\n"],
-      ["aliased", "const env = process.env;\nexport const key = env.STRIPE_SECRET_KEY;\n"],
+      ["destructured", "const { CLERK_SECRET_KEY } = process.env;\nexport default CLERK_SECRET_KEY;\n"],
+      ["aliased", "const env = process.env;\nexport const key = env.CLERK_SECRET_KEY;\n"],
       ["spread", "export const all = { ...process.env };\n"],
       ["passed to a function", "export const names = Object.keys(process.env);\n"],
       ["passed to expect()", "expect(process.env).toBe(target);\n"],
@@ -591,8 +594,8 @@ describe("the guards' exceptions for tests and test tooling", { timeout: 30_000 
         "passed to a toBe() that is not expect()'s",
         "const leak = { toBe: (env: unknown) => env };\nleak.toBe(process.env);\n",
       ],
-      ["read by a server-only name", "export const key = process.env.STRIPE_SECRET_KEY;\n"],
-      ["read with a computed key", 'export const key = process.env["STRIPE_SECRET_KEY"];\n'],
+      ["read by a server-only name", "export const key = process.env.CLERK_SECRET_KEY;\n"],
+      ["read with a computed key", 'export const key = process.env["CLERK_SECRET_KEY"];\n'],
     ])("is the only use of process.env whole it gets: it may not be %s", async (_use, code) => {
       expect(await guardErrors(file, code)).toContain("no-restricted-syntax");
     });
@@ -657,7 +660,7 @@ describe("the guards' exceptions for tests and test tooling", { timeout: 30_000 
         expect(config.rules?.[rule], rule).toEqual(application.rules?.[rule]);
       }
       const refused: [code: string, rule: string][] = [
-        ["export const key = process.env.STRIPE_SECRET_KEY;\n", "no-restricted-syntax"],
+        ["export const key = process.env.CLERK_SECRET_KEY;\n", "no-restricted-syntax"],
         [
           'import { loadServerEnv } from "./src/lib/env.server";\nexport default loadServerEnv;\n',
           "no-restricted-imports",

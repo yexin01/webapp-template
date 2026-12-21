@@ -513,6 +513,24 @@ test("stripe's identifiers match Stripe, billing, its plans, sessions, records a
     "A default Customer Portal configuration that follows DEC-010.",
     "(DEC-013)",
     "--selection no-stripe",
+    // The pack's name after a letter, as the web's and the tests' camelCase names write it.
+    "class InMemoryBillingProvider:",
+    "syncBilling: () => send(client.POST(\"/api/v1/billing/sync\", viaProvider)),",
+    "const fakeStripe = vi.fn();",
+    // The web's paywall, plan badge, Pro feature, checkout, portal and upgrade, and its analytics events.
+    "export function Paywall({ feature, inOrganization = false }: Props) {",
+    '    track("paywall_viewed", { feature });',
+    '  upgrade_clicked: ["plan"],',
+    "        <CurrentPlanBadge />",
+    '    ["the Free plan badge", async () => render(<PlanBadge plan="free" />).container],',
+    "  return <ProFeature />;",
+    'describe("a Pro feature", () => {',
+    "  startCheckout: vi.fn(),",
+    "  openPortal: vi.fn(),",
+    '      {view.action === "upgrade" && (',
+    '  action: "sign-in" | "retry" | "upgrade" | "none";',
+    '    await expect(page.getByRole("heading", { name: "Upgrade to Pro" })).toBeVisible();',
+    '    await page.getByRole("button", { name: "Pro — monthly" }).click();',
   ]) {
     assert.match(hit, stripe, hit);
   }
@@ -553,6 +571,13 @@ test("stripe's identifiers match Stripe, billing, its plans, sessions, records a
     "VALUES ('evt_c1', 'x', 'received')",
     '{"sub": "user_2abc", "sid": "sess_1"}',
     "LLM_PROVIDER=anthropic",
+    // An upgrade that is not to Pro: the kernel's event field, the CSP directive, a library's new version.
+    '    upgrade = vars(event).get("upgrade")',
+    '  expect(policy).toContain("upgrade-insecure-requests");',
+    "// handshake is not skipped (a Clerk upgrade that renamed its cookie, for example). The hop after a",
+    // A feature that is not Pro's, and Clerk's own redirect allowlist.
+    '    ["a feature deep-imports another feature", "src/features/workspace/probe.ts", "@/features/projects/projects-panel"],',
+    "allowedRedirectOrigins={clerkRedirectOrigins()}",
   ]) {
     assert.doesNotMatch(miss, stripe, miss);
   }

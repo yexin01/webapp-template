@@ -192,7 +192,11 @@ export function isInputError(error: unknown): boolean {
 export type ErrorPresentation = {
   title: string;
   message: string;
-  action: "sign-in" | "retry" | "upgrade" | "none";
+  action:
+    | "sign-in"
+    | "retry"
+    | "upgrade" // pack:stripe
+    | "none";
 };
 
 const GENERIC: ErrorPresentation = {
@@ -241,7 +245,7 @@ const isWait = (seconds: number | null): seconds is number =>
  */
 const API_PRESENTERS: Record<ErrorCode, Presenter> = {
   VALIDATION_FAILED: (error) => ({ title: "Check your input", message: error.message, action: "none" }),
-  // The current state does not allow it, for example Pro is already active (BILL-07).
+  // The current state does not allow it, for example the item already exists.
   CONFLICT: (error) => ({ title: "Could not complete this", message: error.message, action: "retry" }),
   INVALID_REQUEST: (error) => ({ title: "Request not accepted", message: error.message, action: "retry" }),
   // The first attempt of the same submission is still running (API-05): sending it again shortly gets its result.
@@ -255,7 +259,7 @@ const API_PRESENTERS: Record<ErrorCode, Presenter> = {
     message: "Sign in again to continue.",
     action: "sign-in",
   }),
-  ENTITLEMENT_REQUIRED: (error) => ({ title: "Pro feature", message: error.message, action: "upgrade" }),
+  ENTITLEMENT_REQUIRED: (error) => ({ title: "Pro feature", message: error.message, action: "upgrade" }), // pack:stripe
   FORBIDDEN: (error) => ({ title: "Not allowed", message: error.message, action: "none" }),
   NOT_FOUND: () => ({
     title: "Not found",

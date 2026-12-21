@@ -22,7 +22,12 @@ beforeEach(() => {
   navigation.pathname = "/";
 });
 
-const NAV_LINKS = ["Dashboard", "Pro feature", "Billing", "Integrations"];
+const NAV_LINKS = [
+  "Dashboard",
+  "Pro feature", // pack:stripe
+  "Billing", // pack:stripe
+  "Integrations",
+];
 
 /** The navigation links (not the brand link) that say they point at the page being shown. */
 function currentNavLinks(): string[] {
@@ -37,7 +42,11 @@ describe("site header", () => {
   it("links the customer pages to every signed-in user, without the operator tools", () => {
     access.granted = false;
     render(<SiteHeader />);
-    for (const name of ["Dashboard", "Pro feature", "Billing"]) {
+    for (const name of [
+      "Dashboard",
+      "Pro feature", // pack:stripe
+      "Billing", // pack:stripe
+    ]) {
       expect(screen.getByRole("link", { name })).toBeInTheDocument();
     }
     expect(screen.queryByRole("link", { name: "Integrations" })).toBeNull();
@@ -49,17 +58,17 @@ describe("site header", () => {
     expect(screen.getByRole("link", { name: "Integrations" })).toHaveAttribute("href", "/integrations");
   });
 
-  it("marks the page below Billing as Billing's, and no other link", () => {
+  it("marks the page below Dashboard as Dashboard's, and no other link", () => {
     access.granted = true;
-    navigation.pathname = "/billing/success";
+    navigation.pathname = "/dashboard/anything";
     render(<SiteHeader />);
-    expect(screen.getByRole("link", { name: "Billing" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
     // Every link of the header, the brand included. The brand is not named here: `pnpm init-template` renames it
     // in the header only, and its check fails while the template's name is left in any file.
     const links = screen.getAllByRole("link");
     expect(links).toHaveLength(NAV_LINKS.length + 1);
     expect(links.filter((link) => link.hasAttribute("aria-current"))).toEqual([
-      screen.getByRole("link", { name: "Billing" }),
+      screen.getByRole("link", { name: "Dashboard" }),
     ]);
   });
 
@@ -73,12 +82,12 @@ describe("site header", () => {
   it.each([
     ["/dashboard", ["Dashboard"]],
     ["/dashboard/anything", ["Dashboard"]],
-    ["/pro", ["Pro feature"]],
-    ["/billing", ["Billing"]],
-    ["/billing/success", ["Billing"]],
+    ["/pro", ["Pro feature"]], // pack:stripe
+    ["/billing", ["Billing"]], // pack:stripe
+    ["/billing/success", ["Billing"]], // pack:stripe
     ["/integrations", ["Integrations"]],
     // A path that only starts with the same letters is another page.
-    ["/billing-history", []],
+    ["/billing-history", []], // pack:stripe
     ["/dashboards", []],
     ["/sign-in", []],
     ["/", []],
@@ -94,7 +103,7 @@ describe("nav link", () => {
   it.each([
     ["/", true],
     ["/dashboard", false],
-    ["/billing/success", false],
+    ["/dashboard/anything", false],
   ])("a link to / is current on %s: %s", (pathname, current) => {
     navigation.pathname = pathname;
     render(<NavLink href="/">Home</NavLink>);
@@ -104,15 +113,15 @@ describe("nav link", () => {
   });
 
   it("passes the other link props through", () => {
-    navigation.pathname = "/billing";
+    navigation.pathname = "/integrations";
     render(
-      <NavLink href="/billing" className="plans">
-        Billing
+      <NavLink href="/integrations" className="tools">
+        Integrations
       </NavLink>,
     );
-    const link = screen.getByRole("link", { name: "Billing" });
-    expect(link).toHaveClass("plans");
-    expect(link).toHaveAttribute("href", "/billing");
+    const link = screen.getByRole("link", { name: "Integrations" });
+    expect(link).toHaveClass("tools");
+    expect(link).toHaveAttribute("href", "/integrations");
     expect(link).toHaveAttribute("aria-current", "page");
   });
 });

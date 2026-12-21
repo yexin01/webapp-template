@@ -7,7 +7,7 @@ import type { Breadcrumb, ErrorEvent, init } from "@sentry/nextjs";
 import { isPlainObject, redactDeep, redactText, stripQuery, UNSERIALIZABLE } from "./redact";
 
 // A path segment shaped like a provider's ID: a short lower-case prefix, then 10 or more letters and digits
-// (user_2abc..., org_..., cus_..., and cs_test_... for a Checkout Session). Any such segment goes, so an ID of
+// (user_2abc..., org_..., and one that names its mode after the prefix, xx_test_...). Any such segment goes, so an ID of
 // a kind nobody listed does not get through. The API's scrubbers do the same.
 const ID_SEGMENT = /(?<=\/)[a-z]{2,6}_(?:(?:test|live)_)?[A-Za-z0-9]{10,}(?![A-Za-z0-9_])/g;
 

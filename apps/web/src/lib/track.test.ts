@@ -14,11 +14,11 @@ function withOnlyDestination(send: (typeof destinations)[number] | undefined, bo
 describe("track", () => {
   it("passes each destination the event with its allowlisted string properties only (OBS-03)", () => {
     const send = vi.fn();
-    const props = { plan: "pro_monthly", email: "person@example.com", feature: 1 } as unknown as {
-      plan: string;
+    const props = { source: "web", email: "person@example.com", feature: 1 } as unknown as {
+      source: string;
     };
-    withOnlyDestination(send, () => track("upgrade_clicked", props));
-    expect(send).toHaveBeenCalledExactlyOnceWith("upgrade_clicked", { plan: "pro_monthly" });
+    withOnlyDestination(send, () => track("integration_test_sent", props));
+    expect(send).toHaveBeenCalledExactlyOnceWith("integration_test_sent", { source: "web" });
   });
 
   it("passes an event tracked without properties on with none", () => {
@@ -32,15 +32,15 @@ describe("track", () => {
     const second = vi.fn();
     withOnlyDestination(first, () => {
       destinations.push(second);
-      track("paywall_viewed", { feature: "projects" });
+      track("integration_test_sent", { source: "web" });
     });
-    expect(first).toHaveBeenCalledExactlyOnceWith("paywall_viewed", { feature: "projects" });
-    expect(second).toHaveBeenCalledExactlyOnceWith("paywall_viewed", { feature: "projects" });
+    expect(first).toHaveBeenCalledExactlyOnceWith("integration_test_sent", { source: "web" });
+    expect(second).toHaveBeenCalledExactlyOnceWith("integration_test_sent", { source: "web" });
   });
 
   it("sends nothing, and never throws, with no destination", () => {
     withOnlyDestination(undefined, () => {
-      expect(() => track("upgrade_clicked", { plan: "pro_monthly" })).not.toThrow();
+      expect(() => track("integration_test_sent", { source: "web" })).not.toThrow();
     });
   });
 

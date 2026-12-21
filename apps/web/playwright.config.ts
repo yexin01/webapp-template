@@ -16,7 +16,7 @@ import { loadEnvFiles } from "./src/lib/env-files";
  * - Sandbox: a real Clerk development instance. The Clerk keys come from the root .env, and the run refuses
  *   to start, naming the variable, when they are missing, placeholders, or production keys. The clerk-setup
  *   project (e2e/clerk.setup.ts) creates the test user and proves one sign-in first; the signed-in flows
- *   (e2e/authenticated.spec.ts) depend on it. Sandbox evidence, never live.
+ *   (e2e/authenticated.spec.ts, and every spec that uses its setup) depend on it. Sandbox evidence, never live.
  *
  * Databases:
  * - Account-free runs make no database calls. Their API points at a database name nothing creates (or at
@@ -24,8 +24,8 @@ import { loadEnvFiles } from "./src/lib/env-files";
  *   instead of writing there.
  * - Sandbox runs take the API's settings from the root .env, DATABASE_URL included, except the origins: the
  *   page is served at 127.0.0.1:3100, so that is the origin its session tokens carry and both the API and the
- *   web proxy must authorize (process values win over .env). The test user's rows, a project (deleted again), and a
- *   billing-customer mapping are written to that database, which is neither isolated nor dropped (DB-08):
+ *   web proxy must authorize (process values win over .env). The test user's rows and what its tests create (a
+ *   project, deleted again, for one) are written to that database, which is neither isolated nor dropped (DB-08):
  *   point .env at a disposable local database for those runs.
  */
 const root = path.resolve(import.meta.dirname, "../..");
@@ -57,7 +57,7 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
-  // Real Clerk and Stripe answer more slowly than a local server.
+  // Real providers answer more slowly than a local server.
   timeout: sandbox ? 60_000 : 30_000,
   expect: { timeout: sandbox ? 15_000 : 5_000 },
   use: {
@@ -81,7 +81,7 @@ export default defineConfig({
             APP_ENV: "test",
             DATABASE_URL:
               process.env.E2E_DATABASE_URL ?? "postgresql://postgres:postgres@127.0.0.1:54329/app_e2e_unused",
-            BILLING_MODE: "mock",
+            BILLING_MODE: "mock", // pack:stripe
             LLM_MODE: "mock", // pack:llm
             EMAIL_MODE: "mock", // pack:resend
             ANALYTICS_MODE: "disabled", // pack:posthog

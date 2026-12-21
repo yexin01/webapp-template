@@ -3,9 +3,9 @@ import { redactDeep, redactText, SENSITIVE_QUERY_PARAMETERS, stripQuery } from "
 
 describe("analytics allowlist", () => {
   it("drops properties that are not allowlisted for the event", () => {
-    const props = { plan: "pro_monthly", email: "person@example.com" } as unknown as { plan: string };
-    expect(filterProperties("upgrade_clicked", props)).toEqual({ plan: "pro_monthly" });
-    expect(filterProperties("billing_portal_clicked", props as never)).toEqual({});
+    const props = { source: "web", email: "person@example.com" } as unknown as { source: string };
+    expect(filterProperties("integration_test_sent", props)).toEqual({ source: "web" });
+    expect(filterProperties("billing_portal_clicked", props as never)).toEqual({}); // pack:stripe
   });
 });
 
@@ -199,7 +199,7 @@ describe("redaction cost on long strings (OBS-06)", () => {
   });
 
   it("strips URLs with 2 MB of separators in linear time", () => {
-    const base = "https://app.example.com/billing";
+    const base = "https://app.example.com/dashboard";
     const urls = ["#", "?", "?#"].map(
       (separator) => `${base}${separator.repeat((2 * MB) / separator.length)}`,
     );

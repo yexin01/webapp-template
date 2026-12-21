@@ -45,7 +45,7 @@ const report: Schemas["IntegrationsReport"] = {
   environment: "local",
   integrations: [
     { key: "database", name: "PostgreSQL", mode: "local", details: ["Local server"] },
-    { key: "billing", name: "Stripe", mode: "sandbox", details: ["Pro prices configured: monthly, yearly"] },
+    { key: "billing", name: "Stripe", mode: "sandbox", details: ["Pro prices configured: monthly, yearly"] }, // pack:stripe
     { key: "identity", name: "Clerk", mode: "mock", details: ["Not configured"] },
   ],
 };
@@ -105,8 +105,8 @@ function untilAborted<T>(readOptions?: ReadOptions): Promise<T> {
 describe("integrations panel", () => {
   it("lists every integration with its mode and details", async () => {
     render(<IntegrationsPanel />);
-    expect(await screen.findByRole("heading", { name: "Stripe", level: 3 })).toBeInTheDocument();
-    expect(within(card("Stripe")).getByText("Sandbox")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "PostgreSQL", level: 3 })).toBeInTheDocument();
+    expect(within(card("Stripe")).getByText("Sandbox")).toBeInTheDocument(); // pack:stripe
     expect(within(card("Clerk")).getByText("Mock")).toBeInTheDocument();
     expect(within(card("PostgreSQL")).getByText("Local server")).toBeInTheDocument();
     expect(screen.getByText("Environment: local")).toBeInTheDocument();
@@ -114,11 +114,11 @@ describe("integrations panel", () => {
 
   it("runs one check and announces the result", async () => {
     render(<IntegrationsPanel />);
-    await userEvent.click(await screen.findByRole("button", { name: "Run check for Stripe" }));
-    expect(api.runIntegrationCheck).toHaveBeenCalledWith("billing", aSignal);
-    const stripe = within(card("Stripe"));
-    expect(stripe.getByText("Passed")).toBeInTheDocument();
-    expect(stripe.getByText("billing ok")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Run check for PostgreSQL" }));
+    expect(api.runIntegrationCheck).toHaveBeenCalledWith("database", aSignal);
+    const postgres = within(card("PostgreSQL"));
+    expect(postgres.getByText("Passed")).toBeInTheDocument();
+    expect(postgres.getByText("database ok")).toBeInTheDocument();
   });
 
   it("labels skipped and unconfirmed outcomes honestly", async () => {
@@ -130,11 +130,11 @@ describe("integrations panel", () => {
     render(<IntegrationsPanel />);
     await userEvent.click(await screen.findByRole("button", { name: "Run all server checks" }));
     expect(await within(card("Clerk")).findByText("Skipped")).toBeInTheDocument();
-    expect(within(card("Stripe")).getByText("Sent (unconfirmed)")).toBeInTheDocument();
-    expect(within(card("Stripe")).getByText("evt123")).toBeInTheDocument();
+    expect(within(card("PostgreSQL")).getByText("Sent (unconfirmed)")).toBeInTheDocument();
+    expect(within(card("PostgreSQL")).getByText("evt123")).toBeInTheDocument();
     expect(api.runIntegrationCheck.mock.calls.map(([key]) => key)).toEqual([
       "database",
-      "billing",
+      "billing", // pack:stripe
       "identity",
     ]);
   });
@@ -183,10 +183,10 @@ describe("integrations panel", () => {
 describe("integrations panel result regions", () => {
   it("puts a check's outcome in the card's live region", async () => {
     render(<IntegrationsPanel />);
-    await userEvent.click(await screen.findByRole("button", { name: "Run check for Stripe" }));
-    const region = card("Stripe").querySelector<HTMLElement>("[aria-live='polite']")!;
+    await userEvent.click(await screen.findByRole("button", { name: "Run check for PostgreSQL" }));
+    const region = card("PostgreSQL").querySelector<HTMLElement>("[aria-live='polite']")!;
     expect(within(region).getByText("Passed")).toBeInTheDocument();
-    expect(within(region).getByText("billing ok")).toBeInTheDocument();
+    expect(within(region).getByText("database ok")).toBeInTheDocument();
   });
 
   it("keeps a failed check's alert out of every live region, and still shows it (WCAG 4.1.3)", async () => {
@@ -209,19 +209,19 @@ describe("integrations panel running checks", () => {
   it("disables every run button while a check runs, and labels the one that started it", async () => {
     const answer = deferred<Check>();
     api.runIntegrationCheck.mockImplementation((key) =>
-      key === "billing" ? answer.promise : Promise.resolve(result(key)),
+      key === "database" ? answer.promise : Promise.resolve(result(key)),
     );
     render(<IntegrationsPanel />);
-    await userEvent.click(await screen.findByRole("button", { name: "Run check for Stripe" }));
-    const checking = screen.getByRole("button", { name: "Checking for Stripe" });
+    await userEvent.click(await screen.findByRole("button", { name: "Run check for PostgreSQL" }));
+    const checking = screen.getByRole("button", { name: "Checking for PostgreSQL" });
     expect(checking).toBeDisabled();
     expect(checking).toHaveTextContent("Checking…");
-    expect(screen.getByRole("button", { name: "Run check for PostgreSQL" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Run check for Clerk" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Run all server checks" })).toBeDisabled();
 
-    await act(async () => answer.resolve(result("billing")));
-    expect(screen.getByRole("button", { name: "Run check for Stripe" })).toBeEnabled();
+    await act(async () => answer.resolve(result("database")));
     expect(screen.getByRole("button", { name: "Run check for PostgreSQL" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Run check for Clerk" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Run all server checks" })).toBeEnabled();
   });
 
@@ -233,7 +233,11 @@ describe("integrations panel running checks", () => {
     render(<IntegrationsPanel />);
     await userEvent.click(await screen.findByRole("button", { name: "Run all server checks" }));
     expect(screen.getByRole("button", { name: "Running checks…" })).toBeDisabled();
-    for (const name of ["PostgreSQL", "Stripe", "Clerk"]) {
+    for (const name of [
+      "PostgreSQL",
+      "Stripe", // pack:stripe
+      "Clerk",
+    ]) {
       expect(screen.getByRole("button", { name: `Run check for ${name}` })).toBeDisabled();
     }
     // Sequential: the next check waits for this one.
@@ -243,7 +247,7 @@ describe("integrations panel running checks", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Run all server checks" })).toBeEnabled());
     expect(api.runIntegrationCheck.mock.calls.map(([key]) => key)).toEqual([
       "database",
-      "billing",
+      "billing", // pack:stripe
       "identity",
     ]);
   });
@@ -252,15 +256,15 @@ describe("integrations panel running checks", () => {
     const answer = deferred<Check>();
     api.runIntegrationCheck.mockReturnValue(answer.promise);
     render(<IntegrationsPanel />);
-    const stripe = await screen.findByRole("button", { name: "Run check for Stripe" });
+    const postgres = await screen.findByRole("button", { name: "Run check for PostgreSQL" });
     const runAll = screen.getByRole("button", { name: "Run all server checks" });
     act(() => {
-      stripe.click();
-      stripe.click();
+      postgres.click();
+      postgres.click();
       runAll.click();
     });
-    expect(api.runIntegrationCheck).toHaveBeenCalledExactlyOnceWith("billing", aSignal);
-    await act(async () => answer.resolve(result("billing")));
+    expect(api.runIntegrationCheck).toHaveBeenCalledExactlyOnceWith("database", aSignal);
+    await act(async () => answer.resolve(result("database")));
     expect(api.runIntegrationCheck).toHaveBeenCalledOnce();
   });
 
@@ -314,7 +318,7 @@ describe("integrations panel running checks", () => {
 
     api.runIntegrationCheck.mockImplementationOnce((_key, readOptions) => untilAborted(readOptions));
     const { unmount } = render(<IntegrationsPanel />);
-    await userEvent.click(await screen.findByRole("button", { name: "Run check for Stripe" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Run check for PostgreSQL" }));
     const check = api.runIntegrationCheck.mock.calls[0]?.[1]?.signal;
     expect(check?.aborted).toBe(false);
     unmount();
@@ -329,10 +333,10 @@ describe("integrations panel running checks", () => {
         <IntegrationsPanel />
       </StrictMode>,
     );
-    await userEvent.click(await screen.findByRole("button", { name: "Run check for Stripe" }));
-    await waitFor(() => expect(api.runIntegrationCheck).toHaveBeenCalledExactlyOnceWith("billing", aSignal));
+    await userEvent.click(await screen.findByRole("button", { name: "Run check for PostgreSQL" }));
+    await waitFor(() => expect(api.runIntegrationCheck).toHaveBeenCalledExactlyOnceWith("database", aSignal));
     expect(api.runIntegrationCheck.mock.calls[0]?.[1]?.signal?.aborted).toBe(false);
-    expect(await within(card("Stripe")).findByText("billing ok")).toBeInTheDocument();
+    expect(await within(card("PostgreSQL")).findByText("database ok")).toBeInTheDocument();
   });
 
   it("sends every check of Run all in Strict Mode", async () => {
@@ -345,11 +349,11 @@ describe("integrations panel running checks", () => {
     expect(await within(card("Clerk")).findByText("identity ok")).toBeInTheDocument();
     expect(api.runIntegrationCheck.mock.calls.map(([key]) => key)).toEqual([
       "database",
-      "billing",
+      "billing", // pack:stripe
       "identity",
     ]);
     expect(within(card("PostgreSQL")).getByText("database ok")).toBeInTheDocument();
-    expect(within(card("Stripe")).getByText("billing ok")).toBeInTheDocument();
+    expect(within(card("Stripe")).getByText("billing ok")).toBeInTheDocument(); // pack:stripe
   });
 
   // A cleanup does not always mean the mount is gone: a Fast Refresh in development, or a page that Next.js keeps
@@ -362,32 +366,32 @@ describe("integrations panel running checks", () => {
       </Activity>
     );
     const { rerender } = render(panel("visible"));
-    await userEvent.click(await screen.findByRole("button", { name: "Run check for Stripe" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Run check for PostgreSQL" }));
     const signal = api.runIntegrationCheck.mock.calls[0]?.[1]?.signal;
     expect(signal?.aborted).toBe(false);
 
     rerender(panel("hidden"));
     expect(signal?.aborted).toBe(true);
     rerender(panel("visible"));
-    const button = await screen.findByRole("button", { name: "Run check for Stripe" });
+    const button = await screen.findByRole("button", { name: "Run check for PostgreSQL" });
     await waitFor(() => expect(button).toBeEnabled());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     expect(screen.queryByRole("alert")).toBeNull();
 
     await userEvent.click(button);
-    expect(await within(card("Stripe")).findByText("billing ok")).toBeInTheDocument();
+    expect(await within(card("PostgreSQL")).findByText("database ok")).toBeInTheDocument();
     expect(api.runIntegrationCheck.mock.calls[1]?.[1]?.signal?.aborted).toBe(false);
   });
 
   it("goes on with the other checks when one fails, and shows the failure on its own card", async () => {
     api.runIntegrationCheck.mockImplementation(async (key) => {
-      if (key === "billing") throw new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Stripe is down.", null);
+      if (key === "database") throw new ApiError(503, "DEPENDENCY_UNAVAILABLE", "PostgreSQL is down.", null);
       return result(key);
     });
     render(<IntegrationsPanel />);
     await userEvent.click(await screen.findByRole("button", { name: "Run all server checks" }));
-    expect(await within(card("Stripe")).findByRole("alert")).toHaveTextContent("Stripe is down.");
-    expect(within(card("PostgreSQL")).getByText("database ok")).toBeInTheDocument();
+    expect(await within(card("PostgreSQL")).findByRole("alert")).toHaveTextContent("PostgreSQL is down.");
+    expect(within(card("Stripe")).getByText("billing ok")).toBeInTheDocument(); // pack:stripe
     expect(within(card("Clerk")).getByText("identity ok")).toBeInTheDocument();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Run all server checks" })).toBeEnabled();
@@ -399,16 +403,16 @@ describe("integrations panel keyboard focus while a check runs", () => {
   type Check = Schemas["IntegrationCheck"];
 
   it.each<[string, (answer: ReturnType<typeof deferred<Check>>) => void]>([
-    ["passes", (answer) => answer.resolve(result("billing"))],
+    ["passes", (answer) => answer.resolve(result("database"))],
     [
       "fails",
-      (answer) => answer.reject(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Stripe is down.", null)),
+      (answer) => answer.reject(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "PostgreSQL is down.", null)),
     ],
   ])("returns focus to Run check when the check %s", async (_case, settle) => {
     const answer = deferred<Check>();
     api.runIntegrationCheck.mockReturnValueOnce(answer.promise);
     render(<IntegrationsPanel />);
-    const button = await screen.findByRole("button", { name: "Run check for Stripe" });
+    const button = await screen.findByRole("button", { name: "Run check for PostgreSQL" });
     await userEvent.click(button);
     expect(button).toBeDisabled();
     dropFocusToPage();

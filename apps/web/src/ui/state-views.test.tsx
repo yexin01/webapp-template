@@ -29,12 +29,12 @@ describe("state views", () => {
   });
 
   it("sends the visitor back to the page they were on, query string included, as a relative path (SEC-14)", () => {
-    navigation.pathname = "/billing";
-    window.history.replaceState(null, "", "/billing?from=portal");
+    navigation.pathname = "/integrations";
+    window.history.replaceState(null, "", "/integrations?from=menu");
     render(<ErrorState error={new ApiError(401, "UNAUTHENTICATED", "x", null)} />);
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute(
       "href",
-      "/sign-in?redirect_url=%2Fbilling%3Ffrom%3Dportal",
+      "/sign-in?redirect_url=%2Fintegrations%3Ffrom%3Dmenu",
     );
   });
 
@@ -83,6 +83,7 @@ describe("state views", () => {
     expect(screen.getByRole("alert")).not.toHaveTextContent("Reference");
   });
 
+  // pack:stripe:start
   it("offers the plans, and no retry, for a feature that needs Pro", () => {
     const onRetry = vi.fn();
     render(
@@ -97,6 +98,7 @@ describe("state views", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
   });
+  // pack:stripe:end
 
   it("offers nothing to do for a refusal that retrying or signing in cannot change", () => {
     render(<ErrorState error={new ApiError(403, "FORBIDDEN", "No.", null)} onRetry={vi.fn()} />);

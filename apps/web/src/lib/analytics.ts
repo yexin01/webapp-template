@@ -16,9 +16,9 @@ import { SENSITIVE_QUERY_PARAMETERS, stripQuery } from "./redact"; // pack:posth
  * `track("name", { property })` where it happens.
  */
 export const ANALYTICS_EVENTS = {
-  upgrade_clicked: ["plan"],
-  paywall_viewed: ["feature"],
-  billing_portal_clicked: [],
+  upgrade_clicked: ["plan"], // pack:stripe
+  paywall_viewed: ["feature"], // pack:stripe
+  billing_portal_clicked: [], // pack:stripe
   integration_test_sent: ["source"],
 } as const satisfies Record<string, readonly string[]>;
 
@@ -191,7 +191,7 @@ function allowlistEvent(event: CaptureResult): CaptureResult | null {
  * Runs on every event just before it is sent (`before_send`). The SDK adds
  * URLs on its own — the session's entry URL and referrer on every event, the
  * first-seen URL and referrer as person properties on $identify — and query
- * strings and fragments can carry tokens (Clerk tickets, Stripe session IDs).
+ * strings and fragments can carry tokens (Clerk tickets, session IDs).
  * Each URL-like value in properties, $set, and $set_once keeps only its
  * origin and path, and denylisted keys are dropped there too.
  */

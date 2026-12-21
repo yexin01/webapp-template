@@ -134,7 +134,7 @@ describe("sandbox run (E2E_SANDBOX=1)", () => {
           "E2E_CLERK_USER_EMAIL=someone+clerk_test@example.com",
           "E2E_SANDBOX=1",
           "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/app",
-          "STRIPE_SECRET_KEY=sk_test_from_file",
+          "STRIPE_SECRET_KEY=sk_test_from_file", // pack:stripe
           "LLM_API_KEY=from_file", // pack:llm
           "APP_ENV=local",
         ].join("\n"),

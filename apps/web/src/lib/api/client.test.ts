@@ -2,7 +2,7 @@ import { expectTypeOf } from "vitest";
 
 import {
   createApiClient,
-  isAllowedRedirect,
+  isAllowedRedirect, // pack:stripe
   PROVIDER_TIMEOUT_MS,
   REQUEST_TIMEOUT_MS,
   sessionOf,
@@ -92,10 +92,10 @@ describe("api client", () => {
   });
 
   it.each([
-    ["a read", (api: ApiClient) => api.billingStatus()],
-    ["a call that waits on a provider", (api: ApiClient) => api.startCheckout("pro_monthly", "key-12345678")],
+    ["a read", (api: ApiClient) => api.integrations()],
+    ["a call that waits on a provider", (api: ApiClient) => api.runIntegrationCheck("database")],
   ])("lets the browser attach the page's own cookies, and no other origin's, to %s", async (_label, call) => {
-    const fetchMock = mockFetch(200, { url: "https://checkout.stripe.com/c/pay/cs_test_1" });
+    const fetchMock = mockFetch(200, { key: "database" });
     await call(createApiClient(async () => "t"));
     const request = sentRequest(fetchMock);
     expect(new URL(request.url).origin).toBe(window.location.origin);
@@ -131,13 +131,13 @@ describe("api client", () => {
     const api = createApiClient(async () => null);
     await api.listProjects(null);
     await api.listProjects(null, null);
-    await api.entitlement(null);
-    await api.proInsight(null);
+    await api.entitlement(null); // pack:stripe
+    await api.proInsight(null); // pack:stripe
     expect(requestedUrls).toEqual([
       "/api/v1/projects?limit=20",
       "/api/v1/projects?limit=20",
-      "/api/v1/entitlement",
-      "/api/v1/pro/insight",
+      "/api/v1/entitlement", // pack:stripe
+      "/api/v1/pro/insight", // pack:stripe
     ]);
   });
 
@@ -152,6 +152,7 @@ describe("api client", () => {
     expect(sentRequest(fetchMock).method).toBe("DELETE");
   });
 
+  // pack:stripe:start
   it("sends an idempotency key on checkout", async () => {
     const fetchMock = mockFetch(200, { url: "https://checkout.stripe.com/x" });
     await createApiClient(async () => "t").startCheckout("pro_yearly", "key-12345678");
@@ -162,6 +163,7 @@ describe("api client", () => {
     expect(request.headers.get("Content-Type")).toBe("application/json");
     expect(await request.text()).toBe(JSON.stringify({ plan: "pro_yearly" }));
   });
+  // pack:stripe:end
 
   it.each([
     ["personal", null, "/api/v1/projects"],
@@ -176,6 +178,7 @@ describe("api client", () => {
     expect(await request.text()).toBe(JSON.stringify({ name: "Alpha" }));
   });
 
+  // pack:stripe:start
   it("normalizes problem responses", async () => {
     mockFetch(403, {
       type: "about:blank",
@@ -195,6 +198,7 @@ describe("api client", () => {
     expect((error as ApiError).requestId).toBe("req1");
     expect(presentError(error).action).toBe("upgrade");
   });
+  // pack:stripe:end
 
   it.each([
     ["a non-JSON body", "Bad gateway"],
@@ -202,7 +206,7 @@ describe("api client", () => {
   ])("maps an error with %s to HTTP_ERROR without echoing it", async (_label, body) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body, { status: 502 })));
     const error = await createApiClient(async () => "t")
-      .billingStatus()
+      .me()
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(502);
@@ -229,11 +233,11 @@ describe("api client", () => {
 
   it.each([
     [422, "VALIDATION_FAILED", "Check your input", "none"],
-    // Not about what was typed: the state changed (BILL-07), or the request itself was refused.
+    // Not about what was typed: the state changed, or the request itself was refused.
     [409, "CONFLICT", "Could not complete this", "retry"],
     [400, "INVALID_REQUEST", "Request not accepted", "retry"],
   ] as const)("presents %i %s as %s", (status, code, title, action) => {
-    const message = "You already have Pro. Manage your plan from the billing page.";
+    const message = "This project already exists. Open it from the dashboard.";
     expect(presentError(new ApiError(status, code, message, null))).toEqual({ title, message, action });
   });
 
@@ -351,12 +355,12 @@ describe("api client", () => {
       );
     respond({ "X-Request-ID": id });
     const api = createApiClient(async () => "t");
-    const error = await api.billingStatus().catch((e: unknown) => e);
+    const error = await api.me().catch((e: unknown) => e);
     expect(error).toMatchObject({ status: 502, code: "HTTP_ERROR", requestId: id });
     expect((error as ApiError).message).not.toContain("Bad gateway");
     // An ID that is not the shape the API assigns is not taken.
     respond({ "X-Request-ID": "<script>alert(1)</script>" });
-    await expect(api.billingStatus()).rejects.toMatchObject({ code: "HTTP_ERROR", requestId: null });
+    await expect(api.me()).rejects.toMatchObject({ code: "HTTP_ERROR", requestId: null });
     // A problem without an ID of its own takes the header's.
     const noId = problemBody(500, "INTERNAL_ERROR", "An unexpected error occurred.", { request_id: null });
     await expect(rejectedWith(500, noId, { "X-Request-ID": id })).resolves.toMatchObject({ requestId: id });
@@ -377,14 +381,14 @@ describe("api client", () => {
   it.each([
     ["an HTML page", "<!doctype html><title>Proxy</title>", "text/html"],
     ["an empty body", "", "application/json"],
-    ["malformed JSON", '{"plan": "pro"', "application/json"],
+    ["malformed JSON", '{"user_id": "u1"', "application/json"],
   ])("rejects a success response with %s instead of resolving it as data", async (_label, body, type) => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(new Response(body, { status: 200, headers: { "content-type": type } })),
     );
     const error = await createApiClient(async () => "t")
-      .billingStatus()
+      .me()
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(200);
@@ -409,7 +413,7 @@ describe("api client", () => {
           });
           resolve(new Response(body, { status: 200, headers: json }));
         } else if (typeof stage === "number") {
-          const body = JSON.stringify({ url: "https://checkout.stripe.com/c/pay/cs_test_1" });
+          const body = JSON.stringify({ key: "database", outcome: "passed" });
           setTimeout(() => resolve(new Response(body, { status: 200, headers: json })), stage);
         }
       });
@@ -422,7 +426,7 @@ describe("api client", () => {
   ] as const)("times out when %s", async (_label, stage) => {
     vi.stubGlobal("fetch", fetchAnswering(stage));
     const error = await createApiClient(async () => "t", { timeoutMs: 20 })
-      .billingStatus()
+      .me()
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).code).toBe("TIMEOUT");
@@ -485,13 +489,13 @@ describe("api client", () => {
     });
 
     it("sends the same body and idempotency key again for a write", async () => {
-      const fetchMock = answers(unauthenticated, () => ok({ url: "https://checkout.stripe.com/x" }));
-      await createApiClient(tokens(OLD, FRESH)).startCheckout("pro_yearly", "key-12345678");
+      const fetchMock = answers(unauthenticated, () => ok({ id: "p1", name: "Alpha" }));
+      await createApiClient(tokens(OLD, FRESH)).createProject(null, "Alpha", "key-12345678");
       const [first, second] = [sentRequest(fetchMock, 0), sentRequest(fetchMock, 1)];
       expect(second.method).toBe("POST");
       expect(second.headers.get("Idempotency-Key")).toBe("key-12345678");
-      expect(await first.text()).toBe(JSON.stringify({ plan: "pro_yearly" }));
-      expect(await second.text()).toBe(JSON.stringify({ plan: "pro_yearly" }));
+      expect(await first.text()).toBe(JSON.stringify({ name: "Alpha" }));
+      expect(await second.text()).toBe(JSON.stringify({ name: "Alpha" }));
     });
 
     it("gives up after one retry: a second 401 is the sign-in error", async () => {
@@ -551,8 +555,8 @@ describe("api client", () => {
       ],
       [
         "a call that waits on a provider",
-        (api) => api.startCheckout("pro_monthly", "key-12345678"),
-        () => ok({ url: "https://checkout.stripe.com/x" }),
+        (api) => api.runIntegrationCheck("database"),
+        () => ok({ key: "database", outcome: "passed" }),
       ],
     ];
 
@@ -678,10 +682,11 @@ describe("api client", () => {
     // Answers after 80 ms: past the default deadline, within the provider deadline.
     vi.stubGlobal("fetch", fetchAnswering(80));
     const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
-    await expect(api.startCheckout("pro_monthly", "key-12345678")).resolves.toEqual({
-      url: "https://checkout.stripe.com/c/pay/cs_test_1",
+    await expect(api.runIntegrationCheck("database")).resolves.toEqual({
+      key: "database",
+      outcome: "passed",
     });
-    await expect(api.billingStatus()).rejects.toMatchObject({ code: "TIMEOUT" });
+    await expect(api.me()).rejects.toMatchObject({ code: "TIMEOUT" });
   });
 
   it("combines the caller's signal with the deadline", async () => {
@@ -705,16 +710,16 @@ describe("api client", () => {
     /** Every GET the client offers, with a signal last. */
     const reads: [string, Read][] = [
       ["me", (api, readOptions) => api.me(readOptions)],
-      ["entitlement", (api, readOptions) => api.entitlement(null, readOptions)],
-      ["entitlement of an organization", (api, readOptions) => api.entitlement("org_1", readOptions)],
+      ["entitlement", (api, readOptions) => api.entitlement(null, readOptions)], // pack:stripe
+      ["entitlement of an organization", (api, readOptions) => api.entitlement("org_1", readOptions)], // pack:stripe
       ["listProjects", (api, readOptions) => api.listProjects(null, null, readOptions)],
       [
         "listProjects of an organization",
         (api, readOptions) => api.listProjects("org_1", "cursor", readOptions),
       ],
-      ["billingStatus", (api, readOptions) => api.billingStatus(readOptions)],
-      ["proInsight", (api, readOptions) => api.proInsight(null, readOptions)],
-      ["proInsight of an organization", (api, readOptions) => api.proInsight("org_1", readOptions)],
+      ["billingStatus", (api, readOptions) => api.billingStatus(readOptions)], // pack:stripe
+      ["proInsight", (api, readOptions) => api.proInsight(null, readOptions)], // pack:stripe
+      ["proInsight of an organization", (api, readOptions) => api.proInsight("org_1", readOptions)], // pack:stripe
       ["diagnosticsAccess", (api, readOptions) => api.diagnosticsAccess(readOptions)],
       ["integrations", (api, readOptions) => api.integrations(readOptions)],
     ];
@@ -755,7 +760,7 @@ describe("api client", () => {
       vi.stubGlobal("fetch", fetchAnswering("headers-only"));
       const controller = new AbortController();
       const pending = api()
-        .billingStatus({ signal: controller.signal })
+        .me({ signal: controller.signal })
         .catch((e: unknown) => e);
       await new Promise((resolve) => setTimeout(resolve, 20));
       controller.abort();
@@ -922,9 +927,9 @@ describe("api client", () => {
     it("sends the same request with or without the option", async () => {
       const fetchMock = mockFetch(200, {});
       const client = api();
-      await client.runIntegrationCheck("billing");
-      await client.runIntegrationCheck("billing", {});
-      await client.runIntegrationCheck("billing", { signal: new AbortController().signal });
+      await client.runIntegrationCheck("database");
+      await client.runIntegrationCheck("database", {});
+      await client.runIntegrationCheck("database", { signal: new AbortController().signal });
       const shape = (request: Request) => ({
         url: request.url,
         method: request.method,
@@ -945,14 +950,16 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
   it("returns the contract's response types", () => {
     type Result<K extends keyof ApiClient> = Awaited<ReturnType<ApiClient[K]>>;
     expectTypeOf<Result<"me">>().toEqualTypeOf<Schemas["Me"]>();
-    expectTypeOf<Result<"entitlement">>().toEqualTypeOf<Schemas["Entitlement"]>();
+    expectTypeOf<Result<"entitlement">>().toEqualTypeOf<Schemas["Entitlement"]>(); // pack:stripe
     expectTypeOf<Result<"listProjects">>().toEqualTypeOf<Schemas["ProjectPage"]>();
     expectTypeOf<Result<"createProject">>().toEqualTypeOf<Schemas["Project"]>();
     expectTypeOf<Result<"deleteProject">>().toEqualTypeOf<void>();
+    // pack:stripe:start
     expectTypeOf<Result<"billingStatus">>().toEqualTypeOf<Schemas["BillingStatus"]>();
     expectTypeOf<Result<"startCheckout">>().toEqualTypeOf<Schemas["Redirect"]>();
     expectTypeOf<Result<"openPortal">>().toEqualTypeOf<Schemas["Redirect"]>();
     expectTypeOf<Result<"proInsight">>().toEqualTypeOf<Schemas["ProInsight"]>();
+    // pack:stripe:end
     expectTypeOf<Result<"llmCheck">>().toEqualTypeOf<Schemas["LLMCheck"]>(); // pack:llm
     expectTypeOf<Result<"diagnosticsAccess">>().toEqualTypeOf<Schemas["DiagnosticsAccess"]>();
     expectTypeOf<Result<"integrations">>().toEqualTypeOf<Schemas["IntegrationsReport"]>();
@@ -962,12 +969,14 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
   it("takes an optional signal last on every read", () => {
     type Args<K extends keyof ApiClient> = Parameters<ApiClient[K]>;
     expectTypeOf<Args<"me">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
-    expectTypeOf<Args<"entitlement">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>();
+    expectTypeOf<Args<"entitlement">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>(); // pack:stripe
     expectTypeOf<Args<"listProjects">>().toEqualTypeOf<
       [orgId: string | null, cursor?: string | null, readOptions?: ReadOptions]
     >();
+    // pack:stripe:start
     expectTypeOf<Args<"billingStatus">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"proInsight">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>();
+    // pack:stripe:end
     expectTypeOf<Args<"diagnosticsAccess">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"integrations">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<ReadOptions>().toEqualTypeOf<{ signal?: AbortSignal }>();
@@ -1000,13 +1009,14 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
       // @ts-expect-error -- method not defined for this path
       void client.DELETE("/api/v1/me");
       // @ts-expect-error -- required path parameter missing
-      void client.GET("/api/v1/orgs/{org_id}/entitlement");
+      void client.GET("/api/v1/orgs/{org_id}/projects");
       // @ts-expect-error -- misspelled path parameter
-      void client.GET("/api/v1/orgs/{org_id}/entitlement", { params: { path: { orgId: "o" } } });
+      void client.GET("/api/v1/orgs/{org_id}/projects", { params: { path: { orgId: "o" } } });
       // @ts-expect-error -- misspelled query parameter
       void client.GET("/api/v1/projects", { params: { query: { limt: 20 } } });
       // @ts-expect-error -- query parameter of the wrong type
       void client.GET("/api/v1/projects", { params: { query: { limit: "20" } } });
+      // pack:stripe:start
       void client.POST("/api/v1/billing/checkout", {
         params: { header: { "Idempotency-Key": "k" } },
         // @ts-expect-error -- plan outside the contract's enum
@@ -1014,6 +1024,7 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
       });
       // @ts-expect-error -- required Idempotency-Key header missing
       void client.POST("/api/v1/billing/checkout", { body: { plan: "pro_monthly" } });
+      // pack:stripe:end
       // @ts-expect-error -- request body missing
       void client.POST("/api/v1/projects", {});
       void client.GET("/api/v1/me").then(({ data }) => {
@@ -1064,6 +1075,7 @@ describe("submission keys (API-05)", () => {
   });
 });
 
+// pack:stripe:start
 describe("redirect allowlist", () => {
   const origin = "http://localhost:3000";
   it.each([
@@ -1109,3 +1121,4 @@ describe("redirect allowlist", () => {
     });
   });
 });
+// pack:stripe:end

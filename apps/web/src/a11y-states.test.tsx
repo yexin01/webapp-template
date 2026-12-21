@@ -1,7 +1,7 @@
 import { configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing";
+import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
 import { IntegrationsPanel } from "@/features/integrations";
 import { LlmCheck } from "@/features/llm"; // pack:llm
 import { ProjectsPanel } from "@/features/projects";
@@ -25,12 +25,14 @@ const api = vi.hoisted(() => ({
   llmCheck: vi.fn(), // pack:llm
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
+  // pack:stripe:start
   entitlement: vi.fn(),
   billingStatus: vi.fn(),
   syncBilling: vi.fn(),
   startCheckout: vi.fn(),
   openPortal: vi.fn(),
   proInsight: vi.fn(),
+  // pack:stripe:end
 }));
 const sendTestError = vi.hoisted(() => vi.fn()); // pack:sentry
 /** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
@@ -109,7 +111,7 @@ const unavailable = new ApiError(
 );
 const signedOut = new ApiError(401, "UNAUTHENTICATED", "Token expired.", null);
 const forbidden = new ApiError(403, "FORBIDDEN", "You may not do this.", null);
-const needsPro = new ApiError(403, "ENTITLEMENT_REQUIRED", "This feature requires the Pro plan.", null);
+const needsPro = new ApiError(403, "ENTITLEMENT_REQUIRED", "This feature requires the Pro plan.", null); // pack:stripe
 
 // pack:llm:start
 const connected: Schemas["LLMCheck"] = {
@@ -125,7 +127,7 @@ const report: Schemas["IntegrationsReport"] = {
   environment: "local",
   integrations: [
     { key: "database", name: "PostgreSQL", mode: "local", details: ["Local server"] },
-    { key: "billing", name: "Stripe", mode: "sandbox", details: ["Pro prices configured: monthly, yearly"] },
+    { key: "billing", name: "Stripe", mode: "sandbox", details: ["Pro prices configured: monthly, yearly"] }, // pack:stripe
     { key: "identity", name: "Clerk", mode: "mock", details: ["Not configured"] },
   ],
 };
@@ -143,6 +145,7 @@ const checkResult = (
   ...patch,
 });
 
+// pack:stripe:start
 const free: Schemas["BillingStatus"] = {
   plan: "free",
   state: "none",
@@ -160,6 +163,7 @@ const pro: Schemas["BillingStatus"] = {
   current_period_end: "2026-11-15T00:00:00Z",
   checkout_blocked: "already_pro",
 };
+// pack:stripe:end
 
 beforeEach(() => {
   world.clerk = { loaded: true, status: "ready" };
@@ -178,6 +182,7 @@ beforeEach(() => {
   api.runIntegrationCheck
     .mockReset()
     .mockImplementation(async (key: Schemas["IntegrationKey"]) => checkResult(key));
+  // pack:stripe:start
   api.entitlement.mockReset().mockResolvedValue({ context: "personal", plan: "free" });
   api.billingStatus.mockReset().mockResolvedValue(free);
   api.syncBilling.mockReset().mockResolvedValue(free);
@@ -186,6 +191,7 @@ beforeEach(() => {
   api.proInsight
     .mockReset()
     .mockResolvedValue({ message: "Your usage is steady.", generated_at: "2026-10-01T12:00:00Z" });
+  // pack:stripe:end
   sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true }); // pack:sentry
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
@@ -328,6 +334,7 @@ describe("projects panel", () => {
         return container;
       },
     ],
+    // pack:stripe:start
     [
       "the first page failed: Pro needed",
       async () => {
@@ -337,6 +344,7 @@ describe("projects panel", () => {
         return container;
       },
     ],
+    // pack:stripe:end
     [
       "a field error: no name",
       async () => {
@@ -548,7 +556,7 @@ describe("LLM check", () => {
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);
-    await screen.findByRole("heading", { name: "Stripe", level: 3 });
+    await screen.findByRole("heading", { name: "PostgreSQL", level: 3 });
     return container;
   };
 
@@ -594,27 +602,41 @@ describe("integrations panel", () => {
     [
       "every kind of outcome",
       async () => {
-        api.runIntegrationCheck.mockImplementation(async (key: Schemas["IntegrationKey"]) =>
-          key === "database"
-            ? checkResult(key)
-            : key === "billing"
-              ? checkResult(key, { outcome: "skipped", summary: "Billing is mocked." })
-              : checkResult(key, { outcome: "failed", error_code: "auth_failed", reference: "ref_1" }),
-        );
+        api.runIntegrationCheck.mockImplementation(async (key: Schemas["IntegrationKey"]) => {
+          if (key === "database") return checkResult(key);
+          // pack:stripe:start
+          if (key === "billing") {
+            return checkResult(key, { outcome: "skipped", summary: "Billing is mocked." });
+          }
+          // pack:stripe:end
+          return checkResult(key, { outcome: "failed", error_code: "auth_failed", reference: "ref_1" });
+        });
         const container = await loaded();
         await user().click(screen.getByRole("button", { name: "Run all server checks" }));
         await screen.findByText("Failed");
-        expect(screen.getByText("Skipped")).toBeInTheDocument();
+        expect(screen.getByText("Skipped")).toBeInTheDocument(); // pack:stripe
         expect(screen.getByText("Passed")).toBeInTheDocument();
+        return container;
+      },
+    ],
+    [
+      "a skipped check",
+      async () => {
+        api.runIntegrationCheck.mockResolvedValue(
+          checkResult("database", { outcome: "skipped", summary: "The database is not configured." }),
+        );
+        const container = await loaded();
+        await user().click(screen.getByRole("button", { name: "Run check for PostgreSQL" }));
+        await screen.findByText("Skipped");
         return container;
       },
     ],
     [
       "an unconfirmed send",
       async () => {
-        api.runIntegrationCheck.mockResolvedValue(checkResult("billing", { outcome: "sent" }));
+        api.runIntegrationCheck.mockResolvedValue(checkResult("database", { outcome: "sent" }));
         const container = await loaded();
-        await user().click(screen.getByRole("button", { name: "Run check for Stripe" }));
+        await user().click(screen.getByRole("button", { name: "Run check for PostgreSQL" }));
         await screen.findByText("Sent (unconfirmed)");
         return container;
       },
@@ -624,7 +646,7 @@ describe("integrations panel", () => {
       async () => {
         api.runIntegrationCheck.mockRejectedValue(new ApiError(429, "RATE_LIMITED", "Slow down.", null));
         const container = await loaded();
-        await user().click(screen.getByRole("button", { name: "Run check for Stripe" }));
+        await user().click(screen.getByRole("button", { name: "Run check for PostgreSQL" }));
         await screen.findByRole("alert");
         return container;
       },
@@ -725,22 +747,22 @@ describe("workspace", () => {
       },
     ],
     [
-      "the personal workspace on the Free plan",
+      "the personal workspace",
       async () => {
         const { container } = render(<Workspace />);
         await screen.findByText("Alpha");
-        await screen.findByText("Free");
+        await screen.findByText("Free"); // pack:stripe
         return container;
       },
     ],
     [
-      "an organization on the Pro plan",
+      "an organization's workspace",
       async () => {
         world.organization = { id: "org_1", name: "Acme" };
-        api.entitlement.mockResolvedValue({ context: "organization", plan: "pro" });
+        api.entitlement.mockResolvedValue({ context: "organization", plan: "pro" }); // pack:stripe
         const { container } = render(<Workspace />);
         await screen.findByRole("heading", { name: "Acme", level: 1 });
-        await screen.findByText("Pro");
+        await screen.findByText("Pro"); // pack:stripe
         return container;
       },
     ],
@@ -756,6 +778,7 @@ describe("workspace", () => {
       },
     ],
     // pack:llm:end
+    // pack:stripe:start
     [
       "the plan lookup failed",
       async () => {
@@ -766,9 +789,11 @@ describe("workspace", () => {
         return container;
       },
     ],
+    // pack:stripe:end
   ]);
 });
 
+// pack:stripe:start
 describe("billing", () => {
   const status = (patch: Partial<Schemas["BillingStatus"]>, base = free) => ({ ...base, ...patch });
   /** The billing page once the server has answered with `answer`. */
@@ -957,3 +982,4 @@ describe("billing", () => {
     ]);
   });
 });
+// pack:stripe:end

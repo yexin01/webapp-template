@@ -23,7 +23,7 @@ const repoRoot = path.resolve(webDir, "../..");
 const isDev = process.env.NODE_ENV !== "production";
 // One repository-root .env serves both apps (see .env.example). This loader copies
 // only the variables the web app reads (env.server.ts), so a local run never gives
-// API secrets such as STRIPE_SECRET_KEY and DATABASE_URL to the web process. On
+// API secrets such as DATABASE_URL to the web process. On
 // Vercel the platform sets the process environment, and one project gives every
 // service every variable (docs/deployment.md). `pnpm build:check` sets SKIP_ROOT_ENV_FILE so that
 // its build is the same on every machine whatever the .env holds.
@@ -123,7 +123,7 @@ function nextConfig(phase: string): NextConfig {
       NEXT_PUBLIC_ANALYTICS_ENABLED: String(env.analytics.enabled), // pack:posthog
       NEXT_PUBLIC_ERROR_REPORTING_ENABLED: String(env.errorReporting.enabled), // pack:sentry
       NEXT_PUBLIC_APP_ENV: env.appEnv,
-      NEXT_PUBLIC_STRIPE_CUSTOM_DOMAIN: env.stripeCustomDomain ?? "",
+      NEXT_PUBLIC_STRIPE_CUSTOM_DOMAIN: env.stripeCustomDomain ?? "", // pack:stripe
       // Origins, not secrets: src/proxy.ts reads them where it may not read the server-only variables they come from.
       NEXT_PUBLIC_CLERK_AUTHORIZED_PARTIES: env.clerkAuthorizedParties.join(","),
       // Clerk's public key, read by src/proxy.ts for the same reason. Only the proxy references it, so no browser bundle has it.

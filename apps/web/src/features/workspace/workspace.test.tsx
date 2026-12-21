@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { type Schemas } from "@/lib/api/client";
-import { ApiError } from "@/lib/api/errors";
+import { ApiError } from "@/lib/api/errors"; // pack:stripe
 import { CLERK_LOAD_BACKSTOP_MS } from "@/lib/use-resource";
 
 import { Workspace } from "./workspace";
@@ -15,11 +15,12 @@ const auth = vi.hoisted(() => ({ isLoaded: true, userId: "user_a" as string | nu
 // change when a multi-session browser switches to another account.
 const getToken = vi.hoisted(() => async () => `token-for-${auth.userId}`);
 const server = vi.hoisted(() => ({
-  plans: { user_a: "pro", user_b: "free" } as Record<string, "pro" | "free">,
   projects: { user_a: [], user_b: [] } as Record<string, Project[]>,
   // What the API says the caller may do; it is all that decides what the page offers.
   can: { create: true, delete: true },
   listCalls: [] as string[],
+  // pack:stripe:start
+  plans: { user_a: "pro", user_b: "free" } as Record<string, "pro" | "free">,
   entitlementCalls: 0,
   // What the API says about an organization's plan (otherwise the user's own), and a lookup that fails.
   orgPlans: {} as Record<string, "pro" | "free">,
@@ -28,6 +29,7 @@ const server = vi.hoisted(() => ({
   holdEntitlement: {} as Record<string, Promise<void>>,
   // The signal each plan lookup was given, in order.
   entitlementSignals: [] as (AbortSignal | undefined)[],
+  // pack:stripe:end
 }));
 // What Clerk says about the active organization and the user's role there.
 const clerk = vi.hoisted(() => ({
@@ -53,6 +55,7 @@ vi.mock("@/lib/api/client", async (importOriginal) => {
     createApiClient: (token: () => Promise<string | null>) => {
       const caller = async () => ((await token()) ?? "").replace("token-for-", "") as User;
       return {
+        // pack:stripe:start
         entitlement: async (orgId: string | null, readOptions?: { signal?: AbortSignal }) => {
           server.entitlementCalls += 1;
           server.entitlementSignals.push(readOptions?.signal);
@@ -61,6 +64,7 @@ vi.mock("@/lib/api/client", async (importOriginal) => {
           if (server.entitlementFails) throw new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", null);
           return { plan: (orgId !== null && server.orgPlans[orgId]) || server.plans[user] };
         },
+        // pack:stripe:end
         listProjects: async () => {
           const user = await caller();
           server.listCalls.push(user);
@@ -86,11 +90,13 @@ beforeEach(() => {
   clerk.membership = null;
   server.can = { create: true, delete: true };
   server.listCalls = [];
+  // pack:stripe:start
   server.entitlementCalls = 0;
   server.orgPlans = {};
   server.entitlementFails = false;
   server.holdEntitlement = {};
   server.entitlementSignals = [];
+  // pack:stripe:end
   server.projects = {
     user_a: [
       {
@@ -134,7 +140,7 @@ describe("workspace", () => {
   it("shows nothing of the previous user's after a Clerk account switch", async () => {
     const { rerender } = render(<Workspace />);
     expect(await screen.findByText("A's secret project")).toBeInTheDocument();
-    expect(await screen.findByText("Pro")).toBeInTheDocument();
+    expect(await screen.findByText("Pro")).toBeInTheDocument(); // pack:stripe
     // User A also creates a project, which the panel keeps in local state.
     await userEvent.type(screen.getByLabelText("New project name"), "A's new project");
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
@@ -145,15 +151,16 @@ describe("workspace", () => {
     rerender(<Workspace />);
     expect(screen.queryByText("A's secret project")).toBeNull();
     expect(screen.queryByText("A's new project")).toBeNull();
-    expect(screen.queryByText("Pro")).toBeNull();
+    expect(screen.queryByText("Pro")).toBeNull(); // pack:stripe
 
     expect(await screen.findByText("No projects yet")).toBeInTheDocument();
-    expect(await screen.findByText("Free")).toBeInTheDocument();
+    expect(await screen.findByText("Free")).toBeInTheDocument(); // pack:stripe
     await waitFor(() => expect(server.listCalls).toEqual(["user_a", "user_b"]));
     expect(screen.queryByText("A's secret project")).toBeNull();
     expect(screen.queryByText("A's new project")).toBeNull();
   });
 
+  // pack:stripe:start
   it("shows nothing of the previous organization's plan after an organization switch", async () => {
     clerk.organization = { id: "org_a", name: "Acme" };
     server.orgPlans = { org_a: "pro", org_b: "free" };
@@ -198,6 +205,7 @@ describe("workspace", () => {
     expect(screen.queryByText("Pro")).toBeNull();
     expect(await screen.findByText("A's secret project")).toBeInTheDocument();
   });
+  // pack:stripe:end
 
   it("offers a reload instead of loading forever when Clerk never loads (§16.4)", () => {
     vi.useFakeTimers();
@@ -213,7 +221,7 @@ describe("workspace", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("Sign-in unavailable");
       act(() => screen.getByRole("button", { name: "Try again" }).click());
       expect(reloadPage).toHaveBeenCalledOnce();
-      expect(server.entitlementCalls).toBe(0);
+      expect(server.entitlementCalls).toBe(0); // pack:stripe
     } finally {
       vi.useRealTimers();
       vi.restoreAllMocks();
@@ -229,9 +237,9 @@ describe("workspace", () => {
     auth.userId = "user_a";
     rerender(<Workspace />);
     expect(await screen.findByText("A's secret project")).toBeInTheDocument();
-    expect(await screen.findByText("Pro")).toBeInTheDocument();
+    expect(await screen.findByText("Pro")).toBeInTheDocument(); // pack:stripe
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(server.listCalls).toEqual(["user_a"]);
-    expect(server.entitlementCalls).toBe(1);
+    expect(server.entitlementCalls).toBe(1); // pack:stripe
   });
 });

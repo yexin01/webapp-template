@@ -36,11 +36,11 @@ function stored() {
 }
 
 it("keeps only the origin and path of the referrers it stores", async () => {
-  // Reached from a Checkout return URL by a full page load.
-  window.history.replaceState({}, "", "/billing");
+  // Reached by a full page load from a URL that carries a session ID.
+  window.history.replaceState({}, "", "/integrations");
   Object.defineProperty(document, "referrer", {
     configurable: true,
-    value: `http://localhost:3000/billing/success?session_id=${TICKET}#${TICKET}`,
+    value: `http://localhost:3000/dashboard?session_id=${TICKET}#${TICKET}`,
   });
   const posthog = (await import("posthog-js")).default;
   const { identify, loadAnalytics, resetAnalytics, startAnalytics } = await import("./analytics");
@@ -48,7 +48,7 @@ it("keeps only the origin and path of the referrers it stores", async () => {
   await loadAnalytics();
   startAnalytics();
   identify("internal-user-1");
-  const referrer = "http://localhost:3000/billing/success";
+  const referrer = "http://localhost:3000/dashboard";
   // Not vacuous: the referrers are stored, with their paths.
   expect(stored()).toMatchObject({ firstSeen: referrer, sessionEntry: referrer, session: referrer });
   expect(stored().text).not.toContain(TICKET);

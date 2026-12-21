@@ -39,7 +39,7 @@ const serverEnv = {
   clerkPublishableKey: "",
   clerkAuthorizedParties: ["https://app.example.com", "https://preview.example.com"],
   clerkJwtKey: "",
-  stripeCustomDomain: null,
+  stripeCustomDomain: null, // pack:stripe
   devMcpServer: false,
   analytics: { mode: "disabled", enabled: false, host: "https://us.i.posthog.com" }, // pack:posthog
   errorReporting: { mode: "disabled", enabled: false, dsn: "", tracesSampleRate: 0 }, // pack:sentry
@@ -200,7 +200,7 @@ describe("the clerk-js the browser loads (SEC-04)", () => {
 /**
  * `next dev` and `next start` serve /api/v1 through a rewrite proxy that gives up after 30 s with a bare 500 unless
  * `experimental.proxyTimeout` says otherwise. The browser waits up to PROVIDER_TIMEOUT_MS for the calls that reach
- * a provider (Stripe, any other), so the proxy must outlast it (src/lib/api/deadlines.ts; client.test.ts pins the order).
+ * a provider, so the proxy must outlast it (src/lib/api/deadlines.ts; client.test.ts pins the order).
  */
 describe("the /api/v1 rewrite proxy of next dev and next start", () => {
   it("is given the timeout that outlasts the client's longest deadline", async () => {

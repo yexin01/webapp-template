@@ -36,7 +36,7 @@ describe("proxy matcher", () => {
     ["/", true],
     ["/dashboard", true],
     ["/notes", true],
-    ["/billing/success", true],
+    ["/dashboard/projects", true],
     ["/sign-in/factor-one", true],
     // Clerk's Frontend API proxy and the clerk-js files it serves (the auto-proxy of a production
     // key on a *.vercel.app host): Clerk's default matcher runs for these, although they end in .js.
@@ -44,7 +44,7 @@ describe("proxy matcher", () => {
     ["/__clerk/npm/@clerk/clerk-js@6/dist/clerk.browser.js", true],
     ["/__clerk/npm/@clerk/ui@1/dist/ui.browser.js", true],
     // The Python API, Next.js internals, and static files never reach the proxy.
-    ["/api/v1/webhooks/stripe", false],
+    ["/api/v1/webhooks/clerk", false],
     ["/api/v1/me", false],
     ["/_next/static/chunks/a.js", false],
     ["/_next/image", false],
@@ -81,20 +81,25 @@ describe("proxy page access", () => {
     },
   );
 
-  it.each(["/dashboard", "/billing", "/billing/success", "/pro", "/integrations", "/notes", "/notes/1"])(
-    "sends a signed-out visitor from %s to sign-in",
-    async (pathname) => {
-      const response = await visit(pathname);
-      expect(response.status).toBe(307);
-      const location = new URL(response.headers.get("location") ?? "");
-      // The app's own sign-in page: without `signInUrl` Clerk sends the visitor to its hosted Account Portal,
-      // which has the same path on another host.
-      expect(location.origin).toBe("http://localhost:3000");
-      expect(location.pathname).toBe("/sign-in");
-      // The return path is relative, as the page gate builds it (SEC-14): no host can be put into it.
-      expect(location.searchParams.get("redirect_url")).toBe(pathname);
-    },
-  );
+  it.each([
+    "/dashboard",
+    "/billing", // pack:stripe
+    "/billing/success", // pack:stripe
+    "/pro", // pack:stripe
+    "/integrations",
+    "/notes",
+    "/notes/1",
+  ])("sends a signed-out visitor from %s to sign-in", async (pathname) => {
+    const response = await visit(pathname);
+    expect(response.status).toBe(307);
+    const location = new URL(response.headers.get("location") ?? "");
+    // The app's own sign-in page: without `signInUrl` Clerk sends the visitor to its hosted Account Portal,
+    // which has the same path on another host.
+    expect(location.origin).toBe("http://localhost:3000");
+    expect(location.pathname).toBe("/sign-in");
+    // The return path is relative, as the page gate builds it (SEC-14): no host can be put into it.
+    expect(location.searchParams.get("redirect_url")).toBe(pathname);
+  });
 
   it("builds the redirect from the request alone: forwarded host and protocol headers change nothing", async () => {
     const { default: proxy } = await loadProxy();
@@ -106,18 +111,20 @@ describe("proxy page access", () => {
     ];
     for (const forged of forgeries) {
       const response = await proxy(
-        new NextRequest("http://localhost:3000/billing?plan=pro&from=email", {
+        new NextRequest("http://localhost:3000/integrations?check=database&from=email", {
           headers: { ...document, ...forged },
         }),
         event,
       );
       const label = JSON.stringify(forged);
       expect(response?.status, label).toBe(307);
-      // Clerk's auth.protect() answered https://evil.example.com/sign-in?redirect_url=https://evil.example.com/billing...
+      // Clerk's auth.protect() answered https://evil.example.com/sign-in?redirect_url=https://evil.example.com/integrations...
       const location = new URL(response?.headers.get("location") ?? "");
       expect(location.origin, label).toBe("http://localhost:3000");
       expect(location.pathname, label).toBe("/sign-in");
-      expect(location.searchParams.get("redirect_url"), label).toBe("/billing?plan=pro&from=email");
+      expect(location.searchParams.get("redirect_url"), label).toBe(
+        "/integrations?check=database&from=email",
+      );
     }
   });
 });

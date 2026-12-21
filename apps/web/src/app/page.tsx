@@ -4,14 +4,18 @@ import Link from "next/link";
 import { OperatorOnly } from "@/ui/operator-only";
 import { SignedInOnly, SignedOutOnly } from "@/ui/signed-in-state";
 
+/** What the template gives, one clause a line: a pack's clause goes with the pack. */
+const LEAD = [
+  "Authentication, organizations,",
+  "Free and Pro billing,", // pack:stripe
+  "and observability — with tenant isolation enforced on the server.",
+].join(" ");
+
 export default function HomePage() {
   return (
     <section className="hero">
       <h1>Ship your SaaS on a secure foundation</h1>
-      <p className="lead">
-        Authentication, organizations, Free and Pro billing, and observability — with tenant isolation
-        enforced on the server.
-      </p>
+      <p className="lead">{LEAD}</p>
       <div className="button-row">
         <SignedInOnly>
           <Link className="button button-primary" href="/dashboard">

@@ -6,8 +6,8 @@
 /**
  * Query parameters whose values are credentials, one-time tokens, or session
  * IDs: Clerk's (tickets, invitations, handshakes, development sessions),
- * Stripe Checkout's session, redirect targets (which can embed either), and
- * common token names. Error reports redact them, along with any other Clerk
+ * session IDs, redirect targets (which can embed either), and common token
+ * names. Error reports redact them, along with any other Clerk
  * parameter; analytics masks them in the URLs it stores.
  */
 export const SENSITIVE_QUERY_PARAMETERS = [

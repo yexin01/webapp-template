@@ -20,8 +20,10 @@ export function isAppEnv(value: string | undefined): value is AppEnv {
 export type PublicEnv = Readonly<{
   appEnv: AppEnv;
   clerkPublishableKey: string;
+  // pack:stripe:start
   /** Derived from the server's STRIPE_CUSTOM_DOMAIN by next.config.ts; empty when the account has none. */
   stripeCustomDomain: string;
+  // pack:stripe:end
   analytics: Readonly<{ enabled: boolean; key: string; host: string }>; // pack:posthog
   errorReporting: Readonly<{ enabled: boolean; dsn: string }>; // pack:sentry
 }>;
@@ -32,7 +34,7 @@ const sentryDsn = process.env.NEXT_PUBLIC_SENTRY_DSN ?? ""; // pack:sentry
 export const publicEnv: PublicEnv = Object.freeze({
   appEnv: isAppEnv(process.env.NEXT_PUBLIC_APP_ENV) ? process.env.NEXT_PUBLIC_APP_ENV : "local",
   clerkPublishableKey: process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "",
-  stripeCustomDomain: process.env.NEXT_PUBLIC_STRIPE_CUSTOM_DOMAIN ?? "",
+  stripeCustomDomain: process.env.NEXT_PUBLIC_STRIPE_CUSTOM_DOMAIN ?? "", // pack:stripe
   // pack:posthog:start
   analytics: Object.freeze({
     enabled: process.env.NEXT_PUBLIC_ANALYTICS_ENABLED === "true" && Boolean(posthogKey),

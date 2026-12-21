@@ -22,7 +22,7 @@ export { expect };
  * app's own that fails: a CSP that blocks the app's scripts or a broken asset fails these tests, not a user.
  * What the report-only policy (Trusted Types) would have blocked fails nothing: it is noted on the test as a
  * `csp-report-only` annotation, data for the step that enforces it. Only the app's own pages count: a page the
- * browser is sent to (Stripe's Checkout) has policies and scripts of its own. A test that provokes a failing
+ * browser is sent to (a provider's hosted page) has policies and scripts of its own. A test that provokes a failing
  * response on purpose names it in `expectedFailures`.
  */
 export const ACCOUNT_FREE = !isSandboxRun(process.env);

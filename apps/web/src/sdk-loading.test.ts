@@ -343,7 +343,7 @@ describe("the browser's telemetry", () => {
     const analytics = await import("./lib/analytics");
     const errors = await import("./lib/error-reporting");
 
-    analytics.track("upgrade_clicked", { plan: "pro_monthly" });
+    analytics.track("integration_test_sent", { source: "web" });
     errors.reportError(new Error("boom"));
     // pack:sentry:start
     const { onRouterTransitionStart } = await import("./instrumentation-client");
@@ -430,7 +430,7 @@ describe("the browser's telemetry", () => {
     posthog.stored = { identified: true, distinctId: "internal-z" };
     const analytics = await import("./lib/analytics");
     await analytics.loadAnalytics();
-    analytics.track("upgrade_clicked", { plan: "pro_monthly" });
+    analytics.track("integration_test_sent", { source: "web" });
     analytics.identify("internal-a");
     analytics.resetAnalytics();
     analytics.flushPendingEvents();
@@ -446,8 +446,8 @@ describe("the browser's telemetry", () => {
     analytics.startAnalytics();
     expect(posthog.sdk?.init).toHaveBeenCalledOnce();
     expect(posthog.sdk?.capture).toHaveBeenCalledExactlyOnceWith(
-      "upgrade_clicked",
-      { plan: "pro_monthly" },
+      "integration_test_sent",
+      { source: "web" },
       { timestamp: expect.any(Date) },
     );
   });

@@ -1,6 +1,6 @@
 import createClient, { type Client } from "openapi-fetch";
 
-import { publicEnv } from "../env";
+import { publicEnv } from "../env"; // pack:stripe
 import { PROVIDER_TIMEOUT_MS, REQUEST_TIMEOUT_MS } from "./deadlines";
 import { ApiError } from "./errors";
 import type { components, paths } from "./schema";
@@ -193,12 +193,14 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
 
   return {
     me: (readOptions?: ReadOptions) => send(client.GET("/api/v1/me", readInit(readOptions))),
+    // pack:stripe:start
     entitlement: (orgId: string | null, readOptions?: ReadOptions) =>
       send(
         orgId
           ? client.GET("/api/v1/orgs/{org_id}/entitlement", { params: org(orgId), ...readInit(readOptions) })
           : client.GET("/api/v1/entitlement", readInit(readOptions)),
       ),
+    // pack:stripe:end
     listProjects: (orgId: string | null, cursor?: string | null, readOptions?: ReadOptions) => {
       const query = { limit: 20, cursor: cursor || undefined };
       return send(
@@ -234,6 +236,7 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
             })
           : client.DELETE("/api/v1/projects/{project_id}", { params: { path: { project_id: id } } }),
       ),
+    // pack:stripe:start
     billingStatus: (readOptions?: ReadOptions) =>
       send(client.GET("/api/v1/billing/status", readInit(readOptions))),
     startCheckout: (plan: Schemas["CheckoutRequest"]["plan"], idempotencyKey: string) =>
@@ -253,6 +256,7 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           ? client.GET("/api/v1/orgs/{org_id}/pro/insight", { params: org(orgId), ...readInit(readOptions) })
           : client.GET("/api/v1/pro/insight", readInit(readOptions)),
       ),
+    // pack:stripe:end
     llmCheck: () => send(client.POST("/api/v1/llm/check", viaProvider)), // pack:llm
     /** Whether the signed-in user may use the operator tools. An answer for every user, never a 404. */
     diagnosticsAccess: (readOptions?: ReadOptions) =>
@@ -308,6 +312,7 @@ export function submissionKeys(newKey: () => string = () => crypto.randomUUID())
   };
 }
 
+// pack:stripe:start
 /**
  * Only same-origin, Stripe-hosted, or the account's Stripe custom domain are followed (SEC-14).
  * The API has already checked the host; this is the browser's own check of what it navigates to.
@@ -328,3 +333,4 @@ export function isAllowedRedirect(
     return false;
   }
 }
+// pack:stripe:end

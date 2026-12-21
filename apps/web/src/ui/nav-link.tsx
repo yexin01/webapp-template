@@ -9,7 +9,7 @@ type NavLinkProps = Omit<ComponentProps<typeof Link>, "href" | "aria-current"> &
   href: string;
 };
 
-/** Whether the page being shown is `href` or below it: /billing is current on /billing/success, and / only on /. */
+/** Whether the page being shown is `href` or below it: /dashboard is current on /dashboard/projects, and / only on /. */
 function isCurrent(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";
   return pathname === href || pathname.startsWith(`${href}/`);

@@ -17,7 +17,13 @@ function expectSignInRedirect(location: string | undefined, baseURL: string | un
   expect(returnTo.pathname).toBe(path);
 }
 
-for (const path of ["/dashboard", "/billing", "/pro", "/billing/success", "/integrations"]) {
+for (const path of [
+  "/dashboard",
+  "/billing", // pack:stripe
+  "/pro", // pack:stripe
+  "/billing/success", // pack:stripe
+  "/integrations",
+]) {
   test(`protected page ${path} redirects signed-out visitors to sign-in`, async ({ request, baseURL }) => {
     const response = await request.get(path, { maxRedirects: 0, headers: { Accept: "application/json" } });
     expect(response.status()).toBe(307);

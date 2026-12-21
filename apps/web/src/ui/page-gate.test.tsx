@@ -72,11 +72,11 @@ describe("page gate: a page that is not on the allowlist", () => {
 
   it("keeps the query string in the relative return path", () => {
     clerkIs("signed out");
-    navigation.pathname = "/billing";
-    window.history.replaceState({}, "", "/billing?plan=pro&from=email");
+    navigation.pathname = "/integrations";
+    window.history.replaceState({}, "", "/integrations?check=database&from=email");
     render(gated());
     expect(router.replace).toHaveBeenCalledExactlyOnceWith(
-      `/sign-in?redirect_url=${encodeURIComponent("/billing?plan=pro&from=email")}`,
+      `/sign-in?redirect_url=${encodeURIComponent("/integrations?check=database&from=email")}`,
     );
   });
 
@@ -100,9 +100,9 @@ describe("page gate: a page that is not on the allowlist", () => {
   it("covers every page that is not listed, whatever its path", () => {
     clerkIs("signed out");
     for (const pathname of [
-      "/billing",
-      "/billing/success",
-      "/pro",
+      "/billing", // pack:stripe
+      "/billing/success", // pack:stripe
+      "/pro", // pack:stripe
       "/integrations",
       "/notes/1",
       "/no-such-page",
@@ -152,10 +152,10 @@ describe("page gate: a page that is not on the allowlist", () => {
       clerkIs("signed in");
       const { rerender } = render(gated());
       clerkIs("signed out");
-      navigation.pathname = "/billing";
+      navigation.pathname = "/integrations";
       rerender(gated());
       expect(screen.queryByText(PAGE)).toBeNull();
-      expect(router.replace).toHaveBeenCalledExactlyOnceWith("/sign-in?redirect_url=%2Fbilling");
+      expect(router.replace).toHaveBeenCalledExactlyOnceWith("/sign-in?redirect_url=%2Fintegrations");
     });
   });
 });
@@ -168,7 +168,7 @@ describe("page gate: one h1 in every state (FE-01)", () => {
   // A new element each time, as `gated()` makes, so that a rerender renders the gate again.
   const page = () => (
     <PageGate>
-      <h1>Billing</h1>
+      <h1>Integrations</h1>
       <p>{PAGE}</p>
     </PageGate>
   );
@@ -196,14 +196,14 @@ describe("page gate: one h1 in every state (FE-01)", () => {
     clerkIs("signed in");
     rerender(page());
     expect(container.querySelectorAll("h1")).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Billing");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Integrations");
   });
 
   it("adds no heading of its own to a public page", () => {
     navigation.pathname = "/";
     const { container } = render(page());
     expect(container.querySelectorAll("h1")).toHaveLength(1);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Billing");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveAccessibleName("Integrations");
   });
 });
 

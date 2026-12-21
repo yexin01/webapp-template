@@ -17,12 +17,14 @@ export function SiteHeader() {
             <li>
               <NavLink href="/dashboard">Dashboard</NavLink>
             </li>
+            {/* pack:stripe:start */}
             <li>
               <NavLink href="/pro">Pro feature</NavLink>
             </li>
             <li>
               <NavLink href="/billing">Billing</NavLink>
             </li>
+            {/* pack:stripe:end */}
             <OperatorOnly>
               <li>
                 <NavLink href="/integrations">Integrations</NavLink>

@@ -156,7 +156,7 @@ const CHANGED: Record<string, Record<string, string>> = {
   SENTRY_TRACES_SAMPLE_RATE: { SENTRY_TRACES_SAMPLE_RATE: "0.5" }, // pack:sentry
   CLERK_SECRET_KEY: { CLERK_SECRET_KEY: `sk_test_${"b".repeat(24)}` },
   CLERK_JWT_KEY: { CLERK_JWT_KEY: publicKey },
-  STRIPE_CUSTOM_DOMAIN: { STRIPE_CUSTOM_DOMAIN: "payments.example.com" },
+  STRIPE_CUSTOM_DOMAIN: { STRIPE_CUSTOM_DOMAIN: "payments.example.com" }, // pack:stripe
 };
 
 /** next.config.ts under a clean environment: what `next build` fixes into the bundle, the rewrite and the CSP. */

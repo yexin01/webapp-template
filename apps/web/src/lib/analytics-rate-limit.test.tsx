@@ -27,12 +27,12 @@ describe("the client-side event limit (OBS-07)", () => {
     // The SDK says so on the console for every call it drops.
     const dropped = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const began = Date.now();
-    for (let i = 0; i < 3 * BURST; i++) track("paywall_viewed", { feature: "pro_insight" });
+    for (let i = 0; i < 3 * BURST; i++) track("integration_test_sent", { source: "web" });
     // The bucket refills while the loop runs: a loaded machine is allowed what the elapsed time earns.
     const refilled = Math.ceil(((Date.now() - began) / 1000) * EVENTS_PER_SECOND);
 
     const { events } = await transmitted(sent);
-    const tracked = events.filter((event) => event.event === "paywall_viewed").length;
+    const tracked = events.filter((event) => event.event === "integration_test_sent").length;
     // Not vacuous: the burst arrives, and the SDK itself dropped the rest.
     expect(tracked).toBeGreaterThan(BURST / 2);
     expect(dropped.mock.calls.flat().join(" ")).toContain("ignored due to client rate limiting");

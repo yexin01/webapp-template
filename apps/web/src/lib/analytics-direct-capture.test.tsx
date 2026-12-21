@@ -16,10 +16,10 @@ const named = (events: SentEvent[], name: string) => events.filter((e) => e.even
 const EXPECTED = [
   "$identify",
   "$pageview",
-  "billing_portal_clicked",
+  "billing_portal_clicked", // pack:stripe
   "integration_test_sent",
-  "paywall_viewed",
-  "upgrade_clicked",
+  "paywall_viewed", // pack:stripe
+  "upgrade_clicked", // pack:stripe
 ];
 
 /** What was transmitted once the SDK has sent everything it will, however slowly a loaded machine runs it. */
@@ -51,9 +51,11 @@ describe("posthog-js used directly", () => {
     // Every other way the SDK takes personal data, except through the facade.
     posthog.capture("project_renamed", { email: EMAIL, name: "Secret plan" });
     posthog.register({ email: EMAIL });
+    // pack:stripe:start
     posthog.capture("upgrade_clicked", { plan: "pro_monthly", note: EMAIL, email: EMAIL });
     posthog.capture("paywall_viewed", { feature: { email: EMAIL } }, { $set: { email: EMAIL } });
     posthog.capture("billing_portal_clicked", { $set: { email: EMAIL }, $set_once: { email: EMAIL } });
+    // pack:stripe:end
     posthog.capture(
       "integration_test_sent",
       { source: "web" },
@@ -77,9 +79,11 @@ describe("posthog-js used directly", () => {
         .map((e) => e.properties.distinct_id)
         .sort(),
     ).toEqual(["internal-b", "internal-c"]);
+    // pack:stripe:start
     expect(named(events, "upgrade_clicked")[0]?.properties).toMatchObject({ plan: "pro_monthly" });
     expect(named(events, "upgrade_clicked")[0]?.properties).not.toHaveProperty("note");
     expect(named(events, "paywall_viewed")[0]?.properties).not.toHaveProperty("feature");
+    // pack:stripe:end
     expect(named(events, "integration_test_sent")[0]?.$set_once).toEqual({ $initial_x: "kept" });
     for (const event of events) {
       expect(event.properties.distinct_id).toBeDefined();

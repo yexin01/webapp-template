@@ -1,7 +1,8 @@
 import { clerk, setupClerkTestingToken } from "@clerk/testing/playwright";
 import type { Page } from "@playwright/test";
 
-import { pendingSessionMessage } from "./sandbox";
+import { test } from "./browser";
+import { isSandboxRun, pendingSessionMessage, testUserEmail } from "./sandbox";
 
 type ClerkWindow = {
   Clerk?: {
@@ -47,4 +48,19 @@ export async function signInTestUser(page: Page, emailAddress: string): Promise<
       { cause: error },
     );
   }
+}
+
+/**
+ * The setup of a group of signed-in tests, called first in its test.describe: the group is skipped unless
+ * E2E_SANDBOX=1, and each test starts with the sandbox user signed in (signInTestUser).
+ */
+export function signedInTests(): void {
+  test.skip(
+    !isSandboxRun(process.env),
+    "Set E2E_SANDBOX=1, with the Clerk development keys in the root .env, to run the signed-in flows.",
+  );
+
+  test.beforeEach(async ({ page }) => {
+    await signInTestUser(page, testUserEmail(process.env));
+  });
 }

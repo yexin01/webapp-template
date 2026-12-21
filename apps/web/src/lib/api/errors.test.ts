@@ -41,7 +41,7 @@ const TABLE: [number, ApiErrorCode, ErrorPresentation][] = [
     { title: "Your session has ended", message: "Sign in again to continue.", action: "sign-in" },
   ],
   [0, "AUTH_UNAVAILABLE", { title: "Sign-in unavailable", message: SERVER, action: "retry" }],
-  [403, "ENTITLEMENT_REQUIRED", { title: "Pro feature", message: SERVER, action: "upgrade" }],
+  [403, "ENTITLEMENT_REQUIRED", { title: "Pro feature", message: SERVER, action: "upgrade" }], // pack:stripe
   [403, "FORBIDDEN", { title: "Not allowed", message: SERVER, action: "none" }],
   // The same submission's first attempt is still running: its own copy, not the API's text about the header.
   [
@@ -297,10 +297,10 @@ describe("ApiError.fromResponse", () => {
   };
 
   it("keeps a problem's status, code, message, and request ID", () => {
-    const error = ApiError.fromResponse(failed(403), problem("ENTITLEMENT_REQUIRED", 403));
+    const error = ApiError.fromResponse(failed(403), problem("FORBIDDEN", 403));
     expect(error).toMatchObject({
       status: 403,
-      code: "ENTITLEMENT_REQUIRED",
+      code: "FORBIDDEN",
       message: SERVER,
       requestId: REQUEST_ID,
       fieldErrors: [],
@@ -592,8 +592,8 @@ describe("hasCode", () => {
   });
 
   it("narrows an unknown error to an ApiError", () => {
-    const caught: unknown = new ApiError(403, "ENTITLEMENT_REQUIRED", "x", null);
-    if (hasCode(caught, "ENTITLEMENT_REQUIRED")) {
+    const caught: unknown = new ApiError(403, "FORBIDDEN", "x", null);
+    if (hasCode(caught, "FORBIDDEN")) {
       expectTypeOf(caught).toEqualTypeOf<ApiError>();
       expect(caught.status).toBe(403);
     } else {
@@ -707,7 +707,7 @@ describe("formErrors", () => {
   it("gives the error's own message when it lists no issue, input error or not", () => {
     for (const error of [
       new ApiError(422, "VALIDATION_FAILED", "The request body or parameters are invalid.", null),
-      new ApiError(409, "CONFLICT", "You already have Pro.", null),
+      new ApiError(409, "CONFLICT", "This project already exists.", null),
       new ApiError(400, "INVALID_REQUEST", "The cursor is invalid.", null),
       new ApiError(403, "FORBIDDEN", "Only admins can do this.", null),
       new ApiError(404, "NOT_FOUND", "Not found.", null),
@@ -716,8 +716,8 @@ describe("formErrors", () => {
     ]) {
       expect(formErrors(error, FIELDS)).toEqual({ fields: {}, form: presentError(error).message });
     }
-    expect(formErrors(new ApiError(409, "CONFLICT", "You already have Pro.", null), FIELDS).form).toBe(
-      "You already have Pro.",
+    expect(formErrors(new ApiError(409, "CONFLICT", "This project already exists.", null), FIELDS).form).toBe(
+      "This project already exists.",
     );
     expect(
       formErrors(new ApiError(429, "RATE_LIMITED", "Too many.", null, { retryAfterSeconds: 120 }), FIELDS)

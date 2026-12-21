@@ -106,8 +106,8 @@ describe("unmatchedSpan", () => {
     const matched = notFoundSegment({
       "http.route": "/dashboard/[section]",
       "next.route": "/dashboard/[section]",
-      "http.target": "/dashboard/billing",
-      "url.full": "https://app.example.com/dashboard/billing",
+      "http.target": "/dashboard/projects",
+      "url.full": "https://app.example.com/dashboard/projects",
     });
     const before = structuredClone(matched);
     expect(unmatchedSpan({ ...matched, name: "GET /dashboard/[section]" })).toEqual({
@@ -324,7 +324,7 @@ describe("unmatchedEvent", () => {
   it("leaves an event of a request a route matched as it is", () => {
     const matched = event({
       transaction: "GET /dashboard/[section]",
-      contexts: { nextjs: { request_path: "/dashboard/billing", router_path: "/dashboard/[section]" } },
+      contexts: { nextjs: { request_path: "/dashboard/projects", router_path: "/dashboard/[section]" } },
     });
     const before = structuredClone(matched);
     expect(unmatchedEvent(matched)).toEqual(before);

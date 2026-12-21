@@ -113,13 +113,13 @@ const breadcrumbs = (): Breadcrumb[] => [
 const event = (): ErrorEvent =>
   ({
     type: undefined,
-    message: `Checkout failed for ${EMAIL}`,
-    logentry: { message: `Checkout failed for ${EMAIL}`, params: [SECRET] },
-    exception: { values: [{ type: "Error", value: `Stripe said ${SECRET}` }] },
+    message: `Saving failed for ${EMAIL}`,
+    logentry: { message: `Saving failed for ${EMAIL}`, params: [SECRET] },
+    exception: { values: [{ type: "Error", value: `The provider said ${SECRET}` }] },
     extra: { payload: { email: EMAIL, token: TOKEN, list: [SECRET] } },
     user: { email: EMAIL, id: "user_1" },
     request: {
-      url: `https://app.example.com/billing/success?session_id=${TICKET}#${TICKET}`,
+      url: `https://app.example.com/dashboard/projects?session_id=${TICKET}#${TICKET}`,
       query_string: `session_id=${TICKET}`,
       headers: { Authorization: `Bearer ${TOKEN}` },
       cookies: { __session: TOKEN },
@@ -129,7 +129,7 @@ const event = (): ErrorEvent =>
   }) as ErrorEvent;
 
 // A request span as Next.js and the SDK build it, with tokens in its URLs: an
-// invitation ticket, a handshake token, and a Checkout session ID.
+// invitation ticket, a handshake token, and a session ID.
 const span = (): SpanJSON => ({
   trace_id: "0123456789abcdef0123456789abcdef",
   span_id: "0123456789abcdef",
@@ -144,15 +144,15 @@ const span = (): SpanJSON => ({
     "http.method": "GET",
     "http.status_code": 200,
     "http.target": `/sign-up?__clerk_ticket=${TICKET}&__clerk_status=sign_up`,
-    "http.url": `https://app.example.com/billing/success?session_id=${TICKET}#${TICKET}`,
+    "http.url": `https://app.example.com/dashboard/projects?session_id=${TICKET}#${TICKET}`,
     "url.full": `https://app.example.com/dashboard?__clerk_handshake=${TOKEN}&__clerk_handshake_nonce=${TICKET}`,
     "url.query": `__clerk_db_jwt=${TOKEN}`,
     "url.fragment": TICKET,
     "sentry.segment.name": `GET /sign-up?__clerk_ticket=${TICKET}`,
-    "sentry.status.message": `Checkout failed for ${EMAIL} with ${SECRET}`,
+    "sentry.status.message": `Saving failed for ${EMAIL} with ${SECRET}`,
     "user.email": EMAIL,
     "browser.web_vital.lcp.urls": [`https://app.example.com/a?token=${TICKET}`],
-    "next.rsc.url": { value: `/billing/success?_rsc=1&session_id=${TICKET}` },
+    "next.rsc.url": { value: `/dashboard/projects?_rsc=1&session_id=${TICKET}` },
   },
   links: [{ trace_id: "1".repeat(32), span_id: "1".repeat(16), attributes: { from: `/x?token=${TICKET}` } }],
 });
@@ -205,9 +205,9 @@ describe.each([
     const { beforeSend } = await optionsOf(module);
     const scrubbed = beforeSend(event(), {});
     expectClean(scrubbed);
-    expect(scrubbed?.request?.url).toBe("https://app.example.com/billing/success");
+    expect(scrubbed?.request?.url).toBe("https://app.example.com/dashboard/projects");
     expect(scrubbed?.breadcrumbs).toHaveLength(3);
-    expect(scrubbed?.message).toBe("Checkout failed for [REDACTED]");
+    expect(scrubbed?.message).toBe("Saving failed for [REDACTED]");
   });
 
   it("strips query strings and fragments from span names and URL attributes, and redacts the rest", async () => {
@@ -222,12 +222,12 @@ describe.each([
       "http.method": "GET",
       "http.status_code": 200,
       "http.target": "/sign-up",
-      "http.url": "https://app.example.com/billing/success",
+      "http.url": "https://app.example.com/dashboard/projects",
       "url.full": "https://app.example.com/dashboard",
       "sentry.segment.name": "GET /sign-up",
-      "sentry.status.message": "Checkout failed for [REDACTED] with [REDACTED]",
+      "sentry.status.message": "Saving failed for [REDACTED] with [REDACTED]",
       "browser.web_vital.lcp.urls": ["https://app.example.com/a"],
-      "next.rsc.url": { value: "/billing/success" },
+      "next.rsc.url": { value: "/dashboard/projects" },
     });
     expect(scrubbed?.links?.[0]?.attributes).toEqual({ from: "/x" });
   });
@@ -246,10 +246,10 @@ describe.each([
     expect(created).toEqual(context("GET /invite/[REDACTED]"));
 
     // In every envelope, including a trace context received from upstream.
-    const envelope = [{ sent_at: "now", trace: context(`GET /billing/success?session_id=${TICKET}`) }, []];
+    const envelope = [{ sent_at: "now", trace: context(`GET /dashboard/projects?session_id=${TICKET}`) }, []];
     beforeEnvelope?.(envelope);
     expectClean(envelope);
-    expect(envelope[0]).toEqual({ sent_at: "now", trace: context("GET /billing/success") });
+    expect(envelope[0]).toEqual({ sent_at: "now", trace: context("GET /dashboard/projects") });
 
     // An upstream caller sets every field of the trace context it sends, not only the name.
     const upstream = [
@@ -407,7 +407,7 @@ describe("browser tracing decision (OBS-02)", () => {
   it("hands App Router navigations to Sentry once the SDK has started", async () => {
     const { browser, open } = await sdkLoadsLater();
     // Before the SDK has loaded there is nothing to hand a navigation to; the browser records no spans anyway.
-    expect(() => browser.onRouterTransitionStart("/billing", "push")).not.toThrow();
+    expect(() => browser.onRouterTransitionStart("/dashboard", "push")).not.toThrow();
     open();
     await vi.waitFor(() => expect(init).toHaveBeenCalledOnce());
     browser.onRouterTransitionStart("/dashboard", "replace");
@@ -571,7 +571,7 @@ describe("a page whose browser SDK failed to start (ADR-0005 §15)", () => {
 
   it("starts it at the next navigation, and hands it the navigations after that", async () => {
     const { browser } = await pageWhoseStartFailed();
-    browser.onRouterTransitionStart("/billing", "push");
+    browser.onRouterTransitionStart("/dashboard", "push");
     await vi.waitFor(() => expect(init).toHaveBeenCalledOnce());
     browser.onRouterTransitionStart("/dashboard", "replace");
     expect(captureRouterTransitionStart).toHaveBeenCalledExactlyOnceWith("/dashboard", "replace");

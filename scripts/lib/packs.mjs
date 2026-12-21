@@ -37,7 +37,9 @@ export const PACKS = [
     provider: "Stripe",
     keys: "STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY",
     // The billing module (Stripe's adapters, the entitlement error, the probe, the setup command's work), its tables
-    // and their migrations, and the tests of billing and of Stripe, the sandbox suite among them.
+    // and their migrations, and the tests of billing and of Stripe, the sandbox suite among them. In the web app, the
+    // billing feature (the billing page's panel, Checkout's confirmation, the paywall, the plan badge, the Pro
+    // feature), its pages (/billing, /billing/success, /pro) and its signed-in end-to-end tests.
     owns: [
       "apps/api/app/modules/billing/",
       "apps/api/tests/sandbox/",
@@ -66,6 +68,10 @@ export const PACKS = [
       "supabase/migrations/20261014000003_billing_reconciliation.sql",
       "supabase/migrations/20261030000020_billing_checkout_sessions.sql",
       "supabase/migrations/20261031000070_billing_customer_relink.sql",
+      "apps/web/src/features/billing/",
+      "apps/web/src/app/billing/",
+      "apps/web/src/app/pro/",
+      "apps/web/e2e/billing.spec.ts",
     ],
     python: ["stripe"],
     // The reconcile-billing job's schedule: Vercel runs the crons of the root vercel.json, which lists the registered jobs.
@@ -80,7 +86,7 @@ export const PACKS = [
     // kernel's event subscriptions, a migration plan, a repository checkout and Vercel's Pro plan are core, and so are the
     // key prefixes Clerk and Svix share with Stripe (sk_test_, whsec_).
     identifiers:
-      /stripe|billing|entitle(?!ments-contacts)|(?<![a-z])pro_(?:monthly|yearly|insight|features?)|_pro\b|\bProInsight\b|\bPlan\.(?:PRO|FREE)\b|\/pro\b|"pro"(?! \+)|\bPlanKey\b|\bplan_(?:key|changed)\b|\bX-Plan\b|\bPriceCatalog\b|\bprice_|checkout(?:_started|s?_per_user|[ _-]?sessions?)|\bstart_checkout\b|open_checkouts?\b|\bCheckout(?:Block|Request)\b|\bportal_|\bPortalConfiguration\b|customer portal|\bSubscription(?:Status|Snapshot)\b|\bapp\.subscriptions\b|\bsubscriptions_|(?<=_)subscriptions?\b|customer\.subscription\b|\b(?:cus|sub|prod)_\w|\b(?:cs|rk)_(?:test|live)_|\bBILL-(?:ORG-)?\d|\bDEC-0(?:02|10|13)\b/i,
+      /stripe|billing|entitle(?!ments-contacts)|(?<![a-z])pro_(?:monthly|yearly|insight|features?)|_pro\b|\bProInsight\b|\bPlan\.(?:PRO|FREE)\b|\/pro\b|"pro"(?! \+)|\bPlanKey\b|\bplan_(?:key|changed)\b|\bX-Plan\b|\bPriceCatalog\b|\bprice_|checkout(?:_started|s?_per_user|[ _-]?sessions?)|\bstart_?checkout\b|open_checkouts?\b|\bCheckout(?:Block|Request)\b|\bportal_|\bopenPortal\b|\bPortalConfiguration\b|customer portal|paywall|plan[ -]?badge|\bpro ?features?\b|upgrade_clicked|(?<!\.get\()"upgrade"|upgrade to pro\b|\bpro — (?:monthly|yearly)\b|\bSubscription(?:Status|Snapshot)\b|\bapp\.subscriptions\b|\bsubscriptions_|(?<=_)subscriptions?\b|customer\.subscription\b|\b(?:cus|sub|prod)_\w|\b(?:cs|rk)_(?:test|live)_|\bBILL-(?:ORG-)?\d|\bDEC-0(?:02|10|13)\b/i,
   }),
   pack({
     name: "sentry",
@@ -286,7 +292,7 @@ export const ALLOW = [
   { path: ".gitleaksignore", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
   { path: "scripts/check-secret-scan.mjs", packs: ["resend", "posthog"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
   { path: "scripts/tests/check-secret-scan.test.mjs", packs: ["resend", "posthog"], reason: "the test of the secret rules' self-test, which every app keeps" },
-  { path: "apps/web/src/boundaries.test.ts", packs: ["posthog", "sentry"], reason: "it tests eslint.guards.mjs, whose posthog-js guard and src/sentry.*.ts server files every app keeps" },
+  { path: "apps/web/src/boundaries.test.ts", packs: ["posthog", "sentry", "stripe"], reason: "it tests eslint.guards.mjs, whose posthog-js guard, stripe and @stripe/* ban, and src/sentry.*.ts server files every app keeps" },
   { path: "pnpm-lock.yaml", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/api/uv.lock", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "packages/contracts/openapi.json", packs: "*", reason: "generated; regenerated after a removal" },

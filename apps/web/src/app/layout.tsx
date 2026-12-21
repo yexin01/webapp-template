@@ -12,7 +12,11 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: "SaaS Template", template: "%s · SaaS Template" },
-  description: "Open-source SaaS starter: auth, organizations, billing, and observability.",
+  description: [
+    "Open-source SaaS starter: auth, organizations,",
+    "billing,", // pack:stripe
+    "and observability.",
+  ].join(" "),
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

@@ -74,19 +74,19 @@ describe("events tracked before the user's identity settles", () => {
     const { facade, provider } = await load();
     const view = render(<provider.AnalyticsProvider />);
     const before = Date.now();
-    facade.track("paywall_viewed", { feature: "pro_insight" });
+    facade.track("integration_test_sent", { source: "web" });
     await settle();
     await expectNothingTransmitted();
 
     lookup.resolve("internal-b");
     await settle();
-    const { events } = await until((sent) => named(sent, "paywall_viewed").length > 0);
-    const [paywall, ...others] = named(events, "paywall_viewed");
+    const { events } = await until((sent) => named(sent, "integration_test_sent").length > 0);
+    const [tracked, ...others] = named(events, "integration_test_sent");
     expect(others).toEqual([]);
-    expect(paywall?.properties).toMatchObject({ feature: "pro_insight", distinct_id: "internal-b" });
+    expect(tracked?.properties).toMatchObject({ source: "web", distinct_id: "internal-b" });
     // The SDK stamps the capture with `timestamp`, not the moment the buffer was flushed.
-    expect(new Date(paywall?.timestamp ?? "").getTime()).toBeLessThan(Date.now() - 20);
-    expect(new Date(paywall?.timestamp ?? "").getTime()).toBeGreaterThanOrEqual(before - 1);
+    expect(new Date(tracked?.timestamp ?? "").getTime()).toBeLessThan(Date.now() - 20);
+    expect(new Date(tracked?.timestamp ?? "").getTime()).toBeGreaterThanOrEqual(before - 1);
     expect(named(events, "$identify")).toHaveLength(1);
     view.unmount();
   });
@@ -96,15 +96,15 @@ describe("events tracked before the user's identity settles", () => {
     auth.isLoaded = false;
     auth.userId = null;
     const view = render(<provider.AnalyticsProvider />);
-    facade.track("upgrade_clicked", { plan: "pro_monthly" });
+    facade.track("integration_test_sent", { source: "web" });
     await settle();
     await expectNothingTransmitted();
 
     auth.isLoaded = true;
     view.rerender(<provider.AnalyticsProvider />);
     await settle();
-    const { events } = await until((sent) => named(sent, "upgrade_clicked").length > 0);
-    expect(named(events, "upgrade_clicked")).toHaveLength(1);
+    const { events } = await until((sent) => named(sent, "integration_test_sent").length > 0);
+    expect(named(events, "integration_test_sent")).toHaveLength(1);
   });
 
   it("are sent on the anonymous identity when the lookup of the internal ID fails", async () => {
@@ -112,12 +112,12 @@ describe("events tracked before the user's identity settles", () => {
     lookup.pending = Promise.reject(new Error("unavailable"));
     lookup.pending.catch(() => undefined);
     render(<provider.AnalyticsProvider />);
-    facade.track("billing_portal_clicked");
+    facade.track("integration_test_sent");
     await settle();
 
-    const { events } = await until((sent) => named(sent, "billing_portal_clicked").length > 0);
-    const [portal] = named(events, "billing_portal_clicked");
-    expect(portal).toBeDefined();
+    const { events } = await until((sent) => named(sent, "integration_test_sent").length > 0);
+    const [tracked] = named(events, "integration_test_sent");
+    expect(tracked).toBeDefined();
     expect(named(events, "$identify")).toEqual([]);
   });
 
@@ -125,45 +125,45 @@ describe("events tracked before the user's identity settles", () => {
     const { facade, provider } = await load();
     auth.userId = "user_a";
     const view = render(<provider.AnalyticsProvider />);
-    facade.track("upgrade_clicked", { plan: "tracked_as_a" });
+    facade.track("integration_test_sent", { source: "tracked_as_a" });
     auth.userId = "user_b";
     view.rerender(<provider.AnalyticsProvider />);
-    facade.track("upgrade_clicked", { plan: "tracked_as_b" });
+    facade.track("integration_test_sent", { source: "tracked_as_b" });
     lookup.resolve("internal-b");
     await settle();
 
     // The pageview and the identification come with what was kept: nothing else is on its way.
     const { events } = await until(
-      (sent) => named(sent, "$identify").length > 0 && named(sent, "upgrade_clicked").length > 0,
+      (sent) => named(sent, "$identify").length > 0 && named(sent, "integration_test_sent").length > 0,
     );
-    expect(named(events, "upgrade_clicked").map((e) => e.properties.plan)).toEqual(["tracked_as_b"]);
+    expect(named(events, "integration_test_sent").map((e) => e.properties.source)).toEqual(["tracked_as_b"]);
     view.unmount();
   });
 
   it("keep at most 20, then drop the newest", async () => {
     const { facade, provider } = await load();
     const view = render(<provider.AnalyticsProvider />);
-    for (let i = 1; i <= 21; i++) facade.track("upgrade_clicked", { plan: `plan_${i}` });
+    for (let i = 1; i <= 21; i++) facade.track("integration_test_sent", { source: `event_${i}` });
     lookup.resolve("internal-b");
     await settle();
 
-    const { events } = await until((sent) => named(sent, "upgrade_clicked").length >= 20);
-    const plans = named(events, "upgrade_clicked").map((e) => e.properties.plan);
-    expect(plans).toHaveLength(20);
-    expect(plans).toContain("plan_20");
-    expect(plans).not.toContain("plan_21");
+    const { events } = await until((sent) => named(sent, "integration_test_sent").length >= 20);
+    const sources = named(events, "integration_test_sent").map((e) => e.properties.source);
+    expect(sources).toHaveLength(20);
+    expect(sources).toContain("event_20");
+    expect(sources).not.toContain("event_21");
     view.unmount();
   });
 
   it("can be discarded", async () => {
     const { facade, provider } = await load();
     const view = render(<provider.AnalyticsProvider />);
-    facade.track("upgrade_clicked", { plan: "declined" });
+    facade.track("integration_test_sent", { source: "declined" });
     facade.discardPendingEvents();
     lookup.resolve("internal-b");
     await settle();
     const { events } = await until((sent) => named(sent, "$identify").length > 0);
-    expect(named(events, "upgrade_clicked")).toEqual([]);
+    expect(named(events, "integration_test_sent")).toEqual([]);
     view.unmount();
   });
 });

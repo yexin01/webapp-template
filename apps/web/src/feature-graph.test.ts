@@ -11,8 +11,8 @@ import ts from "typescript";
  * apps/web/package.json declares `sideEffects` as one glob, the stylesheets: no module of this package does anything
  * by being imported, except a stylesheet. The bundler may then drop every module whose exports nobody uses, so a
  * feature's barrel (features/<name>/index.ts) costs a page only the components it imports. Without the declaration
- * it must assume that any module has an effect, and importing PlanBadge from @/features/billing would also bundle
- * BillingPanel, Paywall and the rest.
+ * it must assume that any module has an effect, and importing one component from a feature's barrel would also
+ * bundle every other module the barrel names.
  *
  * 1. The declaration stays true: the only bare `import "x"` in the source is a stylesheet or a marker package.
  * 2. The features import each other without a cycle. The layers and their import contracts are DEC-007 and ARCH-01
@@ -30,7 +30,7 @@ import ts from "typescript";
 const srcDir = import.meta.dirname;
 
 type Source = {
-  /** Relative to src, with forward slashes: `features/billing/plan-badge.tsx`. */
+  /** Relative to src, with forward slashes: `features/projects/projects-panel.tsx`. */
   file: string;
   text: string;
 };
@@ -87,7 +87,7 @@ const tree: Source[] = filesIn(srcDir)
   .map((file) => ({ file, text: readFileSync(path.join(srcDir, file), "utf8") }));
 
 describe("what counts as source", () => {
-  it.each(["app/layout.tsx", "features/billing/index.ts", "proxy.ts", "instrumentation.ts"])(
+  it.each(["app/layout.tsx", "features/projects/index.ts", "proxy.ts", "instrumentation.ts"])(
     "treats %s as shipped",
     (file) => {
       expect(isProductionSource(file)).toBe(true);
@@ -95,7 +95,7 @@ describe("what counts as source", () => {
   );
 
   it.each([
-    "features/billing/billing-panel.test.tsx",
+    "features/projects/projects-panel.test.tsx",
     "feature-graph.test.ts",
     "lib/app-routes.testing.ts",
     "lib/api/schema.d.ts",

@@ -214,7 +214,7 @@ describe("Sentry server transport (real SDK)", () => {
   ])(
     "keeps the route a request matched, and its path in the route's segment only, when %s",
     async (_case, proxy) => {
-      serveRequest("/dashboard/billing?token=abc", "/dashboard/[section]", { proxy });
+      serveRequest("/dashboard/projects?token=abc", "/dashboard/[section]", { proxy });
       await Sentry.flush(2000);
 
       const spans = spansSent();
@@ -223,8 +223,8 @@ describe("Sentry server transport (real SDK)", () => {
         proxy === "segment" ? ["GET /dashboard/[section]", "middleware GET"] : ["GET /dashboard/[section]"],
       );
       const routed = segments.find((span) => span.name === "GET /dashboard/[section]");
-      expect(routed?.attributes["http.target"]?.value).toBe("/dashboard/billing");
-      expect(routed?.attributes["url.full"]?.value).toBe("https://app.example.com/dashboard/billing");
+      expect(routed?.attributes["http.target"]?.value).toBe("/dashboard/projects");
+      expect(routed?.attributes["url.full"]?.value).toBe("https://app.example.com/dashboard/projects");
       // The proxy's segment cannot know whether a route will match: it keeps the origin only, matched or not.
       const proxied = segments.find((span) => span.name === "middleware GET");
       expect(proxied?.attributes ?? {}).not.toHaveProperty("http.target");
@@ -243,7 +243,7 @@ describe("Sentry server transport (real SDK)", () => {
           "next.span_type": "BaseServer.handleRequest",
           "http.method": "GET",
           "http.target": target,
-          "http.url": `https://app.example.com/billing/success?session_id=${TICKET}#${TICKET}`,
+          "http.url": `https://app.example.com/dashboard/projects?session_id=${TICKET}#${TICKET}`,
         },
       },
       () => undefined,
@@ -253,26 +253,26 @@ describe("Sentry server transport (real SDK)", () => {
     const text = JSON.stringify(sent);
     // Not vacuous: the span was sent, with its URLs stripped rather than dropped.
     expect(text).toContain('"http.target":{"value":"/sign-up"');
-    expect(text).toContain('"http.url":{"value":"https://app.example.com/billing/success"');
+    expect(text).toContain('"http.url":{"value":"https://app.example.com/dashboard/projects"');
     expect(text).not.toContain(TICKET);
   });
 
   it("never sends a root span's query string in the trace context of envelope or request headers", async () => {
     // A root span the SDK does not rename, as Next.js's "GET /_error" becomes "GET <raw URL>".
     let baggage = "";
-    Sentry.startSpan({ name: `GET /billing/success?session_id=${TICKET}#${TICKET}` }, () => {
+    Sentry.startSpan({ name: `GET /dashboard/projects?session_id=${TICKET}#${TICKET}` }, () => {
       baggage = Sentry.getTraceData().baggage ?? "";
-      Sentry.captureException(new Error("Checkout confirmation failed"));
+      Sentry.captureException(new Error("Project creation failed"));
     });
     await Sentry.flush(2000);
 
     // Not vacuous: an error and a span were sent, each naming the root span by its path.
     expect(dataEnvelopes()).toHaveLength(2);
     expect(traceHeaders().map((trace) => trace?.transaction)).toEqual([
-      "GET /billing/success",
-      "GET /billing/success",
+      "GET /dashboard/projects",
+      "GET /dashboard/projects",
     ]);
-    expect(baggage).toContain("sentry-transaction=GET%20%2Fbilling%2Fsuccess,");
+    expect(baggage).toContain("sentry-transaction=GET%20%2Fdashboard%2Fprojects,");
     expect(JSON.stringify(sent)).not.toContain(TICKET);
     expect(baggage).not.toContain(TICKET);
   });

@@ -35,7 +35,7 @@ export const SERVER_VARIABLES = [
   "SENTRY_TRACES_SAMPLE_RATE", // pack:sentry
   "CLERK_SECRET_KEY",
   "CLERK_JWT_KEY",
-  "STRIPE_CUSTOM_DOMAIN",
+  "STRIPE_CUSTOM_DOMAIN", // pack:stripe
 ] as const;
 
 export function isWebVariable(name: string): boolean {
@@ -69,8 +69,10 @@ export type ServerEnv = Readonly<{
    * proxy verifies session tokens without fetching Clerk's key set, as the API does.
    */
   clerkJwtKey: string;
+  // pack:stripe:start
   /** The Stripe custom domain of Checkout and the Customer Portal, if the account has one. */
   stripeCustomDomain: string | null;
+  // pack:stripe:end
   /**
    * Whether `next dev` serves Next.js's own MCP endpoint, /_next/mcp (NEXT_DEV_MCP_ENABLED). It asks for no
    * credentials and `next dev` listens on every interface, so it is off unless turned on; `next build` and
@@ -402,10 +404,12 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
   const origins = originSettings(source, platformValue, appEnv, vercelEnv);
   problems.push(...origins.problems);
 
+  // pack:stripe:start
   const stripeCustomDomain = source("STRIPE_CUSTOM_DOMAIN") ?? null;
   if (stripeCustomDomain !== null && !HOSTNAME.test(stripeCustomDomain)) {
     problems.push("STRIPE_CUSTOM_DOMAIN must be a hostname such as payments.example.com");
   }
+  // pack:stripe:end
 
   const rawDevMcp = source("NEXT_DEV_MCP_ENABLED") ?? "false";
   if (rawDevMcp !== "true" && rawDevMcp !== "false")
@@ -451,7 +455,7 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
     clerkPublishableKey: source("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY") ?? "",
     clerkAuthorizedParties: Object.freeze(origins.parties),
     clerkJwtKey: clerkJwtKey(source),
-    stripeCustomDomain,
+    stripeCustomDomain, // pack:stripe
     devMcpServer: rawDevMcp === "true",
     analytics: Object.freeze({ mode: analyticsMode, enabled: analyticsEnabled, host: posthogHost }), // pack:posthog
     // pack:sentry:start

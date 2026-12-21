@@ -60,11 +60,13 @@ export function ErrorState({
           Sign in
         </Link>
       )}
+      {/* pack:stripe:start */}
       {view.action === "upgrade" && (
         <Link className="button" href="/billing">
           See plans
         </Link>
       )}
+      {/* pack:stripe:end */}
       {view.action === "retry" && onRetry && (
         <button type="button" className="button" onClick={onRetry}>
           Try again

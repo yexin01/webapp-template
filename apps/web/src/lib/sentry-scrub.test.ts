@@ -9,7 +9,7 @@ import { scrubBreadcrumb, scrubEvent, scrubSpan, stripPathIds } from "./sentry-s
 describe("provider IDs in paths (OBS-04)", () => {
   const USER = "user_" + "CANARYCLERKUSER1";
   const ORG = "org_" + "CANARYCLERKORG1";
-  const SESSION = "cs_test_" + "CANARYSESSION1";
+  const SESSION = "cs_test_" + "CANARYSESSION1"; // pack:stripe
 
   it.each([
     ["an organization route", `/api/v1/orgs/${ORG}/projects`, "/api/v1/orgs/{id}/projects"],
@@ -18,7 +18,7 @@ describe("provider IDs in paths (OBS-04)", () => {
       `https://api.clerk.com/v1/users/${USER}/organization_memberships`,
       "https://api.clerk.com/v1/users/{id}/organization_memberships",
     ],
-    ["a Checkout Session, at the end", `/v1/checkout/sessions/${SESSION}`, "/v1/checkout/sessions/{id}"],
+    ["a Checkout Session, at the end", `/v1/checkout/sessions/${SESSION}`, "/v1/checkout/sessions/{id}"], // pack:stripe
     ["two IDs of kinds nobody listed", `/a/${USER}/b/${ORG}`, "/a/{id}/b/{id}"],
     [
       "a route template",
@@ -108,13 +108,13 @@ describe("scrubber cost on long strings (OBS-06)", () => {
       type: undefined,
       exception: { values: [{ type: "Error", value: "eyJ-".repeat(MB / 4) }] },
       extra: { blob: `${SECRET} ${"a".repeat(MB)}` },
-      request: { url: `https://app.example.com/billing#${"#".repeat(2 * MB)}` },
+      request: { url: `https://app.example.com/dashboard#${"#".repeat(2 * MB)}` },
     };
     const [scrubbed, ms] = timed(() => scrubEvent(event));
     expect(ms).toBeLessThan(500);
     expect(scrubbed.exception?.values?.[0]?.value?.length).toBeLessThanOrEqual(4096 + "[truncated]".length);
     expect(scrubbed.extra).toEqual({ blob: "[REDACTED] [truncated]" });
-    expect(scrubbed.request?.url).toBe("https://app.example.com/billing");
+    expect(scrubbed.request?.url).toBe("https://app.example.com/dashboard");
   });
 });
 

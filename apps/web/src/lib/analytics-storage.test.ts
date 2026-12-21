@@ -33,7 +33,7 @@ function stored() {
 
 it("masks token query parameters and drops fragments in the URLs it stores", async () => {
   // An invitation link; browsers report a cross-origin referrer as its origin.
-  const redirect = encodeURIComponent(`/billing/success?session_id=${TICKET}`);
+  const redirect = encodeURIComponent(`/dashboard?session_id=${TICKET}`);
   window.history.replaceState(
     {},
     "",
@@ -51,11 +51,11 @@ it("masks token query parameters and drops fragments in the URLs it stores", asy
   expect(stored()).toMatchObject({ firstSeen: landing, sessionEntry: landing });
   expect(stored().text).not.toContain(TICKET);
 
-  // Signed out on Stripe's return URL: the reset stores both URLs again from there.
-  window.history.pushState({}, "", `/billing/success?session_id=${TICKET}#${TICKET}`);
+  // Signed out on a URL that carries a session ID: the reset stores both URLs again from there.
+  window.history.pushState({}, "", `/dashboard?session_id=${TICKET}#${TICKET}`);
   resetAnalytics();
   identify("internal-user-2");
-  const checkoutReturn = "http://localhost:3000/billing/success?session_id=<masked>";
-  expect(stored()).toMatchObject({ firstSeen: checkoutReturn, sessionEntry: checkoutReturn });
+  const withSession = "http://localhost:3000/dashboard?session_id=<masked>";
+  expect(stored()).toMatchObject({ firstSeen: withSession, sessionEntry: withSession });
   expect(stored().text).not.toContain(TICKET);
 });

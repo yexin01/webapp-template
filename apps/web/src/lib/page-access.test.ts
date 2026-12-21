@@ -61,8 +61,8 @@ describe("signInUrlFor (SEC-14)", () => {
   it.each([
     ["/dashboard", "", "/dashboard"],
     ["/", "", "/"],
-    ["/billing", "?plan=pro&from=email", "/billing?plan=pro&from=email"],
-    ["/billing/success", "?session=abc%2F123", "/billing/success?session=abc%2F123"],
+    ["/integrations", "?check=database&from=email", "/integrations?check=database&from=email"],
+    ["/dashboard/projects", "?session=abc%2F123", "/dashboard/projects?session=abc%2F123"],
     // Whatever names another origin, or is not a path, becomes the home page.
     ["//evil.example.com/dashboard", "", "/"],
     ["//evil.example.com", "?a=1", "/"],
@@ -105,9 +105,9 @@ describe("isPublicPage", () => {
 
   it.each([
     "/dashboard",
-    "/billing",
-    "/billing/success",
-    "/pro",
+    "/billing", // pack:stripe
+    "/billing/success", // pack:stripe
+    "/pro", // pack:stripe
     "/integrations",
     "/sign-inx",
     "/sign-in-extra/x",

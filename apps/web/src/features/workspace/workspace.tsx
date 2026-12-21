@@ -2,12 +2,12 @@
 
 import { useOrganization } from "@clerk/nextjs";
 
-import { PlanBadge } from "@/features/billing";
+import { CurrentPlanBadge } from "@/features/billing"; // pack:stripe
 import { LlmCheck } from "@/features/llm"; // pack:llm
 import { ProjectsPanel } from "@/features/projects";
-import { useApi } from "@/lib/api/use-api";
+import { ApiError } from "@/lib/api/errors";
 import { useActiveTenant } from "@/lib/use-active-tenant";
-import { useResource } from "@/lib/use-resource";
+import { reloadPage, useClerkUnavailable } from "@/lib/use-resource";
 import { OperatorOnly } from "@/ui/operator-only"; // pack:llm
 import { ErrorState, LoadingState } from "@/ui/state-views";
 
@@ -16,21 +16,16 @@ import { ErrorState, LoadingState } from "@/ui/state-views";
  * do in it is decided by the API and shown by the panels (ARCH-03, FE-05).
  */
 export function Workspace() {
-  const { isLoaded, orgId } = useActiveTenant();
+  const { isLoaded } = useActiveTenant();
   const { organization } = useOrganization(); // for the heading only
-  const api = useApi();
-  // The key names the tenant: a switch reads the new tenant's plan, and the previous lookup stops.
-  const readPlan = (signal: AbortSignal) => api.entitlement(orgId, { signal });
-  const entitlement = useResource(readPlan, `entitlement:${orgId ?? "personal"}`);
-  // A failed entitlement lookup is shown as Free; the server still decides access.
-  const plan = entitlement.loading ? null : (entitlement.data?.plan ?? "free");
+  const clerkUnavailable = useClerkUnavailable();
 
   if (!isLoaded) {
-    // Until Clerk loads, the only resource error is that it never did.
-    return entitlement.error === undefined ? (
-      <LoadingState label="Loading workspace…" />
+    // A Clerk that never loads gets a page reload instead of loading forever (§16.4).
+    return clerkUnavailable ? (
+      <ErrorState error={ApiError.authUnavailable()} onRetry={reloadPage} />
     ) : (
-      <ErrorState error={entitlement.error} onRetry={entitlement.reload} />
+      <LoadingState label="Loading workspace…" />
     );
   }
 
@@ -38,7 +33,9 @@ export function Workspace() {
     <div className="stack">
       <div className="page-heading">
         <h1>{organization ? organization.name : "Personal workspace"}</h1>
-        {plan && <PlanBadge plan={plan} />}
+        {/* pack:stripe:start */}
+        <CurrentPlanBadge />
+        {/* pack:stripe:end */}
       </div>
       <ProjectsPanel />
       {/* pack:llm:start */}

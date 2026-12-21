@@ -230,6 +230,7 @@ describe("web server configuration (ENV-03)", () => {
     expect(live.errorReporting).toMatchObject({ enabled: true, tracesSampleRate: 0.25 }); // pack:sentry
   });
 
+  // pack:stripe:start
   describe("STRIPE_CUSTOM_DOMAIN", () => {
     it.each([
       "https://payments.example.com",
@@ -258,6 +259,7 @@ describe("web server configuration (ENV-03)", () => {
       expect(isWebVariable("STRIPE_SECRET_KEY")).toBe(false);
     });
   });
+  // pack:stripe:end
 
   it("treats an empty value as unset", () => {
     expect(
@@ -286,8 +288,8 @@ describe("web server configuration (ENV-03)", () => {
       expect(isWebVariable(name)).toBe(true);
     }
     for (const name of [
-      "STRIPE_SECRET_KEY",
-      "STRIPE_WEBHOOK_SECRET",
+      "STRIPE_SECRET_KEY", // pack:stripe
+      "STRIPE_WEBHOOK_SECRET", // pack:stripe
       "DATABASE_URL",
       "LLM_API_KEY", // pack:llm
       "CRON_SECRET",

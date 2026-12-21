@@ -57,7 +57,7 @@ describe("the UI never reads a role (ARCH-03)", () => {
       ["a Clerk role name", "a has({ role }) or has({ permission }) check"],
     ],
     [
-      "has({ permission: 'org:sys_billing:manage' })",
+      "has({ permission: 'org:sys_memberships:manage' })",
       ["a Clerk role name", "a has({ role }) or has({ permission }) check"],
     ],
     [

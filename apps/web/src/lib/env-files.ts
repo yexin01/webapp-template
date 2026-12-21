@@ -16,7 +16,7 @@ const MODE_FILES = [".env.development", ".env.production", ".env.test"].flatMap(
  * scripts/check-bundle-secrets.mjs, so both apps and the bundle scan see one
  * configuration. The loader copies only the variables the web app reads, so
  * this file gives a local web process none of the API's secrets
- * (STRIPE_SECRET_KEY, DATABASE_URL, CRON_SECRET, ...). On Vercel
+ * (DATABASE_URL, CRON_SECRET, ...). On Vercel
  * the platform sets the process environment, and one project gives every
  * service every variable (docs/deployment.md). Server-only: next.config.ts is
  * the one caller.
