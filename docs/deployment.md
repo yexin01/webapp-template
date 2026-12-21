@@ -123,7 +123,7 @@ Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = f
 | `CRON_SECRET` | api | secret | Optional, to call job routes by hand | Required for the crons: at least 32 characters, `openssl rand -hex 32`. Vercel sends it only from the Production scope |
 | `WRITES_PER_USER_PER_MINUTE` | api | config | Leave unset (60) | Leave unset (60) |
 | `JOB_MIN_SPACING_SECONDS` | api | config | Leave unset (60) | Leave unset (60); lower it only for a schedule of a minute or less |
-| `MCP_ENABLED` | api | config | Leave unset (off: the MCP endpoint answers `404`) | Leave unset; `true` only once every condition in [MCP clients](integrations.md#mcp-clients-optional) holds |
+| `MCP_ENABLED` | api | config | Leave unset (off: the MCP endpoint answers `404`) | Leave unset; `true` only once every condition in [MCP clients](integrations.md#mcp-clients-optional) holds | <!-- pack:mcp -->
 | Other tuning (the "Advanced" section of `.env.example`) | api | config | Leave unset | Leave unset |
 
 Never in the Vercel project: `MIGRATION_DATABASE_URL` and `API_DB_PASSWORD` (the migration credential lives in a GitHub Environment secret), and the `E2E_*` variables. Set by Vercel, never by you: `VERCEL`, `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_BRANCH_URL`, `VERCEL_GIT_COMMIT_SHA`, and `VERCEL_AUTOMATION_BYPASS_SECRET` when a bypass secret exists.

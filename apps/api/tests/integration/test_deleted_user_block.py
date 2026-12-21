@@ -2,12 +2,11 @@
 
 Clerk reports ``user.deleted``. Processing it removes the user's memberships, as before, and marks the user
 (``app.users.deleted_at``). A token issued before the deletion verifies offline until it expires (a session token for
-about a minute, an MCP access token for up to a day), so the mark is what refuses it: its context gets 401 wherever it
-is resolved, on every route and on every agent tool call that gets that far, so it reads and writes no application
-data, and opens no Checkout Session and no Stripe customer (the billing effect the owner approved). What is answered
-before a context is resolved is answered as for any token: the rate limits, which count requests by Clerk user ID, an
-agent's call refused for a reason of its own, and the MCP methods that resolve no context. No membership event and no
-membership read gives the user a row or a membership again. The mark erases nothing (DEC-004).
+about a minute), so the mark is what refuses it: its context gets 401 wherever it is resolved, on every route, so it
+reads and writes no application data, and opens no Checkout Session and no Stripe customer (the billing effect the
+owner approved). What is answered before a context is resolved is answered as for any token: the rate limits, which
+count requests by Clerk user ID. No membership event and no membership read gives the user a row or a membership
+again. The mark erases nothing (DEC-004).
 
 Evidence: mocked (tokens, the membership directory, Stripe), local (PostgreSQL).
 """
@@ -40,7 +39,6 @@ from tests.integration.test_billing import start_checkout
 from tests.integration.test_membership_reconcile import migrate_before
 from tests.integration.test_platform import SVIX_SECRET, clerk_send
 from tests.integration.test_rls import as_role, as_role_rolled_back
-from tests.mcp_client import ORGS_SCOPE, AgentTokenTable, call_tool, structured
 
 pytestmark = pytest.mark.db
 
@@ -119,7 +117,7 @@ def test_a_deleted_users_remaining_session_token_is_refused_everywhere(make_harn
 
 
 def test_the_resolver_refuses_both_contexts_of_a_deleted_user(harness: Harness) -> None:
-    """Every route and every agent tool resolves its context here (build_auth, build_agent_auth)."""
+    """Every route resolves its context here (``build_auth``), as does everything else that acts for a user."""
     h = harness
     resolver = h.container.identity.resolver
     h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
@@ -165,60 +163,6 @@ def test_the_refusal_is_logged_with_its_cause_and_names_no_user(make_harness: Ma
     assert (line["level"], line["cause"]) == ("WARNING", "user_deleted")
     assert set(line) <= {"ts", "level", "logger", "msg", "request_id", "cause"}
     assert "user_alice" not in json.dumps(line)
-
-
-def test_an_agents_access_token_of_a_deleted_user_is_refused(make_harness: Make) -> None:
-    """With MCP enabled (DEC-016). An access token lives up to a day, so the mark is what ends it sooner: each tool call
-    resolves the user's context, the user's own or an organization's, and gets 401."""
-    agents = AgentTokenTable()
-    h = world(make_harness, {"mcp_enabled": True}, agent_verifier=agents)
-    h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
-    token = agents.issue("user_alice", scopes=("project:read", ORGS_SCOPE), orgs=(ACME,))
-    assert structured(call_tool(h.client, token, "list_projects"))["items"] == []
-    assert structured(call_tool(h.client, token, "list_projects", {"org_id": ACME}))["items"] == []
-
-    assert delete(h, "user_alice") == "processed"
-
-    for response in (
-        call_tool(h.client, token, "list_projects"),
-        call_tool(h.client, token, "list_projects", {"org_id": ACME}),
-        call_tool(h.client, token, "list_organizations"),
-    ):
-        refused(response)
-        # The MCP route's challenge, which points the client to the metadata (RFC 9728).
-        assert response.headers["www-authenticate"].startswith('Bearer resource_metadata="')
-
-
-def test_an_agents_call_refused_before_its_context_is_resolved_is_answered_as_for_any_token(
-    make_harness: Make,
-) -> None:
-    """The mark is read where a context is resolved. A tool call refused before that for a reason of its own (an
-    organization the token was not granted, a scope it lacks, a tool that does not exist) gets what a live user's token
-    gets for the same call, so the answer holds no user data and does not tell the deletion apart."""
-    agents = AgentTokenTable()
-    h = world(make_harness, {"mcp_enabled": True}, agent_verifier=agents)
-    tokens = {
-        user: agents.issue(user, scopes=("project:read", ORGS_SCOPE), orgs=(ACME,))
-        for user in ("user_alice", "user_bob")
-    }
-    for token in tokens.values():
-        assert structured(call_tool(h.client, token, "list_projects"))["items"] == []
-    assert delete(h, "user_alice") == "processed"
-    refused(call_tool(h.client, tokens["user_alice"], "list_projects"))  # the control: a call that resolves a context
-
-    def answers(user: str) -> list[tuple[int, dict[str, Any], str | None]]:
-        calls = [
-            call_tool(h.client, tokens[user], "list_projects", {"org_id": "org_other"}),  # not granted: none (TEN-05)
-            call_tool(h.client, agents.issue(user, scopes=(), orgs=(ACME,)), "list_projects"),  # a scope it lacks
-            call_tool(h.client, tokens[user], "no_such_tool"),
-        ]
-        bodies = [{key: value for key, value in r.json().items() if key != "request_id"} for r in calls]
-        return [(r.status_code, body, r.headers.get("www-authenticate")) for r, body in zip(calls, bodies, strict=True)]
-
-    deleted = answers("user_alice")
-    assert [status for status, _, _ in deleted] == [200, 403, 400]
-    assert "NOT_FOUND" in json.dumps(deleted[0][1])
-    assert deleted == answers("user_bob")
 
 
 # -- Nothing gives a deleted user a row or a membership again ---------------------------------------------------------

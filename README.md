@@ -117,8 +117,14 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 ## Repository map
 
 - `apps/web/`: the Next.js app. Routes in `src/app`, feature UI in `src/features/*`, presentational components in `src/ui`, infrastructure in `src/lib`.
-- `apps/api/`: the FastAPI app. A shared kernel (`app/kernel`) and feature modules (`app/modules/{identity,billing,projects,email,diagnostics,mcp}`), each with domain, ports, service, adapters, routes and wiring. Tests in `tests/`.
-  The LLM connectivity check is the module `app/modules/llm`. <!-- pack:llm -->
+- `apps/api/`: the FastAPI app. A shared kernel (`app/kernel`) and feature modules in `app/modules/`, each with domain, ports, service, adapters, routes and wiring. Tests in `tests/`. The modules:
+  - `identity`: users, the organization-membership mirror and the tenant context, from Clerk
+  - `billing`: Free and Pro subscriptions
+  - `projects`: the example tenant-scoped resource, and the generator's reference
+  - `email`: transactional email <!-- pack:resend -->
+  - `diagnostics`: the operators' integration report and checks
+  - `mcp`: read-only access for AI agents <!-- pack:mcp -->
+  - `llm`: the LLM connectivity check <!-- pack:llm -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.
 - `scripts/`: the commands behind the `pnpm` scripts.

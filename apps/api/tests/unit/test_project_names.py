@@ -152,8 +152,11 @@ def other_format_characters() -> list[str]:
 
 def test_every_other_format_character_is_kept(clean_name: CleanName) -> None:
     """The owner's decision of 2026-12-12 refuses those six characters and no others: a wider refusal fails here and
-    names each character it refuses. MCP tool results remove some of these (U+206A to U+206F, U+FFF9 to U+FFFB, the
-    tag characters), so a name keeps them for the sanitizer to meet."""
+    names each character it refuses."""
+    # pack:mcp:start
+    # MCP tool results remove some of these (U+206A to U+206F, U+FFF9 to U+FFFB, the tag characters), so a name keeps
+    # them for the sanitizer to meet.
+    # pack:mcp:end
     others = other_format_characters()
     assert {"\u200c", "\u200d", "\u180e", *map(chr, range(0x206A, 0x2070)), *"\ufff9\ufffa\ufffb"} <= set(others)
     changed = []

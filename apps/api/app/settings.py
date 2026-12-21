@@ -27,7 +27,7 @@ from app.modules.email.settings import EmailSettings, email_problems, email_rese
 from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET_THREADS  # re-exported
 from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
-from app.modules.mcp.settings import McpSettings, mcp_problems
+from app.modules.mcp.settings import McpSettings, mcp_problems  # pack:mcp
 
 # The fewest request threads that must stay free for threads waiting for a database connection.
 MIN_WAITER_PLACES = 8
@@ -40,7 +40,7 @@ class Settings(
     EmailSettings,  # pack:resend
     LLMSettings,  # pack:llm
     DiagnosticsSettings,
-    McpSettings,
+    McpSettings,  # pack:mcp
 ):
     @model_validator(mode="after")
     def _validate(self) -> Self:
@@ -51,7 +51,7 @@ class Settings(
             *billing_problems(self, self),
             *email_problems(self, self),  # pack:resend
             *llm_problems(self, self),  # pack:llm
-            *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),
+            *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
             *thread_budget_problems(self),
         ]
         if problems:

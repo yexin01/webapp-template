@@ -10,7 +10,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
-from app.kernel.http.agent_tools import AgentTool
+from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.idempotency import IdempotentCreate, IdempotentCreates, idempotency_responses
 from app.kernel.http.schemas import StrictInput, errors
@@ -70,7 +70,7 @@ class ProjectCreate(StrictInput):
 def page(projects: ProjectService, ctx: TenantContext, limit: int, cursor: str | None) -> ProjectPage:
     """One page of the context's projects, newest first, and what the caller may do there.
 
-    The answer of the list routes and of the agent tool (``build_tools``)."""
+    The list routes' answer."""
     records = projects.list(ctx, limit, decode_cursor(cursor))
     last = records[-1] if len(records) == limit else None
     can = projects.capabilities(ctx)
@@ -81,6 +81,7 @@ def page(projects: ProjectService, ctx: TenantContext, limit: int, cursor: str |
     )
 
 
+# pack:mcp:start
 class ListProjectsArguments(StrictInput):
     # The bounds of the list routes: the {org_id} path parameter (identity's AuthDeps), limit and cursor.
     org_id: str | None = Field(
@@ -94,7 +95,8 @@ class ListProjectsArguments(StrictInput):
 
 
 def build_tools(projects: ProjectService) -> list[AgentTool]:
-    """What this module offers to AI agents (DEC-016): the read of its list routes, through the same use case."""
+    """What this module offers to AI agents (DEC-016): the read of its list routes, through the same use case, so the
+    tool answers what they answer (``page``)."""
 
     def list_projects(ctx: TenantContext, args: ListProjectsArguments) -> ProjectPage:
         return page(projects, ctx, args.limit, args.cursor)
@@ -116,6 +118,7 @@ def build_tools(projects: ProjectService) -> list[AgentTool]:
     ]
 
 
+# pack:mcp:end
 def build_router(
     projects: ProjectService,
     auth: AuthDeps,

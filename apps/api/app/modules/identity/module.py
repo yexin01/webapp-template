@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import (
+    Callable,  # pack:mcp
+    Mapping,
+)
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
 from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode
-from app.kernel.http.agent_tools import AgentAuth, AgentTokenVerifier
+from app.kernel.http.agent_tools import AgentAuth, AgentTokenVerifier  # pack:mcp
 from app.kernel.http.auth import AuthDeps
 from app.kernel.infrastructure.config import CoreSettings
 from app.kernel.jobs import Job
@@ -21,8 +24,12 @@ from app.modules.identity.adapters.clerk import (
     ClerkWebhookVerifier,
     JwksKeySet,
 )
-from app.modules.identity.adapters.clerk_access_tokens import ClerkAccessTokenVerifier
-from app.modules.identity.adapters.fakes import RejectingAgentVerifier, RejectingVerifier, StaticMembershipDirectory
+from app.modules.identity.adapters.clerk_access_tokens import ClerkAccessTokenVerifier  # pack:mcp
+from app.modules.identity.adapters.fakes import (
+    RejectingAgentVerifier,  # pack:mcp
+    RejectingVerifier,
+    StaticMembershipDirectory,
+)
 from app.modules.identity.adapters.repository import PgIdentityRepository
 from app.modules.identity.ports import (
     IdentityVerifier,
@@ -31,7 +38,12 @@ from app.modules.identity.ports import (
     MembershipDirectory,
 )
 from app.modules.identity.probe import IdentityProbe
-from app.modules.identity.routes import build_account_router, build_agent_auth, build_auth, build_webhook_router
+from app.modules.identity.routes import (
+    build_account_router,
+    build_agent_auth,  # pack:mcp
+    build_auth,
+    build_webhook_router,
+)
 from app.modules.identity.service import ContextResolver, IdentitySyncService, MembershipReconciler
 from app.modules.identity.settings import IdentitySettings, normalize_pem
 
@@ -46,9 +58,11 @@ class IdentityModule:
     sync: IdentitySyncService
     reconciler: MembershipReconciler
     contribution: Contribution
+    # pack:mcp:start
     # The MCP endpoint's authentication for the resource it is given, refusing an access token that lives longer than
     # the number of seconds it is given (DEC-016); called only while MCP is enabled.
     agent_auth: Callable[[str, int], AgentAuth]
+    # pack:mcp:end
 
 
 def build_identity(
@@ -58,8 +72,9 @@ def build_identity(
     tx = kernel.transactions(PgIdentityRepository)
     staleness = timedelta(seconds=settings.membership_max_staleness_seconds)
 
-    # One key set for session and access tokens: the same issuer signs both, so one cache, one fetch at a time, and
-    # one set of waiting threads (CLERK_KEY_SET_THREADS) serve them. Nothing is fetched before a token needs a key.
+    # One key set for every kind of token the issuer signs: one cache, one fetch at a time, and one set of waiting
+    # threads (CLERK_KEY_SET_THREADS) serve them all. Nothing is fetched before a token needs a key.
+    # The access tokens of MCP clients are verified with it too, as the same issuer signs them.  # pack:mcp
     key_set = JwksKeySet(f"{settings.clerk_issuer}/.well-known/jwks.json") if settings.clerk_issuer else None
     verifier: IdentityVerifier = pick(overrides, "verifier", lambda: _verifier(settings, key_set))
     directory: MembershipDirectory = pick(overrides, "directory", lambda: _directory(settings, contribution))
@@ -92,13 +107,22 @@ def build_identity(
     contribution.routers += [build_account_router(auth, kernel.request_transaction), build_webhook_router(sync)]
     contribution.probes.append(IdentityProbe(describe(settings), directory, _instance_keys(settings, directory)))
 
+    # pack:mcp:start
     def agent_auth(resource: str, max_lifetime_seconds: int) -> AgentAuth:
         agent_verifier: AgentTokenVerifier = pick(
             overrides, "agent_verifier", lambda: _agent_verifier(settings, key_set, resource, max_lifetime_seconds)
         )
         return build_agent_auth(agent_verifier, resolver, allow_actor_sessions=settings.clerk_allow_impersonation)
 
-    return IdentityModule(auth, resolver, sync, reconciler, contribution, agent_auth)
+    # pack:mcp:end
+    return IdentityModule(
+        auth=auth,
+        resolver=resolver,
+        sync=sync,
+        reconciler=reconciler,
+        contribution=contribution,
+        agent_auth=agent_auth,  # pack:mcp
+    )
 
 
 def _verifier(settings: IdentitySettings, key_set: JwksKeySet | None = None) -> IdentityVerifier:
@@ -115,6 +139,7 @@ def _verifier(settings: IdentitySettings, key_set: JwksKeySet | None = None) -> 
     )
 
 
+# pack:mcp:start
 def _agent_verifier(
     settings: IdentitySettings, key_set: JwksKeySet | None, resource: str, max_lifetime_seconds: int
 ) -> AgentTokenVerifier:
@@ -131,6 +156,7 @@ def _agent_verifier(
     )
 
 
+# pack:mcp:end
 def _directory(settings: IdentitySettings, contribution: Contribution) -> MembershipDirectory:
     if settings.clerk_secret_key is None:
         return StaticMembershipDirectory()

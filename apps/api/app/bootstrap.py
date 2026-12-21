@@ -28,7 +28,11 @@ from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import EventHandlers
-from app.kernel.http.app import API_PREFIX, API_VERSION, build_fastapi
+from app.kernel.http.app import (
+    API_PREFIX,
+    API_VERSION,  # pack:mcp
+    build_fastapi,
+)
 from app.kernel.http.auth import route_requirements
 from app.kernel.http.csp_reports import build_csp_report_router
 from app.kernel.http.request_scope import AfterResponseDispatch, note_recorded_event, request_transaction
@@ -57,8 +61,8 @@ from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
 from app.modules.identity.module import IdentityModule, build_identity
 from app.modules.llm.module import LLMModule, build_llm  # pack:llm
-from app.modules.mcp.module import McpModule, build_mcp
-from app.modules.mcp.service import ServerInfo
+from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
+from app.modules.mcp.service import ServerInfo  # pack:mcp
 from app.modules.projects.module import ProjectsModule, build_projects
 
 # new:module:imports (pnpm new:module adds imports above this line)
@@ -123,6 +127,7 @@ class Container:
     def diagnostics(self) -> DiagnosticsModule:
         return build_diagnostics(self.settings, self.settings, self.kernel, self.identity.auth, self.probes)
 
+    # pack:mcp:start
     @cached_property
     def mcp(self) -> McpModule:
         """Built from the modules, like the diagnostics: it serves the agent tools their contributions offer
@@ -138,13 +143,18 @@ class Container:
             server=ServerInfo(API_TITLE, API_VERSION),
         )
 
+    # pack:mcp:end
     def contributions(self) -> list[Contribution]:
-        return [*self.module_contributions(), self.diagnostics.contribution, self.mcp.contribution]
+        return [
+            *self.module_contributions(),
+            self.diagnostics.contribution,
+            self.mcp.contribution,  # pack:mcp
+        ]
 
     def close(self) -> None:
         """Run the closers of everything built: the kernel's analytics; each module's, in field order; then those of
-        each part built from the modules (the diagnostics, MCP), in the order they were built; then the container's own,
-        the kernel's (the database).
+        each part built from the modules (the diagnostics, for one), in the order they were built; then the container's
+        own, the kernel's (the database).
 
         Every closer runs, whatever the ones before it raise. Each failure is logged as ``container_close_failed`` (the
         closer, and the error's type, never its message, which could quote a connection string), and once all have run
@@ -361,7 +371,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # Read now, so that a permission no module registers stops startup rather than reach a request (TEN-02).
     if unregistered := _unregistered_permissions(container.contributions()):
         raise ValueError(
-            "a route or agent tool declares a permission no module registers: "
+            "a declaration names a permission no module registers: "
             + "; ".join(unregistered)
             + ". Use the Permission a module's domain.py defines, with its grants, or define it there."
         )
@@ -373,8 +383,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
 def registered_permissions() -> frozenset[Permission]:
     """Every permission a module registers: each ``Permission`` that a module's ``domain.py`` defines (TEN-02).
 
-    ``build_container`` refuses a route or an agent tool that declares any other, and the tests' route and tool
-    manifests read this list too. A permission is compared whole, so one that reuses a registered name with other
+    ``build_container`` refuses any other, whatever declares it (``declarations``), and the tests' manifests read this
+    list too. A permission is compared whole, so one that reuses a registered name with other
     grants is not registered. The modules are the packages of ``app.modules``, wired into the container or not: a
     permission is registered where it is defined, whether or not a route uses it yet.
     """
@@ -387,17 +397,17 @@ def registered_permissions() -> frozenset[Permission]:
 
 
 def declarations(contributions: Iterable[Contribution]) -> list[tuple[str, Permission | Access]]:
-    """What each route and each agent tool of ``contributions`` declares, paired with the route or tool, in the order of
-    the contributions: ``("GET /api/v1/projects", PROJECT_READ)``, ``("agent tool 'list_projects'", PROJECT_READ)``."""
+    """What each route of ``contributions``, and each other operation a contribution offers, declares, paired with
+    what declares it, in the order of the contributions: ``("GET /api/v1/projects", PROJECT_READ)``."""
     found: list[tuple[str, Permission | Access]] = []
     for contribution in contributions:
         found += route_requirements([route for router in contribution.routers for route in router.routes], API_PREFIX)
-        found += [(f"agent tool {tool.name!r}", tool.requirement) for tool in contribution.agent_tools]
+        found += [(f"agent tool {tool.name!r}", tool.requirement) for tool in contribution.agent_tools]  # pack:mcp
     return found
 
 
 def _unregistered_permissions(contributions: Iterable[Contribution]) -> list[str]:
-    """One line per route or agent tool that declares a ``Permission`` no module registers."""
+    """One line per declaration (``declarations``) of a ``Permission`` no module registers."""
     registered = registered_permissions()
     return [
         f"{where} declares {requirement.name}"

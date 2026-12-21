@@ -13,8 +13,12 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from app.kernel.authorization import Access
-from app.kernel.errors import AuthenticationError, ForbiddenError, NotFoundError
-from app.kernel.http.agent_tools import AgentAuth, AgentIdentity, AgentTokenVerifier
+from app.kernel.errors import (
+    AuthenticationError,
+    ForbiddenError,
+    NotFoundError,  # pack:mcp
+)
+from app.kernel.http.agent_tools import AgentAuth, AgentIdentity, AgentTokenVerifier  # pack:mcp
 from app.kernel.http.app import bearer_token
 from app.kernel.http.auth import AuthDeps, recording_request, requires
 from app.kernel.http.schemas import WebhookAck, errors
@@ -75,6 +79,7 @@ def build_auth(
     return AuthDeps(authenticate=authenticate, personal=personal, organization=organization)
 
 
+# pack:mcp:start
 def build_agent_auth(
     verifier: AgentTokenVerifier, resolver: ContextResolver, *, allow_actor_sessions: bool = False
 ) -> AgentAuth:
@@ -112,6 +117,7 @@ def build_agent_auth(
     return AgentAuth(authenticate=authenticate, personal=personal, organization=organization)
 
 
+# pack:mcp:end
 def build_account_router(auth: AuthDeps, request_transaction: Any) -> APIRouter:
     # Authenticate first: a bad token is rejected before it takes an admission place.
     router = APIRouter(

@@ -100,8 +100,30 @@ export const PACKS = [
     job: "Read-only access for AI agents",
     provider: "MCP with Clerk OAuth",
     keys: "MCP_ENABLED (Clerk OAuth, no new account)",
-    // `mcp` as the start of an identifier (not NEXT_DEV_MCP_ENABLED, which is Next.js's own dev tool).
-    identifiers: /(?<![a-z0-9_])mcp(?![a-z0-9])/i,
+    // The endpoint, the agent-tool contract the modules contribute through, the identity module's access-token
+    // verifier, and their tests.
+    owns: [
+      "apps/api/app/modules/mcp/",
+      "apps/api/app/kernel/http/agent_tools.py",
+      "apps/api/app/modules/identity/adapters/clerk_access_tokens.py",
+      "apps/api/tests/mcp_client.py",
+      "apps/api/tests/unit/test_agent_auth.py",
+      "apps/api/tests/unit/test_agent_tools.py",
+      "apps/api/tests/unit/test_clerk_access_tokens.py",
+      "apps/api/tests/unit/test_mcp_protocol.py",
+      "apps/api/tests/unit/test_mcp_routes.py",
+      "apps/api/tests/integration/test_mcp.py",
+      "apps/api/tests/integration/test_mcp_deleted_user.py",
+      "apps/api/tests/integration/test_mcp_read_only.py",
+      "apps/api/tests/integration/test_mcp_tools.py",
+    ],
+    // `mcp` in any name (`McpModule`, `build_mcp`, `MCP_ENABLED`, `/api/v1/mcp`), the agent-tool machinery the modules
+    // contribute through, the access-token verifier, and the pack's words. Never the MCP that stays in every app: Next.js's
+    // own endpoint in `next dev` (NEXT_DEV_MCP_ENABLED, `devMcpServer`, `mcpServer`, `/_next/mcp`, next-devtools-mcp), a
+    // coding agent's client configuration and the servers it connects (`.mcp.json`, `claude mcp add`, a provider's MCP
+    // server), PostHog's `capture_webmcp`, and not "agent tooling".
+    identifiers:
+      /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier)|clerk[_ ]?access[_ ]?token|\bbuild_tools\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
   }),
   pack({
     name: TEMPLATE,

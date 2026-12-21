@@ -141,7 +141,8 @@ def trailing_slash_probes(h: Harness) -> list[str]:
     that ends in a slash, and a probe that is not the 404 problem of an unknown path.
 
     FastAPI's default answered such a path with an empty 307 to the path without the slash, whose Location used the
-    scheme the server saw: ``http`` behind a proxy that ends TLS. tests/integration/test_mcp.py runs it with MCP on."""
+    scheme the server saw: ``http`` behind a proxy that ends TLS."""
+    # tests/integration/test_mcp.py runs it with MCP on.  # pack:mcp
     unknown = h.client.get("/api/v1/does-not-exist")
     assert unknown.status_code == 404
     expected = {name: value for name, value in unknown.json().items() if name != "request_id"}

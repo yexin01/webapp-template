@@ -227,6 +227,7 @@ def http_origin(value: str) -> str | None:
     return f"{parts.scheme}://{host}" + (f":{port}" if port not in (None, default_port) else "")
 
 
+# pack:mcp:start
 # The characters RFC 3986 §2 allows in a URI, a "%" only as the start of a percent-encoded octet, and neither "?"
 # nor "#": no space, no control character, nothing beyond ASCII, and no quote or backslash, so a resource can
 # stand in a quoted string of a WWW-Authenticate challenge as it is.
@@ -267,6 +268,7 @@ def canonical_resource(url: str) -> str:
     return origin + parts.path.rstrip("/")
 
 
+# pack:mcp:end
 def is_bare_hostname(value: str) -> bool:
     """A lowercase hostname with at least one dot: no scheme, port, path, or wildcard."""
     return re.fullmatch(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", value) is not None

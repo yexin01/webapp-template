@@ -237,6 +237,75 @@ test("llm's identifiers match its module, settings, names and providers, and nev
   }
 });
 
+test("mcp's identifiers match its module, settings, agent-tool machinery and names, and never Next.js's or a coding agent's MCP", () => {
+  const mcp = PACKS.find((p) => p.name === "mcp").identifiers;
+  for (const hit of [
+    "MCP_ENABLED=true",
+    "MCP_REQUESTS_PER_USER_PER_MINUTE=60",
+    "from app.modules.mcp.module import McpModule, build_mcp",
+    "from app.modules.mcp.settings import McpSettings, mcp_problems",
+    "    McpSettings,",
+    "def mcp(self) -> McpModule:",
+    "self.mcp.contribution,",
+    "class FakeMcpClient:",
+    "apps/api/tests/unit/test_mcp_routes.py",
+    "from tests.mcp_client import AgentTokenTable, call_tool, challenged_scopes, structured",
+    'h = make_harness({"mcp_enabled": True}, agent_verifier=agents)',
+    "tools at POST /api/v1/mcp with OAuth access tokens",
+    "| `mcp_request` | INFO | `modules.mcp.routes` |",
+    "[MCP clients](integrations.md#mcp-clients-optional)",
+    "Register the MCP server with the resource the API derives",
+    "--selection no-mcp",
+    "from app.kernel.http.agent_tools import AgentTool",
+    "agent_tools: list[AgentTool] = field(default_factory=list)",
+    "agent_tools=build_tools(service),",
+    "def build_tools(projects: ProjectService) -> list[AgentTool]:",
+    "### Adding an agent tool",
+    "agent_auth: Callable[[str, int], AgentAuth]",
+    "from app.modules.identity.routes import build_agent_auth",
+    "def verify(self, token: str) -> AgentIdentity:",
+    "class RejectingAgentVerifier:",
+    "agent_verifier: AgentTokenVerifier = pick(",
+    "from app.modules.identity.adapters.clerk_access_tokens import ClerkAccessTokenVerifier",
+    "the API logs clerk_access_token_refused with cause lifetime_exceeded",
+    "class ListProjectsArguments(StrictInput):",
+    "class List__Module__Arguments(StrictInput):",
+    "def canonical_resource(url: str) -> str:",
+    '"""What this module offers to AI agents (DEC-016): the read of its list routes."""',
+  ]) {
+    assert.match(hit, mcp, hit);
+  }
+  for (const miss of [
+    // Next.js's own MCP endpoint in `next dev`, and the bridge that talks to it: core, whatever the app keeps.
+    "NEXT_DEV_MCP_ENABLED=false",
+    "mcpServer: env.devMcpServer,",
+    'const rawDevMcp = source("NEXT_DEV_MCP_ENABLED") ?? "false";',
+    "# true | false. Next.js's own MCP endpoint, /_next/mcp, in `pnpm dev` only: coding agents read the dev",
+    "# server's routes, errors and logs through it (next-devtools-mcp). It asks for no sign-in, and `next dev`",
+    'describe("Next.js\'s MCP endpoint in next dev", () => {',
+    " * Next.js serves its own MCP endpoint, /_next/mcp, from `next dev` unless `experimental.mcpServer` is false.",
+    "(guide: `apps/web/node_modules/next/dist/docs/01-app/02-guides/mcp.md`)",
+    "claude mcp add --env NEXT_TELEMETRY_DISABLED=1 --transport stdio next-devtools -- npx -y next-devtools-mcp@<version>",
+    // A coding agent's MCP client configuration and the servers it connects: core too.
+    "# MCP client configuration: client tools write these, and provider examples put keys in them.",
+    "/.mcp.json",
+    "/.cursor/mcp.json",
+    "`.mcp.json`, `.vscode/mcp.json` and `.cursor/mcp.json` are ignored by git",
+    "- A provider's MCP server or CLI (Stripe, Clerk, Vercel, Supabase, Sentry) is covered by the same rule",
+    "Do not point a database MCP server at `DATABASE_URL`",
+    // PostHog's option, other agents and tokens.
+    "capture_webmcp: false,",
+    "# Local AI/agent tooling state (personal; not part of the template)",
+    '"User-Agent": USER_AGENT',
+    "Sessions started by someone else (Clerk dashboard impersonation, actor tokens, agent tasks)",
+    "machine (M2M) tokens and OAuth access tokens",
+    '"access_token",',
+    "with read_only_transactions(WORK):",
+  ]) {
+    assert.doesNotMatch(miss, mcp, miss);
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------- selection
 
 test("resolveSelection without a value keeps every public pack", () => {

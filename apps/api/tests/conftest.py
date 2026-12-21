@@ -74,7 +74,7 @@ _ENV_PREFIXES = (
     "JOB_",
     "EMAIL_",  # pack:resend
     "RESEND_",  # pack:resend
-    "MCP_",
+    "MCP_",  # pack:mcp
 )
 
 

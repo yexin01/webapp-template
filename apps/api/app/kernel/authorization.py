@@ -8,8 +8,8 @@ Each module declares its own permissions next to its domain rules. A
 permission lists exactly where it is granted: in the personal context, and to
 which organization roles. Anything not listed is denied, so a new permission is
 never granted implicitly. A module registers a permission by defining it in its
-``domain.py``: startup refuses a route or an agent tool that declares any other
-(``app.bootstrap.registered_permissions``).
+``domain.py``: startup refuses any other, whether a route or anything else a
+module offers declares it (``app.bootstrap.registered_permissions``).
 
 Every route declares what authorizes it (``app.kernel.http.auth.requires``): a
 ``Permission``, or one of the ``Access`` kinds for routes no permission governs.

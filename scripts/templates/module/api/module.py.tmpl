@@ -7,7 +7,10 @@ from dataclasses import dataclass
 from app.kernel.http.auth import AuthDeps
 from app.kernel.wiring import Contribution, Kernel
 from app.modules.__module__.adapters import Pg__Module__Repository
-from app.modules.__module__.routes import build_router, build_tools
+from app.modules.__module__.routes import (
+    build_router,
+    build_tools,  # pack:mcp
+)
 from app.modules.__module__.service import __Module__Service
 
 
@@ -30,7 +33,9 @@ def build___module__(kernel: Kernel, auth: AuthDeps) -> __Module__Module:
         # subscriptions=[Subscription(
         #     __Entity__Created, "__module__.notify", handler
         # )],
+        # pack:mcp:start
         # What AI agents may call (DEC-016): the read of the list routes, served only while MCP_ENABLED is true.
         agent_tools=build_tools(service),
+        # pack:mcp:end
     )
     return __Module__Module(service, contribution)

@@ -171,7 +171,7 @@ def test_route_manifest_every_route_declares_what_authorizes_it(harness: Harness
 
 def test_startup_reads_what_every_route_the_app_serves_declares(harness: Harness) -> None:
     """TEN-02 at startup: ``build_container`` refuses a permission no module registers, reading what each route of the
-    contributions declares, through the includes that added it too (the modules', the diagnostics', MCP's:
+    contributions declares, through the includes that added it too (the modules' and those of the parts built from them:
     ``declarations``). On the routes the app serves, that is exactly what this manifest finds on each route itself: no
     declaration goes unseen at startup, and none comes from an include, since a route declares its requirement itself.
     The routes startup does not read (health, jobs) declare nothing."""
@@ -182,7 +182,9 @@ def test_startup_reads_what_every_route_the_app_serves_declares(harness: Harness
         for requirement in _declarations(route.dependant)
     )
     read = declarations(harness.container.contributions())
-    assert Counter(item for item in read if not item[0].startswith("agent tool ")) == served
+    by_routes = Counter(read)
+    by_routes -= Counter(item for item in read if item[0].startswith("agent tool "))  # pack:mcp
+    assert by_routes == served
     assert len({requirement for _, requirement in read if isinstance(requirement, Permission)}) >= 5
     assert {requirement for _, requirement in read if isinstance(requirement, Permission)} <= registered_permissions()
 

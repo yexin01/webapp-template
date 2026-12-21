@@ -8,7 +8,10 @@ from app.kernel.http.auth import AuthDeps
 from app.kernel.wiring import Contribution, Kernel, Subscription
 from app.modules.projects.adapters import PgProjectRepository
 from app.modules.projects.domain import ProjectCreated
-from app.modules.projects.routes import build_router, build_tools
+from app.modules.projects.routes import (
+    build_router,
+    build_tools,  # pack:mcp
+)
 from app.modules.projects.service import ProjectService
 
 
@@ -27,6 +30,6 @@ def build_projects(kernel: Kernel, auth: AuthDeps) -> ProjectsModule:
             )
         ],
         subscriptions=[Subscription(ProjectCreated, "projects.analytics", service.capture_created)],
-        agent_tools=build_tools(service),
+        agent_tools=build_tools(service),  # pack:mcp
     )
     return ProjectsModule(service, contribution)

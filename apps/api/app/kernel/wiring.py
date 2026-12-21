@@ -18,7 +18,7 @@ from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.diagnostics import IntegrationProbe
 from app.kernel.events import Delivered, DomainEvent, EventHandlers
-from app.kernel.http.agent_tools import AgentTool
+from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import AuthDeps
 from app.kernel.http.idempotency import IdempotentCreates
 from app.kernel.http.write_limit import limit_writes
@@ -94,9 +94,11 @@ class Contribution:
     # that is taken, or an outbox handler name already subscribed to its event, stops startup.
     jobs: list[Job] = field(default_factory=list)
     subscriptions: list[Subscription[Any]] = field(default_factory=list)
+    # pack:mcp:start
     # Read-only operations offered to AI agents (DEC-016). The MCP module checks them at startup even while
     # MCP_ENABLED is false, and serves them only while it is true.
     agent_tools: list[AgentTool] = field(default_factory=list)
+    # pack:mcp:end
 
 
 class Overrides(Mapping[str, Any]):

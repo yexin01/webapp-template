@@ -19,12 +19,17 @@ from app.kernel.pagination import DEFAULT_PAGE_SIZE
 from app.kernel.tenancy import Role, TenantContext
 from app.modules.__module__ import service
 from app.modules.__module__.adapters import Pg__Module__Repository
-from app.modules.__module__.domain import __ENTITY___CREATE, __ENTITY___DELETE, __ENTITY___READ, clean_name
+from app.modules.__module__.domain import (
+    __ENTITY___CREATE,
+    __ENTITY___DELETE,
+    __ENTITY___READ,  # pack:mcp
+    clean_name,
+)
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
 from tests.database_roles import api_role, api_role_rolled_back, api_role_with_update_grant, one_id
 from tests.idempotency import key_in_flight, key_scope
-from tests.mcp_client import AgentTokenTable, call_tool, challenged_scopes, structured
+from tests.mcp_client import AgentTokenTable, call_tool, challenged_scopes, structured  # pack:mcp
 from tests.membership_races import DOWNGRADE, REMOVE, change_after_resolution
 from tests.query_plans import ORG_CONTEXT, PERSONAL_CONTEXT, halfway_cursor, page_plan, seed_tenants
 
@@ -242,6 +247,7 @@ def test_writes_are_counted_per_user(make_harness: Callable[..., Harness]) -> No
     assert h.client.get(PERSONAL, headers=headers).status_code == 200  # reads are not limited
 
 
+# pack:mcp:start
 def test_an_agent_lists_what_the_list_routes_list(make_harness: Callable[..., Harness]) -> None:
     """DEC-016: with MCP on, the module's agent tool answers what the list route answers, for the caller alone or in
     an organization the user consented to, and asks for the scope it needs."""
@@ -260,6 +266,7 @@ def test_an_agent_lists_what_the_list_routes_list(make_harness: Callable[..., Ha
     assert challenged_scopes(call_tool(h.client, agents.issue("user_admin", scopes=()), "list___module__")) == read
 
 
+# pack:mcp:end
 def test_create_records_an_event(harness: Harness, people: dict[str, Any]) -> None:
     harness.client.post(PERSONAL, json={"name": "evented"}, headers=people["admin"])
     rows = superuser_query(harness.database_url, "SELECT event_type, status FROM app.outbox")

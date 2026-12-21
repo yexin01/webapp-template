@@ -135,7 +135,7 @@ class ReadOnlyTransactionError(RuntimeError):
 
 @contextmanager
 def read_only_transactions(work: str) -> Iterator[None]:
-    """Run the body with every transaction it opens read-only, on either pool: the MCP tools (DEC-016).
+    """Run the body with every transaction it opens read-only, on either pool: for work that must never write.
 
     The setup statement sets ``transaction_read_only``, transaction-local like the rest of it, so a transaction-mode
     pooler is not affected and no extra round trip is made. PostgreSQL then refuses every write (a table, a sequence,

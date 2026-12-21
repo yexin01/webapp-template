@@ -3,9 +3,9 @@
 ``build_container`` registers them, in the order of the contributions, so no module builder changes the kernel. And
 ``Container.module_contributions()`` collects the contribution of every field that holds a module, so no list of
 modules is kept up beside the fields: a module that was wired but left out of such a list lost its routes, probes and
-closers without an error. A field that holds no module is refused instead, for the same reason, and so is a route or an
-agent tool that declares a permission no module registers. Whatever stops composition closes what it opened, and
-closing a container runs every closer, whatever the others raise. No database is needed: building a container connects
+closers without an error. A field that holds no module is refused instead, for the same reason, and so is a declaration
+of a permission no module registers. Whatever stops composition closes what it opened, and closing a container runs
+every closer, whatever the others raise. No database is needed: building a container connects
 to nothing, and a pool opened here connects to nothing either.
 """
 
@@ -26,7 +26,7 @@ from app.bootstrap import Container, build_container, registered_permissions
 from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode, IntegrationProbe, Verdict
 from app.kernel.events import DomainEvent, EventHandlers, StoredEvent
-from app.kernel.http.agent_tools import AgentTool
+from app.kernel.http.agent_tools import AgentTool  # pack:mcp
 from app.kernel.http.auth import requires
 from app.kernel.infrastructure.db import API_ROLE, WORKER_ROLE, Database
 from app.kernel.infrastructure.observability import AnalyticsEvents
@@ -137,14 +137,16 @@ def also_contribute(
     subscriptions: Sequence[Subscription[Any]] = (),
     probes: Sequence[IntegrationProbe] = (),
     routers: Sequence[APIRouter] = (),
+    # pack:mcp:start
+    # Maps the module's own agent tools to those it contributes.
     agent_tools: Callable[[list[AgentTool]], list[AgentTool]] | None = None,
+    # pack:mcp:end
     closed: list[str] | None = None,
     note: str | None = None,
 ) -> list[str]:
     """Make ``bootstrap.<builder>`` return a contribution that holds these as well, as ``test_composition`` does for
-    probes; ``agent_tools`` maps the module's own tools to those it contributes. The list it returns names the builder
-    (``note`` if given) each time that contribution is closed: ``closed`` if given, so that several builders note into
-    one list, in the order they are closed."""
+    probes. The list it returns names the builder (``note`` if given) each time that contribution is closed: ``closed``
+    if given, so that several builders note into one list, in the order they are closed."""
     build = getattr(bootstrap, builder)
     closed = [] if closed is None else closed
     noted = builder if note is None else note
@@ -155,8 +157,10 @@ def also_contribute(
         module.contribution.subscriptions += subscriptions
         module.contribution.probes += probes
         module.contribution.routers += routers
+        # pack:mcp:start
         if agent_tools is not None:
             module.contribution.agent_tools = agent_tools(module.contribution.agent_tools)
+        # pack:mcp:end
         module.contribution.closers.append(lambda: closed.append(noted))
         return module
 
@@ -284,12 +288,11 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
         assert owners.keys() == {f.name for f in dataclasses.fields(container)} - bootstrap.PLATFORM_FIELDS
         found = container.module_contributions()
         assert [id(contribution) for contribution in found] == [id(contribution) for contribution in owners.values()]
-        # The diagnostics and MCP are built from these (their probes, their agent tools), so they come after, and are
-        # not fields.
+        # The parts built from these (the diagnostics from their probes, for one) come after, and are not fields.
         assert [id(c) for c in container.contributions()] == [
             *map(id, found),
             id(container.diagnostics.contribution),
-            id(container.mcp.contribution),
+            id(container.mcp.contribution),  # pack:mcp
         ]
     finally:
         container.close()
@@ -877,13 +880,13 @@ def test_the_database_closes_every_pool_the_newest_first_logs_each_failure_then_
     assert closed == [WORKER_ROLE, API_ROLE]
 
 
-# -- What routes and agent tools declare is registered (TEN-02) ------------------------------------------------------
+# -- What the contributions declare is registered (TEN-02) ------------------------------------------------------------
 
 # Defined here, not in a module's domain.py: no module registers it.
 UNREGISTERED = Permission("thing:do", personal=True)
 # A registered permission's name with other grants: PROJECT_READ is granted to every role too, not only personally.
 REDEFINED = Permission("project:read", personal=True)
-REFUSAL = "a route or agent tool declares a permission no module registers: "
+REFUSAL = "a declaration names a permission no module registers: "
 
 
 def router_declaring(requirement: Permission | Access, path: str = "/declaring-probe") -> APIRouter:
@@ -1042,11 +1045,17 @@ def test_the_dependencies_of_an_include_do_not_reach_an_application_mounted_in_t
     build_container(make_settings()).close()
 
 
-@pytest.mark.parametrize("builder", ["build_diagnostics", "build_mcp"])
+@pytest.mark.parametrize(
+    "builder",
+    [
+        "build_diagnostics",
+        "build_mcp",  # pack:mcp
+    ],
+)
 def test_a_route_of_a_part_built_from_the_modules_that_declares_one_stops_startup_too(
     monkeypatch: pytest.MonkeyPatch, builder: str
 ) -> None:
-    """The routes of the diagnostics and of MCP, which are no field, are read as the modules' are."""
+    """The routes of each part built from the modules, which is no field, are read as the modules' are."""
     closed = also_contribute(monkeypatch, builder, routers=[router_declaring(UNREGISTERED)])
     note_database_close(monkeypatch, closed)
     with pytest.raises(ValueError, match="no module registers") as caught:
@@ -1055,6 +1064,7 @@ def test_a_route_of_a_part_built_from_the_modules_that_declares_one_stops_startu
     assert closed == [builder, "database"]
 
 
+# pack:mcp:start
 def with_a_tool_declaring(requirement: Permission) -> Callable[[list[AgentTool]], list[AgentTool]]:
     def tools(own: list[AgentTool]) -> list[AgentTool]:
         [listing] = [tool for tool in own if tool.name == "list_projects"]
@@ -1077,7 +1087,8 @@ def test_an_agent_tool_that_declares_a_permission_no_module_registers_stops_star
     assert closed == ["build_projects", "database"]
 
 
-def test_the_refusal_names_every_route_and_tool_that_declares_one_in_the_order_of_the_contributions(
+# pack:mcp:end
+def test_the_refusal_names_every_declaration_of_one_in_the_order_of_the_contributions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     also_contribute(monkeypatch, "build_billing", routers=[router_declaring(REDEFINED, "/first-probe")])
@@ -1085,15 +1096,17 @@ def test_the_refusal_names_every_route_and_tool_that_declares_one_in_the_order_o
         monkeypatch,
         "build_projects",
         routers=[router_declaring(UNREGISTERED, "/second-probe")],
-        agent_tools=with_a_tool_declaring(UNREGISTERED),
+        agent_tools=with_a_tool_declaring(UNREGISTERED),  # pack:mcp
     )
+    refused = [
+        "GET /api/v1/first-probe declares project:read",
+        "GET /api/v1/second-probe declares thing:do",
+        "agent tool 'declaring_probe' declares thing:do",  # pack:mcp
+    ]
     with pytest.raises(ValueError, match="no module registers") as caught:
         build_container(make_settings())
-    assert str(caught.value) == (
-        REFUSAL + "GET /api/v1/first-probe declares project:read; GET /api/v1/second-probe declares thing:do; "
-        "agent tool 'declaring_probe' declares thing:do. "
-        "Use the Permission a module's domain.py defines, with its grants, or define it there."
-    )
+    advice = "Use the Permission a module's domain.py defines, with its grants, or define it there."
+    assert str(caught.value) == f"{REFUSAL}{'; '.join(refused)}. {advice}"
 
 
 def test_the_registered_permissions_are_the_permissions_the_modules_domains_define() -> None:
