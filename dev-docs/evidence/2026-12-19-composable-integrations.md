@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Scope | The work that makes the template's optional integrations selectable (REPO-14, [ADR-0007](../adr/0007-composable-integrations.md)), on the local branch `composable-integrations`: 29 commits on `main` at `8c22fa9`, from 2026-12-19 to 2026-12-21, 304 files (+16916/-7246). This record holds the final runs, all on 2026-12-21 between 22:19 and 23:14 (UTC+1). They ran on `c0c3763`, the branch's last commit, with a clean working tree, except these: one run of the DEC-001 proof on `main`'s `8c22fa9`, two more on this record's first commit `60ffa9b`, whose code is `c0c3763`'s, and [this record's own checks](#this-records-own-checks). After the runs came this record, pointers to it in the specification (D-005, the §21 rows of MIG-01 and REPO-14, and §23's list of records) and a line in `AGENTS.md`, which change text only |
+| Scope | The work that makes the template's optional integrations selectable (REPO-14, [ADR-0007](../adr/0007-composable-integrations.md)), on the local branch `composable-integrations`: 29 commits on `main` at `8c22fa9`, from 2026-12-19 to 2026-12-21, 304 files (+16916/-7246). This record holds the final runs, all on 2026-12-21 between 22:19 and 23:14 (UTC+1). Its [last section](#after-the-final-reviews-fix-wave-2026-12-22) holds the runs after the final review's fix wave, on `89950bb` (2026-12-22). They ran on `c0c3763`, the branch's last commit, with a clean working tree, except these: one run of the DEC-001 proof on `main`'s `8c22fa9`, two more on this record's first commit `60ffa9b`, whose code is `c0c3763`'s, and [this record's own checks](#this-records-own-checks). After the runs came this record, pointers to it in the specification (D-005, the §21 rows of MIG-01 and REPO-14, and §23's list of records) and a line in `AGENTS.md`, which change text only |
 | Why | The work's last step: every gate on the complete template, every supported selection with the browser tests, and the checks that the work changed but had not run since |
 | Method | Each command ran once, one at a time: never two test suites or two selection runs at once. The test counts were compared with the complete template's. For that, copies trimmed by `pnpm init-template --with` (no install, no generated module) had their API tests collected and their web tests run, so the tests each pack takes are counted by file. These copies were then deleted. A failure was not rerun unless it was a known flake, and none was, with one exception: the DEC-001 proof ran twice more, to tell a flake from a regression ([below](#the-dec-001-proof)) |
 | Environment | macOS (arm64, 10 CPUs), Node 25.8.2, pnpm 10.34.9, uv 0.11.1, the API's Python 3.12.13 virtual environment, Docker 29.8.0. PostgreSQL 17.11 from `pnpm db:up` at `127.0.0.1:54329`. Supabase's image `public.ecr.aws/supabase/postgres:17.6.1.106`, already present. The pinned Vercel CLI 65.9.0 for `vercel build`. gitleaks not installed; its pinned image is present in Docker. No `.env` in the working tree |
@@ -187,3 +187,57 @@ These ran on the staged record and pointers: before the record's first commit, a
 
 - The questions that the work leaves open, with the choices adopted by delegation and `OPEN` until confirmed: [ADR-0007, Open for the owner](../adr/0007-composable-integrations.md#open-for-the-owner).
 - The DEC-001 proof fails on `main` and on this branch at step 6, because its two probes start the same job within the job guard's 60 s ([above](#the-dec-001-proof)). In one of the four runs it failed earlier, at step 4 (a `500` where the API logged `413`); 2 of the 3 runs of this branch's code passed that check, and no change of this work touches what it sends or checks, so that failure is not traced to this work, but one run in four does not rule it out. It is local evidence only; repairing it is a change to the proof, not an owner decision.
+
+## After the final review's fix wave (2026-12-22)
+
+The branch's final review asked for twelve fixes. They are in `89950bb` (2026-12-22, 28 files, on `c3eeeae`). The script tests, the initialization test, the footprint and link checks and the secret scan ran on the staged change that became `89950bb`. The rest ran on `89950bb` with a clean working tree, from 00:23 to 00:52 (UTC+1). All ran one at a time. Before the fixes, the runs above ran on `c0c3763` and stay as run.
+
+### What changed
+
+- **The API tests' count floors fit every app.** Eleven floors, in six test files, over the API's surface (operations, secured operations, declared 401s, 422s and (operation, status) pairs, permissions, served routes, and routes of each context) were fixed numbers. They failed in every app without stripe, and `pnpm test:compose` hid it, because it generated a module before its gates, and the module's routes made up the difference. Each floor now reads `apps/api/tests/api_surface.py`: the core's counts and, in a marked block each, what stripe and llm add (the other packs add none). Each floor in the complete template is what it was.
+- **`pnpm test:compose` runs every gate on the app as init delivers it.** It generates a module only after those gates. Then the lint, format and type gates run again over the copy with the module, and the module's own tests run last. A test gate fails when its runner reports no test passed. With `--e2e`, a missing Chromium fails the browser tests instead of skipping them.
+- **`pnpm init-template` refuses a repeated `--with`.** It used to keep the last value. An unknown option, or names separated by spaces, now prints the usage with exit 2 instead of a stack trace. A consistency step whose command cannot start is named with the reason. The comparison of the regenerated contract fails loudly on any error but a document the check has no rule for.
+- **The footprint check reads the root `AGENTS.md`'s record**, so the packs a copy left out count as absent. This matters for a copy that kept the template's material, whose check used to fail with 70 problems. It also refuses a repeated `--absent`.
+- **The bundle scan keeps the key shapes of every provider in every app.** Only the names of the server-only settings go with their packs.
+- **Four shared sentences read correctly without the packs they introduce:** the "Telemetry production" step and its D15 row, the "Integration modes" header of `.env.example`, and the test events of the diagnostics record. [ADR-0007, question 2.8](../adr/0007-composable-integrations.md#open-for-the-owner) asks whether to add a marker form for such a sentence.
+- **The corrections in the record above:** what the DEC-001 runs support, the restore drill's two changed constants, the documentation gates' times, and the reasons of [Not run](#not-run).
+
+### Before and after
+
+| Check | Before (`c3eeeae`) | After (`89950bb`) | Label |
+|---|---|---|---|
+| `pnpm test:api` in an untouched `core` copy (`init-template --with clerk` with its install, no module) | **FAIL** in 46 s: 10 failed, 3166 passed, 5 skipped. All ten were count floors: 10 ≥ 15 secured operations, 14 ≥ 20 operations (three tests), 3 ≥ 5 permissions, 7 ≥ 10 operations that declare 422, 15 ≥ 20 served routes, 75 ≥ 100 pairs, 3 ≥ 4 organization routes (and, behind it, 5 ≥ 8 personal routes), 10 ≥ 15 declared 401s | **PASS** in 45 s: 3177 passed, 5 skipped (the 3176 plus one new test), 75 pairs answered | `local` |
+| `pnpm test:api` in an untouched `no-stripe` copy | NOT RUN at `c3eeeae`. Its counts were collected instead (15 operations, 11 secured, 81 pairs), below every floor named above | **PASS** in 52 s: 4463 passed, 3 skipped, 81 pairs answered | `local` |
+
+### The runs
+
+| Check | Command | Result | Label |
+|---|---|---|---|
+| Full gate | `pnpm db:up && pnpm verify` | **PASS**: 26 steps passed, 1 skipped (`secrets`: gitleaks is not installed), in 4 min 40 s.<br>- API: 5093 passed (one more test than above), 9 skipped, 81 warnings; 128 pairs.<br>- Web: 2039 passed. Scripts: 601 passed (6 more tests).<br>- End-to-end: 64 passed, 14 skipped. `new-module`: 2 min 18 s.<br>- Contract compatibility: OK against `8c22fa9` | `local` |
+| Each supported selection | `pnpm test:compose --e2e --install` (all eight presets in one run) | **PASS**: 8 selections passed, each all 27 steps, in 19 min 18 s (00:33:09 to 00:52:27); [below](#the-selections-after-the-fix-wave) | `local`, `mocked` |
+| Script tests | `node --test` on `packs.test.mjs`, `check-packs.test.mjs` and `compose.test.mjs`; `pnpm test:scripts` | 63, 64 and 23 passed; 601 of 601 | `local` |
+| Initialization | `pnpm test:init-template` | **PASS** in 25 s | `local` |
+| Footprint and links | `pnpm check:packs`; `pnpm check:links` | "packs: footprint clean (628 files, 1791 markers)"; every link resolves | `local` |
+| Secret scan and personal data | `sh scripts/git-hooks/pre-commit` (the gitleaks image v8.30.1, over the staged change); the added lines searched for paths, names, e-mail addresses and invisible characters | No leaks found, and no match | `local` |
+
+#### The selections after the fix wave
+
+Each selection passed all 27 steps of the new order: copy, init, lock, install, format, contracts, commit; the 18 gates of the app as init delivers it (the API's lint, format, types, import boundaries, migration lint and whole suite; the web app's types, lint, format and tests; links, footprint, build, end-to-end, the copy's script tests, contract compatibility, placeholders, `init-template`); then `module` (the module generated, the contract exported, the eight static gates again) and `module-tests`.
+
+| Selection | Time | API passed, skipped (warnings), as delivered | Web | End-to-end passed, skipped | Scripts | The generated module's own tests (API, web) |
+|---|---|---|---|---|---|---|
+| `core` | 1 min 57 s | 3177, 5 (5) | 1528 | 58, 8 | 496 | 36, 34 |
+| `no-stripe` | 2 min 15 s | 4463, 3 (5) | 1832 | 58, 8 | 496 | 37, 34 |
+| `no-sentry` | 2 min 28 s | 4912, 12 (80) | 1829 | 64, 14 | 513 | 37, 34 |
+| `no-posthog` | 2 min 30 s | 5030, 12 (81) | 1963 | 64, 14 | 513 | 37, 34 |
+| `no-resend` | 2 min 33 s | 4996, 12 (81) | 2039 | 64, 14 | 513 | 37, 34 |
+| `no-llm` | 2 min 34 s | 4987, 12 (81) | 2020 | 64, 14 | 513 | 37, 34 |
+| `no-mcp` | 2 min 34 s | 4234, 12 (81) | 2039 | 64, 14 | 513 | 36, 34 |
+| `readme-example` | 2 min 27 s | 3977, 12 (81) | 1944 | 64, 14 | 513 | 36, 34 |
+
+All `local`, `mocked`. Each count follows from the [earlier run's](#each-supported-selection). The API and web suites no longer hold the generated module's tests (43 or 44 in the API, 34 on the web), because they now run before it is generated. The API gains the one new test, and the scripts gain one (`packs.test.mjs`, which every copy keeps). For example, `core`'s API: 3219 − 43 + 1 = 3177. The contract of each copy is as before: `API_VERSION` 0.3.0, except `no-mcp`, 0.2.0.
+
+### Not run after the fix wave
+
+- **`pnpm test:supabase`, `pnpm test:vercel-build` and the DEC-001 proof: NOT RUN again.** The fix wave changes no migration, no Vercel configuration and nothing the proof sends or checks. The bundle scan that `vercel build` runs ran in `pnpm verify`'s `build` step and in each selection's build gate.
+- Everything [Not run](#not-run) lists, for the same reasons.
