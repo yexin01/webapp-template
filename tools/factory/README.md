@@ -4,7 +4,7 @@ The `factory` command line: the part of the factory, the autonomous development 
 
 It is a Node program (22.12 or newer) with no dependencies, and a template-only part of this repository: `pnpm init-template` does not copy it into an adopter's project.
 
-- The design: [dev-docs/00-brainstorming/2026-12-20-factory-design.md](../../dev-docs/00-brainstorming/2026-12-20-factory-design.md).
+- The design: [dev-docs/00-brainstorming/2026-12-20-factory-design.md](../../dev-docs/00-brainstorming/2026-12-20-factory-design.md). Its requirements: [specification §24](../../dev-docs/engineering-implementation-plan.md#24-developer-system-factory). Its decisions, and the calls adopted by delegation that stay `OPEN` until the owner confirms them: [ADR-0008](../../dev-docs/adr/0008-factory.md).
 - The roadmap and the plan of the phase that builds this program: [dev-docs/01-plans/2026-12-21-factory-roadmap.md](../../dev-docs/01-plans/2026-12-21-factory-roadmap.md) and [dev-docs/01-plans/2026-12-21-factory-p2-cli-core.md](../../dev-docs/01-plans/2026-12-21-factory-p2-cli-core.md).
 
 ```bash
