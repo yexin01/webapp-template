@@ -312,8 +312,9 @@ class CoreSettings(BaseSettings):
     # requests plus threads waiting for a connection must fit in them.
     database_pool_max_size: int = Field(default=5, ge=1, le=30)
     # System work (the outbox, jobs, webhooks) takes its connections from this pool. At least two, so that work
-    # holding one connection never leaves other system work without; at most ten, as it shares POOLS_MAX_TOTAL with
-    # the request pool.
+    # holding one connection never leaves other system work without; at most ten, a fixed cap below the request
+    # threads: work may hold a request thread for each worker connection but one, which the thread budget counts
+    # (tests/unit/test_config.py, test_the_worker_pool_is_capped_below_the_request_threads).
     # pack:stripe:start
     # Billing synchronization may hold all but one (BILL-10), and each of those slots holds a request thread across
     # Stripe calls.

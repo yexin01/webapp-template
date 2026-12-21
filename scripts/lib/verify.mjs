@@ -145,6 +145,11 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
     pnpm("web-lint", "Web: eslint", ["--filter", "web", "lint"], { quick: true }),
     pnpm("web-types", "Web: tsc", ["--filter", "web", "typecheck"], { quick: true }),
     pnpm("web-tests", "Web: vitest", ["--filter", "web", "test"], { quick: true, summary: "vitest" }),
+    // pack:template:start
+    // Each integration pack's code and text only where the manifest (scripts/lib/packs.mjs) says. The template's own
+    // tooling: an app made from the template has neither this step nor the script.
+    pnpm("packs", "Integration packs: footprint (check:packs)", ["check:packs"], { quick: true }),
+    // pack:template:end
     pnpm("contracts", "API contracts are up to date", ["contracts:check"], { needs: ["pnpm", "uv"] }),
     // API-09's policy: a change that breaks a client of the previous document raises info.version. planSteps adds
     // `--base <commit>` (contractBase), so --require-base only turns an unreadable base document into a failure.

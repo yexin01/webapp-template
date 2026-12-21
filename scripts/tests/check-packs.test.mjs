@@ -8,7 +8,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { footprint, footprintReport, main } from "../check-packs.mjs";
-import { ALLOW, PACKS, applyRemoval, parseMarkers, planRemoval } from "../lib/packs.mjs";
+import { ALLOW, PACKS, applyRemoval, linePacks, parseMarkers, planRemoval } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const script = path.join(repoRoot, "scripts/check-packs.mjs");
@@ -822,6 +822,38 @@ test("the manifest allows the footprint check and its test, and the template pac
 
 test("this repository: every tracked marker parses, every ALLOW entry exists and the template pack is whole", () => {
   assert.deepEqual(footprint(repoRoot, { packs: ["template"] }), []);
+});
+
+// The README's catalogue is template material: init removes it with the template pack, so the test lives here, in a
+// file the template pack owns, and not in packs.test.mjs, which every app keeps.
+test("README catalogue matches PACKS", () => {
+  const rel = "README.md";
+  const text = readFileSync(path.join(repoRoot, rel), "utf8");
+  const lines = text.split("\n");
+  const heading = lines.indexOf("## Choose your integrations");
+  assert.ok(heading >= 0, `${rel} has no "## Choose your integrations" section`);
+  const next = lines.findIndex((line, index) => index > heading && line.startsWith("## "));
+  const section = lines.slice(heading, next === -1 ? lines.length : next);
+  const cells = (line) => line.slice(1, line.lastIndexOf("|")).split("|").map((cell) => cell.replaceAll("`", "").trim());
+  const at = section.findIndex((line) => line.startsWith("| Name |"));
+  assert.ok(at >= 0, `the section of ${rel} has no table whose first column is Name`);
+  const columns = cells(section[at]);
+  for (const column of ["Name", "Alias", "Job", "Provider", "Keys"]) assert.ok(columns.includes(column), `the catalogue has no ${column} column`);
+  const rows = [];
+  for (let index = at + 2; section[index]?.startsWith("|"); index += 1) {
+    const row = Object.fromEntries(cells(section[index]).map((cell, column) => [columns[column], cell]));
+    rows.push([row.Name, row.Alias ? row.Alias.split(", ") : [], row.Job, row.Provider, row.Keys]);
+  }
+  assert.deepEqual(
+    rows,
+    PACKS.filter((p) => p.name !== "template").map((p) => [p.name, p.aliases, p.job, p.provider, p.keys]),
+    "the README's catalogue (names, aliases, jobs, providers, keys) differs from the manifest",
+  );
+  // The heading and every line of the table go when init removes the template pack.
+  const packsOf = linePacks(text, rel);
+  for (const index of [heading, ...rows.map((_, row) => heading + at + 2 + row)]) {
+    assert.ok(packsOf[index].has("template"), `${rel}:${index + 1} is not inside a template pack region`);
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------- the command line

@@ -323,9 +323,9 @@ The `/integrations` page and `/api/v1/diagnostics/*` expose configuration facts 
 
 ## Log events
 
-Every event the API logs, counted on 2026-12-16 from the code (`apps/api/app/**/*.py` and `apps/api/index.py`): 93 logging calls, 77 event names.
+Every event the API logs, read from the code (`apps/api/app/**/*.py` and `apps/api/index.py`). An app lists only the events of the integrations it kept.
 The MCP module's are included. <!-- pack:mcp -->
-`git grep -nE "(logger|errors_logger)\.(debug|info|warning|error|exception|critical|log)\(" apps/api/app` lists every call; recount when you add one. The grep shows a call, not always its name: the one call in `_Closing.run` (`apps/api/app/bootstrap.py`, `logger.warning(self._event, ...)`) writes `startup_close_failed` or `container_close_failed`. No call logs at DEBUG or CRITICAL.
+`git grep -nE "(logger|errors_logger)\.(debug|info|warning|error|exception|critical|log)\(" apps/api/app` lists every call; add the event here when you add one. The grep shows a call, not always its name: the one call in `_Closing.run` (`apps/api/app/bootstrap.py`, `logger.warning(self._event, ...)`) writes `startup_close_failed` or `container_close_failed`. No call logs at DEBUG or CRITICAL.
 
 Every line is one JSON object on stdout (`JsonFormatter`): `ts`, `level`, `logger`, `msg` (the event name), then `request_id` inside a request, the internal `user_id` and `org_id` UUIDs when the request has them, the line's own fields (redacted; a field named `request_id` is renamed `extra_request_id`), and `exc_type` when the line reports an exception (the type only: never the message or the traceback).
 An ERROR line becomes a Sentry event (at most once a minute per call site and failure per instance, OBS-07), with its `job`, `event_type`, `handler` and `error_code` fields as tags; INFO and WARNING lines go with a Sentry event as breadcrumbs. <!-- pack:sentry -->

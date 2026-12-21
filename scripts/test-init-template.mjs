@@ -35,7 +35,9 @@
  * consistency steps are named under `--no-install`, or, when one fails, the
  * commands that finish the job are, with the removal and the record written;
  * run, they go in order, format the tree (the files whose marked regions went
- * among them), and raise API_VERSION when an operation left the contract. The
+ * among them), and raise API_VERSION when the removal broke the contract (an
+ * operation left it, or a parameter lost an enum value). The copy keeps no trace
+ * of a pack it left out (check-packs --absent passes on it). The
  * record is a region the footprint check lets name every pack; with
  * --keep-template-material, a run that removes integrations appends it to the
  * kept AGENTS.md. A file of a folder the first run deletes is not written back;
@@ -816,7 +818,8 @@ try {
   check(!record.includes("<!-- integrations:"), "the placeholder of the record is left in AGENTS.md");
   // The record is a region, from its line to `<!-- packs:end -->`. The footprint check, run from the template on the
   // copy as on any initialized copy, reports nothing inside it: the record names the packs kept and left out by design.
-  // (It may still report other footprints while the manifest's entries are empty, so its exit code is not asserted.)
+  // And the copy has no trace of what was left out (REPO-14): no owned path, no marker, no tagged setting, no name of
+  // an absent pack outside the record, and the kept packs' footprints clean, so the check passes.
   const recordAt = record.split("\n");
   const [recordFirst, recordLast] = [recordAt.indexOf(RECORD_LINE) + 1, recordAt.indexOf("<!-- packs:end -->") + 1];
   check(recordFirst > 0 && recordLast > recordFirst, "the record in AGENTS.md does not end with <!-- packs:end --> after its line");
@@ -838,6 +841,10 @@ try {
     return at >= recordFirst && at <= recordLast;
   });
   check(inRecord.length === 0, `the footprint check reports the record in AGENTS.md:\n${inRecord.join("\n")}`);
+  check(
+    footprint.status === 0 && /^packs: footprint clean \(/m.test(footprint.stdout),
+    `the copy without ${CHOSEN.remove.join(", ")} keeps a trace of them (check-packs --absent, exit ${footprint.status}):\n${footprintLines.filter(Boolean).slice(0, 20).join("\n")}`,
+  );
   // The template's own records go with its tooling (REPO-13), and stay gone (11h: a marked region inside them too).
   for (const gone of ["proofs", "docs-notes"]) check(!existsSync(path.join(chosen, gone)), `${gone} is still there after ${WITH.join(" ")}`);
   check(readdirSync(path.join(chosen, "dev-docs/evidence")).join() === "README.md", `dev-docs/evidence keeps the template's records after ${WITH.join(" ")}`);
@@ -1035,8 +1042,8 @@ try {
     `--with none on a copy that recorded ${only} was not refused naming it, or changed files (exit ${keptOther.status}): ${keptOther.stderr.trim()}`,
   );
 
-  // Until the pack tasks give the integrations files of their own, a copy's manifest is given some here: each pack of
-  // `names` owns a folder holding a file, as an `owns` entry of the manifest will.
+  // A copy's manifest gives each pack of `names` one more owned path, a folder holding a file, that the cases below
+  // control: they lock a folder inside it so that the run stops part-way, or delete it with the pack's other files.
   const ownedFolder = (name) => `owned-by-${name}`;
   const giveOwns = (dir, names) => {
     const manifest = path.join(dir, "scripts/lib/packs.mjs");
@@ -1181,7 +1188,12 @@ try {
   const pruned = copyTrackedFiles();
   dirs.push(pruned);
   giveOwns(pruned, [leftOut]);
-  rmSync(path.join(pruned, ownedFolder(leftOut)), { recursive: true, force: true });
+  // Every path the pack owns goes, its files in the template's tree as well as the folder giveOwns made.
+  for (const entry of [...packNamed(leftOut).owns, `${ownedFolder(leftOut)}/`]) {
+    const targets = entry.includes("*") ? walk(pruned).map((rel) => rel.split(path.sep).join("/")).filter((rel) => ownedBy(rel, [entry])) : [entry];
+    for (const rel of targets) rmSync(path.join(pruned, rel), { recursive: true, force: true });
+  }
+  check(!packNamed(leftOut).owns.some((entry) => present(pruned, entry)), `the files ${leftOut} owns were not all deleted from the copy`);
   const prunedState = snapshot(pruned);
   const keepsPruned = init(pruned, [...IDENTITY, "--with", leftOut, "--no-install"], OFFLINE);
   check(
@@ -1207,5 +1219,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  "init-template check passed: renamed, contacts and code owners filled, port moved, adopter policy applied once (template records removed or kept on request, neutral AGENTS.md, inherited-reference banner, template-only prose dropped, links resolve), Compose project named (an existing one kept), .env created from the example, idempotent, different re-runs refused, dry run safe, bad input rejected, punctuated names valid, adopter text kept on later runs, placeholder check enforced, part-way runs resumable, read-only targets refused up front, copies never reach back into the repository, initialized copies checked without false failures, integrations listed and picked once with --with (the template's tooling removed, the selection recorded without the origin's credentials, the same selection a no-op and another refused, part-way runs finished, consistency steps named, run in order with API_VERSION raised when the contract broke, or their failure explained; the record exempt from the footprint check, and written into a kept AGENTS.md when --keep-template-material removes integrations; no file written back into a folder the run deletes, a link to a heading the removal deleted made plain text, a run stopped part-way through its deletions finished by the same command, and a pack whose files are gone never kept).",
+  "init-template check passed: renamed, contacts and code owners filled, port moved, adopter policy applied once (template records removed or kept on request, neutral AGENTS.md, inherited-reference banner, template-only prose dropped, links resolve), Compose project named (an existing one kept), .env created from the example, idempotent, different re-runs refused, dry run safe, bad input rejected, punctuated names valid, adopter text kept on later runs, placeholder check enforced, part-way runs resumable, read-only targets refused up front, copies never reach back into the repository, initialized copies checked without false failures, integrations listed and picked once with --with (the template's tooling removed, the selection recorded without the origin's credentials, the same selection a no-op and another refused, part-way runs finished, consistency steps named, run in order with API_VERSION raised when the contract broke, or their failure explained; the record exempt from the footprint check, which finds no trace of what was left out, and written into a kept AGENTS.md when --keep-template-material removes integrations; no file written back into a folder the run deletes, a link to a heading the removal deleted made plain text, a run stopped part-way through its deletions finished by the same command, and a pack whose files are gone never kept).",
 );

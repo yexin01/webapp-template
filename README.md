@@ -31,6 +31,7 @@ pnpm init-template --name "Your Product" --slug your-product \
   --conduct-contact conduct@your-product.example \
   --code-owners "@your-org/your-team"   # renames the template and creates .env
                            # add --db-port 54330 to run several projects side by side
+                           # add --with <names> to keep only some of the integrations
 pnpm bootstrap             # install JavaScript and Python dependencies from the lockfiles
 pnpm db:up && pnpm db:migrate   # local PostgreSQL in Docker (127.0.0.1:54329), then the schema
 pnpm check:setup           # validate the configuration; no account needed
@@ -40,6 +41,31 @@ pnpm dev                   # API on :8000, web on :3000
 Everything up to `pnpm check:setup` needs no account and no key. `pnpm dev` needs the two keys of a free Clerk development instance, with Organizations enabled and **Membership optional**: until you paste them it stops with a message, because the web app cannot show a page without a Clerk instance. Then open http://localhost:3000 and http://localhost:3000/integrations.
 
 The full guide is [docs/setup.md](docs/setup.md). It starts with one checklist of the steps only a person can do (accounts, keys, dashboard-only settings, authorizations); everything else is a command.
+
+<!-- pack:template:start -->
+## Choose your integrations
+
+Every app gets the core: Clerk (sign-in, organizations, roles), PostgreSQL with row-level security (Supabase when hosted), the Next.js web app and the FastAPI API, the Vercel configuration, the Integrations page, and `projects`, the example module that `pnpm new:module` copies.
+Every other integration is a pack, kept unless you leave it out. Each job already has its provider, wired, so you choose the jobs your app needs, never a provider:
+
+| Name | Alias | Job | Provider | Brings | Keys |
+|---|---|---|---|---|---|
+| `stripe` | `billing` | Free and Pro subscriptions | Stripe | The billing module and its webhook; `/billing`, `/billing/success` and `/pro`; the plan badge and the paywall; the `reconcile-billing` job and its cron; `setup:stripe`, `billing:reconcile` and `test:stripe-sandbox`; the billing tables | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_PRO_MONTHLY`, `STRIPE_PRICE_PRO_YEARLY` |
+| `sentry` | `errors` | Error monitoring | Sentry | The Sentry adapters of the API and the web app, the build plugin and source maps, the instrumentation files, its settings and CSP origins | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` |
+| `posthog` | `analytics` | Product analytics | PostHog | The PostHog adapters, the browser SDK, its settings and CSP origins | `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST` |
+| `resend` | `email` | Transactional email | Resend | The email module: its port, the Resend adapter, the mock and the check | `RESEND_API_KEY`, `EMAIL_FROM` |
+| `llm` | | LLM connectivity check | Anthropic or OpenAI | The llm module and its dashboard card | `LLM_PROVIDER`, `LLM_API_KEY` |
+| `mcp` | `agents` | Read-only access for AI agents | MCP with Clerk OAuth | The mcp module, Clerk access-token verification, and the agent tools of the modules and of the module generator | `MCP_ENABLED` (Clerk OAuth, no new account) |
+
+Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
+The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
+The run removes every trace of the packs left out (code, dependencies, migrations, settings, routes, pages, jobs, tests, CI steps and documentation), then relocks, installs, formats and regenerates the API contract, raising `API_VERSION` when the removal took something out of it; `--no-install` prints those commands instead.
+The choice is made once, on the first run: the new app's `AGENTS.md` records it, and says how to add a pack back from this repository.
+`--list` prints this table, and `--dry-run` lists what would go.
+How packs work, and how to change or add one: [docs/architecture.md](docs/architecture.md#packs).
+
+**Coding agents:** asked to build an app from this repository with some of these tools, run the quick start with `--with` and their names, then set up only the chosen integrations as [docs/setup.md](docs/setup.md) describes.
+<!-- pack:template:end -->
 
 ## Commands
 
@@ -114,8 +140,10 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 
 | Command | Purpose |
 |---|---|
-| `pnpm init-template` | Rename the template, fill in the community contacts and the code owners, and create `.env` (see [docs/setup.md](docs/setup.md#steps)) |
+| `pnpm init-template` | Rename the template, fill in the community contacts and the code owners, create `.env`, and keep only the integrations `--with` names (`--list` prints them; see [docs/setup.md](docs/setup.md#steps)) |
 | `pnpm test:init-template` | Check that `init-template` leaves no original identifiers (runs on temporary copies of the tracked files; `git add` new files to include them) |
+| `pnpm check:packs` | Fail if an integration's code or text appears outside the files and marked regions the manifest gives it (`--pack <name>` for one); a step of `pnpm verify` ([docs/architecture.md](docs/architecture.md#packs)) | <!-- pack:template -->
+| `pnpm test:compose --selection <preset>` | Run every gate on a copy that `init-template --with` trimmed to a selection (`--with <names>` for any other; `--help` lists the presets); CI's compose job runs each preset | <!-- pack:template -->
 | `pnpm test:new-module` | Check that freshly generated modules pass every gate, their own tests included (same copy rule, but it stops at any file git does not track yet: `git add -A` first, as after `pnpm new:module`) |
 | `pnpm check:placeholders` | Fail if `SECURITY.md`, `CODE_OF_CONDUCT.md` or `.github/CODEOWNERS` still has a placeholder after the project was renamed |
 

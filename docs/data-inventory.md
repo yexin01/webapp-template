@@ -114,12 +114,12 @@ Do not claim that deletion is complete until each system's deletion has been tes
    - the PostHog person; <!-- pack:posthog -->
    - Sentry events; <!-- pack:sentry -->
    - the Clerk user.
-2. **Sole organization owners.** Block deletion, transfer ownership, or delete the organization.
-3. **Export.** Scope (which tables and providers) and format (for example JSON).
-4. **Retention periods** for `audit_log`, `identity_events`, logs, and telemetry. Configure the matching settings in each telemetry provider and your log drain.
+1. **Sole organization owners.** Block deletion, transfer ownership, or delete the organization.
+1. **Export.** Scope (which tables and providers) and format (for example JSON).
+1. **Retention periods** for `audit_log`, `identity_events`, logs, and telemetry. Configure the matching settings in each telemetry provider and your log drain.
    `billing_events` needs one too. <!-- pack:stripe -->
-5. **Mandatory retention** (legal, tax, fraud): which records, for how long, and who may access them.
-6. **Completion time.** The expected time to finish a deletion across all systems.
-7. **Analytics consent.** Which jurisdictions apply. Whether the analytics provider may run before consent, or must stay off until the user opts in.
-8. **Email.** Which emails you send (transactional only, or marketing too, which needs consent and an unsubscribe link), where each recipient's address comes from when the email is sent (the template stores none), and what you do about a bounce or a complaint: the template receives no Resend webhook. <!-- pack:resend -->
-9. **Active subscriptions.** Cancel immediately, cancel at period end, or block deletion until the subscription is canceled. The template's default is the second: when Clerk reports `user.deleted`, Stripe is asked to expire the customer's open Checkout Sessions and to end the subscription at the period's end (`BILLING_ON_USER_DELETED`, [operations.md](operations.md#a-user-deleted-in-clerk)). A subscription still awaiting its first payment is cancelled at once. Nothing blocks deletion, cancels a paid subscription at once or refunds. Whether users may delete their own account in Clerk at all is step S12 of [the setup guide](setup.md#clerk): the template's header offers it through `<UserButton />` when Clerk's setting is on, and you can delete a user in the Clerk Dashboard whatever it says. <!-- pack:stripe -->
+1. **Mandatory retention** (legal, tax, fraud): which records, for how long, and who may access them.
+1. **Completion time.** The expected time to finish a deletion across all systems.
+1. **Analytics consent.** Which jurisdictions apply. Whether the analytics provider may run before consent, or must stay off until the user opts in.
+1. **Email.** Which emails you send (transactional only, or marketing too, which needs consent and an unsubscribe link), where each recipient's address comes from when the email is sent (the template stores none), and what you do about a bounce or a complaint: the template receives no Resend webhook. <!-- pack:resend -->
+1. **Active subscriptions.** Cancel immediately, cancel at period end, or block deletion until the subscription is canceled. The template's default is the second: when Clerk reports `user.deleted`, Stripe is asked to expire the customer's open Checkout Sessions and to end the subscription at the period's end (`BILLING_ON_USER_DELETED`, [operations.md](operations.md#a-user-deleted-in-clerk)). A subscription still awaiting its first payment is cancelled at once. Nothing blocks deletion, cancels a paid subscription at once or refunds. Whether users may delete their own account in Clerk at all is step S12 of [the setup guide](setup.md#clerk): the template's header offers it through `<UserButton />` when Clerk's setting is on, and you can delete a user in the Clerk Dashboard whatever it says. <!-- pack:stripe -->

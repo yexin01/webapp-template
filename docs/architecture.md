@@ -478,6 +478,7 @@ Only mechanisms that exist today:
 6. Analytics events: `Contribution(analytics_events=...)`, and `docs/data-inventory.md`.
 7. Inbound webhooks: follow identity's pattern. Read the raw body, verify the signature before any database work, keep a per-provider ledger keyed by the provider's event ID with `EventStatus`, and add a migration.
 8. `.env.example` and `docs/integrations.md`: the setup and the callback-URL table. Every setting needs a line in `.env.example` with a tag line above it (`# > apps=api kind=config need=optional scopes=all`; the legend is at the top of the file), and a secret also goes into `SERVER_ONLY_NAMES` in `scripts/check-bundle-secrets.mjs`. `tests/unit/test_env_example.py` fails, naming the variable and the fix, until both are done.
+9. In the template, make the integration a pack: an entry in `scripts/lib/packs.mjs`, its own files and its marked regions ([Packs](#packs), [Keeping the packs honest](#keeping-the-packs-honest)). <!-- pack:template -->
 
 <!-- pack:mcp:start -->
 ### Adding an agent tool
@@ -511,6 +512,42 @@ API: keep personal data out of exception messages and log arguments (patterns ar
 To tag Sentry events with more, add it in `_scrub_common` (`app/kernel/infrastructure/sentry.py`), never with `sentry_sdk.set_user`. <!-- pack:sentry -->
 Web: an `ApiError` carries `requestId`; show it with `ErrorState`.
 Let the error reach Sentry as the original exception, so that `prepareReport` tags `request_id`. <!-- pack:sentry -->
+
+## Packs
+
+The optional integrations are packs (REPO-14, [ADR-0007](../dev-docs/adr/0007-composable-integrations.md)). A pack is one tool for one job, its provider already chosen, and an app keeps it or leaves it out when it is created: `pnpm init-template --with <names>` keeps the packs it names, and `pnpm init-template --list` prints them. The core is in every app: sign-in, organizations and roles; the database and its row-level security; the web app and the API; the Vercel configuration; the Integrations page; and the projects module, which `pnpm new:module` copies.
+
+The manifest, `scripts/lib/packs.mjs`, describes each pack: its name, aliases, job and provider, what it brings and the keys it needs (the catalogue), the paths it owns, its npm and Python dependencies, its edits to JSON files, and the identifiers that find its code and text.
+
+- **Ownership.** A pack owns whole files and folders where it can (its module, adapters, pages, tests, migrations and scripts), and marked regions of shared files where it cannot. Nothing is removed by pattern: a removal deletes what the manifest and the markers name, and nothing else.
+- **Markers.** A region is marked in the file's own comment syntax: a block from `pack:<name>:start` to `pack:<name>:end`, each on a line of its own, or `pack:<name>` at the end of a single line that a block cannot surround (a Markdown table row or list item). A region inside the regions of several packs goes when any of them goes. An app keeps the markers of the packs it kept: they are comments, and they map each tool's footprint.
+- **A removal only deletes.** Shared code is shaped so that deleting a pack's lines leaves correct, formatted code: a pack adds itself (an entry it appends to a list, a term it adds to a sum, a wrapper it applies on a line of its own, a module's `Contribution`), and no kept line chooses between packs, as an `if` or a ternary would, whose removal needs a replacement line.
+- **Files without comments.** A pack's entries in a JSON file are edits in the manifest: `deleteKeys` (scripts, dependencies and overrides in `package.json`, a mode in the base of `packages/contracts/config-cases.json`) and `deleteWhere` (a cron of `vercel.json`, a case of `config-cases.json`, which names its pack in a `pack` field). In `.env.example` the tag line above a variable names its pack (`pack=<name>`; the legend is at the top of the file), and the variable goes with it. CSS has no marker form: a style that only a pack uses stays in every app.
+- **Migrations.** A pack's tables, grants and policies are in migration files it owns, so a removal deletes them and changes no other migration: the runner checks each applied file's bytes (MIG-01). No core migration names a pack.
+- **Ports stay in the core.** A job the core's code reports to keeps a provider-neutral port with a no-op adapter: the API's `Analytics` port (`NoopAnalytics`) and `ErrorReporter` (`NoopErrorReporter`), and the web app's `track()` (`src/lib/analytics.ts`) and `src/lib/error-reporting.ts`. Modules keep calling them; without the pack they send nothing. Logging and its redaction are core.
+- **Lint and format configuration** holds no markers. It is the same in every app, so it may name a tool the app left out.
+- **Removal.** On its first run `pnpm init-template` deletes what the packs left out own, their regions, their tagged variables, their dependencies and their JSON entries, and turns each link to a removed file or heading into plain text. Then it brings the tree back in line: `pnpm install --lockfile-only`, `uv lock` (in `apps/api`), `pnpm bootstrap`, `pnpm format` and `pnpm contracts`, and it raises `API_VERSION` when the removal broke the API document for a client (an operation left it, or a parameter lost an enum value), so `pnpm contracts:compat` holds ([API conventions](#api-conventions)). `--no-install` prints those commands instead, and a command that fails stops the run, naming the commands that finish the job. The selection is made once: the app's `AGENTS.md` records it under "Integrations in this app", the same `--with` again changes nothing, and another is refused. Run `pnpm init-template` before the first `pnpm db:migrate`: a database that applied the migrations of a pack the run removed keeps their versions, and `pnpm db:migrate` warns, naming them ([setup.md](setup.md#troubleshooting)).
+- **Adding a tool back** is a copy, not a command: the pack's manifest entry, the files it owns and its marked regions, from the template commit the record names, then `pnpm verify`.
+
+<!-- pack:template:start -->
+### Keeping the packs honest
+
+The footprint check and the selection runs are the template's own tooling: an app made from the template has neither.
+
+- **`pnpm check:packs`**, a quick step of `pnpm verify` and so of CI's web job, reads the files git tracks and fails, naming the file, the line, the pack and the fix, when:
+  1. a marker does not parse, or a comment holds a marker's text that does not parse as one (a typo);
+  2. a marker in SQL does not sit between statements;
+  3. an `owns` entry matches no tracked path;
+  4. a pack's identifiers appear outside the files it owns, the allowlist and its own markers (a match inside another pack's region is outside);
+  5. a variable of `.env.example` that matches a pack has no `pack=<that pack>` in its tag line;
+  6. a JSON file matches a pack and is not one of its edits, or a match is left once the edits are applied;
+  7. an allowlist entry has no reason, or matches no tracked file.
+
+  `--pack <name>` limits rules 3 to 6 to the named pack. `node scripts/check-packs.mjs --root <copy> --absent <names>` checks a copy the named packs were removed from: no path they own, no marker naming them and no identifier of theirs is left. The allowlist (`ALLOW` in the manifest) names the files that mention providers in every app, each with its reason: the specification, the ADRs and the evidence (history), the secret-scan rules, the generated files, and the lint and format configuration. The template's own files and its regions in shared files may name every pack.
+- **`pnpm test:compose`** proves each supported selection. On a fresh copy of the files git tracks, `init-template --with` trims it, the copy is brought in line as init's next steps say, a module is generated, and every gate runs: the API's lint, format, types, import boundaries and migration lint; the full API test suite on its own database; the generated module's tests; the web app's types, lint, format and tests; the links; the footprint check (the packs left out are gone); the account-free build with the bundle scan; the browser tests (`--e2e`); the copy's own script tests; the contract's compatibility with the template's; the placeholders; and `test:init-template`. `--selection <preset>` runs one preset (`SELECTIONS` in the manifest: `core`, `no-<name>` for each pack, and `readme-example`), `--with <names>` any selection, `--install` locks and installs with the network instead of from the local caches, and `--keep` keeps the copy. CI's `compose` job runs every preset. Together the presets put every pair of packs in each of its four on/off states.
+- **To extend a pack**, give it the new file (an `owns` entry, or a file inside a folder it owns) or mark the new lines of a shared file, then run `pnpm check:packs` and `pnpm test:compose --selection no-<name>`.
+- **To add a pack**, add its entry to `PACKS` (name, aliases, job, provider, what it brings, keys, owned paths, dependencies, edits, identifiers), mark its regions until `pnpm check:packs` is clean, add its row to the catalogue in `README.md` (`scripts/tests/check-packs.test.mjs` fails until the row matches the manifest) and `no-<name>` to the matrix of CI's `compose` job (`scripts/tests/compose.test.mjs` fails until the matrix lists every preset), and run `pnpm test:compose`. A new pack, like a new provider, is the owner's decision (AGENTS.md rule 3).
+<!-- pack:template:end -->
 
 ## Scaling and performance
 
@@ -570,4 +607,5 @@ Let the error reach Sentry as the original exception, so that `prepareReport` ta
 | API contract and TypeScript types are in sync | `pnpm contracts:check` |
 | A breaking change to the API contract raises `info.version` | `pnpm contracts:compat` |
 | Generated modules pass every gate | `pnpm test:new-module` |
+| Each pack's code and text are only where the manifest and the markers say; each supported selection of packs passes every gate | `pnpm check:packs` (`scripts/check-packs.mjs`), `pnpm test:compose` (CI's `compose` job) | <!-- pack:template -->
 | Frontend feature boundaries | ESLint `import/no-restricted-paths` (`apps/web/eslint.boundaries.mjs`); `src/boundaries.test.ts` lints real snippets through the real configuration |

@@ -5,6 +5,7 @@ import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { stripPacks } from "../lib/packs.mjs"; // pack:template
 import { FAIL, NOT_RUN, PASS, SKIPPED, runCommand } from "../lib/steps.mjs";
 import {
   USAGE,
@@ -80,11 +81,41 @@ test("the end-to-end step is always the account-free tier, and the API tests run
 });
 
 const ids = (steps) => steps.map((step) => step.id);
+// The steps of --quick, in order. One per line: a step of the template's own tooling goes with it.
+const QUICK = [
+  "api-lint",
+  "api-format",
+  "api-imports",
+  "api-migrations",
+  "api-types",
+  "api-tests",
+  "web-format",
+  "web-lint",
+  "web-types",
+  "web-tests",
+  "packs", // pack:template
+];
 
 test("--quick is lint, format, types and the tests, and nothing that builds or audits", () => {
   const quick = planSteps(catalog({ root: repo }), options(["--quick"]));
-  assert.deepEqual(ids(quick), ["api-lint", "api-format", "api-imports", "api-migrations", "api-types", "api-tests", "web-format", "web-lint", "web-types", "web-tests"]);
+  assert.deepEqual(ids(quick), QUICK);
 });
+
+// pack:template:start
+test("the footprint check is a quick step of the web job, pnpm check:packs, which an app's verify does not have", () => {
+  const step = catalog({ root: repo }).find((each) => each.id === "packs");
+  assert.ok(step, "pnpm verify has no packs step");
+  assert.deepEqual([step.job, step.command, step.args, step.cwd, step.quick], ["web", "pnpm", ["check:packs"], ".", true]);
+  assert.ok(!step.db && !step.network, "the footprint check reads the files git tracks: no database, no network");
+  // The step is the template's own tooling: init removes it with scripts/check-packs.mjs and the package.json script.
+  const rel = "scripts/lib/verify.mjs";
+  const text = readFileSync(path.join(repo, rel), "utf8");
+  const app = stripPacks(text, rel, new Set(["template"]));
+  assert.match(text, /\["check:packs"\]/);
+  assert.doesNotMatch(app, /check:packs|"packs"/, "the packs step is not inside a template pack region of verify.mjs");
+  assert.match(app, /pnpm\("web-tests"/, "removing the template pack took more than the packs step");
+});
+// pack:template:end
 
 test("a plain run has the api and web jobs in CI's order and the secret scan; the Supabase image is opt-in", () => {
   const plain = ids(planSteps(catalog({ root: repo }), options()));
@@ -283,10 +314,10 @@ async function runMain(t, argv, { probe = healthy(), codes = {}, env = {}, appen
 test("a passing run exits 0 and ends with the table and PASS", async (t) => {
   const { status, out, calls } = await runMain(t, ["--quick"], { codes: { vitest: { match: "--filter web test", code: 0, tail: ["      Tests  514 passed | 1 skipped (515)"] } } });
   assert.equal(status, 0);
-  assert.equal(calls.length, 10);
+  assert.equal(calls.length, QUICK.length);
   assert.match(out, /verify: summary for commit abc123def456 \(working tree clean\), Node 24\.1\.0, 2026-10-30/);
   assert.match(out, /web-tests\s+web\s+PASS\s+\d+\.\ds\s+514 passed \| 1 skipped \(515\)/);
-  assert.match(out, /verify: PASS - 10 passed; quick: no build, end-to-end, audit or generator checks in /);
+  assert.match(out, new RegExp(`verify: PASS - ${QUICK.length} passed; quick: no build, end-to-end, audit or generator checks in `));
 });
 
 test("the first failing step ends the run: exit 1, the rest NOT RUN, and the command to run again", async (t) => {
@@ -295,14 +326,14 @@ test("the first failing step ends the run: exit 1, the rest NOT RUN, and the com
   assert.equal(calls.length, 5, "nothing runs after mypy");
   assert.match(out, /api-types\s+api\s+FAIL\s+\d+\.\ds\s+exit 1/);
   assert.match(out, /api-tests\s+api\s+NOT RUN\s+-?\S*\s+an earlier step failed/);
-  assert.match(out, /verify: FAIL - 1 failed \(api-types\), 5 not run in /);
+  assert.match(out, new RegExp(`verify: FAIL - 1 failed \\(api-types\\), ${QUICK.length - 5} not run in `));
   assert.match(out, /pnpm verify --only api-types\), then run pnpm verify in full\./);
 });
 
 test("--keep-going runs every step and lists each failure", async (t) => {
   const { status, out, calls } = await runMain(t, ["--quick", "--keep-going"], { codes: { mypy: { match: "mypy", code: 1 }, eslint: { match: "--filter web lint", code: 2 } } });
   assert.equal(status, 1);
-  assert.equal(calls.length, 10);
+  assert.equal(calls.length, QUICK.length);
   assert.match(out, /verify: FAIL - 2 failed \(api-types, web-lint\)/);
 });
 
@@ -435,7 +466,7 @@ test("on GitHub Actions the table and the verdict are also appended to the run p
   assert.match(page, /^\| --- \| --- \| --- \| --- \| --- \|$/m);
   assert.match(page, /^\| api-types \| api \| FAIL \| \d+\.\ds \| exit 1 \|$/m);
   assert.match(page, /^\| web-tests \| web \| PASS \| \d+\.\ds \| 514 passed \\\| 1 skipped \(515\) \|$/m, "a pipe in a cell is escaped");
-  assert.equal(page.match(/^\| \S+ \| \S+ \| (?:PASS|FAIL) \|/gm)?.length, 10, "a row for each of the 10 steps");
+  assert.equal(page.match(/^\| \S+ \| \S+ \| (?:PASS|FAIL) \|/gm)?.length, QUICK.length, `a row for each of the ${QUICK.length} steps`);
   // The verdict is the console's own, word for word.
   const verdict = /^verify: FAIL - .*$/m.exec(out)?.[0];
   assert.match(verdict ?? "", /^verify: FAIL - 1 failed \(api-types\) in /);

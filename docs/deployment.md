@@ -133,7 +133,7 @@ Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = f
 
 Never in the Vercel project: `MIGRATION_DATABASE_URL` and `API_DB_PASSWORD` (the migration credential lives in a GitHub Environment secret), and the `E2E_*` variables. Set by Vercel, never by you: `VERCEL`, `VERCEL_ENV`, `VERCEL_URL`, `VERCEL_BRANCH_URL`, `VERCEL_GIT_COMMIT_SHA`, and `VERCEL_AUTOMATION_BYPASS_SECRET` when a bypass secret exists.
 
-Count for a full sandbox environment: about 22 required variables per scope, and about 28 with the optional ones, so roughly 44 to 56 entries for Preview and Production together. Optional and dashboard-only (plan availability not confirmed): the team security policy "Separate Production Secret Values", which forces different secret values in Production and Preview.
+How many entries an environment needs depends on the integrations the app kept: one per variable of the table above that the scope takes, so Preview and Production together need about twice as many as one scope. Optional and dashboard-only (plan availability not confirmed): the team security policy "Separate Production Secret Values", which forces different secret values in Production and Preview.
 
 ## Set up Vercel
 

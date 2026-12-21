@@ -22,8 +22,7 @@ regexes = [
   '''(?i)(placeholder|replace_me|canary|not_a_real_secret|test_only)''',
   # A reference to an environment variable is a name, never its value.
   '''^(?:globalThis\.)?process\.env\.[A-Z][A-Z0-9_]*$''',
-  # The unsigned canary JWTs in apps/api/tests/unit/test_adapters.py and
-  # apps/web/src/sentry-config.test.ts, exactly: {"alg":"RS256"} with
+  # The unsigned canary JWTs of the redaction tests (API and web), exactly: {"alg":"RS256"} with
   # {"sub":"canary"} or {"sub":"CANARY"}, signed "signaturecanary" or
   # "signatureCANARY". Base64 hides the marker, so they are listed by value.
   '''^eyJhbGciOiJSUzI1NiJ9\.(?:eyJzdWIiOiJjYW5hcnkifQ\.c2lnbmF0dXJlY2FuYXJ5|eyJzdWIiOiJDQU5BUlkifQ\.c2lnbmF0dXJlQ0FOQVJZ)$''',
