@@ -22,6 +22,7 @@ const queued = Object.freeze({
   hold: false,
   base: "factory/next",
   baseSha: null,
+  approved: {},
   branch: `factory/feat/${ID}`,
   worktree: `/data/repos/app/wt/${ID}`,
   title: "CSV export",
@@ -43,7 +44,9 @@ function begin(record, stage, extra = {}) {
   const attempt = (record.attempts[stage] ?? 0) + 1;
   return apply(record, "start", { stage, runId: runIdOf(stage, attempt), sessionId: "session-1", headAtStart: "a".repeat(40), ...extra });
 }
-const finish = (record, outcome) => apply(record, "result", { runId: record.run?.id ?? "none", outcome });
+/** The commit that the tests' approved results name. */
+const APPROVED_AT = "e".repeat(40);
+const finish = (record, outcome) => apply(record, "result", { runId: record.run?.id ?? "none", outcome, commit: APPROVED_AT });
 const refused = (fn, ...patterns) => assert.throws(fn, (error) => error instanceof TransitionError && patterns.every((pattern) => pattern.test(error.message)), `a TransitionError that matches ${patterns.join(" and ")}`);
 
 /** The invariants every record of the machine keeps, whatever event led to it. */
@@ -60,6 +63,10 @@ function assertConsistent(record) {
     assert.ok(STAGES.includes(stage) && Number.isInteger(attempts) && attempts >= 1, `attempts.${stage} is a positive count`);
   }
   assert.ok(record.baseSha === null || /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(record.baseSha), `the base commit is null or a full object name, not ${record.baseSha}`);
+  assert.ok(record.approved !== null && typeof record.approved === "object" && !Array.isArray(record.approved), "approved is a map");
+  for (const [stage, commit] of Object.entries(record.approved)) {
+    assert.ok(STAGES.includes(stage) && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit), `approved.${stage} is a full object name, not ${commit}`);
+  }
 }
 
 test("fnv1a32 matches the standard vectors", () => {
@@ -119,7 +126,8 @@ test("the main flow runs from queued to merged on approved results", () => {
     assert.equal(record.updatedAt, new Date(NOW.getTime() + 1000 * clock).toISOString(), "a start sets updatedAt from the clock");
     assertConsistent(record);
 
-    record = transition(record, { type: "result", runId: runIdOf(stage), outcome: "approved" }, ticking);
+    record = transition(record, { type: "result", runId: runIdOf(stage), outcome: "approved", commit: String(index).repeat(40) }, ticking);
+    assert.equal(record.approved[stage], String(index).repeat(40), `approved ${stage} keeps the commit it approved`);
     assert.equal(record.state, after[index], `approved ${stage} leads to ${after[index]}`);
     assert.equal(record.run, null, "the run is cleared");
     assert.equal(record.resume, null);
@@ -128,6 +136,7 @@ test("the main flow runs from queued to merged on approved results", () => {
   });
   assert.equal(record.state, "merged");
   assert.deepEqual(record.attempts, { plan: 1, build: 1, verify: 1, review: 1, retro: 1, merge: 1 });
+  assert.deepEqual(record.approved, Object.fromEntries(STAGES.map((stage, index) => [stage, String(index).repeat(40)])));
   assert.equal(record.createdAt, queued.createdAt, "createdAt never changes");
   assert.equal(apply(record, "accept").state, "accepted");
 });
@@ -205,6 +214,37 @@ test("every start counts its stage's attempts, and the run keeps what the start 
   // other stages' counts stay
   const built = begin(finish(begin(queued, "plan"), "approved"), "build");
   assert.deepEqual(built.attempts, { plan: 1, build: 1 });
+});
+
+test("an approved result keeps the commit it approved, for its stage; no other outcome changes what is kept", () => {
+  const [first, second] = ["1".repeat(40), "2".repeat(64)];
+  const planning = begin(queued, "plan");
+  const planned = apply(planning, "result", { runId: planning.run.id, outcome: "approved", commit: first });
+  assert.deepEqual(planned.approved, { plan: first });
+  assert.deepEqual(Object.keys(planned), Object.keys(queued), "the record keeps its shape");
+  // the outcomes that are not an approval keep the map, whatever commit comes with them
+  const building = begin(planned, "build");
+  for (const outcome of ["parked", "failed", "interrupted"]) {
+    assert.deepEqual(apply(building, "result", { runId: building.run.id, outcome, commit: second }).approved, { plan: first }, `${outcome} keeps it`);
+  }
+  assert.deepEqual(apply(building, "interrupt", { runId: building.run.id }).approved, { plan: first }, "an interrupt keeps it");
+  const merging = begin({ ...planned, state: "merging", approved: { plan: first, build: first } }, "merge");
+  for (const outcome of ["conflict", "red"]) {
+    assert.deepEqual(apply(merging, "result", { runId: merging.run.id, outcome, commit: second }).approved, { plan: first, build: first }, `${outcome} keeps it`);
+  }
+  // the stage approved again keeps the commit of its last approval; the other stages keep theirs
+  const rebuilding = begin(apply(merging, "result", { runId: merging.run.id, outcome: "conflict" }), "build");
+  assert.deepEqual(apply(rebuilding, "result", { runId: rebuilding.run.id, outcome: "approved", commit: second }).approved, { plan: first, build: second });
+  // a review record's approval is its review's
+  const reviewing = begin(reviewRecord, "review");
+  const reviewed = apply(reviewing, "result", { runId: reviewing.run.id, outcome: "approved", commit: first });
+  assert.equal(reviewed.state, "reviewed");
+  assert.deepEqual(reviewed.approved, { review: first });
+  // an approval names the commit it approves, as a full object name
+  for (const bad of [undefined, null, "", "HEAD", "factory/feat/x", "1".repeat(39), "E".repeat(40), `${first}\n`, 7, {}]) {
+    refused(() => apply(planning, "result", { runId: planning.run.id, outcome: "approved", commit: bad }), /result/, /approv/, /commit/);
+  }
+  assert.deepEqual(planning.approved, {}, "the refusals left the record as it was");
 });
 
 test("the first start given the feature's base commit records it, and no later start changes it", () => {
@@ -411,9 +451,10 @@ test("no event leads to a state outside STATES", () => {
     ...STAGES.map((stage) => ({ type: "start", stage, runId: `${stage}-1-x`, sessionId: "s", headAtStart: "abc" })),
     { type: "start", stage: "deploy", runId: "x" },
     { type: "start", stage: "plan" },
-    ...OUTCOMES.map((outcome) => ({ type: "result", runId: RUN_ID, outcome })),
+    ...OUTCOMES.map((outcome) => ({ type: "result", runId: RUN_ID, outcome, commit: APPROVED_AT })),
+    { type: "result", runId: RUN_ID, outcome: "approved" },
     { type: "result", runId: RUN_ID, outcome: "limit" },
-    { type: "result", runId: "another-run", outcome: "approved" },
+    { type: "result", runId: "another-run", outcome: "approved", commit: APPROVED_AT },
     { type: "answer" },
     { type: "retry" },
     { type: "interrupt", runId: RUN_ID },
@@ -478,7 +519,7 @@ test("a long walk through the machine keeps its invariants and reaches every sta
   };
   const eventsFor = (record) => [
     ...STAGES.map((stage) => ({ type: "start", stage, runId: `${stage}-${(record.attempts[stage] ?? 0) + 1}-walk`, sessionId: "s", headAtStart: "abc" })),
-    ...OUTCOMES.map((outcome) => ({ type: "result", runId: record.run?.id ?? "none", outcome })),
+    ...OUTCOMES.map((outcome) => ({ type: "result", runId: record.run?.id ?? "none", outcome, commit: APPROVED_AT })),
     ...["answer", "retry", "wait", "unblock", "accept"].map((type) => ({ type })),
     { type: "interrupt", runId: record.run?.id ?? "none" },
     { type: "reject", requeue: true, note: "again" },

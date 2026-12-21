@@ -123,8 +123,12 @@ const HANDLERS = {
     const { outcome } = event;
     if (!OUTCOMES.includes(outcome)) refuse(record, event, `${JSON.stringify(outcome)} is not an outcome (${OUTCOMES.join(", ")})`);
     switch (outcome) {
-      case "approved":
-        return { state: record.kind === "review" && record.state === "reviewing" ? "reviewed" : APPROVED_NEXT[record.state], resume: null, run: null };
+      case "approved": {
+        // an approval is of one commit, which the record keeps for the stage: the commit last approved there
+        if (!isObjectName(event.commit)) refuse(record, event, `an approval names the commit it approves, as a full object name, and ${JSON.stringify(event.commit)} is not one`);
+        const state = record.kind === "review" && record.state === "reviewing" ? "reviewed" : APPROVED_NEXT[record.state];
+        return { state, resume: null, run: null, approved: { ...record.approved, [record.run.stage]: event.commit } };
+      }
       case "conflict":
       case "red":
         // the merge found the base moved on (conflict) or its full check failed (red): the work goes back a step
@@ -186,7 +190,8 @@ export const EVENTS = Object.freeze(Object.keys(HANDLERS));
  *
  *   start {stage, runId, sessionId, headAtStart,  a stage begins: its state, a run, one more attempt; the first
  *          baseSha}                               base commit it is given is the record's, and another is refused
- *   result {runId, outcome}                       the run ended with one of OUTCOMES
+ *   result {runId, outcome, commit}               the run ended with one of OUTCOMES; an approved one names the commit
+ *                                                 it approves, which the record keeps as approved[<stage>]
  *   answer / retry                                a parked / failed feature goes back to the state it was in
  *   interrupt {runId}                             the run was cut off (a session ended, a crash)
  *   wait / unblock                                a dependency is not merged yet / is now

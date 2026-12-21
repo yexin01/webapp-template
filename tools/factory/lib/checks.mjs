@@ -219,13 +219,16 @@ function docsPrefix(docsDir) {
 }
 
 /**
- * The record that shows the work at the head of `dir` passes: the newest (by `endedAt`; of equal times the later in
- * `records`) with status "pass", not dirty, a kind in `kinds`, and either `head` the commit `dir` is at, or only
- * files under `docsDir` (relative to the top of `dir`, with `/`) changed between its `head` and HEAD: documents
- * moved after a check do not make it stale. A record whose `head` git cannot compare with HEAD does not count.
- * `null` when none counts. `env` is the environment the git commands run with.
+ * The record that shows the work at the commit `head` of the repository `dir` passes: the newest (by `endedAt`; of
+ * equal times the later in `records`) with status "pass", not dirty, a kind in `kinds`, and either its `head` that
+ * commit, or only files under `docsDir` (relative to the top of `dir`, with `/`) changed between its `head` and
+ * that commit: documents moved after a check do not make it stale. A record whose `head` git cannot compare with the
+ * commit does not count. `null` when none counts. `head` is a full object name, not a ref: the caller reads HEAD
+ * once and judges that commit, which HEAD moved meanwhile does not change. `env` is the environment the git
+ * commands run with.
  */
-export function passingCheckFor({ records, kinds, dir, docsDir, env }) {
+export function passingCheckFor({ records, kinds, head, dir, docsDir, env }) {
+  if (!(typeof head === "string" && OBJECT_ID.test(head))) throw new TypeError(`head must be the full object name of the commit judged, not ${JSON.stringify(head)}`);
   const prefix = docsPrefix(docsDir);
   const time = (record) => (Number.isNaN(Date.parse(record.endedAt)) ? 0 : Date.parse(record.endedAt));
   const candidates = records
@@ -234,7 +237,6 @@ export function passingCheckFor({ records, kinds, dir, docsDir, env }) {
     .sort((a, b) => time(b.record) - time(a.record) || b.index - a.index);
   if (candidates.length === 0) return null;
 
-  const head = headOf(dir, { env });
   const onlyDocs = new Map();
   const docsOnlySince = (from) => {
     if (!onlyDocs.has(from)) {

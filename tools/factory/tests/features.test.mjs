@@ -69,6 +69,7 @@ test("createFeature makes a queued record, a copy of the spec and nothing else",
     hold: false,
     base: "factory/next",
     baseSha: null,
+    approved: {},
     branch: `factory/feat/${SPEC_ID}`,
     worktree: path.join(repoLayout(a.home, "app").wtRoot, SPEC_ID),
     title: "CSV export",
@@ -77,7 +78,7 @@ test("createFeature makes a queued record, a copy of the spec and nothing else",
     createdAt: FIXED_ISO,
     updatedAt: FIXED_ISO,
   });
-  assert.deepEqual(Object.keys(record), ["version", "id", "repo", "kind", "state", "resume", "run", "attempts", "hold", "base", "baseSha", "branch", "worktree", "title", "specHash", "notes", "createdAt", "updatedAt"]);
+  assert.deepEqual(Object.keys(record), ["version", "id", "repo", "kind", "state", "resume", "run", "attempts", "hold", "base", "baseSha", "approved", "branch", "worktree", "title", "specHash", "notes", "createdAt", "updatedAt"]);
   assert.deepEqual(readJson(layout.state), record, "state.json holds the record");
   assert.equal(readFileSync(layout.spec, "utf8"), text, "spec.md is the spec");
   assert.deepEqual(readdirSync(layout.root).sort(), ["spec.md", "state.json"], "no temporary file, no log");
@@ -201,6 +202,15 @@ test("loadFeature returns null for a feature that does not exist, and names the 
     [JSON.stringify({ ...JSON.parse(good), baseSha: "factory/next" }), /not a feature record/],
     [JSON.stringify({ ...JSON.parse(good), baseSha: "A".repeat(40) }), /not a feature record/],
     [JSON.stringify({ ...JSON.parse(good), baseSha: "a".repeat(41) }), /not a feature record/],
+    // the approved commits are a map from a stage to a full object name, and a record has it
+    [JSON.stringify({ ...JSON.parse(good), approved: undefined }), /not a feature record/],
+    [JSON.stringify({ ...JSON.parse(good), approved: null }), /not a feature record/],
+    [JSON.stringify({ ...JSON.parse(good), approved: [] }), /not a feature record/],
+    [JSON.stringify({ ...JSON.parse(good), approved: "a".repeat(40) }), /not a feature record/],
+    [JSON.stringify({ ...JSON.parse(good), approved: { deploy: "a".repeat(40) } }), /not a feature record/],
+    [JSON.stringify({ ...JSON.parse(good), approved: { build: "HEAD" } }), /not a feature record/],
+    [JSON.stringify({ ...JSON.parse(good), approved: { build: "A".repeat(40) } }), /not a feature record/],
+    [JSON.stringify({ ...JSON.parse(good), approved: { build: "a".repeat(40), plan: null } }), /not a feature record/],
   ]) {
     writeFileSync(state, content);
     assert.throws(() => loadFeature({ home: a.home, repo: "app", id: SPEC_ID }), (error) => error instanceof FactoryError && error.message.includes(state) && pattern.test(error.message), content.slice(0, 30));
@@ -208,6 +218,10 @@ test("loadFeature returns null for a feature that does not exist, and names the 
   for (const baseSha of ["a".repeat(40), "b".repeat(64), null]) {
     writeFileSync(state, JSON.stringify({ ...JSON.parse(good), baseSha }));
     assert.equal(loadFeature({ home: a.home, repo: "app", id: SPEC_ID }).baseSha, baseSha);
+  }
+  for (const approved of [{}, { build: "a".repeat(40), plan: "b".repeat(64) }]) {
+    writeFileSync(state, JSON.stringify({ ...JSON.parse(good), approved }));
+    assert.deepEqual(loadFeature({ home: a.home, repo: "app", id: SPEC_ID }).approved, approved);
   }
   for (const id of ["../escape", "a/b", "..", "csv-export", "20261221-UPPER"]) assert.throws(() => loadFeature({ home: a.home, repo: "app", id }), refusal(/not a feature id/), id);
 });

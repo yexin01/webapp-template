@@ -49,7 +49,7 @@ const REPOSITORY_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT
 const OWN_CONFIG = ".factory";
 /** The stages whose approval a change to it refuses, for a record of kind feature (a review of the owner's branch may change it). */
 const OWN_CONFIG_STAGES = ["build", "verify", "review", "retro"];
-/** What approving build and verify needs: a passing check of one of `kinds` that counts at HEAD (see passingCheckFor). */
+/** What approving build and verify needs: a passing check of one of `kinds` that counts at the commit approved (see passingCheckFor). */
 const GATES = {
   build: { kinds: ["quick", "full"], wanted: "a passing quick or full check" },
   verify: { kinds: ["full"], wanted: "a passing full check" },
@@ -537,20 +537,21 @@ function refuseWithoutBase(record) {
 
 /**
  * Refuses the approval of a kind-feature record whose branch changes `.factory` (R31 c): such a stage parks for the
- * owner. What the branch changed is read from where it left the record's base commit.
+ * owner. What the branch changed is read from where it left the record's base commit to `commit`, the commit
+ * approved.
  */
-function refuseOwnConfigChange({ record, worktree, env }) {
+function refuseOwnConfigChange({ record, commit, worktree, env }) {
   if (record.kind !== "feature" || !OWN_CONFIG_STAGES.includes(record.run.stage)) return;
   // what the branch changed since it left its base, `.factory` in any case (a disk that ignores case reads .FACTORY as it)
-  const found = gitRead(["merge-base", record.baseSha, "HEAD"], { cwd: worktree, env });
+  const found = gitRead(["merge-base", record.baseSha, commit], { cwd: worktree, env });
   if (found.status !== 0) {
-    const reason = found.stderr.split("\n").find((line) => line.trim() !== "")?.trim() ?? "it has no commit in common with HEAD";
+    const reason = found.stderr.split("\n").find((line) => line.trim() !== "")?.trim() ?? `it has no commit in common with ${commit}`;
     throw new FactoryError(`the base commit ${record.baseSha} of ${record.id} does not lead to its branch (${reason}), so what the branch changed cannot be told, and ${record.run.stage} cannot be approved`, {
       hint: `the branch no longer leads back to the commit it was made from: the owner checks ${record.branch}`,
     });
   }
   const fork = found.stdout.trim();
-  const changed = changedFiles({ dir: worktree, from: fork, to: "HEAD", env }).filter((file) => {
+  const changed = changedFiles({ dir: worktree, from: fork, to: commit, env }).filter((file) => {
     const name = file.toLowerCase();
     return name === OWN_CONFIG || name.startsWith(`${OWN_CONFIG}/`);
   });
@@ -561,13 +562,13 @@ function refuseOwnConfigChange({ record, worktree, env }) {
   }
 }
 
-/** Refuses the approval of build or verify without a passing check that counts at HEAD, among the checks of all the feature's runs. */
-function refuseWithoutCheck({ stage, id, paths, runsDir, env }) {
+/** Refuses the approval of build or verify without a passing check that counts at `commit`, the commit approved, among the checks of all the feature's runs. */
+function refuseWithoutCheck({ stage, id, commit, paths, runsDir, env }) {
   const gate = GATES[stage];
   if (gate === undefined) return;
   const docsDir = path.relative(paths.worktree, paths.docsDir).split(path.sep).join("/");
-  if (passingCheckFor({ records: allChecks(runsDir), kinds: gate.kinds, dir: paths.worktree, docsDir, env }) === null) {
-    throw new FactoryError(`approving ${stage} needs ${gate.wanted} at ${headOf(paths.worktree, { env })}`, { hint: `run factory check ${id} --kind ${gate.kinds[0]}, then record the result again` });
+  if (passingCheckFor({ records: allChecks(runsDir), kinds: gate.kinds, head: commit, dir: paths.worktree, docsDir, env }) === null) {
+    throw new FactoryError(`approving ${stage} needs ${gate.wanted} at ${commit}`, { hint: `run factory check ${id} --kind ${gate.kinds[0]}, then record the result again` });
   }
 }
 
@@ -626,10 +627,12 @@ function logDecisions({ layout, result, now }) {
 /**
  * Records `payload` (`{result, digest}`, as the stage's workflow returned it) for the active run of the feature `id`:
  * resolves to the stored record. The digest must match, the result must be version 1's, and it must be the active
- * run's (feature, run, stage). An approval needs, for a record of kind feature, a branch that leaves `.factory`
- * alone (build, verify, review, retro), for build a passing quick or full check at HEAD and for verify a passing
- * full one (a later commit of the feature's documents only does not make it stale), and then the stage's
- * onApproved hook. A parked result's questions are appended as `Q-<n>`, and every result's decisions are logged.
+ * run's (feature, run, stage). An approval is of one commit, the worktree's HEAD, read once: its gates judge that
+ * commit, which HEAD moved meanwhile does not change, and the record keeps it as `approved[<stage>]`. It needs, for a
+ * record of kind feature, a branch that leaves `.factory` alone up to it (build, verify, review, retro), for build a
+ * passing quick or full check at it and for verify a passing full one (a later commit of the feature's documents
+ * only does not make it stale), and then the stage's onApproved hook (whose ctx has the commit as `commit`). A
+ * parked result's questions are appended as `Q-<n>`, and every result's decisions are logged.
  * Then, under the lock still, `runs/<runId>/result.json` and the transition are written (in that order, so that a
  * transition never lacks its result); then the stage's onRecorded hook runs, whose failure is a FactoryError that
  * leaves the result recorded.
@@ -643,18 +646,22 @@ export async function recordStage({ home, id, repo, payload, now = () => new Dat
   const hooks = (Object.hasOwn(STAGE_HOOKS, result.stage) ? STAGE_HOOKS[result.stage] : undefined) ?? {};
   let ctx;
   const stored = await updateFeature({ home, repo: info.name, id, now, type: "result" }, async (record) => {
-    // the machine refuses a result when no run is active, or when the active run is another one (a stale result)
-    const next = transition(record, { type: "result", runId: result.runId, outcome: result.outcome }, now);
+    // an approval of the active run is of one commit: the worktree's HEAD, read here once (R69); every gate judges
+    // that commit, and the record keeps it. The machine refuses a result when no run is active, or when the active
+    // run is another one (a stale result), and an approval that names no commit.
+    const approving = result.outcome === "approved" && record.run?.id === result.runId;
+    const commit = approving ? headOf(existingWorktree(home, record), { env: gitEnv }) : undefined;
+    const next = transition(record, { type: "result", runId: result.runId, outcome: result.outcome, commit }, now);
     if (result.stage !== record.run.stage) throw new FactoryError(`the result is of the ${result.stage} stage, and the active run ${record.run.id} is of ${record.run.stage}`);
     const config = repoConfig({ home, info });
     const worktree = worktreeOf(home, record);
     const paths = stagePaths({ home, name: info.name, id, stage: record.run.stage, runId: record.run.id, worktree, config });
-    ctx = { home, repo: info, config, record, run: record.run, result, paths, env: gitEnv, now };
+    ctx = { home, repo: info, config, record, run: record.run, result, commit, paths, env: gitEnv, now };
 
-    if (result.outcome === "approved") {
+    if (approving) {
       refuseWithoutBase(record);
-      refuseOwnConfigChange({ record, worktree, env: gitEnv });
-      refuseWithoutCheck({ stage: record.run.stage, id, paths, runsDir: layout.runs, env: gitEnv });
+      refuseOwnConfigChange({ record, commit, worktree, env: gitEnv });
+      refuseWithoutCheck({ stage: record.run.stage, id, commit, paths, runsDir: layout.runs, env: gitEnv });
       await hooks.onApproved?.(ctx);
     }
     if (result.outcome === "parked") askQuestions({ layout, result, id, now });

@@ -8,9 +8,11 @@
  *   onRecorded(ctx)  runs after any result is recorded (the transition stored, `runs/<runId>/result.json` written);
  *                    what it throws is reported (exit status 1), and the result stays recorded
  *
- * Both get the same ctx, `{home, repo, config, record, run, result, paths, env, now}`: `repo` is the repository's
- * RepoInfo, `config` its configuration, `result` the result being recorded, `run` the run it ends, `paths` that
- * run's StageArgs paths, `env` the environment the CLI's git runs with, and `record` the feature's record as it is
- * when the hook runs (before the transition for onApproved, after it for onRecorded).
+ * Both get the same ctx, `{home, repo, config, record, run, result, commit, paths, env, now}`: `repo` is the
+ * repository's RepoInfo, `config` its configuration, `result` the result being recorded, `run` the run it ends,
+ * `commit` the commit an approval is of (the worktree's HEAD, read once, which the gates judged and the record keeps;
+ * undefined for any other outcome), so that a hook judges that commit and not HEAD, `paths` that run's StageArgs
+ * paths, `env` the environment the CLI's git runs with, and `record` the feature's record as it is when the hook runs
+ * (before the transition for onApproved, after it for onRecorded).
  */
 export const STAGE_HOOKS = {};

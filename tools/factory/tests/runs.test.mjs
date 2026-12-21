@@ -470,6 +470,70 @@ test("an approval is refused for a feature whose branch changes .factory, throug
   assert.equal((await review.result(resultOf(started.record))).state, "reviewed");
 });
 
+/** Commits `.factory/x` on the worktree's branch: the new commit. */
+function commitFactoryChange(fx) {
+  mkdirSync(path.join(fx.worktree, ".factory"), { recursive: true });
+  writeFileSync(path.join(fx.worktree, ".factory", "x"), "x\n");
+  return commitAll(fx.worktree, "chore: x");
+}
+
+test("an approval is of the commit the worktree is at: the gates judge it, and the record keeps it for the stage, not the branch's tip", async (t) => {
+  const fx = await fixture(t);
+  const plan = await fx.start("plan");
+  writeFileSync(path.join(plan.args.paths.docsDir, "plan.json"), `${JSON.stringify({ tasks: TASKS })}\n`);
+  const planned = commitAll(fx.worktree, "docs(factory): the plan");
+  assert.deepEqual((await fx.result(resultOf(plan.record))).approved, { plan: planned });
+  const build = await fx.start("build", { now: LATER });
+  writeFileSync(path.join(fx.worktree, "code.js"), "export const x = 1;\n");
+  const checked = commitAll(fx.worktree, "feat: some code");
+  assert.equal((await fx.check("quick")).status, "pass");
+  // the branch goes on to a change to .factory, and the worktree back to the commit that was checked
+  const tip = commitFactoryChange(fx);
+  fx.inWorktree("checkout", "--quiet", "--detach", checked);
+  const recorded = await fx.result(resultOf(build.record));
+  assert.equal(recorded.state, "verifying");
+  assert.deepEqual(recorded.approved, { plan: planned, build: checked }, "the record names the commit the gates judged");
+  assert.deepEqual(fx.load(), recorded);
+  assert.equal(fx.inWorktree("rev-parse", `refs/heads/${recorded.branch}`), tip, "the branch's tip, which changes .factory, is not what was approved");
+});
+
+test("the gates judge the one commit the approval read: HEAD moved while they run changes neither what they judge nor what the record keeps", async (t) => {
+  const fx = await fixture(t);
+  const build = await toBuild(fx);
+  writeFileSync(path.join(fx.worktree, "code.js"), "export const x = 1;\n");
+  const checked = commitAll(fx.worktree, "feat: some code");
+  assert.equal((await fx.check("quick")).status, "pass");
+  const moved = commitFactoryChange(fx);
+  fx.inWorktree("reset", "--quiet", "--hard", checked);
+  // a git that, the first time a gate asks for a merge base, moves the worktree to the commit that changes .factory
+  // (the agent's session goes on while the CLI records its result), then does what it was asked
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { env: fx.env, encoding: "utf8" }).trim();
+  const bin = tempDir(t);
+  const marker = path.join(bin, "moved");
+  const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+  writeFileSync(
+    path.join(bin, "git"),
+    [
+      "#!/bin/sh",
+      'for arg in "$@"; do',
+      `  if [ "$arg" = merge-base ] && [ ! -e ${quoted(marker)} ]; then`,
+      `    : > ${quoted(marker)}`,
+      `    ${quoted(realGit)} -C ${quoted(fx.worktree)} checkout --quiet --detach ${moved} || exit 99`,
+      "    break",
+      "  fi",
+      "done",
+      `exec ${quoted(realGit)} "$@"`,
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  const recorded = await fx.result(resultOf(build.record), { env: { ...fx.env, PATH: `${bin}${path.delimiter}${fx.env.PATH}` } });
+  assert.ok(existsSync(marker), "a gate asked for the merge base");
+  assert.equal(headOf(fx.worktree, { env: fx.env }), moved, "the worktree moved while the gates ran");
+  assert.equal(recorded.state, "verifying");
+  assert.equal(recorded.approved.build, checked, "what was approved is the commit read once, which the check passed at and which leaves .factory alone");
+});
+
 /** Takes `fx` to build, commits `.factory/x` on its branch and checks it: `{build, before, changed}`, the commits around the change. */
 async function factoryChangeInBuild(fx) {
   const build = await toBuild(fx);
@@ -1491,7 +1555,7 @@ test("a stage hook's onApproved runs before the transition and can refuse it", a
   const seen = [];
   STAGE_HOOKS.plan = {
     onApproved: (ctx) => {
-      seen.push({ state: ctx.record.state, stored: fx.load().state, outcome: ctx.result.outcome, runDir: ctx.paths.runDir, repo: ctx.repo.name, keys: Object.keys(ctx) });
+      seen.push({ state: ctx.record.state, stored: fx.load().state, outcome: ctx.result.outcome, runDir: ctx.paths.runDir, repo: ctx.repo.name, commit: ctx.commit, keys: Object.keys(ctx) });
       throw new FactoryError("plan.json is missing");
     },
   };
@@ -1502,7 +1566,8 @@ test("a stage hook's onApproved runs before the transition and can refuse it", a
   assert.deepEqual(readEvents(fx.layout.events).events.map((event) => event.type), ["start"]);
   assert.equal(seen.length, 1);
   assert.deepEqual([seen[0].state, seen[0].stored, seen[0].outcome, seen[0].runDir, seen[0].repo], ["planning", "planning", "approved", args.paths.runDir, "app"]);
-  for (const key of ["home", "repo", "config", "record", "result", "paths"]) assert.ok(seen[0].keys.includes(key), `ctx.${key}`);
+  for (const key of ["home", "repo", "config", "record", "result", "commit", "paths"]) assert.ok(seen[0].keys.includes(key), `ctx.${key}`);
+  assert.equal(seen[0].commit, headOf(fx.worktree, { env: fx.env }), "the hook is given the commit the approval is of");
 
   // onApproved is for approvals only; onRecorded runs after result.json is written, and its failure leaves the result recorded
   const recorded = [];

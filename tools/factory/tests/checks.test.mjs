@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { GitError, headOf } from "../lib/git.mjs";
+import { GitError, gitOk, headOf } from "../lib/git.mjs";
 import { LockBusyError, acquireLock, readLock } from "../lib/locks.mjs";
 import { isHeavy, listChecks, passingCheckFor, runCheck } from "../lib/checks.mjs";
 import { readJson } from "../lib/store.mjs";
@@ -589,7 +589,7 @@ const recordOf = (overrides) => ({
 test("passingCheckFor accepts later commits only when they touch the docs folder", async (t) => {
   const { wt, runDir } = fixture(t);
   const docsDir = "docs/f";
-  const find = (records, kinds = ["quick", "full"]) => passingCheckFor({ records, kinds, dir: wt, docsDir, env });
+  const find = (records, kinds = ["quick", "full"]) => passingCheckFor({ records, kinds, head: headOf(wt, { env }), dir: wt, docsDir, env });
 
   const record = await runCheck({ command: "echo ok", kind: "quick", cwd: wt, runDir, env });
   const records = listChecks(runDir);
@@ -618,7 +618,7 @@ test("passingCheckFor accepts later commits only when they touch the docs folder
 test("passingCheckFor: only a passing, clean record of a wanted kind counts, the newest first", async (t) => {
   const { wt } = fixture(t);
   const head = headOf(wt, { env });
-  const find = (records, kinds = ["quick", "full"], extra = {}) => passingCheckFor({ records, kinds, dir: wt, docsDir: "docs/f", env, ...extra });
+  const find = (records, kinds = ["quick", "full"], extra = {}) => passingCheckFor({ records, kinds, head: headOf(wt, { env }), dir: wt, docsDir: "docs/f", env, ...extra });
 
   const failed = recordOf({ id: "1-quick", head, status: "fail", exitCode: 1 });
   const timedOut = recordOf({ id: "2-quick", head, status: "timeout", exitCode: null, signal: "SIGTERM" });
@@ -651,13 +651,13 @@ test("passingCheckFor: only a passing, clean record of a wanted kind counts, the
   assert.equal(find([unknown, pass]), pass);
 
   // without a docs folder only the head counts
-  assert.equal(passingCheckFor({ records: [pass], kinds: ["quick"], dir: wt, env }), null);
+  assert.equal(passingCheckFor({ records: [pass], kinds: ["quick"], head: headOf(wt, { env }), dir: wt, env }), null);
   commitAll(wt, "an empty commit");
-  assert.equal(passingCheckFor({ records: [pass], kinds: ["quick"], dir: wt, env }), null);
+  assert.equal(passingCheckFor({ records: [pass], kinds: ["quick"], head: headOf(wt, { env }), dir: wt, env }), null);
   for (const docsDir of ["", ".", "..", "../x", "/abs/docs", "docs/../.."]) {
-    assert.throws(() => passingCheckFor({ records: [pass], kinds: ["quick"], dir: wt, docsDir, env }), TypeError, docsDir);
+    assert.throws(() => passingCheckFor({ records: [pass], kinds: ["quick"], head: headOf(wt, { env }), dir: wt, docsDir, env }), TypeError, docsDir);
   }
-  assert.equal(passingCheckFor({ records: [pass], kinds: ["quick"], dir: wt, docsDir: "docs/f/", env }), pass, "a trailing slash is not part of the folder's name");
+  assert.equal(passingCheckFor({ records: [pass], kinds: ["quick"], head: headOf(wt, { env }), dir: wt, docsDir: "docs/f/", env }), pass, "a trailing slash is not part of the folder's name");
 });
 
 test("passingCheckFor reads the repository as it is, whatever its configuration says", async (t) => {
@@ -670,5 +670,22 @@ test("passingCheckFor reads the repository as it is, whatever its configuration 
   // a configuration that hides paths from diffs must not make the code commit look like no change at all
   const hostile = path.join(tempDir(t), "gitconfig");
   writeFileSync(hostile, "[diff]\n\tnoprefix = true\n\trenames = true\n[core]\n\tquotePath = true\n");
-  assert.equal(passingCheckFor({ records: [record], kinds: ["quick"], dir: wt, docsDir: "docs/f", env: gitEnv({ GIT_CONFIG_GLOBAL: hostile }) }), null);
+  assert.equal(passingCheckFor({ records: [record], kinds: ["quick"], head: headOf(wt, { env }), dir: wt, docsDir: "docs/f", env: gitEnv({ GIT_CONFIG_GLOBAL: hostile }) }), null);
+});
+
+test("passingCheckFor judges the commit it is given, wherever HEAD is, and takes only a full commit id", async (t) => {
+  const { wt, runDir } = fixture(t);
+  const record = await runCheck({ command: "true", kind: "quick", cwd: wt, runDir, env });
+  const checked = headOf(wt, { env });
+  write(wt, "src/y.js");
+  const later = commitAll(wt, "code");
+  const find = (head) => passingCheckFor({ records: [record], kinds: ["quick"], head, dir: wt, docsDir: "docs/f", env });
+  assert.deepEqual(find(checked), record, "the commit it ran at counts, although HEAD has moved on");
+  assert.equal(find(later), null, "a commit with a change to code since does not");
+  gitOk(["checkout", "--quiet", "--detach", checked], { cwd: wt, env });
+  assert.equal(find(later), null, "and HEAD back at the checked commit changes nothing for it");
+  assert.deepEqual(find(checked), record);
+  for (const head of [undefined, null, "", "HEAD", "main", checked.slice(0, 12), checked.toUpperCase(), `${checked}\n`]) {
+    assert.throws(() => find(head), TypeError, String(head));
+  }
 });

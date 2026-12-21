@@ -3,15 +3,17 @@
  * runs' own files belong to runs.mjs). A record is
  *
  *   {version: 1, id, repo, kind: "feature" | "review", state, resume, run: null | {id, stage, attempt, startedAt,
- *    sessionId, headAtStart}, attempts: {<stage>: n}, hold, base, baseSha, branch, worktree, title, specHash,
- *    notes: [], createdAt, updatedAt}
+ *    sessionId, headAtStart}, attempts: {<stage>: n}, hold, base, baseSha, approved: {<stage>: commit}, branch,
+ *    worktree, title, specHash, notes: [], createdAt, updatedAt}
  *
- * `state`, `resume`, `run`, `attempts` and `baseSha` are the machine's (state.mjs); the rest is fixed when the
- * feature is queued. `base` is the branch the feature's branch is made from: `factory/next` in a registered
+ * `state`, `resume`, `run`, `attempts`, `baseSha` and `approved` are the machine's (state.mjs); the rest is fixed
+ * when the feature is queued. `base` is the branch the feature's branch is made from: `factory/next` in a registered
  * repository, and the owner's main branch (`owner/<main>`) in one that is used on demand. `baseSha` is the commit
  * the branch was made from, where it leaves the base's history, a full object name: null until the feature's first
  * start fixes it (runs.mjs, baseCommit), and never changed after (what the branch changed is told from it, so it is
  * kept here, where only the CLI writes, and not in a ref, which anything that writes to the clone can move).
+ * `approved` names, for each stage approved so far, the commit it was approved at (the last approval's, for a stage
+ * approved again), a full object name: the commit the approval's gates judged (runs.mjs, recordStage).
  * `specHash` is the hash of the spec as it was queued, so that the same spec saved by another editor is the same
  * spec, and another spec under the same id is a different one.
  *
@@ -30,7 +32,7 @@ import { FEATURE_ID, parseSpec } from "./intake.mjs";
 import { withLock } from "./locks.mjs";
 import { featureLayout, homeLayout, repoLayout } from "./paths.mjs";
 import { findRepo } from "./repos.mjs";
-import { STATES, isObjectName } from "./state.mjs";
+import { STAGES, STATES, isObjectName } from "./state.mjs";
 import { appendEvent, readJson, writeJsonAtomic, writeTextAtomic } from "./store.mjs";
 
 /** A writer that finds the feature's lock held waits this long for it, looking every `LOCK_POLL_MS`. */
@@ -75,6 +77,8 @@ function isRecord(value, { repo, id }) {
     (value.run === null || isObject(value.run)) &&
     isObject(value.attempts) &&
     (value.baseSha === null || isObjectName(value.baseSha)) &&
+    isObject(value.approved) &&
+    Object.entries(value.approved).every(([stage, commit]) => STAGES.includes(stage) && isObjectName(commit)) &&
     Array.isArray(value.notes)
   );
 }
@@ -158,6 +162,7 @@ export async function createFeature({ home, repo, spec, kind = "feature", hold =
       hold: hold === true,
       base: base ?? (info.registered ? "factory/next" : `owner/${info.mainBranch}`),
       baseSha: null,
+      approved: {},
       branch: `factory/feat/${parsed.id}`,
       worktree: path.join(repoLayout(home, info.name).wtRoot, parsed.id),
       title: parsed.title,
