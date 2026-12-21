@@ -9,8 +9,9 @@
  *   2. `repos/<name>/config.json` in the data directory ("data")
  *   3. the proposal, which reads the repository's files ("defaults")
  *
- * The configuration is the owner's, so it is never read from a worktree, where an agent writes: a committed file in
- * one could change the commands that decide whether its own work passes.
+ * The configuration is the owner's, so under the data directory it is read only from the repository's own clone,
+ * never from a worktree, where an agent writes, or any other folder there: a committed file in one could change the
+ * commands that decide whether its own work passes.
  *
  * A file is laid over `DEFAULT_REPO`: plain objects merge key by key and everything else, arrays included, replaces.
  * Loading does not validate; `validateGlobalConfig` and `validateRepoConfig` return the problems, each one
@@ -127,12 +128,14 @@ function isInside(target, folder) {
 /**
  * The configuration of the repository `name`, whose clone or checkout is `root`, and where it came from:
  * "committed", "data" or "defaults" (the proposal). The first source that exists is the whole configuration.
- * A `root` in the repository's worktrees folder (or a link to one) is a FactoryError, before any file is read.
+ * A `root` in the data directory (or a link into it) other than the repository's clone itself is a FactoryError,
+ * before any file is read: that covers every worktree, and the clone of another repository.
  */
 export function loadRepoConfig({ home, name, root }) {
-  const { wtRoot, clone } = repoLayout(home, name);
-  if (isInside(realPathOfNearest(root), realPathOfNearest(wtRoot))) {
-    throw new FactoryError(`the configuration of ${name} is not read from ${root}: it is in the worktrees folder ${wtRoot}, where agents write`, {
+  const { clone } = repoLayout(home, name);
+  const real = realPathOfNearest(root);
+  if (isInside(real, realPathOfNearest(home)) && real !== realPathOfNearest(clone)) {
+    throw new FactoryError(`the configuration of ${name} is not read from ${root}: it is in the data directory ${home}, where only the repository's clone may be read`, {
       hint: `read it from the repository's clone (${clone}) or from the owner's checkout`,
     });
   }

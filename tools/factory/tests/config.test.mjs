@@ -473,38 +473,76 @@ test("modelFor starts from the global model of the role, and a repository may se
   assert.throws(() => modelFor(DEFAULT_GLOBAL, {}, "cook"), TypeError);
 });
 
-test("a configuration is never read from a worktree, which an agent writes to", (t) => {
-  const home = tempDir(t);
+test("under the data directory a configuration is read only from the repository's own clone", (t) => {
+  const parent = tempDir(t);
+  const home = path.join(parent, "data");
   const { wtRoot, clone } = repoLayout(home, "r");
   const hostile = JSON.stringify({ checks: { quick: "true", full: "true" } });
-  const refused = (e) => e instanceof FactoryError && /worktree/.test(e.message) && /clone/.test(e.hint) && !/not valid JSON/.test(e.message);
-  // The folder of the worktrees and a worktree in it, whose own config.json is what the agent would write.
+  const refused = (e) => e instanceof FactoryError && /data directory/.test(e.message) && /clone/.test(e.hint) && !/not valid JSON/.test(e.message);
+  const load = (root) => loadRepoConfig({ home, name: "r", root });
+  // What an agent writes to: a worktree, whose own config.json is what it would plant; and the other places under home.
   put(wtRoot, { "F-1/.factory/config.json": hostile, "F-1/package.json": packageJson("verify") });
-  for (const root of [wtRoot, path.join(wtRoot, "F-1"), path.join(wtRoot, "F-1", "apps", "web"), path.join(wtRoot, "F-2"), path.join(wtRoot, "..x")]) {
-    assert.throws(() => loadRepoConfig({ home, name: "r", root }), refused, root);
-  }
+  put(repoLayout(home, "other").wtRoot, { "F-1/.factory/config.json": hostile });
+  put(repoLayout(home, "other").clone, { ".factory/config.json": hostile });
+  put(clone, { "package.json": packageJson("verify"), ".factory/config.json": JSON.stringify({ checks: { quick: "q", full: "f" } }), "sub/x": "" });
+  put(path.join(repoLayout(home, "r").root, "wt-copy"), { ".factory/config.json": hostile });
+  const refusedRoots = [
+    home,
+    path.join(home, "repos"),
+    repoLayout(home, "r").root,
+    wtRoot,
+    path.join(wtRoot, "F-1"),
+    path.join(wtRoot, "F-1", "apps", "web"),
+    path.join(wtRoot, "F-2"),
+    path.join(wtRoot, "..x"),
+    path.join(repoLayout(home, "other").wtRoot, "F-1"),
+    repoLayout(home, "other").clone,
+    path.join(clone, "sub"),
+    path.join(clone, "missing"),
+    path.join(repoLayout(home, "r").root, "wt-copy"),
+  ];
+  for (const root of refusedRoots) assert.throws(() => load(root), refused, root);
   // Refused before a file is read: a config.json that is not JSON gives the refusal, not the parse error.
   put(wtRoot, { "F-3/.factory/config.json": "{" });
-  assert.throws(() => loadRepoConfig({ home, name: "r", root: path.join(wtRoot, "F-3") }), refused);
-  // A symlink somewhere else that points into a worktree is the worktree; so is a symlink to the folder of them.
+  assert.throws(() => load(path.join(wtRoot, "F-3")), refused);
+  // A link outside the data directory that points into it is where it points.
   const links = tempDir(t);
-  symlinkSync(path.join(wtRoot, "F-1"), path.join(links, "checkout"));
-  symlinkSync(wtRoot, path.join(links, "all"));
-  for (const root of [path.join(links, "checkout"), path.join(links, "all"), path.join(links, "checkout", "apps")]) {
-    assert.throws(() => loadRepoConfig({ home, name: "r", root }), refused, root);
+  const targets = { worktree: path.join(wtRoot, "F-1"), worktrees: wtRoot, "other-clone": repoLayout(home, "other").clone, "clone-sub": path.join(clone, "sub"), home };
+  for (const [link, target] of Object.entries(targets)) {
+    symlinkSync(target, path.join(links, link));
+    assert.throws(() => load(path.join(links, link)), refused, link);
   }
-  // The clone and a checkout outside the data directory are the owner's trees, and next to the worktrees' folder is not in it.
-  put(clone, { "package.json": packageJson("verify"), ".factory/config.json": JSON.stringify({ checks: { quick: "q", full: "f" } }) });
-  const fromClone = loadRepoConfig({ home, name: "r", root: clone });
+  symlinkSync(path.join(wtRoot, "F-1"), path.join(links, "below"));
+  assert.throws(() => load(path.join(links, "below", "apps")), refused);
+  // The clone itself, and what is not under the data directory: a checkout, and a sibling folder named like it plus more.
+  const fromClone = load(clone);
   assert.equal(fromClone.source, "committed");
   assert.deepEqual(fromClone.config.checks, { quick: "q", full: "f" });
   const checkout = put(path.join(tempDir(t), "wt"), { "package.json": packageJson("verify"), "pnpm-lock.yaml": "" });
-  assert.equal(loadRepoConfig({ home, name: "r", root: checkout }).source, "defaults");
-  const sibling = put(path.join(repoLayout(home, "r").root, "wt-copy"), { "package.json": packageJson("verify") });
-  assert.equal(loadRepoConfig({ home, name: "r", root: sibling }).source, "defaults");
-  // Another repository's worktrees are not this one's folder: only the name's own are refused.
-  const other = put(path.join(repoLayout(home, "other").wtRoot, "F-1"), { "package.json": packageJson("verify") });
-  assert.equal(loadRepoConfig({ home, name: "r", root: other }).source, "defaults");
+  assert.equal(load(checkout).source, "defaults");
+  const sibling = put(path.join(parent, "data-other", "repos", "r", "wt", "F-1"), { "package.json": packageJson("verify") });
+  assert.equal(load(sibling).source, "defaults");
+  // A link to the clone is the clone.
+  symlinkSync(clone, path.join(links, "clone"));
+  assert.equal(load(path.join(links, "clone")).source, "committed");
+});
+
+test("a data directory reached through a symlink guards its worktrees all the same", (t) => {
+  const parent = tempDir(t);
+  const real = path.join(parent, "real-data");
+  const home = path.join(parent, "linked-data");
+  mkdirSync(real);
+  symlinkSync(real, home);
+  const hostile = JSON.stringify({ checks: { quick: "true", full: "true" } });
+  put(path.join(real, "repos", "r", "wt", "F-1"), { ".factory/config.json": hostile });
+  put(path.join(real, "repos", "r", "clone"), { "package.json": packageJson("verify") });
+  const load = (root) => loadRepoConfig({ home, name: "r", root });
+  // The worktree by its real path and by the linked one, and the clone both ways: only the clone is read.
+  for (const root of [path.join(real, "repos", "r", "wt", "F-1"), path.join(home, "repos", "r", "wt", "F-1")]) {
+    assert.throws(() => load(root), (e) => e instanceof FactoryError && /data directory/.test(e.message), root);
+  }
+  assert.equal(load(path.join(real, "repos", "r", "clone")).source, "defaults");
+  assert.equal(load(path.join(home, "repos", "r", "clone")).source, "defaults");
 });
 
 test("park must keep the three changes that D8 leaves to the owner, and may add more", () => {
