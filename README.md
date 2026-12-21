@@ -61,7 +61,7 @@ Add `--with` and the names or aliases to keep to the `pnpm init-template` comman
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
 The run removes every trace of the packs left out (code, dependencies, migrations, settings, routes, pages, jobs, tests, CI steps and documentation), then relocks, installs, formats and regenerates the API contract, raising `API_VERSION` when the removal took something out of it; `--no-install` prints those commands instead.
 The choice is made once, on the first run: the new app's `AGENTS.md` records it, and says how to add a pack back from this repository.
-`--list` prints this table, and `--dry-run` lists what would go.
+`--list` prints this table without its Brings column, and `--dry-run` lists what would go.
 How packs work, and how to change or add one: [docs/architecture.md](docs/architecture.md#packs).
 
 **Coding agents:** asked to build an app from this repository with some of these tools, run the quick start with `--with` and their names, then set up only the chosen integrations as [docs/setup.md](docs/setup.md) describes.
@@ -95,6 +95,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm check:setup [--send-test-events]` | Validate the configuration and run the checks of the Integrations page without signing in |
 | `pnpm verify` | The checks of CI's api, web and secrets jobs, in CI's order, ending with a PASS/FAIL table; a step that cannot run is SKIPPED, and a run in which nothing passed ends NOTHING RAN (`--help` lists the options). It stops first at a file git does not track yet (`git add -A`: the generator step copies tracked files). CI's other jobs are `pnpm test:vercel-build` and `pnpm test:supabase` |
 | `pnpm verify:quick` | Lint, format, types, and the API and web tests |
+| `pnpm verify:quick`, in the template | Also the footprint check of the integration packs (`pnpm check:packs`) | <!-- pack:template -->
 | `pnpm verify:sandbox` | The checks that need provider accounts, each when its keys are in `.env`; ends with an evidence record. It creates objects in those accounts, a test user in your Clerk development instance among them, so it needs the owner's go-ahead (A3 in the [checklist](docs/setup.md#manual-steps-checklist)) |
 | `pnpm test` | API tests (needs `pnpm db:up`) and web unit tests |
 | `pnpm test:e2e` | Playwright tests. Account-free pages, axe and keyboard checks run by default; `E2E_SANDBOX=1` adds the signed-in flows, which create a Clerk test user (A3) |

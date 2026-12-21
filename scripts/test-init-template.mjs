@@ -35,8 +35,8 @@
  * consistency steps are named under `--no-install`, or, when one fails, the
  * commands that finish the job are, with the removal and the record written;
  * run, they go in order, format the tree (the files whose marked regions went
- * among them), and raise API_VERSION when the removal broke the contract (an
- * operation left it, or a parameter lost an enum value). The copy keeps no trace
+ * among them), and raise API_VERSION when the removal broke the contract (for
+ * example, an operation left it, or a parameter lost an enum value). The copy keeps no trace
  * of a pack it left out (check-packs --absent passes on it). The
  * record is a region the footprint check lets name every pack; with
  * --keep-template-material, a run that removes integrations appends it to the

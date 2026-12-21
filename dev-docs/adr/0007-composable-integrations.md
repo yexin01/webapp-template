@@ -58,7 +58,7 @@ Rules for reading this record:
   1. The developer picks jobs, never providers: each job keeps the provider §2 approved ("even without mentioning each [job] for each tool, we should already have that sorted"). Swapping a provider is not offered.
   2. Clerk and PostgreSQL are not optional: everything else rests on them.
   3. Cross-cutting ports stay in the core with a no-op adapter: the API's `Analytics` port (`NoopAnalytics`) and `ErrorReporter` (`NoopErrorReporter`), the web app's `track()` and `lib/error-reporting.ts`. Modules keep calling them; without the pack they send nothing. Logging and its redaction are core. These ports also leave room to swap a provider later.
-  4. The catalogue (name, alias, job, provider, what it brings, keys) is in the README and AGENTS.md points at it; `pnpm init-template --list` prints it. A test fails when the README's table differs from the manifest.
+  4. The catalogue is in the README and AGENTS.md points at it: name, alias, job, provider, what the pack brings, and keys. `pnpm init-template --list` prints it without what each pack brings, which is the README's prose and not a field of the manifest. A test fails when the README's names, aliases, jobs, providers or keys differ from the manifest.
 
 ## C3 — Picking: `--with`, once
 
@@ -74,7 +74,7 @@ Rules for reading this record:
 - **Built.** The manifest names, for each pack, the paths it owns, its npm and Python dependencies, its edits to JSON files, the identifiers that find its code and text, and its keys. Shared files mark a pack's lines in their own comment syntax. `docs/architecture.md`, "Packs", describes the forms.
 - **Adopted by delegation (`OPEN`).**
   1. Ownership in order of preference: whole files and folders, then marked regions. Never deletion by pattern. Mixed files were split so that a pack owns whole files where its tests could move with them.
-  2. Markers: a block of whole lines (start and end), or a line form at the end of a single line, for Markdown table rows and list items. A region inside the regions of several packs goes when any of them goes.
+  2. Markers: a block of whole lines (start and end), or a line form at the end of a single line (in code, or a Markdown table row or list item). A region inside the regions of several packs goes when any of them goes.
   3. A removal only deletes: shared code is shaped so that deleting a pack's lines leaves correct, formatted code (a pack appends itself to a list, adds a term to a sum, wraps on a line of its own), never an alternative that needs a replacement line.
   4. JSON files hold no comments: a pack's keys there are structured edits (`deleteKeys`, `deleteWhere`) of `package.json`, `vercel.json` and `packages/contracts/config-cases.json`, whose cases name their pack in a `pack` field. In `.env.example` the tag line above a variable gains `pack=<name>`, and the variable goes with its pack.
   5. An app keeps the markers of the packs it kept: they are comments, and they map each tool's footprint.
@@ -90,13 +90,13 @@ Rules for reading this record:
 - **Adopted by delegation (`OPEN`).**
   1. Packs own whole migration files; a marked region in SQL, between statements, is the fallback the footprint check accepts, and none is used.
   2. The moved statements went into an existing billing migration rather than a renumbered file, because consecutive versions leave no slot and core files are never renumbered.
-  3. A database that applied migrations whose files a removal then deleted is not refused: `pnpm db:migrate` warns, naming each applied version with no file and `pnpm db:reset --yes`, and goes on. The design had said it would be refused as modified; a warning is the less disruptive reading, because the remaining files are unchanged. A database that applied the migrations as they were before the rewrite is refused as modified, as for D-003; `pnpm db:reset --yes` fixes a local one. The docs say to run `init-template` before the first `pnpm db:migrate`.
+  3. A database that applied migrations whose files a removal then deleted is not refused: `pnpm db:migrate` warns, naming each applied version with no file and `pnpm db:reset --yes`, and goes on. The design had said it would be refused as modified; a warning is the less disruptive reading, because the remaining files are unchanged ([question 2.7](#open-for-the-owner)). A database that applied the migrations as they were before the rewrite is refused as modified, as for D-003; `pnpm db:reset --yes` fixes a local one. The docs say to run `init-template` before the first `pnpm db:migrate`.
 
 ## C6 — The flow after a removal
 
 - **Built.** After it removes integrations, `init-template` brings the tree back in line, in order: `pnpm install --lockfile-only`, `uv lock` (in `apps/api`), `pnpm bootstrap`, `pnpm format`, and `pnpm contracts`. It turns each link to a removed file, or to a heading a removal deleted, into plain text, so `pnpm check:links` passes. `--dry-run` lists what would go; `--list` prints the catalogue.
 - **Adopted by delegation (`OPEN`).**
-  1. When a removal breaks the API document for a client (an operation left it, or a parameter lost an enum value), the run raises `API_VERSION` in its leading non-zero component, so `pnpm contracts:compat` holds against the template's document (API-09).
+  1. When a removal breaks the API document for a client (any change `pnpm contracts:compat` calls breaking: for example, an operation left it, or a parameter lost an enum value), the run raises `API_VERSION` in its leading non-zero component, so `pnpm contracts:compat` holds against the template's document (API-09).
   2. `--no-install` prints the commands instead of running them; a command that fails stops the run and names the commands that finish the job, with the removal and the record already written.
   3. The whole tree is formatted with `pnpm format`, rather than only the files a removal rewrote.
   4. The first run also removes the template's own tooling, an internal pack named `template` that `--with` never takes: the design notes and plans, the footprint check, the selection runs, their tests and scripts, CI's `compose` job, the README's catalogue and the `packs` step of `pnpm verify`. `--keep-template-material` keeps it.
@@ -135,3 +135,4 @@ Rules for reading this record:
    4. **CSS (C4, item 8).** The Pro badge's style stays in every app, unused without billing. Add a block marker form for CSS, or move the rule into a file billing owns?
    5. **The `compose` job (C8).** It runs eight selections, each a full set of gates on its own copy, for every pull request and every push to main. Should it be a required check (the GitHub settings are the owner's to apply, P-6), run on a schedule instead, or stay as it is?
    6. **The record (C3, item 2).** It is in `AGENTS.md` only. Should the README carry it too, as the design said?
+   7. **Migrations whose files are gone (C5, item 3).** The approved design said a database that applied migrations a removal then deleted is refused as modified. As built, `pnpm db:migrate` warns, naming each such version and `pnpm db:reset --yes`, and applies the rest. Keep the warning, or refuse such a database?
