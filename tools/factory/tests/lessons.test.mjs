@@ -9,9 +9,9 @@ import { acquireLock } from "../lib/locks.mjs";
 import {
   assertValidCandidates,
   formatBrief,
-  globToRegExp,
   globalLessonsLocation,
   lessonsLocation,
+  matchGlob,
   mergeCandidates,
   parseLessons,
   readLessons,
@@ -515,14 +515,14 @@ test("the cap counts active lessons only", () => {
 
 // globs
 
-test("globToRegExp: ** crosses folders, * does not", () => {
-  assert.ok(globToRegExp("apps/**/billing/*.py").test("apps/api/app/modules/billing/x.py"));
-  assert.ok(!globToRegExp("apps/*/x.py").test("apps/a/b/x.py"));
+test("matchGlob: ** crosses folders, * does not", () => {
+  assert.ok(matchGlob("apps/**/billing/*.py", "apps/api/app/modules/billing/x.py"));
+  assert.ok(!matchGlob("apps/*/x.py", "apps/a/b/x.py"));
 });
 
-test("globToRegExp: the forms a lesson's globs take", () => {
-  const matches = (glob, file) => globToRegExp(glob).test(file);
-  // ** followed by a slash is zero or more folders
+test("matchGlob: the forms a lesson's globs take", () => {
+  const matches = matchGlob;
+  // ** as a whole segment is zero or more folders
   assert.ok(matches("apps/**/x.py", "apps/x.py"));
   assert.ok(matches("apps/**/x.py", "apps/a/b/c/x.py"));
   assert.ok(matches("**/x.py", "x.py"));
@@ -533,6 +533,7 @@ test("globToRegExp: the forms a lesson's globs take", () => {
   assert.ok(matches("apps/api/**/billing/**", "apps/api/billing/a/b.py"));
   assert.ok(matches("apps/**", "apps/a/b.py"));
   assert.ok(!matches("apps/**", "other/a.py"));
+  assert.ok(!matches("apps/**", "apps"), "below apps, not apps itself");
   assert.ok(matches("**", "any/path/at/all.txt"));
   // * and ? stay in one segment
   assert.ok(matches("apps/web/src/*.ts", "apps/web/src/a.ts"));
@@ -543,15 +544,109 @@ test("globToRegExp: the forms a lesson's globs take", () => {
   // anchored at both ends
   assert.ok(!matches("a.py", "dir/a.py"));
   assert.ok(!matches("a.py", "a.pyc"));
+  assert.ok(!matches("a.py", "a.py/b"));
   // everything else is literal
   assert.ok(matches("a.b+c(d)[e]{f}^$|.py", "a.b+c(d)[e]{f}^$|.py"));
   assert.ok(!matches("a.py", "abpy"));
   assert.ok(!matches("a[bc].py", "ab.py"));
   assert.ok(matches("sub-dir/__init__.py", "sub-dir/__init__.py"));
-  // a run of ** folders is one
-  assert.equal(globToRegExp("a/**/**/**/b").source, globToRegExp("a/**/b").source);
-  // so that a glob of many of them does not make a failed match take long
-  assert.ok(!globToRegExp("a/**/**/**/**/**/**/**/**/**/**/c").test(`a/${"b/".repeat(40)}d`));
+  // a run of ** folders matches what one does
+  for (const file of ["a/b", "a/x/b", "a/x/y/z/b", "a/b/b", "a/x", "b", "x/b", "a/x/bb"]) {
+    assert.equal(matches("a/**/**/**/b", file), matches("a/**/b", file), file);
+  }
+  assert.ok(matches("a/**/**/**/b", "a/x/y/b"));
+  assert.ok(!matches("a/**/**/**/b", "a/x/y"));
+  assert.equal(matches("a/**/**", "a/x"), matches("a/**", "a/x"));
+  assert.ok(!matches("a/**/**", "a"));
+  // a segment of three stars is a globstar too, and ** inside a longer segment is a single *
+  assert.ok(matches("a/***/b", "a/x/y/b"));
+  assert.ok(matches("a**b/c", "axxb/c"));
+  assert.ok(!matches("a**b/c", "ax/xb/c"));
+});
+
+test("matchGlob: * in a segment is any run of characters, however it has to backtrack to find them", () => {
+  const matches = matchGlob;
+  assert.ok(matches("*.py", "x.py"));
+  assert.ok(matches("*.py", ".py"), "any run, an empty one too");
+  assert.ok(!matches("*.py", "x.pyc"));
+  assert.ok(matches("a*b*c", "abc"));
+  assert.ok(matches("a*b*c", "aXbYbZc"));
+  assert.ok(!matches("a*b*c", "acb"));
+  assert.ok(matches("*a*b", "xaxab"), "the first a is not the one that works");
+  assert.ok(!matches("*a*b", "xaxa"));
+  assert.ok(matches("a*", "a"));
+  assert.ok(matches("*", ""));
+  assert.ok(matches("*?", "x"));
+  assert.ok(!matches("*?", ""));
+  assert.ok(matches("?*?", "xy"));
+  assert.ok(matches("a*a*a", "aaa"));
+  assert.ok(!matches("a*a*a", "aa"));
+  assert.ok(matches("é?", "éx"), "a character is a character, not a byte");
+  assert.ok(matches("?", "😀"), "and an astral one is one");
+  // the segments are matched one against the other, with backtracking over the folders too
+  assert.ok(matches("**/a/**/b", "a/a/x/b"));
+  assert.ok(matches("**/a/*/b", "a/a/x/b"));
+  assert.ok(!matches("**/a/*/b", "a/a/x/y/b"));
+});
+
+test("matchGlob takes no longer for a glob made to make a regular expression crawl", () => {
+  const timed = (glob, file) => {
+    const started = performance.now();
+    const matched = matchGlob(glob, file);
+    return { matched, ms: performance.now() - started };
+  };
+  // a backtracking regular expression takes ten times as long for each star more of the first, and never finishes at 30; the second is as bad
+  const stars = timed("*a".repeat(30) + "*b", "a".repeat(200));
+  assert.equal(stars.matched, false);
+  assert.ok(stars.ms < 1000, `${stars.ms} ms`);
+  const folders = timed("**/a/".repeat(20) + "b", "a/".repeat(100) + "c");
+  assert.equal(folders.matched, false);
+  assert.ok(folders.ms < 1000, `${folders.ms} ms`);
+  // and the ones that do match, at that size, match
+  assert.equal(matchGlob("*a".repeat(30) + "*b", `${"a".repeat(200)}b`), true);
+  assert.equal(matchGlob("**/a/".repeat(20) + "b", `${"a/".repeat(100)}b`), true);
+  // a brief with such a glob in it is as quick, and leaves the lesson out
+  const started = performance.now();
+  const brief = selectBrief({ lessons: [lesson(1, { globs: ["*a".repeat(30) + "*b", "**/a/".repeat(20) + "b"] }), lesson(2)], paths: ["a".repeat(200), "a/".repeat(100) + "c"], tags: [] });
+  assert.ok(performance.now() - started < 1000);
+  assert.deepEqual(brief.map((l) => l.id), ["L-0002"]);
+});
+
+/** The regular expression of a glob under the rules of `matchGlob`: slow on a glob made to be, so only for small ones. */
+function referenceRegExp(glob) {
+  const segments = glob.split("/");
+  let source = "";
+  segments.forEach((segment, index) => {
+    const last = index === segments.length - 1;
+    if (/^\*{2,}$/.test(segment)) {
+      source += last ? ".+" : "(?:[^/]+/)*";
+      return;
+    }
+    source += [...segment].map((char) => (char === "*" ? "[^/]*" : char === "?" ? "[^/]" : char.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&"))).join("") + (last ? "" : "/");
+  });
+  return new RegExp(`^${source}$`);
+}
+
+test("matchGlob agrees with the regular expression of the same rules on a few thousand small globs and paths", () => {
+  // a fixed pseudo-random sequence, so that a failure is the same every time
+  let seed = 20261221;
+  const next = (n) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    return seed % n;
+  };
+  const pick = (items) => items[next(items.length)];
+  const globSegments = ["a", "b", "ab", "ba", "*", "**", "***", "a*", "*b", "a*b", "?", "a?", "?b", "*a*", "**a", "a**", "?*", "x"];
+  const pathSegments = ["a", "b", "ab", "ba", "aab", "abb", "bab", "x", "aa", "bb", "abab"];
+  const build = (segments, max) => Array.from({ length: 1 + next(max) }, () => pick(segments)).join("/");
+  let matched = 0;
+  for (let i = 0; i < 6000; i++) {
+    const glob = build(globSegments, 5);
+    const file = build(pathSegments, 6);
+    const expected = referenceRegExp(glob).test(file);
+    if (expected) matched++;
+    assert.equal(matchGlob(glob, file), expected, `${glob} on ${file}`);
+  }
+  assert.ok(matched > 300, `${matched} of the cases matched: enough of them to mean something`);
 });
 
 // where the store is

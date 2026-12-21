@@ -358,39 +358,56 @@ export function retireStale({ store, retireAfterRetros, cap }) {
 
 // the brief
 
-/** What `**` followed by a slash is in a regular expression: zero or more whole folders. */
-const FOLDERS = "(?:[^/]+/)*";
+/** A segment of a glob that is two or more stars and nothing else: zero or more whole segments of a path. */
+const isGlobstar = (segment) => /^\*{2,}$/.test(segment);
 
 /**
- * The regular expression of a glob, which matches a whole path with `/` between its folders. `**` as a whole
- * segment crosses folders (`**` and a slash: zero or more of them; `**` at the end: everything below), `*` and `?`
- * stay in one segment, and everything else is literal. A run of `**` folders is one, so that a glob made of many
- * does not make a failed match slow.
+ * Whether `pattern` matches the whole of `text`, both lists of tokens: the two-pointer wildcard match with one
+ * backtrack point. `isStar(token)` says which pattern tokens match any run of text tokens, `matchesOne(token, item)`
+ * whether any other pattern token matches one text token. When a token does not match, the match goes back to the
+ * last star and lets it take one more of the text; a later star makes an earlier one's choices unnecessary, which is
+ * why one point is enough. It takes at most (pattern length) times (text length) steps, whatever the pattern is,
+ * where a regular expression made of the same stars takes a time that grows by a factor of the text for each star.
  */
-export function globToRegExp(glob) {
-  let source = "";
-  for (let i = 0; i < glob.length; ) {
-    const char = glob[i];
-    if (char === "*") {
-      let end = i;
-      while (glob[end] === "*") end++;
-      const wholeSegment = end - i >= 2 && (i === 0 || glob[i - 1] === "/");
-      if (wholeSegment && glob[end] === "/") {
-        if (!source.endsWith(FOLDERS)) source += FOLDERS;
-        i = end + 1;
-      } else if (wholeSegment && end === glob.length) {
-        source += ".*";
-        i = end;
-      } else {
-        source += "[^/]*";
-        i = end;
-      }
+function wildcardMatch(pattern, text, isStar, matchesOne) {
+  let p = 0;
+  let t = 0;
+  let star = -1;
+  let resume = 0;
+  while (t < text.length) {
+    if (p < pattern.length && isStar(pattern[p])) {
+      star = p++;
+      resume = t;
+    } else if (p < pattern.length && matchesOne(pattern[p], text[t])) {
+      p++;
+      t++;
+    } else if (star !== -1) {
+      p = star + 1;
+      t = ++resume;
     } else {
-      source += char === "?" ? "[^/]" : char.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
-      i++;
+      return false;
     }
   }
-  return new RegExp(`^${source}$`);
+  while (p < pattern.length && isStar(pattern[p])) p++;
+  return p === pattern.length;
+}
+
+/** Whether the glob segment `glob` matches the path segment `segment` whole: `*` is any run of characters, `?` one, the rest literal. */
+const matchSegment = (glob, segment) =>
+  wildcardMatch(Array.from(glob), Array.from(segment), (char) => char === "*", (char, other) => char === "?" || char === other);
+
+/**
+ * Whether the glob matches the whole of `file`, a path with `/` between its folders. Both are split at the slashes
+ * and matched segment against segment: a segment of the glob that is only stars (two or more) is a globstar and
+ * takes zero or more whole segments of the path, or, as the last one, everything below (at least one more
+ * segment); any other segment matches one segment of the path, with `*` any run of characters, `?` one character
+ * and everything else literal. No regular expression is built from a glob, whose text may come from anyone who
+ * writes a lesson: the match takes at most (the glob's length) times (the path's length) steps.
+ */
+export function matchGlob(glob, file) {
+  const segments = glob.split("/");
+  if (isGlobstar(segments.at(-1))) segments.splice(-1, 1, "*", segments.at(-1));
+  return wildcardMatch(segments, file.split("/"), isGlobstar, matchSegment);
 }
 
 /**
@@ -402,11 +419,7 @@ export function globToRegExp(glob) {
  */
 export function selectBrief({ lessons, paths = [], tags = [], limit = 15 }) {
   const wanted = new Set(tags);
-  const compiled = new Map();
-  const matchesPath = (glob) => {
-    if (!compiled.has(glob)) compiled.set(glob, globToRegExp(glob));
-    return paths.some((file) => compiled.get(glob).test(file));
-  };
+  const matchesPath = (glob) => paths.some((file) => matchGlob(glob, file));
   const scoreOf = (lesson) => {
     if (lesson.globs.length === 0 && lesson.tags.length === 0) return 1 + Math.log2(1 + lesson.count);
     const glob = lesson.globs.some(matchesPath) ? 1 : 0;
