@@ -12,15 +12,17 @@ const developer = {
   COREPACK_HOME: "/home/dev/.corepack",
   APP_ENV: "production",
   ANALYTICS_MODE: "live", // pack:posthog
-  ERROR_REPORTING_MODE: "live",
+  ERROR_REPORTING_MODE: "live", // pack:sentry
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_developer",
   CLERK_SECRET_KEY: "sk_live_developer",
   CLERK_JWT_KEY: "developer-key",
+  // pack:sentry:start
   SENTRY_AUTH_TOKEN: "developer-token",
   SENTRY_ORG: "developer-org",
   SENTRY_PROJECT: "developer-project",
   SENTRY_DSN: "https://key@example.invalid/1",
   NEXT_PUBLIC_SENTRY_DSN: "https://key@example.invalid/1",
+  // pack:sentry:end
   NEXT_PUBLIC_POSTHOG_KEY: "phc_developer", // pack:posthog
   NEXT_PUBLIC_APP_ENV: "production",
   API_ORIGIN: "https://api.developer.invalid",
@@ -39,7 +41,7 @@ test("the build is account-free and does not depend on the developer's .env or s
   assert.equal(env.PATH, "/usr/bin");
   assert.equal(env.APP_ENV, "local");
   assert.equal(env.ANALYTICS_MODE, "disabled"); // pack:posthog
-  assert.equal(env.ERROR_REPORTING_MODE, "disabled");
+  assert.equal(env.ERROR_REPORTING_MODE, "disabled"); // pack:sentry
   assert.equal(env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY, PLACEHOLDER_PUBLISHABLE_KEY);
   assert.equal(env.NEXT_TELEMETRY_DISABLED, "1");
   // next.config.ts reads the root .env unless this is 1 (apps/web/src/next-config.test.ts).
@@ -48,9 +50,10 @@ test("the build is account-free and does not depend on the developer's .env or s
 
 test("what the shell exports reaches the build only if it is a machine variable", () => {
   const env = buildCheckEnv(developer);
-  // Source-map upload follows SENTRY_AUTH_TOKEN (sentryBuildOptions), and the origins and NEXT_PUBLIC_* change the output.
+  // A build plugin uploads when its token is set, and the origins and NEXT_PUBLIC_* change the output.
   for (const name of Object.keys(env)) {
-    assert.doesNotMatch(name, /^(SENTRY_|VERCEL)/, `${name} reached the build`);
+    assert.doesNotMatch(name, /^VERCEL/, `${name} reached the build`);
+    assert.doesNotMatch(name, /^SENTRY_/, `${name} reached the build`); // pack:sentry
     if (name.startsWith("NEXT_PUBLIC_")) assert.equal(name, "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", `${name} reached the build`);
   }
   for (const name of ["API_ORIGIN", "APP_BASE_URL", "NODE_ENV", "STRIPE_SECRET_KEY", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN"]) {
@@ -63,7 +66,7 @@ test("what the shell exports reaches the build only if it is a machine variable"
     "CLERK_JWT_KEY",
     "CLERK_SECRET_KEY",
     "COREPACK_HOME",
-    "ERROR_REPORTING_MODE",
+    "ERROR_REPORTING_MODE", // pack:sentry
     "HOME",
     "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
     "NEXT_TELEMETRY_DISABLED",
@@ -75,11 +78,11 @@ test("what the shell exports reaches the build only if it is a machine variable"
 });
 
 test("Windows folds the case of variable names, so the machine variables are matched that way", () => {
-  const env = buildCheckEnv({ Path: "C:\\bin", SystemRoot: "C:\\Windows", ComSpec: "C:\\Windows\\cmd.exe", Sentry_Auth_Token: "x" });
+  const env = buildCheckEnv({ Path: "C:\\bin", SystemRoot: "C:\\Windows", ComSpec: "C:\\Windows\\cmd.exe", Github_Token: "x" });
   assert.equal(env.Path, "C:\\bin");
   assert.equal(env.SystemRoot, "C:\\Windows");
   assert.equal(env.ComSpec, "C:\\Windows\\cmd.exe");
-  assert.equal("Sentry_Auth_Token" in env, false);
+  assert.equal("Github_Token" in env, false);
 });
 
 test("the Clerk keys are made up for the run, so the bundle scan has values to look for that are not the developer's", () => {

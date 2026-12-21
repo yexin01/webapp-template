@@ -87,7 +87,7 @@ const tree: Source[] = filesIn(srcDir)
   .map((file) => ({ file, text: readFileSync(path.join(srcDir, file), "utf8") }));
 
 describe("what counts as source", () => {
-  it.each(["app/layout.tsx", "features/billing/index.ts", "proxy.ts", "sentry.server.config.ts"])(
+  it.each(["app/layout.tsx", "features/billing/index.ts", "proxy.ts", "instrumentation.ts"])(
     "treats %s as shipped",
     (file) => {
       expect(isProductionSource(file)).toBe(true);
@@ -175,7 +175,7 @@ describe("side-effect imports", () => {
     ["a re-export", 'export * from "./x";'],
     // `import()` loads when it runs. It is not a side-effect import, and what it loads is kept.
     ["a dynamic import", 'export const load = () => import("./polyfill");'],
-    ["an awaited dynamic import", 'await import("./sentry.server.config");'],
+    ["an awaited dynamic import", 'await import("./server.config");'],
     // Text that is not an import.
     ["a line comment", '// import "./polyfill";\nexport const x = 1;'],
     ["a block comment", '/* import "./polyfill"; */\nexport const x = 1;'],

@@ -31,8 +31,9 @@ from app.kernel.errors import (
     ProviderRejectedError,
 )
 from app.kernel.http.app import build_fastapi
-from app.kernel.infrastructure import observability
-from app.kernel.infrastructure.observability import ErrorThrottle, sentry_options
+from app.kernel.infrastructure import sentry as adapter
+from app.kernel.infrastructure.observability import ErrorThrottle
+from app.kernel.infrastructure.sentry import sentry_options
 from app.modules.billing.adapters.stripe import StripeBillingProvider
 from app.modules.billing.domain import PlanKey, PriceCatalog
 from tests.conftest import make_settings
@@ -70,7 +71,7 @@ class Reports:
 def reports(monkeypatch: pytest.MonkeyPatch) -> Iterator[Reports]:
     transport = _Capture()
     now = [1_000.0]
-    monkeypatch.setattr(observability, "_server_errors", ErrorThrottle(60.0, 256, lambda: now[0]))
+    monkeypatch.setattr(adapter, "_server_errors", ErrorThrottle(60.0, 256, lambda: now[0]))
     options = sentry_options(make_settings(error_reporting_mode="sandbox", sentry_dsn=DSN))
     # The logging integration only, so no other library stays patched for the rest of the run.
     sentry_sdk.init(**options, transport=transport, default_integrations=False, integrations=[LoggingIntegration()])
@@ -222,11 +223,3 @@ def test_a_failing_report_never_changes_the_response(reports: Reports, monkeypat
     response = build_client().get("/api/v1/cause/pool")
     assert response.status_code == 503
     assert response.json()["code"] == "DEPENDENCY_UNAVAILABLE"
-
-
-def test_the_throttle_is_bounded() -> None:
-    now = [0.0]
-    throttle = ErrorThrottle(60.0, 3, lambda: now[0])
-    assert [throttle.allow(("a", "b", str(i))) for i in range(5)] == [True] * 5
-    assert len(throttle) <= 3
-    assert throttle.allow(("a", "b", "4")) is False

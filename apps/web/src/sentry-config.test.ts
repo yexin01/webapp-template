@@ -540,6 +540,7 @@ async function pageWhoseStartFailed() {
   vi.resetModules();
   const browser = await import("./instrumentation-client");
   const errors = await import("./lib/error-reporting");
+  const reporting = await import("./lib/sentry-reporting");
   await vi.waitFor(() => expect(failedLoads).toBe(1));
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(init).not.toHaveBeenCalled();
@@ -547,7 +548,7 @@ async function pageWhoseStartFailed() {
   // Vitest keeps a module whose import failed; a browser downloads the chunk again at the next import(), as
   // Turbopack's runtime does. The page's modules, already loaded, keep their state.
   vi.resetModules();
-  return { browser, errors };
+  return { browser, errors, reporting };
 }
 
 describe("a page whose browser SDK failed to start (ADR-0005 §15)", () => {
@@ -562,8 +563,8 @@ describe("a page whose browser SDK failed to start (ADR-0005 §15)", () => {
   });
 
   it("starts it for the integrations check, which does not report error reporting as disabled", async () => {
-    const { errors } = await pageWhoseStartFailed();
-    await expect(errors.sendTestError()).resolves.toMatchObject({ status: "sent", flushed: true });
+    const { reporting } = await pageWhoseStartFailed();
+    await expect(reporting.sendTestError()).resolves.toMatchObject({ status: "sent", flushed: true });
     expect(init).toHaveBeenCalledOnce();
     expect(init.mock.invocationCallOrder[0]).toBeLessThan(captureException.mock.invocationCallOrder[0] ?? 0);
   });

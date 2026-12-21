@@ -41,7 +41,7 @@ PREVIEW: dict[str, Any] = {
     "email_mode": "mock",  # pack:resend
     "llm_mode": "mock",  # pack:llm
     "analytics_mode": "disabled",  # pack:posthog
-    "error_reporting_mode": "disabled",
+    "error_reporting_mode": "disabled",  # pack:sentry
 }
 # A valid configuration of a production deployment.
 PRODUCTION: dict[str, Any] = {
@@ -278,7 +278,7 @@ def test_live_billing_needs_the_pro_product_as_a_stripe_product_id(product: Any)
         "email_mode",  # pack:resend
         "llm_mode",  # pack:llm
         "analytics_mode",  # pack:posthog
-        "error_reporting_mode",
+        "error_reporting_mode",  # pack:sentry
     ],
 )
 @pytest.mark.parametrize("app_env", ["preview", "production"])
@@ -296,7 +296,7 @@ def test_local_development_falls_back_to_default_modes() -> None:
         email_mode=...,  # pack:resend
         llm_mode=...,  # pack:llm
         analytics_mode=...,  # pack:posthog
-        error_reporting_mode=...,
+        error_reporting_mode=...,  # pack:sentry
     )
     assert local.billing_mode.value == "mock"
 

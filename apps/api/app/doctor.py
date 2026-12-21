@@ -40,14 +40,10 @@ from app.kernel.diagnostics import (
 from app.kernel.errors import DomainError
 from app.kernel.events import DomainEvent
 from app.kernel.infrastructure.config import REPO_ROOT, AppEnv, ConfigError
-from app.kernel.infrastructure.integrations import describe_database, describe_error_reporting
-from app.kernel.infrastructure.observability import (
-    NoopAnalytics,
-    NoopErrorReporter,
-    configure_logging,
-    init_error_reporting,
-)
+from app.kernel.infrastructure.integrations import describe_database
+from app.kernel.infrastructure.observability import NoopAnalytics, NoopErrorReporter, configure_logging
 from app.kernel.infrastructure.posthog import describe_analytics  # pack:posthog
+from app.kernel.infrastructure.sentry import describe_error_reporting, init_error_reporting  # pack:sentry
 from app.kernel.infrastructure.store import OutboxInsertNotGrantedError, refused_outbox_event_types
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.billing.module import describe as describe_billing
@@ -66,9 +62,10 @@ CLI_CONTEXT = TenantContext(
 )
 
 # The checks that send a test event, and what each sends: run only with --send-test-events.
-_TEST_EVENT_KEYS = {
+_TEST_EVENT_KEYS: dict[IntegrationKey, str] = {
+    # Each telemetry adapter's check, and its test event.
     IntegrationKey.ANALYTICS: "one PostHog event",  # pack:posthog
-    IntegrationKey.ERROR_REPORTING: "one Sentry issue",
+    IntegrationKey.ERROR_REPORTING: "one Sentry issue",  # pack:sentry
 }
 _LABELS = {
     Outcome.PASSED: "PASS",
@@ -77,6 +74,12 @@ _LABELS = {
     Outcome.SENT: "SENT",
 }
 _MODE_LABELS = {IntegrationMode.MOCK: "mocked"}
+# The optional telemetry integrations' manual steps: the key, the name, and what to confirm once its test event is sent.
+_TELEMETRY_STEPS: tuple[tuple[IntegrationKey, str, str], ...] = (
+    # Each telemetry adapter's.
+    (IntegrationKey.ANALYTICS, "PostHog", "that integration_test_sent arrived under Activity"),  # pack:posthog
+    (IntegrationKey.ERROR_REPORTING, "Sentry", "the event ID shown above in Issues"),  # pack:sentry
+)
 
 
 def _mode_label(mode: IntegrationMode) -> str:
@@ -87,7 +90,7 @@ _NOT_SENT = "Not sent: run `pnpm check:setup --send-test-events` to send {what} 
 # What --send-test-events sends: one of each, from each of these integrations that is in sandbox mode.
 _TEST_EVENTS = (
     "one PostHog event",  # pack:posthog
-    "one Sentry issue",
+    "one Sentry issue",  # pack:sentry
     "one email to delivered@resend.dev",  # pack:resend
 )
 _IDENTITY_NOTE = (
@@ -127,7 +130,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_email(settings),  # pack:resend
         describe_llm(settings),  # pack:llm
         describe_analytics(settings),  # pack:posthog
-        describe_error_reporting(settings),
+        describe_error_reporting(settings),  # pack:sentry
     ]
 
 
@@ -244,8 +247,10 @@ def evidence_block(
         "",
         "Limitations: `mocked` and disabled integrations were not contacted and stay NOT VERIFIED; "
         "a `sandbox` pass proves connectivity with test credentials only (TEST-04); `local` is a PostgreSQL "
-        "server on this machine. Sentry's SDK does not confirm delivery, and the Clerk row verified no session "
-        "token. The command ran as a synthetic user, so no tenant data was read or written. "
+        "server on this machine. "
+        "Sentry's SDK does not confirm delivery. "  # pack:sentry
+        "The Clerk row verified no session token. "
+        "The command ran as a synthetic user, so no tenant data was read or written. "
         "No secrets, tokens, or personal data are recorded here.",
     ]
     return "\n".join(lines)
@@ -333,10 +338,7 @@ def manual_steps(
             "Resend: find the test email under Emails in the Resend dashboard (its ID is the reference above)."
         )
     # pack:resend:end
-    for key, name, what in (
-        (IntegrationKey.ANALYTICS, "PostHog", "that integration_test_sent arrived under Activity"),  # pack:posthog
-        (IntegrationKey.ERROR_REPORTING, "Sentry", "the event ID shown above in Issues"),
-    ):
+    for key, name, what in _TELEMETRY_STEPS:
         key_mode = mode(key)
         if key_mode in (IntegrationMode.DISABLED, IntegrationMode.MOCK):
             steps.append(
@@ -629,7 +631,7 @@ def diagnose(env_file: str | None, send_test_events: bool, out: TextIO | None = 
         return 2
     if send_test_events:
         configure_logging(settings.log_level)
-        init_error_reporting(settings)
+        init_error_reporting(settings)  # pack:sentry
         container = build_container(settings)
     else:
         container = build_container(

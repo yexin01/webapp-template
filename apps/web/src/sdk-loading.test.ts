@@ -8,15 +8,14 @@ import ts from "typescript";
 
 /**
  * ADR-0005 §15: no browser SDK reaches a browser while its mode is disabled. Each telemetry SDK is loaded with
- * import() only when its mode (analytics, error reporting) is enabled, so the visitors of a deployment that has them
- * off download none of them (the template's two were about 106 KB and 65 KB gzip of the signed-out page's script
- * before this).
+ * import() only when its mode is enabled, so the visitors of a deployment that has it off download none of it (the
+ * template's two were about 106 KB and 65 KB gzip of the signed-out page's script before this).
  *
- * 1. No module that can reach a browser imports either SDK as a value statically: a type-only import is erased,
- *    and an import() becomes a chunk of its own, fetched only when it runs. Two exceptions: the server's
- *    instrumentation, which no module that ships imports, and lib/sentry-browser.ts, the part of the Sentry SDK the
- *    browser calls, which modules load only with import(). An import() of a Sentry package itself is refused: it
- *    bundles all of the SDK. The import() sites are listed, so a new one gets looked at.
+ * 1. No module that can reach a browser imports an SDK as a value statically: a type-only import is erased,
+ *    and an import() becomes a chunk of its own, fetched only when it runs. The exceptions: the server's
+ *    instrumentation, which no module that ships imports, and an SDK's surface (SDK_SURFACES), the part of an SDK
+ *    the browser calls, which modules load only with import(). The import() sites are listed, so a new one gets
+ *    looked at.
  * 2. With every mode disabled, the app's telemetry imports no SDK: the browser instrumentation and a navigation,
  *    every analytics and error-reporting function, and what starts analytics for a signed-out and a signed-in
  *    visitor. Once a mode is enabled, its SDK is imported, so the check can fail.
@@ -26,11 +25,13 @@ import ts from "typescript";
 const srcDir = import.meta.dirname;
 
 /** The telemetry SDKs' packages, as patterns: each with its subpaths. */
-const SDK_PACKAGES = [
+const SDK_PACKAGES: string[] = [
+  // Each telemetry adapter's SDK.
   "posthog-js", // pack:posthog
-  "@sentry/[^/]+",
+  "@sentry/[^/]+", // pack:sentry
 ];
-const SDK = new RegExp(`^(?:${SDK_PACKAGES.join("|")})(?:/|$)`);
+// Without an SDK, the pattern matches nothing.
+const SDK = new RegExp(`^(?:${SDK_PACKAGES.join("|") || "(?!)"})(?:/|$)`);
 
 type Reference = {
   /** Relative to src, with forward slashes. */
@@ -96,24 +97,39 @@ const tree = filesIn(srcDir)
   .map((file) => ({ file, text: readFileSync(path.join(srcDir, file), "utf8") }));
 
 /**
- * Server instrumentation: Next.js loads instrumentation.ts in its server runtimes only, and it loads
- * sentry.server.config.ts. Each may import the Sentry SDK statically while no module that ships imports it.
+ * Server instrumentation: Next.js loads instrumentation.ts in its server runtimes only, and it loads each
+ * integration's server configuration. Each may import an SDK statically while no module that ships imports it.
  */
-const SERVER_ONLY = ["instrumentation.ts", "sentry.server.config.ts"];
+const SERVER_ONLY: string[] = [
+  "instrumentation.ts",
+  "sentry.server.config.ts", // pack:sentry
+];
 
 /**
- * The part of the Sentry SDK the browser calls, re-exported by name so that its chunk holds only that. It imports
- * the SDK statically, so it may itself be loaded only with import().
+ * The part of an SDK the browser calls, re-exported by name so that its chunk holds only that. It imports the SDK
+ * statically, so it may itself be loaded only with import().
  */
-const SDK_SURFACE = "lib/sentry-browser.ts";
+const SDK_SURFACES: string[] = [
+  // Each telemetry adapter's surface, if its SDK has one.
+  "lib/sentry-browser.ts", // pack:sentry
+];
+
+/** The modules that do import an SDK statically: the exempt ones above, so the scan is seen to find them. */
+const STATIC_IMPORTERS: string[] = [
+  // Each file that imports a telemetry adapter's SDK statically.
+  "instrumentation.ts", // pack:sentry
+  "lib/sentry-browser.ts", // pack:sentry
+  "sentry.server.config.ts", // pack:sentry
+];
 
 /**
- * Where a telemetry SDK (the Sentry SDK through its surface) is imported lazily; each site checks its mode first
- * (part 2). The browser instrumentation starts Sentry through lib/error-reporting.ts, which imports it in one place.
+ * Where a telemetry SDK (or its surface) is imported lazily; each site checks its mode first (part 2).
  */
-const LAZY_SITES = [
+const LAZY_SITES: Reference[] = [
+  // Each telemetry adapter's lazy import of its SDK.
   { file: "lib/analytics.ts", specifier: "posthog-js", kind: "lazy" }, // pack:posthog
-  { file: "lib/error-reporting.ts", specifier: "./sentry-browser", kind: "lazy" },
+  // The browser instrumentation starts Sentry through lib/sentry-reporting.ts, which imports it in one place. // pack:sentry
+  { file: "lib/sentry-reporting.ts", specifier: "./sentry-browser", kind: "lazy" }, // pack:sentry
 ];
 
 /** The file under src a relative or `@/` specifier names, without its extension; undefined for a package. */
@@ -137,43 +153,43 @@ function importersOf(module: string, sources: { file: string; text: string }[]):
 describe("which imports load an SDK", () => {
   it.each([
     ["a default import", 'import posthog from "posthog-js";', "value"], // pack:posthog
-    ["a namespace import", 'import * as Sentry from "@sentry/nextjs";', "value"],
+    ["a namespace import", 'import * as Sentry from "@sentry/nextjs";', "value"], // pack:sentry
     ["named imports marked as types one by one", 'import { type CaptureResult } from "posthog-js";', "value"], // pack:posthog
     ["a bare import", 'import "posthog-js";', "value"], // pack:posthog
-    ["a re-export", 'export { captureException } from "@sentry/nextjs";', "value"],
+    ["a re-export", 'export { captureException } from "@sentry/nextjs";', "value"], // pack:sentry
     ["require()", 'const sdk = require("posthog-js");', "value"], // pack:posthog
-    ["import = require()", 'import Sentry = require("@sentry/nextjs");', "value"],
+    ["import = require()", 'import Sentry = require("@sentry/nextjs");', "value"], // pack:sentry
     ["a subpath", 'import { PostHog } from "posthog-js/dist/module.full";', "value"], // pack:posthog
-    ["another Sentry package", 'import * as Sentry from "@sentry/browser";', "value"],
-    ["an import type", 'import type { ErrorEvent } from "@sentry/nextjs";', "type"],
+    ["another Sentry package", 'import * as Sentry from "@sentry/browser";', "value"], // pack:sentry
+    ["an import type", 'import type { ErrorEvent } from "@sentry/nextjs";', "type"], // pack:sentry
     ["an export type", 'export type { CaptureResult } from "posthog-js";', "type"], // pack:posthog
     ["import()", 'const sdk = () => import("posthog-js");', "lazy"], // pack:posthog
-    ["import() written as a template literal", "const sdk = () => import(`@sentry/nextjs`);", "lazy"],
+    ["import() written as a template literal", "const sdk = () => import(`@sentry/nextjs`);", "lazy"], // pack:sentry
   ])("reads %s", (_case, code, kind) => {
     expect(sdkReferences("lib/probe.ts", code).map((reference) => reference.kind)).toEqual([kind]);
   });
 
   it.each([
-    ["a type query", 'type Sdk = typeof import("@sentry/nextjs");'],
+    ["a type query", 'type Sdk = typeof import("@sentry/nextjs");'], // pack:sentry
     ["a comment", '// import posthog from "posthog-js";'], // pack:posthog
     ["a string", "const text = 'import posthog from \"posthog-js\"';"], // pack:posthog
     ["a package whose name only starts like one", 'import x from "posthog-js-lite-wrapper";'], // pack:posthog
-    ["a package of another scope", 'import x from "@sentryish/sdk";'],
+    ["a package of another scope", 'import x from "@sentryish/sdk";'], // pack:sentry
   ])("ignores %s", (_case, code) => {
     expect(sdkReferences("lib/probe.ts", code)).toEqual([]);
   });
 
   it("finds every reference to a module under src, relative or through @/, and how it is loaded", () => {
     const sources = [
-      { file: "lib/a.ts", text: 'export const sdk = () => import("./sentry-browser");' },
-      { file: "app/b.tsx", text: 'import { init } from "@/lib/sentry-browser";' },
-      { file: "c.ts", text: 'export * from "./lib/sentry-browser.ts";' },
-      { file: "lib/d.ts", text: 'import x from "./sentry-browser-extra";' },
+      { file: "lib/a.ts", text: 'export const sdk = () => import("./sdk-surface");' },
+      { file: "app/b.tsx", text: 'import { init } from "@/lib/sdk-surface";' },
+      { file: "c.ts", text: 'export * from "./lib/sdk-surface.ts";' },
+      { file: "lib/d.ts", text: 'import x from "./sdk-surface-extra";' },
     ];
-    expect(importersOf("lib/sentry-browser.ts", sources)).toEqual([
-      { file: "lib/a.ts", specifier: "./sentry-browser", kind: "lazy" },
-      { file: "app/b.tsx", specifier: "@/lib/sentry-browser", kind: "value" },
-      { file: "c.ts", specifier: "./lib/sentry-browser.ts", kind: "value" },
+    expect(importersOf("lib/sdk-surface.ts", sources)).toEqual([
+      { file: "lib/a.ts", specifier: "./sdk-surface", kind: "lazy" },
+      { file: "app/b.tsx", specifier: "@/lib/sdk-surface", kind: "value" },
+      { file: "c.ts", specifier: "./lib/sdk-surface.ts", kind: "value" },
     ]);
   });
 
@@ -181,8 +197,8 @@ describe("which imports load an SDK", () => {
     expect(tree.map(({ file }) => file)).toEqual(
       expect.arrayContaining([
         ...SERVER_ONLY,
-        SDK_SURFACE,
-        "instrumentation-client.ts",
+        ...SDK_SURFACES,
+        "instrumentation-client.ts", // pack:sentry
         "lib/analytics.ts",
         "app/layout.tsx",
       ]),
@@ -193,26 +209,27 @@ describe("which imports load an SDK", () => {
 describe("the modules that ship (ADR-0005 §15)", () => {
   const found = tree.flatMap(({ file, text }) => sdkReferences(file, text));
 
-  it("import neither SDK as a value, except the server's instrumentation and the Sentry SDK's surface", () => {
-    const exempt = [...SERVER_ONLY, SDK_SURFACE];
+  it("import no SDK as a value, except the server's instrumentation and an SDK's surface", () => {
+    const exempt = [...SERVER_ONLY, ...SDK_SURFACES];
     const loaded = found.filter(({ kind, file }) => kind === "value" && !exempt.includes(file));
     expect(loaded, "a module imports an SDK statically, so every visitor downloads it: use import()").toEqual(
       [],
     );
-    // Not vacuous: those three do import Sentry, and the scan sees it.
-    expect(found.filter(({ kind }) => kind === "value").map(({ file }) => file)).toEqual(exempt.sort());
+    // Not vacuous: the exempt modules that import an SDK do, and the scan sees it.
+    expect(found.filter(({ kind }) => kind === "value").map(({ file }) => file)).toEqual(STATIC_IMPORTERS);
   });
 
   it("never import the server's instrumentation, so its SDK stays on the server", () => {
     const importers = SERVER_ONLY.flatMap((server) => importersOf(server, tree));
     // Only Next.js loads instrumentation.ts, and instrumentation.ts loads the server configuration.
     expect(importers).toEqual([
-      { file: "instrumentation.ts", specifier: "./sentry.server.config", kind: "lazy" },
+      { file: "instrumentation.ts", specifier: "./sentry.server.config", kind: "lazy" }, // pack:sentry
     ]);
   });
 
+  // pack:sentry:start
   it("load the Sentry SDK's surface only with import(), and never a Sentry package itself", () => {
-    const surface = importersOf(SDK_SURFACE, tree);
+    const surface = importersOf("lib/sentry-browser.ts", tree);
     expect(
       surface.filter(({ kind }) => kind !== "lazy"),
       "a module imports lib/sentry-browser.ts statically, so every visitor downloads the SDK: use import()",
@@ -223,9 +240,11 @@ describe("the modules that ship (ADR-0005 §15)", () => {
     ).toEqual([]);
     expect(surface.length).toBeGreaterThan(0);
   });
+  // pack:sentry:end
 
   it("load the telemetry SDKs lazily in these modules only", () => {
-    const lazy = [...found, ...importersOf(SDK_SURFACE, tree)].filter(({ kind }) => kind === "lazy");
+    const surfaces = SDK_SURFACES.flatMap((surface) => importersOf(surface, tree));
+    const lazy = [...found, ...surfaces].filter(({ kind }) => kind === "lazy");
     expect(lazy.sort((a, b) => a.file.localeCompare(b.file))).toEqual(LAZY_SITES);
   });
 });
@@ -233,12 +252,12 @@ describe("the modules that ship (ADR-0005 §15)", () => {
 const env = vi.hoisted(() => ({
   appEnv: "test",
   analytics: { enabled: false, key: "phc_test", host: "https://ph.invalid" }, // pack:posthog
-  errorReporting: { enabled: false, dsn: "https://key@o1.ingest.sentry.io/1" },
+  errorReporting: { enabled: false, dsn: "https://key@o1.ingest.sentry.io/1" }, // pack:sentry
 }));
 /** How often each SDK's module was loaded: its factory runs at the first import after the mock is registered. */
 const imports = vi.hoisted(() => ({
   posthog: 0, // pack:posthog
-  sentry: 0,
+  sentry: 0, // pack:sentry
 }));
 
 vi.mock("./lib/env", () => ({ publicEnv: env }));
@@ -281,6 +300,7 @@ const posthogModule = vi.hoisted(() => async () => {
 });
 vi.mock("posthog-js", posthogModule);
 // pack:posthog:end
+// pack:sentry:start
 /** The Sentry SDK, counting each import that runs its module. */
 const sentryModule = vi.hoisted(() => () => {
   imports.sentry += 1;
@@ -293,6 +313,7 @@ const sentryModule = vi.hoisted(() => () => {
   };
 });
 vi.mock("@sentry/nextjs", sentryModule);
+// pack:sentry:end
 
 /** Lets every import() and promise that was started settle. */
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
@@ -301,10 +322,10 @@ beforeEach(() => {
   vi.resetModules();
   // A mocked module outlives vi.resetModules() until it is mocked again, so each test counts its own imports.
   vi.doMock("posthog-js", posthogModule); // pack:posthog
-  vi.doMock("@sentry/nextjs", sentryModule);
+  vi.doMock("@sentry/nextjs", sentryModule); // pack:sentry
   imports.posthog = 0; // pack:posthog
-  imports.sentry = 0;
-  env.errorReporting.enabled = false;
+  imports.sentry = 0; // pack:sentry
+  env.errorReporting.enabled = false; // pack:sentry
   // pack:posthog:start
   posthog.sdk = undefined;
   posthog.opened = Promise.resolve();
@@ -319,14 +340,17 @@ beforeEach(() => {
 
 describe("the browser's telemetry", () => {
   it("imports no SDK while every mode is disabled", async () => {
-    const { onRouterTransitionStart } = await import("./instrumentation-client");
     const analytics = await import("./lib/analytics");
     const errors = await import("./lib/error-reporting");
 
-    onRouterTransitionStart("/dashboard", "push");
     analytics.track("upgrade_clicked", { plan: "pro_monthly" });
     errors.reportError(new Error("boom"));
-    await expect(errors.sendTestError()).resolves.toEqual({ status: "disabled" });
+    // pack:sentry:start
+    const { onRouterTransitionStart } = await import("./instrumentation-client");
+    onRouterTransitionStart("/dashboard", "push");
+    const sentry = await import("./lib/sentry-reporting");
+    await expect(sentry.sendTestError()).resolves.toEqual({ status: "disabled" });
+    // pack:sentry:end
     // pack:posthog:start
     const { AnalyticsProvider } = await import("./lib/analytics-provider");
     const view = render(createElement(AnalyticsProvider));
@@ -343,11 +367,12 @@ describe("the browser's telemetry", () => {
 
     expect(imports).toEqual({
       posthog: 0, // pack:posthog
-      sentry: 0,
+      sentry: 0, // pack:sentry
     });
     view.unmount(); // pack:posthog
   });
 
+  // pack:sentry:start
   it("imports the Sentry SDK, and only it, once error reporting is enabled", async () => {
     env.errorReporting.enabled = true;
     await import("./instrumentation-client");
@@ -377,12 +402,13 @@ describe("the browser's telemetry", () => {
       added.mockRestore();
     }
   });
+  // pack:sentry:end
 
   // pack:posthog:start
   it("imports posthog-js, and only it, once analytics is enabled: while Clerk loads, starting it once loaded", async () => {
     env.analytics.enabled = true;
     auth.isLoaded = false;
-    await import("./instrumentation-client");
+    await import("./instrumentation-client"); // pack:sentry
     const { AnalyticsProvider } = await import("./lib/analytics-provider");
     const view = render(createElement(AnalyticsProvider));
     await vi.waitFor(() => expect(imports.posthog).toBe(1));
@@ -394,7 +420,7 @@ describe("the browser's telemetry", () => {
     await vi.waitFor(() => expect(posthog.sdk?.init).toHaveBeenCalledOnce());
     expect(imports).toEqual({
       posthog: 1,
-      sentry: 0,
+      sentry: 0, // pack:sentry
     });
     view.unmount();
   });

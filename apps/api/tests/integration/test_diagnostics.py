@@ -36,7 +36,7 @@ SECRETS = {
     "stripe_secret_key": "sk_test_" + "s" * 30,
     "llm_api_key": "llm-" + "k" * 30,  # pack:llm
     "resend_api_key": "re_" + "r" * 30,  # pack:resend
-    "sentry_dsn": "https://" + "d" * 32 + "@o1.ingest.sentry.invalid/2",
+    "sentry_dsn": "https://" + "d" * 32 + "@o1.ingest.sentry.invalid/2",  # pack:sentry
 }
 OPERATORS = {"diagnostics_operator_ids": "user_a,user_b"}
 SANDBOX = {
@@ -50,7 +50,7 @@ SANDBOX = {
     "llm_model": "test-model",  # pack:llm
     "analytics_mode": "sandbox",  # pack:posthog
     "posthog_project_api_key": "phc_test_only",  # pack:posthog
-    "error_reporting_mode": "sandbox",
+    "error_reporting_mode": "sandbox",  # pack:sentry
     **SECRETS,
 }
 
@@ -139,7 +139,7 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
         "email": "sandbox",  # pack:resend
         "llm": "sandbox",  # pack:llm
         "analytics": "sandbox",  # pack:posthog
-        "error_reporting": "sandbox",
+        "error_reporting": "sandbox",  # pack:sentry
     }
     raw = response.text
     for name, value in SECRETS.items():
@@ -170,7 +170,7 @@ def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness:
         "llm",  # pack:llm
         "identity",
         "analytics",  # pack:posthog
-        "error_reporting",
+        "error_reporting",  # pack:sentry
     ):
         body = check(h, key)
         assert body["outcome"] == "skipped", key
@@ -455,18 +455,6 @@ def test_billing_check_reports_unknown_price(sandbox: Callable[..., Harness]) ->
     body = check(h, "billing")
     assert body["outcome"] == "failed"
     assert body["error_code"] == "invalid_request"
-
-
-def test_error_reporting_check_returns_event_reference(sandbox: Callable[..., Harness]) -> None:
-    reporter = FakeErrorReporter()
-    h = sandbox(error_reporter=reporter)
-    body = check(h, "error_reporting")
-    assert body["outcome"] == "sent"
-    assert body["reference"] == reporter.event_id
-    assert reporter.sent == 1
-
-    h2 = sandbox(error_reporter=FakeErrorReporter(event_id=None))
-    assert check(h2, "error_reporting")["outcome"] == "failed"
 
 
 def audit_rows(h: Harness) -> list[tuple[Any, ...]]:

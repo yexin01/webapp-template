@@ -52,7 +52,7 @@ test("the configuration is read from names and modes, with the API's local defau
     email: "mock", // pack:resend
     llm: "mock", // pack:llm
     analytics: "disabled", // pack:posthog
-    errors: "disabled",
+    errors: "disabled", // pack:sentry
   });
   assert.equal(configuration({ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: PLACEHOLDER_PUBLISHABLE_KEY, CLERK_SECRET_KEY: PLACEHOLDER_SECRET_KEY }).clerk, "not configured");
   assert.equal(configuration(clerk).clerk, "sandbox");
@@ -77,7 +77,7 @@ test("a .env that still holds the placeholders and mocks is nothing configured",
     BILLING_MODE: "mock",
     LLM_MODE: "mock", // pack:llm
     ANALYTICS_MODE: "disabled", // pack:posthog
-    ERROR_REPORTING_MODE: "disabled",
+    ERROR_REPORTING_MODE: "disabled", // pack:sentry
   };
   const parts = byId(await plan(t, placeholders));
   assert.match(parts.setup.reason, /^nothing is in sandbox mode yet/);
@@ -91,7 +91,7 @@ test("the setup check runs once anything is in sandbox mode: Clerk keys, or a sa
     "EMAIL_MODE", // pack:resend
     "LLM_MODE", // pack:llm
     "ANALYTICS_MODE", // pack:posthog
-    "ERROR_REPORTING_MODE",
+    "ERROR_REPORTING_MODE", // pack:sentry
   ];
   for (const mode of modes) {
     assert.equal(byId(await plan(t, { [mode]: "sandbox" })).setup.status, undefined, mode);
@@ -307,8 +307,11 @@ test("--send-test-events reaches check:setup and is recorded", async (t) => {
   const { calls, out } = await runMain(t, ["--send-test-events"], { env: everything, answers: passing });
   assert.deepEqual(calls[0].args, ["check:setup", "--send-test-events"]);
   assert.match(out, /pnpm check:setup --send-test-events/);
+  assert.match(out, /\| Test events sent \| (?!none \(run with)[^|]+ \|/);
+  // pack:sentry:start
   assert.match(out, /Test events sent \| one PostHog event and one Sentry issue, for each of them in sandbox mode \|/); // pack:posthog
-  assert.match(out, /Test events sent \| [^|]*\bone Sentry issue, for each of them in sandbox mode \|/); // pack:sentry
+  assert.match(out, /Test events sent \| [^|]*\bone Sentry issue, for each of them in sandbox mode \|/);
+  // pack:sentry:end
 });
 
 test("a failing part does not stop the others, and the exit status is 1", async (t) => {

@@ -6,7 +6,8 @@
     "CLERK_SECRET_KEY": "sk_test_not_a_real_secret",
     "EMAIL_MODE": "mock",
     "LLM_MODE": "mock",
-    "ANALYTICS_MODE": "disabled"
+    "ANALYTICS_MODE": "disabled",
+    "ERROR_REPORTING_MODE": "disabled"
   },
   "cases": [
     {
@@ -145,11 +146,13 @@
     {
       "name": "a preview deployment that names no error reporting mode",
       "env": {
-        "APP_ENV": "preview"
+        "APP_ENV": "preview",
+        "ERROR_REPORTING_MODE": null
       },
       "names": [
         "ERROR_REPORTING_MODE"
-      ]
+      ],
+      "pack": "sentry"
     },
     {
       "name": "live analytics outside production",
@@ -168,7 +171,8 @@
       },
       "names": [
         "ERROR_REPORTING_MODE"
-      ]
+      ],
+      "pack": "sentry"
     },
     {
       "name": "mock telemetry",
@@ -228,7 +232,8 @@
       },
       "names": [
         "SENTRY_TRACES_SAMPLE_RATE"
-      ]
+      ],
+      "pack": "sentry"
     },
     {
       "name": "a trace sample rate above one",
@@ -237,7 +242,8 @@
       },
       "names": [
         "SENTRY_TRACES_SAMPLE_RATE"
-      ]
+      ],
+      "pack": "sentry"
     },
     {
       "name": "a JWT key that is no PEM",
@@ -278,7 +284,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
         "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_Y2xlcmsubm90LWNvbmZpZ3VyZWQteWV0LmludmFsaWQk",
         "CLERK_SECRET_KEY": "sk_test_clerk_not_configured_yet"
@@ -319,7 +324,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
         "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_Q0xFUksuTk9ULUNPTkZJR1VSRUQtWUVULklOVkFMSUQk",
         "CLERK_SECRET_KEY": "sk_test_CLERK_NOT_CONFIGURED_YET"
@@ -460,8 +464,7 @@
       "name": "a preview deployment that does not name APP_BASE_URL",
       "env": {
         "APP_ENV": "preview",
-        "BILLING_MODE": "mock",
-        "ERROR_REPORTING_MODE": "disabled"
+        "BILLING_MODE": "mock"
       },
       "names": [
         "APP_BASE_URL"
@@ -484,7 +487,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
         "VERCEL_ENV": "preview",
         "VERCEL_URL": "my-app-abc123-team.vercel.app",
@@ -502,7 +504,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://stable.example.com",
         "VERCEL_ENV": "preview",
         "VERCEL_URL": "my-app-abc123-team.vercel.app",
@@ -521,7 +522,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
         "VERCEL_ENV": "production",
         "VERCEL_URL": "my-app-abc123-team.vercel.app",
@@ -537,7 +537,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
         "VERCEL_ENV": "preview",
         "VERCEL_URL": "https://my-app-abc123-team.vercel.app/x",

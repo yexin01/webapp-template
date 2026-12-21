@@ -34,8 +34,8 @@ vi.mock("@clerk/nextjs", () => ({
   useClerk: () => ({ status: "ready" }),
   useOrganization: () => ({ organization: null }),
 }));
-vi.mock("@sentry/nextjs", () => ({ getClient: () => undefined, captureException: vi.fn(), flush: vi.fn() }));
-// The browser checks use the rest of this module as it is; only what the boundary reports is a spy.
+vi.mock("@sentry/nextjs", () => ({ getClient: () => undefined, captureException: vi.fn(), flush: vi.fn() })); // pack:sentry
+// Only what the boundary reports is a spy; the rest of this module is used as it is.
 vi.mock("@/lib/error-reporting", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/error-reporting")>()),
   reportError: vi.fn(),
@@ -172,10 +172,11 @@ describe("integrations panel", () => {
 
   it("reports disabled browser telemetry as skipped", async () => {
     render(<IntegrationsPanel />);
+    expect(await screen.findByRole("heading", { name: "Browser checks", level: 2 })).toBeInTheDocument();
     await userEvent.click(await screen.findByRole("button", { name: "Send test event" })); // pack:posthog
     expect(within(card("PostHog (browser)")).getByText("Skipped")).toBeInTheDocument(); // pack:posthog
-    await userEvent.click(await screen.findByRole("button", { name: "Send test error" }));
-    expect(await within(card("Sentry (browser)")).findByText("Skipped")).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Send test error" })); // pack:sentry
+    expect(await within(card("Sentry (browser)")).findByText("Skipped")).toBeInTheDocument(); // pack:sentry
   });
 });
 

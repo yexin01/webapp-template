@@ -44,7 +44,7 @@ describe("loading the shared root .env", () => {
     // The API and scripts/check-bundle-secrets.mjs read none of these, so the web app must not either.
     writeFileSync(
       path.join(dir, ".env.local"),
-      "API_ORIGIN=http://from-env-local\nERROR_REPORTING_MODE=live\n",
+      "API_ORIGIN=http://from-env-local\nNEXT_DEV_MCP_ENABLED=true\n",
     );
     writeFileSync(path.join(dir, ".env.production"), "API_ORIGIN=http://from-env-production\n");
     writeFileSync(

@@ -29,7 +29,7 @@ class IntegrationKey(StrEnum):
     EMAIL = "email"  # pack:resend
     LLM = "llm"  # pack:llm
     ANALYTICS = "analytics"  # pack:posthog
-    ERROR_REPORTING = "error_reporting"
+    ERROR_REPORTING = "error_reporting"  # pack:sentry
 
 
 class IntegrationMode(StrEnum):

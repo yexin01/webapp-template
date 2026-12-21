@@ -45,7 +45,12 @@ PACKS = (
 )
 PLATFORM_LEAD = "# Set by the platform"
 # Names Vercel sets on a deployment that the API reads. Read, never written: the header lists them, the file has no line.
-PLATFORM = {"VERCEL_ENV", "VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_GIT_COMMIT_SHA"}
+PLATFORM = {
+    "VERCEL_ENV",
+    "VERCEL_URL",
+    "VERCEL_BRANCH_URL",
+    "VERCEL_GIT_COMMIT_SHA",  # pack:sentry
+}
 # Read by test tooling, not by the apps: no tag line. Each has the file that reads it, which must still name it, and why.
 TOOLING = {
     "E2E_CLERK_USER_EMAIL": ("apps/web/e2e/support/sandbox.ts", "the test user of the sandbox end-to-end run"),
@@ -53,11 +58,15 @@ TOOLING = {
 }
 # Settings the API keeps out of its logs (SecretStr) that are not secrets, so the file tags them kind=config.
 NOT_SECRET = {
-    "SENTRY_DSN": "a public client key: the browser receives the same value as NEXT_PUBLIC_SENTRY_DSN",
+    "SENTRY_DSN": "a public client key: the browser receives the same value as NEXT_PUBLIC_SENTRY_DSN",  # pack:sentry
     "CLERK_JWT_KEY": "a PEM public key, which Clerk serves to anyone",
 }
 # Of those, the ones the bundle scan does not compare either.
-NOT_SCANNED = {"SENTRY_DSN"}
+NOT_SCANNED = frozenset(
+    [
+        "SENTRY_DSN",  # pack:sentry
+    ]
+)
 
 TAG_LINE = re.compile(r"# > (.+)")
 VARIABLE = re.compile(r"(?:# )?([A-Z][A-Z0-9_]*)=")
@@ -362,8 +371,8 @@ DRIFT = [
     ),
     (
         "a platform variable missing from the header",
-        replaced("VERCEL_BRANCH_URL, VERCEL_GIT_COMMIT_SHA.", "VERCEL_BRANCH_URL."),
-        "VERCEL_GIT_COMMIT_SHA: Vercel sets it and the API reads it. List it in the header",
+        replaced("VERCEL_URL, VERCEL_BRANCH_URL.", "VERCEL_URL."),
+        "VERCEL_BRANCH_URL: Vercel sets it and the API reads it. List it in the header",
     ),
     (
         "baked on an API-only variable",

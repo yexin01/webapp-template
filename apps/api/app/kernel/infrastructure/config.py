@@ -18,9 +18,8 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import psycopg
-import sentry_sdk.utils
 from psycopg.conninfo import conninfo_to_dict
-from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.kernel.infrastructure.db import REQUEST_THREADS
@@ -291,7 +290,7 @@ class CoreSettings(BaseSettings):
         extra="ignore",
         case_sensitive=False,
         hide_input_in_errors=True,
-        # Empty means unset in the environment too, so an empty name never hides its alias (SENTRY_RELEASE).
+        # Empty means unset in the environment too, so an empty name never hides its alias (CLERK_PUBLISHABLE_KEY).
         env_ignore_empty=True,
     )
 
@@ -327,15 +326,6 @@ class CoreSettings(BaseSettings):
     # subscription the listing lacks), each up to about 32 s (three attempts of 10 s): a limit below about 70 s can
     # end a synchronization while Stripe is slow. It rolls back, and the webhook or the job retries it.
     database_idle_in_transaction_timeout_ms: int = 0
-
-    # Telemetry
-    error_reporting_mode: Mode = Mode.DISABLED
-    sentry_dsn: SecretStr | None = None
-    sentry_traces_sample_rate: float = Field(default=0.0, ge=0.0, le=1.0)
-    # OBS-02. A deployed bundle has no git checkout, and sentry-sdk does not read Vercel's variables.
-    sentry_release: str | None = Field(
-        default=None, validation_alias=AliasChoices("SENTRY_RELEASE", "VERCEL_GIT_COMMIT_SHA")
-    )
 
     # Jobs and the outbox (ADR-0003). Without CRON_SECRET the job endpoint is off.
     cron_secret: SecretStr | None = None
@@ -421,7 +411,6 @@ def core_problems(s: CoreSettings) -> list[str]:
         problems.append("APP_ENV is required outside a repository checkout (set preview or production)")
     problems += platform_problems(s.app_env, s.vercel_env, bundle=ENV_FILE is None)
     problems += explicit_mode_problems(s)
-    problems += mode_problems("ERROR_REPORTING_MODE", s.error_reporting_mode, s.app_env)
     if s.log_level.upper() not in logging.getLevelNamesMapping():  # as configure_logging passes it
         problems.append("LOG_LEVEL must be one of DEBUG, INFO, WARNING, ERROR, CRITICAL")
     if s.database_url is None:
@@ -436,15 +425,6 @@ def core_problems(s: CoreSettings) -> list[str]:
         problems.append("APP_BASE_URL must be an http(s) origin (scheme, host, optional port; no path or credentials)")
     elif production and not s.app_base_url.startswith("https://"):
         problems.append("APP_BASE_URL must use https in production")
-    if s.error_reporting_mode is Mode.MOCK:
-        problems.append("ERROR_REPORTING_MODE must be disabled, sandbox, or live")
-    if s.error_reporting_mode in (Mode.SANDBOX, Mode.LIVE) and s.sentry_dsn is None:
-        problems.append("SENTRY_DSN is required when ERROR_REPORTING_MODE is enabled")
-    if s.sentry_dsn is not None:
-        try:
-            sentry_sdk.utils.Dsn(secret(s.sentry_dsn))
-        except sentry_sdk.utils.BadDsn:  # its message can quote the DSN
-            problems.append("SENTRY_DSN must be a Sentry DSN (https://<key>@<host>/<id>)")
     if s.cron_secret is not None:
         cron = secret(s.cron_secret)
         if cron != cron.strip():

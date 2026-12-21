@@ -26,7 +26,6 @@ flowchart LR
   end
   clerk[Clerk<br/>sign-in, organizations]
   stripe[Stripe<br/>checkout, portal]
-  sentry[Sentry]
   cron[Vercel Cron]
 
   user -->|HTTPS| web
@@ -37,11 +36,10 @@ flowchart LR
   api -->|checkout, portal, re-read subscriptions| stripe
   clerk -->|signed webhooks| api
   stripe -->|signed webhooks| api
-  web -. scrubbed errors .-> sentry
-  api -. scrubbed errors .-> sentry
   cron -->|"GET /api/v1/jobs/* + CRON_SECRET"| api
 ```
 
+The web app and the API send scrubbed errors to Sentry ([integrations.md](integrations.md#sentry)). <!-- pack:sentry -->
 The web app and the API send allowlisted product analytics events to PostHog ([integrations.md](integrations.md#posthog)). <!-- pack:posthog -->
 Email goes out through Resend, which the API calls from outbox handlers ([integrations.md](integrations.md#resend)). <!-- pack:resend -->
 The API calls an LLM provider, Anthropic or OpenAI, for the operators' connectivity check ([integrations.md](integrations.md#llm-provider)). <!-- pack:llm -->
@@ -295,7 +293,9 @@ Without `CRON_SECRET`, the endpoint returns 404. Over HTTP a job runs once at a 
 
 ## API conventions
 
-- **Errors.** A module declares an error next to its domain: a `DomainError` subclass with a `code` and a `status` (a 4xx, or 503 for a dependency or configuration failure); any other status makes the class impossible to define. The kernel maps it with no edit (`app/kernel/http/problem.py`). Its `title` is the reason phrase of its status in `REASON_PHRASES` there (RFC 9110's, RFC 6585's for 428, 429 and 431), never the Python version's; a status no standard names is titled with its class's name ("Client Error"), so declare a status a standard names (`tests/unit/test_problem_titles.py` fails one that is not). The request transaction keeps its writes for such an error, so an expected outcome keeps its audit entry, and rolls back for anything else. A bare `DomainError` is a 500. A 5xx `DomainError` is reported to Sentry from the error handler, tagged with its `error_code`, at most once a minute per cause per instance; `NOT_CONFIGURED` is a warning, except a key or request the provider refuses (`ProviderRejectedError`, the same answer), which is an error. Anything that is not a `DomainError` is a plain exception: 500, rolled back, reported through the ERROR log. That `500` is sent inside CORS (`UnhandledExceptionMiddleware`), so it carries the CORS headers of any other response; `RequestContextMiddleware` converts what is raised outside it, without them.
+- **Errors.** A module declares an error next to its domain: a `DomainError` subclass with a `code` and a `status` (a 4xx, or 503 for a dependency or configuration failure); any other status makes the class impossible to define. The kernel maps it with no edit (`app/kernel/http/problem.py`). Its `title` is the reason phrase of its status in `REASON_PHRASES` there (RFC 9110's, RFC 6585's for 428, 429 and 431), never the Python version's; a status no standard names is titled with its class's name ("Client Error"), so declare a status a standard names (`tests/unit/test_problem_titles.py` fails one that is not). The request transaction keeps its writes for such an error, so an expected outcome keeps its audit entry, and rolls back for anything else. A bare `DomainError` is a 500.
+  A 5xx `DomainError` is reported to Sentry from the error handler, tagged with its `error_code`, at most once a minute per cause per instance; `NOT_CONFIGURED` is a warning, except a key or request the provider refuses (`ProviderRejectedError`, the same answer), which is an error. <!-- pack:sentry -->
+  Anything that is not a `DomainError` is a plain exception: 500, rolled back, reported through the ERROR log. That `500` is sent inside CORS (`UnhandledExceptionMiddleware`), so it carries the CORS headers of any other response; `RequestContextMiddleware` converts what is raised outside it, without them.
 - **Authorization.** Every protected route declares what authorizes it: `dependencies=[requires(PERMISSION)]` with a `Permission` the module registers in its domain, or an `Access` kind (`OWN_ACCOUNT`, `ANY_MEMBER`, `OPERATOR`) for a route no permission governs. The use case still decides, inside its transaction, with `authorize()` (and writes the audit entry of a denial). A declared `Permission` must be granted in the context the request resolved through `AuthDeps` for its path; a request that completes without that answers 500 (what it wrote through the request transaction is rolled back), so a forgotten `authorize()`, an evaluation in another organization's context or the personal one, or in one built by hand for an organization the request never resolved, fails closed. Only a context's kind and organization are compared, not its role or user: a fresher role in the resolved organization (a locked membership row) still counts, and so does a context built by hand in that organization. Startup refuses a declaration of a `Permission` no module's `domain.py` defines, naming what declares it (a route, by method and path) and the permission (`registered_permissions` and `declarations` in `app/bootstrap.py`).
   It refuses an agent tool's the same way, naming the tool. <!-- pack:mcp -->
   A permission is compared whole: one that reuses a registered name with other grants is refused. Startup reads a route's declaration wherever FastAPI takes it from when it serves the route: the route's own dependencies, those of the includes that added it (the including router's own and those given to `include_router`), and those they depend on. The route manifest still wants each route to declare its requirement itself. The route-manifest test (`apps/api/tests/integration/test_platform.py`) fails a route with no declaration, two, a permission no module registers, or an access kind that does not fit its path.
@@ -343,7 +343,7 @@ flowchart TD
 - When Clerk reports `user.deleted`, identity records `identity.user_deleted` with the revocation; identity also marks the user (`deleted_at`), and the context resolver refuses a marked user's tokens (`401`), so such a token opens no Checkout Session and creates no Stripe customer (AUTH-07); a membership event or read never restores the user's memberships. Billing handles the event after commit (`BillingService.end_deleted_users_subscription`): it expires the customer's open Checkout Sessions, which it lists at Stripe because the worker role has no grant on the stored row, and then asks Stripe to end each subscription that is not over at the period's end, or at once when it is still `incomplete` (`BILLING_ON_USER_DELETED`). Identity does not import billing: billing imports the event from `identity/api.py`.
 - A customer Stripe has deleted is replaced at the user's next checkout (`BillingService._replace_deleted_customer`), whether Stripe rejects the listing of its subscriptions or the Checkout Session created for it (the request is then repeated once): the stored link is pointed at a new customer by the worker, unless a subscription of the old one is not over (then `409` and an ERROR log). Subscriptions that ended under the old customer keep its ID.
 - A subscription whose Stripe status the code does not know is not stored: `to_snapshot` raises `InvalidRequestError`, every caller keeps the stored state, and the log has `stripe_unknown_subscription_status` at ERROR.
-- A rejected API key or a rejected create call is `503 NOT_CONFIGURED`, reported to Sentry once at error level (its details are one warning log line, `stripe_configuration_error`). A Checkout or portal URL whose host is not `stripe.com`, a subdomain of it, or `STRIPE_CUSTOM_DOMAIN` is refused the same way, with one ERROR log of the host.
+- A rejected API key or a rejected create call is `503 NOT_CONFIGURED`, reported once at error level (its details are one warning log line, `stripe_configuration_error`). A Checkout or portal URL whose host is not `stripe.com`, a subdomain of it, or `STRIPE_CUSTOM_DOMAIN` is refused the same way, with one ERROR log of the host.
 
 ## Observability and privacy flow
 
@@ -353,19 +353,24 @@ flowchart LR
   mw --> auth["Auth dependencies:<br/>bind_tenant(user_id, org_id)"]
   auth --> log["JSON log line: request_id,<br/>user_id, org_id (internal UUIDs)"]
   auth --> use[Use case]
-  use -- "error" --> scrub["Sentry before_send: scrub,<br/>tag request_id, user_id, org_id"]
+  use -- "error" --> scrub["Error reporter: scrub,<br/>tag request_id, user_id, org_id"]
   use -- "analytics event" --> allow["Allowlist: the kernel's events<br/>plus the modules' (AnalyticsEvents)"]
   scrub --> flush["After the response: flush_telemetry<br/>(at most 2 s, single flight)"]
   allow --> flush
-  flush --> sentry[Sentry]
+  flush --> providers[The telemetry providers]
 ```
 
+The error reporter is Sentry's `before_send`, and the flush sends its events to Sentry. <!-- pack:sentry -->
 The flush also sends the analytics events to PostHog. <!-- pack:posthog -->
 
-- Logs and error events carry the request ID and the internal user and organization UUIDs, never an identity provider's IDs (except the `actor_session` line, which names the impersonating actor when impersonation is allowed), emails, or names. The Sentry `user` field stays removed. URLs reach Sentry without those IDs too: a path segment shaped like a provider's ID (`user_…`, `org_…`, `cus_…`, `cs_test_…`) becomes `{id}` in a transaction name, span, breadcrumb or request URL, in both apps, and the URL of an API request that matched a route is the route's template. A request no route matched is named `unmatched` and keeps only its origin, in the API and, since 2026-12-16, in the web server (a request Next.js answered with its not-found page). Stack frames are sent relative to the repository, in the API and the web server: a frame's `filename` gets the same rewrite as its `abs_path`, and the deployed API's paths start with `apps/api/` as a checkout's do, so one Sentry code mapping serves both ([operations.md](operations.md#incident-response)). Patterns are redacted (email addresses in any script); free text is not recognized, so keep personal data and provider IDs out of exception messages and log arguments.
+- Logs and error events carry the request ID and the internal user and organization UUIDs, never an identity provider's IDs (except the `actor_session` line, which names the impersonating actor when impersonation is allowed), emails, or names.
+  The Sentry `user` field stays removed. URLs reach Sentry without those IDs too: a path segment shaped like a provider's ID (`user_…`, `org_…`, `cus_…`, `cs_test_…`) becomes `{id}` in a transaction name, span, breadcrumb or request URL, in both apps, and the URL of an API request that matched a route is the route's template. A request no route matched is named `unmatched` and keeps only its origin, in the API and, since 2026-12-16, in the web server (a request Next.js answered with its not-found page). Stack frames are sent relative to the repository, in the API and the web server: a frame's `filename` gets the same rewrite as its `abs_path`, and the deployed API's paths start with `apps/api/` as a checkout's do, so one Sentry code mapping serves both ([operations.md](operations.md#incident-response)). <!-- pack:sentry -->
+  Patterns are redacted (email addresses in any script); free text is not recognized, so keep personal data and provider IDs out of exception messages and log arguments.
 - A request that queued an error or an analytics event hands a flush to a thread after its response, bounded to 2 s (`TELEMETRY_FLUSH_SECONDS`), so an instance that the platform freezes still sends it. It never changes the response and runs outside the request-thread budget. This relies on Fluid compute keeping the instance alive (NOT VERIFIED on Vercel). The sampled transaction of the request is enqueued after the flush and can be lost.
-- The browser sets no trace sampling rate, so the API samples a page's requests at `SENTRY_TRACES_SAMPLE_RATE`. No call to a provider (Clerk, Stripe, any other) carries a `sentry-trace` or `baggage` header: the API and the web server set an empty trace propagation list (`trace_propagation_targets`, `tracePropagationTargets`), and the browser's default is the page's own origin, so its `/api/v1` requests keep the trace. To trace into a service of your own, list its host.
-- A visitor downloads a browser SDK only when its mode is enabled: each is loaded lazily, as the Sentry browser SDK is (`lib/error-reporting.ts` loads `lib/sentry-browser.ts`, the SDK functions the browser calls, with `import()`, and starts it once per page), and `src/sdk-loading.test.ts` fails a static import that would ship one to everyone, and an `import()` of a Sentry package, which would bundle all of it. A web error that follows a failed API call carries the request ID as the `request_id` tag, and the error state shows it to the user as `Reference: <request ID>`.
+- The browser sets no trace sampling rate, so the API samples a page's requests at `SENTRY_TRACES_SAMPLE_RATE`. No call to a provider (Clerk, Stripe, any other) carries a `sentry-trace` or `baggage` header: the API and the web server set an empty trace propagation list (`trace_propagation_targets`, `tracePropagationTargets`), and the browser's default is the page's own origin, so its `/api/v1` requests keep the trace. To trace into a service of your own, list its host. <!-- pack:sentry -->
+- A visitor downloads a browser SDK only when its mode is enabled: each is loaded lazily, and `src/sdk-loading.test.ts` fails a static import that would ship one to everyone.
+  The Sentry browser SDK is loaded so (`lib/sentry-reporting.ts` loads `lib/sentry-browser.ts`, the SDK functions the browser calls, with `import()`, and starts it once per page), and the test also fails an `import()` of a Sentry package, which would bundle all of it. A web error that follows a failed API call carries the request ID to Sentry as the `request_id` tag. <!-- pack:sentry -->
+  The error state shows the request ID of a failed API call to the user as `Reference: <request ID>`.
 - The browser's analytics allowlist is also enforced in PostHog's `before_send`, so a direct SDK call cannot send another event or property; `posthog-js` may be imported only from `apps/web/src/lib/analytics.ts`, and only lazily. The lint guard for that import is on since 2026-12-16, when the owner had the ESLint wiring applied (`apps/web/eslint.guards.mjs`, loaded by `eslint.config.mjs`). <!-- pack:posthog -->
 - The browser reports violations of the web app's CSP, and of its report-only Trusted Types policy, to the API itself (`POST /api/v1/csp-reports`, public, `204`): one sanitized log line per report (the directive, the disposition, the blocked origin or keyword, the document's path), nothing stored, never forwarded to a third party, within a per-instance budget ([operations.md](operations.md#limits), [data-inventory.md](data-inventory.md)).
 - There is no first-party relay for the telemetry providers, because the vendors' rewrite recipes would forward the Clerk session cookie ([ADR-0004 §11](../dev-docs/adr/0004-cycle-1-adopted-decisions.md)). `docs/data-inventory.md` lists what is sent.
@@ -450,7 +455,7 @@ How a configuration is validated (ENV-09):
 
 ### Adding an error
 
-Subclass a kernel category (or `DomainError`) next to the module's domain, with a `code` and a `status` (a 4xx, or 503). The kernel maps it with no change, and the request keeps its writes. Anything else is a plain exception: 500, rolled back, reported to Sentry.
+Subclass a kernel category (or `DomainError`) next to the module's domain, with a `code` and a `status` (a 4xx, or 503). The kernel maps it with no change, and the request keeps its writes. Anything else is a plain exception: 500, rolled back, reported through the ERROR log.
 
 Then run `pnpm contracts`: the new `code` joins the document's `ErrorCode` enum, and until the document is regenerated any test that provokes the error fails the session's contract check by name. The web app needs a presentation for the code: add it to `API_PRESENTERS` in `apps/web/src/lib/api/errors.ts`, which `tsc` requires (the record is exhaustive over `ErrorCode`).
 
@@ -466,7 +471,7 @@ Only mechanisms that exist today:
    `tests/architecture/test_settings.py` fails a `*_reservations` function that nothing calls, and a `*_max_concurrent_*` setting that no reservation names. A bound that holds no request thread is declared with 0 threads and a reason.
 2. Port, real adapter, and fake: the port in `ports.py`, the SDK only in `adapters/`, chosen with `pick(overrides, "<key>", factory)` in `module.py`.
 3. Probe: `probe.py` and a `describe()`, returned in the module's `Contribution(probes=[...])`. Add the key to `IntegrationKey` (`app/kernel/diagnostics.py`), then run `pnpm contracts`.
-4. Errors: an adapter raises `DependencyUnavailableError` (503, reported to Sentry) for an outage or a rejected credential, and a 4xx error for a request the provider refused.
+4. Errors: an adapter raises `DependencyUnavailableError` (503: the error handler logs it and reports it as a server error) for an outage or a rejected credential, and a 4xx error for a request the provider refused.
 5. Routes: `dependencies=[requires(PERMISSION)]`, a `Permission` in `domain.py`, and `authorize()` in the use case.
 6. Analytics events: `Contribution(analytics_events=...)`, and `docs/data-inventory.md`.
 7. Inbound webhooks: follow identity's pattern. Read the raw body, verify the signature before any database work, keep a per-provider ledger keyed by the provider's event ID with `EventStatus`, and add a migration.
@@ -500,7 +505,10 @@ PostHog's adapter keeps early calls, at most 20, until identity settles. Do not 
 
 ### Adding error context
 
-API: keep personal data out of exception messages and log arguments (patterns are redacted, free text is not). The request ID and the internal user and organization IDs are added for you. For another pseudonymous ID of the request, such as a project ID, pass it as a log `extra={"project_id": ...}`; it is written on that line (a log call's own `request_id` extra is written as `extra_request_id`: that key is the request's). To tag Sentry events with more, add it in `_scrub_common` (`app/kernel/infrastructure/observability.py`), never with `sentry_sdk.set_user`. Web: an `ApiError` carries `requestId`; show it with `ErrorState`, and let the error reach Sentry as the original exception so that `prepareReport` tags `request_id`.
+API: keep personal data out of exception messages and log arguments (patterns are redacted, free text is not). The request ID and the internal user and organization IDs are added for you. For another pseudonymous ID of the request, such as a project ID, pass it as a log `extra={"project_id": ...}`; it is written on that line (a log call's own `request_id` extra is written as `extra_request_id`: that key is the request's).
+To tag Sentry events with more, add it in `_scrub_common` (`app/kernel/infrastructure/sentry.py`), never with `sentry_sdk.set_user`. <!-- pack:sentry -->
+Web: an `ApiError` carries `requestId`; show it with `ErrorState`.
+Let the error reach Sentry as the original exception, so that `prepareReport` tags `request_id`. <!-- pack:sentry -->
 
 ## Scaling and performance
 
@@ -546,7 +554,7 @@ API: keep personal data out of exception messages and log arguments (patterns ar
 | A web unit test file that opens a connection to a host other than this machine fails (the connection is refused) | `apps/web/vitest.setup.ts` |
 | The API and web configuration validators agree | `apps/api/tests/unit/test_config_cases.py`, `apps/web/src/lib/env-cases.test.ts` |
 | Telemetry leaks no canary value | `tests/integration/test_telemetry_wire.py` |
-| No first-party telemetry relay: Sentry's `tunnelRoute` is not set | `apps/web/src/next-config.test.ts` |
+| No first-party telemetry relay: Sentry's `tunnelRoute` is not set | `apps/web/src/next-config.test.ts` | <!-- pack:sentry -->
 | The security headers are exactly these, and the CSP is exactly this policy, token by token | `apps/web/src/lib/csp.test.ts`, `apps/web/src/next-config.test.ts`, `apps/web/e2e/http.spec.ts` |
 | Every browser spec that opens a page runs under the guard against an uncaught error, a violation of the enforced CSP (a report-only violation is an annotation on the test), and a failing request of the app's own | `apps/web/src/e2e-support.test.ts` |
 | Bounded statements per request; one transaction for request-scoped routes | query-count and request-scope tests |

@@ -23,11 +23,11 @@ export type PublicEnv = Readonly<{
   /** Derived from the server's STRIPE_CUSTOM_DOMAIN by next.config.ts; empty when the account has none. */
   stripeCustomDomain: string;
   analytics: Readonly<{ enabled: boolean; key: string; host: string }>; // pack:posthog
-  errorReporting: Readonly<{ enabled: boolean; dsn: string }>;
+  errorReporting: Readonly<{ enabled: boolean; dsn: string }>; // pack:sentry
 }>;
 
 const posthogKey = process.env.NEXT_PUBLIC_POSTHOG_KEY ?? ""; // pack:posthog
-const sentryDsn = process.env.NEXT_PUBLIC_SENTRY_DSN ?? "";
+const sentryDsn = process.env.NEXT_PUBLIC_SENTRY_DSN ?? ""; // pack:sentry
 
 export const publicEnv: PublicEnv = Object.freeze({
   appEnv: isAppEnv(process.env.NEXT_PUBLIC_APP_ENV) ? process.env.NEXT_PUBLIC_APP_ENV : "local",
@@ -40,8 +40,10 @@ export const publicEnv: PublicEnv = Object.freeze({
     host: process.env.NEXT_PUBLIC_POSTHOG_HOST || DEFAULT_POSTHOG_HOST,
   }),
   // pack:posthog:end
+  // pack:sentry:start
   errorReporting: Object.freeze({
     enabled: process.env.NEXT_PUBLIC_ERROR_REPORTING_ENABLED === "true" && Boolean(sentryDsn),
     dsn: sentryDsn,
   }),
+  // pack:sentry:end
 });

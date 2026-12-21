@@ -48,6 +48,7 @@ const ALLOWED_WITH = new Set([
  * string each. A changed license fails again until it is reviewed.
  */
 const EXCEPTIONS = [
+  // pack:sentry:start
   {
     ecosystem: "npm",
     name: /^sentry$/,
@@ -59,6 +60,7 @@ const EXCEPTIONS = [
     // output. Owner review pending.
     reason: "build-time only, owner review pending",
   },
+  // pack:sentry:end
   {
     ecosystem: "npm",
     name: /^@img\/sharp-libvips-[a-z0-9-]+$/,
@@ -74,6 +76,7 @@ const EXCEPTIONS = [
     // Weak copyleft: the PostgreSQL driver, imported unmodified as a library.
     reason: "unmodified library; weak copyleft",
   },
+  // pack:sentry:start
   {
     ecosystem: "npm",
     name: /^lightningcss(-[a-z0-9-]+)?$/,
@@ -85,6 +88,7 @@ const EXCEPTIONS = [
     // server output do not load them. Accepted by the owner on 2026-11-07.
     reason: "unmodified build-time CSS tool; file-level copyleft; accepted by the owner 2026-11-07",
   },
+  // pack:sentry:end
   {
     ecosystem: "pypi",
     name: /^certifi$/,

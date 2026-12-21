@@ -256,7 +256,7 @@
                 "type": "null"
               }
             ],
-            "description": "Provider reference for this run, such as a Sentry event ID",
+            "description": "Provider reference for this run, such as an event ID",
             "title": "Reference"
           },
           "summary": {

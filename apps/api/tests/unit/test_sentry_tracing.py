@@ -22,8 +22,9 @@ from sentry_sdk.integrations.asgi import SentryAsgiMiddleware
 from sentry_sdk.transport import Transport
 
 from app.kernel.http.middleware import RequestContextMiddleware
-from app.kernel.infrastructure import observability
-from app.kernel.infrastructure.observability import (
+from app.kernel.infrastructure import sentry as adapter
+from app.kernel.infrastructure.redaction import MAX_TEXT_LENGTH, REDACTED, TRUNCATED, redact_text
+from app.kernel.infrastructure.sentry import (
     MAX_SPAN_TEXT,
     scrub_breadcrumb,
     scrub_event,
@@ -31,7 +32,6 @@ from app.kernel.infrastructure.observability import (
     sentry_options,
     tag_transaction,
 )
-from app.kernel.infrastructure.redaction import MAX_TEXT_LENGTH, REDACTED, TRUNCATED, redact_text
 from app.kernel.request_context import bind_tenant
 from tests.conftest import make_settings
 
@@ -491,7 +491,7 @@ class TestScrubbingCost:
             read.append(value[:max_length])
             return redact_text(value, max_length=max_length)
 
-        monkeypatch.setattr(observability, "redact_text", recording)
+        monkeypatch.setattr(adapter, "redact_text", recording)
         return read
 
     @staticmethod
@@ -702,7 +702,7 @@ def test_at_a_rate_of_0_no_caller_can_have_a_request_traced() -> None:
     ],
 )
 def test_the_api_samples_a_request_unless_its_caller_declined(headers: dict[str, str], traced: bool) -> None:
-    """The browser sends no decision (no tracesSampleRate in apps/web/src/lib/error-reporting.ts), so
+    """The browser sends no decision (no tracesSampleRate in apps/web/src/lib/sentry-reporting.ts), so
     SENTRY_TRACES_SAMPLE_RATE applies to the requests pages make. A browser rate of 0 would send "-0",
     which no API rate overrides (sentry-sdk inherits the caller's decision)."""
     sent, _ = _send_requests(1.0, headers)
@@ -833,7 +833,7 @@ def test_tagging_a_transaction_never_raises(monkeypatch: pytest.MonkeyPatch, cap
     def broken() -> None:
         raise RuntimeError("the SDK broke")
 
-    monkeypatch.setattr(observability.sentry_sdk, "get_current_span", broken)
+    monkeypatch.setattr(adapter.sentry_sdk, "get_current_span", broken)
     with caplog.at_level(logging.WARNING):
         tag_transaction()
     assert [r.getMessage() for r in caplog.records] == ["transaction_tag_failed"]

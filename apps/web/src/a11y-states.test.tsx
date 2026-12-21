@@ -32,7 +32,7 @@ const api = vi.hoisted(() => ({
   openPortal: vi.fn(),
   proInsight: vi.fn(),
 }));
-const sendTestError = vi.hoisted(() => vi.fn());
+const sendTestError = vi.hoisted(() => vi.fn()); // pack:sentry
 /** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
 const world = vi.hoisted(() => ({
   clerk: { loaded: true, status: "ready" },
@@ -73,11 +73,13 @@ vi.mock("@/lib/analytics", () => ({
   analyticsEnabled: () => true, // pack:posthog
   sendTestEvent: () => world.analytics, // pack:posthog
 }));
-vi.mock("@/lib/error-reporting", () => ({
-  reportError: vi.fn(),
+vi.mock("@/lib/error-reporting", () => ({ reportError: vi.fn() }));
+// pack:sentry:start
+vi.mock("@/lib/sentry-reporting", () => ({
   errorReportingEnabled: () => true,
   sendTestError,
 }));
+// pack:sentry:end
 vi.mock("@/lib/diagnostics-access", () => ({ useDiagnosticsAccess: () => world.operator }));
 
 configure({ asyncUtilTimeout: 5000 });
@@ -184,7 +186,7 @@ beforeEach(() => {
   api.proInsight
     .mockReset()
     .mockResolvedValue({ message: "Your usage is steady.", generated_at: "2026-10-01T12:00:00Z" });
-  sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true });
+  sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true }); // pack:sentry
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
 afterEach(() => {
@@ -648,6 +650,7 @@ describe("integrations panel", () => {
       },
     ],
     // pack:posthog:end
+    // pack:sentry:start
     [
       "sending a browser test error",
       async () => {
@@ -687,6 +690,7 @@ describe("integrations panel", () => {
         return container;
       },
     ],
+    // pack:sentry:end
     [
       "the panel failed to render",
       async () => {

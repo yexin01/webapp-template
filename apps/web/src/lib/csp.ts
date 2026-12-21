@@ -50,7 +50,7 @@ export const TRUSTED_TYPES_REPORT_ONLY_POLICY = serialize({
 export type CspInput = {
   clerkPublishableKey: string;
   posthogHost?: string | undefined; // pack:posthog
-  sentryDsn?: string | undefined;
+  sentryDsn?: string | undefined; // pack:sentry
   isDev: boolean;
 };
 
@@ -65,6 +65,7 @@ export function clerkFrontendApiOrigin(publishableKey: string): string | null {
   }
 }
 
+// pack:sentry:start
 function sentryIngestOrigin(dsn: string | undefined): string | null {
   if (!dsn) return null;
   try {
@@ -73,6 +74,7 @@ function sentryIngestOrigin(dsn: string | undefined): string | null {
     return null;
   }
 }
+// pack:sentry:end
 
 // pack:posthog:start
 function originOf(url: string | undefined): string | null {
@@ -120,7 +122,7 @@ const CLERK_PROTECT = "https://*.protect.clerk.com";
 export function buildContentSecurityPolicy(input: CspInput): string {
   const clerk = clerkFrontendApiOrigin(input.clerkPublishableKey);
   const posthog = posthogOrigins(input.posthogHost); // pack:posthog
-  const sentry = sentryIngestOrigin(input.sentryDsn);
+  const sentry = sentryIngestOrigin(input.sentryDsn); // pack:sentry
   const list = (...items: (string | null | false)[]) => items.filter(Boolean).join(" ");
 
   const directives: Record<string, string> = {
@@ -139,7 +141,7 @@ export function buildContentSecurityPolicy(input: CspInput): string {
       clerk,
       `${CLERK_PROTECT}:*`,
       ...posthog.connect, // pack:posthog
-      sentry,
+      sentry, // pack:sentry
       input.isDev && "ws:",
     ),
     "img-src": list("'self'", "data:", "https://img.clerk.com"),

@@ -92,7 +92,8 @@ PERF-07 runs with `INCLUDE_LLM=1` too (`SCENARIO=baseline INCLUDE_LLM=1 LABEL=<k
 |---|---|
 | `--db-latency-ms 20` | Every API-to-PostgreSQL round trip passes through a loopback proxy that adds 20 ms, like a remote database |
 | `--provider-latency-ms 200` | Every mocked provider (the identity directory, the Stripe API, and the like) waits 200 ms per call |
-| `--telemetry [--traces-sample-rate 0.1]` | The real telemetry SDKs run, sending to a loopback sink. Nothing leaves the machine; the sink counts uploads on exit |
+| `--telemetry` | The real telemetry SDKs run, sending to a loopback sink. Nothing leaves the machine; the sink counts uploads on exit |
+| `--telemetry --traces-sample-rate 0.1` | Sentry also samples this share of requests as traces | <!-- pack:sentry -->
 
 Pass server options directly, without `--`: `pnpm perf:server --db-latency-ms 20`. With pnpm 9, `pnpm perf:server -- --db-latency-ms 20` passes the `--` on, and the server rejects it.
 

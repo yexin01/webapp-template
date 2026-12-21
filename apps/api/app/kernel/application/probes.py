@@ -1,9 +1,9 @@
-"""Diagnostics probes for the kernel's own integrations: PostgreSQL and Sentry."""
+"""Diagnostics probes for the kernel's own integrations: PostgreSQL."""
 
 from __future__ import annotations
 
 from app.kernel.diagnostics import IntegrationInfo, Outcome, Verdict
-from app.kernel.ports import ErrorReporter, KernelStore, Transactions
+from app.kernel.ports import KernelStore, Transactions
 from app.kernel.tenancy import TenantContext
 
 _DATABASE_ROLE = "app_api"
@@ -76,24 +76,3 @@ class DatabaseProbe:
                 "(pnpm db:api-login).",
             )
         return Verdict(Outcome.PASSED, summary + " The login role cannot skip row-level security.")
-
-
-class ErrorReportingProbe:
-    def __init__(self, info: IntegrationInfo, reporter: ErrorReporter) -> None:
-        self._info = info
-        self._reporter = reporter
-
-    @property
-    def info(self) -> IntegrationInfo:
-        return self._info
-
-    def check(self, ctx: TenantContext) -> Verdict:
-        event_id = self._reporter.send_test_event()
-        if event_id is None:
-            return Verdict(Outcome.FAILED, "Sentry did not queue the test error.", "not_sent")
-        return Verdict(
-            Outcome.SENT,
-            "Queued and flushed a synthetic IntegrationTestError. The SDK does not confirm delivery: "
-            "find the event ID in Sentry and confirm that no personal data was captured.",
-            reference=event_id,
-        )

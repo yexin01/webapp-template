@@ -12,22 +12,26 @@ import { buildContentSecurityPolicy } from "./lib/csp";
  * authorized parties and the Clerk key come from (ENV-07), so the config passes them down as NEXT_PUBLIC
  * values, which Next.js inlines into the proxy at build time. The validator and the files are replaced:
  * this is about the wiring, not the rules (env.server.test.ts, env-cases.test.ts).
- * The build options handed to Sentry are the real ones, so the test below sees what `next build` would pass.
  */
 const loadServerEnv = vi.hoisted(() => vi.fn());
+const loadEnvFiles = vi.hoisted(() => vi.fn<() => string[]>(() => []));
+vi.mock("./lib/env-files", () => ({ loadEnvFiles, strayEnvFiles: () => [] }));
+vi.mock("./lib/env.server", () => ({
+  ConfigError: class extends Error {},
+  isWebVariable: () => false,
+  loadServerEnv,
+}));
+// pack:sentry:start
+// The build options handed to Sentry are the real ones, so the tests below see what `next build` would pass.
 const withSentryConfig = vi.hoisted(() =>
   vi.fn<(config: unknown, options?: object) => unknown>((config) => config),
 );
 vi.mock("@sentry/nextjs/config", () => ({ withSentryConfig }));
-const loadEnvFiles = vi.hoisted(() => vi.fn<() => string[]>(() => []));
-vi.mock("./lib/env-files", () => ({ loadEnvFiles, strayEnvFiles: () => [] }));
-vi.mock("./lib/env.server", async (importOriginal) => ({
-  ConfigError: class extends Error {},
-  isWebVariable: () => false,
-  loadServerEnv,
-  sentryBuildOptions: (await importOriginal<typeof import("./lib/env.server")>()).sentryBuildOptions,
+vi.mock("./sentry.build", async (importOriginal) => ({
+  sentryBuildOptions: (await importOriginal<typeof import("./sentry.build")>()).sentryBuildOptions,
   sourceMapUploadProblems: () => [],
 }));
+// pack:sentry:end
 
 const serverEnv = {
   appEnv: "preview",
@@ -38,7 +42,7 @@ const serverEnv = {
   stripeCustomDomain: null,
   devMcpServer: false,
   analytics: { mode: "disabled", enabled: false, host: "https://us.i.posthog.com" }, // pack:posthog
-  errorReporting: { mode: "disabled", enabled: false, dsn: "", tracesSampleRate: 0 },
+  errorReporting: { mode: "disabled", enabled: false, dsn: "", tracesSampleRate: 0 }, // pack:sentry
 };
 
 async function configFor(env: object, phase: string = PHASE_PRODUCTION_BUILD) {
@@ -228,6 +232,7 @@ describe("Next.js's MCP endpoint in next dev", () => {
   });
 });
 
+// pack:sentry:start
 /**
  * ADR-0004 §11: browser events go straight to Sentry. `tunnelRoute` makes Sentry add a same-origin rewrite that
  * forwards every header, so the relay would receive the visitor's cookies, Clerk's session cookie included.
@@ -256,6 +261,7 @@ describe("the telemetry relay (ADR-0004 §11)", () => {
     ).toBeFalsy();
   });
 });
+// pack:sentry:end
 
 /**
  * SEC-02: what every response carries. The policy's own content is csp.test.ts; this is the wiring around it
@@ -271,18 +277,18 @@ describe("the security headers (SEC-02)", () => {
 
   const clerkPublishableKey = `pk_test_${btoa("example-app.clerk.accounts.dev$")}`;
   const POSTHOG = "https://eu.i.posthog.com"; // pack:posthog
-  const DSN = "https://public@o123.ingest.de.sentry.io/456";
+  const DSN = "https://public@o123.ingest.de.sentry.io/456"; // pack:sentry
   const withTelemetry = {
     ...serverEnv,
     clerkPublishableKey,
     analytics: { mode: "enabled", enabled: true, host: POSTHOG }, // pack:posthog
-    errorReporting: { mode: "enabled", enabled: true, dsn: DSN, tracesSampleRate: 0 },
+    errorReporting: { mode: "enabled", enabled: true, dsn: DSN, tracesSampleRate: 0 }, // pack:sentry
   };
   // Switched off, with the settings still in place: a policy built from them anyway would let their hosts in.
   const withoutTelemetry = {
     ...withTelemetry,
     analytics: { mode: "disabled", enabled: false, host: POSTHOG }, // pack:posthog
-    errorReporting: { mode: "disabled", enabled: false, dsn: DSN, tracesSampleRate: 0 },
+    errorReporting: { mode: "disabled", enabled: false, dsn: DSN, tracesSampleRate: 0 }, // pack:sentry
   };
 
   /** The headers of a build in `mode`, by name; every path gets the same set. */
@@ -350,7 +356,7 @@ describe("the security headers (SEC-02)", () => {
   /** What the policy is built from when every telemetry provider is configured and switched on. */
   const telemetryInput = {
     posthogHost: POSTHOG, // pack:posthog
-    sentryDsn: DSN,
+    sentryDsn: DSN, // pack:sentry
   };
   it.each([
     ["a production build with every telemetry provider", "production", withTelemetry, telemetryInput, false],
@@ -374,6 +380,7 @@ describe("the security headers (SEC-02)", () => {
   );
 });
 
+// pack:sentry:start
 /**
  * ADR-0004 §25: with a source-map upload token the plugin also creates and finalizes the release, and by default
  * runs `sentry release set-commits`, which sends the repository and commit IDs of the build (and, with a
@@ -400,6 +407,7 @@ describe("the release the build creates in Sentry (ADR-0004 §25)", () => {
     ).toBe(false);
   });
 });
+// pack:sentry:end
 
 /**
  * `pnpm build:check` is the account-free build CI runs and a fresh clone can run: it must not change with the

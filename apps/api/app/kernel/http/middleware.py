@@ -14,7 +14,7 @@ from anyio.lowlevel import RunVar
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.kernel.http.problem import PayloadTooLargeError, internal_error_response, payload_too_large_response
-from app.kernel.infrastructure.observability import tag_transaction
+from app.kernel.infrastructure.sentry import tag_transaction  # pack:sentry
 from app.kernel.request_context import RequestTelemetry, request_id_var, request_telemetry_var
 
 logger = logging.getLogger("app.access")
@@ -146,7 +146,10 @@ class RequestContextMiddleware:
             )
             if telemetry.unsent_telemetry and self._flush_telemetry is not None:
                 await self._flush(self._flush_telemetry)
-            tag_transaction()  # Sentry ends the request's transaction after the resets below, outside this middleware
+            # pack:sentry:start
+            # Sentry ends the request's transaction after the resets below, outside this middleware.
+            tag_transaction()
+            # pack:sentry:end
             request_telemetry_var.reset(telemetry_token)
             request_id_var.reset(token)
 

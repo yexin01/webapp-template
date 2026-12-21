@@ -7,7 +7,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 - **Supabase/PostgreSQL** with forced row-level security
 - **Resend** transactional email <!-- pack:resend -->
 - **PostHog** analytics <!-- pack:posthog -->
-- **Sentry** error monitoring
+- **Sentry** error monitoring <!-- pack:sentry -->
 - a provider-agnostic **LLM** connectivity check <!-- pack:llm -->
 
 It is secure by default: every API operation is authorized on the server, tenants are isolated by the database as well as the application, and Pro access is granted only from verified Stripe data. Subscriptions belong to individuals: a user's Pro plan covers their own actions in every workspace they belong to and is never shared ([ADR-0002](dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)). A minimal UI exercises every integration, including an **Integrations** page (`/integrations`) that shows each service's mode and runs a live check against it.

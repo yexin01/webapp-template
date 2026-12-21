@@ -63,11 +63,7 @@ describe("import boundaries", { timeout: 30_000 }, () => {
       "../billing/plan-badge",
     ],
     ["a route deep-imports a feature", "src/app/probe/page.tsx", "@/features/billing/billing-panel"],
-    [
-      "a root file deep-imports a feature",
-      "src/instrumentation-client.ts",
-      "@/features/integrations/browser-checks",
-    ],
+    ["a root file deep-imports a feature", "src/proxy.ts", "@/features/integrations/browser-checks"],
     ["an e2e test deep-imports a feature", "e2e/pages.spec.ts", "@/features/billing/paywall"],
     ["lib imports a feature, even its index", "src/lib/probe.ts", "@/features/billing"],
     ["lib imports ui", "src/lib/probe.ts", "@/ui/state-views"],
@@ -87,7 +83,7 @@ describe("import boundaries", { timeout: 30_000 }, () => {
     ],
     ["a feature uses its own internals", "src/features/billing/probe.ts", "./paywall"],
     ["a route uses a feature's public index", "src/app/probe/page.tsx", "@/features/billing"],
-    ["a root file uses a feature's public index", "src/instrumentation-client.ts", "@/features/integrations"],
+    ["a root file uses a feature's public index", "src/proxy.ts", "@/features/integrations"],
     ["a route uses ui", "src/app/probe/page.tsx", "@/ui/state-views"],
     ["a feature uses ui", "src/features/billing/probe.ts", "@/ui/state-views"],
     ["ui uses lib", "src/ui/probe.tsx", "@/lib/api/errors"],
@@ -676,7 +672,7 @@ describe("the guards' exceptions for tests and test tooling", { timeout: 30_000 
     });
 
     it("gives application code nothing of it", async () => {
-      for (const file of [...applicationCode, "src/instrumentation-client.ts"]) {
+      for (const file of [...applicationCode, "src/proxy.ts"]) {
         expect(
           await guardErrors(
             file,
@@ -734,7 +730,6 @@ describe("the guards' exceptions for tests and test tooling", { timeout: 30_000 
   // Files every app has: a provider's own tests that need an exception are linted by a test that goes with them.
   it("leaves the files that needed them with no error under the guards", async () => {
     const files = [
-      "src/sentry-config.test.ts",
       "src/lib/env-cases.test.ts",
       "src/lib/env-example.test.ts",
       "src/lib/env-example-parity.test.ts",

@@ -26,13 +26,12 @@ from sentry_sdk.transport import Transport
 
 from app.kernel.errors import DependencyUnavailableError
 from app.kernel.http.app import build_fastapi
-from app.kernel.infrastructure import observability
-from app.kernel.infrastructure.observability import (
+from app.kernel.infrastructure import sentry as adapter
+from app.kernel.infrastructure.observability import ErrorThrottle, report_server_error
+from app.kernel.infrastructure.sentry import (
     LOG_EVENT_INTERVAL_SECONDS,
-    ErrorThrottle,
     SentryErrorReporter,
     before_send,
-    report_server_error,
     sentry_options,
 )
 from app.kernel.request_context import RequestTelemetry, request_telemetry_var
@@ -75,7 +74,7 @@ def stop() -> None:
 def sentry(monkeypatch: pytest.MonkeyPatch) -> Iterator[Sentry]:
     """The production options, except that the log-event throttle reads a clock the test moves."""
     now = [1_000.0]
-    monkeypatch.setattr(observability, "_server_errors", ErrorThrottle(60.0, 256, lambda: now[0]))
+    monkeypatch.setattr(adapter, "_server_errors", ErrorThrottle(60.0, 256, lambda: now[0]))
     options = sentry_options(make_settings(error_reporting_mode="sandbox", sentry_dsn=DSN))
     options["before_send"] = before_send(ErrorThrottle(LOG_EVENT_INTERVAL_SECONDS, 256, lambda: now[0]))
     transport = _Capture()
@@ -325,7 +324,7 @@ def test_the_production_hook_sends_a_repeat_once_a_minute_and_remembers_256_call
             built.append((interval_seconds, max_keys))
             super().__init__(interval_seconds, max_keys, lambda: now[0])
 
-    monkeypatch.setattr(observability, "ErrorThrottle", OnTheTestsClock)
+    monkeypatch.setattr(adapter, "ErrorThrottle", OnTheTestsClock)
     hook = sentry_options(make_settings(error_reporting_mode="sandbox", sentry_dsn=DSN))["before_send"]
     assert built == [(60.0, 256)]  # the minute and the bound operators are told about
 

@@ -23,7 +23,7 @@ from starlette.middleware import Middleware
 import app.modules as module_packages
 from app.kernel.application.job_guard import JobGuard
 from app.kernel.application.outbox import OutboxDispatcher
-from app.kernel.application.probes import DatabaseProbe, ErrorReportingProbe
+from app.kernel.application.probes import DatabaseProbe
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationProbe
@@ -38,20 +38,24 @@ from app.kernel.http.csp_reports import build_csp_report_router
 from app.kernel.http.request_scope import AfterResponseDispatch, note_recorded_event, request_transaction
 from app.kernel.http.routes import build_health_router, build_jobs_router
 from app.kernel.infrastructure.clock import SystemClock
-from app.kernel.infrastructure.config import AppEnv, Mode, requires_restricted_login_role
+from app.kernel.infrastructure.config import AppEnv, requires_restricted_login_role
 from app.kernel.infrastructure.db import REQUEST_THREADS, Database, PgTransactions
-from app.kernel.infrastructure.integrations import describe_database, describe_error_reporting
+from app.kernel.infrastructure.integrations import describe_database
 from app.kernel.infrastructure.migrations import with_tls_default
 from app.kernel.infrastructure.observability import (
     AnalyticsEvents,
     NoopAnalytics,
     NoopErrorReporter,
-    SentryErrorReporter,
     configure_logging,
     flush_telemetry,
-    init_error_reporting,
 )
 from app.kernel.infrastructure.posthog import AnalyticsProbe, describe_analytics, posthog_analytics  # pack:posthog
+from app.kernel.infrastructure.sentry import (  # pack:sentry
+    ErrorReportingProbe,  # pack:sentry
+    describe_error_reporting,  # pack:sentry
+    init_error_reporting,  # pack:sentry
+    sentry_error_reporter,  # pack:sentry
+)  # pack:sentry
 from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.jobs import TIME_BUDGET_SECONDS, Job, JobRegistry
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
@@ -120,7 +124,7 @@ class Container:
             ),
             *(probe for contribution in self.module_contributions() for probe in contribution.probes),
             AnalyticsProbe(describe_analytics(self.settings), self.kernel.analytics),  # pack:posthog
-            ErrorReportingProbe(describe_error_reporting(self.settings), self.kernel.error_reporter),
+            ErrorReportingProbe(describe_error_reporting(self.settings), self.kernel.error_reporter),  # pack:sentry
         ]
 
     @cached_property
@@ -447,7 +451,7 @@ def bootstrap(settings: Settings | None = None) -> Container:
     """Load configuration (unless given, for the telemetry wire test), configure telemetry, and build the container."""
     settings = settings or load_settings()
     configure_logging(settings.log_level)
-    init_error_reporting(settings)
+    init_error_reporting(settings)  # pack:sentry
     return build_container(settings)
 
 
@@ -475,8 +479,9 @@ def _analytics(settings: Settings, events: AnalyticsEvents) -> Analytics:
 
 
 def _error_reporter(settings: Settings) -> ErrorReporter:
-    if settings.error_reporting_mode in (Mode.SANDBOX, Mode.LIVE):
-        return SentryErrorReporter()
+    """The error monitoring adapter's reporter while its settings switch it on, else one that sends nothing."""
+    if (reporter := sentry_error_reporter(settings)) is not None:  # pack:sentry
+        return reporter  # pack:sentry
     return NoopErrorReporter()
 
 

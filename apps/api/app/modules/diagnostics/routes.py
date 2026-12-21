@@ -52,7 +52,7 @@ class IntegrationCheck(BaseModel):
     summary: str
     latency_ms: int
     error_code: str | None
-    reference: str | None = Field(description="Provider reference for this run, such as a Sentry event ID")
+    reference: str | None = Field(description="Provider reference for this run, such as an event ID")
 
     @classmethod
     def from_result(cls, result: CheckResult) -> Self:

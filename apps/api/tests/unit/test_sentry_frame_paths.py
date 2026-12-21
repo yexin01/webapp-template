@@ -28,9 +28,9 @@ import sentry_sdk
 from sentry_sdk.envelope import Envelope
 from sentry_sdk.transport import Transport
 
-from app.kernel.infrastructure import observability
+from app.kernel.infrastructure import sentry as adapter
 from app.kernel.infrastructure.config import REPO_ROOT
-from app.kernel.infrastructure.observability import sentry_options
+from app.kernel.infrastructure.sentry import sentry_options
 from tests.conftest import make_settings
 
 DSN = "https://public@o0.ingest.example/0"
@@ -93,9 +93,9 @@ def capture_through(*calls: Callable[[Callable[[], object]], object]) -> None:
 def test_the_frame_root_is_the_repository_in_a_checkout() -> None:
     """Tests run in a checkout, so the root is the repository's; a deployed bundle has none and uses its own root."""
     assert REPO_ROOT is not None
-    root = observability._FRAME_ROOT
+    root = adapter._FRAME_ROOT
     assert root == f"{REPO_ROOT}{os.sep}"
-    assert observability._FRAME_PREFIX == "", "a path relative to the repository starts with the API's folder already"
+    assert adapter._FRAME_PREFIX == "", "a path relative to the repository starts with the API's folder already"
 
 
 @pytest.mark.parametrize(
@@ -126,14 +126,14 @@ def test_the_frame_root_is_the_repository_in_a_checkout() -> None:
     ],
 )
 def test_a_frame_path_keeps_no_home_folder(monkeypatch: pytest.MonkeyPatch, path: str, kept: str | None) -> None:
-    monkeypatch.setattr(observability, "_FRAME_ROOT", f"{CHECKOUT}/")
-    assert observability._frame_path(path) == kept
+    monkeypatch.setattr(adapter, "_FRAME_ROOT", f"{CHECKOUT}/")
+    assert adapter._frame_path(path) == kept
 
 
 def test_the_frames_of_an_error_carry_no_home_folder(sentry: _Capture, monkeypatch: pytest.MonkeyPatch) -> None:
     """Through the SDK and the production hook: a checkout in a home folder, a dependency there, a script there with
     no module, and the standard library (wherever this interpreter keeps it)."""
-    monkeypatch.setattr(observability, "_FRAME_ROOT", f"{CHECKOUT}/")
+    monkeypatch.setattr(adapter, "_FRAME_ROOT", f"{CHECKOUT}/")
     capture_through(
         # The package of its module (app) is elsewhere: the SDK's filename falls back to the path without its "/".
         compiled_at(f"{CHECKOUT}/apps/api/app/kernel/fake_jobs.py", "app.kernel.fake_jobs"),
@@ -190,7 +190,7 @@ def test_a_code_path_that_is_not_normalized_keeps_no_home_folder(
     it takes that path as compiled: ``..``, ``.`` and doubled separators stay. Both are compared and rewritten
     normalized, so neither keeps the home folder, and ``..`` cannot climb back out of the repository or a package
     folder."""
-    monkeypatch.setattr(observability, "_FRAME_ROOT", f"{CHECKOUT}/")
+    monkeypatch.setattr(adapter, "_FRAME_ROOT", f"{CHECKOUT}/")
     capture_through(compiled_at(path, module))
     [event] = sentry.events
     assert HOME.lstrip("/") not in json.dumps(event)
@@ -215,7 +215,7 @@ def test_every_stack_trace_of_an_event_is_rewritten_once(monkeypatch: pytest.Mon
     """The logging integration puts a stack in ``threads``, and the event protocol has a top-level ``stacktrace``:
     each frame there loses its local variables and its home folder, as an exception's does. Scrubbing twice changes
     nothing more."""
-    monkeypatch.setattr(observability, "_FRAME_ROOT", f"{CHECKOUT}/")
+    monkeypatch.setattr(adapter, "_FRAME_ROOT", f"{CHECKOUT}/")
     hook = sentry_options(make_settings(error_reporting_mode="sandbox", sentry_dsn=DSN))["before_send"]
 
     def frames() -> dict[str, Any]:
@@ -253,16 +253,16 @@ def test_every_stack_trace_of_an_event_is_rewritten_once(monkeypatch: pytest.Mon
 
 def test_a_deployed_bundle_sends_paths_relative_to_its_own_root(monkeypatch: pytest.MonkeyPatch) -> None:
     """Without a repository (a deployed bundle holds index.py and app/ at its root), the root is the bundle's."""
-    monkeypatch.setattr(observability, "REPO_ROOT", None)
-    assert observability._frame_root() == f"{Path(observability.__file__).absolute().parents[3]}{os.sep}"
-    assert observability._frame_prefix() == "apps/api/", "a deployed path starts where a checkout's does"
-    monkeypatch.setattr(observability, "REPO_ROOT", Path("/"))
-    assert observability._frame_root() is None, "the filesystem root holds every home folder"
+    monkeypatch.setattr(adapter, "REPO_ROOT", None)
+    assert adapter._frame_root() == f"{Path(adapter.__file__).absolute().parents[3]}{os.sep}"
+    assert adapter._frame_prefix() == "apps/api/", "a deployed path starts where a checkout's does"
+    monkeypatch.setattr(adapter, "REPO_ROOT", Path("/"))
+    assert adapter._frame_root() is None, "the filesystem root holds every home folder"
     # Normalized, as the frame paths compared with it are.
-    monkeypatch.setattr(observability, "REPO_ROOT", Path(f"{CHECKOUT}/apps/.."))
-    assert observability._frame_root() == f"{CHECKOUT}/"
-    monkeypatch.setattr(observability, "REPO_ROOT", Path("/srv/.."))
-    assert observability._frame_root() is None
+    monkeypatch.setattr(adapter, "REPO_ROOT", Path(f"{CHECKOUT}/apps/.."))
+    assert adapter._frame_root() == f"{CHECKOUT}/"
+    monkeypatch.setattr(adapter, "REPO_ROOT", Path("/srv/.."))
+    assert adapter._frame_root() is None
 
 
 @pytest.mark.parametrize(
@@ -339,8 +339,8 @@ def test_a_filename_that_names_a_home_folder_gets_the_rewrite_of_abs_path(
     ``abs_path`` gets, or keeps the file's name. The SDK makes one when the code's own path is in a home folder and
     differs from ``abs_path`` (compiled to ``.pyc``, compiled under a relative path). The path relative to a module's
     package stays, even for a package named like a home folder's parent."""
-    monkeypatch.setattr(observability, "_FRAME_ROOT", f"{CHECKOUT}/")
-    monkeypatch.setattr(observability, "_HOME_FOLDER", "/var/lib/example/")
+    monkeypatch.setattr(adapter, "_FRAME_ROOT", f"{CHECKOUT}/")
+    monkeypatch.setattr(adapter, "_HOME_FOLDER", "/var/lib/example/")
     sentry_sdk.capture_event({"level": "error", "threads": {"values": [{"stacktrace": {"frames": [dict(frame)]}}]}})
     sentry_sdk.flush(timeout=2)
     [event] = sentry.events
@@ -348,7 +348,7 @@ def test_a_filename_that_names_a_home_folder_gets_the_rewrite_of_abs_path(
     [scrubbed] = event["threads"]["values"][0]["stacktrace"]["frames"]
     assert (scrubbed.get("abs_path"), scrubbed["filename"]) == sent
     again = copy.deepcopy(scrubbed)
-    observability._scrub_frame_paths(again)
+    adapter._scrub_frame_paths(again)
     assert again == scrubbed, "a frame rewritten once stays as it is"
 
 
@@ -400,8 +400,8 @@ def test_an_absolute_filename_gets_the_rewrite_of_abs_path(
     folder and when it is not ``abs_path`` (decided by the owner on 2026-12-16): it says where the machine keeps the
     file. The SDK makes one of the code's own path when the module's package is not imported, minus the ``c`` of a
     ``.pyc``."""
-    monkeypatch.setattr(observability, "_FRAME_ROOT", f"{SERVER_CHECKOUT}/")
-    monkeypatch.setattr(observability, "_HOME_FOLDER", "/var/lib/example/")
+    monkeypatch.setattr(adapter, "_FRAME_ROOT", f"{SERVER_CHECKOUT}/")
+    monkeypatch.setattr(adapter, "_HOME_FOLDER", "/var/lib/example/")
     sentry_sdk.capture_event({"level": "error", "threads": {"values": [{"stacktrace": {"frames": [dict(frame)]}}]}})
     sentry_sdk.flush(timeout=2)
     [event] = sentry.events
@@ -409,7 +409,7 @@ def test_an_absolute_filename_gets_the_rewrite_of_abs_path(
     assert (scrubbed.get("abs_path"), scrubbed["filename"]) == sent
     assert not any(os.path.isabs(path) for path in (scrubbed.get("abs_path", ""), scrubbed["filename"]))
     again = copy.deepcopy(scrubbed)
-    observability._scrub_frame_paths(again)
+    adapter._scrub_frame_paths(again)
     assert again == scrubbed, "a frame rewritten once stays as it is"
 
 
@@ -418,8 +418,8 @@ def test_an_absolute_filename_the_sdk_makes_keeps_the_files_name_only(
 ) -> None:
     """Through the SDK: code compiled to a ``.pyc`` outside every home folder, in a package that is not imported. The
     SDK's ``filename`` is then the code's absolute path without the ``c``, which is not ``abs_path``."""
-    monkeypatch.setattr(observability, "_FRAME_ROOT", f"{CHECKOUT}/")
-    monkeypatch.setattr(observability, "_HOME_FOLDER", "/var/lib/example/")
+    monkeypatch.setattr(adapter, "_FRAME_ROOT", f"{CHECKOUT}/")
+    monkeypatch.setattr(adapter, "_HOME_FOLDER", "/var/lib/example/")
     assert "fakeabsolute" not in sys.modules
     capture_through(compiled_at("/opt/tools/fakeabsolute/fake_tool.pyc", "fakeabsolute.fake_tool"))
     [event] = sentry.events
@@ -447,8 +447,8 @@ def test_a_filename_that_is_abs_path_without_its_separator_gets_the_rewrite_of_a
     SDK's ``filename`` falls back to the code's path without its leading separator. That is ``abs_path`` (compared
     normalized), which says where the machine keeps the file as an absolute ``filename`` does: it gets the same
     rewrite, or keeps the file's name."""
-    monkeypatch.setattr(observability, "_FRAME_ROOT", f"{SERVER_CHECKOUT}/")
-    monkeypatch.setattr(observability, "_HOME_FOLDER", "/var/lib/example/")
+    monkeypatch.setattr(adapter, "_FRAME_ROOT", f"{SERVER_CHECKOUT}/")
+    monkeypatch.setattr(adapter, "_HOME_FOLDER", "/var/lib/example/")
     capture_through(compiled_at(path, "app.kernel.fake_runner"))
     [event] = sentry.events
     [frame] = [frame for frame in frames_of(event) if frame["function"] == "call"]
@@ -469,7 +469,7 @@ def test_code_compiled_in_a_home_folder_keeps_it_out_of_its_filename(
     """Through the SDK: the code's own path differs from the ``abs_path`` the SDK makes of it (which loses its ``c``,
     or becomes absolute in the working directory), so ``filename``, the code's path without its leading separator,
     is not ``abs_path``'s: it names the home folder all the same, and is rewritten."""
-    monkeypatch.setattr(observability, "_FRAME_ROOT", f"{CHECKOUT}/")
+    monkeypatch.setattr(adapter, "_FRAME_ROOT", f"{CHECKOUT}/")
     capture_through(compiled_at(path, module))
     [event] = sentry.events
     assert HOME.lstrip("/") not in json.dumps(event)
@@ -481,26 +481,26 @@ def test_code_compiled_in_a_home_folder_keeps_it_out_of_its_filename(
 def test_the_home_folder_is_the_accounts_own(monkeypatch: pytest.MonkeyPatch) -> None:
     """Normalized, with a separator at its end; none where there is none to find, or where it is the filesystem's root,
     which holds everything."""
-    assert observability._home_folder() == observability._HOME_FOLDER
+    assert adapter._home_folder() == adapter._HOME_FOLDER
     monkeypatch.setattr(Path, "home", classmethod(lambda _cls: Path("/var/lib/example/../example")))
-    assert observability._home_folder() == "/var/lib/example/"
+    assert adapter._home_folder() == "/var/lib/example/"
     monkeypatch.setattr(Path, "home", classmethod(lambda _cls: Path("/")))
-    assert observability._home_folder() is None
+    assert adapter._home_folder() is None
 
     def no_home(_cls: type[Path]) -> Path:
         raise RuntimeError("Could not determine home directory.")
 
     monkeypatch.setattr(Path, "home", classmethod(no_home))
-    assert observability._home_folder() is None
+    assert adapter._home_folder() is None
 
 
 def test_the_api_folder_is_the_api_services_root() -> None:
     """A deployed bundle's root is the API service's root (vercel.json), which is this folder of the repository."""
     assert REPO_ROOT is not None
     config = json.loads((REPO_ROOT / "vercel.json").read_text(encoding="utf-8"))
-    assert config["services"]["api"]["root"] == observability.API_FOLDER
-    api = Path(observability.__file__).absolute().parents[3]
-    assert api.relative_to(REPO_ROOT).as_posix() == observability.API_FOLDER
+    assert config["services"]["api"]["root"] == adapter.API_FOLDER
+    api = Path(adapter.__file__).absolute().parents[3]
+    assert api.relative_to(REPO_ROOT).as_posix() == adapter.API_FOLDER
 
 
 @pytest.mark.parametrize(
@@ -525,9 +525,9 @@ def test_a_deployed_frame_path_starts_with_the_api_folder(
 ) -> None:
     """In a deployed bundle (root ``/var/task``), a file under the root is sent as the API's folder in the repository
     followed by its path from the root: the path a checkout sends for the same file."""
-    monkeypatch.setattr(observability, "_FRAME_ROOT", "/var/task/")
-    monkeypatch.setattr(observability, "_FRAME_PREFIX", "apps/api/")
-    assert observability._frame_path(path) == kept
+    monkeypatch.setattr(adapter, "_FRAME_ROOT", "/var/task/")
+    monkeypatch.setattr(adapter, "_FRAME_PREFIX", "apps/api/")
+    assert adapter._frame_path(path) == kept
 
 
 # Raises in the API's code, called from a dependency the bundle carries, and prints what Sentry was sent.
@@ -537,7 +537,7 @@ sys.path.insert(0, VENDOR)  # as the runtime's entry point does for the bundled 
 import fakevendor
 import sentry_sdk
 from sentry_sdk.transport import Transport
-from app.kernel.infrastructure import config, observability
+from app.kernel.infrastructure import config, sentry
 from app.settings import load_settings
 
 class Capture(Transport):
@@ -548,10 +548,10 @@ class Capture(Transport):
         self.events += [item.payload.json for item in envelope.items if item.type == "event"]
 
 transport = Capture()
-options = observability.sentry_options(load_settings())
+options = sentry.sentry_options(load_settings())
 sentry_sdk.init(**options, transport=transport, default_integrations=False, integrations=[])
 try:
-    fakevendor.call(lambda: observability.sentry_options(None))
+    fakevendor.call(lambda: sentry.sentry_options(None))
 except AttributeError as error:
     sentry_sdk.capture_exception(error)
 sentry_sdk.flush(timeout=2)
@@ -563,7 +563,7 @@ def test_a_deployed_bundle_sends_the_paths_a_checkout_sends(tmp_path: Path) -> N
     """The API copied as ``vercel build`` lays it out (``index.py``, ``app/`` and the bundled dependencies at the
     function's root, no repository around it), with the production options: a frame of the API's code is sent as a
     checkout sends it, and nothing of the bundle's own location is sent."""
-    api = Path(observability.__file__).absolute().parents[3]
+    api = Path(adapter.__file__).absolute().parents[3]
     task = tmp_path / "var" / "task"
     shutil.copytree(api / "app", task / "app", ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copy2(api / "index.py", task / "index.py")
@@ -594,7 +594,7 @@ def test_a_deployed_bundle_sends_the_paths_a_checkout_sends(tmp_path: Path) -> N
     assert str(tmp_path) not in json.dumps(event)
     paths = {frame.get("module"): frame.get("abs_path") for frame in frames_of(event)}
     assert REPO_ROOT is not None
-    checkout = Path(observability.__file__).absolute().relative_to(REPO_ROOT).as_posix()
-    assert checkout == "apps/api/app/kernel/infrastructure/observability.py"
-    assert paths["app.kernel.infrastructure.observability"] == checkout
+    checkout = Path(adapter.__file__).absolute().relative_to(REPO_ROOT).as_posix()
+    assert checkout == "apps/api/app/kernel/infrastructure/sentry.py"
+    assert paths["app.kernel.infrastructure.sentry"] == checkout
     assert paths["fakevendor"] == "apps/api/_vendor/fakevendor/__init__.py"

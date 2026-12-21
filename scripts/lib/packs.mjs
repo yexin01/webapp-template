@@ -44,7 +44,52 @@ export const PACKS = [
     job: "Error monitoring",
     provider: "Sentry",
     keys: "SENTRY_DSN, NEXT_PUBLIC_SENTRY_DSN",
-    identifiers: /sentry/i,
+    // The API's adapter (options, scrubbers, reporter, probe and the hooks it adds to the kernel's), the browser SDK's
+    // start, scrubbers, server configuration and build options, its card on /integrations, and their tests. The
+    // error-reporting port, NoopErrorReporter, the hooks' registries, the logs' redaction and reportError stay in every app.
+    owns: [
+      "apps/api/app/kernel/infrastructure/sentry.py",
+      "apps/api/tests/unit/test_sentry_tracing.py",
+      "apps/api/tests/unit/test_sentry_frame_paths.py",
+      "apps/api/tests/unit/test_sentry_release.py",
+      "apps/api/tests/unit/test_sentry_flush.py",
+      "apps/api/tests/unit/test_sentry_scrubbing.py",
+      "apps/api/tests/unit/test_sentry_reporter.py",
+      "apps/api/tests/unit/test_sentry_settings.py",
+      "apps/api/tests/unit/test_log_event_throttle.py",
+      "apps/api/tests/unit/test_server_error_reporting.py",
+      "apps/api/tests/integration/test_sentry_check.py",
+      "apps/api/tests/integration/test_sentry_request_ids.py",
+      "apps/web/src/instrumentation-client.ts",
+      "apps/web/src/sentry.*.ts",
+      "apps/web/src/sentry-canary.test.ts",
+      "apps/web/src/sentry-config.test.ts",
+      "apps/web/src/sentry-guards.test.ts",
+      "apps/web/src/lib/sentry-browser.ts",
+      "apps/web/src/lib/sentry-reporting.ts",
+      "apps/web/src/lib/sentry-reporting.test.ts",
+      "apps/web/src/lib/sentry-scrub.ts",
+      "apps/web/src/lib/sentry-scrub.test.ts",
+      "apps/web/src/features/integrations/sentry-check.tsx",
+      "apps/web/src/features/integrations/sentry-check.test.tsx",
+    ],
+    npm: [{ dir: "apps/web", packages: ["@sentry/nextjs"] }],
+    python: ["sentry-sdk"],
+    // Every case runs with ERROR_REPORTING_MODE set: a deployment must name each mode, and the API refuses one it
+    // lacks. The cases of Sentry's own settings go with it.
+    edits: [
+      { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["ERROR_REPORTING_MODE"] },
+      { file: "packages/contracts/config-cases.json", op: "deleteWhere", at: ["cases"], match: { pack: "sentry" } },
+      // The floor for a dependency of Sentry's bundler plugin, which nothing else installs.
+      { file: "package.json", op: "deleteKeys", at: ["pnpm", "overrides"], keys: ["@sentry/bundler-plugins>glob"] },
+    ],
+    // Sentry by name (`sentry_sdk`, `@sentry/nextjs`, `SENTRY_*`, `withSentryConfig`), its mode and the error-reporting
+    // integration of /integrations (`ERROR_REPORTING_MODE`, `errorReporting`, `IntegrationKey.ERROR_REPORTING`, the probe),
+    // the browser SDK's start and checks, the pack's files, and the names only its scrubbers and tracing use. Never the
+    // error-reporting port that every app keeps (`ErrorReporter`, `NoopErrorReporter`, `reportError` in
+    // lib/error-reporting.ts, `report_server_error`), nor the server's instrumentation, which a lint guard names.
+    identifiers:
+      /sentry|error_?reporting|\bIntegrationTestError\b|instrumentation-client|\bonRouterTransitionStart\b|\bonRequestError\b|\bsendTestError\b|\bTestErrorResult\b|\bprepareReport\b|\bsourceMapUploadProblems\b|\btag_transaction\b|\btransaction_tag_failed\b|traces_?sample_?rate|\bscrub_(?:event|transaction|breadcrumb)\b/i,
   }),
   pack({
     name: "posthog",
@@ -197,7 +242,7 @@ export const ALLOW = [
   { path: ".gitleaksignore", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
   { path: "scripts/check-secret-scan.mjs", packs: ["resend", "posthog"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
   { path: "scripts/tests/check-secret-scan.test.mjs", packs: ["resend", "posthog"], reason: "the test of the secret rules' self-test, which every app keeps" },
-  { path: "apps/web/src/boundaries.test.ts", packs: ["posthog"], reason: "it tests eslint.guards.mjs, whose posthog-js guard every app keeps" },
+  { path: "apps/web/src/boundaries.test.ts", packs: ["posthog", "sentry"], reason: "it tests eslint.guards.mjs, whose posthog-js guard and src/sentry.*.ts server files every app keeps" },
   { path: "pnpm-lock.yaml", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/api/uv.lock", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "packages/contracts/openapi.json", packs: "*", reason: "generated; regenerated after a removal" },

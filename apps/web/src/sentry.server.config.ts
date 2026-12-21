@@ -7,7 +7,7 @@ import {
   scrubEvent,
   scrubSpan,
   scrubTraceContext,
-} from "./lib/redact";
+} from "./lib/sentry-scrub";
 import { repositoryRoot, withoutHomePaths } from "./sentry.frames";
 import {
   unmatchedEvent,

@@ -60,8 +60,9 @@ def _naming_failures(name: str, run: Callable[[], JobSummary]) -> Callable[[], J
                 extra["error_code"] = error.code
             # A WARNING, not an ERROR: the caller reports the exception itself, once (the HTTP middleware's
             # ``unhandled_exception``, or the command line's traceback). An ERROR record would make a second
-            # Sentry event, since the job runs in a worker thread whose context the SDK's de-duplication does
-            # not share. Only the type and code are named: the exception's text may hold what the job handled.
+            # event at an error monitor that reports ERROR records, since the job runs in a worker thread whose
+            # context its SDK's de-duplication does not share. Only the type and code are named: the exception's
+            # text may hold what the job handled.
             logger.warning("job_failed", extra=extra)
             raise
 

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from app.kernel.infrastructure.observability import sentry_options
+from app.kernel.infrastructure.sentry import sentry_options
 from tests.conftest import make_settings
 
 DSN = "https://public@o0.ingest.example/0"  # a placeholder; no client is created

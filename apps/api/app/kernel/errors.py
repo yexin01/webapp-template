@@ -20,7 +20,7 @@ from typing import ClassVar
 class DomainError(Exception):
     code = "INTERNAL_ERROR"
     default_message = "An unexpected error occurred."
-    # Not ``status_code``: Sentry's Starlette hook would then report every expected 503 itself.
+    # Not ``status_code``: an error monitor's Starlette hook would then report every expected 503 itself.
     status: ClassVar[int] = 500
 
     def __init_subclass__(cls, **kwargs: object) -> None:

@@ -55,8 +55,8 @@ _ENV_PREFIXES = (
     "LLM_",  # pack:llm
     "ANALYTICS_",  # pack:posthog
     "POSTHOG_",  # pack:posthog
-    "ERROR_REPORTING_",
-    "SENTRY_",
+    "ERROR_REPORTING_",  # pack:sentry
+    "SENTRY_",  # pack:sentry
     "VERCEL_GIT_COMMIT_SHA",
     "VERCEL_ENV",
     "VERCEL_URL",
@@ -673,7 +673,7 @@ def make_settings(**overrides: Any) -> Settings:
         "llm_mode": "mock",  # pack:llm
         "email_mode": "mock",  # pack:resend
         "analytics_mode": "disabled",  # pack:posthog
-        "error_reporting_mode": "disabled",
+        "error_reporting_mode": "disabled",  # pack:sentry
     }
     values.update(overrides)
     return load_settings(**values)

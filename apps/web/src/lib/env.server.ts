@@ -31,8 +31,8 @@ export const SERVER_VARIABLES = [
   "API_ORIGIN",
   "NEXT_DEV_MCP_ENABLED",
   "ANALYTICS_MODE", // pack:posthog
-  "ERROR_REPORTING_MODE",
-  "SENTRY_TRACES_SAMPLE_RATE",
+  "ERROR_REPORTING_MODE", // pack:sentry
+  "SENTRY_TRACES_SAMPLE_RATE", // pack:sentry
   "CLERK_SECRET_KEY",
   "CLERK_JWT_KEY",
   "STRIPE_CUSTOM_DOMAIN",
@@ -78,7 +78,7 @@ export type ServerEnv = Readonly<{
    */
   devMcpServer: boolean;
   analytics: Readonly<{ mode: TelemetryMode; enabled: boolean; host: string }>; // pack:posthog
-  errorReporting: Readonly<{ mode: TelemetryMode; enabled: boolean; dsn: string; tracesSampleRate: number }>;
+  errorReporting: Readonly<{ mode: TelemetryMode; enabled: boolean; dsn: string; tracesSampleRate: number }>; // pack:sentry
 }>;
 
 export type LoadOptions = {
@@ -123,14 +123,9 @@ function isHttpUrl(value: string): boolean {
  * into the /api/v1 rewrite destination, so they are rejected, not dropped.
  */
 function httpOrigin(value: string): string | null {
-  if (/[?#]/.test(value)) return null;
-  try {
-    const url = new URL(value);
-    const http = url.protocol === "https:" || url.protocol === "http:";
-    return http && url.pathname === "/" && !url.username && !url.password ? url.origin : null;
-  } catch {
-    return null;
-  }
+  if (/[?#]/.test(value) || !isHttpUrl(value)) return null;
+  const url = new URL(value);
+  return url.pathname === "/" && !url.username && !url.password ? url.origin : null;
 }
 
 /** This machine (localhost, 127.0.0.0/8, or [::1]), where plain http never crosses a network. */
@@ -169,12 +164,19 @@ export function browserOrigin(value: string): string | null {
 /** A bare lowercase hostname with at least one dot: no scheme, port, path, or wildcard (like the API's check). */
 const HOSTNAME = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
+// pack:sentry:start
 /** A Sentry DSN is an http(s) URL whose user part is the project's public key. */
 function isSentryDsn(value: string): boolean {
   return isHttpUrl(value) && new URL(value).username.length > 0;
 }
+// pack:sentry:end
 
-function telemetryMode(
+/**
+ * A telemetry adapter's mode (ENV-02, ENV-03): disabled, sandbox, or live; disabled when unset, except in a
+ * deployment, which names each mode. Live only in production, and production never runs a sandbox. Each problem
+ * is added to `problems`, by name and never with the value.
+ */
+export function telemetryMode(
   name: string,
   raw: string | undefined,
   appEnv: AppEnv,
@@ -420,6 +422,7 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
   if (!isHttpUrl(posthogHost)) problems.push("NEXT_PUBLIC_POSTHOG_HOST must be an absolute http(s) URL");
   // pack:posthog:end
 
+  // pack:sentry:start
   const errorReportingMode = telemetryMode(
     "ERROR_REPORTING_MODE",
     source("ERROR_REPORTING_MODE"),
@@ -439,6 +442,7 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
   if (!/^\d*\.?\d+$/.test(rawRate) || !(tracesSampleRate >= 0 && tracesSampleRate <= 1)) {
     problems.push("SENTRY_TRACES_SAMPLE_RATE must be a number from 0 to 1");
   }
+  // pack:sentry:end
 
   if (problems.length || !apiOrigin) throw new ConfigError(problems);
   return Object.freeze({
@@ -450,50 +454,13 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
     stripeCustomDomain,
     devMcpServer: rawDevMcp === "true",
     analytics: Object.freeze({ mode: analyticsMode, enabled: analyticsEnabled, host: posthogHost }), // pack:posthog
+    // pack:sentry:start
     errorReporting: Object.freeze({
       mode: errorReportingMode,
       enabled: errorReportingEnabled,
       dsn,
       tracesSampleRate,
     }),
+    // pack:sentry:end
   });
-}
-
-/**
- * What source-map upload to Sentry needs, checked by `next build` only. SENTRY_AUTH_TOKEN,
- * SENTRY_ORG, and SENTRY_PROJECT come from the build environment (Vercel or CI), never from the
- * root .env, so they are not in SERVER_VARIABLES. Without a project, or without an organization
- * (an organization token, sntrys_..., carries its own), the plugin skips the upload with a
- * warning that `silent` would hide. Names only, never a value.
- */
-export function sourceMapUploadProblems(env: Source): string[] {
-  const token = env.SENTRY_AUTH_TOKEN?.trim();
-  if (!token) return [];
-  const problems: string[] = [];
-  if (!env.SENTRY_PROJECT?.trim()) {
-    problems.push("SENTRY_PROJECT (the web project's slug) is required when SENTRY_AUTH_TOKEN is set");
-  }
-  if (!env.SENTRY_ORG?.trim() && !token.startsWith("sntrys_")) {
-    problems.push("SENTRY_ORG is required unless SENTRY_AUTH_TOKEN is an organization token (sntrys_...)");
-  }
-  return problems;
-}
-
-/**
- * The build options for withSentryConfig. The plugin reads SENTRY_ORG and SENTRY_PROJECT itself.
- * It is silent only when no upload is configured: otherwise its warnings (a skipped upload) and
- * its upload errors and success line belong in the build log.
- *
- * With a token the plugin also creates and finalizes the release and, on Vercel, records its deploy.
- * Its default would also run `sentry release set-commits` (the repository and commit IDs of the
- * build); that is opt-in here: `release: { setCommits: { auto: true } }` turns it on (ADR-0004 §25).
- */
-export function sentryBuildOptions(env: Source) {
-  const upload = Boolean(env.SENTRY_AUTH_TOKEN?.trim());
-  return {
-    silent: !upload,
-    telemetry: false,
-    sourcemaps: { disable: !upload },
-    release: { setCommits: false },
-  } as const;
 }

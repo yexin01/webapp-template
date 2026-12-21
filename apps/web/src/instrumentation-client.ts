@@ -1,11 +1,11 @@
 import { publicEnv } from "./lib/env";
-import { startErrorReporting } from "./lib/error-reporting";
+import { startErrorReporting } from "./lib/sentry-reporting";
 
 type BrowserSdk = Awaited<ReturnType<typeof startErrorReporting>>;
 
 /**
  * The browser SDK is imported only while error reporting is enabled, so a deployment that has it off sends none of
- * Sentry's code to a browser (ADR-0005 §15). lib/error-reporting.ts starts it, with its options and hooks, once its chunk
+ * Sentry's code to a browser (ADR-0005 §15). lib/sentry-reporting.ts starts it, with its options and hooks, once its chunk
  * has loaded, a moment after the page. Until then the first errors the page raises are kept, at most this many, and
  * reported once it has started; its breadcrumbs, and the trace headers of /api/v1 requests, begin only then.
  */
@@ -59,7 +59,7 @@ async function startWithThePage(): Promise<void> {
 
 if (publicEnv.errorReporting.enabled) {
   // Best effort (OBS-06): an SDK that cannot be loaded or started reports nothing and breaks nothing. The next
-  // navigation tries again, and so do a boundary's report and the integrations check (lib/error-reporting.ts).
+  // navigation tries again, and so do a boundary's report and the integrations check (lib/sentry-reporting.ts).
   startWithThePage().catch(() => undefined);
 }
 

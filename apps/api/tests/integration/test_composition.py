@@ -64,5 +64,5 @@ def test_a_probe_contributed_by_any_module_is_listed(
         "email",  # pack:resend
         "llm",  # pack:llm
         "analytics",  # pack:posthog
-        "error_reporting",
+        "error_reporting",  # pack:sentry
     }

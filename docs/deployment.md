@@ -41,7 +41,9 @@ Vercel gives a deployment's build and its functions the project's variables for 
 
 **A change to a variable applies only to new deployments: redeploy after every change.** On Vercel a redeploy rebuilds the web app, which also refreshes the values the web build fixes (marked *baked* below). Opening the app at an origin that `APP_BASE_URL` and `CLERK_AUTHORIZED_PARTIES` do not name answers "This address is not set up for sign-in." (outside production it names the origin to add); the API logs `clerk_azp_refused` with the origin to add. The same names are tagged variable by variable in [`.env.example`](../.env.example).
 
-**Shared-environment consequence.** The web service's server processes receive the API's secrets, such as `DATABASE_URL`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `CLERK_WEBHOOK_SIGNING_SECRET` and `CRON_SECRET`; and the API function receives the web build's `SENTRY_AUTH_TOKEN`. The web app's code reads only its own variables (the local `.env` loader filters the rest), so "the web app holds no server secrets" (FE-02) holds in the code but not at the environment level. Mitigations: keep API-only secrets few; never put `MIGRATION_DATABASE_URL` or `API_DB_PASSWORD` in the Vercel project; and `pnpm test:vercel-build` builds the web service with canary values for every server-only variable and fails if one reaches the browser bundle. Every Vercel build of the web service runs the same scan, with the project's values, after `next build`, and fails on a finding ([What ships](#what-ships); NOT VERIFIED on the platform until the first preview). Accepting this is part of choosing the single-project topology.
+**Shared-environment consequence.** The web service's server processes receive the API's secrets, such as `DATABASE_URL`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `CLERK_WEBHOOK_SIGNING_SECRET` and `CRON_SECRET`.
+The API function receives the web build's `SENTRY_AUTH_TOKEN`. <!-- pack:sentry -->
+The web app's code reads only its own variables (the local `.env` loader filters the rest), so "the web app holds no server secrets" (FE-02) holds in the code but not at the environment level. Mitigations: keep API-only secrets few; never put `MIGRATION_DATABASE_URL` or `API_DB_PASSWORD` in the Vercel project; and `pnpm test:vercel-build` builds the web service with canary values for every server-only variable and fails if one reaches the browser bundle. Every Vercel build of the web service runs the same scan, with the project's values, after `next build`, and fails on a finding ([What ships](#what-ships); NOT VERIFIED on the platform until the first preview). Accepting this is part of choosing the single-project topology.
 
 Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = fixed when the web app is built. *Secret* = store as a secret variable; *public* = shipped in the browser bundle.
 
@@ -107,12 +109,12 @@ Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = f
 | `ANALYTICS_MODE` | web, api; baked | config | `disabled` or `sandbox` | `disabled` or `live` | <!-- pack:posthog -->
 | `NEXT_PUBLIC_POSTHOG_KEY` (API alias `POSTHOG_PROJECT_API_KEY`) | web, api; baked | public | Preview project token | Production project token | <!-- pack:posthog -->
 | `NEXT_PUBLIC_POSTHOG_HOST` (API alias `POSTHOG_HOST`) | web, api; baked | public | Optional | Optional | <!-- pack:posthog -->
-| `ERROR_REPORTING_MODE` | web, api; baked | config | `disabled` or `sandbox` | `disabled` or `live` |
-| `SENTRY_DSN` | api | config | API project DSN | API project DSN |
-| `NEXT_PUBLIC_SENTRY_DSN` | web; baked | public | Web project DSN | Web project DSN |
-| `SENTRY_TRACES_SAMPLE_RATE` | web, api | config | Optional | Optional |
-| `SENTRY_RELEASE` (alias `VERCEL_GIT_COMMIT_SHA`, set by Vercel) | api | config | Leave unset | Leave unset |
-| `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | web build | secret, config, config | Optional | Source maps upload only with all that apply ([Sentry](integrations.md#sentry)) |
+| `ERROR_REPORTING_MODE` | web, api; baked | config | `disabled` or `sandbox` | `disabled` or `live` | <!-- pack:sentry -->
+| `SENTRY_DSN` | api | config | API project DSN | API project DSN | <!-- pack:sentry -->
+| `NEXT_PUBLIC_SENTRY_DSN` | web; baked | public | Web project DSN | Web project DSN | <!-- pack:sentry -->
+| `SENTRY_TRACES_SAMPLE_RATE` | web, api | config | Optional | Optional | <!-- pack:sentry -->
+| `SENTRY_RELEASE` (alias `VERCEL_GIT_COMMIT_SHA`, set by Vercel) | api | config | Leave unset | Leave unset | <!-- pack:sentry -->
+| `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | web build | secret, config, config | Optional | Source maps upload only with all that apply ([Sentry](integrations.md#sentry)) | <!-- pack:sentry -->
 
 **Operations**
 
@@ -286,7 +288,7 @@ Go-live is a sequence of steps that need your accounts. Do them in this order; t
 **[YOU D15]** For each telemetry provider, create its production projects, set their keys in the Production scope with its mode `live`, and apply its IP settings:
 
 - PostHog: a production project ([setup.md](setup.md#posthog)). <!-- pack:posthog -->
-- Sentry: projects for production (or Sentry environments) ([setup.md](setup.md#sentry)). Optional source maps: the three Sentry build variables.
+- Sentry: projects for production (or Sentry environments) ([setup.md](setup.md#sentry)). Optional source maps: the three Sentry build variables. <!-- pack:sentry -->
 
 <!-- pack:resend:start -->
 ### Resend production

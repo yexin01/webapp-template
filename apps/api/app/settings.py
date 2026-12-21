@@ -22,6 +22,7 @@ from app.kernel.infrastructure.config import ConfigError, CoreSettings, core_pro
 from app.kernel.infrastructure.db import REQUEST_THREADS
 from app.kernel.infrastructure.posthog import PostHogSettings, posthog_problems  # pack:posthog
 from app.kernel.infrastructure.reservations import Reservation
+from app.kernel.infrastructure.sentry import SentrySettings, sentry_problems  # pack:sentry
 from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations
 from app.modules.diagnostics.settings import DiagnosticsSettings
 from app.modules.email.settings import EmailSettings, email_problems, email_reservations  # pack:resend
@@ -37,6 +38,7 @@ MIN_WAITER_PLACES = 8
 class Settings(
     CoreSettings,
     PostHogSettings,  # pack:posthog
+    SentrySettings,  # pack:sentry
     IdentitySettings,
     BillingSettings,
     EmailSettings,  # pack:resend
@@ -50,6 +52,7 @@ class Settings(
         problems = [
             *core_problems(self),
             *posthog_problems(self, self),  # pack:posthog
+            *sentry_problems(self, self),  # pack:sentry
             *identity_problems(self, self),
             *billing_problems(self, self),
             *email_problems(self, self),  # pack:resend

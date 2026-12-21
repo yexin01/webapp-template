@@ -44,6 +44,7 @@ describe("content security policy", () => {
     expect(csp).toContain("https://example-app.clerk.accounts.dev");
     expect(csp).not.toContain("unsafe-eval");
     expect(csp).not.toContain("posthog"); // pack:posthog
+    expect(csp).not.toContain("sentry"); // pack:sentry
     expect(csp).toContain("upgrade-insecure-requests");
   });
 
@@ -51,12 +52,12 @@ describe("content security policy", () => {
     const csp = buildContentSecurityPolicy({
       clerkPublishableKey: key,
       posthogHost: "https://eu.i.posthog.com", // pack:posthog
-      sentryDsn: "https://public@o123.ingest.de.sentry.io/456",
+      sentryDsn: "https://public@o123.ingest.de.sentry.io/456", // pack:sentry
       isDev: true,
     });
     expect(csp).toContain("https://eu.i.posthog.com"); // pack:posthog
     expect(csp).toContain("https://eu-assets.i.posthog.com"); // pack:posthog
-    expect(csp).toContain("https://o123.ingest.de.sentry.io");
+    expect(csp).toContain("https://o123.ingest.de.sentry.io"); // pack:sentry
     expect(csp).toContain("'unsafe-eval'");
   });
 
@@ -152,7 +153,7 @@ describe("content security policy", () => {
   describe("is exactly this policy", () => {
     const EU = {
       posthogHost: "https://eu.i.posthog.com", // pack:posthog
-      sentryDsn: "https://public@o123.ingest.de.sentry.io/456",
+      sentryDsn: "https://public@o123.ingest.de.sentry.io/456", // pack:sentry
     };
     const PRODUCTION = {
       "default-src": ["'self'"],
@@ -203,7 +204,7 @@ describe("content security policy", () => {
             "https://*.protect.clerk.com:*",
             "https://eu.i.posthog.com", // pack:posthog
             "https://eu-assets.i.posthog.com", // pack:posthog
-            "https://o123.ingest.de.sentry.io",
+            "https://o123.ingest.de.sentry.io", // pack:sentry
           ],
         },
       ],
@@ -242,7 +243,7 @@ describe("content security policy", () => {
             "https://*.protect.clerk.com:*",
             "https://eu.i.posthog.com", // pack:posthog
             "https://eu-assets.i.posthog.com", // pack:posthog
-            "https://o123.ingest.de.sentry.io",
+            "https://o123.ingest.de.sentry.io", // pack:sentry
             "ws:",
           ],
         },

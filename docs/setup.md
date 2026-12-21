@@ -34,7 +34,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S7 | Install the Stripe CLI, or copy the signing secret of a webhook destination from the Stripe Dashboard into `.env` | `pnpm dev` starts with sandbox billing; the CLI also gives it local webhooks | [Stripe](#stripe) |
 | S8 | Optional: create a Supabase project and copy its two pooler strings | A hosted database | [Supabase](#supabase-optional-hosted-database) |
 | S9 | Create a PostHog project; copy the project token; enable "Discard client IP data" | `NEXT_PUBLIC_POSTHOG_KEY` | [PostHog](#posthog) | <!-- pack:posthog -->
-| S10 | Create the Sentry project(s); copy the DSNs; enable "Prevent storing of IP addresses" | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` | [Sentry](#sentry) |
+| S10 | Create the Sentry project(s); copy the DSNs; enable "Prevent storing of IP addresses" | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` | [Sentry](#sentry) | <!-- pack:sentry -->
 | S11 | Set `LLM_MODE=disabled`, or create a provider key with a spending limit | `LLM_*` | [LLM provider](#llm-provider) | <!-- pack:llm -->
 | S13 | Optional: create a Resend account, verify your sending domain, and create an API key | `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_MODE=sandbox` | [Resend](#resend) | <!-- pack:resend -->
 
@@ -216,7 +216,7 @@ This repository ships no MCP client configuration, on purpose: a project file ca
   ```
 
   `claude mcp add` stores the server for you alone; `--scope project` would write `.mcp.json`. Other clients take the same command, arguments and environment in their user-level configuration. Never use `@latest`, the form the package's README shows: it runs whatever was published last, at every client start (a pin does not cover the package's own range dependencies). The bridge sends anonymous usage counts unless `NEXT_TELEMETRY_DISABLED=1` is set, as above.
-- **Provider and database servers.** A server for Stripe, Clerk, Vercel, Supabase or Sentry can change your account: connecting one is an owner-only step ([A3](#authorizations-only-the-owner-can-give)), and having it connected is not an authorization. Do not point a database MCP server at `DATABASE_URL`: the local role is the superuser, and no role in this repository is both read-only and tenant-safe.
+- **Provider and database servers.** A server for Stripe, Clerk, Vercel, Supabase or any other provider can change your account: connecting one is an owner-only step ([A3](#authorizations-only-the-owner-can-give)), and having it connected is not an authorization. Do not point a database MCP server at `DATABASE_URL`: the local role is the superuser, and no role in this repository is both read-only and tenant-safe.
 
 ---
 
@@ -316,6 +316,7 @@ Product analytics, optional.
 3. **(A3)** Check: `pnpm check:setup --send-test-events` sends one `integration_test_sent` event. Look it up in PostHog.
 
 <!-- pack:posthog:end -->
+<!-- pack:sentry:start -->
 ### Sentry
 
 Error monitoring, optional.
@@ -326,6 +327,7 @@ Error monitoring, optional.
 
 Source maps upload only from a build with Sentry's build variables, which is a Vercel setting ([deployment.md](deployment.md#variables-which-service-reads-what)).
 
+<!-- pack:sentry:end -->
 <!-- pack:llm:start -->
 ### LLM provider
 

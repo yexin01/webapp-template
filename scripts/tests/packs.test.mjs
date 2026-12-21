@@ -377,6 +377,83 @@ test("posthog's identifiers match PostHog, its settings, adapter, loader and pro
   }
 });
 
+test("sentry's identifiers match Sentry, its mode, settings, scrubbers and checks, and never the error-reporting port", () => {
+  const sentry = PACKS.find((p) => p.name === "sentry").identifiers;
+  for (const hit of [
+    "import sentry_sdk",
+    '  "sentry-sdk[fastapi]>=2.61,<3",',
+    '    "@sentry/nextjs": "10.33.0",',
+    'import { withSentryConfig } from "@sentry/nextjs/config";',
+    "Sentry's ``before_send``",
+    "the Sentry SDKs' options",
+    "SENTRY_DSN=",
+    "NEXT_PUBLIC_SENTRY_DSN=",
+    "const sentryDsn = process.env.NEXT_PUBLIC_SENTRY_DSN ?? \"\";",
+    "function useSentryCheck() {",
+    "class SentryErrorReporter:",
+    "ERROR_REPORTING_MODE=disabled",
+    "    error_reporting_mode: Mode = Mode.DISABLED",
+    "  const errorReportingMode = telemetryMode(",
+    "      NEXT_PUBLIC_ERROR_REPORTING_ENABLED: String(env.errorReporting.enabled),",
+    "if (publicEnv.errorReporting.enabled) {",
+    "  errorReportingEnabled: () => true,",
+    "    IntegrationKey.ERROR_REPORTING,",
+    'body = check(h, "error_reporting")',
+    "            ErrorReportingProbe(describe_error_reporting(self.settings), self.kernel.error_reporter),",
+    "    init_error_reporting(settings)",
+    'import { startErrorReporting } from "./lib/sentry-reporting";',
+    '    assert "| Error_Reporting | sandbox | FAIL | FAIL |" in block',
+    '    "ERROR_REPORTING_",',
+    "Queued and flushed a synthetic IntegrationTestError.",
+    "apps/web/src/instrumentation-client.ts",
+    "export function onRouterTransitionStart(href: string, navigationType: string): void {",
+    "export const onRequestError = Sentry.captureRequestError; // pack:sentry",
+    'import { sendTestError, type TestErrorResult } from "@/lib/sentry-reporting";',
+    "        beforeSend: prepareReport,",
+    "    const uploadProblems = sourceMapUploadProblems(process.env);",
+    "            tag_transaction()",
+    '        logger.warning("transaction_tag_failed")',
+    "    tracesSampleRate: errorReporting.tracesSampleRate,",
+    "SENTRY_TRACES_SAMPLE_RATE=0",
+    "    traces_sample_rate: float = Field(default=0.0, ge=0.0, le=1.0)",
+    "        scrubbed = json.dumps(scrub_event(sentry_event, None))",
+    "    assert scrub_breadcrumb(crumb, {})",
+    "    scrubbed = scrub_transaction(event, {})",
+    "--selection no-sentry",
+    "apps/api/tests/unit/test_sentry_tracing.py",
+  ]) {
+    assert.match(hit, sentry, hit);
+  }
+  for (const miss of [
+    // Error monitoring is a job: the port, its no-op adapter and the calls that report an error stay in every app.
+    "class ErrorReporter(Protocol):",
+    "class NoopErrorReporter:",
+    '    error_reporter: ErrorReporter = pick(overrides, "error_reporter", lambda: _error_reporter(settings))',
+    'import { reportError } from "@/lib/error-reporting";',
+    "    reportError(error);",
+    "apps/web/src/lib/error-reporting.ts",
+    '            report_server_error(exc, level="warning" if unset else "error")',
+    '            logger.warning("error_report_failed")',
+    '        logger.warning("telemetry_flush_failed", extra={"service": "analytics"})',
+    "Error monitoring",
+    "Browser error reporting reports what a boundary caught.",
+    "pnpm init-template --with stripe,errors",
+    "class ErrorThrottle:",
+    "<ErrorState error={error} onRetry={reload} />",
+    // The server's instrumentation stays: a guard names it (eslint.guards.mjs).
+    "apps/web/src/instrumentation.ts",
+    "export async function register() {",
+    // PostHog's own event scrubber, the logs' redaction, and the other telemetry.
+    "export function scrubEvent(event: CaptureResult): CaptureResult {",
+    "def redact_text(value: str, max_length: int = MAX_TEXT_LENGTH) -> str:",
+    "export function redactText(value: string, maxLength = MAX_TEXT_LENGTH): string {",
+    "env.analytics.enabled",
+    "IntegrationKey.ANALYTICS",
+  ]) {
+    assert.doesNotMatch(miss, sentry, miss);
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------- selection
 
 test("resolveSelection without a value keeps every public pack", () => {

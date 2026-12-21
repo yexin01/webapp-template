@@ -74,7 +74,7 @@ def test_the_shipped_env_example_is_valid_and_reports_clerk_as_not_configured() 
         "Stripe",
         "LLM provider",  # pack:llm
         "PostHog",  # pack:posthog
-        "Sentry",
+        "Sentry",  # pack:sentry
     ):
         assert name in out
     assert "Clerk          mock - Not configured" in out
@@ -201,7 +201,7 @@ def sandbox_probes() -> dict[IntegrationKey, FakeProbe]:
         IntegrationKey.EMAIL: IntegrationMode.SANDBOX,  # pack:resend
         IntegrationKey.LLM: IntegrationMode.SANDBOX,  # pack:llm
         IntegrationKey.ANALYTICS: IntegrationMode.SANDBOX,  # pack:posthog
-        IntegrationKey.ERROR_REPORTING: IntegrationMode.SANDBOX,
+        IntegrationKey.ERROR_REPORTING: IntegrationMode.SANDBOX,  # pack:sentry
     }
     probes = {key: FakeProbe(key, mode) for key, mode in modes.items()}
     probes[IntegrationKey.IDENTITY] = FakeProbe(
@@ -211,9 +211,11 @@ def sandbox_probes() -> dict[IntegrationKey, FakeProbe]:
             Outcome.PASSED, "Session token verified, and the Clerk Backend API returned 0 organization memberships."
         ),
     )
+    # pack:sentry:start
     probes[IntegrationKey.ERROR_REPORTING] = FakeProbe(
         IntegrationKey.ERROR_REPORTING, IntegrationMode.SANDBOX, Verdict(Outcome.SENT, "Queued.", reference="abc123")
     )
+    # pack:sentry:end
     return probes
 
 
@@ -221,10 +223,10 @@ def test_test_events_are_sent_only_when_asked() -> None:
     probes = sandbox_probes()
     results = doctor.run_checks(list(probes.values()), send_test_events=False)
     by_key = {r.key: r for r in results}
-    assert set(doctor._TEST_EVENT_KEYS) == {
+    assert list(doctor._TEST_EVENT_KEYS) == [
         IntegrationKey.ANALYTICS,  # pack:posthog
-        IntegrationKey.ERROR_REPORTING,
-    }
+        IntegrationKey.ERROR_REPORTING,  # pack:sentry
+    ]
     for key in doctor._TEST_EVENT_KEYS:
         assert probes[key].calls == 0
         assert by_key[key].outcome is Outcome.SKIPPED
@@ -233,7 +235,7 @@ def test_test_events_are_sent_only_when_asked() -> None:
 
     results = doctor.run_checks(list(probes.values()), send_test_events=True)
     assert all(probes[key].calls == 1 for key in doctor._TEST_EVENT_KEYS)
-    assert {r.key: r.outcome for r in results}[IntegrationKey.ERROR_REPORTING] is Outcome.SENT
+    assert {r.key: r.outcome for r in results}[IntegrationKey.ERROR_REPORTING] is Outcome.SENT  # pack:sentry
 
 
 def test_results_follow_the_catalog_and_reuse_the_pages_skip_and_failure_wording() -> None:
@@ -306,12 +308,14 @@ def test_the_evidence_block_follows_spec_section_20_and_labels_by_mode() -> None
         (IntegrationKey.DATABASE, IntegrationMode.LOCAL, Outcome.PASSED, "Connected."),
         (IntegrationKey.IDENTITY, IntegrationMode.SANDBOX, Outcome.PASSED, "Accepted | the key."),
         (IntegrationKey.BILLING, IntegrationMode.MOCK, Outcome.SKIPPED, "Mock mode: no network call was made."),
+        # pack:sentry:start
         (
             IntegrationKey.ERROR_REPORTING,
             IntegrationMode.SANDBOX,
             Outcome.FAILED,
             "Sentry did not queue the test error.",
         ),
+        # pack:sentry:end
     )
     block = doctor.evidence_block(
         settings, results, infos, commit="abc1234", today="2026-10-30", send_test_events=False
@@ -323,13 +327,30 @@ def test_the_evidence_block_follows_spec_section_20_and_labels_by_mode() -> None
     assert "| Billing | mocked | SKIPPED | NOT VERIFIED |" in block
     assert "| Database | local | PASS | PASS |" in block
     assert "| Identity | sandbox | PASS | PASS | Accepted \\| the key. |" in block
-    assert "| Error_Reporting | sandbox | FAIL | FAIL |" in block
-    assert "Providers contacted | Identity, Error_Reporting |" in block
+    assert "| Error_Reporting | sandbox | FAIL | FAIL |" in block  # pack:sentry
+    contacted = [
+        "Identity",
+        "Error_Reporting",  # pack:sentry
+    ]
+    assert f"| Providers contacted | {', '.join(contacted)} |" in block
     assert "| mocked |" in block
     assert "| mock |" not in block
 
 
 def test_a_sent_test_event_is_never_a_pass() -> None:
+    """The evidence block reads a result's outcome, whichever integration sent the test event."""
+    result = CheckResult(IntegrationKey.IDENTITY, IntegrationMode.SANDBOX, Outcome.SENT, "Queued.", reference="e1")
+    infos = {IntegrationKey.IDENTITY: IntegrationInfo(IntegrationKey.IDENTITY, "Clerk", IntegrationMode.SANDBOX)}
+    block = doctor.evidence_block(make_settings(), [result], infos, commit="c", today="d", send_test_events=True)
+    assert "| Clerk | sandbox | SENT (unconfirmed) | NOT VERIFIED | Queued. Reference: e1. |" in block
+    assert f"| Test events sent | {doctor._in_words(doctor._TEST_EVENTS)}, for each of them in sandbox mode |" in block
+    assert "one PostHog event" in doctor._TEST_EVENTS  # pack:posthog
+    assert "one Sentry issue" in doctor._TEST_EVENTS  # pack:sentry
+    assert "one email to delivered@resend.dev" in doctor._TEST_EVENTS  # pack:resend
+
+
+# pack:sentry:start
+def test_a_sent_test_error_is_never_a_pass() -> None:
     result = CheckResult(
         IntegrationKey.ERROR_REPORTING, IntegrationMode.SANDBOX, Outcome.SENT, "Queued.", reference="e1"
     )
@@ -340,10 +361,9 @@ def test_a_sent_test_event_is_never_a_pass() -> None:
     }
     block = doctor.evidence_block(make_settings(), [result], infos, commit="c", today="d", send_test_events=True)
     assert "| Sentry | sandbox | SENT (unconfirmed) | NOT VERIFIED | Queued. Reference: e1. |" in block
-    assert f"| Test events sent | {doctor._in_words(doctor._TEST_EVENTS)}, for each of them in sandbox mode |" in block
-    assert "one PostHog event" in doctor._TEST_EVENTS  # pack:posthog
-    assert "one Sentry issue" in doctor._TEST_EVENTS
-    assert "one email to delivered@resend.dev" in doctor._TEST_EVENTS  # pack:resend
+
+
+# pack:sentry:end
 
 
 def test_a_list_is_written_in_words() -> None:
@@ -376,7 +396,7 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
         (IntegrationKey.BILLING, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),
         (IntegrationKey.LLM, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:llm
         (IntegrationKey.ANALYTICS, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),  # pack:posthog
-        (IntegrationKey.ERROR_REPORTING, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),
+        (IntegrationKey.ERROR_REPORTING, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),  # pack:sentry
     )
     steps = steps_for(placeholder, results)
     for expected in (
@@ -385,13 +405,14 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
         "pnpm setup:stripe",
         "LLM_MODE=sandbox",  # pack:llm
         "PostHog (optional)",  # pack:posthog
-        "Sentry (optional)",
+        "Sentry (optional)",  # pack:sentry
         "Fix the FAIL lines",
     ):
         assert expected in steps, expected
     assert "Organizations enabled" not in steps
     assert_clerk_step_names_membership_optional(steps)
-    assert "(docs/setup.md#part-2-sandbox-accounts-and-keys)" in steps
+    # Each optional telemetry integration that is off points at its setup (``_TELEMETRY_STEPS``).
+    assert ("(docs/setup.md#part-2-sandbox-accounts-and-keys)" in steps) == bool(doctor._TELEMETRY_STEPS)
 
 
 def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
@@ -406,7 +427,7 @@ def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
         (IntegrationKey.BILLING, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),
         (IntegrationKey.LLM, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:llm
         (IntegrationKey.ANALYTICS, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),  # pack:posthog
-        (IntegrationKey.ERROR_REPORTING, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),
+        (IntegrationKey.ERROR_REPORTING, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),  # pack:sentry
     )
     steps = steps_for(settings, results)
     assert "Organizations enabled" in steps
@@ -415,10 +436,12 @@ def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
     assert "Customer Portal" in steps
     assert "api/v1/webhooks/stripe" in steps
     assert "spending limit" in steps  # pack:llm
-    assert "pnpm check:setup --send-test-events" in steps
+    # Each integration that sends a test event (``_TEST_EVENT_KEYS``) offers the command while its event is unsent.
+    assert ("pnpm check:setup --send-test-events" in steps) == bool(doctor._TEST_EVENT_KEYS)
     assert "Fix the FAIL" not in steps
     assert "pnpm check:setup --send-test-events" not in steps_for(settings, results, send=True)
-    assert "no emails, tokens, or query strings" in steps_for(settings, results, send=True)
+    sent = steps_for(settings, results, send=True)
+    assert ("no emails, tokens, or query strings" in sent) == bool(doctor._TELEMETRY_STEPS)
 
 
 def test_the_membership_webhook_step_is_not_listed_once_its_secret_is_set() -> None:

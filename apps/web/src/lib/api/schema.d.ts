@@ -541,7 +541,7 @@ export interface components {
             outcome: components["schemas"]["Outcome"];
             /**
              * Reference
-             * @description Provider reference for this run, such as a Sentry event ID
+             * @description Provider reference for this run, such as an event ID
              */
             reference: string | null;
             /** Summary */

@@ -85,7 +85,7 @@ export default defineConfig({
             LLM_MODE: "mock", // pack:llm
             EMAIL_MODE: "mock", // pack:resend
             ANALYTICS_MODE: "disabled", // pack:posthog
-            ERROR_REPORTING_MODE: "disabled",
+            ERROR_REPORTING_MODE: "disabled", // pack:sentry
           },
     },
     {
@@ -105,7 +105,7 @@ export default defineConfig({
           : {
               APP_ENV: "test",
               ANALYTICS_MODE: "disabled", // pack:posthog
-              ERROR_REPORTING_MODE: "disabled",
+              ERROR_REPORTING_MODE: "disabled", // pack:sentry
               NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: placeholderKey,
               CLERK_SECRET_KEY: "sk_test_clerk_not_configured_yet",
               CLERK_JWT_KEY: "",

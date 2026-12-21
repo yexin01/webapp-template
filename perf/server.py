@@ -57,11 +57,8 @@ import uvicorn  # noqa: E402
 from app.bootstrap import build_container, create_app  # noqa: E402
 from app.kernel.errors import AuthenticationError  # noqa: E402
 from app.kernel.infrastructure import migrations  # noqa: E402
-from app.kernel.infrastructure.observability import (  # noqa: E402
-    NoopAnalytics,
-    configure_logging,
-    init_error_reporting,
-)
+from app.kernel.infrastructure.observability import NoopAnalytics, configure_logging  # noqa: E402
+from app.kernel.infrastructure.sentry import init_error_reporting  # noqa: E402  # pack:sentry
 from app.kernel.tenancy import Role, VerifiedIdentity  # noqa: E402
 from app.modules.billing.adapters.fakes import InMemoryBillingProvider  # noqa: E402
 from app.modules.billing.domain import PlanKey, SubscriptionSnapshot, SubscriptionStatus  # noqa: E402
@@ -301,27 +298,32 @@ PERF_POSTHOG_KEY = "phc_test_only_perf_sink"
 # pack:posthog:end
 
 
-def telemetry_settings(telemetry_port: int | None, traces_sample_rate: float = 0.0) -> dict[str, Any]:
-    """Analytics and error reporting settings: both disabled, or the real SDKs in sandbox mode, aimed at the sink.
+def telemetry_settings(
+    telemetry_port: int | None,
+    traces_sample_rate: float = 0.0,  # pack:sentry
+) -> dict[str, Any]:
+    """The telemetry providers' settings: all disabled, or the real SDKs in sandbox mode, aimed at the sink.
 
     They live apart from ``build_app`` so that a test can load them without starting an SDK:
-    ``build_app`` starts Sentry for the whole process once it has loaded them.
+    ``build_app`` starts the error monitoring client for the whole process once it has loaded them.
     """
     if telemetry_port is None:
         return {
             "analytics_mode": "disabled",  # pack:posthog
-            "error_reporting_mode": "disabled",
+            "error_reporting_mode": "disabled",  # pack:sentry
         }
-    # Real SDKs, loopback sink. The key and DSN are local placeholders, not credentials.
+    # Real SDKs, loopback sink. Their keys are local placeholders, not credentials.
     return {
         # pack:posthog:start
         "analytics_mode": "sandbox",
         "posthog_project_api_key": PERF_POSTHOG_KEY,
         "posthog_host": f"http://127.0.0.1:{telemetry_port}",
         # pack:posthog:end
+        # pack:sentry:start
         "error_reporting_mode": "sandbox",
         "sentry_dsn": f"http://perflocal@127.0.0.1:{telemetry_port}/1",
         "sentry_traces_sample_rate": traces_sample_rate,
+        # pack:sentry:end
     }
 
 
@@ -334,7 +336,7 @@ def build_app(
     worker_pool_size: int | None = None,
     provider_latency_ms: float = 0,
     telemetry_port: int | None = None,
-    traces_sample_rate: float = 0.0,
+    traces_sample_rate: float = 0.0,  # pack:sentry
 ) -> tuple[Any, InMemoryBillingProvider]:
     pools: dict[str, Any] = {"database_pool_max_size": pool_size}
     if worker_pool_size is not None:
@@ -361,10 +363,15 @@ def build_app(
         writes_per_user_per_minute=600,
         log_level="WARNING",
         **pools,
-        **telemetry_settings(telemetry_port, traces_sample_rate),
+        **telemetry_settings(
+            telemetry_port,
+            traces_sample_rate,  # pack:sentry
+        ),
     )
+    # pack:sentry:start
     if telemetry_port is not None:
         init_error_reporting(settings)
+    # pack:sentry:end
     directory = StaticMembershipDirectory()
     billing = InMemoryBillingProvider()
     for i in range(users):
@@ -490,7 +497,9 @@ def main() -> None:
     parser.add_argument("--db-latency-ms", type=float, default=0, help="added API-to-database round-trip time")
     parser.add_argument("--provider-latency-ms", type=float, default=0, help="added latency per mocked provider call")
     parser.add_argument("--telemetry", action="store_true", help="real telemetry SDKs to a loopback sink")
+    # pack:sentry:start
     parser.add_argument("--traces-sample-rate", type=float, default=0.0, help="Sentry tracing rate with --telemetry")
+    # pack:sentry:end
     args = parser.parse_args()
     if args.users < args.orgs or args.orgs < 1:
         parser.error("--users must be at least --orgs, and --orgs at least 1")
@@ -523,14 +532,14 @@ def main() -> None:
         worker_pool_size=args.worker_pool_size,
         provider_latency_ms=args.provider_latency_ms,
         telemetry_port=sink.port if sink else None,
-        traces_sample_rate=args.traces_sample_rate,
+        traces_sample_rate=args.traces_sample_rate,  # pack:sentry
     )
     pools = pool_report(app)
     degradation = {
         "db_latency_ms": args.db_latency_ms,
         "provider_latency_ms": args.provider_latency_ms,
         "telemetry": args.telemetry,
-        "traces_sample_rate": args.traces_sample_rate if args.telemetry else None,
+        "traces_sample_rate": args.traces_sample_rate if args.telemetry else None,  # pack:sentry
     }
     print(
         json.dumps(

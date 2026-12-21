@@ -99,9 +99,15 @@ function canaries() {
 
 function buildEnvironment() {
   const env = { ...process.env };
-  // The CLI reads the first three from the environment whatever -Q says. A real SENTRY_AUTH_TOKEN would upload
-  // source maps: none is set, so a developer's shell cannot reach out.
-  for (const name of ["VERCEL_TOKEN", "VERCEL_ORG_ID", "VERCEL_PROJECT_ID", "SENTRY_AUTH_TOKEN"]) {
+  // The CLI reads the first three from the environment whatever -Q says. A build plugin's real upload token would
+  // upload: none is set, so a developer's shell cannot reach out.
+  const tokens = [
+    "VERCEL_TOKEN",
+    "VERCEL_ORG_ID",
+    "VERCEL_PROJECT_ID",
+    "SENTRY_AUTH_TOKEN", // pack:sentry
+  ];
+  for (const name of tokens) {
     delete env[name];
   }
   return {
@@ -111,7 +117,7 @@ function buildEnvironment() {
     // A preview names where it is served from and each telemetry mode (ENV-03). Nothing here reaches a provider.
     APP_BASE_URL: "https://preview.invalid",
     ANALYTICS_MODE: "disabled", // pack:posthog
-    ERROR_REPORTING_MODE: "disabled",
+    ERROR_REPORTING_MODE: "disabled", // pack:sentry
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:
       env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ||
       `pk_test_${Buffer.from("placeholder.clerk.accounts.dev$").toString("base64")}`,

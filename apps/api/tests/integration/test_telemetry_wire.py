@@ -1,17 +1,15 @@
-"""OBS-08: what the API's production Sentry and analytics setup puts on the wire holds none of the canaries.
+"""OBS-08: what the API's production telemetry setup puts on the wire holds none of the canaries.
 
 ``tests/telemetry_child.py`` starts the application the way production does (``bootstrap``: JSON logging, the
-Sentry SDK with every integration it enables itself, the analytics adapter, the composition root) in a process of
-its own, because ``sentry_sdk.init`` patches libraries for good. It sends requests and errors that carry canary
-secrets, emails, tokens, and prompt text, and Sentry and the analytics provider talk to a loopback stub. This test
-reads the bytes the stub received, and the child's log output, and looks for the canaries in raw bodies, headers,
-and paths: transactions, spans, breadcrumbs, log events, the 5xx the API chose, and the analytics events included.
+telemetry clients, the composition root) in a process of its own, because a telemetry SDK may patch libraries for
+good. It sends requests and errors that carry canary secrets, emails, tokens, and prompt text, and the telemetry
+providers talk to a loopback stub. This test reads the bytes the stub received, and the child's log output, and
+looks for the canaries in raw bodies, headers, and paths: whatever each provider is sent.
 
 The scrubber unit tests prove the hooks work on dicts built by hand; this proves the process sends nothing
 around them. A signed-in user's request runs through the production Clerk verifier and directory against a stub
 provider, in a database of its own: the Clerk IDs travel in the request path and in the path of the call to the
-provider, which must receive no trace header. Nothing names the machine or holds the child's arguments, and each
-transaction carries the IDs of its request (OBS-02). Mocked: loopback only, no network access; the database is local.
+provider, which must receive no trace header. Mocked: loopback only, no network access; the database is local.
 """
 
 from __future__ import annotations
@@ -19,7 +17,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
-import socket
+import socket  # pack:sentry
 import subprocess
 import sys
 import uuid
@@ -29,7 +27,7 @@ from typing import Any
 from urllib.parse import quote, urlparse, urlunparse
 
 import pytest
-from sentry_sdk.envelope import Envelope
+from sentry_sdk.envelope import Envelope  # pack:sentry
 
 from app.kernel.infrastructure import migrations
 from tests.conftest import superuser_query
@@ -39,9 +37,18 @@ from tests.telemetry_child import CANARIES, CLERK_ORG, CLERK_USER, EMAIL, STRIPE
 pytestmark = pytest.mark.db
 
 API_DIR = Path(__file__).resolve().parents[2]
-ENVELOPE = "/api/1/envelope/"
-# What Sentry puts on an outgoing request to continue a trace; a provider has no use for any of them.
-TRACE_HEADERS = {"sentry-trace", "baggage", "traceparent"}
+ENVELOPE = "/api/1/envelope/"  # pack:sentry
+# What a tracing SDK puts on an outgoing request to continue a trace; a provider has no use for any of them.
+TRACE_HEADERS = {
+    "sentry-trace",  # pack:sentry
+    "baggage",
+    "traceparent",
+}
+# The telemetry providers the child sends to: with none, nothing is sent at all.
+PROVIDERS = [
+    "sentry",  # pack:sentry
+    "posthog",  # pack:posthog
+]
 
 
 def body_of(request: Recorded) -> bytes:
@@ -74,15 +81,18 @@ def leaks(wire: list[Recorded], canaries: Iterable[str] = CANARIES) -> list[str]
 
 
 class Telemetry:
-    """What Sentry and the analytics provider received, decoded."""
+    """What the telemetry providers received, decoded."""
 
     def __init__(self, wire: list[Recorded]) -> None:
-        self.envelopes = [Envelope.deserialize(body_of(r)) for r in wire if r.path == ENVELOPE]
+        self.wire = wire
+        self.envelopes = [Envelope.deserialize(body_of(r)) for r in wire if r.path == ENVELOPE]  # pack:sentry
         self.posthog = [r.json() for r in wire if r.path.startswith("/batch")]  # pack:posthog
 
+    # pack:sentry:start
     def items(self, kind: str) -> list[dict[str, Any]]:
         return [i.payload.json for e in self.envelopes for i in e.items if i.type == kind]
 
+    # pack:sentry:end
     # pack:posthog:start
     @property
     def sent(self) -> list[dict[str, Any]]:
@@ -175,6 +185,9 @@ def test_the_run_exercised_what_it_claims_to(run: tuple[dict[str, Any], list[Rec
         f"/v1/customers/{STRIPE_CUSTOMER}",
     ]
     telemetry = Telemetry(wire)
+    assert bool(telemetry.wire) == bool(PROVIDERS)
+    # pack:sentry:start
+    # Transactions, spans, breadcrumbs, log events and the 5xx the API chose.
     events, transactions = telemetry.items("event"), telemetry.items("transaction")
     assert len(transactions) >= 6
     errors = {e["exception"]["values"][-1]["type"] for e in events if e.get("exception")}
@@ -183,6 +196,7 @@ def test_the_run_exercised_what_it_claims_to(run: tuple[dict[str, Any], list[Rec
     assert any("logentry" in e for e in events), "an event made from an ERROR log record"
     assert any(c.get("category") == "httplib" for e in events for c in e.get("breadcrumbs", {}).get("values", []))
     assert any(s.get("op") == "http.client" for t in transactions for s in t.get("spans", [])), "a span"
+    # pack:sentry:end
     # pack:posthog:start
     # The queued event and the one sent at once, which PostHog received in whichever order.
     sent = {e["event"]: e for e in telemetry.sent}
@@ -193,6 +207,7 @@ def test_the_run_exercised_what_it_claims_to(run: tuple[dict[str, Any], list[Rec
     # pack:posthog:end
 
 
+# pack:sentry:start
 def test_ids_in_paths_are_replaced_not_dropped(run: tuple[dict[str, Any], list[Recorded], str]) -> None:
     """The calls to the providers and the routes are still told apart in Sentry, without the IDs in their paths."""
     _, wire, _ = run
@@ -209,6 +224,10 @@ def test_ids_in_paths_are_replaced_not_dropped(run: tuple[dict[str, Any], list[R
     assert "http://testserver/api/v1/_canary/orgs/{org_id}/boom" in {e["request"]["url"] for e in events}
 
 
+# pack:sentry:end
+
+
+# pack:sentry:start
 def test_a_request_no_route_matched_is_unmatched_with_its_origin_only(
     run: tuple[dict[str, Any], list[Recorded], str],
 ) -> None:
@@ -228,6 +247,10 @@ def test_a_request_no_route_matched_is_unmatched_with_its_origin_only(
     assert "/reset/" not in sent
 
 
+# pack:sentry:end
+
+
+# pack:sentry:start
 def test_no_payload_holds_a_home_or_repository_path(run: tuple[dict[str, Any], list[Recorded], str]) -> None:
     """OBS-08: a stack frame's file path is sent relative to the repository, from its package folder on, or not at all:
     the absolute path of the API's folder, which holds every file of this process's own, and the home folder that
@@ -250,8 +273,11 @@ def test_no_payload_holds_a_home_or_repository_path(run: tuple[dict[str, Any], l
         assert leaks(wire, [home]) == []
 
 
+# pack:sentry:end
+
+
 def test_no_trace_header_reaches_a_provider(run: tuple[dict[str, Any], list[Recorded], str]) -> None:
-    """A provider gets no sentry-trace or baggage header (the release, environment, trace ID and route names).
+    """A provider gets no trace header: one holds the trace ID, and the baggage the release, environment and routes.
 
     Clerk and the Stripe shaped path are httpx calls, and the analytics provider's batches are sent from the request
     here too.
@@ -261,7 +287,7 @@ def test_no_trace_header_reaches_a_provider(run: tuple[dict[str, Any], list[Reco
     assert [headers & TRACE_HEADERS for headers in outcome["provider_headers"]] == [set()] * 3
     # pack:posthog:start
     # PostHog's is a ``requests`` call.
-    # The child calls it by another name than the Sentry DSN's host: sentry-sdk never adds a header to that one.
+    # The child calls it by another name than the error monitor's host: that SDK never adds a header to its own.
     posthog = [r for r in run[1] if r.path.startswith("/batch")]
     assert posthog, "PostHog received a batch"
     assert [set(r.headers) & TRACE_HEADERS for r in posthog] == [set()] * len(posthog)
@@ -270,7 +296,7 @@ def test_no_trace_header_reaches_a_provider(run: tuple[dict[str, Any], list[Reco
 
 def test_no_canary_reaches_a_telemetry_provider(run: tuple[dict[str, Any], list[Recorded], str]) -> None:
     _, wire, _ = run
-    assert wire, "nothing was sent"
+    assert bool(wire) == bool(PROVIDERS), "nothing was sent"
     assert leaks(wire) == []
 
 
@@ -280,6 +306,7 @@ def test_no_canary_reaches_the_log_output(run: tuple[dict[str, Any], list[Record
     assert [c for c in CANARIES if any(form.decode() in output for form in forms(c))] == []
 
 
+# pack:sentry:start
 def test_the_events_carry_the_request_id_and_no_user(
     run: tuple[dict[str, Any], list[Recorded], str],
 ) -> None:
@@ -290,6 +317,10 @@ def test_the_events_carry_the_request_id_and_no_user(
     assert not [e for e in events if "user" in e]
 
 
+# pack:sentry:end
+
+
+# pack:sentry:start
 def test_no_payload_names_the_machine_or_holds_the_process_arguments(
     run: tuple[dict[str, Any], list[Recorded], str],
 ) -> None:
@@ -310,6 +341,10 @@ def test_no_payload_names_the_machine_or_holds_the_process_arguments(
         assert leaks(wire, [host]) == []
 
 
+# pack:sentry:end
+
+
+# pack:sentry:start
 def test_a_transaction_carries_the_ids_of_its_request(
     run: tuple[dict[str, Any], list[Recorded], str], wire_database: str
 ) -> None:
@@ -342,16 +377,19 @@ def test_a_transaction_carries_the_ids_of_its_request(
     ]
 
 
+# pack:sentry:end
+
+
 def test_events_were_at_the_telemetry_providers_when_the_request_returned(
     run: tuple[dict[str, Any], list[Recorded], str],
 ) -> None:
     """OBS-06 on a serverless instance: the request flushed what it queued before it answered the next call."""
     outcome, _, _ = run
     assert outcome["arrived"] == {
-        "organization_boom": True,
-        "boom": True,
-        "unavailable": True,
-        "misuse": True,
+        "organization_boom": True,  # pack:sentry
+        "boom": True,  # pack:sentry
+        "unavailable": True,  # pack:sentry
+        "misuse": True,  # pack:sentry
         "capture": True,  # pack:posthog
     }
 

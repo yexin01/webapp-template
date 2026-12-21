@@ -161,7 +161,7 @@ def cmd_env(args: argparse.Namespace) -> None:
         "LLM_MODE": "mock",  # pack:llm
         "EMAIL_MODE": "mock",  # pack:resend
         "ANALYTICS_MODE": "disabled",  # pack:posthog
-        "ERROR_REPORTING_MODE": "disabled",
+        "ERROR_REPORTING_MODE": "disabled",  # pack:sentry
         "CRON_SECRET": proof["cron_secret"],
     }
     base = read_env(REPO / ".env.example")

@@ -17,7 +17,7 @@ import { PACKS } from "./packs.testing";
  * `problems` is a pure function of the file's text and of what the code does, so the last tests show what
  * each kind of drift reports. A failure names the variable and what to change.
  */
-vi.mock("@sentry/nextjs/config", () => ({ withSentryConfig: (config: unknown) => config }));
+vi.mock("@sentry/nextjs/config", () => ({ withSentryConfig: (config: unknown) => config })); // pack:sentry
 vi.mock("./env-files", () => ({ loadEnvFiles: () => [], strayEnvFiles: () => [] }));
 
 const root = path.resolve(import.meta.dirname, "../../../..");
@@ -25,8 +25,15 @@ const example = readFileSync(path.join(root, ".env.example"), "utf8");
 
 /** Vercel sets it; the header lists it instead of a line. */
 const PLATFORM = ["VERCEL_ENV"];
-/** Read from the build environment by next.config.ts and Sentry's build plugin, never loaded from .env. */
-const BUILD_ENVIRONMENT = ["SENTRY_AUTH_TOKEN", "SENTRY_ORG", "SENTRY_PROJECT"];
+/** Read from the build environment by next.config.ts and its build plugins, never loaded from .env. */
+const BUILD_ENVIRONMENT: string[] = [
+  // The variables of each build plugin next.config.ts applies.
+  // pack:sentry:start
+  "SENTRY_AUTH_TOKEN",
+  "SENTRY_ORG",
+  "SENTRY_PROJECT",
+  // pack:sentry:end
+];
 /** Read by test tooling, not by the app: no tag line. Each has the file that reads it, which must still name it, and why. */
 const TOOLING: Record<string, { file: string; why: string }> = {
   E2E_CLERK_USER_EMAIL: {
@@ -135,7 +142,7 @@ const BASE: Record<string, string> = {
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: `pk_test_${Buffer.from("clerk.example.com$").toString("base64")}`,
   CLERK_SECRET_KEY: `sk_test_${"a".repeat(24)}`,
   NEXT_PUBLIC_POSTHOG_KEY: `phc_${"a".repeat(24)}`, // pack:posthog
-  NEXT_PUBLIC_SENTRY_DSN: "https://publickey@o1.ingest.sentry.io/2",
+  NEXT_PUBLIC_SENTRY_DSN: "https://publickey@o1.ingest.sentry.io/2", // pack:sentry
 };
 /** For each variable the web app loads from the root .env: an environment with only that variable changed. */
 const CHANGED: Record<string, Record<string, string>> = {
@@ -145,8 +152,8 @@ const CHANGED: Record<string, Record<string, string>> = {
   API_ORIGIN: { API_ORIGIN: "http://127.0.0.1:9000" },
   NEXT_DEV_MCP_ENABLED: { NEXT_DEV_MCP_ENABLED: "true" },
   ANALYTICS_MODE: { ANALYTICS_MODE: "sandbox" }, // pack:posthog
-  ERROR_REPORTING_MODE: { ERROR_REPORTING_MODE: "sandbox" },
-  SENTRY_TRACES_SAMPLE_RATE: { SENTRY_TRACES_SAMPLE_RATE: "0.5" },
+  ERROR_REPORTING_MODE: { ERROR_REPORTING_MODE: "sandbox" }, // pack:sentry
+  SENTRY_TRACES_SAMPLE_RATE: { SENTRY_TRACES_SAMPLE_RATE: "0.5" }, // pack:sentry
   CLERK_SECRET_KEY: { CLERK_SECRET_KEY: `sk_test_${"b".repeat(24)}` },
   CLERK_JWT_KEY: { CLERK_JWT_KEY: publicKey },
   STRIPE_CUSTOM_DOMAIN: { STRIPE_CUSTOM_DOMAIN: "payments.example.com" },
@@ -291,15 +298,20 @@ describe(".env.example and the web app's variables", () => {
       expect.arrayContaining([
         "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
         "NEXT_PUBLIC_POSTHOG_KEY", // pack:posthog
-        "NEXT_PUBLIC_SENTRY_DSN",
+        "NEXT_PUBLIC_SENTRY_DSN", // pack:sentry
       ]),
     );
     expect(facts.derived).toContain("NEXT_PUBLIC_CLERK_AUTHORIZED_PARTIES");
     expect(facts.bakedByConfig.API_ORIGIN).toBe(true);
     expect(facts.bakedByConfig.CLERK_SECRET_KEY).toBe(false);
-    for (const name of BUILD_ENVIRONMENT) {
-      expect(readFileSync(path.join(root, "apps/web/src/lib/env.server.ts"), "utf8")).toContain(name);
-    }
+    const source = [
+      ...sourceFiles(path.join(root, "apps/web/src")),
+      path.join(root, "apps/web/next.config.ts"),
+    ]
+      .map((file) => readFileSync(file, "utf8"))
+      .join("\n");
+    for (const name of BUILD_ENVIRONMENT)
+      expect(source, `nothing in the web app reads ${name}`).toContain(name);
   });
 });
 
@@ -315,10 +327,10 @@ const DRIFT: [string, (text: string) => string, string][] = [
   ["a server variable missing", without("API_ORIGIN"), "API_ORIGIN: the web app reads it"],
   [
     "a public variable missing",
-    without("NEXT_PUBLIC_SENTRY_DSN"),
-    "NEXT_PUBLIC_SENTRY_DSN: the web app reads it",
+    without("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"),
+    "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: the web app reads it",
   ],
-  ["a build variable missing", without("SENTRY_ORG"), "SENTRY_ORG: the web app reads it"],
+  ["a build variable missing", without("SENTRY_ORG"), "SENTRY_ORG: the web app reads it"], // pack:sentry
   [
     "a tag naming the wrong app",
     replaced(API_ORIGIN, API_ORIGIN.replace("apps=web", "apps=api")),
@@ -350,18 +362,18 @@ const DRIFT: [string, (text: string) => string, string][] = [
   [
     "a public variable not tagged baked",
     replaced(
-      "# > apps=web kind=public baked need=mode scopes=all\nNEXT_PUBLIC_SENTRY_DSN=",
-      "# > apps=web kind=public need=mode scopes=all\nNEXT_PUBLIC_SENTRY_DSN=",
+      "# > apps=both kind=public baked need=always scopes=all\nNEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=",
+      "# > apps=both kind=public need=always scopes=all\nNEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=",
     ),
-    "NEXT_PUBLIC_SENTRY_DSN: Next.js inlines it",
+    "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: Next.js inlines it",
   ],
   [
     "a public variable not tagged public",
     replaced(
-      "# > apps=web kind=public baked need=mode scopes=all\nNEXT_PUBLIC_SENTRY_DSN=",
-      "# > apps=web kind=config baked need=mode scopes=all\nNEXT_PUBLIC_SENTRY_DSN=",
+      "# > apps=both kind=public baked need=always scopes=all\nNEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=",
+      "# > apps=both kind=config baked need=always scopes=all\nNEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=",
     ),
-    "NEXT_PUBLIC_SENTRY_DSN: the browser bundle receives it",
+    "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: the browser bundle receives it",
   ],
   [
     "a derived variable written as a setting",
@@ -373,12 +385,12 @@ const DRIFT: [string, (text: string) => string, string][] = [
   ],
   [
     "a derived variable missing from the header",
-    replaced("NEXT_PUBLIC_ERROR_REPORTING_ENABLED,", ""),
-    "NEXT_PUBLIC_ERROR_REPORTING_ENABLED: next.config.ts sets it",
+    replaced("NEXT_PUBLIC_CLERK_JWT_KEY,", ""),
+    "NEXT_PUBLIC_CLERK_JWT_KEY: next.config.ts sets it",
   ],
   [
     "a derived variable the config no longer sets",
-    replaced("NEXT_PUBLIC_APP_ENV, ", "NEXT_PUBLIC_APP_ENV, NEXT_PUBLIC_MADE_UP, "),
+    replaced("NEXT_PUBLIC_APP_ENV,", "NEXT_PUBLIC_APP_ENV, NEXT_PUBLIC_MADE_UP,"),
     "NEXT_PUBLIC_MADE_UP: the header lists it as derived",
   ],
   [

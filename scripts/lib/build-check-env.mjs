@@ -5,8 +5,8 @@
  * .env.example ships, a synthetic secret key and a synthetic public key (CLERK_JWT_KEY, which the proxy bundle
  * inlines) made up for the run, so the bundle scan proves the server-only values the web build can see stay
  * out of the browser bundle. Telemetry is off, APP_ENV is local, and SKIP_ROOT_ENV_FILE keeps next.config.ts
- * from reading the root .env. Nothing else the shell exports reaches the build, so SENTRY_AUTH_TOKEN cannot
- * switch on a source-map upload and API_ORIGIN, NEXT_PUBLIC_* or VERCEL* cannot change the output.
+ * from reading the root .env. Nothing else the shell exports reaches the build, so a build plugin's upload token
+ * cannot switch on an upload and API_ORIGIN, NEXT_PUBLIC_* or VERCEL* cannot change the output.
  */
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 
@@ -50,7 +50,7 @@ export function buildCheckEnv(base = process.env) {
     ...Object.fromEntries(Object.entries(base).filter(([name]) => fromMachine(name))),
     APP_ENV: "local",
     ANALYTICS_MODE: "disabled", // pack:posthog
-    ERROR_REPORTING_MODE: "disabled",
+    ERROR_REPORTING_MODE: "disabled", // pack:sentry
     SKIP_ROOT_ENV_FILE: "1",
     NEXT_TELEMETRY_DISABLED: "1",
     CLERK_JWT_KEY: generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey.export({ type: "spki", format: "pem" }),

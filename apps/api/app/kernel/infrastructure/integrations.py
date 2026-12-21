@@ -30,16 +30,3 @@ def describe_database(s: CoreSettings) -> IntegrationInfo:
             f"Statement timeout: {s.database_statement_timeout_ms} ms",
         ),
     )
-
-
-def describe_error_reporting(s: CoreSettings) -> IntegrationInfo:
-    return IntegrationInfo(
-        IntegrationKey.ERROR_REPORTING,
-        "Sentry",
-        IntegrationMode(s.error_reporting_mode.value),
-        (
-            f"Environment: {s.app_env.value}",
-            f"Trace sample rate: {s.sentry_traces_sample_rate}",
-            "User data, headers, bodies, and query strings are not collected",
-        ),
-    )

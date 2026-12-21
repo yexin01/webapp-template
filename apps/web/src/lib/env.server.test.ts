@@ -3,13 +3,8 @@ import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import {
-  ConfigError,
-  isWebVariable,
-  loadServerEnv,
-  sentryBuildOptions,
-  sourceMapUploadProblems,
-} from "./env.server";
+import type { AppEnv } from "./env";
+import { ConfigError, isWebVariable, loadServerEnv, telemetryMode } from "./env.server";
 
 // Synthetic, well-formed development keys; neither grants access to anything.
 const publishable = `pk_test_${Buffer.from("example-app.clerk.accounts.dev$").toString("base64")}`;
@@ -23,7 +18,7 @@ const serving = { serving: true };
 /** What a preview or production deployment names explicitly (ENV-03): both telemetry modes, and the origin it is served from. */
 const NAMED = {
   ANALYTICS_MODE: "disabled", // pack:posthog
-  ERROR_REPORTING_MODE: "disabled",
+  ERROR_REPORTING_MODE: "disabled", // pack:sentry
   APP_BASE_URL: "https://app.example.com",
 };
 
@@ -60,7 +55,7 @@ describe("web server configuration (ENV-03)", () => {
       appEnv: "local",
       apiOrigin: "http://127.0.0.1:8000",
       analytics: { mode: "disabled", enabled: false, host: "https://us.i.posthog.com" }, // pack:posthog
-      errorReporting: { mode: "disabled", enabled: false, tracesSampleRate: 0 },
+      errorReporting: { mode: "disabled", enabled: false, tracesSampleRate: 0 }, // pack:sentry
     });
     expect(Object.isFrozen(env)).toBe(true);
   });
@@ -90,7 +85,7 @@ describe("web server configuration (ENV-03)", () => {
     [{ API_ORIGIN: "https://user:pass@api.example.com" }, ORIGIN_PROBLEM],
     [{ API_ORIGIN: "https://token@api.example.com" }, ORIGIN_PROBLEM],
     [{ ANALYTICS_MODE: "live" }, "ANALYTICS_MODE=live is only allowed when APP_ENV=production"], // pack:posthog
-    [{ ERROR_REPORTING_MODE: "live" }, "ERROR_REPORTING_MODE=live is only allowed when APP_ENV=production"],
+    [{ ERROR_REPORTING_MODE: "live" }, "ERROR_REPORTING_MODE=live is only allowed when APP_ENV=production"], // pack:sentry
     // pack:posthog:start
     [{ ANALYTICS_MODE: "mock" }, "ANALYTICS_MODE must be disabled, sandbox, or live"],
     [{ ANALYTICS_MODE: "sandbox" }, "NEXT_PUBLIC_POSTHOG_KEY is required when ANALYTICS_MODE is enabled"],
@@ -99,6 +94,7 @@ describe("web server configuration (ENV-03)", () => {
       "NEXT_PUBLIC_POSTHOG_HOST must be an absolute http(s) URL",
     ],
     // pack:posthog:end
+    // pack:sentry:start
     [
       { ERROR_REPORTING_MODE: "sandbox" },
       "NEXT_PUBLIC_SENTRY_DSN is required when ERROR_REPORTING_MODE is enabled",
@@ -110,6 +106,7 @@ describe("web server configuration (ENV-03)", () => {
     [{ SENTRY_TRACES_SAMPLE_RATE: "abc" }, "SENTRY_TRACES_SAMPLE_RATE must be a number from 0 to 1"],
     [{ SENTRY_TRACES_SAMPLE_RATE: "1.5" }, "SENTRY_TRACES_SAMPLE_RATE must be a number from 0 to 1"],
     [{ SENTRY_TRACES_SAMPLE_RATE: "-0.1" }, "SENTRY_TRACES_SAMPLE_RATE must be a number from 0 to 1"],
+    // pack:sentry:end
     [
       { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: livePublishable },
       "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is a live key; live keys are only allowed when APP_ENV=production",
@@ -171,7 +168,7 @@ describe("web server configuration (ENV-03)", () => {
       ...base,
       CLERK_SECRET_KEY: secret,
       ANALYTICS_MODE: "phc_CANARYpasted_into_the_wrong_field", // pack:posthog
-      SENTRY_TRACES_SAMPLE_RATE: "CANARY",
+      SENTRY_TRACES_SAMPLE_RATE: "CANARY", // pack:sentry
     };
     const error = (() => {
       try {
@@ -219,15 +216,18 @@ describe("web server configuration (ENV-03)", () => {
         CLERK_SECRET_KEY: "sk_live_not_a_real_secret",
         ANALYTICS_MODE: "live", // pack:posthog
         NEXT_PUBLIC_POSTHOG_KEY: "phc_x", // pack:posthog
+        // pack:sentry:start
         ERROR_REPORTING_MODE: "live",
         NEXT_PUBLIC_SENTRY_DSN: "https://publickey@o1.ingest.sentry.io/2",
         SENTRY_TRACES_SAMPLE_RATE: "0.25",
+        // pack:sentry:end
         APP_BASE_URL: NAMED.APP_BASE_URL,
       },
       serving,
     );
+    expect(live).toMatchObject({ appEnv: "production", clerkPublishableKey: livePublishable });
     expect(live.analytics.enabled).toBe(true); // pack:posthog
-    expect(live.errorReporting).toMatchObject({ enabled: true, tracesSampleRate: 0.25 });
+    expect(live.errorReporting).toMatchObject({ enabled: true, tracesSampleRate: 0.25 }); // pack:sentry
   });
 
   describe("STRIPE_CUSTOM_DOMAIN", () => {
@@ -265,13 +265,13 @@ describe("web server configuration (ENV-03)", () => {
         {
           ...base,
           ANALYTICS_MODE: "", // pack:posthog
-          SENTRY_TRACES_SAMPLE_RATE: " ",
+          SENTRY_TRACES_SAMPLE_RATE: " ", // pack:sentry
         },
         serving,
       ),
     ).toMatchObject({
       analytics: { mode: "disabled" }, // pack:posthog
-      errorReporting: { tracesSampleRate: 0 },
+      errorReporting: { tracesSampleRate: 0 }, // pack:sentry
     });
   });
 
@@ -292,10 +292,12 @@ describe("web server configuration (ENV-03)", () => {
       "LLM_API_KEY", // pack:llm
       "CRON_SECRET",
       "CLERK_WEBHOOK_SIGNING_SECRET",
+      // pack:sentry:start
       "SENTRY_DSN",
       "SENTRY_AUTH_TOKEN",
       "SENTRY_ORG",
       "SENTRY_PROJECT",
+      // pack:sentry:end
       "VERCEL",
     ]) {
       expect(isWebVariable(name)).toBe(false);
@@ -484,18 +486,69 @@ describe("explicit integration modes in a deployment (ENV-03)", () => {
   it.each(["preview", "production"])("names each telemetry mode when APP_ENV=%s", (appEnv) => {
     expect(problems(deployed(appEnv))).toEqual([
       `ANALYTICS_MODE is required when APP_ENV=${appEnv}`, // pack:posthog
-      `ERROR_REPORTING_MODE is required when APP_ENV=${appEnv}`,
+      `ERROR_REPORTING_MODE is required when APP_ENV=${appEnv}`, // pack:sentry
     ]);
     expect(problems({ ...deployed(appEnv), ...NAMED })).toEqual([]);
     const blank = {
       ANALYTICS_MODE: " ", // pack:posthog
-      ERROR_REPORTING_MODE: "",
+      ERROR_REPORTING_MODE: "", // pack:sentry
     };
     expect(problems({ ...deployed(appEnv), ...blank })).toEqual(problems(deployed(appEnv)));
   });
 
   it.each(["local", "test"])("keeps the defaults for APP_ENV=%s", (appEnv) => {
     expect(problems({ ...base, APP_ENV: appEnv })).toEqual([]);
+  });
+});
+
+/** The rules every telemetry adapter's mode follows, whichever adapters the app has (EXAMPLE_MODE is none of them). */
+describe("a telemetry mode (ENV-02, ENV-03)", () => {
+  function read(raw: string | undefined, appEnv: AppEnv) {
+    const found: string[] = [];
+    return { mode: telemetryMode("EXAMPLE_MODE", raw, appEnv, found), problems: found };
+  }
+
+  it.each(["local", "test"] as const)(
+    "is disabled when unset, and may be left unset, when APP_ENV=%s",
+    (appEnv) => {
+      expect(read(undefined, appEnv)).toEqual({ mode: "disabled", problems: [] });
+    },
+  );
+
+  it.each(["preview", "production"] as const)("is required when APP_ENV=%s", (appEnv) => {
+    expect(read(undefined, appEnv)).toEqual({
+      mode: "disabled",
+      problems: [`EXAMPLE_MODE is required when APP_ENV=${appEnv}`],
+    });
+  });
+
+  it("refuses a value that is no mode, without echoing it", () => {
+    const { mode, problems: found } = read("CANARY-pasted-into-the-wrong-field", "local");
+    expect(mode).toBe("disabled");
+    expect(found).toEqual(["EXAMPLE_MODE must be disabled, sandbox, or live"]);
+    expect(found.join()).not.toContain("CANARY");
+  });
+
+  it.each(["local", "test", "preview"] as const)("refuses live when APP_ENV=%s", (appEnv) => {
+    expect(read("live", appEnv).problems).toEqual([
+      "EXAMPLE_MODE=live is only allowed when APP_ENV=production",
+    ]);
+  });
+
+  it("refuses sandbox in production", () => {
+    expect(read("sandbox", "production").problems).toEqual([
+      "EXAMPLE_MODE=sandbox is not allowed when APP_ENV=production",
+    ]);
+  });
+
+  it.each([
+    ["disabled", "production"],
+    ["live", "production"],
+    ["sandbox", "preview"],
+    ["sandbox", "local"],
+    ["disabled", "preview"],
+  ] as const)("accepts %s when APP_ENV=%s", (raw, appEnv) => {
+    expect(read(raw, appEnv)).toEqual({ mode: raw, problems: [] });
   });
 });
 
@@ -537,63 +590,6 @@ describe("PostHog's public key", () => {
   });
 });
 // pack:posthog:end
-
-describe("source-map upload to Sentry", () => {
-  const TOKEN = "CANARYtoken0123456789";
-  const ORG_TOKEN = `sntrys_${TOKEN}`;
-
-  it("needs a project when a token is set, and names it without echoing the token", () => {
-    const found = sourceMapUploadProblems({ SENTRY_AUTH_TOKEN: TOKEN, SENTRY_ORG: "acme" });
-    expect(found).toEqual([
-      "SENTRY_PROJECT (the web project's slug) is required when SENTRY_AUTH_TOKEN is set",
-    ]);
-    expect(found.join()).not.toContain(TOKEN);
-  });
-
-  it("needs an organization unless the token is an organization token", () => {
-    expect(sourceMapUploadProblems({ SENTRY_AUTH_TOKEN: TOKEN, SENTRY_PROJECT: "web" })).toEqual([
-      "SENTRY_ORG is required unless SENTRY_AUTH_TOKEN is an organization token (sntrys_...)",
-    ]);
-    expect(
-      sourceMapUploadProblems({ SENTRY_AUTH_TOKEN: TOKEN, SENTRY_PROJECT: "web", SENTRY_ORG: "acme" }),
-    ).toEqual([]);
-  });
-
-  it("accepts an organization token with a project", () => {
-    expect(sourceMapUploadProblems({ SENTRY_AUTH_TOKEN: ORG_TOKEN, SENTRY_PROJECT: "web" })).toEqual([]);
-    expect(sourceMapUploadProblems({ SENTRY_AUTH_TOKEN: ORG_TOKEN })).toEqual([
-      "SENTRY_PROJECT (the web project's slug) is required when SENTRY_AUTH_TOKEN is set",
-    ]);
-  });
-
-  it("asks for nothing without a token, whatever else is set", () => {
-    expect(sourceMapUploadProblems({})).toEqual([]);
-    expect(sourceMapUploadProblems({ SENTRY_AUTH_TOKEN: " ", SENTRY_PROJECT: "web" })).toEqual([]);
-    expect(sourceMapUploadProblems({ SENTRY_ORG: "acme", SENTRY_PROJECT: "web" })).toEqual([]);
-  });
-
-  it("keeps the plugin's own warnings and upload errors in the build log, but only when an upload is configured", () => {
-    expect(sentryBuildOptions({ SENTRY_AUTH_TOKEN: TOKEN })).toEqual({
-      silent: false,
-      telemetry: false,
-      sourcemaps: { disable: false },
-      release: { setCommits: false },
-    });
-    for (const env of [
-      {},
-      { SENTRY_AUTH_TOKEN: "" },
-      { SENTRY_AUTH_TOKEN: " " },
-      { SENTRY_PROJECT: "web" },
-    ]) {
-      expect(sentryBuildOptions(env)).toEqual({
-        silent: true,
-        telemetry: false,
-        sourcemaps: { disable: true },
-        release: { setCommits: false },
-      });
-    }
-  });
-});
 
 describe("the Clerk instance's public key (CLERK_JWT_KEY)", () => {
   const pem = RSA_2048;

@@ -60,7 +60,7 @@ def test_the_shipped_defaults_pass_the_database_and_skip_everything_else(
         "Stripe",
         "LLM provider",  # pack:llm
         "PostHog",  # pack:posthog
-        "Sentry",
+        "Sentry",  # pack:sentry
     ):
         assert f"SKIPPED  {name}" in out
     assert "| PostgreSQL | local | PASS | PASS |" in out
@@ -71,7 +71,7 @@ def test_the_shipped_defaults_pass_the_database_and_skip_everything_else(
     assert "To keep this result as evidence" in out
 
 
-def test_without_the_flag_no_analytics_or_error_reporting_adapter_is_built(
+def test_without_the_flag_no_telemetry_adapter_is_built(
     tmp_path: Path, db: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     built: list[dict[str, Any]] = []
@@ -107,7 +107,7 @@ def test_sandbox_checks_pass_and_test_events_wait_for_the_flag(sandbox_container
     ):
         assert line in text, line
     assert "SKIPPED  PostHog" in text  # pack:posthog
-    assert "SKIPPED  Sentry" in text
+    assert "SKIPPED  Sentry" in text  # pack:sentry
     assert "no session token was verified" in text
     assert "| Stripe | sandbox | PASS | PASS |" in text
     assert "| Commit | abc1234 |" in text
@@ -122,11 +122,14 @@ def test_with_the_flag_each_test_event_is_sent(
     out = io.StringIO()
     assert doctor.run_diagnose(h.container, send_test_events=True, out=out, **FIXED) == 0
     text = out.getvalue()
+    assert "| Command | `pnpm check:setup --send-test-events` (`python -m app.cli diagnose`) |" in text
     assert "PASS     PostHog" in text  # pack:posthog
+    # pack:sentry:start
     assert "SENT     Sentry" in text
     assert "| Sentry | sandbox | SENT (unconfirmed) | NOT VERIFIED |" in text
     assert "reference: 0123456789abcdef0123456789abcdef" in text
     assert h.container.kernel.error_reporter.sent == 1  # type: ignore[attr-defined]
+    # pack:sentry:end
     assert [e[1] for e in h.analytics.events].count("integration_test_sent") == 1  # pack:posthog
 
 

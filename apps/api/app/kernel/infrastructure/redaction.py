@@ -1,6 +1,6 @@
 """Redaction of secrets and personal data from logs and telemetry (OBS-02, OBS-04).
 
-Used by the log formatter and by the Sentry ``before_send`` hook. Redaction is
+Used by the log formatter and by the scrubbers of a telemetry adapter. Redaction is
 a safety net: code should avoid passing sensitive values to telemetry at all.
 Every pattern runs in linear time, and each string is cut to
 ``MAX_TEXT_LENGTH`` characters first, so the work per string stays bounded

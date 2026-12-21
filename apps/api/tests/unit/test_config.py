@@ -534,18 +534,18 @@ def test_empty_values_mean_unset() -> None:
         clerk_jwt_key="",
         clerk_webhook_signing_secret="  ",
         llm_api_key="",  # pack:llm
-        sentry_dsn="",
+        sentry_dsn="",  # pack:sentry
     )
     assert settings.clerk_jwt_key is None
     assert settings.clerk_webhook_signing_secret is None
     assert settings.llm_api_key is None  # pack:llm
-    assert settings.sentry_dsn is None
+    assert settings.sentry_dsn is None  # pack:sentry
 
 
 @pytest.mark.parametrize(
     ("field", "name", "alias", "value"),
     [
-        ("sentry_release", "SENTRY_RELEASE", "VERCEL_GIT_COMMIT_SHA", "0123abcd"),
+        ("sentry_release", "SENTRY_RELEASE", "VERCEL_GIT_COMMIT_SHA", "0123abcd"),  # pack:sentry
         # pack:posthog:start
         ("posthog_project_api_key", "POSTHOG_PROJECT_API_KEY", "NEXT_PUBLIC_POSTHOG_KEY", "phc_test_only"),
         ("posthog_host", "POSTHOG_HOST", "NEXT_PUBLIC_POSTHOG_HOST", "https://eu.i.posthog.com"),
@@ -655,21 +655,6 @@ def test_the_migrate_command_refuses_a_remote_database_unless_told(
     assert applied == []
     assert cli.main(["migrate", "--allow-remote"]) == 0
     assert applied == [url]
-
-
-@pytest.mark.parametrize(
-    "dsn", ["not-a-dsn", "https://o1.ingest.sentry.io/2", "ftp://key@host/1", "https://key@host/abc"]
-)
-def test_a_malformed_sentry_dsn_is_refused_by_name_at_startup(dsn: str) -> None:
-    """Otherwise sentry_sdk.init raises BadDsn from bootstrap, naming no variable (ENV-03)."""
-    for mode in ("disabled", "sandbox"):
-        with pytest.raises(ConfigError) as excinfo:
-            make_settings(error_reporting_mode=mode, sentry_dsn=dsn)
-        message = str(excinfo.value)
-        assert "SENTRY_DSN must be a Sentry DSN" in message
-        assert dsn not in message
-        assert "Unsupported scheme" not in message
-        assert "Missing public key" not in message
 
 
 def test_live_clerk_keys_rejected_in_tests_too() -> None:

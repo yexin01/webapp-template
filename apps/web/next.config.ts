@@ -3,9 +3,10 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { withSentryConfig } from "@sentry/nextjs/config";
+import { withSentryConfig } from "@sentry/nextjs/config"; // pack:sentry
 import type { NextConfig } from "next";
-import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD, PHASE_PRODUCTION_SERVER } from "next/constants";
+import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_SERVER } from "next/constants";
+import { PHASE_PRODUCTION_BUILD } from "next/constants"; // pack:sentry
 
 import { PROXY_TIMEOUT_MS } from "./src/lib/api/deadlines";
 import {
@@ -14,13 +15,8 @@ import {
   buildContentSecurityPolicy,
 } from "./src/lib/csp";
 import { loadEnvFiles, strayEnvFiles } from "./src/lib/env-files";
-import {
-  ConfigError,
-  isWebVariable,
-  loadServerEnv,
-  sentryBuildOptions,
-  sourceMapUploadProblems,
-} from "./src/lib/env.server";
+import { ConfigError, isWebVariable, loadServerEnv } from "./src/lib/env.server";
+import { sentryBuildOptions, sourceMapUploadProblems } from "./src/sentry.build"; // pack:sentry
 
 const webDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(webDir, "../..");
@@ -73,17 +69,19 @@ function nextConfig(phase: string): NextConfig {
   const env = loadServerEnv(process.env, {
     serving: phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_SERVER,
   });
+  // pack:sentry:start
   if (phase === PHASE_PRODUCTION_BUILD) {
     const uploadProblems = sourceMapUploadProblems(process.env);
     if (uploadProblems.length) throw new ConfigError(uploadProblems);
   }
+  // pack:sentry:end
   // `next start` serves a build that holds the version already, and may run without development dependencies.
   const clerkJsVersion = phase === PHASE_PRODUCTION_SERVER ? undefined : installedClerkJsVersion();
 
   const csp = buildContentSecurityPolicy({
     clerkPublishableKey: env.clerkPublishableKey,
     posthogHost: env.analytics.enabled ? env.analytics.host : undefined, // pack:posthog
-    sentryDsn: env.errorReporting.enabled ? env.errorReporting.dsn : undefined,
+    sentryDsn: env.errorReporting.enabled ? env.errorReporting.dsn : undefined, // pack:sentry
     isDev,
   });
 
@@ -123,7 +121,7 @@ function nextConfig(phase: string): NextConfig {
     // Expose only derived, non-secret flags to the browser bundle (read through src/lib/env.ts).
     env: {
       NEXT_PUBLIC_ANALYTICS_ENABLED: String(env.analytics.enabled), // pack:posthog
-      NEXT_PUBLIC_ERROR_REPORTING_ENABLED: String(env.errorReporting.enabled),
+      NEXT_PUBLIC_ERROR_REPORTING_ENABLED: String(env.errorReporting.enabled), // pack:sentry
       NEXT_PUBLIC_APP_ENV: env.appEnv,
       NEXT_PUBLIC_STRIPE_CUSTOM_DOMAIN: env.stripeCustomDomain ?? "",
       // Origins, not secrets: src/proxy.ts reads them where it may not read the server-only variables they come from.
@@ -145,6 +143,14 @@ function nextConfig(phase: string): NextConfig {
   };
 }
 
-// Source maps upload only when SENTRY_AUTH_TOKEN is present in the build environment
-// (deliberately not loaded from the root .env); `next build` then needs SENTRY_PROJECT too.
-export default withSentryConfig(nextConfig, sentryBuildOptions(process.env));
+/** What wraps the configuration: the build plugins of the app's adapters, applied in this order. */
+const plugins: ((config: typeof nextConfig) => typeof nextConfig)[] = [
+  // Each adapter's build plugin.
+  // pack:sentry:start
+  // Source maps upload only when SENTRY_AUTH_TOKEN is present in the build environment
+  // (deliberately not loaded from the root .env); `next build` then needs SENTRY_PROJECT too.
+  (config) => withSentryConfig(config, sentryBuildOptions(process.env)),
+  // pack:sentry:end
+];
+
+export default plugins.reduce((config, plugin) => plugin(config), nextConfig);

@@ -1,8 +1,8 @@
 """The production telemetry setup, driven through the real application, for ``test_telemetry_wire.py``.
 
-``sentry_sdk.init`` patches libraries for the life of the process, so this runs in a process of its own:
-``bootstrap`` (logging, Sentry, the analytics adapter, the composition root), then requests that carry canary
-secrets, emails, and prompt text, and errors that quote them. Sentry and the analytics provider point at a loopback
+A telemetry SDK may patch libraries for the life of the process, so this runs in a process of its own:
+``bootstrap`` (logging, the telemetry clients, the composition root), then requests that carry canary
+secrets, emails, and prompt text, and errors that quote them. The telemetry providers point at a loopback
 stub the parent reads; the provider the app calls is another stub, because that call legitimately carries its own query string and the IDs of
 its own objects in its paths. A signed-in user's request goes through the production Clerk verifier and directory,
 so the first request reads their memberships from that provider, as it does in production.
@@ -22,7 +22,7 @@ from typing import Any
 
 import httpx
 import jwt
-import sentry_sdk
+import sentry_sdk  # pack:sentry
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import APIRouter, Request
@@ -32,7 +32,7 @@ from app.bootstrap import Container, bootstrap, create_app
 from app.kernel.errors import DependencyUnavailableError
 from tests.conftest import make_settings
 
-# Built at run time: a literal would trip secret scanners, and Sentry sends the source lines around a frame.
+# Built at run time: a literal would trip secret scanners, and an error monitor sends the source lines around a frame.
 SECRET = "sk_" + "live_CANARYSECRET1234567890"
 WEBHOOK_SECRET = "whsec_" + "CANARYWEBHOOK1234567890"
 EMAIL = "canary.person" + "@example.com"
@@ -66,15 +66,17 @@ def build_router(container: Container, provider_url: str) -> APIRouter:
 
     @router.get("/misuse")
     def misuse() -> None:
-        """What a careless feature does: personal data in every place the SDK takes context."""
+        """What a careless feature does: personal data in every place a telemetry SDK takes context."""
+        # pack:sentry:start
         sentry_sdk.set_user({"id": "user_canary", "email": EMAIL, "ip_address": "203.0.113.7"})
         sentry_sdk.set_tag("prompt", PROMPT)
         sentry_sdk.set_tag("owner", EMAIL)
         sentry_sdk.set_extra("messages", [{"role": "user", "content": PROMPT}])
         sentry_sdk.set_context("customer", {"email": EMAIL, "token": TOKEN})
         sentry_sdk.add_breadcrumb(category="app", message=f"looked up {EMAIL}", data={"prompt": PROMPT, "key": SECRET})
+        # pack:sentry:end
         canary.warning("looked up %s with %s", EMAIL, SECRET, extra={"prompt": PROMPT, "authorization": TOKEN})
-        with httpx.Client() as client:  # spans and breadcrumbs with a query string, and with the provider's ID
+        with httpx.Client() as client:  # calls an SDK may record: with a query string, and with the provider's ID
             client.get(f"{provider_url}/v1/customers?email={EMAIL}&api_key={SECRET}#{TICKET}")
             client.get(f"{provider_url}/v1/customers/{STRIPE_CUSTOMER}")
         canary.error("lookup failed for %s", EMAIL)
@@ -124,12 +126,14 @@ def main(telemetry_url: str, provider_url: str, database_url: str, result: Path)
         # pack:posthog:start
         analytics_mode="sandbox",
         posthog_project_api_key="phc_test_only",
-        # Another name for the same stub: sentry-sdk never adds a trace header to a call to its own host.
+        # Another name for the same stub: an error monitor's SDK adds no trace header to a call to its own host.
         posthog_host=telemetry_url.replace("127.0.0.1", "localhost"),
         # pack:posthog:end
+        # pack:sentry:start
         error_reporting_mode="sandbox",
         sentry_dsn=f"http://public@{telemetry_url.removeprefix('http://')}/1",
         sentry_traces_sample_rate=1.0,
+        # pack:sentry:end
         clerk_publishable_key="pk_test_" + base64.b64encode(f"{FRONTEND_HOST}$".encode()).decode(),
         clerk_secret_key="sk_test_only_abcdefghijklmnop",
         clerk_jwt_key=public_pem.decode(),
@@ -153,13 +157,13 @@ def main(telemetry_url: str, provider_url: str, database_url: str, result: Path)
     # What a scanner tries: a path no route matches, holding a token neither redaction nor the {id} rule recognizes.
     statuses["probe"] = client.get(f"/api/v1/reset/{PROBE_TOKEN}", headers=auth).status_code
     statuses["organization_boom"] = client.get(f"/api/v1/_canary/orgs/{CLERK_ORG}/boom", headers=session).status_code
-    arrived["organization_boom"] = seen(telemetry_url, "an organization route failed")
+    arrived["organization_boom"] = seen(telemetry_url, "an organization route failed")  # pack:sentry
     statuses["boom"] = client.get(f"/api/v1/_canary/boom{query}", headers=auth).status_code
-    arrived["boom"] = seen(telemetry_url, "charge failed")
+    arrived["boom"] = seen(telemetry_url, "charge failed")  # pack:sentry
     statuses["unavailable"] = client.get(f"/api/v1/_canary/unavailable{query}", headers=auth).status_code
-    arrived["unavailable"] = seen(telemetry_url, "error_code")
+    arrived["unavailable"] = seen(telemetry_url, "error_code")  # pack:sentry
     statuses["misuse"] = client.get(f"/api/v1/_canary/misuse{query}", headers=auth).status_code
-    arrived["misuse"] = seen(telemetry_url, "lookup failed")
+    arrived["misuse"] = seen(telemetry_url, "lookup failed")  # pack:sentry
     statuses["body"] = client.post(
         f"/api/v1/_canary/body{query}",
         json={"email": EMAIL, "prompt": PROMPT, "messages": [{"role": "user", "content": PROMPT}]},
@@ -168,9 +172,9 @@ def main(telemetry_url: str, provider_url: str, database_url: str, result: Path)
     statuses["capture"] = client.get(f"/api/v1/_canary/capture{query}", headers=auth).status_code
     arrived["capture"] = seen(telemetry_url, "checkout_started")  # pack:posthog
 
-    sentry_sdk.flush(timeout=5)
+    sentry_sdk.flush(timeout=5)  # pack:sentry
     container.close()
-    sentry_sdk.get_client().close(timeout=5)
+    sentry_sdk.get_client().close(timeout=5)  # pack:sentry
     result.write_text(json.dumps({"statuses": statuses, "arrived": arrived}))
 
 

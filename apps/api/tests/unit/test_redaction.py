@@ -11,8 +11,9 @@ from typing import Any
 
 import pytest
 
-from app.kernel.infrastructure.observability import JsonFormatter, scrub_breadcrumb, scrub_event
+from app.kernel.infrastructure.observability import JsonFormatter
 from app.kernel.infrastructure.redaction import MAX_TEXT_LENGTH, REDACTED, TRUNCATED, redact, redact_text
+from app.kernel.infrastructure.sentry import scrub_breadcrumb, scrub_event  # pack:sentry
 from app.kernel.request_context import request_id_var
 
 JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJjYW5hcnkifQ.c2lnbmF0dXJlY2FuYXJ5"
@@ -168,6 +169,7 @@ class TestPatterns:
     def test_the_value_of_a_sensitive_query_parameter_is_redacted(self, name: str) -> None:
         assert redact_text(f"/p?a=1&{name}=CANARY&b=2") == f"/p?a=1&{name}={REDACTED}&b=2"
 
+    # pack:sentry:start
     def test_tokens_in_urls_are_redacted_from_error_events_and_breadcrumbs(self) -> None:
         url = "https://app.example.com/sign-in?__clerk_ticket=TICKET1&ticket=TICKET2&redirect_url=https://a/b?c=TICKET3"
         event = {
@@ -180,6 +182,8 @@ class TestPatterns:
         }
         crumb = {"message": "GET https://app.example.com/?__clerk_ticket=TICKET6", "data": {"to": url}}
         assert "TICKET" not in json.dumps([scrub_event(event, None), scrub_breadcrumb(crumb, None)])
+
+    # pack:sentry:end
 
 
 def fuzz(fragments: list[str], *, seed: int, count: int = 20_000, pieces: int = 12) -> list[str]:
@@ -388,6 +392,7 @@ class TestRedactionCost:
         assert seconds < 0.1
         assert line["msg"] == f"failed: {REDACTED} {TRUNCATED}"
 
+    # pack:sentry:start
     @pytest.mark.usefixtures("capped")
     def test_a_sentry_event_with_megabyte_values_is_scrubbed_in_well_under_100_ms(self) -> None:
         event = {
@@ -400,6 +405,8 @@ class TestRedactionCost:
         assert seconds < 0.1
         assert scrubbed["exception"]["values"][0]["value"] == f"{REDACTED} {TRUNCATED}"
         assert all(len(text) <= 4096 + len(TRUNCATED) for text in (scrubbed["message"], scrubbed["extra"]["blob"]))
+
+    # pack:sentry:end
 
 
 class TestLogLinesRedactEveryValue:

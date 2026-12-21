@@ -3,7 +3,7 @@
  *
  * The Node SDK records each frame's file as the absolute path the server ran it from, which on a developer's
  * machine lies in a home folder and names the person. Each path is sent relative to the repository instead, as the
- * API sends its own (app/kernel/infrastructure/observability.py). A file outside the repository keeps its path from
+ * API sends its own (app/kernel/infrastructure/sentry.py). A file outside the repository keeps its path from
  * its first node_modules folder on, or else nothing but its name. A path that is not absolute stays as it is:
  * Node's own files (node:internal/...) and the build output the SDK already renamed (app:///_next/...). One that
  * names a home folder all the same, once read from the root of the file system (a path whose leading separator was

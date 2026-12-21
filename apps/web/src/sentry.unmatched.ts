@@ -1,7 +1,7 @@
 /**
  * A request no route matched, on the web server (OBS-02, decided by the owner on 2026-12-16): named `unmatched`, with
  * the source `custom`, and with its URL's origin only, as the API names its own (UNMATCHED_TRANSACTION in
- * app/kernel/infrastructure/observability.py).
+ * app/kernel/infrastructure/sentry.py).
  *
  * Next.js answers a path that no page or route handler serves with its not-found page, whose route is /_not-found
  * (/404 in the Pages Router), and the SDK names the request after that route while its spans keep the path the caller
