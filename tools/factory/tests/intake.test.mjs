@@ -179,6 +179,33 @@ test("a criterion is a list item that starts with AC-n, bold or not, and may wra
   assert.deepEqual(problems, []);
 });
 
+test("a criterion may put its punctuation inside the bold or outside it, and needs a space before its text", async (t) => {
+  const criteria = (body) => parseSpec(section(READY, "## Acceptance criteria", body), f).spec.acceptance;
+  const accepted = [
+    ["- **AC-1:** text", 1],
+    ["- **AC-2.** text", 2],
+    ["- **AC-3**: text", 3],
+    ["- AC-4. text", 4],
+    ["* AC-5 text", 5],
+    // The forms that were accepted before the punctuation could go inside the bold.
+    ["- **AC-6** text", 6],
+    ["- AC-7: text", 7],
+    ["- **AC-8**. text", 8],
+    ["  - AC-9 text", 9],
+  ];
+  for (const [line, number] of accepted) {
+    await t.test(`${line} is criterion AC-${number}`, () => {
+      assert.deepEqual(criteria(line), [{ id: `AC-${number}`, text: "text" }]);
+    });
+  }
+  // No space between the punctuation or the bold and the text: not a criterion.
+  for (const line of ["- **AC-1:**text", "- **AC-1**text", "- AC-1:text", "- AC-1.text", "- **AC-1:** ", "- **AC-1:"]) {
+    await t.test(`${line} is not a criterion`, () => {
+      assert.deepEqual(criteria(line), []);
+    });
+  }
+});
+
 test("sections are ## headings matched without regard to case; a fence or a deeper heading does not end one", () => {
   const text = READY
     .replace("## Intent", "## INTENT  ##")

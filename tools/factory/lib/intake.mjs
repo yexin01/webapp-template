@@ -36,7 +36,7 @@ const SIZES = ["S", "M", "L"];
 /** The highest criterion number: a larger one is a typo (a date, say), and a gap check must not list a million. */
 const MAX_CRITERION = 999;
 
-const CRITERION = /^\s*[-*]\s+(?:\*\*)?AC-(\d+)(?:\*\*)?[:.]?\s+(.+)$/;
+const CRITERION = /^\s*[-*]\s+(?:\*\*)?AC-(\d+)[:.]?(?:\*\*)?[:.]?\s+(.+)$/;
 const LIST_ITEM = /^\s*(?:[-*+]|\d+[.)])\s+(.+)$/;
 const HEADING = /^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/;
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
