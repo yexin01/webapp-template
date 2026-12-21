@@ -11,13 +11,13 @@
  * RepoInfo: `{name, checkout, clone, mainBranch, registeredAt, registered}`. `checkout` is the real path of the top
  * of the owner's working tree.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { FactoryError, UsageError } from "./cli.mjs";
 import { loadRepoConfig, setPath, validateRepoConfig } from "./config.mjs";
-import { GitError, defaultBranch, gitOk, gitRead, hasRef, headOf, sameFolder, toplevel } from "./git.mjs";
+import { GitError, defaultBranch, fileAt, gitOk, gitRead, hasRef, headOf, sameFolder, toplevel } from "./git.mjs";
 import { assertUsableHome, homeLayout, realPathOfNearest, repoLayout, safeName } from "./paths.mjs";
 import { readJson, writeJsonAtomic } from "./store.mjs";
 
@@ -26,6 +26,8 @@ const NEXT_BRANCH = "factory/next";
 /** The remote of the clone that names the owner's checkout, and the remote of the checkout that names the clone. */
 const OWNER_REMOTE = "owner";
 const FACTORY_REMOTE = "factory";
+/** The configuration a repository may commit, from the top of its working tree. */
+const COMMITTED_CONFIG = ".factory/config.json";
 
 const isRepoInfo = (value) =>
   value !== null &&
@@ -191,6 +193,39 @@ const FIX_FOR = {
   committed: () => "correct .factory/config.json in the checkout",
 };
 
+/** The bytes of the file `file` of the checkout `top`'s working tree, or null when there is none. */
+function workingTreeFile(top, file) {
+  try {
+    return readFileSync(path.join(top, file));
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return null;
+    if (error.code === "EISDIR") throw new FactoryError(`${file} in ${top} is a folder, not a file`);
+    throw error;
+  }
+}
+
+/**
+ * The clone is made from `main`, so what it will hold of `.factory/config.json` is what `main` has, while the
+ * configuration that is read and checked is the checkout's working tree's. They must agree (both absent, or the
+ * same bytes), or a configuration that was checked is not the one the clone will use. Reads only.
+ */
+function requireSameCommittedConfig({ top, main, env }) {
+  const onDisk = workingTreeFile(top, COMMITTED_CONFIG);
+  const onMain = fileAt({ dir: top, rev: main, file: COMMITTED_CONFIG, env });
+  if (onDisk === null && onMain === null) return;
+  const problem =
+    onMain === null
+      ? `${COMMITTED_CONFIG} in the checkout is not on ${main} (it is untracked, or only on another branch), so the clone would not have it`
+      : onDisk === null
+        ? `${COMMITTED_CONFIG} is on ${main} but missing in the checkout's working tree, so the clone would have a file that is not checked`
+        : onDisk.equals(onMain)
+          ? null
+          : `${COMMITTED_CONFIG} in the checkout differs from the one on ${main}, which the clone would have`;
+  if (problem !== null) {
+    throw new FactoryError(problem, { hint: `commit ${COMMITTED_CONFIG} on ${main}, or restore it so that the checkout and ${main} agree` });
+  }
+}
+
 /**
  * Whether the checkout lacks the remote `factory`, and a FactoryError when it has one that does not point at `clone`
  * (the remote is the owner's to change: it stays as it is, with the command that would change it in the hint).
@@ -290,6 +325,8 @@ export function register({ home, checkout, name, mainBranch, sets = [], dryRun =
   assertUsableHome(home, { home: env?.HOME || undefined });
 
   const { top, repoName, layout, stored, main } = resolveRepository({ home, checkout, name, mainBranch, env });
+  requireSameCommittedConfig({ top, main, env });
+
   const cloneExists = inspectClone({ clone: layout.clone, checkout: top, name: repoName, env });
   const nextMissing = !cloneExists || !hasRef(layout.clone, `refs/heads/${NEXT_BRANCH}`, { env });
   if (cloneExists && nextMissing && !hasRef(layout.clone, `refs/remotes/${OWNER_REMOTE}/${main}`, { env })) {

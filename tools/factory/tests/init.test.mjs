@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -371,6 +371,86 @@ test("a configuration committed in the checkout governs: it is checked, no copy 
   assert.equal(refused.code, 1);
   assert.match(refused.stderr, /limits\.features/);
   assert.equal(existsSync(path.join(home, "repos/bad")), false);
+});
+
+test("a configuration the clone will not hold is refused, before any write, with and without --dry-run", async (t) => {
+  const committed = JSON.stringify({ checks: { quick: "make quick", full: "make full" } });
+  const edited = JSON.stringify({ checks: { quick: "make quick", full: "make something else" } });
+  const configFile = (checkout) => path.join(checkout, ".factory", "config.json");
+  const cases = [
+    {
+      what: "untracked in the working tree, not on main",
+      files: {},
+      change: (checkout) => (mkdirSync(path.dirname(configFile(checkout))), writeFileSync(configFile(checkout), committed)),
+      message: /is not on main/,
+    },
+    {
+      what: "tracked but modified in the working tree",
+      files: { ".factory/config.json": committed },
+      change: (checkout) => writeFileSync(configFile(checkout), edited),
+      message: /differs from the one on main/,
+    },
+    {
+      what: "on main but deleted in the working tree",
+      files: { ".factory/config.json": committed },
+      change: (checkout) => rmSync(configFile(checkout)),
+      message: /is on main but missing in the checkout's working tree/,
+    },
+    {
+      what: "on another branch, where the file differs from main's",
+      files: { ".factory/config.json": committed },
+      change: (checkout) => {
+        git(checkout, "checkout", "--quiet", "-b", "other");
+        writeFileSync(configFile(checkout), edited);
+        commitAll(checkout, "another configuration, on another branch");
+      },
+      message: /differs from the one on main/,
+    },
+    {
+      what: "only on another branch",
+      files: {},
+      change: (checkout) => {
+        git(checkout, "checkout", "--quiet", "-b", "other");
+        mkdirSync(path.dirname(configFile(checkout)));
+        writeFileSync(configFile(checkout), committed);
+        commitAll(checkout, "a configuration, on another branch");
+      },
+      message: /is not on main/,
+    },
+  ];
+  for (const { what, files, change, message } of cases) {
+    for (const args of [[], ["--dry-run"]]) {
+      const { root, checkout } = makeCheckout(t, { files: { "package.json": '{"scripts":{"test":"node -e 0"}}\n', ...files } });
+      change(checkout);
+      const home = path.join(root, "factory-home");
+      const gitBefore = snapshot(path.join(checkout, ".git"));
+      const treeBefore = names(checkout).filter((name) => !name.startsWith(".git"));
+      const r = await init(home, [checkout, ...args]);
+      const label = `${what} ${args.join(" ")}`.trim();
+      assert.equal(r.code, 1, label);
+      assert.match(r.stderr, message, label);
+      assert.match(r.stderr, /commit \.factory\/config\.json on main, or restore it/, label);
+      assert.equal(existsSync(home), false, `${label}: no data directory`);
+      assert.deepEqual(snapshot(path.join(checkout, ".git")), gitBefore, `${label}: the checkout's .git is as it was`);
+      assert.deepEqual(names(checkout).filter((name) => !name.startsWith(".git")), treeBefore, `${label}: so is its tree`);
+    }
+  }
+});
+
+test("a configuration that the checkout and main agree on is accepted, whichever branch is checked out", async (t) => {
+  const committed = JSON.stringify({ checks: { quick: "make quick", full: "make full" } });
+  const { root, checkout } = makeCheckout(t, { files: { ".factory/config.json": committed, "README.md": "# app\n" } });
+  const home = path.join(root, "factory-home");
+  git(checkout, "checkout", "--quiet", "-b", "other");
+  writeFileSync(path.join(checkout, "README.md"), "# app, on another branch\n");
+  commitAll(checkout, "an unrelated change");
+  const dry = await init(home, [checkout, "--dry-run", "--json"]);
+  assert.equal(dry.code, 0, dry.stderr);
+  const r = await init(home, [checkout, "--json"]);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(JSON.parse(r.stdout).config.checks.full, "make full");
+  assert.equal(existsSync(path.join(home, "repos/app/config.json")), false);
+  assert.equal(readFileSync(path.join(home, "repos/app/clone/.factory/config.json"), "utf8"), committed, "the clone holds the configuration that was validated");
 });
 
 test("the clone gets the checkout's git identity, as configuration of its own", async (t) => {

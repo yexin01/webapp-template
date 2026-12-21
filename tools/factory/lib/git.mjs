@@ -32,16 +32,16 @@ export class GitError extends FactoryError {
 
 /**
  * Runs `git <args>` in `cwd` (the current folder when not given) and returns `{status, stdout, stderr}`, whatever
- * the status is; a command killed by a signal has status -1. Git that cannot be started, or a `cwd` that is not
- * there, is a FactoryError.
+ * the status is; a command killed by a signal has status -1. `raw` gives stdout as a Buffer, for bytes that are not
+ * text. Git that cannot be started, or a `cwd` that is not there, is a FactoryError.
  */
-export function git(args, { cwd, env } = {}) {
-  const result = spawnSync("git", args, { cwd, env: env ?? process.env, encoding: "utf8", maxBuffer: MAX_OUTPUT, stdio: ["ignore", "pipe", "pipe"] });
+export function git(args, { cwd, env, raw = false } = {}) {
+  const result = spawnSync("git", args, { cwd, env: env ?? process.env, encoding: raw ? "buffer" : "utf8", maxBuffer: MAX_OUTPUT, stdio: ["ignore", "pipe", "pipe"] });
   if (result.error) {
     if (result.error.code === "ENOENT" && cwd !== undefined && !existsSync(cwd)) throw new FactoryError(`${cwd} does not exist`);
     throw new FactoryError(`git could not be run: ${result.error.message}`, { hint: "install git, and make sure it is on PATH" });
   }
-  return { status: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
+  return { status: result.status ?? -1, stdout: result.stdout, stderr: result.stderr.toString() };
 }
 
 /** The stdout of the command `result` is of; a status other than 0 is a GitError. */
@@ -117,6 +117,17 @@ export function hasRef(dir, ref, { env } = {}) {
   throw new GitError(args, result);
 }
 
+/**
+ * The bytes of `file` (a path from the top of the working tree) as the commit `rev` has it, read with `git show`
+ * and not from the working tree; null when `rev` has no file by that name (a missing path, or a folder).
+ */
+export function fileAt({ dir, rev, file, env }) {
+  const spec = `${rev}:${file}`;
+  if (!hasRef(dir, spec, { env }) || readOk(["cat-file", "-t", spec], { cwd: dir, env }).trim() !== "blob") return null;
+  const args = ["show", spec];
+  return succeeded(args, gitRead(args, { cwd: dir, env, raw: true }));
+}
+
 /** The first of `main`, `master` and `trunk` that is a branch of the checkout; none of them is a FactoryError that asks for `--main`. */
 export function defaultBranch(checkout, { env } = {}) {
   const found = MAIN_BRANCHES.find((branch) => hasRef(checkout, `refs/heads/${branch}`, { env }));
@@ -162,16 +173,20 @@ export function addWorktree({ clone, dir, branch, base, env }) {
 }
 
 /**
- * Removes the worktree of `clone` at `dir`, with whatever it holds, and keeps its branch. A worktree whose folder is
- * gone is only forgotten. A folder that is not a worktree of `clone` is a FactoryError and is left alone.
+ * Removes the worktree of `clone` at `dir` and keeps its branch. A worktree with uncommitted or untracked changes
+ * is a FactoryError and stays, unless `force` is true, which removes it with whatever it holds. A worktree whose
+ * folder is gone is only forgotten. A folder that is not a worktree of `clone` is a FactoryError and is left alone.
  */
-export function removeWorktree({ clone, dir, env }) {
+export function removeWorktree({ clone, dir, env, force = false }) {
   const opts = { cwd: clone, env };
   gitOk(["worktree", "prune"], opts);
   const [main, ...others] = worktreeList(clone, { env });
   if (sameFolder(main.path, dir)) throw new FactoryError(`${dir} is the clone itself, not a worktree of it`);
   if (others.some((worktree) => sameFolder(worktree.path, dir))) {
-    gitOk(["worktree", "remove", "--force", "--", dir], opts);
+    if (!force && isDirty(dir, { env })) {
+      throw new FactoryError(`the worktree ${dir} has uncommitted or untracked changes`, { hint: "commit or discard them, or remove the worktree with force" });
+    }
+    gitOk(["worktree", "remove", ...(force ? ["--force"] : []), "--", dir], opts);
   } else if (existsSync(dir)) {
     throw new FactoryError(`${dir} is not a worktree of ${clone}`, { hint: "it is left as it is" });
   }

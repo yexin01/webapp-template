@@ -9,6 +9,7 @@ import {
   addWorktree,
   changedFiles,
   defaultBranch,
+  fileAt,
   git,
   gitOk,
   hasRef,
@@ -200,12 +201,12 @@ test("worktreeList lists the clone and its worktrees with their branches", (t) =
   );
 });
 
-test("removeWorktree removes a worktree with work in it and keeps its branch, and forgets one whose folder is gone", (t) => {
-  const { root, dir: clone } = repoIn(t);
+test("removeWorktree removes a clean worktree without force, keeps its branch, and forgets one whose folder is gone", (t) => {
+  const { root, dir: clone } = repoIn(t, { "a.txt": "a\n", ".gitignore": "ignored.log\n" });
   const base = headOf(clone, { env });
   const wt = path.join(root, "wt", "F 1");
   addWorktree({ clone, dir: wt, branch: "factory/F-1", base, env });
-  write(wt, "untracked.txt");
+  write(wt, "ignored.log"); // an ignored file is not work: it does not keep a worktree
   removeWorktree({ clone, dir: wt, env });
   assert.equal(existsSync(wt), false);
   assert.equal(hasRef(clone, "refs/heads/factory/F-1", { env }), true);
@@ -216,6 +217,36 @@ test("removeWorktree removes a worktree with work in it and keeps its branch, an
   removeWorktree({ clone, dir: wt, env });
   assert.deepEqual(worktreeList(clone, { env }).map((w) => w.path), [clone]);
   removeWorktree({ clone, dir: wt, env }); // nothing to remove is not an error
+});
+
+test("removeWorktree refuses a worktree with uncommitted or untracked changes and keeps it, and force: true removes it", (t) => {
+  const { root, dir: clone } = repoIn(t);
+  const base = headOf(clone, { env });
+  const wt = path.join(root, "wt", "F 1");
+  addWorktree({ clone, dir: wt, branch: "factory/F-1", base, env });
+  for (const [what, change] of [
+    ["an untracked file", () => write(wt, "untracked.txt", "mine\n")],
+    ["a modified tracked file", () => write(wt, "a.txt", "changed\n")],
+  ]) {
+    change();
+    assert.throws(
+      () => removeWorktree({ clone, dir: wt, env }),
+      (error) => error instanceof FactoryError && error.message.includes(wt) && /uncommitted or untracked/.test(error.message) && /force/.test(error.hint),
+      what,
+    );
+    assert.throws(() => removeWorktree({ clone, dir: wt, force: false, env }), FactoryError, `${what}, force: false`);
+    assert.ok(existsSync(path.join(wt, "a.txt")), `${what} stays`);
+    assert.deepEqual(worktreeList(clone, { env }).map((w) => w.path), [clone, wt]);
+    gitOk(["checkout", "--", "a.txt"], { cwd: wt, env });
+    rmSync(path.join(wt, "untracked.txt"), { force: true });
+  }
+  assert.equal(readFileSync(path.join(wt, "a.txt"), "utf8"), "a\n");
+
+  write(wt, "untracked.txt", "lost with force\n");
+  removeWorktree({ clone, dir: wt, force: true, env });
+  assert.equal(existsSync(wt), false);
+  assert.equal(hasRef(clone, "refs/heads/factory/F-1", { env }), true, "the branch remains");
+  assert.deepEqual(worktreeList(clone, { env }).map((w) => w.path), [clone]);
 });
 
 test("removeWorktree refuses a folder that is not a worktree of the clone, and leaves it", (t) => {
@@ -271,4 +302,18 @@ test("changedFiles lists the paths changed between two commits, relative to the 
   assert.deepEqual(changedFiles({ dir, from, to, env }).sort(), changedFiles({ dir, from, env }).sort(), "to is HEAD unless given");
   assert.throws(() => changedFiles({ dir, from: "no-such-revision", env }), GitError);
   assert.throws(() => changedFiles({ dir, from: "--stat", env }), GitError, "an option is not a revision");
+});
+
+test("fileAt is the bytes of a file at a revision, and null where the revision has no such file", (t) => {
+  const { dir } = repoIn(t, { "a.txt": "a\n", "docs/x.md": "x\n" });
+  const bytes = Buffer.from([0x7b, 0xff, 0xfe, 0x0d, 0x0a, 0x7d]);
+  writeFileSync(path.join(dir, "bin.dat"), bytes);
+  commitAll(dir, "binary content");
+  write(dir, "a.txt", "changed in the working tree only\n");
+  assert.deepEqual(fileAt({ dir, rev: "main", file: "bin.dat", env }), bytes);
+  assert.equal(fileAt({ dir, rev: "main", file: "a.txt", env }).toString(), "a\n", "the revision's content, not the working tree's");
+  assert.equal(fileAt({ dir, rev: "main", file: "missing.txt", env }), null);
+  assert.equal(fileAt({ dir, rev: "main", file: ".factory/config.json", env }), null);
+  assert.equal(fileAt({ dir, rev: "main", file: "docs", env }), null, "a folder is not a file");
+  assert.throws(() => fileAt({ dir: path.join(tempDir(t), "x"), rev: "main", file: "a.txt", env }), FactoryError);
 });
