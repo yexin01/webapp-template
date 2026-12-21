@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -11,6 +11,7 @@ import { LockBusyError, acquireLock, readBootId, readLock, readMachineId, withLo
 import { homeLayout } from "../lib/paths.mjs";
 import { runCli } from "./helpers/cli.mjs";
 import { gitEnv } from "./helpers/git.mjs";
+import { BROKEN, DONE, ROUND, startChurner, startRacer } from "./helpers/lock-racer.mjs";
 import { exited, groupExists, heartbeat, processes, until } from "./helpers/proc.mjs";
 import { tempDir } from "./helpers/tmp.mjs";
 
@@ -28,6 +29,13 @@ const entries = (home) => readdirSync(homeLayout(home).locks).sort();
 function plantLock(home, name, owner) {
   mkdirSync(lockDir(home, name), { recursive: true });
   writeFileSync(path.join(lockDir(home, name), "owner.json"), `${JSON.stringify({ pid: process.pid, host: hostname(), purpose: "planted", token: "planted-token", acquiredAt: "2026-12-21T09:00:00.000Z", ...owner })}\n`);
+}
+/** Writes the owner record of the guard of a takeover of the lock `name`: `owner` over a live process of this machine. */
+function plantGuard(home, name, owner) {
+  const guard = `${lockDir(home, name)}.guard`;
+  mkdirSync(guard, { recursive: true });
+  writeFileSync(path.join(guard, "owner.json"), `${JSON.stringify({ pid: process.pid, host: hostname(), machine: "machine-a", boot: "boot-1", purpose: "taking over the lock heavy", token: "c3".repeat(16), acquiredAt: "2026-12-21T09:00:00.000Z", children: [], ...owner })}\n`);
+  return guard;
 }
 /** The id of a process that has ended. */
 function deadPid() {
@@ -191,19 +199,131 @@ test("a lock held by a live process, by another host (a record with no machine i
   assert.ok(existsSync(lockDir(home, "bare")));
 });
 
-test("a takeover that moves a lock made after the owner record was read puts it back", async (t) => {
+test("a takeover that finds another lock than the one it judged leaves that lock where it is", async (t) => {
   const home = homeIn(t);
   plantLock(home, "heavy", { pid: deadPid(), purpose: "crashed", token: "old-token" });
   let calls = 0;
   const isAlive = () => {
     if (calls++ > 0) return true;
-    // between the read of the stale record and the move, another process takes the lock over and makes its own
+    // between the read of the stale record and the takeover, another process takes the lock over and makes its own
     renameSync(lockDir(home, "heavy"), `${lockDir(home, "heavy")}.stale-1`);
     plantLock(home, "heavy", { purpose: "the winner", token: "winner-token" });
     return false;
   };
   await assert.rejects(acquireLock({ home, name: "heavy", purpose: "loser", isAlive }), (e) => e instanceof LockBusyError && /the winner/.test(e.message));
   assert.equal(readLock({ home, name: "heavy" }).token, "winner-token", "the winner still holds it");
+  assert.deepEqual(entries(home), ["heavy.lock", "heavy.lock.stale-1"], "nothing was moved, and the guard was given back");
+});
+
+test("a takeover holds the guard while it moves the lock, and gives it back", async (t) => {
+  const home = homeIn(t);
+  plantLock(home, "heavy", { machine: "machine-a", boot: "boot-1", pid: deadPid(), purpose: "crashed", token: "old-token" });
+  const guard = `${lockDir(home, "heavy")}.guard`;
+  // the clock is asked for the name of the folder the stale lock is moved to, and that is while the guard is held
+  const during = [];
+  const now = () => {
+    if (existsSync(guard)) during.push(JSON.parse(readFileSync(path.join(guard, "owner.json"), "utf8")));
+    return FIXED();
+  };
+  const taken = await acquireLock({ home, name: "heavy", purpose: "new", now, ...HERE });
+  assert.equal(during.length, 1, "the guard was there when the lock was moved");
+  assert.equal(during[0].pid, process.pid);
+  assert.match(during[0].purpose, /taking over the lock heavy/);
+  assert.match(during[0].token, /^[0-9a-f]{32}$/);
+  assert.deepEqual(entries(home), ["heavy.lock", `heavy.lock.stale-${FIXED().getTime()}`], "the guard was given back");
+  await taken.release();
+});
+
+test("a guard whose holder is gone (dead, or of another boot) does not stop a takeover: it is moved to a name of its token", async (t) => {
+  const home = homeIn(t);
+  plantLock(home, "heavy", { machine: "machine-a", boot: "boot-1", pid: deadPid(), purpose: "crashed", token: "old-token" });
+  plantGuard(home, "heavy", { pid: deadPid(), token: "a1".repeat(16) });
+  const taken = await acquireLock({ home, name: "heavy", purpose: "new", now: FIXED, ...HERE });
+  assert.equal(readLock({ home, name: "heavy" }).token, taken.token);
+  assert.deepEqual(entries(home), ["heavy.lock", `heavy.lock.guard.stale-${"a1".repeat(16)}`, `heavy.lock.stale-${FIXED().getTime()}`]);
+  await taken.release();
+
+  plantLock(home, "other", { machine: "machine-a", boot: "boot-1", pid: deadPid(), purpose: "crashed", token: "old-token" });
+  plantGuard(home, "other", { pid: process.pid, boot: "boot-0", token: "d4".repeat(16) }); // its pid is running, but it is of the boot before
+  await (await acquireLock({ home, name: "other", purpose: "new", ...HERE })).release();
+  assert.ok(existsSync(path.join(homeLayout(home).locks, `other.lock.guard.stale-${"d4".repeat(16)}`)));
+});
+
+test("a takeover that judged a guard stale too late cannot move the guard that was made after it", async (t) => {
+  const home = homeIn(t);
+  const dead = deadPid();
+  plantLock(home, "heavy", { machine: "machine-a", boot: "boot-1", pid: dead, purpose: "crashed", token: "old-token" });
+  const guard = plantGuard(home, "heavy", { pid: dead, token: "e5".repeat(16) });
+  let calls = 0;
+  const isAlive = (pid) => {
+    if (++calls === 1) return false; // the lock's holder: stale
+    if (calls === 2) {
+      // the guard's holder: stale. Before this takeover moves the guard, another one moves it and makes its own
+      renameSync(guard, `${guard}.stale-${"e5".repeat(16)}`);
+      plantGuard(home, "heavy", { token: "f6".repeat(16) });
+      return false;
+    }
+    return pid !== dead;
+  };
+  await assert.rejects(acquireLock({ home, name: "heavy", purpose: "late", isAlive, guardWaitMs: 50, ...HERE }), (e) => e instanceof LockBusyError && /taking over the lock heavy/.test(e.message));
+  assert.equal(JSON.parse(readFileSync(path.join(guard, "owner.json"), "utf8")).token, "f6".repeat(16), "the guard made after it is still there");
+  assert.equal(readLock({ home, name: "heavy" }).token, "old-token");
+  assert.deepEqual(entries(home), ["heavy.lock", "heavy.lock.guard", `heavy.lock.guard.stale-${"e5".repeat(16)}`]);
+});
+
+test("a guard held by a live process makes a takeover wait, then fail naming the guard's purpose, and leaves everything as it is", async (t) => {
+  const home = homeIn(t);
+  plantLock(home, "heavy", { machine: "machine-a", boot: "boot-1", pid: deadPid(), purpose: "crashed", token: "old-token" });
+  plantGuard(home, "heavy", {});
+  const before = Date.now();
+  await assert.rejects(acquireLock({ home, name: "heavy", purpose: "new", guardWaitMs: 60, ...HERE }), (e) => {
+    assert.ok(e instanceof LockBusyError);
+    assert.match(e.message, /taking over the lock heavy/);
+    assert.match(e.hint, /wait/);
+    return true;
+  });
+  assert.ok(Date.now() - before >= 55, "it waited");
+  assert.equal(readLock({ home, name: "heavy" }).token, "old-token");
+  assert.deepEqual(entries(home), ["heavy.lock", "heavy.lock.guard"]);
+
+  // a guard with no record that can be read cannot be judged: it is never moved, and the hint names its folder
+  const bare = `${lockDir(home, "heavy")}.guard`;
+  writeFileSync(path.join(bare, "owner.json"), "{not json");
+  await assert.rejects(acquireLock({ home, name: "heavy", purpose: "new", guardWaitMs: 20, ...HERE }), (e) => e instanceof LockBusyError && e.hint.includes(bare));
+  assert.ok(existsSync(bare));
+});
+
+test("a takeover waits for the guard, and goes on when it is given back", async (t) => {
+  const home = homeIn(t);
+  plantLock(home, "heavy", { machine: "machine-a", boot: "boot-1", pid: deadPid(), purpose: "crashed", token: "old-token" });
+  const guard = plantGuard(home, "heavy", {});
+  const pending = acquireLock({ home, name: "heavy", purpose: "new", guardWaitMs: 10_000, ...HERE });
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(readLock({ home, name: "heavy" }).token, "old-token", "it is waiting");
+  rmSync(guard, { recursive: true });
+  const taken = await pending;
+  assert.equal(readLock({ home, name: "heavy" }).token, taken.token);
+  assert.equal(entries(home).filter((entry) => entry.includes(".guard")).length, 0);
+  await taken.release();
+});
+
+test("a takeover that waited for the guard does not move the lock another takeover made in the meantime", async (t) => {
+  const home = homeIn(t);
+  const dead = deadPid();
+  plantLock(home, "heavy", { machine: "machine-a", boot: "boot-1", pid: dead, purpose: "crashed", token: "old-token" });
+  const guard = plantGuard(home, "heavy", {});
+  const isAlive = (pid) => pid !== dead;
+  const pending = acquireLock({ home, name: "heavy", purpose: "late", guardWaitMs: 10_000, isAlive, ...HERE });
+  const settled = pending.then(() => "taken", (error) => error);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  // the one that held the guard took the lock over, made its own, and gave the guard back
+  renameSync(lockDir(home, "heavy"), `${lockDir(home, "heavy")}.stale-1`);
+  plantLock(home, "heavy", { machine: "machine-a", boot: "boot-1", purpose: "the first", token: "first-token" });
+  rmSync(guard, { recursive: true });
+  const outcome = await settled;
+  assert.ok(outcome instanceof LockBusyError, String(outcome));
+  assert.match(outcome.message, /the first/);
+  assert.equal(readLock({ home, name: "heavy" }).token, "first-token");
   assert.deepEqual(entries(home), ["heavy.lock", "heavy.lock.stale-1"]);
 });
 
@@ -355,6 +475,35 @@ test("a holder that is dead keeps its lock while a process it started is running
   await (await acquireLock({ home, name: "several", purpose: "x", isAlive, ...HERE })).release();
 });
 
+test("a child counts as running while any process of its group does, though the child itself has gone", async (t) => {
+  const home = homeIn(t);
+  const dead = deadPid();
+  // the liveness check is asked about the child and about its group (the negative of its id)
+  const asked = [];
+  plantLock(home, "asked", { machine: "machine-a", boot: "boot-1", pid: dead, children: [4242], purpose: "orphaned" });
+  await assert.rejects(acquireLock({ home, name: "asked", purpose: "x", isAlive: (pid) => (asked.push(pid), pid === -4242), ...HERE }), (e) => e instanceof LockBusyError && /wait/.test(e.hint));
+  assert.deepEqual(asked, [dead, 4242, -4242]);
+  await (await acquireLock({ home, name: "asked", purpose: "x", isAlive: () => false, ...HERE })).release();
+
+  // really: a shell that ended and left a process of its group running (the shell's pid is gone, its group is not)
+  const procs = processes();
+  t.after(() => procs.cleanup());
+  const shell = procs.spawn("sh", ["-c", "sleep 30 & exit 0"], { detached: true, stdio: "ignore" });
+  procs.watchGroup(shell.pid);
+  await exited(shell);
+  assert.ok(groupExists(shell.pid), "a process of the shell's group is left");
+  plantLock(home, "heavy", { machine: "machine-a", boot: "boot-1", pid: dead, children: [shell.pid], purpose: "orphaned check" });
+  await assert.rejects(acquireLock({ home, name: "heavy", purpose: "new", ...HERE }), (e) => e instanceof LockBusyError && /orphaned check/.test(e.message) && /wait/.test(e.hint));
+  assert.deepEqual(entries(home).filter((entry) => entry.startsWith("heavy.lock.stale-")), []);
+
+  process.kill(-shell.pid, "SIGKILL");
+  await until(() => !groupExists(shell.pid), 5000);
+  const taken = await acquireLock({ home, name: "heavy", purpose: "new", ...HERE });
+  assert.equal(readLock({ home, name: "heavy" }).token, taken.token);
+  assert.equal(entries(home).filter((entry) => entry.startsWith("heavy.lock.stale-")).length, 1);
+  await taken.release();
+});
+
 test("a record whose children are not process ids cannot be judged, so it is never taken over", async (t) => {
   const home = homeIn(t);
   for (const children of ["12", [0], [1.5], ["7"], [null], { 0: 1 }]) {
@@ -372,7 +521,7 @@ test("factory lock passes SIGTERM to its command's process group, waits for it, 
     let stderr = "";
     cli.stderr.on("data", (chunk) => (stderr += chunk));
     const done = exited(cli);
-    await until(() => readLock({ home, name: "x" })?.children.length > 0);
+    await until(() => (readLock({ home, name: "x" })?.children ?? []).length > 0);
     const [pgid] = readLock({ home, name: "x" }).children;
     procs.watchGroup(pgid);
     assert.equal(groupExists(pgid), true, "the command runs in a group of its own");
@@ -394,7 +543,7 @@ test("factory lock passes SIGHUP and SIGINT on in the same way", async (t) => {
     for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130]]) {
       const cli = procs.spawn(process.execPath, [BIN, "lock", "x", "--purpose", "p", "--", "sh", "-c", "sleep 30"], { env: gitEnv({ FACTORY_HOME: home }), stdio: "ignore" });
       const done = exited(cli);
-      await until(() => readLock({ home, name: "x" })?.children.length > 0);
+      await until(() => (readLock({ home, name: "x" })?.children ?? []).length > 0);
       const [pgid] = readLock({ home, name: "x" }).children;
       procs.watchGroup(pgid);
       cli.kill(signal);
@@ -409,12 +558,13 @@ test("factory lock passes SIGHUP and SIGINT on in the same way", async (t) => {
 
 test("a command that answers the signal by exiting with a code of its own still makes factory lock exit as the signal says", async (t) => {
   const home = homeIn(t);
+  const ready = path.join(tempDir(t), "ready");
   const procs = processes();
   try {
-    const cli = procs.spawn(process.execPath, [BIN, "lock", "x", "--purpose", "p", "--", "sh", "-c", "trap 'exit 3' TERM; sleep 30 & wait"], { env: gitEnv({ FACTORY_HOME: home }), stdio: "ignore" });
+    // the shell says it is ready after it has set its trap: a signal that came sooner would end it, and prove nothing
+    const cli = procs.spawn(process.execPath, [BIN, "lock", "x", "--purpose", "p", "--", "sh", "-c", `trap 'exit 3' TERM; echo ready > "${ready}"; sleep 30 & wait`], { env: gitEnv({ FACTORY_HOME: home }), stdio: "ignore" });
     const done = exited(cli);
-    await until(() => readLock({ home, name: "x" })?.children.length > 0);
-    await new Promise((resolve) => setTimeout(resolve, 200)); // let the shell reach its trap
+    await until(() => existsSync(ready) && (readLock({ home, name: "x" })?.children ?? []).length > 0);
     procs.watchGroup(readLock({ home, name: "x" }).children[0]);
     cli.kill("SIGTERM");
     assert.deepEqual(await done, { code: 143, signal: null });
@@ -465,11 +615,13 @@ test("with a machine id missing on either side, the host name places the holder"
 
 test("factory lock holds its lock until a command that ignores the signal is killed", async (t) => {
   const home = homeIn(t);
+  const ready = path.join(tempDir(t), "ready");
   const procs = processes();
   try {
-    const cli = procs.spawn(process.execPath, [BIN, "lock", "x", "--purpose", "p", "--", "sh", "-c", "trap '' TERM; sleep 30"], { env: gitEnv({ FACTORY_HOME: home }), stdio: "ignore" });
+    // the shell says it is ready after it has set its trap: a SIGTERM that came sooner would end it
+    const cli = procs.spawn(process.execPath, [BIN, "lock", "x", "--purpose", "p", "--", "sh", "-c", `trap '' TERM; echo ready > "${ready}"; sleep 30`], { env: gitEnv({ FACTORY_HOME: home }), stdio: "ignore" });
     const done = exited(cli);
-    await until(() => readLock({ home, name: "x" })?.children.length > 0);
+    await until(() => existsSync(ready) && (readLock({ home, name: "x" })?.children ?? []).length > 0);
     const [pgid] = readLock({ home, name: "x" }).children;
     procs.watchGroup(pgid);
     cli.kill("SIGTERM");
@@ -536,6 +688,63 @@ test("of several processes that ask at the same moment, exactly one gets the loc
   assert.equal(readLock({ home, name: "heavy" }).token, next.token);
   assert.equal(entries(home).filter((entry) => entry.includes(".stale-")).length, 1);
   await next.release();
+});
+
+test("racers that all find the same stale lock take it over one at a time: no live lock is moved aside, so no two hold it", async (t) => {
+  const home = homeIn(t);
+  const RACERS = 6;
+  const ROUNDS = 80;
+  const control = new Int32Array(new SharedArrayBuffer(16));
+  const failures = [];
+  const racers = Array.from({ length: RACERS }, () => {
+    const racer = startRacer({ home, name: "heavy", locksModule: LOCKS_MODULE, control });
+    racer.on("error", (error) => failures.push(error));
+    return racer;
+  });
+  try {
+    const dead = deadPid();
+    for (let round = 1; round <= ROUNDS && Atomics.load(control, BROKEN) === 0; round++) {
+      // every racer finds this lock stale and goes to take it over at the same moment
+      plantLock(home, "heavy", { machine: "machine-a", boot: "boot-1", pid: dead, purpose: "crashed", token: `crashed-${round}` });
+      Atomics.store(control, DONE, 0);
+      Atomics.store(control, ROUND, round);
+      Atomics.notify(control, ROUND);
+      await until(() => failures.length > 0 || Atomics.load(control, BROKEN) > 0 || Atomics.load(control, DONE) === RACERS, 20_000);
+      if (failures.length > 0) throw failures[0];
+    }
+    assert.equal(Atomics.load(control, BROKEN), 0, "a racer saw its lock gone, or held by another, or two racers held it");
+    assert.equal(readLock({ home, name: "heavy" }), null, "every racer gave its lock back");
+  } finally {
+    // before the data directory is removed
+    await Promise.all(racers.map((racer) => racer.terminate()));
+  }
+});
+
+test("a lock that appears while it is being read is read whole: the reader never sees a lock with no record", async (t) => {
+  const home = homeIn(t);
+  const control = new Int32Array(new SharedArrayBuffer(16));
+  const failures = [];
+  // another thread takes the lock and gives it back again and again while this one reads it
+  const churner = startChurner({ home, name: "heavy", locksModule: LOCKS_MODULE, control });
+  churner.on("error", (error) => failures.push(error));
+  try {
+    const seen = { free: 0, held: 0, recordless: 0 };
+    for (const end = Date.now() + 700; Date.now() < end && failures.length === 0; ) {
+      for (let i = 0; i < 500; i++) {
+        const holder = readLock({ home, name: "heavy" });
+        if (holder === null) seen.free++;
+        else if (typeof holder.token === "string") seen.held++;
+        else seen.recordless++;
+      }
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    if (failures.length > 0) throw failures[0];
+    assert.equal(seen.recordless, 0, `a lock was seen without its record ${seen.recordless} times (${JSON.stringify(seen)})`);
+    assert.ok(seen.free > 0 && seen.held > 0, `the churner and the reader did not meet: ${JSON.stringify(seen)}`);
+  } finally {
+    Atomics.store(control, ROUND, -1);
+    await churner.terminate(); // before the data directory is removed
+  }
 });
 
 test("withLock holds the lock while its function runs, passes the result on, and releases after a throw", async (t) => {

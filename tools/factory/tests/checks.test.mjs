@@ -393,14 +393,14 @@ test("a signal this process gets while a check runs is passed on to the check, w
 test("a check that exits normally after the signal is still a failure, and one that ignores it is killed after the grace period", async (t) => {
   const { wt, runDir } = fixture(t);
   const root = path.join(wt, "..");
+  // each command says it is ready only after the shell has set its trap, so that the signal is sent to a shell that has it
   for (const [name, setup, expectExit] of [
-    ["answers", `trap 'exit 0' HUP; sleep 30 & wait`, 0],
-    ["ignores", `trap '' HUP; ( while true; do printf x >> "${path.join(root, "beat")}"; sleep 0.02; done ) & wait`, null],
+    ["answers", (started) => `trap 'exit 0' HUP; echo started > "${started}"; sleep 30 & wait`, 0],
+    ["ignores", (started) => `trap '' HUP; ( while true; do printf x >> "${path.join(root, "beat")}"; sleep 0.02; done ) & echo started > "${started}"; wait`, null],
   ]) {
     const started = path.join(root, `started-${name}`);
-    const running = runCheck({ command: `echo started > "${started}"; ${setup}`, kind: "quick", cwd: wt, runDir, env, killGraceMs: 300 });
+    const running = runCheck({ command: setup(started), kind: "quick", cwd: wt, runDir, env, killGraceMs: 300 });
     await until(() => existsSync(started));
-    await sleep(100); // let the shell reach its trap
     process.emit("SIGHUP", "SIGHUP");
     const record = await running;
     assert.equal(record.status, "fail", name);
@@ -416,10 +416,9 @@ test("a check is recorded only when its whole process group has ended, a job tha
   const { wt, runDir } = fixture(t);
   const beat = path.join(wt, "..", "beat");
   const started = path.join(wt, "..", "started");
-  // the shell dies of the signal at once; the job it started ignores it
-  const running = runCheck({ command: `echo started > "${started}"; ( trap '' HUP; while true; do printf x >> "${beat}"; sleep 0.02; done ) & wait`, kind: "quick", cwd: wt, runDir, env, killGraceMs: 600 });
+  // the shell dies of the signal at once; the job it started ignores it, and says it is ready only when it does
+  const running = runCheck({ command: `( trap '' HUP; echo started > "${started}"; while true; do printf x >> "${beat}"; sleep 0.02; done ) & wait`, kind: "quick", cwd: wt, runDir, env, killGraceMs: 600 });
   await until(() => existsSync(started));
-  await sleep(100);
   process.emit("SIGHUP", "SIGHUP");
   const record = await running;
   assert.equal(record.signal, "SIGHUP");
@@ -517,7 +516,7 @@ async function startCheckProcess(procs, { wt, runDir, home, command }) {
   child.stdout.on("data", (chunk) => (child.output += chunk));
   child.stderr.on("data", (chunk) => (child.output += chunk));
   child.done = exited(child);
-  await until(() => readLock({ home, name: "heavy" })?.children.length > 0);
+  await until(() => (readLock({ home, name: "heavy" })?.children ?? []).length > 0);
   const [pgid] = readLock({ home, name: "heavy" }).children;
   procs.watchGroup(pgid);
   return { child, pgid };
