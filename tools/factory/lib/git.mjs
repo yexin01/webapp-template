@@ -1,0 +1,210 @@
+/**
+ * The factory's git: one function that runs git with an argument array (never a shell string, so a path with a
+ * space or a non-ASCII letter is one argument), and the few questions and changes the factory makes of a
+ * repository: where its working tree starts, what it is at, whether it is dirty, which branch is its main one,
+ * the worktrees of the factory's clone, the commits that carry a trailer, the files two commits differ in.
+ *
+ * Every function that only reads runs `git --no-optional-locks`: a plain `git status` rewrites `.git/index` to
+ * refresh it, and the owner's checkout is never touched, so a read there must not be the first write. The functions
+ * take `env` in their last argument (the CLI passes its own; the default is the process's), so that a test can run
+ * git with its configuration isolated.
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
+
+import { FactoryError } from "./cli.mjs";
+
+/** The branches that `defaultBranch` knows as a repository's main one, in the order it prefers them. */
+const MAIN_BRANCHES = ["main", "master", "trunk"];
+/** The most output of one git command we keep (a log of a long branch is large; the default of 1 MiB is too little). */
+const MAX_OUTPUT = 256 * 1024 * 1024;
+
+/** A git command that exited with a status other than 0. `status` and `stderr` are what it returned. */
+export class GitError extends FactoryError {
+  constructor(args, { status, stderr }) {
+    const reason = stderr.split("\n").find((line) => line.trim() !== "");
+    super(`git ${args.join(" ")} failed (exit ${status})${reason === undefined ? "" : `: ${reason.trim()}`}`);
+    this.status = status;
+    this.stderr = stderr;
+  }
+}
+
+/**
+ * Runs `git <args>` in `cwd` (the current folder when not given) and returns `{status, stdout, stderr}`, whatever
+ * the status is; a command killed by a signal has status -1. Git that cannot be started, or a `cwd` that is not
+ * there, is a FactoryError.
+ */
+export function git(args, { cwd, env } = {}) {
+  const result = spawnSync("git", args, { cwd, env: env ?? process.env, encoding: "utf8", maxBuffer: MAX_OUTPUT, stdio: ["ignore", "pipe", "pipe"] });
+  if (result.error) {
+    if (result.error.code === "ENOENT" && cwd !== undefined && !existsSync(cwd)) throw new FactoryError(`${cwd} does not exist`);
+    throw new FactoryError(`git could not be run: ${result.error.message}`, { hint: "install git, and make sure it is on PATH" });
+  }
+  return { status: result.status ?? -1, stdout: result.stdout, stderr: result.stderr };
+}
+
+/** The stdout of the command `result` is of; a status other than 0 is a GitError. */
+function succeeded(args, result) {
+  if (result.status !== 0) throw new GitError(args, result);
+  return result.stdout;
+}
+
+/** `git <args>` and its stdout, trimmed; a status other than 0 is a GitError. */
+export function gitOk(args, opts) {
+  return succeeded(args, git(args, opts)).trim();
+}
+
+/** `git --no-optional-locks <args>` (see the top of this file): for a command that reads and must not write, in the owner's checkout above all. */
+export const gitRead = (args, opts) => git(["--no-optional-locks", ...args], opts);
+/** `gitRead`, with a status other than 0 a GitError, and the stdout untrimmed. */
+const readOk = (args, opts) => succeeded(args, gitRead(args, opts));
+
+/** Whether `p` is a folder. */
+function isFolder(p) {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/** The device and inode of `p` as a string, or null when it cannot be looked at. */
+function identity(p) {
+  try {
+    const { dev, ino } = statSync(p, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether `a` and `b` are the same folder or file: by identity, so that spelling (case on a case-folding file system,
+ * links) does not matter; two paths that do not exist are the same when they are spelled the same.
+ */
+export function sameFolder(a, b) {
+  const first = identity(a);
+  const second = identity(b);
+  if (first === null || second === null) return first === second && path.resolve(a) === path.resolve(b);
+  return first === second;
+}
+
+/** The real path of the top of the working tree that `dir` is in or is, or null when there is none (or no such folder). */
+export function toplevel(dir, { env } = {}) {
+  if (!isFolder(dir)) return null;
+  const result = gitRead(["rev-parse", "--show-toplevel"], { cwd: dir, env });
+  const top = result.stdout.replace(/\n$/, "");
+  return result.status === 0 && top !== "" ? realpathSync(top) : null;
+}
+
+/** The commit that HEAD is at in `dir`; a repository with no commit is a GitError. */
+export function headOf(dir, { env } = {}) {
+  return readOk(["rev-parse", "--verify", "HEAD^{commit}"], { cwd: dir, env }).trim();
+}
+
+/** Whether the working tree of `dir` has a change, staged or not, or a file that is neither tracked nor ignored. */
+export function isDirty(dir, { env } = {}) {
+  return readOk(["status", "--porcelain"], { cwd: dir, env }).trim() !== "";
+}
+
+/** Whether `ref` (a full ref name, such as `refs/heads/main`) exists in the repository of `dir`. */
+export function hasRef(dir, ref, { env } = {}) {
+  const args = ["rev-parse", "--verify", "--quiet", ref];
+  const result = gitRead(args, { cwd: dir, env });
+  if (result.status === 0) return true;
+  if (result.status === 1) return false;
+  throw new GitError(args, result);
+}
+
+/** The first of `main`, `master` and `trunk` that is a branch of the checkout; none of them is a FactoryError that asks for `--main`. */
+export function defaultBranch(checkout, { env } = {}) {
+  const found = MAIN_BRANCHES.find((branch) => hasRef(checkout, `refs/heads/${branch}`, { env }));
+  if (found === undefined) {
+    throw new FactoryError(`${checkout} has no branch named ${MAIN_BRANCHES.slice(0, -1).join(", ")} or ${MAIN_BRANCHES.at(-1)}`, { hint: "pass --main <branch>" });
+  }
+  return found;
+}
+
+/** The worktrees of the repository of `clone`, the clone itself first: `{path, head, branch}`, `branch` being a full ref name or null (detached). */
+export function worktreeList(clone, { env } = {}) {
+  return readOk(["worktree", "list", "--porcelain"], { cwd: clone, env })
+    .split("\n\n")
+    .filter((block) => block.trim() !== "")
+    .map((block) => {
+      const field = (name) => block.split("\n").find((line) => line.startsWith(`${name} `))?.slice(name.length + 1) ?? null;
+      return { path: field("worktree"), head: field("HEAD"), branch: field("branch") };
+    });
+}
+
+/**
+ * A worktree of `clone` at `dir` on `branch`. It reuses the worktree that is at `dir` on that branch (`created` is
+ * false); a worktree of another branch there is a FactoryError. Otherwise it checks out `branch` when it exists, and
+ * makes it at `base` when it does not. A worktree whose folder was deleted is forgotten first.
+ */
+export function addWorktree({ clone, dir, branch, base, env }) {
+  const opts = { cwd: clone, env };
+  gitOk(["worktree", "prune"], opts);
+  const existing = worktreeList(clone, { env }).find((worktree) => sameFolder(worktree.path, dir));
+  if (existing !== undefined) {
+    if (existing.branch === `refs/heads/${branch}`) return { created: false };
+    throw new FactoryError(`${dir} is a worktree of ${existing.branch ?? "a detached HEAD"}, not of refs/heads/${branch}`, {
+      hint: "remove that worktree, or pick another folder",
+    });
+  }
+  if (hasRef(clone, `refs/heads/${branch}`, { env })) {
+    gitOk(["worktree", "add", "--", dir, branch], opts);
+  } else {
+    if (!base) throw new TypeError(`addWorktree needs a base to make the branch ${branch} at`);
+    gitOk(["worktree", "add", "-b", branch, "--", dir, base], opts);
+  }
+  return { created: true };
+}
+
+/**
+ * Removes the worktree of `clone` at `dir`, with whatever it holds, and keeps its branch. A worktree whose folder is
+ * gone is only forgotten. A folder that is not a worktree of `clone` is a FactoryError and is left alone.
+ */
+export function removeWorktree({ clone, dir, env }) {
+  const opts = { cwd: clone, env };
+  gitOk(["worktree", "prune"], opts);
+  const [main, ...others] = worktreeList(clone, { env });
+  if (sameFolder(main.path, dir)) throw new FactoryError(`${dir} is the clone itself, not a worktree of it`);
+  if (others.some((worktree) => sameFolder(worktree.path, dir))) {
+    gitOk(["worktree", "remove", "--force", "--", dir], opts);
+  } else if (existsSync(dir)) {
+    throw new FactoryError(`${dir} is not a worktree of ${clone}`, { hint: "it is left as it is" });
+  }
+}
+
+/** A trailer's key: what a commit message may put before the colon, without anything that would end a format placeholder. */
+const TRAILER_KEY = /^[A-Za-z][A-Za-z0-9-]*$/;
+
+/**
+ * The values of the trailer `key` (compared without case) in the commits of `base..HEAD`, each with the commit that
+ * carries it; a value on several commits maps to the newest. A commit with two such trailers gives two values.
+ */
+export function trailerCommits({ dir, base, key, env }) {
+  if (typeof key !== "string" || !TRAILER_KEY.test(key)) throw new TypeError(`${JSON.stringify(key)} is not a trailer key`);
+  // one record per commit: RS, the commit id, NUL, its values for the key, separated by US
+  const format = `--format=%x1e%H%x00%(trailers:key=${key},valueonly,unfold,separator=%x1f)`;
+  const log = readOk(["log", format, "--end-of-options", `${base}..HEAD`, "--"], { cwd: dir, env });
+  const commits = new Map();
+  for (const record of log.split("\x1e").slice(1)) {
+    const [sha, values] = record.split("\0");
+    for (const value of values.split("\x1f").map((item) => item.trim())) {
+      if (value !== "" && !commits.has(value)) commits.set(value, sha);
+    }
+  }
+  return commits;
+}
+
+/**
+ * The paths that differ between the commits `from` and `to` (HEAD by default), relative to the top of the working
+ * tree of `dir` whichever folder of it `dir` is. A rename is a path removed and a path added, so a check of what a
+ * change touches sees both ends.
+ */
+export function changedFiles({ dir, from, to = "HEAD", env }) {
+  const out = readOk(["diff", "--name-only", "--no-renames", "-z", "--end-of-options", from, to, "--"], { cwd: dir, env });
+  return out.split("\0").filter((file) => file !== "");
+}

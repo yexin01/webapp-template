@@ -1,0 +1,274 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+import { FactoryError } from "../lib/cli.mjs";
+import {
+  GitError,
+  addWorktree,
+  changedFiles,
+  defaultBranch,
+  git,
+  gitOk,
+  hasRef,
+  headOf,
+  isDirty,
+  removeWorktree,
+  toplevel,
+  trailerCommits,
+  worktreeList,
+} from "../lib/git.mjs";
+import { commitAll, gitEnv, makeRepo } from "./helpers/git.mjs";
+import { tempDir } from "./helpers/tmp.mjs";
+
+const env = gitEnv();
+const write = (dir, rel, text = "x\n") => {
+  mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+  writeFileSync(path.join(dir, rel), text);
+};
+/** A repository with one commit, in a folder whose path has a space and a non-ASCII letter. */
+function repoIn(t, files = { "a.txt": "a\n" }) {
+  const root = tempDir(t);
+  const dir = path.join(root, "Mes projets", "dépôt");
+  mkdirSync(dir, { recursive: true });
+  return { root, dir: makeRepo(dir, { files }) };
+}
+
+test("git returns the status, stdout and stderr of a command that fails, and takes a folder with a space in its path", (t) => {
+  const { dir } = repoIn(t);
+  const ok = git(["rev-parse", "--is-inside-work-tree"], { cwd: dir, env });
+  assert.deepEqual(ok, { status: 0, stdout: "true\n", stderr: "" });
+  const bad = git(["rev-parse", "--verify", "refs/heads/nope"], { cwd: dir, env });
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /fatal|needed a single revision/);
+});
+
+test("gitOk returns the trimmed output, and a failure is a GitError (a FactoryError) naming the command and the first line of stderr", (t) => {
+  const { dir } = repoIn(t);
+  assert.equal(gitOk(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: dir, env }), "main");
+  assert.throws(
+    () => gitOk(["rev-parse", "--verify", "refs/heads/nope"], { cwd: dir, env }),
+    (error) => {
+      assert.ok(error instanceof GitError);
+      assert.ok(error instanceof FactoryError);
+      assert.equal(error.name, "GitError");
+      assert.match(error.message, /^git rev-parse --verify refs\/heads\/nope failed \(exit 128\)/);
+      assert.doesNotMatch(error.message, /\n/);
+      return true;
+    },
+  );
+  assert.throws(() => gitOk(["not-a-command"], { cwd: dir, env }), /git not-a-command failed \(exit 1\): git: 'not-a-command' is not a git command/);
+});
+
+test("git reports a folder that does not exist, and no git program, as FactoryErrors", (t) => {
+  const root = tempDir(t);
+  assert.throws(() => git(["status"], { cwd: path.join(root, "missing"), env }), (error) => error instanceof FactoryError && /missing does not exist/.test(error.message));
+  assert.throws(() => git(["status"], { cwd: root, env: { PATH: path.join(root, "no-bin") } }), (error) => error instanceof FactoryError && error.hint.includes("install git"));
+});
+
+test("toplevel is the real path of the working tree from any folder in it, and null elsewhere", (t) => {
+  const { root, dir } = repoIn(t);
+  mkdirSync(path.join(dir, "sub", "deeper"), { recursive: true });
+  assert.equal(toplevel(dir, { env }), dir);
+  assert.equal(toplevel(path.join(dir, "sub", "deeper"), { env }), dir);
+  assert.equal(toplevel(root, { env }), null);
+  assert.equal(toplevel(path.join(root, "missing"), { env }), null);
+  assert.equal(toplevel(path.join(dir, ".git"), { env }), null, "inside .git there is no working tree");
+});
+
+test("headOf is the commit id, and a repository with no commit is a GitError", (t) => {
+  const { dir } = repoIn(t);
+  assert.equal(headOf(dir, { env }), gitOk(["rev-parse", "HEAD"], { cwd: dir, env }));
+  const empty = path.join(tempDir(t), "empty");
+  mkdirSync(empty);
+  gitOk(["init", "--quiet", "--initial-branch", "main"], { cwd: empty, env });
+  assert.throws(() => headOf(empty, { env }), GitError);
+});
+
+test("isDirty sees changes, new files and staged files, and not ignored files; it leaves the index as it was", (t) => {
+  const { dir } = repoIn(t, { "a.txt": "a\n", ".gitignore": "ignored.log\n" });
+  assert.equal(isDirty(dir, { env }), false);
+  write(dir, "ignored.log");
+  assert.equal(isDirty(dir, { env }), false, "an ignored file is not a change");
+  write(dir, "new.txt");
+  assert.equal(isDirty(dir, { env }), true, "an untracked file is");
+  rmSync(path.join(dir, "new.txt"));
+  write(dir, "a.txt", "changed\n");
+  assert.equal(isDirty(dir, { env }), true);
+  gitOk(["add", "a.txt"], { cwd: dir, env });
+  assert.equal(isDirty(dir, { env }), true, "a staged change is");
+  commitAll(dir, "commit the change");
+  assert.equal(isDirty(dir, { env }), false);
+
+  // a file touched without a change makes a plain `git status` rewrite .git/index; the factory's reads must not
+  const before = readFileSync(path.join(dir, ".git", "index"));
+  const later = new Date(Date.now() + 60_000);
+  utimesSync(path.join(dir, "a.txt"), later, later);
+  assert.equal(isDirty(dir, { env }), false);
+  assert.deepEqual(readFileSync(path.join(dir, ".git", "index")), before);
+});
+
+test("defaultBranch is main, else master, else trunk, and a checkout with none of them asks for --main", (t) => {
+  const repoOn = (branch) => {
+    const dir = path.join(tempDir(t), "r");
+    mkdirSync(dir);
+    return makeRepo(dir, { branch });
+  };
+  for (const branch of ["main", "master", "trunk"]) assert.equal(defaultBranch(repoOn(branch), { env }), branch);
+  const both = repoOn("trunk");
+  gitOk(["branch", "master"], { cwd: both, env });
+  assert.equal(defaultBranch(both, { env }), "master", "master comes before trunk");
+  gitOk(["branch", "main"], { cwd: both, env });
+  assert.equal(defaultBranch(both, { env }), "main");
+
+  const develop = repoOn("develop");
+  assert.throws(
+    () => defaultBranch(develop, { env }),
+    (error) => error instanceof FactoryError && error.hint === "pass --main <branch>" && /main, master or trunk/.test(error.message),
+  );
+});
+
+test("hasRef tells a branch that exists from one that does not", (t) => {
+  const { dir } = repoIn(t);
+  assert.equal(hasRef(dir, "refs/heads/main", { env }), true);
+  assert.equal(hasRef(dir, "refs/heads/nope", { env }), false);
+  assert.throws(() => hasRef(path.join(tempDir(t), "x"), "refs/heads/main", { env }), FactoryError);
+});
+
+test("addWorktree makes a worktree on a new branch at the base, and reuses it the second time", (t) => {
+  const { root, dir: clone } = repoIn(t);
+  const base = headOf(clone, { env });
+  commitAll(clone, "second");
+  const wt = path.join(root, "wt dir", "F 1");
+  assert.deepEqual(addWorktree({ clone, dir: wt, branch: "factory/F-1", base, env }), { created: true });
+  assert.equal(headOf(wt, { env }), base);
+  assert.equal(gitOk(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: wt, env }), "factory/F-1");
+  write(wt, "work.txt", "in progress\n");
+  assert.deepEqual(addWorktree({ clone, dir: wt, branch: "factory/F-1", base, env }), { created: false });
+  assert.equal(readFileSync(path.join(wt, "work.txt"), "utf8"), "in progress\n", "reusing leaves the work as it was");
+});
+
+test("addWorktree checks out a branch that exists, and ignores the base", (t) => {
+  const { root, dir: clone } = repoIn(t);
+  const first = headOf(clone, { env });
+  const second = commitAll(clone, "second");
+  gitOk(["branch", "factory/F-2", second], { cwd: clone, env });
+  const wt = path.join(root, "wt", "F-2");
+  assert.deepEqual(addWorktree({ clone, dir: wt, branch: "factory/F-2", base: first, env }), { created: true });
+  assert.equal(headOf(wt, { env }), second);
+});
+
+test("addWorktree refuses a folder that is a worktree of another branch, and a branch that another worktree holds", (t) => {
+  const { root, dir: clone } = repoIn(t);
+  const base = headOf(clone, { env });
+  const wt = path.join(root, "wt", "F-1");
+  addWorktree({ clone, dir: wt, branch: "factory/F-1", base, env });
+  assert.throws(
+    () => addWorktree({ clone, dir: wt, branch: "factory/other", base, env }),
+    (error) => error instanceof FactoryError && /factory\/F-1/.test(error.message) && /factory\/other/.test(error.message),
+  );
+  assert.throws(() => addWorktree({ clone, dir: path.join(root, "wt", "F-9"), branch: "factory/F-1", base, env }), GitError);
+  assert.equal(existsSync(path.join(root, "wt", "F-9")), false);
+});
+
+test("addWorktree forgets a worktree whose folder was deleted, and makes it again", (t) => {
+  const { root, dir: clone } = repoIn(t);
+  const base = headOf(clone, { env });
+  const wt = path.join(root, "wt", "F-1");
+  addWorktree({ clone, dir: wt, branch: "factory/F-1", base, env });
+  rmSync(wt, { recursive: true });
+  assert.deepEqual(addWorktree({ clone, dir: wt, branch: "factory/F-1", base, env }), { created: true });
+  assert.ok(existsSync(path.join(wt, "a.txt")));
+});
+
+test("addWorktree needs a base for a branch it creates", (t) => {
+  const { root, dir: clone } = repoIn(t);
+  assert.throws(() => addWorktree({ clone, dir: path.join(root, "wt"), branch: "factory/F-1", env }), TypeError);
+});
+
+test("worktreeList lists the clone and its worktrees with their branches", (t) => {
+  const { root, dir: clone } = repoIn(t);
+  const wt = path.join(root, "wt", "F 1");
+  addWorktree({ clone, dir: wt, branch: "factory/F-1", base: headOf(clone, { env }), env });
+  assert.deepEqual(
+    worktreeList(clone, { env }).map(({ path: p, branch }) => ({ path: p, branch })),
+    [
+      { path: clone, branch: "refs/heads/main" },
+      { path: wt, branch: "refs/heads/factory/F-1" },
+    ],
+  );
+});
+
+test("removeWorktree removes a worktree with work in it and keeps its branch, and forgets one whose folder is gone", (t) => {
+  const { root, dir: clone } = repoIn(t);
+  const base = headOf(clone, { env });
+  const wt = path.join(root, "wt", "F 1");
+  addWorktree({ clone, dir: wt, branch: "factory/F-1", base, env });
+  write(wt, "untracked.txt");
+  removeWorktree({ clone, dir: wt, env });
+  assert.equal(existsSync(wt), false);
+  assert.equal(hasRef(clone, "refs/heads/factory/F-1", { env }), true);
+  assert.deepEqual(worktreeList(clone, { env }).map((w) => w.path), [clone]);
+
+  addWorktree({ clone, dir: wt, branch: "factory/F-1", base, env });
+  rmSync(wt, { recursive: true });
+  removeWorktree({ clone, dir: wt, env });
+  assert.deepEqual(worktreeList(clone, { env }).map((w) => w.path), [clone]);
+  removeWorktree({ clone, dir: wt, env }); // nothing to remove is not an error
+});
+
+test("removeWorktree refuses a folder that is not a worktree of the clone, and leaves it", (t) => {
+  const { root, dir: clone } = repoIn(t);
+  const stray = path.join(root, "stray");
+  write(stray, "keep.txt", "mine\n");
+  assert.throws(() => removeWorktree({ clone, dir: stray, env }), FactoryError);
+  assert.equal(readFileSync(path.join(stray, "keep.txt"), "utf8"), "mine\n");
+  assert.throws(() => removeWorktree({ clone, dir: clone, env }), FactoryError, "the clone itself is not a worktree to remove");
+  assert.ok(existsSync(path.join(clone, "a.txt")));
+});
+
+test("trailerCommits maps each value of a trailer to its commit, between the base and HEAD only", (t) => {
+  const { dir } = repoIn(t);
+  commitAll(dir, "before the base\n\nFactory-Task: T0");
+  const base = headOf(dir, { env });
+  const one = commitAll(dir, "one\n\nFactory-Task: T1\nFactory-Task: T2, with a comma");
+  commitAll(dir, "no trailer at all");
+  const three = commitAll(dir, "three\n\nOther: x\nFactory-Task: T3");
+  const again = commitAll(dir, "four\n\nfactory-task: T1\nFactory-Task: a long value\n that goes on");
+  const map = trailerCommits({ dir, base, key: "Factory-Task", env });
+  assert.ok(map instanceof Map);
+  assert.deepEqual([...map.keys()].sort(), ["T1", "T2, with a comma", "T3", "a long value that goes on"].sort());
+  assert.equal(map.get("T2, with a comma"), one);
+  assert.equal(map.get("T3"), three);
+  assert.equal(map.get("T1"), again, "a value on two commits maps to the newest");
+  assert.equal(map.get("a long value that goes on"), again);
+  assert.equal(map.has("T0"), false);
+  assert.equal(trailerCommits({ dir, base, key: "Nothing", env }).size, 0);
+  assert.equal(trailerCommits({ dir, base: headOf(dir, { env }), key: "Factory-Task", env }).size, 0);
+});
+
+test("trailerCommits refuses a key that is not a trailer's name, and a base that is not a revision", (t) => {
+  const { dir } = repoIn(t);
+  for (const key of ["", "a b", "x)", "x,y", "x=1", "-x"]) {
+    assert.throws(() => trailerCommits({ dir, base: "HEAD", key, env }), TypeError, JSON.stringify(key));
+  }
+  assert.throws(() => trailerCommits({ dir, base: "no-such-revision", key: "Factory-Task", env }), GitError);
+  assert.throws(() => trailerCommits({ dir, base: "--all", key: "Factory-Task", env }), GitError, "an option is not a revision");
+});
+
+test("changedFiles lists the paths changed between two commits, relative to the top level, whatever the folder", (t) => {
+  const { dir } = repoIn(t, { "a.txt": "a\n", "docs/old.md": "old\n", "docs/keep.md": "keep\n", ".factory/config.json": "{}\n" });
+  const from = headOf(dir, { env });
+  write(dir, "docs/new file é.md", "new\n");
+  write(dir, "a.txt", "changed\n");
+  rmSync(path.join(dir, "docs", "old.md"));
+  renameSync(path.join(dir, ".factory", "config.json"), path.join(dir, "config-moved.json"));
+  const to = commitAll(dir, "changes");
+  assert.deepEqual(changedFiles({ dir, from, env }).sort(), [".factory/config.json", "a.txt", "config-moved.json", "docs/new file é.md", "docs/old.md"]);
+  assert.deepEqual(changedFiles({ dir: path.join(dir, "docs"), from, to, env }).sort(), [".factory/config.json", "a.txt", "config-moved.json", "docs/new file é.md", "docs/old.md"]);
+  assert.deepEqual(changedFiles({ dir, from: to, env }), []);
+  assert.deepEqual(changedFiles({ dir, from, to, env }).sort(), changedFiles({ dir, from, env }).sort(), "to is HEAD unless given");
+  assert.throws(() => changedFiles({ dir, from: "no-such-revision", env }), GitError);
+  assert.throws(() => changedFiles({ dir, from: "--stat", env }), GitError, "an option is not a revision");
+});
