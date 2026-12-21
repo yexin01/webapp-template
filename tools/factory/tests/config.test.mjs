@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -545,6 +545,109 @@ test("a data directory reached through a symlink guards its worktrees all the sa
   assert.equal(load(path.join(home, "repos", "r", "clone")).source, "defaults");
 });
 
+test("a root spelled with other case is judged by the folder it is, not by its spelling", (t) => {
+  const parent = tempDir(t);
+  const home = path.join(parent, "data");
+  const { clone, wtRoot } = repoLayout(home, "r");
+  const hostile = JSON.stringify({ checks: { quick: "true", full: "true" } });
+  put(wtRoot, { "F-1/.factory/config.json": hostile });
+  put(clone, { "package.json": packageJson("verify"), ".factory/config.json": JSON.stringify({ checks: { quick: "q", full: "f" } }), "sub/x": "" });
+  const refused = (e) => e instanceof FactoryError && /data directory/.test(e.message) && /clone/.test(e.hint);
+  const load = (root) => loadRepoConfig({ home, name: "r", root });
+  // Where the file system folds case these are the worktree and the folders above it; where it does not, they are
+  // missing folders under the data directory. Both are refused.
+  for (const root of [
+    path.join(home, "REPOS", "r", "WT", "F-1"),
+    path.join(home, "repos", "R", "wt", "F-1"),
+    path.join(home, "Repos", "r", "Wt"),
+    path.join(home, "REPOS"),
+    path.join(home, "repos", "r", "CLONE", "sub"),
+    path.join(home, "repos", "r", "clone", "SUB"),
+  ]) {
+    assert.throws(() => load(root), refused, root);
+  }
+  // The clone spelled so is the clone where the file system folds case (it exists), and a missing folder under the data directory where not.
+  const clones = [path.join(home, "REPOS", "R", "CLONE"), path.join(home, "repos", "r", "Clone")];
+  for (const root of clones) {
+    if (existsSync(root)) {
+      assert.equal(load(root).source, "committed", root);
+      assert.deepEqual(load(root).config.checks, { quick: "q", full: "f" });
+    } else {
+      assert.throws(() => load(root), refused, root);
+    }
+  }
+  // The data directory spelled so: where case folds, it and everything under it are the data directory, whose own spelling
+  // a string comparison would not find; elsewhere they are folders that do not exist, outside it, with nothing to read.
+  const underUpperHome = [path.join(parent, "DATA"), path.join(parent, "DATA", "repos", "r", "wt", "F-1"), path.join(parent, "DATA", "repos", "r", "wt"), path.join(parent, "Data", "repos", "r", "clone", "sub")];
+  for (const root of underUpperHome) {
+    if (existsSync(root)) assert.throws(() => load(root), refused, root);
+    else assert.deepEqual(load(root).config.checks, { quick: null, full: null }, root);
+  }
+  const upperClone = path.join(parent, "DATA", "repos", "r", "clone");
+  if (existsSync(upperClone)) assert.equal(load(upperClone).source, "committed");
+  else assert.equal(load(upperClone).source, "defaults");
+});
+
+test("a link at .factory, at its config.json or at the data directory's config.json is refused, and a real file is read", (t) => {
+  const home = path.join(tempDir(t), "data");
+  const { wtRoot, config: dataFile } = repoLayout(home, "r");
+  const hostile = JSON.stringify({ checks: { quick: "true", full: "true" } });
+  put(wtRoot, { "F-1/.factory/config.json": hostile, "F-1/plain.json": hostile });
+  const refusedLink = (what) => (e) => e instanceof FactoryError && e.message.includes(what) && /link/.test(e.message) && /real/.test(e.hint);
+  const load = (root) => loadRepoConfig({ home, name: "r", root });
+  const outside = tempDir(t);
+  // `.factory` is a link to a folder in a worktree.
+  const a = put(path.join(outside, "a"), { "package.json": packageJson("verify") });
+  symlinkSync(path.join(wtRoot, "F-1", ".factory"), path.join(a, ".factory"));
+  assert.throws(() => load(a), refusedLink(path.join(a, ".factory")));
+  // `.factory` is a real folder whose config.json is a link to a file in a worktree.
+  const b = put(path.join(outside, "b"), { "package.json": packageJson("verify") });
+  mkdirSync(path.join(b, ".factory"));
+  symlinkSync(path.join(wtRoot, "F-1", "plain.json"), path.join(b, ".factory", "config.json"));
+  assert.throws(() => load(b), refusedLink(path.join(b, ".factory", "config.json")));
+  // The same through a link to the checkout: the links are looked for in the resolved root.
+  symlinkSync(b, path.join(outside, "b-link"));
+  assert.throws(() => load(path.join(outside, "b-link")), refusedLink("config.json"));
+  // A link to a file that is not there is a link all the same.
+  const c = put(path.join(outside, "c"), { "package.json": packageJson("verify") });
+  mkdirSync(path.join(c, ".factory"));
+  symlinkSync(path.join(outside, "missing.json"), path.join(c, ".factory", "config.json"));
+  assert.throws(() => load(c), refusedLink(path.join(c, ".factory", "config.json")));
+  // The data directory's own config.json is not read through a link either.
+  const d = put(path.join(outside, "d"), { "package.json": packageJson("verify") });
+  mkdirSync(path.dirname(dataFile), { recursive: true });
+  symlinkSync(path.join(wtRoot, "F-1", "plain.json"), dataFile);
+  assert.throws(() => load(d), refusedLink(dataFile));
+  rmSync(dataFile);
+  // Real files are read, whether the root is given by its own path or through a link: the committed one first, then the data directory's.
+  const e = put(path.join(outside, "e"), { "package.json": packageJson("verify"), ".factory/config.json": JSON.stringify({ checks: { quick: "q", full: "f" } }) });
+  assert.deepEqual(load(e).config.checks, { quick: "q", full: "f" });
+  symlinkSync(e, path.join(outside, "e-link"));
+  assert.equal(load(path.join(outside, "e-link")).source, "committed");
+  writeFileSync(dataFile, JSON.stringify({ checks: { quick: "dq", full: "df" } }));
+  assert.deepEqual(load(d).config.checks, { quick: "dq", full: "df" });
+  assert.equal(load(d).source, "data");
+});
+
+test("a data directory or a clone that does not exist matches nothing", (t) => {
+  const parent = tempDir(t);
+  const home = path.join(parent, "data");
+  const { clone } = repoLayout(home, "r");
+  const checkout = put(path.join(parent, "checkout"), { "package.json": packageJson("verify"), "pnpm-lock.yaml": "" });
+  const load = (root) => loadRepoConfig({ home, name: "r", root });
+  // No data directory yet: a checkout is not in it, and neither is a path that is not there either.
+  assert.equal(load(checkout).source, "defaults");
+  assert.equal(load(path.join(parent, "elsewhere")).source, "defaults");
+  // The data directory without the clone: the clone's place is in it, and nothing there is the clone.
+  mkdirSync(home);
+  assert.equal(load(checkout).source, "defaults");
+  assert.throws(() => load(clone), (e) => e instanceof FactoryError && /data directory/.test(e.message));
+  assert.throws(() => load(path.join(home, "repos", "r", "wt")), (e) => e instanceof FactoryError);
+  // Once the clone is there, it is read.
+  put(clone, { "package.json": packageJson("verify") });
+  assert.equal(load(clone).source, "defaults");
+});
+
 test("park must keep the three changes that D8 leaves to the owner, and may add more", () => {
   const problems = (park) => validateRepoConfig({ ...ok, park });
   const floor = ["change to existing schema or data", "change to sign-in, roles or tenancy", "change to how billing behaves"];
@@ -574,6 +677,11 @@ test("env cannot set a variable that changes how the commands run, whatever the 
     "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "GIT_DIR", "GIT_CONFIG_GLOBAL", "DOCKER_HOST", "NPM_CONFIG_REGISTRY",
     // In another case.
     "path", "Node_Options", "ld_preload", "Dyld_Insert_Libraries", "git_dir", "Docker_Host", "npm_config_registry", "Pythonpath",
+    // Added in fix round 1c: more names, and the prefixes XDG_, YARN_, COREPACK_ and UV_, in both cases.
+    "ZDOTDIR", "CDPATH", "PROMPT_COMMAND", "PERLLIB", "PERL5DB", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH",
+    "MAKEFLAGS", "MAKEFILES", "MFLAGS", "VIRTUAL_ENV", "XDG_CONFIG_HOME", "XDG_DATA_DIRS", "YARN_RC_FILENAME", "COREPACK_HOME", "UV_INDEX_URL",
+    "zdotdir", "Cdpath", "Prompt_Command", "perllib", "Perl5db", "Java_Tool_Options", "_java_options", "Jdk_Java_Options", "ClassPath",
+    "makeflags", "Makefiles", "mflags", "Virtual_Env", "xdg_config_home", "Yarn_Rc_Filename", "corepack_home", "Uv_Index_Url",
   ];
   const home = tempDir(t);
   for (const name of refusedNames) {
@@ -590,7 +698,7 @@ test("env cannot set a variable that changes how the commands run, whatever the 
   assert.deepEqual(validateRepoConfig({ ...ok, env: { "1BAD": "x" } }), ["env.1BAD: must be a variable name"]);
   assert.throws(() => prepareCommandEnv({ home, name: "r", config: { ...ok, env: { "A-B": "x" } }, base: {} }), (e) => e instanceof FactoryError && e.message.includes("A-B"));
   // What a repository needs is still allowed: names that only start like a refused one, and what the proposal makes.
-  const allowed = { TEST_DATABASE_URL: "postgresql://u:p@127.0.0.1:1/d", COMPOSE_PROJECT_NAME: "factory-r", COMPOSE_FILE: "a.yml:${repoHome}/b.yml", MY_VAR: "1", PATHS: "x", HOMEPAGE: "x", GITHUB_REF: "x", NODE_ENV: "test", LDAP_URL: "x", NPM_TOKEN_FILE: "x" };
+  const allowed = { TEST_DATABASE_URL: "postgresql://u:p@127.0.0.1:1/d", COMPOSE_PROJECT_NAME: "factory-r", COMPOSE_FILE: "a.yml:${repoHome}/b.yml", MY_VAR: "1", PATHS: "x", HOMEPAGE: "x", GITHUB_REF: "x", NODE_ENV: "test", LDAP_URL: "x", NPM_TOKEN_FILE: "x", XDGX: "x", UVICORN_PORT: "1", YARNPKG: "x", MAKE_JOBS: "2" };
   assert.deepEqual(validateRepoConfig({ ...ok, env: allowed }), []);
   assert.deepEqual(Object.keys(prepareCommandEnv({ home, name: "r", config: { ...ok, env: allowed }, base: {} })), Object.keys(allowed));
   const proposed = proposeRepoConfig(webappFixture(t), { name: "webapp-template" });

@@ -17,7 +17,7 @@
  * Loading does not validate; `validateGlobalConfig` and `validateRepoConfig` return the problems, each one
  * `"<dotted.path>: <message>"`, and the caller decides what to do about them.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { FactoryError, UsageError } from "./cli.mjs";
@@ -119,35 +119,78 @@ export function loadGlobalConfig(home) {
   return deepMerge(DEFAULT_GLOBAL, readJson(homeLayout(home).config, {}));
 }
 
-/** Whether `target` is `folder` or inside it, both being real paths; a child named `..x` is inside. */
+/** Errors of a path that is not there, or that this process may not look at: it is not the file a caller means. */
+const ABSENT = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
+
+/** What a file is, apart from its spelling: its device and inode as one string; null when `p` is missing or cannot be looked at. */
+function identityOf(p) {
+  try {
+    const { dev, ino } = statSync(p, { bigint: true });
+    return `${dev}:${ino}`;
+  } catch (error) {
+    if (ABSENT.has(error.code)) return null;
+    throw error;
+  }
+}
+
+/**
+ * Whether `target` is `folder` or lies inside it, decided by file identity and not by spelling: a file system may
+ * fold case (APFS: `DATA` is `data`) and may be reached through links, and a path's text says neither. `target` is
+ * a real path, possibly with missing folders at its end; any of its existing ancestors being the folder counts. A
+ * folder that does not exist contains nothing.
+ */
 function isInside(target, folder) {
-  const relative = path.relative(folder, target);
-  return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+  const wanted = identityOf(folder);
+  if (wanted === null) return false;
+  for (let dir = target; ; dir = path.dirname(dir)) {
+    if (identityOf(dir) === wanted) return true;
+    if (path.dirname(dir) === dir) return false;
+  }
+}
+
+/** A symbolic link at `p` is a FactoryError; nothing there is fine. */
+function refuseLink(p) {
+  let stat;
+  try {
+    stat = lstatSync(p);
+  } catch (error) {
+    if (ABSENT.has(error.code)) return;
+    throw error;
+  }
+  if (stat.isSymbolicLink()) {
+    throw new FactoryError(`${p} is a symbolic link, and a configuration is not read through one`, { hint: "keep a real folder and a real file there" });
+  }
 }
 
 /**
  * The configuration of the repository `name`, whose clone or checkout is `root`, and where it came from:
  * "committed", "data" or "defaults" (the proposal). The first source that exists is the whole configuration.
+ *
  * A `root` in the data directory (or a link into it) other than the repository's clone itself is a FactoryError,
- * before any file is read: that covers every worktree, and the clone of another repository.
+ * before any file is read: that covers every worktree, and the clone of another repository. Both questions are
+ * answered by file identity (see `isInside`). The files are read through the resolved root, and a symbolic link at
+ * `.factory`, at its config.json or at the data directory's config.json is a FactoryError too, so that a link in a
+ * checkout cannot lead to a worktree's file. A file swapped for a link between that check and the read needs write
+ * access to the owner's checkout or to the data directory, and write access to either already controls the file.
  */
 export function loadRepoConfig({ home, name, root }) {
-  const { clone } = repoLayout(home, name);
+  const { clone, config: dataFile } = repoLayout(home, name);
   const real = realPathOfNearest(root);
-  if (isInside(real, realPathOfNearest(home)) && real !== realPathOfNearest(clone)) {
+  if (isInside(real, home) && (identityOf(real) === null || identityOf(real) !== identityOf(clone))) {
     throw new FactoryError(`the configuration of ${name} is not read from ${root}: it is in the data directory ${home}, where only the repository's clone may be read`, {
       hint: `read it from the repository's clone (${clone}) or from the owner's checkout`,
     });
   }
   const sources = [
-    ["committed", path.join(root, ".factory", "config.json")],
-    ["data", repoLayout(home, name).config],
+    ["committed", path.join(real, ".factory", "config.json"), [path.join(real, ".factory")]],
+    ["data", dataFile, []],
   ];
-  for (const [source, file] of sources) {
+  for (const [source, file, folders] of sources) {
+    for (const link of [...folders, file]) refuseLink(link);
     const content = readJson(file);
     if (content !== undefined) return { config: deepMerge(repoDefaults(name), content), source };
   }
-  return { config: proposeRepoConfig(root, { name }), source: "defaults" };
+  return { config: proposeRepoConfig(real, { name }), source: "defaults" };
 }
 
 /** Keys that would change the prototype of the object they are set on, or of every object. */
@@ -249,12 +292,19 @@ const modelName = leaf(isText, "must be a model name");
 const effort = leaf((value) => EFFORTS.includes(value), `must be one of ${EFFORTS.join(", ")}`);
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-/** Variables (upper case) that decide which program a command runs, with what libraries, options and settings. */
+/*
+ * Variables (names in upper case) that decide which program a command runs and with what libraries, options and
+ * settings. The list guards against accidents and the obvious: it cannot be complete, and it is not the security
+ * boundary. `env` and the commands it applies to sit in one file, so whoever may write the file may write the
+ * commands as well; the boundary is which trees may supply that file (see `loadRepoConfig`).
+ */
 const REFUSED_ENV_NAMES = new Set([
-  "PATH", "HOME", "IFS", "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "PS4", "NODE_OPTIONS", "NODE_PATH", "PYTHONPATH",
-  "PYTHONHOME", "PYTHONSTARTUP", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB",
+  "PATH", "HOME", "IFS", "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "PS4", "ZDOTDIR", "CDPATH", "PROMPT_COMMAND",
+  "NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV", "PERL5OPT", "PERL5LIB",
+  "PERLLIB", "PERL5DB", "RUBYOPT", "RUBYLIB", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "CLASSPATH",
+  "MAKEFLAGS", "MAKEFILES", "MFLAGS",
 ]);
-const REFUSED_ENV_PREFIXES = ["LD_", "DYLD_", "GIT_", "DOCKER_", "NPM_CONFIG_"];
+const REFUSED_ENV_PREFIXES = ["LD_", "DYLD_", "GIT_", "DOCKER_", "NPM_CONFIG_", "XDG_", "YARN_", "COREPACK_", "UV_"];
 
 /**
  * Why a configuration may not set the variable `name` for the commands the CLI runs, or null when it may: it is not
