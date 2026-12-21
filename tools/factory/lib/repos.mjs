@@ -37,7 +37,7 @@ const isRepoInfo = (value) =>
   typeof value.registered === "boolean";
 
 /** The RepoInfo in `file`, null when there is no such file; a file that holds something else is a FactoryError. */
-function readRepoInfo(file) {
+export function readRepoInfo(file) {
   const info = readJson(file, null);
   if (info === null) return null;
   if (!isRepoInfo(info)) {
