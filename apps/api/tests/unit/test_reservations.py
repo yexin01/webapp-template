@@ -29,7 +29,7 @@ KEY_SET_LOOKUPS = Reservation(None, CLERK_KEY_SET_THREADS, "Clerk key-set lookup
 
 
 def test_a_reservation_holds_at_least_no_threads_and_names_its_setting_in_upper_case() -> None:
-    assert Reservation("EMAIL_MAX_CONCURRENT_SENDS", 0, "none counted").threads == 0
+    assert Reservation("CLERK_MAX_CONCURRENT_READS", 0, "none counted").threads == 0
     assert Reservation(None, 5, "key-set lookups").setting is None
     with pytest.raises(ValueError, match="at least 0 threads, not -1"):
         Reservation("LLM_MAX_CONCURRENT_CHECKS", -1, "LLM checks")
@@ -43,10 +43,10 @@ def test_the_defaults_declare_each_bound_with_the_threads_it_holds() -> None:
         "CLERK_MAX_CONCURRENT_READS": 8,
         "BILLING_MAX_CONCURRENT_STRIPE_CALLS": 4,
         "DATABASE_WORKER_POOL_MAX_SIZE": 3 - 1,
-        "EMAIL_MAX_CONCURRENT_SENDS": 0,
+        "EMAIL_MAX_CONCURRENT_SENDS": 0,  # pack:resend
         "LLM_MAX_CONCURRENT_CHECKS": 4,
     }
-    assert reserved_request_threads(settings) == 8 + 4 + (3 - 1) + 0 + 4
+    assert reserved_request_threads(settings) == 8 + 4 + (3 - 1) + 4
 
 
 @pytest.mark.parametrize(("overrides", "key_set_lookups"), [({}, []), (KEY_SET, [KEY_SET_LOOKUPS])])
@@ -62,14 +62,6 @@ def test_every_reservation_says_why_and_names_a_setting_that_exists(overrides: d
     for reservation in request_thread_reservations(make_settings(**overrides)):
         assert reservation.reason.strip()
         assert reservation.setting is None or reservation.setting.lower() in Settings.model_fields
-
-
-def test_email_sends_are_capped_but_hold_no_counted_thread() -> None:
-    """Sends belong in outbox handlers, which run on threads of their own: the bound is declared with 0."""
-    settings = make_settings(email_max_concurrent_sends=16)
-    [email] = [r for r in request_thread_reservations(settings) if r.setting == "EMAIL_MAX_CONCURRENT_SENDS"]
-    assert email.threads == 0
-    assert reserved_request_threads(settings) == reserved_request_threads(make_settings())
 
 
 @pytest.mark.parametrize("worker_pool", [2, 3, 10])
@@ -128,7 +120,7 @@ def test_the_refusal_names_the_databases_own_settings_first_and_the_rest_in_the_
 def test_the_refusal_names_what_holds_threads_and_what_no_setting_sizes() -> None:
     reservations = [
         Reservation("CLERK_MAX_CONCURRENT_READS", 8, "Clerk membership reads"),
-        Reservation("EMAIL_MAX_CONCURRENT_SENDS", 0, "none counted"),
+        Reservation("EXAMPLE_MAX_CONCURRENT_SENDS", 0, "work that holds no counted thread"),
         Reservation("LLM_MAX_CONCURRENT_CHECKS", 4, "LLM checks"),
         KEY_SET_LOOKUPS,
     ]
@@ -163,11 +155,3 @@ def test_the_refusal_names_each_setting_once_and_each_unnamed_reservation_in_tur
     )
     assert message.endswith(f"lower them by {MIN_WAITER_PLACES + 3} in total")
     assert thread_budget_message([], left=7).startswith("DATABASE_POOL_MAX_SIZE together leave 7 of the")
-
-
-def test_a_bound_that_holds_no_thread_is_not_named_when_startup_refuses() -> None:
-    """Lowering EMAIL_MAX_CONCURRENT_SENDS would free no thread, so the refusal does not ask for it."""
-    with pytest.raises(ConfigError) as excinfo:
-        make_settings(database_pool_max_size=15, email_max_concurrent_sends=16)
-    assert "LLM_MAX_CONCURRENT_CHECKS" in str(excinfo.value)
-    assert "EMAIL_MAX_CONCURRENT_SENDS" not in str(excinfo.value)

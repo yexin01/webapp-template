@@ -271,7 +271,13 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             for f in dataclasses.fields(container)
             if isinstance(getattr(getattr(container, f.name), "contribution", None), Contribution)
         }
-        assert {"identity", "billing", "email", "projects", "llm"} <= owners.keys()
+        assert {
+            "identity",
+            "billing",
+            "email",  # pack:resend
+            "projects",
+            "llm",
+        } <= owners.keys()
         assert owners.keys().isdisjoint({"settings", "kernel", "closers"})
         # Every field holds a module but the platform's own, which the refusal of a field with no module skips.
         assert owners.keys() == {f.name for f in dataclasses.fields(container)} - bootstrap.PLATFORM_FIELDS
@@ -477,7 +483,13 @@ def test_closing_a_built_container_runs_every_closer_once_in_order(monkeypatch: 
 
 
 # The module builders, in the order build_container calls them.
-BUILDERS = ["build_identity", "build_billing", "build_email", "build_projects", "build_llm"]
+BUILDERS = [
+    "build_identity",
+    "build_billing",
+    "build_email",  # pack:resend
+    "build_projects",
+    "build_llm",
+]
 
 
 @pytest.mark.parametrize("failing", BUILDERS)
@@ -570,7 +582,7 @@ def test_a_closer_that_fails_after_a_builder_failed_is_logged_and_the_others_sti
     note_analytics_shutdown(monkeypatch, closed)
     note_database_close(monkeypatch, closed)
     error = BuilderError()
-    fail_to_build(monkeypatch, "build_email", error)
+    fail_to_build(monkeypatch, "build_projects", error)
     with caplog.at_level(logging.WARNING, logger="app.bootstrap"), pytest.raises(BuilderError) as caught:
         build_container(make_settings())
     assert caught.value is error
@@ -595,7 +607,7 @@ def test_a_modules_own_closers_run_in_the_order_it_registered_them_at_shutdown_a
     build_container(make_settings()).close()
     assert closed == ["billing: first", "billing: second", "database"]
     closed.clear()
-    fail_to_build(monkeypatch, "build_email", BuilderError())
+    fail_to_build(monkeypatch, "build_projects", BuilderError())
     with pytest.raises(BuilderError):
         build_container(make_settings())
     assert closed == ["billing: first", "billing: second", "database"]

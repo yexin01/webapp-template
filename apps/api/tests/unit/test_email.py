@@ -20,6 +20,7 @@ from app.kernel.errors import (
     RateLimitedError,
 )
 from app.kernel.infrastructure.config import ConfigError
+from app.kernel.infrastructure.db import REQUEST_THREADS
 from app.modules.email import adapters
 from app.modules.email.adapters import USER_AGENT, MockEmailSender, ResendEmailSender
 from app.modules.email.domain import (
@@ -33,6 +34,7 @@ from app.modules.email.domain import (
 )
 from app.modules.email.module import _policy, _sender, describe
 from app.modules.email.service import EmailService
+from app.settings import MIN_WAITER_PLACES, request_thread_reservations, reserved_request_threads
 from tests.conftest import make_settings
 
 KEY = "re_" + "k" * 24
@@ -188,6 +190,26 @@ def test_mock_and_disabled_need_no_key_and_sandbox_takes_one() -> None:
     # Resend's testing domain is a sandbox sender (it reaches the account's own address); the check names it.
     testing = make_settings(email_mode="sandbox", resend_api_key=KEY, email_from="onboarding@resend.dev")
     assert testing.email_from == "onboarding@resend.dev"
+
+
+def test_email_sends_are_capped_but_hold_no_counted_thread() -> None:
+    """Sends belong in outbox handlers, which run on threads of their own: the bound is declared with 0."""
+    settings = make_settings(email_max_concurrent_sends=16)
+    [email] = [r for r in request_thread_reservations(settings) if r.setting == "EMAIL_MAX_CONCURRENT_SENDS"]
+    assert email.threads == 0
+    assert reserved_request_threads(settings) == reserved_request_threads(make_settings())
+
+
+def test_a_bound_that_holds_no_thread_is_not_named_when_startup_refuses() -> None:
+    """Lowering EMAIL_MAX_CONCURRENT_SENDS would free no thread, so the refusal does not ask for it. The request
+    pool leaves one waiter place too few, whichever other bounds the app declares."""
+    pool = REQUEST_THREADS - reserved_request_threads(make_settings()) - MIN_WAITER_PLACES + 1
+    with pytest.raises(ConfigError) as excinfo:
+        make_settings(database_pool_max_size=pool, email_max_concurrent_sends=16)
+    held = [r.setting for r in request_thread_reservations(make_settings()) if r.setting and r.threads]
+    assert held
+    assert all(setting in str(excinfo.value) for setting in held)
+    assert "EMAIL_MAX_CONCURRENT_SENDS" not in str(excinfo.value)
 
 
 # --- the service ------------------------------------------------------------------------------------------

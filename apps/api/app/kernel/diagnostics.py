@@ -26,7 +26,7 @@ class IntegrationKey(StrEnum):
     DATABASE = "database"
     IDENTITY = "identity"
     BILLING = "billing"
-    EMAIL = "email"
+    EMAIL = "email"  # pack:resend
     LLM = "llm"
     ANALYTICS = "analytics"
     ERROR_REPORTING = "error_reporting"

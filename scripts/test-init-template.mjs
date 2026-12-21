@@ -74,7 +74,7 @@ import path from "node:path";
 
 import { judgeVersions } from "./check-contract-compat.mjs";
 import { brokenLinks } from "./lib/doc-links.mjs";
-import { PACKS, catalogue, ownedBy, resolveSelection } from "./lib/packs.mjs";
+import { PACKS, catalogue, ownedBy, resolveSelection, stripPacks } from "./lib/packs.mjs";
 import {
   ORIGINAL_NAME,
   ORIGINAL_SLUG,
@@ -747,7 +747,7 @@ try {
   const WITH = ["--with", ["clerk", ...CHOSEN.keep].join(",")];
   const RECORD_LINE = `<!-- packs: ${CHOSEN.keep.join(",")} -->`;
   const API_RULE =
-    "if pnpm contracts:compat reports a removed operation, raise the leading component of API_VERSION in apps/api/app/kernel/http/app.py and run pnpm contracts again";
+    "if pnpm contracts:compat reports a breaking change, raise the leading component of API_VERSION in apps/api/app/kernel/http/app.py and run pnpm contracts again";
   const tool = (name) => `${packNamed(name).job} (${packNamed(name).provider})`;
   const textIn = (dir, rel) => (existsSync(path.join(dir, rel)) ? readFileSync(path.join(dir, rel), "utf8") : null);
   // A pnpm and a uv that fail, first on PATH: a run that reaches a consistency step stops there, and none runs for real.
@@ -963,7 +963,11 @@ try {
     JSON.stringify(calls) === JSON.stringify(expectedCalls),
     `the consistency steps did not run in order, where they belong:\n${calls.join("\n")}`,
   );
-  for (const rel of Object.keys(marked)) check(textIn(formatted, rel) === template[rel], `the marked region of ${rel} was not removed`);
+  // What is left is the file as the template has it, less the regions of the packs left out (it may hold its own).
+  const removedPacks = new Set([...CHOSEN.remove, "template"]);
+  for (const rel of Object.keys(marked)) {
+    check(textIn(formatted, rel) === stripPacks(template[rel], rel, removedPacks), `the marked region of ${rel} was not removed`);
+  }
   const apiVersion = (text) => /^API_VERSION = "([^"]+)"/m.exec(text ?? "")?.[1];
   const [versionBefore, versionAfter] = [apiVersion(template["apps/api/app/kernel/http/app.py"]), apiVersion(textIn(formatted, "apps/api/app/kernel/http/app.py"))];
   check(
@@ -973,6 +977,27 @@ try {
   check(
     ran.stdout.includes(`API_VERSION is now ${versionAfter}`) && droppedIds.every((id) => ran.stdout.includes(id)) && /Next: continue with docs\/setup\.md/.test(ran.stdout),
     `the run does not say that API_VERSION went up for ${droppedIds.join(", ")}, or what comes next:\n${ran.stdout}`,
+  );
+
+  // 11f, continued. A removal that takes no operation out but narrows what one accepts (a path parameter's enum loses a
+  // value, as an integration's diagnostics key does) breaks the contract too: API_VERSION goes up as well.
+  const narrowed = copyTrackedFiles();
+  dirs.push(narrowed);
+  const narrowBin = mkdtempSync(path.join(tmpdir(), "init-template-bin-"));
+  dirs.push(narrowBin);
+  const dropValue = `const fs = require("node:fs"); const file = "packages/contracts/openapi.json"; const doc = JSON.parse(fs.readFileSync(file, "utf8")); doc.components.schemas.IntegrationKey.enum.pop(); fs.writeFileSync(file, JSON.stringify(doc, null, 2) + "\\n");`;
+  writeFileSync(path.join(narrowBin, "pnpm"), `#!/bin/sh\nif [ "$1" = contracts ]; then exec "${process.execPath}" -e '${dropValue}'; fi\n`, { mode: 0o755 });
+  writeFileSync(path.join(narrowBin, "uv"), "#!/bin/sh\n", { mode: 0o755 });
+  const narrowRun = init(narrowed, [...IDENTITY, ...WITH], { PATH: `${narrowBin}${path.delimiter}${process.env.PATH}` });
+  check(narrowRun.status === 0, `a run whose contract lost an enum value failed (exit ${narrowRun.status}): ${narrowRun.stderr.trim()}`);
+  const narrowedVersion = apiVersion(textIn(narrowed, "apps/api/app/kernel/http/app.py"));
+  check(
+    JSON.stringify(judgeVersions(versionBefore, narrowedVersion)) === JSON.stringify({ acknowledged: true, required: narrowedVersion }),
+    `a contract that lost an enum value did not raise API_VERSION as the contract check requires: ${versionBefore} -> ${narrowedVersion}`,
+  );
+  check(
+    narrowRun.stdout.includes(`API_VERSION is now ${narrowedVersion}`) && /changed what the API accepts \(BREAKING .*enum value removed/.test(narrowRun.stdout),
+    `the run does not say that API_VERSION went up for the narrowed parameter:\n${narrowRun.stdout}`,
   );
 
   // 11g. --keep-template-material keeps the template's own AGENTS.md; a run that removes integrations appends the record

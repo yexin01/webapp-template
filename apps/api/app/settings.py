@@ -23,7 +23,7 @@ from app.kernel.infrastructure.db import REQUEST_THREADS
 from app.kernel.infrastructure.reservations import Reservation
 from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations
 from app.modules.diagnostics.settings import DiagnosticsSettings
-from app.modules.email.settings import EmailSettings, email_problems, email_reservations
+from app.modules.email.settings import EmailSettings, email_problems, email_reservations  # pack:resend
 from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET_THREADS  # re-exported
 from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations
@@ -34,7 +34,13 @@ MIN_WAITER_PLACES = 8
 
 
 class Settings(
-    CoreSettings, IdentitySettings, BillingSettings, EmailSettings, LLMSettings, DiagnosticsSettings, McpSettings
+    CoreSettings,
+    IdentitySettings,
+    BillingSettings,
+    EmailSettings,  # pack:resend
+    LLMSettings,
+    DiagnosticsSettings,
+    McpSettings,
 ):
     @model_validator(mode="after")
     def _validate(self) -> Self:
@@ -43,7 +49,7 @@ class Settings(
             *core_problems(self),
             *identity_problems(self, self),
             *billing_problems(self, self),
-            *email_problems(self, self),
+            *email_problems(self, self),  # pack:resend
             *llm_problems(self, self),
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),
             *thread_budget_problems(self),
@@ -64,7 +70,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *llm_reservations(s),
         *billing_reservations(s, s),
         *identity_reservations(s),
-        *email_reservations(s),
+        *email_reservations(s),  # pack:resend
     ]
 
 
@@ -81,8 +87,8 @@ def reserved_request_threads(s: Settings) -> int:
     Work that no concurrency limit caps is not counted (see ``Database``):
     operator diagnostics and key-set lookups while no usable key set is
     cached. Cron job runs are not counted either, but each job runs at most
-    once at a time. Nor are email sends: ``email_reservations`` declares their
-    bound with no threads, and says why.
+    once at a time. Nor is a bound whose work holds no counted thread: its
+    reservation declares 0 threads, and says why.
     """
     return sum(r.threads for r in request_thread_reservations(s))
 

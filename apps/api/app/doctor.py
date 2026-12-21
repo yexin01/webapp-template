@@ -51,7 +51,7 @@ from app.kernel.infrastructure.store import OutboxInsertNotGrantedError, refused
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.billing.module import describe as describe_billing
 from app.modules.diagnostics.service import run_probe
-from app.modules.email.module import describe as describe_email
+from app.modules.email.module import describe as describe_email  # pack:resend
 from app.modules.identity.module import clerk_not_configured
 from app.modules.identity.module import describe as describe_identity
 from app.modules.llm.module import describe as describe_llm
@@ -79,6 +79,12 @@ def _mode_label(mode: IntegrationMode) -> str:
 
 
 _NOT_SENT = "Not sent: run `pnpm check:setup --send-test-events` to send {what} to your {mode} project."
+# What --send-test-events sends: one of each, from each of these integrations that is in sandbox mode.
+_TEST_EVENTS = (
+    "one PostHog event",
+    "one Sentry issue",
+    "one email to delivered@resend.dev",  # pack:resend
+)
 _IDENTITY_NOTE = (
     "The Clerk Backend API accepted the secret key for a membership read. The command line has no session, so "
     "no session token was verified: sign in and run the Clerk check on /integrations for that."
@@ -113,7 +119,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_database(settings),
         describe_identity(settings),
         describe_billing(settings),
-        describe_email(settings),
+        describe_email(settings),  # pack:resend
         describe_llm(settings),
         describe_analytics(settings),
         describe_error_reporting(settings),
@@ -183,6 +189,11 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ")
 
 
+def _in_words(items: Sequence[str]) -> str:
+    """``a``, ``a and b``, ``a, b and c``."""
+    return f"{', '.join(items[:-1])} and {items[-1]}" if len(items) > 1 else "".join(items)
+
+
 def evidence_block(
     settings: Settings,
     results: Sequence[CheckResult],
@@ -199,7 +210,7 @@ def evidence_block(
         if r.outcome is not Outcome.SKIPPED and r.key is not IntegrationKey.DATABASE
     ]
     events = (
-        "one PostHog event, one Sentry issue and one email to delivered@resend.dev, for each of them in sandbox mode"
+        f"{_in_words(_TEST_EVENTS)}, for each of them in sandbox mode"
         if send_test_events
         else "none (run with --send-test-events to send them)"
     )
@@ -296,6 +307,7 @@ def manual_steps(
         )
     elif mode(IntegrationKey.LLM) is not None:
         steps.append("LLM provider: set a spending limit at the provider (not checkable by API).")
+    # pack:resend:start
     email_mode = mode(IntegrationKey.EMAIL)
     if email_mode is IntegrationMode.MOCK:
         steps.append(
@@ -314,6 +326,7 @@ def manual_steps(
         steps.append(
             "Resend: find the test email under Emails in the Resend dashboard (its ID is the reference above)."
         )
+    # pack:resend:end
     for key, name, what in (
         (IntegrationKey.ANALYTICS, "PostHog", "that integration_test_sent arrived under Activity"),
         (IntegrationKey.ERROR_REPORTING, "Sentry", "the event ID shown above in Issues"),
@@ -593,7 +606,7 @@ def diagnose(env_file: str | None, send_test_events: bool, out: TextIO | None = 
 
     Exit status 0 when no check failed, 1 when one did or the configuration is invalid, 2 when refused.
     Without ``send_test_events`` the container gets no-op PostHog and Sentry adapters, so even the LLM check's
-    own analytics event stays local, and the Resend check reads the sending domain without sending an email.
+    own analytics event stays local.
     """
     out, err = out or sys.stdout, err or sys.stderr
     try:
@@ -614,7 +627,13 @@ def diagnose(env_file: str | None, send_test_events: bool, out: TextIO | None = 
         container = build_container(settings)
     else:
         container = build_container(
-            settings, analytics=NoopAnalytics(), error_reporter=NoopErrorReporter(), email_test_sends=False
+            settings,
+            analytics=NoopAnalytics(),
+            error_reporter=NoopErrorReporter(),
+            # pack:resend:start
+            # The Resend check reads the sending domain without sending an email.
+            email_test_sends=False,
+            # pack:resend:end
         )
     try:
         return run_diagnose(container, send_test_events=send_test_events, out=out)

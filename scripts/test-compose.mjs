@@ -4,8 +4,8 @@
  * fresh copy of the tracked files (scripts/lib/copy-run.mjs) is made as a git repository with its files committed;
  * `init-template --with <names> --no-install` trims it, which removes the packs left out and the template's own
  * tooling, and the copy is brought in line as init's next steps say: the lockfiles and the installed dependencies,
- * `pnpm format`, a module made by `pnpm new:module`, the contract and the web types, with API_VERSION raised when an
- * operation went. Then every gate runs on it, and the run ends with a PASS/FAIL table for each selection and one over
+ * `pnpm format`, a module made by `pnpm new:module`, the contract and the web types, with API_VERSION raised when the
+ * contract broke. Then every gate runs on it, and the run ends with a PASS/FAIL table for each selection and one over
  * all of them.
  *
  *   pnpm test:compose                          every preset in turn (SELECTIONS in scripts/lib/packs.mjs)
@@ -31,7 +31,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import { copyEnv, copyRepo, gitEnv, ownTests, runIn } from "./lib/copy-run.mjs";
-import { SELECTIONS, SelectionError, bumpApiVersion, resolveSelection } from "./lib/packs.mjs";
+import { SELECTIONS, SelectionError, bumpApiVersion, contractBreaks, resolveSelection } from "./lib/packs.mjs";
 import { FAIL, NOT_RUN, PASS, SKIPPED, formatDuration, renderTable, summarizeOutput } from "./lib/steps.mjs";
 import { requireGitRepository, untrackedFilesProblem } from "./lib/tracked-copy.mjs";
 
@@ -225,12 +225,6 @@ export function gates({ dir, template, module, removed, e2e, chromium }) {
 
 // ------------------------------------------------------------------------------------------------ the setup
 
-/** The operation IDs of an OpenAPI document. */
-function operationIds(text) {
-  const operations = Object.values(JSON.parse(text).paths ?? {}).flatMap((item) => Object.values(item ?? {}));
-  return new Set(operations.map((operation) => operation?.operationId).filter((id) => typeof id === "string"));
-}
-
 /**
  * Why an offline lock or install failed, when its output names the cause: the local cache lacks what it needs. Null
  * for any other output, whose own words then stand.
@@ -317,18 +311,18 @@ export function setupSteps({ spec, module, install }, state, log) {
     { id: "module", label: `pnpm new:module ${module}`, run: (f) => void at(".", process.execPath, ["scripts/new-module.mjs", module], "new:module", f, gitEnv(state.dir)) },
     {
       id: "contracts",
-      label: "API contract and web types, API_VERSION raised when an operation went",
+      label: "API contract and web types, API_VERSION raised when the contract broke",
       run: (f) => {
         const read = (rel) => readFileSync(path.join(state.dir, rel), "utf8");
-        const before = operationIds(read(OPENAPI));
+        const before = read(OPENAPI);
         exportContract(f);
         if (f.length) return undefined;
-        const after = operationIds(read(OPENAPI));
-        const lost = [...before].filter((id) => !after.has(id));
-        if (!lost.length) return "no operation went";
+        const { lost, breaking } = contractBreaks(before, read(OPENAPI));
+        if (!lost.length && !breaking.length) return "the contract did not break";
         writeFileSync(path.join(state.dir, API_APP), bumpApiVersion(read(API_APP)));
         exportContract(f);
-        return `API_VERSION is now ${/^API_VERSION = "([^"]+)"/m.exec(read(API_APP))?.[1]}: ${lost.length} operations went (${lost.join(", ")})`;
+        const why = lost.length ? `${lost.length} operations went (${lost.join(", ")})` : `${breaking.length} breaking changes (${breaking.join("; ")})`;
+        return `API_VERSION is now ${/^API_VERSION = "([^"]+)"/m.exec(read(API_APP))?.[1]}: ${why}`;
       },
     },
     { id: "commit", label: "Commit the trimmed app", run: (f) => commit(state.dir, "The app", f) },

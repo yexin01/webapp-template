@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
+import { compareContracts } from "../check-contract-compat.mjs";
 import { MarkerError, linePacks as linePacksOf, parseMarkers as parseMarkersOf, stripPacks as stripPacksOf, syntaxFor } from "./pack-markers.mjs";
 
 export { MarkerError, syntaxFor };
@@ -59,7 +60,18 @@ export const PACKS = [
     job: "Transactional email",
     provider: "Resend",
     keys: "RESEND_API_KEY, EMAIL_FROM",
-    identifiers: /resend/i,
+    owns: [
+      "apps/api/app/modules/email/",
+      "apps/api/tests/unit/test_email.py",
+      "apps/api/tests/integration/test_email_check.py",
+    ],
+    // Every case runs with EMAIL_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["EMAIL_MODE"] }],
+    // Never a bare "email": user addresses are Clerk's and the contacts' (core). Resend as a word start (not
+    // `beforeSend`), the module, its settings, and the names it gives other modules and the tests. Not Stripe's
+    // "resend", the verb: its CLI's `stripe events resend` and its dashboard's **Resend** button (`> **Resend**`).
+    identifiers:
+      /(?<![a-z])(?<!events )(?<!> \*\*)resend|modules[./]email\b|\bEMAIL_(?:MODE|FROM|SANDBOX_RECIPIENTS|TIMEOUT_SECONDS|MAX_CONCURRENT_SENDS)\b|IntegrationKey\.EMAIL\b|Email(?:Settings|Service|Message|Sender|Probe|Module)\b|\b(?:DomainReport|SendingDomain|RecipientPolicy|TEST_RECIPIENT)\b|\b(?:build|describe)_email\b|\bemail_(?:problems|reservations|sender|test_sends|mock_sent)\b/i,
   }),
   pack({
     name: "llm",
@@ -109,6 +121,8 @@ export const ALLOW = [
   { path: "dev-docs/01-plans/", packs: "*", reason: "plans are history" },
   { path: ".gitleaks.toml", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
   { path: ".gitleaksignore", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
+  { path: "scripts/check-secret-scan.mjs", packs: ["resend"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
+  { path: "scripts/tests/check-secret-scan.test.mjs", packs: ["resend"], reason: "the test of the secret rules' self-test, which every app keeps" },
   { path: "pnpm-lock.yaml", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/api/uv.lock", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "packages/contracts/openapi.json", packs: "*", reason: "generated; regenerated after a removal" },
@@ -296,9 +310,20 @@ export const packageJsonOf = (dir) => (dir === "." ? "package.json" : `${dir}/pa
 const eolOf = (text) => (text.includes("\r\n") ? "\r\n" : "\n");
 
 /**
+ * `data` as `JSON.stringify(data, null, 2)` writes it, in the line ending `eol` with a final one; with `ascii`, every
+ * character past U+007E as a `\uXXXX` escape, as a file that writes them so keeps them (`config-cases.json` does).
+ */
+function canonicalJson(data, eol, ascii) {
+  const text = JSON.stringify(data, null, 2);
+  const written = ascii ? text.replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`) : text;
+  return written.replace(/\n/g, eol) + eol;
+}
+
+/**
  * Why a JSON file cannot be edited (null when it can). The file must be valid and already what
  * `JSON.stringify(data, null, 2)` writes, in its own line endings (CRLF when it holds one, else LF) with a final line
- * ending, so an edit changes only what it names and no reformatting hides in the diff.
+ * ending, its non-ASCII characters either as they are or all as `\uXXXX` escapes, so an edit changes only what it names
+ * and no reformatting hides in the diff.
  */
 export function jsonEditProblem(text) {
   let data;
@@ -308,17 +333,19 @@ export function jsonEditProblem(text) {
     return `not valid JSON (${error.message})`;
   }
   const eol = eolOf(text);
-  if (JSON.stringify(data, null, 2).replace(/\n/g, eol) + eol !== text) {
+  if (canonicalJson(data, eol, false) !== text && canonicalJson(data, eol, true) !== text) {
     return "an edit would reformat the whole file; normalise it once to 2-space JSON (whitespace only) in the template";
   }
   return null;
 }
 
-/** Parses a JSON file that an edit rewrites; throws when `jsonEditProblem` names one. */
+/** Parses a JSON file that an edit rewrites, and how it writes non-ASCII; throws when `jsonEditProblem` names one. */
 function readJson(file, text) {
   const problem = jsonEditProblem(text);
   if (problem) throw new Error(`${file}: ${problem}`);
-  return { data: JSON.parse(text), eol: eolOf(text) };
+  const data = JSON.parse(text);
+  const eol = eolOf(text);
+  return { data, eol, ascii: canonicalJson(data, eol, false) !== text };
 }
 
 /**
@@ -367,11 +394,11 @@ export function planRemoval(root, remove, packs = PACKS) {
   return { remove: selected.map((p) => p.name), paths, rewrites, envNames, edits };
 }
 
-/** Edits the canonical JSON in `text` with `change(data)` and writes it back the same way, in the file's own line endings. */
+/** Edits the canonical JSON in `text` with `change(data)` and writes it back the same way: its line endings, its escapes. */
 function editJson(file, text, change) {
-  const { data, eol } = readJson(file, text);
+  const { data, eol, ascii } = readJson(file, text);
   change(data);
-  return JSON.stringify(data, null, 2).replace(/\n/g, eol) + eol;
+  return canonicalJson(data, eol, ascii);
 }
 
 /** Applies one JSON edit of the manifest to parsed data, as `applyRemoval` does; throws for a path or an operation it cannot follow. */
@@ -497,8 +524,8 @@ const API_VERSION_LINE = /^(API_VERSION = ")(\d+)\.(\d+)\.(\d+)(")/m;
 /**
  * `text` (apps/api/app/kernel/http/app.py) with `API_VERSION = "x.y.z"` raised in its leading non-zero component and
  * the components after it zeroed (`0.4.1` to `0.5.0`, `1.2.0` to `2.0.0`; `0.0.0` to `0.0.1`): the bump that
- * `scripts/check-contract-compat.mjs` takes as acknowledging a breaking change, made when a removal took operations
- * out of the API document. Throws when the text has no such line.
+ * `scripts/check-contract-compat.mjs` takes as acknowledging a breaking change, made when a removal broke the API
+ * document for a client of the template's (`contractBreaks`). Throws when the text has no such line.
  */
 export function bumpApiVersion(text) {
   const found = API_VERSION_LINE.exec(text);
@@ -508,4 +535,37 @@ export function bumpApiVersion(text) {
   const index = leading < 0 ? parts.length - 1 : leading;
   const raised = parts.map((part, position) => (position < index ? part : position === index ? part + 1n : 0n)).join(".");
   return text.replace(API_VERSION_LINE, (_, open, _major, _minor, _patch, close) => `${open}${raised}${close}`);
+}
+
+/** The operation IDs of an OpenAPI document (none when it is missing or not JSON). */
+function operationIds(document) {
+  const operations = Object.values(document?.paths ?? {}).flatMap((item) => Object.values(item ?? {}));
+  return operations.map((operation) => operation?.operationId).filter((id) => typeof id === "string");
+}
+
+const parsedJson = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * What the API document regenerated after a removal (`afterText`) breaks for a client of the template's (`beforeText`),
+ * as `pnpm contracts:compat` judges it (API-09): `lost`, the IDs of the operations that went, and `breaking`, the
+ * check's BREAKING lines (an operation that went among them; a path parameter that accepts a value fewer is another).
+ * Either non-empty means API_VERSION goes up. A side that is not JSON has no operations and leaves `breaking` empty,
+ * as does a pair of documents the check cannot judge.
+ */
+export function contractBreaks(beforeText, afterText) {
+  const [before, after] = [parsedJson(beforeText), parsedJson(afterText)];
+  const kept = new Set(operationIds(after));
+  const lost = operationIds(before).filter((id) => !kept.has(id));
+  if (before === null || after === null) return { lost, breaking: [] };
+  try {
+    return { lost, breaking: compareContracts(before, after).breaking };
+  } catch {
+    return { lost, breaking: [] };
+  }
 }

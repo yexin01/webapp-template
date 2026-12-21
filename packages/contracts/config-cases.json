@@ -3,7 +3,8 @@
   "base": {
     "APP_ENV": "local",
     "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_ZXhhbXBsZS1hcHAuY2xlcmsuYWNjb3VudHMuZGV2JA==",
-    "CLERK_SECRET_KEY": "sk_test_not_a_real_secret"
+    "CLERK_SECRET_KEY": "sk_test_not_a_real_secret",
+    "EMAIL_MODE": "mock"
   },
   "cases": [
     {
@@ -252,7 +253,6 @@
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
         "LLM_MODE": "mock",
-        "EMAIL_MODE": "mock",
         "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
@@ -296,7 +296,6 @@
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
         "LLM_MODE": "mock",
-        "EMAIL_MODE": "mock",
         "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
@@ -441,7 +440,6 @@
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
         "LLM_MODE": "mock",
-        "EMAIL_MODE": "mock",
         "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled"
       },
@@ -467,7 +465,6 @@
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
         "LLM_MODE": "mock",
-        "EMAIL_MODE": "mock",
         "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
@@ -488,7 +485,6 @@
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
         "LLM_MODE": "mock",
-        "EMAIL_MODE": "mock",
         "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://stable.example.com",
@@ -510,7 +506,6 @@
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
         "LLM_MODE": "mock",
-        "EMAIL_MODE": "mock",
         "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
@@ -529,7 +524,6 @@
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
         "LLM_MODE": "mock",
-        "EMAIL_MODE": "mock",
         "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",

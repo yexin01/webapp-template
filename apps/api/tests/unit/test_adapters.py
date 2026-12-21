@@ -686,7 +686,7 @@ class TestLLMProvidersOnTheWire:
 
 
 class TestLLMClosers:
-    """A provider that holds an HTTP client is closed with the container, as Clerk's and Resend's are."""
+    """A provider that holds an HTTP client is closed with the container, as Clerk's is."""
 
     @staticmethod
     def build(settings: Any, **overrides: Any) -> Any:

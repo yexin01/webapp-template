@@ -54,7 +54,7 @@ from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
 from app.modules.billing.module import BillingModule, build_billing
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
-from app.modules.email.module import EmailModule, build_email
+from app.modules.email.module import EmailModule, build_email  # pack:resend
 from app.modules.identity.module import IdentityModule, build_identity
 from app.modules.llm.module import LLMModule, build_llm
 from app.modules.mcp.module import McpModule, build_mcp
@@ -77,7 +77,7 @@ class Container:
     kernel: Kernel
     identity: IdentityModule
     billing: BillingModule
-    email: EmailModule
+    email: EmailModule  # pack:resend
     projects: ProjectsModule
     llm: LLMModule
     # new:module:fields
@@ -319,7 +319,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # that a later failure closes it.
     identity = built.add(build_identity(settings, settings, kernel, overrides))
     billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))
-    email = built.add(build_email(settings, overrides))
+    email = built.add(build_email(settings, overrides))  # pack:resend
     projects = built.add(build_projects(kernel, identity.auth))
     # new:module:build
     container: Container  # bound below; the checks run only once requests arrive
@@ -338,7 +338,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         kernel=kernel,
         identity=identity,
         billing=billing,
-        email=email,
+        email=email,  # pack:resend
         projects=projects,
         llm=llm,
         # new:module:container

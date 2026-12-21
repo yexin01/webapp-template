@@ -46,7 +46,14 @@ test("the options are the test-event pass-through and the parts to leave out", (
 });
 
 test("the configuration is read from names and modes, with the API's local defaults", () => {
-  assert.deepEqual(configuration({}), { clerk: "not set", billing: "mock", llm: "mock", email: "mock", analytics: "disabled", errors: "disabled" });
+  assert.deepEqual(configuration({}), {
+    clerk: "not set",
+    billing: "mock",
+    email: "mock", // pack:resend
+    llm: "mock",
+    analytics: "disabled",
+    errors: "disabled",
+  });
   assert.equal(configuration({ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: PLACEHOLDER_PUBLISHABLE_KEY, CLERK_SECRET_KEY: PLACEHOLDER_SECRET_KEY }).clerk, "not configured");
   assert.equal(configuration(clerk).clerk, "sandbox");
   assert.equal(configuration({ ...clerk, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: livePublishable }).clerk, "production keys");
@@ -72,7 +79,14 @@ test("a .env that still holds the placeholders and mocks is nothing configured",
 
 test("the setup check runs once anything is in sandbox mode: Clerk keys, or a sandbox mode", async (t) => {
   assert.equal(byId(await plan(t, clerk)).setup.status, undefined);
-  for (const mode of ["BILLING_MODE", "EMAIL_MODE", "LLM_MODE", "ANALYTICS_MODE", "ERROR_REPORTING_MODE"]) {
+  const modes = [
+    "BILLING_MODE",
+    "EMAIL_MODE", // pack:resend
+    "LLM_MODE",
+    "ANALYTICS_MODE",
+    "ERROR_REPORTING_MODE",
+  ];
+  for (const mode of modes) {
     assert.equal(byId(await plan(t, { [mode]: "sandbox" })).setup.status, undefined, mode);
   }
 });
@@ -259,6 +273,12 @@ test("with nothing configured nothing runs, the exit status is 0, and the record
   assert.equal(status, 0);
   assert.equal(calls.length, 0);
   assert.match(out, /verify:sandbox: 0 of 3 parts can run/);
+  // Each integration of `configuration`, in its order, with its label and mode.
+  const first = out.split("\n").find((line) => line.includes("parts can run"));
+  const listed = [...first.matchAll(/(?:\(|; )([^:;()]+): ([^;()]+)/g)].map(([, label, value]) => [label, value]);
+  assert.deepEqual(listed.map(([, value]) => value), Object.values(configuration({})));
+  assert.deepEqual(listed[0], ["Clerk", "not set"]);
+  assert.ok(listed.every(([label]) => label !== "undefined"), first);
   assert.equal((out.match(/\| NOT VERIFIED \|/g) ?? []).length, 3);
   assert.match(out, /Next steps:\n  1\. Create \.env/);
   assert.match(out, /verify:sandbox: nothing was verified: every part was skipped \(exit 0\)\./);

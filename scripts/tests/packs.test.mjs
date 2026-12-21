@@ -17,6 +17,7 @@ import {
   applyRemoval,
   bumpApiVersion,
   catalogue,
+  contractBreaks,
   linePacks,
   ownedBy,
   parseMarkers,
@@ -126,6 +127,71 @@ test("the first identifiers patterns match their provider and keep Next.js's own
   assert.doesNotMatch("NEXT_DEV_MCP_ENABLED=false", by("mcp"));
   assert.doesNotMatch("next_dev_mcp_enabled", by("mcp"));
   assert.doesNotMatch("LLM_PROVIDER=anthropic", by("stripe"));
+});
+
+test("resend's identifiers match its module, settings, names and provider, and never a user's email address", () => {
+  const resend = PACKS.find((p) => p.name === "resend").identifiers;
+  for (const hit of [
+    "RESEND_API_KEY=re_",
+    "resend_api_key: SecretStr | None = None",
+    'sends to delivered@resend.dev',
+    "_RESEND_KEY = re.compile(",
+    "resend_request_failed",
+    "from app.modules.email.module import EmailModule, build_email",
+    "apps/api/app/modules/email/adapters.py",
+    "EMAIL_MODE=sandbox",
+    '"email_mode": "mock",',
+    "EMAIL_FROM=",
+    "s.email_from",
+    "EMAIL_SANDBOX_RECIPIENTS",
+    "EMAIL_TIMEOUT_SECONDS=10",
+    "make_settings(email_max_concurrent_sends=16)",
+    "IntegrationKey.EMAIL: IntegrationMode.SANDBOX,",
+    "class EmailSettings(BaseModel):",
+    "EmailService(sender,",
+    "EmailMessage(to=(address,))",
+    '"email_sender": MockEmailSender(),',
+    "class FakeEmailSender:",
+    "EmailProbe(describe(settings), service)",
+    "DomainReport((SendingDomain(\"example.com\", \"verified\", True),))",
+    "RecipientPolicy.sandbox(entries)",
+    "assert TEST_RECIPIENT in body",
+    "from app.modules.email.module import describe as describe_email",
+    "*email_problems(self, self),",
+    "*email_reservations(s),",
+    "email_test_sends=False",
+    "email_mock_sent",
+    "- **Resend** transactional email",
+    "PASS     Resend",
+    "class ResendEmailSender:",
+    "as docs/integrations.md#resend recommends.",
+    "[the Resend email integration](dev-docs/evidence/2026-11-04-resend-integration.md)",
+    'rule: "template-resend-api-key",',
+    "--selection no-resend",
+  ]) {
+    assert.match(hit, resend, hit);
+  }
+  for (const miss of [
+    "beforeSend: prepareReport,",
+    "beforeSendSpan: scrubSpan,",
+    "user.email",
+    "email_address",
+    "primaryEmailAddress",
+    "user.emailAddresses[0].emailAddress",
+    "E2E_CLERK_USER_EMAIL",
+    "DEFAULT_TEST_EMAIL",
+    "def test_email_addresses(self) -> None:",
+    "posthog.identify(id, { email: EMAIL })",
+    '["name", "email"] as const',
+    "user.email=t@example.invalid",
+    "Transactional email",
+    "no emails, tokens, or query strings",
+    // Stripe's "resend", the verb: its CLI and its dashboard's button.
+    "`stripe events resend <event_id> --webhook-endpoint=<endpoint_id>`",
+    "Workbench > Webhooks > the endpoint > Event deliveries > **Resend** (up to 15 days after the event)",
+  ]) {
+    assert.doesNotMatch(miss, resend, miss);
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------- selection
@@ -771,6 +837,25 @@ test("a canonical JSON file keeps its own line endings after an edit, CRLF inclu
   assert.equal(read("lf.json"), canonical({ b: { c: [1, 2] } }));
 });
 
+test("a JSON file may write its non-ASCII characters as \\u escapes, all of them, and keeps them after an edit", (t) => {
+  const data = { a: 1, b: { "https://m\u00fcnchen.example": null, "https://a.example\u00a0": "\u{1F600}" } };
+  const escaped = (text) => text.replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  const files = {
+    "escaped.json": escaped(canonical(data)),
+    "literal.json": canonical(data),
+    "mixed.json": escaped(canonical(data)).replace("\\u00fc", "\u00fc"),
+  };
+  const { dir, read } = repo(t, files);
+  for (const file of ["escaped.json", "literal.json"]) {
+    const manifest = DROP_A(file);
+    applyRemoval(dir, planRemoval(dir, ["stripe"], manifest), manifest);
+  }
+  assert.equal(read("escaped.json"), escaped(canonical({ b: data.b })));
+  assert.equal(read("literal.json"), canonical({ b: data.b }));
+  assert.throws(() => planRemoval(dir, ["stripe"], DROP_A("mixed.json")), /mixed\.json: .*normalise it once/);
+  assert.equal(read("mixed.json"), files["mixed.json"]);
+});
+
 // ------------------------------------------------------------------------------------------------ API version
 
 /** apps/api/app/kernel/http/app.py in small: a comment that quotes versions, the assignment, the next line. */
@@ -783,6 +868,27 @@ test("bumpApiVersion raises the leading non-zero component of API_VERSION, the b
     assert.deepEqual(judgeVersions(before, after), { acknowledged: true, required: after }, `the contract check on ${before} -> ${after}`);
   }
   assert.equal(bumpApiVersion(appWith("0.4.1", "\r\n")), appWith("0.5.0", "\r\n"), "CRLF line endings are kept");
+});
+
+test("contractBreaks names what a removal breaks for a client of the template's API: operations that went, and the rest", () => {
+  const text = readFileSync(path.join(repoRoot, "packages/contracts/openapi.json"), "utf8");
+  const changed = (change) => {
+    const document = JSON.parse(text);
+    change(document);
+    return JSON.stringify(document, null, 2) + "\n";
+  };
+  assert.deepEqual(contractBreaks(text, text), { lost: [], breaking: [] });
+  // A path parameter that accepts one value fewer: no operation went, and the contract check calls it breaking.
+  const narrower = changed((document) => document.components.schemas.IntegrationKey.enum.pop());
+  const { lost, breaking } = contractBreaks(text, narrower);
+  assert.deepEqual(lost, []);
+  assert.ok(breaking.some((line) => /^BREAKING .*enum value removed/.test(line)), breaking.join("\n"));
+  // A path that went: its operations, by ID.
+  const [route, item] = Object.entries(JSON.parse(text).paths).find(([, operations]) => Object.values(operations).some((op) => op?.operationId));
+  const ids = Object.values(item).map((op) => op?.operationId).filter(Boolean);
+  assert.deepEqual(contractBreaks(text, changed((document) => delete document.paths[route])).lost, ids);
+  // No document before (or none after): nothing to compare, so nothing is named.
+  assert.deepEqual(contractBreaks("", text), { lost: [], breaking: [] });
 });
 
 test("bumpApiVersion refuses a text without an API_VERSION assignment of MAJOR.MINOR.PATCH", () => {

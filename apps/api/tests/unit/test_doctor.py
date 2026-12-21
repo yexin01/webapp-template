@@ -191,7 +191,7 @@ def sandbox_probes() -> dict[IntegrationKey, FakeProbe]:
         IntegrationKey.DATABASE: IntegrationMode.LOCAL,
         IntegrationKey.IDENTITY: IntegrationMode.SANDBOX,
         IntegrationKey.BILLING: IntegrationMode.SANDBOX,
-        IntegrationKey.EMAIL: IntegrationMode.SANDBOX,
+        IntegrationKey.EMAIL: IntegrationMode.SANDBOX,  # pack:resend
         IntegrationKey.LLM: IntegrationMode.SANDBOX,
         IntegrationKey.ANALYTICS: IntegrationMode.SANDBOX,
         IntegrationKey.ERROR_REPORTING: IntegrationMode.SANDBOX,
@@ -329,7 +329,15 @@ def test_a_sent_test_event_is_never_a_pass() -> None:
     }
     block = doctor.evidence_block(make_settings(), [result], infos, commit="c", today="d", send_test_events=True)
     assert "| Sentry | sandbox | SENT (unconfirmed) | NOT VERIFIED | Queued. Reference: e1. |" in block
-    assert "one PostHog event, one Sentry issue and one email to delivered@resend.dev" in block
+    assert f"| Test events sent | {doctor._in_words(doctor._TEST_EVENTS)}, for each of them in sandbox mode |" in block
+    assert "one PostHog event" in doctor._TEST_EVENTS
+    assert "one Sentry issue" in doctor._TEST_EVENTS
+    assert "one email to delivered@resend.dev" in doctor._TEST_EVENTS  # pack:resend
+
+
+def test_a_list_is_written_in_words() -> None:
+    lists: list[tuple[str, ...]] = [(), ("a",), ("a", "b"), ("a", "b", "c")]
+    assert [doctor._in_words(items) for items in lists] == ["", "a", "a and b", "a, b and c"]
 
 
 def steps_for(settings: Any, results: list[CheckResult], send: bool = False) -> str:
@@ -416,6 +424,7 @@ def test_the_membership_webhook_step_is_not_listed_once_its_secret_is_set() -> N
     assert "Organizations enabled" in steps  # the rest of the Clerk step stays
 
 
+# pack:resend:start
 def test_the_resend_step_follows_the_email_mode() -> None:
     settings = make_settings()
 
@@ -436,6 +445,7 @@ def test_the_resend_step_follows_the_email_mode() -> None:
     assert "--send-test-events" not in sent
 
 
+# pack:resend:end
 # --- the commit in the evidence block -------------------------------------------------------------------
 
 

@@ -28,7 +28,6 @@ flowchart LR
   posthog[PostHog]
   sentry[Sentry]
   llm[LLM provider]
-  resend[Resend<br/>email]
   cron[Vercel Cron]
 
   user -->|HTTPS| web
@@ -44,12 +43,12 @@ flowchart LR
   web -. scrubbed errors .-> sentry
   api -. scrubbed errors .-> sentry
   api -->|connectivity check| llm
-  api -->|emails from outbox handlers| resend
   cron -->|"GET /api/v1/jobs/* + CRON_SECRET"| api
   agent -. OAuth consent .-> clerk
   agent -.->|"POST /api/v1/mcp + OAuth access token<br/>(off by default)"| api
 ```
 
+Email goes out through Resend, which the API calls from outbox handlers ([integrations.md](integrations.md#resend)). <!-- pack:resend -->
 The browser never talks to the database or to Stripe with secret keys (FE-02, DEC-008). An MCP client (an AI agent) reaches the API only while `MCP_ENABLED=true`, with a Clerk OAuth access token issued for the API's MCP resource, never with a session token ([Adding an agent tool](#adding-an-agent-tool), DEC-016).
 
 ## Containers
@@ -111,7 +110,7 @@ Dotted arrows are contracts that the composition root passes in. No module impor
 | `identity` | Users and their deletion mark, the organization-membership mirror, Clerk token and webhook verification, tenant-context resolution | `/me`, `/webhooks/clerk` | `reconcile-memberships` | publishes `identity.user_deleted` (through its `api.py`) |
 | `billing` | Customers, subscriptions, the entitlement matrix, price catalog, the open Checkout Session per user, Stripe | `/entitlement`, `/billing/*` (status, checkout, portal, sync), `/pro/insight`, `/webhooks/stripe` | `reconcile-billing` | publishes `billing.entitlement_changed`; handles `identity.user_deleted` |
 | `projects` | Example tenant-scoped resource; the generator's reference. Offers agents `list_projects` | `/projects`, `/orgs/{org_id}/projects` | — | publishes `projects.created` |
-| `email` | Sending email through Resend: the sender port, the adapter, the mock, the sandbox recipient rule, and the check. Other modules send through its `api.py` | — | — | — (features send from their own handlers) |
+| `email` | Sending email through Resend: the sender port, the adapter, the mock, the sandbox recipient rule, and the check. Other modules send through its `api.py` | — | — | — (features send from their own handlers) | <!-- pack:resend -->
 | `llm` | Provider-agnostic connectivity check with cost bounds, for operators | `/llm/check` | — | — |
 | `diagnostics` | Operator-only integration report and checks, and the answer to "may I use them?" | `/diagnostics/*` (`/diagnostics/access` answers any signed-in caller) | — | — |
 | `mcp` | The MCP endpoint for AI agents (DEC-016): the protocol, the per-user limit, its own `list_organizations`, and the tools the other modules contribute. Built by the composition root after the modules, like diagnostics | `/mcp`, `/mcp/oauth-protected-resource`: mounted only while `MCP_ENABLED=true`, and not in the OpenAPI document | — | — |
@@ -457,7 +456,7 @@ Only mechanisms that exist today:
    2. Declare that cap as a `Reservation(setting, threads, reason)` (`app/kernel/infrastructure/reservations.py`) in a `<name>_reservations(s)` function in the module's `settings.py`.
    3. Call that function in `request_thread_reservations` in `app/settings.py`.
 
-   `tests/architecture/test_settings.py` fails a `*_reservations` function that nothing calls, and a `*_max_concurrent_*` setting that no reservation names. A bound that holds no request thread is declared with 0 threads and a reason (`email_reservations`).
+   `tests/architecture/test_settings.py` fails a `*_reservations` function that nothing calls, and a `*_max_concurrent_*` setting that no reservation names. A bound that holds no request thread is declared with 0 threads and a reason.
 2. Port, real adapter, and fake: the port in `ports.py`, the SDK only in `adapters/`, chosen with `pick(overrides, "<key>", factory)` in `module.py`.
 3. Probe: `probe.py` and a `describe()`, returned in the module's `Contribution(probes=[...])`. Add the key to `IntegrationKey` (`app/kernel/diagnostics.py`), then run `pnpm contracts`.
 4. Errors: an adapter raises `DependencyUnavailableError` (503, reported to Sentry) for an outage or a rejected credential, and a 4xx error for a request the provider refused.
