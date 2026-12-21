@@ -18,9 +18,10 @@
  * tasks that the branch's commits since then name. args.json is the stage's copy: the CLI never reads it back. The
  * feature's documents are in its worktree: `<stages.plans>/<id>` for plan, `<stages.ongoing>/<id>` from build on
  * (build's first start moves them). The lessons are the brief of the repository's store and the global one for the
- * paths the work touches: those the spec names for plan, the files of plan.json's tasks after it.
+ * paths the work touches: those the spec names for plan, the files of plan.json's tasks after it, and the spec's
+ * again where plan.json does not read as a plan (R71).
  */
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -89,15 +90,39 @@ function answered(layout) {
     .map((question) => ({ questionId: question.id, question: question.text, answer: answers.get(question.id) }));
 }
 
-/** The plan (`<docs folder>/plan.json` in the worktree), or null when there is none. One that is not `{tasks: [...]}`, or is a link, is a FactoryError. */
+/**
+ * The plan (`<docs folder>/plan.json` in the worktree): `{plan}` when the file reads as one (`{tasks: [...]}`),
+ * else `{plan: null, problem}`, which says why not: there is no file, it is a link or a link leads out of the
+ * worktree to it, it is not a file, it is not JSON, or it has no list of tasks. Nothing is read through a link.
+ */
 function readPlan(worktree, docs) {
-  const file = pathInWorktree(worktree, `${docs}/plan.json`);
-  refuseLink(file, "a plan");
-  const plan = readJson(file, null);
-  if (plan !== null && !(isObject(plan) && Array.isArray(plan.tasks))) {
-    throw new FactoryError(`${file} is not a plan: it has no list of tasks`, { hint: 'the plan stage writes it as {"tasks": [...], ...}' });
+  const none = (problem) => ({ plan: null, problem });
+  const rel = `${docs}/plan.json`;
+  let file;
+  try {
+    file = pathInWorktree(worktree, rel);
+    refuseLink(file, "a plan");
+  } catch (error) {
+    if (!(error instanceof FactoryError)) throw error;
+    return none(error.message);
   }
-  return plan;
+  let stat;
+  try {
+    stat = lstatSync(file);
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return none(`there is no ${rel}`);
+    throw error;
+  }
+  if (!stat.isFile()) return none(`${file} is not a file`);
+  let plan;
+  try {
+    plan = readJson(file, null);
+  } catch (error) {
+    if (!(error instanceof FactoryError)) throw error;
+    return none(error.message);
+  }
+  if (!(isObject(plan) && Array.isArray(plan.tasks))) return none(`${file} is not a plan: it has no list of tasks`);
+  return { plan, problem: null };
 }
 
 /** The files the plan's tasks name, each once. */
@@ -122,19 +147,24 @@ function pathsNamedIn(text) {
 /**
  * The StageArgs of the active run of `record` (a record that a start has just made, with its base commit): `repo` is
  * the RepoInfo, `spec` the spec as it was queued (parseSpec's), `config` and `global` the configurations
- * (validated), `worktree` the feature's worktree, and `env` the environment git runs in. Build without a plan is a
- * FactoryError: the plan stage commits plan.json next to the spec.
+ * (validated), `worktree` the feature's worktree, and `env` the environment git runs in. Plan never reads the plan
+ * (R71: plan is where a bad one is put right, so it starts over one). Build needs it: a plan.json that does not
+ * read as a plan is a FactoryError, which sends the owner to the branch. The stages after build use the plan only
+ * to rank lessons, by its files, and by the spec's paths when plan.json does not read as a plan.
  */
 export function buildStageArgs({ home, repo, record, spec, config, global, worktree, env }) {
   const { run } = record;
   const docs = docsFolder(config, run.stage, record.id);
-  const plan = readPlan(worktree, docs);
+  const { plan, problem } = run.stage === "plan" ? { plan: null, problem: null } : readPlan(worktree, docs);
   if (run.stage === "build" && plan === null) {
-    throw new FactoryError(`build needs the plan, and ${record.branch} has no ${docs}/plan.json`, { hint: "commit the plan there (the plan stage writes it next to the spec), then start build again" });
+    throw new FactoryError(`build needs the plan, and ${problem}`, {
+      hint: `the plan stage was approved with ${docs}/plan.json on ${record.branch}: the owner checks the branch, where the plan is a file (not a link) that holds {"tasks": [...]}, then starts build again`,
+    });
   }
   const selected = selectBrief({
     lessons: briefLessons({ home, name: repo.name, root: repo.clone }),
-    paths: run.stage === "plan" ? pathsNamedIn(spec.text) : planFiles(plan),
+    // the paths the work touches: the plan's files, once there is a plan that reads as one, else the spec's
+    paths: plan === null ? pathsNamedIn(spec.text) : planFiles(plan),
     tags: spec.tags,
     limit: lessonSettings(home).brief,
   });

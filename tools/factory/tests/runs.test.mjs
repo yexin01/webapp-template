@@ -1131,6 +1131,98 @@ test("the lessons of a stage: the spec's paths and tags for plan, the plan's fil
   assert.deepEqual((await fx.start("build", { now: LATEST })).args.lessons.ids, ["L-0002", "L-0003"]);
 });
 
+/** Takes a failed feature back to the state it failed in: the machine's retry event, under the feature's lock. */
+const retry = (fx, now = LATER) => updateFeature({ home: fx.home, repo: fx.name, id: SPEC_ID, now, type: "retry" }, (record) => transition(record, { type: "retry" }, now));
+
+test("plan starts again over a plan.json that is not a plan, that does not parse, or that is a link: plan never reads the plan", async (t) => {
+  const fx = await fixture(t, { spec: { intent: "Add `apps/web/src/orders/export.ts`, and nothing in the API." } });
+  putLessons(repoLayout(fx.home, fx.name).lessons, [lesson(1, { globs: ["apps/web/**"] }), lesson(2, { globs: ["apps/api/**"] }), lesson(3, { globs: ["packages/**"] })]);
+  const plan = await fx.start("plan");
+  assert.deepEqual(plan.args.lessons.ids, ["L-0001"], "plan ranks the lessons by the spec's paths");
+  const file = path.join(plan.args.paths.docsDir, "plan.json");
+  // the review's probe: a plan.json of {"tasks": {}} committed, the plan recorded as failed, and a retry
+  writeFileSync(file, `${JSON.stringify({ tasks: {} })}\n`);
+  commitAll(fx.worktree, "docs(factory): a plan that is not one");
+  assert.equal((await fx.result(resultOf(plan.record, { outcome: "failed", summary: "The plan does not pass its check." }))).state, "failed");
+  await retry(fx);
+  const again = await fx.start("plan", { now: LATER });
+  assert.equal(again.args.attempt, 2);
+  assert.equal(again.args.plan, null);
+  // a half-written plan.json that an interrupted session left
+  writeFileSync(file, '{"tasks": [');
+  await interrupt(fx, LATER);
+  assert.equal((await fx.start("plan", { now: LATEST })).args.attempt, 3);
+  // a plan.json that is a link out of the worktree
+  rmSync(file);
+  const outside = path.join(tempDir(t), "plan.json");
+  writeFileSync(outside, `${JSON.stringify({ tasks: TASKS })}\n`);
+  symlinkSync(outside, file);
+  await interrupt(fx, LATEST);
+  assert.equal((await fx.start("plan", { now: LATEST })).args.attempt, 4);
+  // and a plan that reads as one: plan's paths are still the spec's, not its files (apps/api and packages)
+  rmSync(file);
+  writeFileSync(file, `${JSON.stringify({ tasks: TASKS.slice(1) })}\n`);
+  await interrupt(fx, LATEST);
+  const fifth = await fx.start("plan", { now: LATEST });
+  assert.equal(fifth.args.attempt, 5);
+  assert.deepEqual(fifth.args.lessons.ids, ["L-0001"]);
+});
+
+test("build needs the plan: a plan.json that is not a plan, is a link or is missing refuses its start, and sends the owner to the branch", async (t) => {
+  const fx = await fixture(t);
+  const plan = await fx.start("plan");
+  writeFileSync(path.join(plan.args.paths.docsDir, "plan.json"), `${JSON.stringify({ tasks: TASKS })}\n`);
+  commitAll(fx.worktree, "docs(factory): the plan");
+  await fx.result(resultOf(plan.record));
+  // the plan is broken on the branch after the plan stage was approved with it
+  writeFileSync(path.join(plan.args.paths.docsDir, "plan.json"), `${JSON.stringify({ tasks: {} })}\n`);
+  commitAll(fx.worktree, "docs(factory): a plan that is not one");
+  const stateText = readFileSync(fx.layout.state, "utf8");
+  const refused = (pattern) =>
+    assert.rejects(fx.start("build", { now: LATER }), (error) => {
+      assert.ok(error instanceof FactoryError, error.message);
+      assert.match(error.message, /^build needs the plan/);
+      assert.match(error.message, pattern);
+      assert.match(error.hint, /owner/);
+      assert.ok(error.hint.includes(`factory/feat/${SPEC_ID}`), error.hint);
+      return true;
+    });
+  await refused(/no list of tasks/);
+  // the first start moved the documents to ongoing; there the plan is then a link, does not parse, and is gone
+  const file = path.join(fx.worktree, "docs", "factory", "02-ongoing", SPEC_ID, "plan.json");
+  rmSync(file);
+  symlinkSync("spec.md", file);
+  await refused(/symbolic link/);
+  rmSync(file);
+  writeFileSync(file, '{"tasks": [');
+  await refused(/not valid JSON/);
+  rmSync(file);
+  await refused(/there is no/);
+  assert.equal(readFileSync(fx.layout.state, "utf8"), stateText, "no start was recorded");
+  // put right, build starts
+  writeFileSync(file, `${JSON.stringify({ tasks: TASKS })}\n`);
+  assert.deepEqual((await fx.start("build", { now: LATER })).args.plan.tasks, TASKS);
+});
+
+test("verify starts over a plan.json that is not a plan, and ranks its lessons by the spec's paths then", async (t) => {
+  const fx = await fixture(t, { spec: { intent: "Add `apps/web/src/orders/export.ts`, and nothing in the API." } });
+  putLessons(repoLayout(fx.home, fx.name).lessons, [lesson(1, { globs: ["apps/web/**"] }), lesson(2, { globs: ["apps/api/**"] }), lesson(3, { globs: ["packages/**"] })]);
+  const build = await toBuild(fx, { tasks: TASKS.slice(1) });
+  assert.deepEqual(build.args.lessons.ids, ["L-0002", "L-0003"], "build ranks them by the plan's files");
+  await fx.check("quick", { now: LATER });
+  await fx.result(resultOf(build.record), { now: LATER });
+  const verify = await fx.start("verify", { now: LATEST });
+  assert.deepEqual(verify.args.lessons.ids, ["L-0002", "L-0003"], "verify too, while plan.json reads as a plan");
+  // the plan is broken after build's approval: verify starts again, by the spec's paths
+  writeFileSync(path.join(verify.args.paths.docsDir, "plan.json"), `${JSON.stringify({ tasks: {} })}\n`);
+  commitAll(fx.worktree, "docs(factory): a plan that is not one");
+  await interrupt(fx, LATEST);
+  const again = await fx.start("verify", { now: LATEST });
+  assert.equal(again.record.state, "verifying");
+  assert.deepEqual(again.args.lessons.ids, ["L-0001"], "the spec names apps/web/src/orders/export.ts");
+  assert.equal(again.args.plan, null);
+});
+
 test("run start brings the clone's main up to the owner's before it reads the configuration, and fetches an owner/<branch> base", async (t) => {
   const a = registerFixture(t, { sets: BASE_SETS });
   // the owner's branch `topic`, and a committed configuration on the owner's main after the clone was made
