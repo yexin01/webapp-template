@@ -11,7 +11,7 @@ import { FactoryError } from "./cli.mjs";
 let writes = 0;
 
 /** The text of `file`, or null when there is no such file. */
-function readTextOrNull(file) {
+export function readTextOrNull(file) {
   try {
     return readFileSync(file, "utf8");
   } catch (error) {

@@ -123,7 +123,7 @@ export function loadGlobalConfig(home) {
 const ABSENT = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM"]);
 
 /** What a file is, apart from its spelling: its device and inode as one string; null when `p` is missing or cannot be looked at. */
-function identityOf(p) {
+export function identityOf(p) {
   try {
     const { dev, ino } = statSync(p, { bigint: true });
     return `${dev}:${ino}`;
@@ -148,8 +148,8 @@ function isInside(target, folder) {
   }
 }
 
-/** A symbolic link at `p` is a FactoryError; nothing there is fine. */
-function refuseLink(p) {
+/** A symbolic link at `p` is a FactoryError (`what` is what is not read through one); nothing there is fine. */
+export function refuseLink(p, what = "a configuration") {
   let stat;
   try {
     stat = lstatSync(p);
@@ -158,7 +158,7 @@ function refuseLink(p) {
     throw error;
   }
   if (stat.isSymbolicLink()) {
-    throw new FactoryError(`${p} is a symbolic link, and a configuration is not read through one`, { hint: "keep a real folder and a real file there" });
+    throw new FactoryError(`${p} is a symbolic link, and ${what} is not read through one`, { hint: "keep a real folder and a real file there" });
   }
 }
 
