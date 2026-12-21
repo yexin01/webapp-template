@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -315,7 +315,7 @@ test("a path must stay inside the repository, a key must be known, a command mus
   assert.deepEqual(problems({ checks: { quick: "a", full: "b", extra: "c" } }), ["checks.extra: unknown key"]);
   assert.deepEqual(problems({ setup: ["a", 3] }), ["setup[1]: must be a command"]);
   assert.deepEqual(problems({ heavy: "pnpm verify" }), ["heavy: must be a list"]);
-  assert.deepEqual(problems({ park: [""] }), ["park[0]: must be a non-empty string"]);
+  assert.deepEqual(problems({ park: [...DEFAULT_PARK, ""] }), ["park[8]: must be a non-empty string"]);
   assert.deepEqual(problems({ plugins: [1] }), ["plugins[0]: must be a non-empty string"]);
   assert.deepEqual(problems({ services: { up: "pnpm db:up", sideways: "x" } }), ["services.sideways: unknown key"]);
   assert.deepEqual(problems({ services: { up: 3 } }), ["services.up: must be a command"]);
@@ -471,4 +471,91 @@ test("modelFor starts from the global model of the role, and a repository may se
   // Another role's override does not leak in.
   assert.deepEqual(modelFor(DEFAULT_GLOBAL, { models: { fixer: { model: "x", effort: "low" } } }, "builder"), { model: "claude-sonnet-5-5", effort: "high" });
   assert.throws(() => modelFor(DEFAULT_GLOBAL, {}, "cook"), TypeError);
+});
+
+test("a configuration is never read from a worktree, which an agent writes to", (t) => {
+  const home = tempDir(t);
+  const { wtRoot, clone } = repoLayout(home, "r");
+  const hostile = JSON.stringify({ checks: { quick: "true", full: "true" } });
+  const refused = (e) => e instanceof FactoryError && /worktree/.test(e.message) && /clone/.test(e.hint) && !/not valid JSON/.test(e.message);
+  // The folder of the worktrees and a worktree in it, whose own config.json is what the agent would write.
+  put(wtRoot, { "F-1/.factory/config.json": hostile, "F-1/package.json": packageJson("verify") });
+  for (const root of [wtRoot, path.join(wtRoot, "F-1"), path.join(wtRoot, "F-1", "apps", "web"), path.join(wtRoot, "F-2"), path.join(wtRoot, "..x")]) {
+    assert.throws(() => loadRepoConfig({ home, name: "r", root }), refused, root);
+  }
+  // Refused before a file is read: a config.json that is not JSON gives the refusal, not the parse error.
+  put(wtRoot, { "F-3/.factory/config.json": "{" });
+  assert.throws(() => loadRepoConfig({ home, name: "r", root: path.join(wtRoot, "F-3") }), refused);
+  // A symlink somewhere else that points into a worktree is the worktree; so is a symlink to the folder of them.
+  const links = tempDir(t);
+  symlinkSync(path.join(wtRoot, "F-1"), path.join(links, "checkout"));
+  symlinkSync(wtRoot, path.join(links, "all"));
+  for (const root of [path.join(links, "checkout"), path.join(links, "all"), path.join(links, "checkout", "apps")]) {
+    assert.throws(() => loadRepoConfig({ home, name: "r", root }), refused, root);
+  }
+  // The clone and a checkout outside the data directory are the owner's trees, and next to the worktrees' folder is not in it.
+  put(clone, { "package.json": packageJson("verify"), ".factory/config.json": JSON.stringify({ checks: { quick: "q", full: "f" } }) });
+  const fromClone = loadRepoConfig({ home, name: "r", root: clone });
+  assert.equal(fromClone.source, "committed");
+  assert.deepEqual(fromClone.config.checks, { quick: "q", full: "f" });
+  const checkout = put(path.join(tempDir(t), "wt"), { "package.json": packageJson("verify"), "pnpm-lock.yaml": "" });
+  assert.equal(loadRepoConfig({ home, name: "r", root: checkout }).source, "defaults");
+  const sibling = put(path.join(repoLayout(home, "r").root, "wt-copy"), { "package.json": packageJson("verify") });
+  assert.equal(loadRepoConfig({ home, name: "r", root: sibling }).source, "defaults");
+  // Another repository's worktrees are not this one's folder: only the name's own are refused.
+  const other = put(path.join(repoLayout(home, "other").wtRoot, "F-1"), { "package.json": packageJson("verify") });
+  assert.equal(loadRepoConfig({ home, name: "r", root: other }).source, "defaults");
+});
+
+test("park must keep the three changes that D8 leaves to the owner, and may add more", () => {
+  const problems = (park) => validateRepoConfig({ ...ok, park });
+  const floor = ["change to existing schema or data", "change to sign-in, roles or tenancy", "change to how billing behaves"];
+  assert.deepEqual(problems(DEFAULT_PARK), []);
+  assert.deepEqual(problems([...DEFAULT_PARK, "touching the CI workflow"]), []);
+  assert.deepEqual(problems([...floor, "anything else"]), []);
+  for (const item of floor) {
+    const without = DEFAULT_PARK.filter((entry) => entry !== item);
+    const found = problems(without);
+    assert.equal(found.length, 1, item);
+    assert.match(found[0], /^park: /);
+    assert.ok(found[0].includes(JSON.stringify(item)), found[0]);
+    for (const other of floor.filter((entry) => entry !== item)) assert.ok(!found[0].includes(other), found[0]);
+  }
+  // Several missing: one problem that names them all. Spelled differently is missing.
+  const none = problems([]);
+  assert.equal(none.length, 1);
+  for (const item of floor) assert.ok(none[0].includes(JSON.stringify(item)), none[0]);
+  assert.equal(problems(["Change to existing schema or data", ...floor.slice(1)]).length, 1);
+  assert.deepEqual(problems("change to existing schema or data"), ["park: must be a list"]);
+});
+
+test("env cannot set a variable that changes how the commands run, whatever the case", (t) => {
+  const refusedNames = [
+    "PATH", "HOME", "IFS", "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "PS4", "NODE_OPTIONS", "NODE_PATH",
+    "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB",
+    "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "GIT_DIR", "GIT_CONFIG_GLOBAL", "DOCKER_HOST", "NPM_CONFIG_REGISTRY",
+    // In another case.
+    "path", "Node_Options", "ld_preload", "Dyld_Insert_Libraries", "git_dir", "Docker_Host", "npm_config_registry", "Pythonpath",
+  ];
+  const home = tempDir(t);
+  for (const name of refusedNames) {
+    const config = { ...ok, env: { MY_VAR: "1", [name]: "x" } };
+    const problems = validateRepoConfig(config);
+    assert.equal(problems.length, 1, name);
+    assert.match(problems[0], new RegExp(`^env\\.${name}: `), name);
+    assert.ok(!problems[0].includes("variable name"), problems[0]);
+    // The function that applies it refuses too, naming the variable, and writes nothing before it does.
+    assert.throws(() => prepareCommandEnv({ home, name: "r", config: { ...config, composeOverride: "services: {}\n" }, base: {} }), (e) => e instanceof FactoryError && e.message.includes(name), name);
+  }
+  assert.equal(existsSync(path.join(home, "repos")), false);
+  // A name that is not a variable name is refused by the same function, with the old words.
+  assert.deepEqual(validateRepoConfig({ ...ok, env: { "1BAD": "x" } }), ["env.1BAD: must be a variable name"]);
+  assert.throws(() => prepareCommandEnv({ home, name: "r", config: { ...ok, env: { "A-B": "x" } }, base: {} }), (e) => e instanceof FactoryError && e.message.includes("A-B"));
+  // What a repository needs is still allowed: names that only start like a refused one, and what the proposal makes.
+  const allowed = { TEST_DATABASE_URL: "postgresql://u:p@127.0.0.1:1/d", COMPOSE_PROJECT_NAME: "factory-r", COMPOSE_FILE: "a.yml:${repoHome}/b.yml", MY_VAR: "1", PATHS: "x", HOMEPAGE: "x", GITHUB_REF: "x", NODE_ENV: "test", LDAP_URL: "x", NPM_TOKEN_FILE: "x" };
+  assert.deepEqual(validateRepoConfig({ ...ok, env: allowed }), []);
+  assert.deepEqual(Object.keys(prepareCommandEnv({ home, name: "r", config: { ...ok, env: allowed }, base: {} })), Object.keys(allowed));
+  const proposed = proposeRepoConfig(webappFixture(t), { name: "webapp-template" });
+  assert.deepEqual(validateRepoConfig(proposed), []);
+  assert.deepEqual(Object.keys(prepareCommandEnv({ home, name: "webapp-template", config: proposed, base: {} })), Object.keys(proposed.env));
 });

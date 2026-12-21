@@ -9,6 +9,9 @@
  *   2. `repos/<name>/config.json` in the data directory ("data")
  *   3. the proposal, which reads the repository's files ("defaults")
  *
+ * The configuration is the owner's, so it is never read from a worktree, where an agent writes: a committed file in
+ * one could change the commands that decide whether its own work passes.
+ *
  * A file is laid over `DEFAULT_REPO`: plain objects merge key by key and everything else, arrays included, replaces.
  * Loading does not validate; `validateGlobalConfig` and `validateRepoConfig` return the problems, each one
  * `"<dotted.path>: <message>"`, and the caller decides what to do about them.
@@ -16,8 +19,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { UsageError } from "./cli.mjs";
-import { homeLayout, repoLayout } from "./paths.mjs";
+import { FactoryError, UsageError } from "./cli.mjs";
+import { homeLayout, realPathOfNearest, repoLayout } from "./paths.mjs";
 import { readJson, writeTextAtomic } from "./store.mjs";
 
 /** What an agent plays: the key of `models`. */
@@ -36,6 +39,9 @@ export const DEFAULT_PARK = Object.freeze([
   "change to how billing behaves",
   "change to existing schema or data",
 ]);
+
+/** The parked changes that no repository's configuration may drop (decision D8); it may add to the list. These are also in DEFAULT_PARK. */
+const PARK_FLOOR = Object.freeze(["change to existing schema or data", "change to sign-in, roles or tenancy", "change to how billing behaves"]);
 
 const SONNET = "claude-sonnet-5-5";
 const OPUS = "claude-opus-5-5";
@@ -112,11 +118,24 @@ export function loadGlobalConfig(home) {
   return deepMerge(DEFAULT_GLOBAL, readJson(homeLayout(home).config, {}));
 }
 
+/** Whether `target` is `folder` or inside it, both being real paths; a child named `..x` is inside. */
+function isInside(target, folder) {
+  const relative = path.relative(folder, target);
+  return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
 /**
- * The configuration of the repository `name`, whose clone or worktree is `root`, and where it came from:
+ * The configuration of the repository `name`, whose clone or checkout is `root`, and where it came from:
  * "committed", "data" or "defaults" (the proposal). The first source that exists is the whole configuration.
+ * A `root` in the repository's worktrees folder (or a link to one) is a FactoryError, before any file is read.
  */
 export function loadRepoConfig({ home, name, root }) {
+  const { wtRoot, clone } = repoLayout(home, name);
+  if (isInside(realPathOfNearest(root), realPathOfNearest(wtRoot))) {
+    throw new FactoryError(`the configuration of ${name} is not read from ${root}: it is in the worktrees folder ${wtRoot}, where agents write`, {
+      hint: `read it from the repository's clone (${clone}) or from the owner's checkout`,
+    });
+  }
   const sources = [
     ["committed", path.join(root, ".factory", "config.json")],
     ["data", repoLayout(home, name).config],
@@ -227,17 +246,38 @@ const modelName = leaf(isText, "must be a model name");
 const effort = leaf((value) => EFFORTS.includes(value), `must be one of ${EFFORTS.join(", ")}`);
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** Variables (upper case) that decide which program a command runs, with what libraries, options and settings. */
+const REFUSED_ENV_NAMES = new Set([
+  "PATH", "HOME", "IFS", "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "PS4", "NODE_OPTIONS", "NODE_PATH", "PYTHONPATH",
+  "PYTHONHOME", "PYTHONSTARTUP", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB",
+]);
+const REFUSED_ENV_PREFIXES = ["LD_", "DYLD_", "GIT_", "DOCKER_", "NPM_CONFIG_"];
+
+/**
+ * Why a configuration may not set the variable `name` for the commands the CLI runs, or null when it may: it is not
+ * a variable name, or it is one that swaps the interpreter, the libraries, git or Docker under the checks (names and
+ * prefixes are compared without case). `validateRepoConfig` and `prepareCommandEnv` both ask.
+ */
+function refusedEnvName(name) {
+  if (!ENV_NAME.test(name)) return "must be a variable name";
+  const upper = name.toUpperCase();
+  if (REFUSED_ENV_NAMES.has(upper) || REFUSED_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) {
+    return "must not be set: it changes how the commands the factory runs behave";
+  }
+  return null;
+}
 /** A repository's name is a folder name of the data directory (what `safeName` makes). */
 const REPO_NAME = /^[a-z0-9_][a-z0-9._-]*$/;
 
-/** The variables of `env`: names that a shell accepts, with text for values. */
+/** The variables of `env`: names that a shell accepts and that `refusedEnvName` allows, with text for values. */
 function envVariables(value, at, problems) {
   if (!isPlainObject(value)) {
     problems.push(`${at}: must be an object`);
     return;
   }
   for (const [key, variable] of Object.entries(value)) {
-    if (!ENV_NAME.test(key)) problems.push(`${join(at, key)}: must be a variable name`);
+    const refused = refusedEnvName(key);
+    if (refused !== null) problems.push(`${join(at, key)}: ${refused}`);
     else if (typeof variable !== "string") problems.push(`${join(at, key)}: must be a string`);
   }
 }
@@ -302,7 +342,12 @@ export function validateGlobalConfig(config) {
 
 /** The problems of a repository's configuration (the merged one), each `"<dotted.path>: <message>"`; none when it is sound. */
 export function validateRepoConfig(config) {
-  return problemsOf(REPO_SHAPE, config);
+  const problems = problemsOf(REPO_SHAPE, config);
+  if (Array.isArray(config?.park)) {
+    const missing = PARK_FLOOR.filter((item) => !config.park.includes(item));
+    if (missing.length > 0) problems.push(`park: must include ${missing.map((item) => JSON.stringify(item)).join(", ")}, which only the owner may take off the list`);
+  }
+  return problems;
 }
 
 /** The text of `file`, or null when there is no such file. */
@@ -468,10 +513,18 @@ export function proposeRepoConfig(root, { name }) {
 /**
  * The environment for a command the CLI runs in the clone or a worktree of the repository `name` (setup, services,
  * checks, `factory exec`, probes): `base` (the CLI's own environment, not changed) with `config.env` laid over it,
- * `${repoHome}` in a value being the repository's folder in the data directory. When `config.composeOverride` is
- * set, its text is first written to `compose.override.yml` in that folder, unless the file holds it already.
+ * `${repoHome}` in a value being the repository's folder in the data directory. A variable that `refusedEnvName`
+ * refuses is a FactoryError before anything is written (loading does not validate, so this is where it is stopped).
+ * When `config.composeOverride` is set, its text is first written to `compose.override.yml` in that folder, unless
+ * the file holds it already.
  */
 export function prepareCommandEnv({ home, name, config, base }) {
+  for (const key of Object.keys(config.env ?? {})) {
+    const refused = refusedEnvName(key);
+    if (refused !== null) {
+      throw new FactoryError(`the configuration's env.${key} ${refused}`, { hint: "remove it from the repository's configuration" });
+    }
+  }
   const repoHome = repoLayout(home, name).root;
   if (config.composeOverride) {
     const file = path.join(repoHome, "compose.override.yml");

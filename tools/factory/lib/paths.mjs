@@ -108,7 +108,7 @@ export function safeName(s) {
  * The real path of `p` when it exists, and otherwise the real path of its nearest existing ancestor with the rest
  * appended: the data directory is not there before `init`, and a symlinked ancestor must still be followed.
  */
-function realPathOfNearest(p) {
+export function realPathOfNearest(p) {
   const missing = [];
   let current = path.resolve(p);
   for (;;) {
