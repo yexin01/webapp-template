@@ -5,15 +5,15 @@
  * (derived from the publishable key), Clerk's image CDN, its bot protection
  * (Cloudflare Turnstile) and abuse and fraud protection (Clerk Protect, whose
  * hosts are served on ports other than 443, hence the port wildcard), and,
- * when enabled, PostHog and Sentry ingestion. Clerk's required sources:
+ * when enabled, the telemetry providers' ingestion. Clerk's required sources:
  * https://clerk.com/docs/guides/secure/best-practices/csp-headers (recheck on
  * each @clerk/nextjs upgrade; csp.test.ts pins them), except its telemetry
  * host: the template turns the SDK's telemetry off, so nothing may send there
  * (ADR-0004 §29). Next.js requires inline scripts without a nonce setup, and
  * development additionally needs eval. Inline event-handler attributes are
  * refused all the same (script-src-attr): React attaches its listeners in
- * JavaScript, so only injected markup would carry one. No PostHog host may
- * serve a script: analytics.ts turns off posthog-js's loading of them.
+ * JavaScript, so only injected markup would carry one. No telemetry host may
+ * serve a script.
  *
  * Violations are reported to the API's endpoint on the page's own origin, and a
  * second policy, report-only, asks for Trusted Types: what they would block is
@@ -49,7 +49,7 @@ export const TRUSTED_TYPES_REPORT_ONLY_POLICY = serialize({
 
 export type CspInput = {
   clerkPublishableKey: string;
-  posthogHost?: string | undefined;
+  posthogHost?: string | undefined; // pack:posthog
   sentryDsn?: string | undefined;
   isDev: boolean;
 };
@@ -65,19 +65,20 @@ export function clerkFrontendApiOrigin(publishableKey: string): string | null {
   }
 }
 
-function originOf(url: string | undefined): string | null {
-  if (!url) return null;
+function sentryIngestOrigin(dsn: string | undefined): string | null {
+  if (!dsn) return null;
   try {
-    return new URL(url).origin;
+    return `https://${new URL(dsn).host}`;
   } catch {
     return null;
   }
 }
 
-function sentryIngestOrigin(dsn: string | undefined): string | null {
-  if (!dsn) return null;
+// pack:posthog:start
+function originOf(url: string | undefined): string | null {
+  if (!url) return null;
   try {
-    return `https://${new URL(dsn).host}`;
+    return new URL(url).origin;
   } catch {
     return null;
   }
@@ -92,7 +93,8 @@ export type PostHogOrigins = { connect: string[] };
  * https://{region}.i.posthog.com and fetches assets from
  * https://{region}-assets.i.posthog.com, while feature-flag requests go to the
  * configured host itself. Any other host is a reverse proxy that serves events
- * and assets alike. Scripts from any of them are refused (see the top).
+ * and assets alike. Scripts from any of them are refused (see the top):
+ * analytics.ts turns off posthog-js's loading of them.
  */
 export function posthogOrigins(host: string | undefined): PostHogOrigins {
   // As the SDK normalizes api_host, and maps the legacy app host to US ingestion.
@@ -110,13 +112,14 @@ export function posthogOrigins(host: string | undefined): PostHogOrigins {
   const connect = [`https://${region}.i.posthog.com`, assets, configured];
   return { connect: [...new Set(connect)] };
 }
+// pack:posthog:end
 
 /** Clerk's abuse and fraud protection (Clerk Protect) challenges, which sign-in and sign-up load mid-flow. */
 const CLERK_PROTECT = "https://*.protect.clerk.com";
 
 export function buildContentSecurityPolicy(input: CspInput): string {
   const clerk = clerkFrontendApiOrigin(input.clerkPublishableKey);
-  const posthog = posthogOrigins(input.posthogHost);
+  const posthog = posthogOrigins(input.posthogHost); // pack:posthog
   const sentry = sentryIngestOrigin(input.sentryDsn);
   const list = (...items: (string | null | false)[]) => items.filter(Boolean).join(" ");
 
@@ -135,7 +138,7 @@ export function buildContentSecurityPolicy(input: CspInput): string {
       "'self'",
       clerk,
       `${CLERK_PROTECT}:*`,
-      ...posthog.connect,
+      ...posthog.connect, // pack:posthog
       sentry,
       input.isDev && "ws:",
     ),

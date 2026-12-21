@@ -59,7 +59,7 @@ def test_the_shipped_defaults_pass_the_database_and_skip_everything_else(
         "Clerk",
         "Stripe",
         "LLM provider",  # pack:llm
-        "PostHog",
+        "PostHog",  # pack:posthog
         "Sentry",
     ):
         assert f"SKIPPED  {name}" in out
@@ -106,7 +106,7 @@ def test_sandbox_checks_pass_and_test_events_wait_for_the_flag(sandbox_container
         "PASS     LLM provider",  # pack:llm
     ):
         assert line in text, line
-    assert "SKIPPED  PostHog" in text
+    assert "SKIPPED  PostHog" in text  # pack:posthog
     assert "SKIPPED  Sentry" in text
     assert "no session token was verified" in text
     assert "| Stripe | sandbox | PASS | PASS |" in text
@@ -115,19 +115,19 @@ def test_sandbox_checks_pass_and_test_events_wait_for_the_flag(sandbox_container
     assert not [e for e in h.analytics.events if e[1] == "integration_test_sent"]
 
 
-def test_with_the_flag_one_posthog_event_and_one_sentry_issue_are_sent(
+def test_with_the_flag_each_test_event_is_sent(
     sandbox_container: Callable[..., Harness],
 ) -> None:
     h = sandbox_container()
     out = io.StringIO()
     assert doctor.run_diagnose(h.container, send_test_events=True, out=out, **FIXED) == 0
     text = out.getvalue()
-    assert "PASS     PostHog" in text
+    assert "PASS     PostHog" in text  # pack:posthog
     assert "SENT     Sentry" in text
     assert "| Sentry | sandbox | SENT (unconfirmed) | NOT VERIFIED |" in text
     assert "reference: 0123456789abcdef0123456789abcdef" in text
     assert h.container.kernel.error_reporter.sent == 1  # type: ignore[attr-defined]
-    assert [e[1] for e in h.analytics.events].count("integration_test_sent") == 1
+    assert [e[1] for e in h.analytics.events].count("integration_test_sent") == 1  # pack:posthog
 
 
 def test_a_failed_check_is_reported_and_fails_the_run(sandbox_container: Callable[..., Harness]) -> None:

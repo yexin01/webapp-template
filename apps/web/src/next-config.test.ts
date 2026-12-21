@@ -37,7 +37,7 @@ const serverEnv = {
   clerkJwtKey: "",
   stripeCustomDomain: null,
   devMcpServer: false,
-  analytics: { mode: "disabled", enabled: false, host: "https://us.i.posthog.com" },
+  analytics: { mode: "disabled", enabled: false, host: "https://us.i.posthog.com" }, // pack:posthog
   errorReporting: { mode: "disabled", enabled: false, dsn: "", tracesSampleRate: 0 },
 };
 
@@ -270,18 +270,18 @@ describe("the security headers (SEC-02)", () => {
   });
 
   const clerkPublishableKey = `pk_test_${btoa("example-app.clerk.accounts.dev$")}`;
-  const POSTHOG = "https://eu.i.posthog.com";
+  const POSTHOG = "https://eu.i.posthog.com"; // pack:posthog
   const DSN = "https://public@o123.ingest.de.sentry.io/456";
   const withTelemetry = {
     ...serverEnv,
     clerkPublishableKey,
-    analytics: { mode: "enabled", enabled: true, host: POSTHOG },
+    analytics: { mode: "enabled", enabled: true, host: POSTHOG }, // pack:posthog
     errorReporting: { mode: "enabled", enabled: true, dsn: DSN, tracesSampleRate: 0 },
   };
   // Switched off, with the settings still in place: a policy built from them anyway would let their hosts in.
   const withoutTelemetry = {
     ...withTelemetry,
-    analytics: { mode: "disabled", enabled: false, host: POSTHOG },
+    analytics: { mode: "disabled", enabled: false, host: POSTHOG }, // pack:posthog
     errorReporting: { mode: "disabled", enabled: false, dsn: DSN, tracesSampleRate: 0 },
   };
 
@@ -347,18 +347,29 @@ describe("the security headers (SEC-02)", () => {
     expect(url).toMatch(/^\/api\/v1\/[a-z-]+$/);
   });
 
+  /** What the policy is built from when every telemetry provider is configured and switched on. */
+  const telemetryInput = {
+    posthogHost: POSTHOG, // pack:posthog
+    sentryDsn: DSN,
+  };
   it.each([
-    ["a production build with PostHog and Sentry", "production", withTelemetry, POSTHOG, DSN, false],
-    ["a production build without them", "production", withoutTelemetry, undefined, undefined, false],
-    ["a development server with PostHog and Sentry", "development", withTelemetry, POSTHOG, DSN, true],
+    ["a production build with every telemetry provider", "production", withTelemetry, telemetryInput, false],
+    ["a production build without them", "production", withoutTelemetry, {}, false],
+    [
+      "a development server with every telemetry provider",
+      "development",
+      withTelemetry,
+      telemetryInput,
+      true,
+    ],
   ] as const)(
     "builds the policy for %s from what is configured",
-    async (_case, mode, env, posthogHost, sentryDsn, isDev) => {
+    async (_case, mode, env, telemetry, isDev) => {
       const headers = await headersOf(mode, env);
       expect(
         headers["Content-Security-Policy"],
         "the policy sent is not the one built for the configured providers and the build mode",
-      ).toBe(buildContentSecurityPolicy({ clerkPublishableKey, posthogHost, sentryDsn, isDev }));
+      ).toBe(buildContentSecurityPolicy({ clerkPublishableKey, ...telemetry, isDev }));
     },
   );
 });
@@ -392,7 +403,7 @@ describe("the release the build creates in Sentry (ADR-0004 §25)", () => {
 
 /**
  * `pnpm build:check` is the account-free build CI runs and a fresh clone can run: it must not change with the
- * developer's .env (an API_ORIGIN there lands in the routes manifest, a PostHog host in the CSP). It sets
+ * developer's .env (an API_ORIGIN there lands in the routes manifest, a telemetry host in the CSP). It sets
  * SKIP_ROOT_ENV_FILE=1 (scripts/lib/build-check-env.mjs); every other build and server reads the file.
  */
 describe("the repository-root .env", () => {

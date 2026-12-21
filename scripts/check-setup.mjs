@@ -9,8 +9,9 @@
  *
  * (Not `pnpm doctor`: that is a built-in pnpm command, and it wins over a script of the same name.)
  *
- * --send-test-events also sends one PostHog event and one Sentry issue (sandbox
- * projects only). Refuses APP_ENV=production. Exit status 1 if a check failed.
+ * --send-test-events also sends one test event to each telemetry integration in
+ * sandbox mode (sandbox projects only). Refuses APP_ENV=production. Exit status 1
+ * if a check failed.
  */
 import { spawn } from "node:child_process";
 import path from "node:path";

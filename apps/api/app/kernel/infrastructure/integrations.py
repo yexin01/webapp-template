@@ -32,15 +32,6 @@ def describe_database(s: CoreSettings) -> IntegrationInfo:
     )
 
 
-def describe_analytics(s: CoreSettings) -> IntegrationInfo:
-    return IntegrationInfo(
-        IntegrationKey.ANALYTICS,
-        "PostHog",
-        IntegrationMode(s.analytics_mode.value),
-        (f"Host: {s.posthog_host}", "Only allowlisted events and properties are sent"),
-    )
-
-
 def describe_error_reporting(s: CoreSettings) -> IntegrationInfo:
     return IntegrationInfo(
         IntegrationKey.ERROR_REPORTING,

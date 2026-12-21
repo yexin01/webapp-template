@@ -329,15 +329,6 @@ class CoreSettings(BaseSettings):
     database_idle_in_transaction_timeout_ms: int = 0
 
     # Telemetry
-    analytics_mode: Mode = Mode.DISABLED
-    posthog_project_api_key: str | None = Field(
-        default=None,
-        validation_alias=AliasChoices("POSTHOG_PROJECT_API_KEY", "NEXT_PUBLIC_POSTHOG_KEY"),
-    )
-    posthog_host: str = Field(
-        default="https://us.i.posthog.com",
-        validation_alias=AliasChoices("POSTHOG_HOST", "NEXT_PUBLIC_POSTHOG_HOST"),
-    )
     error_reporting_mode: Mode = Mode.DISABLED
     sentry_dsn: SecretStr | None = None
     sentry_traces_sample_rate: float = Field(default=0.0, ge=0.0, le=1.0)
@@ -430,7 +421,6 @@ def core_problems(s: CoreSettings) -> list[str]:
         problems.append("APP_ENV is required outside a repository checkout (set preview or production)")
     problems += platform_problems(s.app_env, s.vercel_env, bundle=ENV_FILE is None)
     problems += explicit_mode_problems(s)
-    problems += mode_problems("ANALYTICS_MODE", s.analytics_mode, s.app_env)
     problems += mode_problems("ERROR_REPORTING_MODE", s.error_reporting_mode, s.app_env)
     if s.log_level.upper() not in logging.getLevelNamesMapping():  # as configure_logging passes it
         problems.append("LOG_LEVEL must be one of DEBUG, INFO, WARNING, ERROR, CRITICAL")
@@ -446,24 +436,6 @@ def core_problems(s: CoreSettings) -> list[str]:
         problems.append("APP_BASE_URL must be an http(s) origin (scheme, host, optional port; no path or credentials)")
     elif production and not s.app_base_url.startswith("https://"):
         problems.append("APP_BASE_URL must use https in production")
-    if s.analytics_mode is Mode.MOCK:
-        problems.append("ANALYTICS_MODE must be disabled, sandbox, or live")
-    if s.analytics_mode in (Mode.SANDBOX, Mode.LIVE) and not s.posthog_project_api_key:
-        problems.append("NEXT_PUBLIC_POSTHOG_KEY is required when ANALYTICS_MODE is enabled")
-    if s.posthog_project_api_key:
-        # The key is inlined into every browser bundle, so a secret one must never get this far.
-        if re.match(r"ph[xsar]_", s.posthog_project_api_key):
-            problems.append(
-                "NEXT_PUBLIC_POSTHOG_KEY (or POSTHOG_PROJECT_API_KEY) holds a secret PostHog credential "
-                "(personal, secret or OAuth key); use the project token (phc_...) from Project settings"
-            )
-        elif not re.fullmatch(r"phc_\S+", s.posthog_project_api_key):
-            problems.append(
-                "NEXT_PUBLIC_POSTHOG_KEY (or POSTHOG_PROJECT_API_KEY) must be a PostHog project token (phc_...)"
-            )
-    host = urlsplit(s.posthog_host)
-    if host.scheme not in ("http", "https") or not host.hostname:
-        problems.append("NEXT_PUBLIC_POSTHOG_HOST (or POSTHOG_HOST) must be an absolute http(s) URL")
     if s.error_reporting_mode is Mode.MOCK:
         problems.append("ERROR_REPORTING_MODE must be disabled, sandbox, or live")
     if s.error_reporting_mode in (Mode.SANDBOX, Mode.LIVE) and s.sentry_dsn is None:

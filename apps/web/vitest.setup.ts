@@ -4,9 +4,9 @@ import net from "node:net";
 
 /**
  * Unit tests run in mock mode and contact no provider (spec ENV-02). A connection to a host other than this machine is
- * refused, so nothing leaves it, and recorded: an SDK may swallow the refusal (posthog-js retries quietly), so the
- * check is the record, not the error. After each test file, any attempt not yet reported fails that file. Loopback and
- * local socket files are allowed. An SDK that loaded before a test replaced fetch keeps the real one, and sends what it
+ * refused, so nothing leaves it, and recorded: an SDK may swallow the refusal (and retry quietly), so the check is the
+ * record, not the error. After each test file, any attempt not yet reported fails that file. Loopback and local socket
+ * files are allowed. An SDK that loaded before a test replaced fetch keeps the real one, and sends what it
  * holds when the page goes away: the check makes that happen first, so the file that loaded it fails.
  */
 type Guard = { attempts: string[]; reported: number };

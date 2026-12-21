@@ -108,9 +108,9 @@ function buildEnvironment() {
     ...env,
     ...canaries(),
     APP_ENV: "preview",
-    // A preview names where it is served from and both telemetry modes (ENV-03). Nothing here reaches a provider.
+    // A preview names where it is served from and each telemetry mode (ENV-03). Nothing here reaches a provider.
     APP_BASE_URL: "https://preview.invalid",
-    ANALYTICS_MODE: "disabled",
+    ANALYTICS_MODE: "disabled", // pack:posthog
     ERROR_REPORTING_MODE: "disabled",
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:
       env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ||

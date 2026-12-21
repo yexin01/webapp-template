@@ -31,7 +31,7 @@ Use synthetic data only. Never include real credentials or personal data.
 ## Scope and rules
 
 - Test only against your own deployment, with your own accounts and synthetic data.
-- Do not test against other people's deployments or third-party services (Clerk, Stripe, Supabase, PostHog, Sentry, or any other provider).
+- Do not test against other people's deployments or third-party services (Clerk, Stripe, Supabase, Sentry, or any other provider).
 - No denial-of-service, spam, or social engineering.
 
 ## Supported versions

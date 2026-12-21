@@ -91,12 +91,13 @@ class RequestContextMiddleware:
     authenticated, the internal user and organization IDs (OBS-04, OBS-05).
 
     A serverless instance can be frozen as soon as its invocation ends, and
-    the Sentry and PostHog clients send in the background. So a request that
-    queued an error event or an analytics event hands ``flush_telemetry`` to a
-    thread once its response (or its 500) is out, and waits for it at most
-    ``TELEMETRY_FLUSH_SECONDS``. That bounds what an outage of either service
-    costs the invocation, and never changes the response (OBS-06). A request
-    that queued nothing does not wait or switch threads.
+    the error-reporting and analytics clients send in the background. So a
+    request that queued an error event or an analytics event hands
+    ``flush_telemetry`` to a thread once its response (or its 500) is out, and
+    waits for it at most ``TELEMETRY_FLUSH_SECONDS``. That bounds what an
+    outage of either service costs the invocation, and never changes the
+    response (OBS-06). A request that queued nothing does not wait or switch
+    threads.
     """
 
     def __init__(self, app: ASGIApp, flush_telemetry: Callable[[float], None] | None = None) -> None:

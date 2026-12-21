@@ -23,7 +23,7 @@ from starlette.middleware import Middleware
 import app.modules as module_packages
 from app.kernel.application.job_guard import JobGuard
 from app.kernel.application.outbox import OutboxDispatcher
-from app.kernel.application.probes import AnalyticsProbe, DatabaseProbe, ErrorReportingProbe
+from app.kernel.application.probes import DatabaseProbe, ErrorReportingProbe
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.authorization import Access, Permission
 from app.kernel.diagnostics import IntegrationProbe
@@ -40,18 +40,18 @@ from app.kernel.http.routes import build_health_router, build_jobs_router
 from app.kernel.infrastructure.clock import SystemClock
 from app.kernel.infrastructure.config import AppEnv, Mode, requires_restricted_login_role
 from app.kernel.infrastructure.db import REQUEST_THREADS, Database, PgTransactions
-from app.kernel.infrastructure.integrations import describe_analytics, describe_database, describe_error_reporting
+from app.kernel.infrastructure.integrations import describe_database, describe_error_reporting
 from app.kernel.infrastructure.migrations import with_tls_default
 from app.kernel.infrastructure.observability import (
     AnalyticsEvents,
     NoopAnalytics,
     NoopErrorReporter,
-    PostHogAnalytics,
     SentryErrorReporter,
     configure_logging,
     flush_telemetry,
     init_error_reporting,
 )
+from app.kernel.infrastructure.posthog import AnalyticsProbe, describe_analytics, posthog_analytics  # pack:posthog
 from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.jobs import TIME_BUDGET_SECONDS, Job, JobRegistry
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
@@ -119,7 +119,7 @@ class Container:
                 restricted_login=requires_restricted_login_role(self.settings.app_env),
             ),
             *(probe for contribution in self.module_contributions() for probe in contribution.probes),
-            AnalyticsProbe(describe_analytics(self.settings), self.kernel.analytics),
+            AnalyticsProbe(describe_analytics(self.settings), self.kernel.analytics),  # pack:posthog
             ErrorReportingProbe(describe_error_reporting(self.settings), self.kernel.error_reporter),
         ]
 
@@ -468,8 +468,9 @@ def _database(settings: Settings) -> Database:
 
 
 def _analytics(settings: Settings, events: AnalyticsEvents) -> Analytics:
-    if settings.analytics_mode in (Mode.SANDBOX, Mode.LIVE) and settings.posthog_project_api_key:
-        return PostHogAnalytics(api_key=settings.posthog_project_api_key, host=settings.posthog_host, events=events)
+    """The analytics provider's adapter while its settings switch it on, else one that sends nothing."""
+    if (adapter := posthog_analytics(settings, events)) is not None:  # pack:posthog
+        return adapter  # pack:posthog
     return NoopAnalytics(events)
 
 

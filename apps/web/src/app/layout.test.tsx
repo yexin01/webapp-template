@@ -27,7 +27,7 @@ vi.mock("@clerk/nextjs", () => ({
   useClerk: () => ({ status: "ready" }),
 }));
 vi.mock("next/navigation", () => ({ usePathname: () => navigation.pathname, useRouter: () => router }));
-vi.mock("@/lib/analytics-provider", () => ({ AnalyticsProvider: () => null }));
+vi.mock("@/lib/analytics-provider", () => ({ AnalyticsProvider: () => null })); // pack:posthog
 vi.mock("@/lib/diagnostics-access", () => ({
   DiagnosticsAccessProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));

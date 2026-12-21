@@ -11,7 +11,7 @@ const developer = {
   TMPDIR: "/tmp",
   COREPACK_HOME: "/home/dev/.corepack",
   APP_ENV: "production",
-  ANALYTICS_MODE: "live",
+  ANALYTICS_MODE: "live", // pack:posthog
   ERROR_REPORTING_MODE: "live",
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_developer",
   CLERK_SECRET_KEY: "sk_live_developer",
@@ -21,7 +21,7 @@ const developer = {
   SENTRY_PROJECT: "developer-project",
   SENTRY_DSN: "https://key@example.invalid/1",
   NEXT_PUBLIC_SENTRY_DSN: "https://key@example.invalid/1",
-  NEXT_PUBLIC_POSTHOG_KEY: "phc_developer",
+  NEXT_PUBLIC_POSTHOG_KEY: "phc_developer", // pack:posthog
   NEXT_PUBLIC_APP_ENV: "production",
   API_ORIGIN: "https://api.developer.invalid",
   APP_BASE_URL: "https://developer.invalid",
@@ -38,7 +38,7 @@ test("the build is account-free and does not depend on the developer's .env or s
   const env = buildCheckEnv(developer);
   assert.equal(env.PATH, "/usr/bin");
   assert.equal(env.APP_ENV, "local");
-  assert.equal(env.ANALYTICS_MODE, "disabled");
+  assert.equal(env.ANALYTICS_MODE, "disabled"); // pack:posthog
   assert.equal(env.ERROR_REPORTING_MODE, "disabled");
   assert.equal(env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY, PLACEHOLDER_PUBLISHABLE_KEY);
   assert.equal(env.NEXT_TELEMETRY_DISABLED, "1");
@@ -58,7 +58,7 @@ test("what the shell exports reaches the build only if it is a machine variable"
   }
   // Exactly the machine variables and the values the script sets.
   assert.deepEqual(Object.keys(env).sort(), [
-    "ANALYTICS_MODE",
+    "ANALYTICS_MODE", // pack:posthog
     "APP_ENV",
     "CLERK_JWT_KEY",
     "CLERK_SECRET_KEY",

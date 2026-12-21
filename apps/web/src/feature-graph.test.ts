@@ -446,11 +446,7 @@ describe("test support", () => {
     ["through the alias", 'import { accessibilityFindings } from "@/ui/axe.testing";', ["@/ui/axe.testing"]],
     ["by a relative path", 'import { routes } from "./app-routes.testing";', ["./app-routes.testing"]],
     ["with its extension", 'import { x } from "../lib/x.testing.ts";', ["../lib/x.testing.ts"]],
-    [
-      "as a type",
-      'import type { SentEvent } from "@/lib/posthog-transport.testing";',
-      ["@/lib/posthog-transport.testing"],
-    ],
+    ["as a type", 'import type { Recorded } from "@/lib/transport.testing";', ["@/lib/transport.testing"]],
     ["for its effect", 'import "./polyfill.testing";', ["./polyfill.testing"]],
     ["by a re-export", 'export * from "./axe.testing";', ["./axe.testing"]],
     ["lazily", 'export const load = () => import("./axe.testing");', ["./axe.testing"]],

@@ -20,6 +20,7 @@ from pydantic import AliasChoices, ValidationError, model_validator
 
 from app.kernel.infrastructure.config import ConfigError, CoreSettings, core_problems
 from app.kernel.infrastructure.db import REQUEST_THREADS
+from app.kernel.infrastructure.posthog import PostHogSettings, posthog_problems  # pack:posthog
 from app.kernel.infrastructure.reservations import Reservation
 from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations
 from app.modules.diagnostics.settings import DiagnosticsSettings
@@ -35,6 +36,7 @@ MIN_WAITER_PLACES = 8
 
 class Settings(
     CoreSettings,
+    PostHogSettings,  # pack:posthog
     IdentitySettings,
     BillingSettings,
     EmailSettings,  # pack:resend
@@ -47,6 +49,7 @@ class Settings(
         self.clerk_authorized_parties = authorized_parties(self, self)
         problems = [
             *core_problems(self),
+            *posthog_problems(self, self),  # pack:posthog
             *identity_problems(self, self),
             *billing_problems(self, self),
             *email_problems(self, self),  # pack:resend

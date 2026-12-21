@@ -3,7 +3,7 @@
 ``check-config`` only loads the settings: no network, no database. ``diagnose`` runs the integration probes
 the /integrations page runs, as a synthetic user, checks that an outbox insert policy allows each event type the
 modules record in requests (DB-06), and prints an evidence block for ``dev-docs/evidence/`` (spec section 20). It
-refuses production, and sends nothing to PostHog or Sentry unless asked. Nothing here prints a secret: settings
+refuses production, and sends no test event to a provider unless asked. Nothing here prints a secret: settings
 errors and probe summaries name variables, never values.
 """
 
@@ -40,13 +40,14 @@ from app.kernel.diagnostics import (
 from app.kernel.errors import DomainError
 from app.kernel.events import DomainEvent
 from app.kernel.infrastructure.config import REPO_ROOT, AppEnv, ConfigError
-from app.kernel.infrastructure.integrations import describe_analytics, describe_database, describe_error_reporting
+from app.kernel.infrastructure.integrations import describe_database, describe_error_reporting
 from app.kernel.infrastructure.observability import (
     NoopAnalytics,
     NoopErrorReporter,
     configure_logging,
     init_error_reporting,
 )
+from app.kernel.infrastructure.posthog import describe_analytics  # pack:posthog
 from app.kernel.infrastructure.store import OutboxInsertNotGrantedError, refused_outbox_event_types
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.billing.module import describe as describe_billing
@@ -64,7 +65,11 @@ CLI_CONTEXT = TenantContext(
     kind=ContextKind.PERSONAL,
 )
 
-_TEST_EVENT_KEYS = (IntegrationKey.ANALYTICS, IntegrationKey.ERROR_REPORTING)
+# The checks that send a test event, and what each sends: run only with --send-test-events.
+_TEST_EVENT_KEYS = {
+    IntegrationKey.ANALYTICS: "one PostHog event",  # pack:posthog
+    IntegrationKey.ERROR_REPORTING: "one Sentry issue",
+}
 _LABELS = {
     Outcome.PASSED: "PASS",
     Outcome.FAILED: "FAIL",
@@ -81,7 +86,7 @@ def _mode_label(mode: IntegrationMode) -> str:
 _NOT_SENT = "Not sent: run `pnpm check:setup --send-test-events` to send {what} to your {mode} project."
 # What --send-test-events sends: one of each, from each of these integrations that is in sandbox mode.
 _TEST_EVENTS = (
-    "one PostHog event",
+    "one PostHog event",  # pack:posthog
     "one Sentry issue",
     "one email to delivered@resend.dev",  # pack:resend
 )
@@ -121,7 +126,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_billing(settings),
         describe_email(settings),  # pack:resend
         describe_llm(settings),  # pack:llm
-        describe_analytics(settings),
+        describe_analytics(settings),  # pack:posthog
         describe_error_reporting(settings),
     ]
 
@@ -154,7 +159,7 @@ def _cli_result(result: CheckResult) -> CheckResult:
 
 
 def run_checks(probes: Sequence[IntegrationProbe], send_test_events: bool) -> list[CheckResult]:
-    """Run every probe in catalog order. PostHog and Sentry are run only when test events are wanted."""
+    """Run every probe in catalog order. The checks that send a test event are run only when test events are wanted."""
     by_key = {p.info.key: p for p in probes}
     results: list[CheckResult] = []
     for key in IntegrationKey:
@@ -167,8 +172,7 @@ def run_checks(probes: Sequence[IntegrationProbe], send_test_events: bool) -> li
             and not send_test_events
             and info.mode in (IntegrationMode.SANDBOX, IntegrationMode.LIVE)
         ):
-            what = "one PostHog event" if key is IntegrationKey.ANALYTICS else "one Sentry issue"
-            reason = _NOT_SENT.format(what=what, mode=info.mode.value)
+            reason = _NOT_SENT.format(what=_TEST_EVENT_KEYS[key], mode=info.mode.value)
             results.append(CheckResult(key, info.mode, Outcome.SKIPPED, reason))
             continue
         results.append(_cli_result(run_probe(probe, CLI_CONTEXT)))
@@ -330,7 +334,7 @@ def manual_steps(
         )
     # pack:resend:end
     for key, name, what in (
-        (IntegrationKey.ANALYTICS, "PostHog", "that integration_test_sent arrived under Activity"),
+        (IntegrationKey.ANALYTICS, "PostHog", "that integration_test_sent arrived under Activity"),  # pack:posthog
         (IntegrationKey.ERROR_REPORTING, "Sentry", "the event ID shown above in Issues"),
     ):
         key_mode = mode(key)
@@ -607,8 +611,8 @@ def diagnose(env_file: str | None, send_test_events: bool, out: TextIO | None = 
     """Load the settings, build the container, and run ``run_diagnose``.
 
     Exit status 0 when no check failed, 1 when one did or the configuration is invalid, 2 when refused.
-    Without ``send_test_events`` the container gets no-op PostHog and Sentry adapters, so no check sends an
-    analytics event or an error report.
+    Without ``send_test_events`` the container gets no-op analytics and error-reporting adapters, so no check
+    sends an analytics event or an error report.
     """
     out, err = out or sys.stdout, err or sys.stderr
     try:

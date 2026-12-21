@@ -5,7 +5,8 @@
     "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_ZXhhbXBsZS1hcHAuY2xlcmsuYWNjb3VudHMuZGV2JA==",
     "CLERK_SECRET_KEY": "sk_test_not_a_real_secret",
     "EMAIL_MODE": "mock",
-    "LLM_MODE": "mock"
+    "LLM_MODE": "mock",
+    "ANALYTICS_MODE": "disabled"
   },
   "cases": [
     {
@@ -31,7 +32,8 @@
         "NEXT_PUBLIC_POSTHOG_KEY": "phc_x",
         "NEXT_PUBLIC_POSTHOG_HOST": "https://eu.i.posthog.com"
       },
-      "names": []
+      "names": [],
+      "pack": "posthog"
     },
     {
       "name": "a placeholder publishable key",
@@ -130,23 +132,41 @@
       ]
     },
     {
-      "name": "a preview deployment that names no telemetry mode",
+      "name": "a preview deployment that names no analytics mode",
+      "env": {
+        "APP_ENV": "preview",
+        "ANALYTICS_MODE": null
+      },
+      "names": [
+        "ANALYTICS_MODE"
+      ],
+      "pack": "posthog"
+    },
+    {
+      "name": "a preview deployment that names no error reporting mode",
       "env": {
         "APP_ENV": "preview"
       },
       "names": [
-        "ANALYTICS_MODE",
         "ERROR_REPORTING_MODE"
       ]
     },
     {
-      "name": "live telemetry outside production",
+      "name": "live analytics outside production",
       "env": {
-        "ANALYTICS_MODE": "live",
+        "ANALYTICS_MODE": "live"
+      },
+      "names": [
+        "ANALYTICS_MODE"
+      ],
+      "pack": "posthog"
+    },
+    {
+      "name": "live error reporting outside production",
+      "env": {
         "ERROR_REPORTING_MODE": "live"
       },
       "names": [
-        "ANALYTICS_MODE",
         "ERROR_REPORTING_MODE"
       ]
     },
@@ -157,7 +177,8 @@
       },
       "names": [
         "ANALYTICS_MODE"
-      ]
+      ],
+      "pack": "posthog"
     },
     {
       "name": "analytics without a key",
@@ -167,7 +188,8 @@
       "names": [
         "ANALYTICS_MODE",
         "NEXT_PUBLIC_POSTHOG_KEY"
-      ]
+      ],
+      "pack": "posthog"
     },
     {
       "name": "a secret PostHog credential with analytics off",
@@ -176,7 +198,8 @@
       },
       "names": [
         "NEXT_PUBLIC_POSTHOG_KEY"
-      ]
+      ],
+      "pack": "posthog"
     },
     {
       "name": "a PostHog key that is no project token",
@@ -185,7 +208,8 @@
       },
       "names": [
         "NEXT_PUBLIC_POSTHOG_KEY"
-      ]
+      ],
+      "pack": "posthog"
     },
     {
       "name": "a PostHog host that is no URL",
@@ -194,7 +218,8 @@
       },
       "names": [
         "NEXT_PUBLIC_POSTHOG_HOST"
-      ]
+      ],
+      "pack": "posthog"
     },
     {
       "name": "a trace sample rate that is no number",
@@ -253,7 +278,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
         "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_Y2xlcmsubm90LWNvbmZpZ3VyZWQteWV0LmludmFsaWQk",
@@ -295,7 +319,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
         "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_Q0xFUksuTk9ULUNPTkZJR1VSRUQtWUVULklOVkFMSUQk",
@@ -438,7 +461,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled"
       },
       "names": [
@@ -462,7 +484,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
         "VERCEL_ENV": "preview",
@@ -481,7 +502,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://stable.example.com",
         "VERCEL_ENV": "preview",
@@ -501,7 +521,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
         "VERCEL_ENV": "production",
@@ -518,7 +537,6 @@
       "env": {
         "APP_ENV": "preview",
         "BILLING_MODE": "mock",
-        "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
         "APP_BASE_URL": "https://preview.example.com",
         "VERCEL_ENV": "preview",

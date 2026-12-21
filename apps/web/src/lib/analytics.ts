@@ -1,16 +1,16 @@
 "use client";
 
-import type { CaptureResult, PostHog, Properties } from "posthog-js";
+import type { CaptureResult, PostHog, Properties } from "posthog-js"; // pack:posthog
 
-import { publicEnv } from "./env";
-import { SENSITIVE_QUERY_PARAMETERS, stripQuery } from "./redact";
+import { publicEnv } from "./env"; // pack:posthog
+import { SENSITIVE_QUERY_PARAMETERS, stripQuery } from "./redact"; // pack:posthog
 
 /**
  * Product analytics with an explicit allowlist (OBS-03). Events and
- * properties outside this map are dropped: `before_send` enforces it for
- * everything the SDK sends, so a direct posthog.capture() is held to it too
- * (and lint bans importing posthog-js outside this file). Users are
- * identified by the internal user ID only — never by email or name.
+ * properties outside this map are dropped: track() passes on only the
+ * properties an event's entry names, and the provider's adapter holds what
+ * its SDK sends on its own to the same map. Users are identified by the
+ * internal user ID only — never by email or name.
  *
  * To add an event, add it here, and to docs/data-inventory.md; call
  * `track("name", { property })` where it happens.
@@ -25,7 +25,32 @@ export const ANALYTICS_EVENTS = {
 export type AnalyticsEvent = keyof typeof ANALYTICS_EVENTS;
 type Props<E extends AnalyticsEvent> = Partial<Record<(typeof ANALYTICS_EVENTS)[E][number], string>>;
 
+export function filterProperties<E extends AnalyticsEvent>(
+  event: E,
+  props: Props<E>,
+): Record<string, string> {
+  const allowed: readonly string[] = ANALYTICS_EVENTS[event];
+  return Object.fromEntries(
+    Object.entries(props).filter(([k, v]) => allowed.includes(k) && typeof v === "string"),
+  ) as Record<string, string>;
+}
+
 /**
+ * Where track() sends an event, with its allowlisted properties: the analytics provider's adapter adds its own.
+ * With none, track() sends nothing.
+ */
+export const destinations: Array<(event: AnalyticsEvent, props: Record<string, string>) => void> = [];
+
+export function track<E extends AnalyticsEvent>(event: E, props: Props<E> = {}): void {
+  const filtered = filterProperties(event, props);
+  for (const send of destinations) send(event, filtered);
+}
+
+// pack:posthog:start
+/**
+ * The PostHog adapter. `before_send` holds everything the SDK sends to ANALYTICS_EVENTS, so a direct
+ * posthog.capture() is held to it too (and lint bans importing posthog-js outside this file).
+ *
  * posthog-js is imported on first use (loadAnalytics), and only while analytics is enabled, so a deployment that has
  * it off sends none of its code to a browser (ADR-0005 §15). `sdk` is the loaded SDK; `started`, that its init ran.
  */
@@ -307,21 +332,11 @@ export function resetAnalytics({ onlyIfIdentified = false } = {}): void {
   }
 }
 
-export function filterProperties<E extends AnalyticsEvent>(
-  event: E,
-  props: Props<E>,
-): Record<string, string> {
-  const allowed: readonly string[] = ANALYTICS_EVENTS[event];
-  return Object.fromEntries(
-    Object.entries(props).filter(([k, v]) => allowed.includes(k) && typeof v === "string"),
-  ) as Record<string, string>;
-}
-
 /**
- * Events tracked before analytics has started, which waits for the signed-in
- * user's internal ID: kept, with the time they happened, and sent by
- * flushPendingEvents() once identity is settled. At most MAX_PENDING_EVENTS are
- * kept (OBS-06); later ones are dropped.
+ * PostHog's destination. Events tracked before analytics has started, which
+ * waits for the signed-in user's internal ID, are kept, with the time they
+ * happened, and sent by flushPendingEvents() once identity is settled. At most
+ * MAX_PENDING_EVENTS are kept (OBS-06); later ones are dropped.
  */
 const MAX_PENDING_EVENTS = 20;
 type PendingEvent = { event: AnalyticsEvent; props: Record<string, string>; at: Date };
@@ -338,12 +353,11 @@ function capture(event: AnalyticsEvent, props: Record<string, string>, at?: Date
   }
 }
 
-export function track<E extends AnalyticsEvent>(event: E, props: Props<E> = {}): void {
+destinations.push((event, props) => {
   if (!analyticsEnabled() || typeof window === "undefined") return;
-  const filtered = filterProperties(event, props);
-  if (started) capture(event, filtered);
-  else if (pending.length < MAX_PENDING_EVENTS) pending.push({ event, props: filtered, at: new Date() });
-}
+  if (started) capture(event, props);
+  else if (pending.length < MAX_PENDING_EVENTS) pending.push({ event, props, at: new Date() });
+});
 
 /**
  * Sends the events tracked before analytics started, as whoever it identified
@@ -374,3 +388,4 @@ export function sendTestEvent(): "sent" | "disabled" {
     return "disabled";
   }
 }
+// pack:posthog:end

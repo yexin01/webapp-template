@@ -18,7 +18,8 @@ Each integration has a mode in `.env`:
 | `BILLING_MODE` | `mock`, `sandbox` | `mock`, `sandbox` | `live` |
 | `EMAIL_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:resend -->
 | `LLM_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:llm -->
-| `ANALYTICS_MODE`, `ERROR_REPORTING_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` |
+| `ANALYTICS_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:posthog -->
+| `ERROR_REPORTING_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` |
 
 Preview and production must set each of them explicitly. Clerk has no mode: it is always on outside tests, and the placeholder keys from `.env.example` mean "not configured". Startup validation also pairs keys with modes: live keys outside production, or test keys in production, prevent the API from starting. Results obtained with `mock` never prove connectivity (spec TEST-04).
 
@@ -38,7 +39,7 @@ Status in this repository on 2026-12-11. Nothing has been run against a real pro
 | Stripe | Adapter, webhook signature and payload handling, synchronization, checkout rules, portal policy and `setup:stripe` against an in-memory provider and loopback stubs (`test_stripe_adapter.py`, `test_stripe_setup.py`, `test_billing.py`). Sandbox lifecycle: `apps/api/tests/sandbox/test_stripe_lifecycle.py` | `mocked`. Sandbox suite `NOT RUN` | `pnpm test:stripe-sandbox` (or `pnpm verify:sandbox`; needs an unrestricted `sk_test_` key, the two prices and their product) |
 | PostgreSQL | Row-level security, roles, migrations, the login-role guard and the restore drill on PostgreSQL 17 | `local` | Already run on every `pnpm test` |
 | Supabase | Migrations and the login role on Supabase's PostgreSQL image (`pnpm test:supabase`, needs Docker). A hosted project (pooler user routing `app_login.<project-ref>`, TLS, hosted extensions) | image: `local`. Hosted: `NOT VERIFIED` | `pnpm db:migrate --allow-remote`, `pnpm db:api-login --allow-remote`, then `pnpm check:setup` against the hosted project |
-| PostHog | Event allowlist, property scrubbing, pending-event buffer, flush after the response, wire contents (`test_posthog_analytics.py`, `test_telemetry_wire.py`, `apps/web/src/lib/analytics*.test.*`). Real delivery | `mocked`. Delivery `NOT RUN` | `pnpm check:setup --send-test-events` |
+| PostHog | Event allowlist, property scrubbing, pending-event buffer, flush after the response, wire contents (`test_posthog_analytics.py`, `test_telemetry_wire.py`, `apps/web/src/lib/analytics*.test.*`). Real delivery | `mocked`. Delivery `NOT RUN` | `pnpm check:setup --send-test-events` | <!-- pack:posthog -->
 | Sentry | Scrubbing, tags, throttle, flush, trace sampling, wire contents (`test_sentry_tracing.py`, `test_telemetry_wire.py`, `apps/web/src/sentry-*.test.ts`). Real delivery and source-map upload | `mocked`. Delivery and upload `NOT RUN` | `pnpm check:setup --send-test-events`; a build with the three Sentry build variables |
 | LLM provider | Adapter and limits against loopback stubs. Real model-metadata call | `mocked`. Call `NOT RUN` | `pnpm check:setup` (read only) | <!-- pack:llm -->
 | Resend | Settings, message limits, the sandbox recipient rule, the adapter's requests, retries and refusals against a stub transport, the mock, and the check (`apps/api/tests/unit/test_email.py`, `tests/integration/test_email_check.py`). A real domain read and send | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (reads the domain), then `pnpm check:setup --send-test-events` (one email to `delivered@resend.dev`) | <!-- pack:resend -->
@@ -51,7 +52,7 @@ Status in this repository on 2026-12-11. Nothing has been run against a real pro
 The preflight of `pnpm dev`, then the checks behind the Integrations page, run from the command line without signing in. It contacts only the providers in `sandbox` mode, and only to read (the reads of [the Integrations page](#the-integrations-page)), and nothing in `mock` or `disabled` mode. It prints a result per integration, then whether an outbox insert policy allows each event type the modules record in requests ([operations.md](operations.md#integration-diagnostics)), an evidence block (spec §20) of the integrations, and the manual steps still needed. It refuses `APP_ENV=production`. Exit status 1 means a check failed: an integration's, or the outbox insert policies' (a type no policy allows, the request role's missing insert privilege, or a module that fails to import).
 
 - `--send-test-events` also sends one test event from each of these integrations that is in sandbox mode. Run it only with the owner's go-ahead.
-  - PostHog: one event, to the sandbox project
+  - PostHog: one event, to the sandbox project <!-- pack:posthog -->
   - Sentry: one issue, to the sandbox project
   - Resend: one email, to its test inbox `delivered@resend.dev` <!-- pack:resend -->
 - Clerk: with no session, a pass only shows that the secret key was accepted ("no session token was verified"). The check fails first when the keys do not name one Clerk instance (`clerk_instances_differ`, `clerk_jwt_key_foreign`, `clerk_keys_missing`), as on the Integrations page.
@@ -68,10 +69,10 @@ After filling in `.env` and running `pnpm dev`, sign in and open `/integrations`
 | Stripe | Retrieves both Pro prices and checks they are active, recurring monthly and yearly, in one currency, in the right mode, and on the product `STRIPE_PRODUCT_PRO` (it names the product of a price that is on another one). Lists one page of subscriptions and fails (`permission_denied`) when the key may not read them: every synchronization would fail. It does not test write access to Subscriptions, which ending a deleted user's subscription needs; its PASS text says so. Reads the Customer Portal configuration and fails (`portal_mismatch`) when it does not match [what the template expects](#stripe) | None |
 | Resend | Reads the account's domains and fails when the domain of `EMAIL_FROM` is missing (`domain_missing`), not verified (`domain_not_verified`), not allowed to send (`sending_disabled`), or `resend.dev` (`testing_domain`). A key with sending access only cannot read them, and the result says so. Then sends one email to `delivered@resend.dev` and shows Resend's ID of it | One email to Resend's test inbox: it reaches no person and counts toward the quota. `pnpm check:setup` sends it only with `--send-test-events` | <!-- pack:resend -->
 | LLM provider | Retrieves the model's metadata (no tokens generated) | None; counts toward the LLM check limits | <!-- pack:llm -->
-| PostHog | Sends the allowlisted event `integration_test_sent` and flushes it | One event in your project |
+| PostHog | Sends the allowlisted event `integration_test_sent` and flushes it | One event in your project | <!-- pack:posthog -->
 | Sentry | Sends a synthetic `IntegrationTestError` and flushes it | One issue in your project |
 
-The browser checks show the Clerk session state and send a PostHog event and a Sentry error from the browser SDKs. Each browser SDK is downloaded only while its mode is enabled, and starts a moment after the page. Outcomes:
+The browser checks show the Clerk session state and send a test event or error from each telemetry provider's browser SDK. Each browser SDK is downloaded only while its mode is enabled, and starts a moment after the page. Outcomes:
 
 - **Passed**: the provider confirmed the request.
 - **Sent (unconfirmed)**: the SDK sent it, but the provider gives no confirmation. Look it up in the dashboard; Sentry checks show the event ID.
@@ -102,7 +103,7 @@ Checks that no automated test covers, to do by hand and record:
 
 1. **Clerk organizations.** Sign up, create an organization, invite a second test user, then remove them. The removed user gets `404` on that organization's API routes: immediately with the membership webhook, within `MEMBERSHIP_MAX_STALENESS_SECONDS` without it.
 2. **Stripe.** A 3-D Secure test card (abandon a Checkout session, then check out again), and a declining card through all retries (needs the Retries setting). To move time for a customer that Checkout created, Stripe's **Run simulation** on the subscription creates a test clock for an existing customer, within the limits on [Stripe's test clock page](https://docs.stripe.com/billing/testing/test-clocks/api-advanced-usage) (for example, the start time cannot be in the past, and the account must have no Automations); whether it accepts a Checkout customer is NOT VERIFIED here. `pnpm test:stripe-sandbox` creates its customers with test clocks through the API.
-3. **Sentry and PostHog.** Confirm in the dashboards that the events arrived, and that no emails, tokens or query strings were captured.
+3. **Telemetry.** Confirm in each provider's dashboard that the events arrived, and that no emails, tokens or query strings were captured.
 
 ---
 
@@ -290,6 +291,7 @@ All data lives in PostgreSQL schema `app` with forced row-level security. API: `
 | `Migration ... was modified after being applied` | A local database that applied the old first migration | `pnpm db:reset --yes` (deletes local data: ask first) |
 | Password rejected after a restore | A dump holds no role passwords | Run `pnpm db:api-login` again |
 
+<!-- pack:posthog:start -->
 ## PostHog
 
 Product analytics. Browser: `apps/web/src/lib/analytics.ts`, the only file allowed to import `posthog-js`, and it loads it with `import()` only while analytics is enabled, so a deployment with analytics off ships none of it (`src/sdk-loading.test.ts`). API: `ANALYTICS_ALLOWLIST` in `apps/api/app/kernel/infrastructure/observability.py`, plus each module's `analytics_events`. Steps: [setup.md](setup.md#posthog).
@@ -317,6 +319,7 @@ Privacy defaults:
 | `NEXT_PUBLIC_POSTHOG_KEY holds a secret PostHog credential` | A `phx_` / `phs_` / `phr_` key | Use the project token `phc_...` |
 | Events never arrive from the browser | A blocker, or a key baked into an older build | Use the managed proxy; build again after changing the key |
 
+<!-- pack:posthog:end -->
 ## Sentry
 
 Error monitoring. Browser: `apps/web/src/instrumentation-client.ts`, `lib/error-reporting.ts`, which loads `lib/sentry-browser.ts` with `import()` only while error reporting is enabled (a deployment with it off ships none of the browser SDK; `src/sdk-loading.test.ts`). Web server: `sentry.server.config.ts`. API: `observability.py`. Steps: [setup.md](setup.md#sentry).

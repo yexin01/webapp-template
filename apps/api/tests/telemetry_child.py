@@ -1,9 +1,9 @@
 """The production telemetry setup, driven through the real application, for ``test_telemetry_wire.py``.
 
 ``sentry_sdk.init`` patches libraries for the life of the process, so this runs in a process of its own:
-``bootstrap`` (logging, Sentry, PostHog, the composition root), then requests that carry canary secrets, emails,
-and prompt text, and errors that quote them. Sentry and PostHog point at a loopback stub the parent reads; the
-provider the app calls is another stub, because that call legitimately carries its own query string and the IDs of
+``bootstrap`` (logging, Sentry, the analytics adapter, the composition root), then requests that carry canary
+secrets, emails, and prompt text, and errors that quote them. Sentry and the analytics provider point at a loopback
+stub the parent reads; the provider the app calls is another stub, because that call legitimately carries its own query string and the IDs of
 its own objects in its paths. A signed-in user's request goes through the production Clerk verifier and directory,
 so the first request reads their memberships from that provider, as it does in production.
 Usage: ``python -m tests.telemetry_child TELEMETRY_URL PROVIDER_URL DATABASE_URL RESULT_FILE``.
@@ -121,10 +121,12 @@ def main(telemetry_url: str, provider_url: str, database_url: str, result: Path)
     )
     settings = make_settings(
         database_url=database_url,
+        # pack:posthog:start
         analytics_mode="sandbox",
         posthog_project_api_key="phc_test_only",
         # Another name for the same stub: sentry-sdk never adds a trace header to a call to its own host.
         posthog_host=telemetry_url.replace("127.0.0.1", "localhost"),
+        # pack:posthog:end
         error_reporting_mode="sandbox",
         sentry_dsn=f"http://public@{telemetry_url.removeprefix('http://')}/1",
         sentry_traces_sample_rate=1.0,
@@ -164,7 +166,7 @@ def main(telemetry_url: str, provider_url: str, database_url: str, result: Path)
         headers=auth,
     ).status_code
     statuses["capture"] = client.get(f"/api/v1/_canary/capture{query}", headers=auth).status_code
-    arrived["capture"] = seen(telemetry_url, "checkout_started")
+    arrived["capture"] = seen(telemetry_url, "checkout_started")  # pack:posthog
 
     sentry_sdk.flush(timeout=5)
     container.close()

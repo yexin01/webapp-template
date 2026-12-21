@@ -104,9 +104,9 @@ Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = f
 
 | Variable | Read by | Kind | Preview | Production |
 |---|---|---|---|---|
-| `ANALYTICS_MODE` | web, api; baked | config | `disabled` or `sandbox` | `disabled` or `live` |
-| `NEXT_PUBLIC_POSTHOG_KEY` (API alias `POSTHOG_PROJECT_API_KEY`) | web, api; baked | public | Preview project token | Production project token |
-| `NEXT_PUBLIC_POSTHOG_HOST` (API alias `POSTHOG_HOST`) | web, api; baked | public | Optional | Optional |
+| `ANALYTICS_MODE` | web, api; baked | config | `disabled` or `sandbox` | `disabled` or `live` | <!-- pack:posthog -->
+| `NEXT_PUBLIC_POSTHOG_KEY` (API alias `POSTHOG_PROJECT_API_KEY`) | web, api; baked | public | Preview project token | Production project token | <!-- pack:posthog -->
+| `NEXT_PUBLIC_POSTHOG_HOST` (API alias `POSTHOG_HOST`) | web, api; baked | public | Optional | Optional | <!-- pack:posthog -->
 | `ERROR_REPORTING_MODE` | web, api; baked | config | `disabled` or `sandbox` | `disabled` or `live` |
 | `SENTRY_DSN` | api | config | API project DSN | API project DSN |
 | `NEXT_PUBLIC_SENTRY_DSN` | web; baked | public | Web project DSN | Web project DSN |
@@ -245,9 +245,10 @@ Run these on the first preview deployment you authorize (A2), with sandbox crede
 3. **API routing.** `curl -s https://<preview-host>/api/v1/health` answers `{"status":"ok"}` and `/api/v1/ready` answers `{"status":"ready","checks":{"database":"ok"}}`. This confirms the platform sends `/api/v1/*` to the API ahead of the catch-all. A `503` from `/ready` with `/health` up means the database cannot be reached, or the Database migrate run (step 7) has not been done for this environment.
 4. **The `/integrations` page.** **[YOU D16]** Your Clerk user ID must be in `DIAGNOSTICS_OPERATOR_IDS` in the Preview scope (the first pass sets it; add it and redeploy if it is missing): nobody is an operator outside local development until you are listed. Find the ID in the Clerk Dashboard on the Users page ([Clerk: user profile](https://clerk.com/docs/guides/dashboard/user-profile)); it starts with `user_`. Then sign in, open `/integrations` and select **Run all server checks**. The PostgreSQL row must be Passed with the `app_login` role. After the second pass the Stripe row must be Passed too.
 5. **Webhooks.** Send a test event from the Stripe destination and check the delivery shows `2xx`; confirm the Clerk endpoint the same way. A raw body must reach the API unchanged, or signatures fail.
-6. **Telemetry and test messages.** Run the PostHog and Sentry checks on `/integrations` and confirm each event arrives in its dashboard.
+6. **Telemetry and test messages.** Run the telemetry checks on `/integrations` and confirm each event arrives in its provider's dashboard.
    With `EMAIL_MODE=sandbox`, the Resend check sends one email to `delivered@resend.dev`: find it under Emails in the Resend dashboard. <!-- pack:resend -->
-   Then start a checkout on an otherwise idle deployment and confirm `checkout_started` arrives in PostHog. Whether the instance stays alive long enough after the response for queued events to be sent is NOT VERIFIED on Vercel.
+   Then start a checkout on an otherwise idle deployment and confirm `checkout_started` arrives in PostHog. <!-- pack:posthog -->
+   Whether the instance stays alive long enough after the response for queued events to be sent is NOT VERIFIED on Vercel.
 7. **Migrations.** The Database migrate run for `preview` succeeded.
 8. **Region, limits and the bundle scan.** Compare the function's region with the configuration, and record cold start, duration and bundle size against Vercel's limits (the local bundle was 75.3 MiB on 2026-12-16; the documented limit is 500 MB). The web service's build log shows `Running "pnpm run build && node ../../scripts/check-bundle-secrets.mjs"`, and after the build `No server-only values (N checked) or secret-shaped strings found in the browser bundle or prerendered pages.`, with N greater than 0 once the first pass has set the Preview variables. A build that fails with `Cannot find module` naming `scripts/check-bundle-secrets.mjs` means the platform's service build does not have the repository around `apps/web`: remove `buildCommand` from `services.web` in `vercel.json` (the scan then runs only in `pnpm test:vercel-build`), and record it.
 9. **Production only, later:** the four crons register from the root file and call the routes on a production deployment; after-response work completes; Instant Rollback restores web, API and cron definitions together.
@@ -280,9 +281,12 @@ Go-live is a sequence of steps that need your accounts. Do them in this order; t
 
 **[YOU D14]** Stripe keeps test-mode and live-mode objects apart ([Stripe: keys](https://docs.stripe.com/keys#test-live-modes)). Repeat in live mode what you did in the sandbox: create the Pro product with a monthly and a yearly recurring price in one currency in the Dashboard (`pnpm setup:stripe` refuses live keys); save the Customer Portal configuration and turn off bank debits and bank transfers under Settings > Payment methods; set the Retries rule ([setup.md](setup.md#stripe), S5 and S6); create the Snapshot event destination for the production URL with the 14 events ([integrations.md](integrations.md#stripe)); then set the live key, the two live price IDs, the ID of the live product (`STRIPE_PRODUCT_PRO`; copying a sandbox product to live mode makes a separate product with its own ID, [Stripe: manage products and prices](https://docs.stripe.com/products-prices/manage-prices)) and that destination's secret in the Production scope with `BILLING_MODE=live`. An optional custom domain: `STRIPE_CUSTOM_DOMAIN`. Run a real, small payment and refund it before launch.
 
-### PostHog and Sentry production
+### Telemetry production
 
-**[YOU D15]** Create a PostHog production project and Sentry projects for production (or Sentry environments), set their keys in the Production scope with the modes `live`, and apply the IP settings ([setup.md](setup.md#posthog)). Optional source maps: the three Sentry build variables.
+**[YOU D15]** For each telemetry provider, create its production projects, set their keys in the Production scope with its mode `live`, and apply its IP settings:
+
+- PostHog: a production project ([setup.md](setup.md#posthog)). <!-- pack:posthog -->
+- Sentry: projects for production (or Sentry environments) ([setup.md](setup.md#sentry)). Optional source maps: the three Sentry build variables.
 
 <!-- pack:resend:start -->
 ### Resend production

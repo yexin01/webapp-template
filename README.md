@@ -6,7 +6,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 - **Stripe** Free/Pro billing (monthly and yearly)
 - **Supabase/PostgreSQL** with forced row-level security
 - **Resend** transactional email <!-- pack:resend -->
-- **PostHog** analytics
+- **PostHog** analytics <!-- pack:posthog -->
 - **Sentry** error monitoring
 - a provider-agnostic **LLM** connectivity check <!-- pack:llm -->
 

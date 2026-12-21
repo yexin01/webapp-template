@@ -69,7 +69,10 @@ packages = ["app"]
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = ["svix.*", "posthog.*"]
+module = [
+  "svix.*",
+  "posthog.*",  # pack:posthog
+]
 ignore_missing_imports = true
 
 [tool.importlinter]
@@ -95,7 +98,8 @@ source_modules = [
 ]
 forbidden_modules = [
   "app.kernel.infrastructure", "app.kernel.http", "app.kernel.wiring",
-  "fastapi", "starlette", "psycopg", "psycopg_pool", "stripe", "httpx", "sentry_sdk", "posthog", "jwt", "svix",
+  "fastapi", "starlette", "psycopg", "psycopg_pool", "stripe", "httpx", "sentry_sdk", "jwt", "svix",
+  "posthog",  # pack:posthog
 ]
 
 [[tool.importlinter.contracts]]
@@ -124,7 +128,8 @@ type = "forbidden"
 source_modules = ["app.modules.*.domain"]
 forbidden_modules = [
   "app.kernel.infrastructure", "app.kernel.http", "app.kernel.wiring", "app.kernel.application",
-  "fastapi", "starlette", "pydantic", "psycopg", "stripe", "httpx", "sentry_sdk", "posthog", "jwt", "svix",
+  "fastapi", "starlette", "pydantic", "psycopg", "stripe", "httpx", "sentry_sdk", "jwt", "svix",
+  "posthog",  # pack:posthog
 ]
 
 [[tool.importlinter.contracts]]
@@ -133,14 +138,18 @@ type = "forbidden"
 source_modules = ["app.modules.*.service", "app.modules.*.ports", "app.modules.*.probe"]
 forbidden_modules = [
   "app.kernel.infrastructure", "app.kernel.http", "app.kernel.wiring",
-  "fastapi", "starlette", "psycopg", "stripe", "httpx", "sentry_sdk", "posthog", "jwt", "svix",
+  "fastapi", "starlette", "psycopg", "stripe", "httpx", "sentry_sdk", "jwt", "svix",
+  "posthog",  # pack:posthog
 ]
 
 [[tool.importlinter.contracts]]
 name = "Module routes use no vendor SDKs or infrastructure"
 type = "forbidden"
 source_modules = ["app.modules.*.routes"]
-forbidden_modules = ["app.kernel.infrastructure", "psycopg", "stripe", "posthog", "svix", "jwt", "sentry_sdk", "httpx"]
+forbidden_modules = [
+  "app.kernel.infrastructure", "psycopg", "stripe", "svix", "jwt", "sentry_sdk", "httpx",
+  "posthog",  # pack:posthog
+]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]

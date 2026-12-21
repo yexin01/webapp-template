@@ -33,7 +33,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S6 | Set Billing > Revenue recovery > Retries to cancel or mark unpaid | Pro does not last forever on `past_due` | [Stripe](#stripe) |
 | S7 | Install the Stripe CLI, or copy the signing secret of a webhook destination from the Stripe Dashboard into `.env` | `pnpm dev` starts with sandbox billing; the CLI also gives it local webhooks | [Stripe](#stripe) |
 | S8 | Optional: create a Supabase project and copy its two pooler strings | A hosted database | [Supabase](#supabase-optional-hosted-database) |
-| S9 | Create a PostHog project; copy the project token; enable "Discard client IP data" | `NEXT_PUBLIC_POSTHOG_KEY` | [PostHog](#posthog) |
+| S9 | Create a PostHog project; copy the project token; enable "Discard client IP data" | `NEXT_PUBLIC_POSTHOG_KEY` | [PostHog](#posthog) | <!-- pack:posthog -->
 | S10 | Create the Sentry project(s); copy the DSNs; enable "Prevent storing of IP addresses" | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` | [Sentry](#sentry) |
 | S11 | Set `LLM_MODE=disabled`, or create a provider key with a spending limit | `LLM_*` | [LLM provider](#llm-provider) | <!-- pack:llm -->
 | S13 | Optional: create a Resend account, verify your sending domain, and create an API key | `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_MODE=sandbox` | [Resend](#resend) | <!-- pack:resend -->
@@ -56,7 +56,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D12 | Create the Clerk and Stripe webhook endpoints of each deployed environment | [Preview deployments](deployment.md#preview-deployments) |
 | D13 | Set up the Clerk production instance (domain, DNS, certificates, OAuth, Paths, webhook, live keys) | [Clerk production instance](deployment.md#clerk-production-instance) |
 | D14 | Repeat the Stripe setup in live mode | [Stripe live mode](deployment.md#stripe-live-mode) |
-| D15 | Create the PostHog and Sentry production projects | [PostHog and Sentry production](deployment.md#posthog-and-sentry-production) |
+| D15 | Create the telemetry providers' production projects | [Telemetry production](deployment.md#telemetry-production) |
 | D16 | Put your Clerk user ID in `DIAGNOSTICS_OPERATOR_IDS` | [Verify the first preview](deployment.md#verify-the-first-preview) |
 | D17 | Make the adopter decisions (contacts, data policy, backups, performance targets) | [Before you launch](deployment.md#before-you-launch) |
 | D18 | Verify the production sending domain in Resend and create a production key, or set `EMAIL_MODE=disabled` | [Resend production](deployment.md#resend-production) | <!-- pack:resend -->
@@ -306,6 +306,7 @@ Use it when you want a hosted sandbox or preview database. The local Docker data
 
 Apply migrations only with `pnpm db:migrate`. Never run `supabase db push` or `supabase db reset`, and do not connect Supabase Branching to this repository: they keep a second migration ledger and bypass the runner's checks.
 
+<!-- pack:posthog:start -->
 ### PostHog
 
 Product analytics, optional.
@@ -314,6 +315,7 @@ Product analytics, optional.
 2. Restart `pnpm dev` (the web values are fixed when the web app starts or builds).
 3. **(A3)** Check: `pnpm check:setup --send-test-events` sends one `integration_test_sent` event. Look it up in PostHog.
 
+<!-- pack:posthog:end -->
 ### Sentry
 
 Error monitoring, optional.

@@ -28,7 +28,7 @@ Runs the checks that need provider accounts, each only when its keys are in .env
 record (spec section 20) to paste into a new file under dev-docs/evidence/. Exit status 0 unless a part failed
 or could not run; with nothing configured every part is skipped, and nothing is verified.
 
-  --send-test-events   also send one PostHog event and one Sentry issue (sandbox projects), as check:setup does
+  --send-test-events   also send a test event to each telemetry integration (sandbox projects), as check:setup does
   --skip <part>        leave a part out: ${PARTS.join(", ")} (repeatable)
   --help               this text
 
@@ -62,9 +62,18 @@ const LABELS = {
   billing: "billing",
   email: "email", // pack:resend
   llm: "LLM", // pack:llm
-  analytics: "analytics",
+  analytics: "analytics", // pack:posthog
   errors: "error reporting",
 };
+
+/** What --send-test-events sends, in the words of the API's evidence record (app/doctor.py, _TEST_EVENTS). */
+const TEST_EVENTS = [
+  "one PostHog event", // pack:posthog
+  "one Sentry issue",
+];
+
+/** "a", "a and b", "a, b and c", as the API's evidence record lists them. */
+const inWords = (items) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join(""));
 
 /** The integrations the .env sets up, from names only. Modes default as the API's local settings do. */
 export function configuration(env) {
@@ -79,7 +88,7 @@ export function configuration(env) {
     billing: env.BILLING_MODE?.trim() || "mock",
     email: env.EMAIL_MODE?.trim() || "mock", // pack:resend
     llm: env.LLM_MODE?.trim() || "mock", // pack:llm
-    analytics: env.ANALYTICS_MODE?.trim() || "disabled",
+    analytics: env.ANALYTICS_MODE?.trim() || "disabled", // pack:posthog
     errors: env.ERROR_REPORTING_MODE?.trim() || "disabled",
   };
 }
@@ -210,7 +219,7 @@ export function evidenceBlock({ results, meta, setupRows, sendTestEvents, config
     `| Environment | ${appEnv ? `APP_ENV=${appEnv}; ` : ""}Node ${meta.node}; the root .env of this machine |`,
     "| Command | `pnpm verify:sandbox` |",
     `| Providers contacted | ${contacted.join("; ") || "none"} |`,
-    `| Test events sent | ${sendTestEvents ? "one PostHog event and one Sentry issue, for each of them in sandbox mode" : "none (run with --send-test-events to send them)"} |`,
+    `| Test events sent | ${sendTestEvents ? `${inWords(TEST_EVENTS)}, for each of them in sandbox mode` : "none (run with --send-test-events to send them)"} |`,
     "| Artifact | the terminal output of this command |",
     "",
     "| Part | Command | Integration mode | Outcome | Status | Result |",

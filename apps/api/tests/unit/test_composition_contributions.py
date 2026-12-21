@@ -222,7 +222,7 @@ def note_analytics_shutdown(
     monkeypatch: pytest.MonkeyPatch, closed: list[str], *, error: Exception | None = None
 ) -> None:
     """Append ``"analytics"`` to ``closed`` when the kernel's analytics shut down: with sandbox or live analytics, the
-    PostHog client's threads are what a failed startup must not leave running. With ``error``, the shutdown raises it
+    provider client's threads are what a failed startup must not leave running. With ``error``, the shutdown raises it
     once it has shut the client down."""
     build: Callable[[Settings, AnalyticsEvents], Analytics] = bootstrap._analytics
 

@@ -26,7 +26,6 @@ flowchart LR
   end
   clerk[Clerk<br/>sign-in, organizations]
   stripe[Stripe<br/>checkout, portal]
-  posthog[PostHog]
   sentry[Sentry]
   cron[Vercel Cron]
 
@@ -38,13 +37,12 @@ flowchart LR
   api -->|checkout, portal, re-read subscriptions| stripe
   clerk -->|signed webhooks| api
   stripe -->|signed webhooks| api
-  web -. allowlisted events .-> posthog
-  api -. allowlisted events .-> posthog
   web -. scrubbed errors .-> sentry
   api -. scrubbed errors .-> sentry
   cron -->|"GET /api/v1/jobs/* + CRON_SECRET"| api
 ```
 
+The web app and the API send allowlisted product analytics events to PostHog ([integrations.md](integrations.md#posthog)). <!-- pack:posthog -->
 Email goes out through Resend, which the API calls from outbox handlers ([integrations.md](integrations.md#resend)). <!-- pack:resend -->
 The API calls an LLM provider, Anthropic or OpenAI, for the operators' connectivity check ([integrations.md](integrations.md#llm-provider)). <!-- pack:llm -->
 The browser never talks to the database or to Stripe with secret keys (FE-02, DEC-008).
@@ -360,15 +358,17 @@ flowchart LR
   scrub --> flush["After the response: flush_telemetry<br/>(at most 2 s, single flight)"]
   allow --> flush
   flush --> sentry[Sentry]
-  flush --> posthog[PostHog]
 ```
+
+The flush also sends the analytics events to PostHog. <!-- pack:posthog -->
 
 - Logs and error events carry the request ID and the internal user and organization UUIDs, never an identity provider's IDs (except the `actor_session` line, which names the impersonating actor when impersonation is allowed), emails, or names. The Sentry `user` field stays removed. URLs reach Sentry without those IDs too: a path segment shaped like a provider's ID (`user_…`, `org_…`, `cus_…`, `cs_test_…`) becomes `{id}` in a transaction name, span, breadcrumb or request URL, in both apps, and the URL of an API request that matched a route is the route's template. A request no route matched is named `unmatched` and keeps only its origin, in the API and, since 2026-12-16, in the web server (a request Next.js answered with its not-found page). Stack frames are sent relative to the repository, in the API and the web server: a frame's `filename` gets the same rewrite as its `abs_path`, and the deployed API's paths start with `apps/api/` as a checkout's do, so one Sentry code mapping serves both ([operations.md](operations.md#incident-response)). Patterns are redacted (email addresses in any script); free text is not recognized, so keep personal data and provider IDs out of exception messages and log arguments.
 - A request that queued an error or an analytics event hands a flush to a thread after its response, bounded to 2 s (`TELEMETRY_FLUSH_SECONDS`), so an instance that the platform freezes still sends it. It never changes the response and runs outside the request-thread budget. This relies on Fluid compute keeping the instance alive (NOT VERIFIED on Vercel). The sampled transaction of the request is enqueued after the flush and can be lost.
-- The browser sets no trace sampling rate, so the API samples a page's requests at `SENTRY_TRACES_SAMPLE_RATE`. No call to a provider (Clerk, Stripe, PostHog, any other) carries a `sentry-trace` or `baggage` header: the API and the web server set an empty trace propagation list (`trace_propagation_targets`, `tracePropagationTargets`), and the browser's default is the page's own origin, so its `/api/v1` requests keep the trace. To trace into a service of your own, list its host.
-- The browser's analytics allowlist is enforced in `before_send`, so a direct SDK call cannot send another event or property; `posthog-js` may be imported only from `apps/web/src/lib/analytics.ts`, and only lazily, like the Sentry browser SDK (`lib/error-reporting.ts` loads `lib/sentry-browser.ts`, the SDK functions the browser calls, with `import()`, and starts it once per page): a visitor downloads an SDK only when its mode is enabled, and `src/sdk-loading.test.ts` fails a static import that would ship one to everyone, and an `import()` of a Sentry package, which would bundle all of it. The lint guard for the analytics import is on since 2026-12-16, when the owner had the ESLint wiring applied (`apps/web/eslint.guards.mjs`, loaded by `eslint.config.mjs`). A web error that follows a failed API call carries the request ID as the `request_id` tag, and the error state shows it to the user as `Reference: <request ID>`.
+- The browser sets no trace sampling rate, so the API samples a page's requests at `SENTRY_TRACES_SAMPLE_RATE`. No call to a provider (Clerk, Stripe, any other) carries a `sentry-trace` or `baggage` header: the API and the web server set an empty trace propagation list (`trace_propagation_targets`, `tracePropagationTargets`), and the browser's default is the page's own origin, so its `/api/v1` requests keep the trace. To trace into a service of your own, list its host.
+- A visitor downloads a browser SDK only when its mode is enabled: each is loaded lazily, as the Sentry browser SDK is (`lib/error-reporting.ts` loads `lib/sentry-browser.ts`, the SDK functions the browser calls, with `import()`, and starts it once per page), and `src/sdk-loading.test.ts` fails a static import that would ship one to everyone, and an `import()` of a Sentry package, which would bundle all of it. A web error that follows a failed API call carries the request ID as the `request_id` tag, and the error state shows it to the user as `Reference: <request ID>`.
+- The browser's analytics allowlist is also enforced in PostHog's `before_send`, so a direct SDK call cannot send another event or property; `posthog-js` may be imported only from `apps/web/src/lib/analytics.ts`, and only lazily. The lint guard for that import is on since 2026-12-16, when the owner had the ESLint wiring applied (`apps/web/eslint.guards.mjs`, loaded by `eslint.config.mjs`). <!-- pack:posthog -->
 - The browser reports violations of the web app's CSP, and of its report-only Trusted Types policy, to the API itself (`POST /api/v1/csp-reports`, public, `204`): one sanitized log line per report (the directive, the disposition, the blocked origin or keyword, the document's path), nothing stored, never forwarded to a third party, within a per-instance budget ([operations.md](operations.md#limits), [data-inventory.md](data-inventory.md)).
-- There is no first-party relay for Sentry or PostHog, because the vendors' rewrite recipes would forward the Clerk session cookie ([ADR-0004 §11](../dev-docs/adr/0004-cycle-1-adopted-decisions.md)). `docs/data-inventory.md` lists what is sent.
+- There is no first-party relay for the telemetry providers, because the vendors' rewrite recipes would forward the Clerk session cookie ([ADR-0004 §11](../dev-docs/adr/0004-cycle-1-adopted-decisions.md)). `docs/data-inventory.md` lists what is sent.
 
 ## Settings
 
@@ -495,7 +495,8 @@ A tool exposes a use case to MCP clients with the route's authorization. Only re
 
 API: return the event in the module's contribution, `Contribution(routers=[...], analytics_events={"report_exported": frozenset({"format"})})`, and capture it from a use case through the `Analytics` port: in a request, `analytics.capture(user_id, "report_exported", {"format": "csv"})` (queued, flushed after the response); from an outbox handler, with `event_id=` and `occurred_at=` (sent and confirmed, retried by the outbox). Names and properties are lower-case snake case. Registration stops startup for a property with a personal-data word in its name, the name split on `_`: `user_email`, `first_name`, `ip_address` and `phone_number` are refused, `recipe` is not (`PERSONAL_DATA_WORDS` in `app/kernel/infrastructure/observability.py` lists the words: contact and identity words, credentials, and what a user wrote). That stops the obvious mistake. It does not recognize personal data under another name, so a property never holds an email, a name, a token or a prompt, whatever it is called. Add the event to `docs/data-inventory.md`. In a test, build the container with `RecordingAnalytics`, which filters by the container's registry.
 
-Web: add the event and its properties to `ANALYTICS_EVENTS` in `apps/web/src/lib/analytics.ts` and call `track("name", {property})` where it happens (early calls are kept, at most 20, until identity settles). Do not import `posthog-js` elsewhere.
+Web: add the event and its properties to `ANALYTICS_EVENTS` in `apps/web/src/lib/analytics.ts` and call `track("name", {property})` where it happens; it passes on only the properties the event's entry names.
+PostHog's adapter keeps early calls, at most 20, until identity settles. Do not import `posthog-js` elsewhere. <!-- pack:posthog -->
 
 ### Adding error context
 
@@ -541,7 +542,7 @@ API: keep personal data out of exception messages and log arguments (patterns ar
 | The UI shows server decisions and reads no Clerk role | `apps/web/src/no-client-roles.test.ts` |
 | A new page is gated by being created | `apps/web/src/lib/page-access.test.ts`, `apps/web/src/app/layout.test.tsx` |
 | Route files stay static Server Components: no Route Handler, Server Action, server-side Clerk import, or request-time API in `src/app` | `apps/web/src/rendering-baseline.test.ts` |
-| Neither browser SDK (posthog-js, Sentry) is downloaded while its mode is disabled | `apps/web/src/sdk-loading.test.ts` |
+| No browser SDK is downloaded while its mode is disabled | `apps/web/src/sdk-loading.test.ts` |
 | A web unit test file that opens a connection to a host other than this machine fails (the connection is refused) | `apps/web/vitest.setup.ts` |
 | The API and web configuration validators agree | `apps/api/tests/unit/test_config_cases.py`, `apps/web/src/lib/env-cases.test.ts` |
 | Telemetry leaks no canary value | `tests/integration/test_telemetry_wire.py` |

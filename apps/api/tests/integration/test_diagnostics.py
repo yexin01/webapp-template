@@ -48,8 +48,8 @@ SANDBOX = {
     "email_from": "Example <noreply@example.com>",  # pack:resend
     "llm_mode": "sandbox",  # pack:llm
     "llm_model": "test-model",  # pack:llm
-    "analytics_mode": "sandbox",
-    "posthog_project_api_key": "phc_test_only",
+    "analytics_mode": "sandbox",  # pack:posthog
+    "posthog_project_api_key": "phc_test_only",  # pack:posthog
     "error_reporting_mode": "sandbox",
     **SECRETS,
 }
@@ -138,7 +138,7 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
         "billing": "sandbox",
         "email": "sandbox",  # pack:resend
         "llm": "sandbox",  # pack:llm
-        "analytics": "sandbox",
+        "analytics": "sandbox",  # pack:posthog
         "error_reporting": "sandbox",
     }
     raw = response.text
@@ -169,7 +169,7 @@ def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness:
         "billing",
         "llm",  # pack:llm
         "identity",
-        "analytics",
+        "analytics",  # pack:posthog
         "error_reporting",
     ):
         body = check(h, key)
@@ -455,23 +455,6 @@ def test_billing_check_reports_unknown_price(sandbox: Callable[..., Harness]) ->
     body = check(h, "billing")
     assert body["outcome"] == "failed"
     assert body["error_code"] == "invalid_request"
-
-
-def test_analytics_check_sends_allowlisted_event_and_detects_export_failure(
-    sandbox: Callable[..., Harness],
-) -> None:
-    h = sandbox()
-    assert check(h, "analytics")["outcome"] == "passed"
-    assert [(event, props) for _, event, props in h.analytics.events] == [("integration_test_sent", {"source": "api"})]
-    h.analytics.export_ok = False
-    body = check(h, "analytics")
-    assert body["outcome"] == "failed"
-    assert body["error_code"] == "export_failed"
-    # The check cannot tell a failed export from a queue that did not drain, so it names both.
-    assert body["summary"] == (
-        "Could not confirm that PostHog accepted the test event: an export failed, "
-        "or this API instance's analytics queue did not drain within the flush timeout."
-    )
 
 
 def test_error_reporting_check_returns_event_reference(sandbox: Callable[..., Harness]) -> None:

@@ -40,7 +40,7 @@ PREVIEW: dict[str, Any] = {
     "billing_mode": "mock",
     "email_mode": "mock",  # pack:resend
     "llm_mode": "mock",  # pack:llm
-    "analytics_mode": "disabled",
+    "analytics_mode": "disabled",  # pack:posthog
     "error_reporting_mode": "disabled",
 }
 # A valid configuration of a production deployment.
@@ -277,7 +277,7 @@ def test_live_billing_needs_the_pro_product_as_a_stripe_product_id(product: Any)
         "billing_mode",
         "email_mode",  # pack:resend
         "llm_mode",  # pack:llm
-        "analytics_mode",
+        "analytics_mode",  # pack:posthog
         "error_reporting_mode",
     ],
 )
@@ -295,7 +295,7 @@ def test_local_development_falls_back_to_default_modes() -> None:
         billing_mode=...,
         email_mode=...,  # pack:resend
         llm_mode=...,  # pack:llm
-        analytics_mode=...,
+        analytics_mode=...,  # pack:posthog
         error_reporting_mode=...,
     )
     assert local.billing_mode.value == "mock"

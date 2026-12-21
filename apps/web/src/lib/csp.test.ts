@@ -3,7 +3,7 @@ import {
   TRUSTED_TYPES_REPORT_ONLY_POLICY,
   buildContentSecurityPolicy,
   clerkFrontendApiOrigin,
-  posthogOrigins,
+  posthogOrigins, // pack:posthog
 } from "./csp";
 
 const key = `pk_test_${btoa("example-app.clerk.accounts.dev$")}`;
@@ -43,23 +43,24 @@ describe("content security policy", () => {
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("https://example-app.clerk.accounts.dev");
     expect(csp).not.toContain("unsafe-eval");
-    expect(csp).not.toContain("posthog");
+    expect(csp).not.toContain("posthog"); // pack:posthog
     expect(csp).toContain("upgrade-insecure-requests");
   });
 
   it("adds telemetry origins only when enabled", () => {
     const csp = buildContentSecurityPolicy({
       clerkPublishableKey: key,
-      posthogHost: "https://eu.i.posthog.com",
+      posthogHost: "https://eu.i.posthog.com", // pack:posthog
       sentryDsn: "https://public@o123.ingest.de.sentry.io/456",
       isDev: true,
     });
-    expect(csp).toContain("https://eu.i.posthog.com");
-    expect(csp).toContain("https://eu-assets.i.posthog.com");
+    expect(csp).toContain("https://eu.i.posthog.com"); // pack:posthog
+    expect(csp).toContain("https://eu-assets.i.posthog.com"); // pack:posthog
     expect(csp).toContain("https://o123.ingest.de.sentry.io");
     expect(csp).toContain("'unsafe-eval'");
   });
 
+  // pack:posthog:start
   it.each([
     [
       "https://us.i.posthog.com",
@@ -101,6 +102,7 @@ describe("content security policy", () => {
     expect(csp).not.toMatch(/https:\/\/[a-z]+-assets\.posthog\.com/);
     expect(csp).not.toContain("ph-assets.example.com");
   });
+  // pack:posthog:end
 
   // Clerk's required sources (https://clerk.com/docs/guides/secure/best-practices/csp-headers).
   // Recheck this table on every @clerk/nextjs upgrade: a source missing here breaks sign-in or
@@ -149,7 +151,7 @@ describe("content security policy", () => {
   // page load from or send to any host, and a missing form-action or base-uri leaves forms and relative URLs open.
   describe("is exactly this policy", () => {
     const EU = {
-      posthogHost: "https://eu.i.posthog.com",
+      posthogHost: "https://eu.i.posthog.com", // pack:posthog
       sentryDsn: "https://public@o123.ingest.de.sentry.io/456",
     };
     const PRODUCTION = {
@@ -184,7 +186,7 @@ describe("content security policy", () => {
     it.each([
       ["in production without telemetry", { isDev: false }, PRODUCTION],
       [
-        "in production with PostHog and Sentry",
+        "in production with every telemetry provider",
         { isDev: false, ...EU },
         {
           ...PRODUCTION,
@@ -199,8 +201,8 @@ describe("content security policy", () => {
             "'self'",
             FAPI,
             "https://*.protect.clerk.com:*",
-            "https://eu.i.posthog.com",
-            "https://eu-assets.i.posthog.com",
+            "https://eu.i.posthog.com", // pack:posthog
+            "https://eu-assets.i.posthog.com", // pack:posthog
             "https://o123.ingest.de.sentry.io",
           ],
         },
@@ -222,7 +224,7 @@ describe("content security policy", () => {
         },
       ],
       [
-        "in development with PostHog and Sentry",
+        "in development with every telemetry provider",
         { isDev: true, ...EU },
         {
           ...DEVELOPMENT,
@@ -238,8 +240,8 @@ describe("content security policy", () => {
             "'self'",
             FAPI,
             "https://*.protect.clerk.com:*",
-            "https://eu.i.posthog.com",
-            "https://eu-assets.i.posthog.com",
+            "https://eu.i.posthog.com", // pack:posthog
+            "https://eu-assets.i.posthog.com", // pack:posthog
             "https://o123.ingest.de.sentry.io",
             "ws:",
           ],

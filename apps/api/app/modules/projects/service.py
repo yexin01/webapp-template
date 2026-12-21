@@ -66,8 +66,8 @@ class ProjectService:
     def capture_created(self, delivered: Delivered[ProjectCreated]) -> None:
         """Outbox handler: product analytics, after commit.
 
-        A redelivery sends the same PostHog event (the outbox event's ID and
-        time), which PostHog deduplicates. Raises unless the export is
+        A redelivery sends the same analytics event (the outbox event's ID and
+        time), which the provider deduplicates. Raises unless the export is
         confirmed, so the outbox retries it instead of marking it processed.
         """
         event = delivered.event

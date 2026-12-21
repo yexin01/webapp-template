@@ -1,9 +1,9 @@
-"""Diagnostics probes for the kernel's own integrations: PostgreSQL, PostHog, and Sentry."""
+"""Diagnostics probes for the kernel's own integrations: PostgreSQL and Sentry."""
 
 from __future__ import annotations
 
 from app.kernel.diagnostics import IntegrationInfo, Outcome, Verdict
-from app.kernel.ports import Analytics, ErrorReporter, KernelStore, Transactions
+from app.kernel.ports import ErrorReporter, KernelStore, Transactions
 from app.kernel.tenancy import TenantContext
 
 _DATABASE_ROLE = "app_api"
@@ -76,31 +76,6 @@ class DatabaseProbe:
                 "(pnpm db:api-login).",
             )
         return Verdict(Outcome.PASSED, summary + " The login role cannot skip row-level security.")
-
-
-class AnalyticsProbe:
-    def __init__(self, info: IntegrationInfo, analytics: Analytics) -> None:
-        self._info = info
-        self._analytics = analytics
-
-    @property
-    def info(self) -> IntegrationInfo:
-        return self._info
-
-    def check(self, ctx: TenantContext) -> Verdict:
-        self._analytics.capture(ctx.user_id, "integration_test_sent", {"source": "api"})
-        if not self._analytics.flush():
-            # flush() returns False for either case; only the API logs tell them apart.
-            return Verdict(
-                Outcome.FAILED,
-                "Could not confirm that PostHog accepted the test event: an export failed, "
-                "or this API instance's analytics queue did not drain within the flush timeout.",
-                "export_failed",
-            )
-        return Verdict(
-            Outcome.PASSED,
-            "PostHog accepted the event integration_test_sent. Confirm it under Activity in PostHog.",
-        )
 
 
 class ErrorReportingProbe:

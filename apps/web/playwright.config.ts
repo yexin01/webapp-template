@@ -84,7 +84,7 @@ export default defineConfig({
             BILLING_MODE: "mock",
             LLM_MODE: "mock", // pack:llm
             EMAIL_MODE: "mock", // pack:resend
-            ANALYTICS_MODE: "disabled",
+            ANALYTICS_MODE: "disabled", // pack:posthog
             ERROR_REPORTING_MODE: "disabled",
           },
     },
@@ -104,7 +104,7 @@ export default defineConfig({
           ? { APP_BASE_URL: webOrigin, CLERK_AUTHORIZED_PARTIES: webOrigin }
           : {
               APP_ENV: "test",
-              ANALYTICS_MODE: "disabled",
+              ANALYTICS_MODE: "disabled", // pack:posthog
               ERROR_REPORTING_MODE: "disabled",
               NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: placeholderKey,
               CLERK_SECRET_KEY: "sk_test_clerk_not_configured_yet",

@@ -22,7 +22,7 @@ const base = {
 const serving = { serving: true };
 /** What a preview or production deployment names explicitly (ENV-03): both telemetry modes, and the origin it is served from. */
 const NAMED = {
-  ANALYTICS_MODE: "disabled",
+  ANALYTICS_MODE: "disabled", // pack:posthog
   ERROR_REPORTING_MODE: "disabled",
   APP_BASE_URL: "https://app.example.com",
 };
@@ -59,7 +59,7 @@ describe("web server configuration (ENV-03)", () => {
     expect(env).toMatchObject({
       appEnv: "local",
       apiOrigin: "http://127.0.0.1:8000",
-      analytics: { mode: "disabled", enabled: false, host: "https://us.i.posthog.com" },
+      analytics: { mode: "disabled", enabled: false, host: "https://us.i.posthog.com" }, // pack:posthog
       errorReporting: { mode: "disabled", enabled: false, tracesSampleRate: 0 },
     });
     expect(Object.isFrozen(env)).toBe(true);
@@ -89,14 +89,16 @@ describe("web server configuration (ENV-03)", () => {
     [{ API_ORIGIN: "https://api.example.com#frag" }, ORIGIN_PROBLEM],
     [{ API_ORIGIN: "https://user:pass@api.example.com" }, ORIGIN_PROBLEM],
     [{ API_ORIGIN: "https://token@api.example.com" }, ORIGIN_PROBLEM],
-    [{ ANALYTICS_MODE: "live" }, "ANALYTICS_MODE=live is only allowed when APP_ENV=production"],
+    [{ ANALYTICS_MODE: "live" }, "ANALYTICS_MODE=live is only allowed when APP_ENV=production"], // pack:posthog
     [{ ERROR_REPORTING_MODE: "live" }, "ERROR_REPORTING_MODE=live is only allowed when APP_ENV=production"],
+    // pack:posthog:start
     [{ ANALYTICS_MODE: "mock" }, "ANALYTICS_MODE must be disabled, sandbox, or live"],
     [{ ANALYTICS_MODE: "sandbox" }, "NEXT_PUBLIC_POSTHOG_KEY is required when ANALYTICS_MODE is enabled"],
     [
       { NEXT_PUBLIC_POSTHOG_HOST: "eu.i.posthog.com" },
       "NEXT_PUBLIC_POSTHOG_HOST must be an absolute http(s) URL",
     ],
+    // pack:posthog:end
     [
       { ERROR_REPORTING_MODE: "sandbox" },
       "NEXT_PUBLIC_SENTRY_DSN is required when ERROR_REPORTING_MODE is enabled",
@@ -168,7 +170,7 @@ describe("web server configuration (ENV-03)", () => {
     const env = {
       ...base,
       CLERK_SECRET_KEY: secret,
-      ANALYTICS_MODE: "phc_CANARYpasted_into_the_wrong_field",
+      ANALYTICS_MODE: "phc_CANARYpasted_into_the_wrong_field", // pack:posthog
       SENTRY_TRACES_SAMPLE_RATE: "CANARY",
     };
     const error = (() => {
@@ -180,7 +182,7 @@ describe("web server configuration (ENV-03)", () => {
     })();
     expect(error).toBeInstanceOf(ConfigError);
     expect(error?.message).toContain("CLERK_SECRET_KEY");
-    expect(error?.message).toContain("ANALYTICS_MODE");
+    expect(error?.message).toContain("ANALYTICS_MODE"); // pack:posthog
     expect(error?.message).not.toContain("CANARY");
   });
 
@@ -202,21 +204,21 @@ describe("web server configuration (ENV-03)", () => {
       ...base,
       APP_ENV: "production",
       ...NAMED,
-      ANALYTICS_MODE: "sandbox",
-      NEXT_PUBLIC_POSTHOG_KEY: "phc_x",
+      ANALYTICS_MODE: "sandbox", // pack:posthog
+      NEXT_PUBLIC_POSTHOG_KEY: "phc_x", // pack:posthog
     };
     expect(problems(production)).toEqual([
       "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY must be a live key when APP_ENV=production",
       "CLERK_SECRET_KEY must be a live key when APP_ENV=production",
-      "ANALYTICS_MODE=sandbox is not allowed when APP_ENV=production",
+      "ANALYTICS_MODE=sandbox is not allowed when APP_ENV=production", // pack:posthog
     ]);
     const live = loadServerEnv(
       {
         APP_ENV: "production",
         NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: livePublishable,
         CLERK_SECRET_KEY: "sk_live_not_a_real_secret",
-        ANALYTICS_MODE: "live",
-        NEXT_PUBLIC_POSTHOG_KEY: "phc_x",
+        ANALYTICS_MODE: "live", // pack:posthog
+        NEXT_PUBLIC_POSTHOG_KEY: "phc_x", // pack:posthog
         ERROR_REPORTING_MODE: "live",
         NEXT_PUBLIC_SENTRY_DSN: "https://publickey@o1.ingest.sentry.io/2",
         SENTRY_TRACES_SAMPLE_RATE: "0.25",
@@ -224,7 +226,7 @@ describe("web server configuration (ENV-03)", () => {
       },
       serving,
     );
-    expect(live.analytics.enabled).toBe(true);
+    expect(live.analytics.enabled).toBe(true); // pack:posthog
     expect(live.errorReporting).toMatchObject({ enabled: true, tracesSampleRate: 0.25 });
   });
 
@@ -259,9 +261,16 @@ describe("web server configuration (ENV-03)", () => {
 
   it("treats an empty value as unset", () => {
     expect(
-      loadServerEnv({ ...base, ANALYTICS_MODE: "", SENTRY_TRACES_SAMPLE_RATE: " " }, serving),
+      loadServerEnv(
+        {
+          ...base,
+          ANALYTICS_MODE: "", // pack:posthog
+          SENTRY_TRACES_SAMPLE_RATE: " ",
+        },
+        serving,
+      ),
     ).toMatchObject({
-      analytics: { mode: "disabled" },
+      analytics: { mode: "disabled" }, // pack:posthog
       errorReporting: { tracesSampleRate: 0 },
     });
   });
@@ -271,8 +280,8 @@ describe("web server configuration (ENV-03)", () => {
       "APP_ENV",
       "API_ORIGIN",
       "CLERK_SECRET_KEY",
-      "NEXT_PUBLIC_POSTHOG_KEY",
-      "ANALYTICS_MODE",
+      "NEXT_PUBLIC_POSTHOG_KEY", // pack:posthog
+      "ANALYTICS_MODE", // pack:posthog
     ]) {
       expect(isWebVariable(name)).toBe(true);
     }
@@ -472,13 +481,17 @@ describe("explicit integration modes in a deployment (ENV-03)", () => {
     CLERK_SECRET_KEY: appEnv === "production" ? "sk_live_not_a_real_secret" : "sk_test_not_a_real_secret",
   });
 
-  it.each(["preview", "production"])("names both telemetry modes when APP_ENV=%s", (appEnv) => {
+  it.each(["preview", "production"])("names each telemetry mode when APP_ENV=%s", (appEnv) => {
     expect(problems(deployed(appEnv))).toEqual([
-      `ANALYTICS_MODE is required when APP_ENV=${appEnv}`,
+      `ANALYTICS_MODE is required when APP_ENV=${appEnv}`, // pack:posthog
       `ERROR_REPORTING_MODE is required when APP_ENV=${appEnv}`,
     ]);
     expect(problems({ ...deployed(appEnv), ...NAMED })).toEqual([]);
-    expect(problems({ ...deployed(appEnv), ANALYTICS_MODE: " ", ERROR_REPORTING_MODE: "" })).toHaveLength(2);
+    const blank = {
+      ANALYTICS_MODE: " ", // pack:posthog
+      ERROR_REPORTING_MODE: "",
+    };
+    expect(problems({ ...deployed(appEnv), ...blank })).toEqual(problems(deployed(appEnv)));
   });
 
   it.each(["local", "test"])("keeps the defaults for APP_ENV=%s", (appEnv) => {
@@ -486,6 +499,7 @@ describe("explicit integration modes in a deployment (ENV-03)", () => {
   });
 });
 
+// pack:posthog:start
 describe("PostHog's public key", () => {
   const SECRET_KEYS = ["phx", "phs", "pha", "phr"].map((prefix) => `${prefix}_CANARY0123456789abcdef`);
 
@@ -522,6 +536,7 @@ describe("PostHog's public key", () => {
     expect(problems({ ...base, NEXT_PUBLIC_POSTHOG_KEY: "" })).toEqual([]);
   });
 });
+// pack:posthog:end
 
 describe("source-map upload to Sentry", () => {
   const TOKEN = "CANARYtoken0123456789";

@@ -53,8 +53,8 @@ _ENV_PREFIXES = (
     "STRIPE_",
     "BILLING_",
     "LLM_",  # pack:llm
-    "ANALYTICS_",
-    "POSTHOG_",
+    "ANALYTICS_",  # pack:posthog
+    "POSTHOG_",  # pack:posthog
     "ERROR_REPORTING_",
     "SENTRY_",
     "VERCEL_GIT_COMMIT_SHA",
@@ -672,7 +672,7 @@ def make_settings(**overrides: Any) -> Settings:
         "stripe_webhook_secret": TEST_STRIPE_WEBHOOK_SECRET,
         "llm_mode": "mock",  # pack:llm
         "email_mode": "mock",  # pack:resend
-        "analytics_mode": "disabled",
+        "analytics_mode": "disabled",  # pack:posthog
         "error_reporting_mode": "disabled",
     }
     values.update(overrides)

@@ -597,24 +597,6 @@ def test_readiness_checks_the_database_on_a_thread_of_its_own(harness: Harness) 
     assert get_while_every_request_thread_is_busy(harness.client.app, "/api/v1/ready") == 200
 
 
-def test_analytics_failure_does_not_break_requests(make_harness: Any) -> None:
-    class Broken:
-        def capture(self, *_args: Any, **_kwargs: Any) -> None:
-            raise ConnectionError("analytics down")
-
-        def shutdown(self) -> None:
-            raise ConnectionError("analytics down")
-
-    from app.kernel.infrastructure.observability import PostHogAnalytics
-
-    analytics = PostHogAnalytics(api_key="phc_test_not_real", host="http://127.0.0.1:1")
-    analytics._client = Broken()  # type: ignore[assignment]
-    h = make_harness(analytics=analytics)
-    headers = h.login("user_a")
-    assert h.client.post("/api/v1/projects", json={"name": "still works"}, headers=headers).status_code == 201
-    assert h.client.get("/api/v1/billing/status", headers=headers).status_code == 200
-
-
 # -- Telemetry leakage (OBS-08) -------------------------------------------------
 
 

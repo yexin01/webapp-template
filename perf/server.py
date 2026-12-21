@@ -17,8 +17,8 @@ Degradation knobs for PERF-07 (all default off, so other scenarios are unchanged
   loopback proxy that adds N ms (N/2 each way), like a remote database.
 - ``--provider-latency-ms N``: every mocked provider (the identity directory,
   the Stripe API, and the like) waits N ms before every call.
-- ``--telemetry``: the real PostHog and Sentry SDKs run, pointed at a
-  loopback sink on this machine. Nothing leaves the machine.
+- ``--telemetry``: the real telemetry SDKs run, pointed at a loopback sink
+  on this machine. Nothing leaves the machine.
 
 Pool sizes: ``--pool-size`` (request pool) and ``--worker-pool-size``
 (system pool; the app default when omitted). Billing synchronization admits
@@ -266,7 +266,7 @@ class Delayed:
 
 
 class TelemetrySink(threading.Thread):
-    """Loopback HTTP endpoint that accepts PostHog and Sentry uploads and counts them."""
+    """Loopback HTTP endpoint that accepts the telemetry SDKs' uploads and counts them."""
 
     def __init__(self) -> None:
         super().__init__(daemon=True)
@@ -294,9 +294,11 @@ class TelemetrySink(threading.Thread):
         self._server.serve_forever()
 
 
+# pack:posthog:start
 # A placeholder, never a credential. The settings accept only the shape of a PostHog project token (phc_...), so
 # this has it; ``test_only`` is the marker that .gitleaks.toml allows in a synthetic value.
 PERF_POSTHOG_KEY = "phc_test_only_perf_sink"
+# pack:posthog:end
 
 
 def telemetry_settings(telemetry_port: int | None, traces_sample_rate: float = 0.0) -> dict[str, Any]:
@@ -306,12 +308,17 @@ def telemetry_settings(telemetry_port: int | None, traces_sample_rate: float = 0
     ``build_app`` starts Sentry for the whole process once it has loaded them.
     """
     if telemetry_port is None:
-        return {"analytics_mode": "disabled", "error_reporting_mode": "disabled"}
+        return {
+            "analytics_mode": "disabled",  # pack:posthog
+            "error_reporting_mode": "disabled",
+        }
     # Real SDKs, loopback sink. The key and DSN are local placeholders, not credentials.
     return {
+        # pack:posthog:start
         "analytics_mode": "sandbox",
         "posthog_project_api_key": PERF_POSTHOG_KEY,
         "posthog_host": f"http://127.0.0.1:{telemetry_port}",
+        # pack:posthog:end
         "error_reporting_mode": "sandbox",
         "sentry_dsn": f"http://perflocal@127.0.0.1:{telemetry_port}/1",
         "sentry_traces_sample_rate": traces_sample_rate,
@@ -482,7 +489,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8001)
     parser.add_argument("--db-latency-ms", type=float, default=0, help="added API-to-database round-trip time")
     parser.add_argument("--provider-latency-ms", type=float, default=0, help="added latency per mocked provider call")
-    parser.add_argument("--telemetry", action="store_true", help="real PostHog and Sentry SDKs to a loopback sink")
+    parser.add_argument("--telemetry", action="store_true", help="real telemetry SDKs to a loopback sink")
     parser.add_argument("--traces-sample-rate", type=float, default=0.0, help="Sentry tracing rate with --telemetry")
     args = parser.parse_args()
     if args.users < args.orgs or args.orgs < 1:

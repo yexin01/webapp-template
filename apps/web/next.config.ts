@@ -82,7 +82,7 @@ function nextConfig(phase: string): NextConfig {
 
   const csp = buildContentSecurityPolicy({
     clerkPublishableKey: env.clerkPublishableKey,
-    posthogHost: env.analytics.enabled ? env.analytics.host : undefined,
+    posthogHost: env.analytics.enabled ? env.analytics.host : undefined, // pack:posthog
     sentryDsn: env.errorReporting.enabled ? env.errorReporting.dsn : undefined,
     isDev,
   });
@@ -122,7 +122,7 @@ function nextConfig(phase: string): NextConfig {
     },
     // Expose only derived, non-secret flags to the browser bundle (read through src/lib/env.ts).
     env: {
-      NEXT_PUBLIC_ANALYTICS_ENABLED: String(env.analytics.enabled),
+      NEXT_PUBLIC_ANALYTICS_ENABLED: String(env.analytics.enabled), // pack:posthog
       NEXT_PUBLIC_ERROR_REPORTING_ENABLED: String(env.errorReporting.enabled),
       NEXT_PUBLIC_APP_ENV: env.appEnv,
       NEXT_PUBLIC_STRIPE_CUSTOM_DOMAIN: env.stripeCustomDomain ?? "",

@@ -127,14 +127,14 @@ test("the web check runs the web app's own validators through Next's config load
     HOME: process.env.HOME,
     NEXT_TELEMETRY_DISABLED: "1",
     APP_ENV: "local",
-    ANALYTICS_MODE: "disabled",
+    ANALYTICS_MODE: "disabled", // pack:posthog
     ERROR_REPORTING_MODE: "disabled",
     API_ORIGIN: "http://127.0.0.1:8000",
     CLERK_JWT_KEY: "",
     STRIPE_CUSTOM_DOMAIN: "",
     SENTRY_TRACES_SAMPLE_RATE: "0",
-    NEXT_PUBLIC_POSTHOG_HOST: "https://us.i.posthog.com",
-    NEXT_PUBLIC_POSTHOG_KEY: "",
+    NEXT_PUBLIC_POSTHOG_HOST: "https://us.i.posthog.com", // pack:posthog
+    NEXT_PUBLIC_POSTHOG_KEY: "", // pack:posthog
     NEXT_PUBLIC_SENTRY_DSN: "",
   };
   const check = (clerk) =>

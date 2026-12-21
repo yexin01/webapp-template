@@ -731,10 +731,10 @@ describe("the guards' exceptions for tests and test tooling", { timeout: 30_000 
     });
   });
 
+  // Files every app has: a provider's own tests that need an exception are linted by a test that goes with them.
   it("leaves the files that needed them with no error under the guards", async () => {
     const files = [
       "src/sentry-config.test.ts",
-      "src/lib/analytics.test.tsx",
       "src/lib/env-cases.test.ts",
       "src/lib/env-example.test.ts",
       "src/lib/env-example-parity.test.ts",

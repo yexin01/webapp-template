@@ -49,7 +49,7 @@ export function buildCheckEnv(base = process.env) {
   return {
     ...Object.fromEntries(Object.entries(base).filter(([name]) => fromMachine(name))),
     APP_ENV: "local",
-    ANALYTICS_MODE: "disabled",
+    ANALYTICS_MODE: "disabled", // pack:posthog
     ERROR_REPORTING_MODE: "disabled",
     SKIP_ROOT_ENV_FILE: "1",
     NEXT_TELEMETRY_DISABLED: "1",

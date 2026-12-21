@@ -686,8 +686,8 @@ class BillingService:
     def capture_entitlement_change(self, event: StoredEvent) -> None:
         """Outbox handler: product analytics for plan changes.
 
-        A redelivery sends the same PostHog event (the outbox event's ID and
-        time), which PostHog deduplicates. Raises unless the export is
+        A redelivery sends the same analytics event (the outbox event's ID and
+        time), which the provider deduplicates. Raises unless the export is
         confirmed, so the outbox retries it instead of marking it processed.
         """
         self._analytics.capture(

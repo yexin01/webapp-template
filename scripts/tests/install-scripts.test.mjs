@@ -19,7 +19,7 @@ const ALLOWED = {};
 const BLOCKED = {
   "browser-tabs-lock":
     "@clerk/clerk-js depends on it, a development dependency that only pins the clerk-js the browser loads (apps/web/package.json): nothing imports or builds it. The script prints a thank-you message.",
-  "core-js": "posthog-js depends on it; the script prints a funding notice and writes a small file in the temporary folder so that it shows once.",
+  "core-js": "@clerk/clerk-js depends on it, among others; the script prints a funding notice and writes a small file in the temporary folder so that it shows once.",
   esbuild:
     "Reached through the Vercel CLI (tsx, @vercel/node). The script puts the native binary in place of the JavaScript launcher, a speed-up, and fetches the binary from npm when its platform package is missing; the lockfile installs that package.",
   koffi:

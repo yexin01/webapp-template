@@ -134,7 +134,7 @@ const BASE: Record<string, string> = {
   APP_ENV: "local",
   NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: `pk_test_${Buffer.from("clerk.example.com$").toString("base64")}`,
   CLERK_SECRET_KEY: `sk_test_${"a".repeat(24)}`,
-  NEXT_PUBLIC_POSTHOG_KEY: `phc_${"a".repeat(24)}`,
+  NEXT_PUBLIC_POSTHOG_KEY: `phc_${"a".repeat(24)}`, // pack:posthog
   NEXT_PUBLIC_SENTRY_DSN: "https://publickey@o1.ingest.sentry.io/2",
 };
 /** For each variable the web app loads from the root .env: an environment with only that variable changed. */
@@ -144,7 +144,7 @@ const CHANGED: Record<string, Record<string, string>> = {
   CLERK_AUTHORIZED_PARTIES: { CLERK_AUTHORIZED_PARTIES: "http://localhost:3000,http://localhost:3001" },
   API_ORIGIN: { API_ORIGIN: "http://127.0.0.1:9000" },
   NEXT_DEV_MCP_ENABLED: { NEXT_DEV_MCP_ENABLED: "true" },
-  ANALYTICS_MODE: { ANALYTICS_MODE: "sandbox" },
+  ANALYTICS_MODE: { ANALYTICS_MODE: "sandbox" }, // pack:posthog
   ERROR_REPORTING_MODE: { ERROR_REPORTING_MODE: "sandbox" },
   SENTRY_TRACES_SAMPLE_RATE: { SENTRY_TRACES_SAMPLE_RATE: "0.5" },
   CLERK_SECRET_KEY: { CLERK_SECRET_KEY: `sk_test_${"b".repeat(24)}` },
@@ -290,7 +290,7 @@ describe(".env.example and the web app's variables", () => {
     expect(facts.public).toEqual(
       expect.arrayContaining([
         "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
-        "NEXT_PUBLIC_POSTHOG_KEY",
+        "NEXT_PUBLIC_POSTHOG_KEY", // pack:posthog
         "NEXT_PUBLIC_SENTRY_DSN",
       ]),
     );
@@ -426,7 +426,7 @@ describe("each kind of drift", () => {
 
   it("reads the tag above a variable, or the default of its section", () => {
     const entries = parseEntries(example);
-    expect(entries.get("ANALYTICS_MODE")?.tag).toEqual({ apps: "both", kind: "config", baked: true });
+    expect(entries.get("APP_ENV")?.tag).toEqual({ apps: "both", kind: "config", baked: true });
     expect(entries.get("CLERK_API_URL")?.tag).toMatchObject({ apps: "api", kind: "config" });
     expect(entries.get("OUTBOX_LEASE_SECONDS")?.tag).toEqual({ apps: "api", kind: "config", baked: false });
     expect(entries.get("E2E_DATABASE_URL")?.tag).toBeNull();

@@ -51,7 +51,7 @@ test("the configuration is read from names and modes, with the API's local defau
     billing: "mock",
     email: "mock", // pack:resend
     llm: "mock", // pack:llm
-    analytics: "disabled",
+    analytics: "disabled", // pack:posthog
     errors: "disabled",
   });
   assert.equal(configuration({ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: PLACEHOLDER_PUBLISHABLE_KEY, CLERK_SECRET_KEY: PLACEHOLDER_SECRET_KEY }).clerk, "not configured");
@@ -76,7 +76,7 @@ test("a .env that still holds the placeholders and mocks is nothing configured",
     CLERK_SECRET_KEY: PLACEHOLDER_SECRET_KEY,
     BILLING_MODE: "mock",
     LLM_MODE: "mock", // pack:llm
-    ANALYTICS_MODE: "disabled",
+    ANALYTICS_MODE: "disabled", // pack:posthog
     ERROR_REPORTING_MODE: "disabled",
   };
   const parts = byId(await plan(t, placeholders));
@@ -90,7 +90,7 @@ test("the setup check runs once anything is in sandbox mode: Clerk keys, or a sa
     "BILLING_MODE",
     "EMAIL_MODE", // pack:resend
     "LLM_MODE", // pack:llm
-    "ANALYTICS_MODE",
+    "ANALYTICS_MODE", // pack:posthog
     "ERROR_REPORTING_MODE",
   ];
   for (const mode of modes) {
@@ -307,7 +307,8 @@ test("--send-test-events reaches check:setup and is recorded", async (t) => {
   const { calls, out } = await runMain(t, ["--send-test-events"], { env: everything, answers: passing });
   assert.deepEqual(calls[0].args, ["check:setup", "--send-test-events"]);
   assert.match(out, /pnpm check:setup --send-test-events/);
-  assert.match(out, /Test events sent \| one PostHog event and one Sentry issue/);
+  assert.match(out, /Test events sent \| one PostHog event and one Sentry issue, for each of them in sandbox mode \|/); // pack:posthog
+  assert.match(out, /Test events sent \| [^|]*\bone Sentry issue, for each of them in sandbox mode \|/); // pack:sentry
 });
 
 test("a failing part does not stop the others, and the exit status is 1", async (t) => {

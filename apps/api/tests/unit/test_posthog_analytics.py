@@ -1,9 +1,10 @@
-"""PostHog adapter: the identity that lets PostHog deduplicate a redelivered event, and what a
-flush confirms. Loopback only: no external network access."""
+"""PostHog adapter: the identity that lets PostHog deduplicate a redelivered event, what a flush
+confirms, and what an export sends. Loopback only: no external network access."""
 
 from __future__ import annotations
 
 import contextvars
+import logging
 import threading
 import time
 import uuid
@@ -11,10 +12,17 @@ from datetime import datetime, timedelta, timezone
 from queue import Queue
 from typing import Any
 
-from app.kernel.infrastructure import observability
+import pytest
+from fastapi import APIRouter
+from fastapi.testclient import TestClient
+
+from app.kernel.http.app import build_fastapi
 from app.kernel.infrastructure.config import CoreSettings
-from app.kernel.infrastructure.observability import PostHogAnalytics
+from app.kernel.infrastructure.observability import AnalyticsEvents, flush_telemetry
+from app.kernel.infrastructure.posthog import _SENDING_THREADS, PostHogAnalytics
+from tests.conftest import make_settings
 from tests.stub_server import Recorded, stub_server
+from tests.unit.test_analytics_events import NOTE
 
 USER = uuid.uuid4()
 OCCURRED_AT = datetime(2026, 6, 1, 14, 0, tzinfo=timezone(timedelta(hours=2)))
@@ -298,7 +306,7 @@ def test_a_send_still_waiting_for_a_thread_when_its_handler_gives_up_is_never_ma
     sender = Unanswered()
     # No cooldown: every send is attempted, so this one is submitted while the others hold the threads.
     analytics = with_clients(FakeClient(), sender, confirm_timeout_seconds=0.2, cooldown_seconds=0)
-    taken = [uuid.uuid4() for _ in range(observability._SENDING_THREADS)]
+    taken = [uuid.uuid4() for _ in range(_SENDING_THREADS)]
     handlers = [threading.Thread(target=handle, args=(analytics, event_id)) for event_id in taken]
     late = uuid.uuid4()
     try:
@@ -452,3 +460,124 @@ def test_a_filtered_event_is_not_a_refusal() -> None:
     analytics.capture(USER, "user_email_changed", {"email": "a@example.com"}, event_id=uuid.uuid4())
     assert analytics.flush() is True
     assert client.captures == []
+
+
+class TestPostHogFlush:
+    def test_successful_export_sends_only_allowlisted_properties(self) -> None:
+        with stub_server(lambda req: (200, {"status": 1})) as stub:
+            analytics = PostHogAnalytics(api_key="phc_test_only", host=stub.url, flush_timeout_seconds=5)
+            user = uuid.uuid4()
+            analytics.capture(user, "integration_test_sent", {"source": "api", "email": "a@example.com"})
+            assert analytics.flush() is True
+            analytics.shutdown()
+        batches = [r.json() for r in stub.requests if r.method == "POST"]
+        events = [e for b in batches for e in b.get("batch", [])]
+        sent = [e for e in events if e.get("event") == "integration_test_sent"]
+        assert len(sent) == 1
+        assert sent[0]["distinct_id"] == str(user)
+        assert sent[0]["properties"]["source"] == "api"
+        assert "email" not in sent[0]["properties"]
+        assert "a@example.com" not in str(batches)
+
+    def test_failed_export_is_reported(self) -> None:
+        with stub_server(lambda req: (500, {"error": "down"})) as stub:
+            analytics = PostHogAnalytics(api_key="phc_test_only", host=stub.url, flush_timeout_seconds=10)
+            analytics.capture(uuid.uuid4(), "integration_test_sent", {"source": "api"})
+            started = time.monotonic()
+            assert analytics.flush() is False
+            assert time.monotonic() - started < 15
+            analytics.shutdown()
+
+    def test_unanswered_export_is_not_reported_as_accepted(self, caplog: pytest.LogCaptureFixture) -> None:
+        """A flush that runs out of time while PostHog has not answered confirms nothing."""
+        arrived, answer = threading.Event(), threading.Event()
+
+        def stalled(_request: Recorded) -> tuple[int, Any]:
+            arrived.set()
+            answer.wait(10)
+            return 200, {"status": 1}
+
+        with stub_server(stalled) as stub:
+            analytics = PostHogAnalytics(api_key="phc_test_only", host=stub.url, flush_timeout_seconds=0.5)
+            analytics.capture(uuid.uuid4(), "integration_test_sent", {"source": "api"})
+            try:
+                with caplog.at_level(logging.WARNING, logger=PostHogAnalytics.__module__):
+                    assert analytics.flush() is False
+            finally:
+                answer.set()
+                analytics.shutdown()
+        assert arrived.is_set()  # the stub was reached: PostHog just had not answered yet
+        assert "analytics_flush_unconfirmed" in [r.getMessage() for r in caplog.records]
+
+    def test_events_queued_after_a_confirmed_flush_do_not_fail_it(self) -> None:
+        """Another request's event, captured once the flush has drained, is not this flush's work."""
+        with stub_server(lambda req: (200, {"status": 1})) as stub:
+            analytics = PostHogAnalytics(api_key="phc_test_only", host=stub.url, flush_timeout_seconds=5)
+            analytics.capture(uuid.uuid4(), "integration_test_sent", {"source": "api"})
+            drain = analytics._client.flush
+
+            def drain_then_capture(timeout_seconds: float) -> None:
+                drain(timeout_seconds=timeout_seconds)
+                analytics.capture(uuid.uuid4(), "project_created", {"context": "personal"})
+
+            analytics._client.flush = drain_then_capture
+            try:
+                assert analytics.flush() is True
+            finally:
+                del analytics._client.flush
+                analytics.shutdown()
+
+    def test_non_allowlisted_event_is_never_sent(self) -> None:
+        with stub_server(lambda req: (200, {"status": 1})) as stub:
+            analytics = PostHogAnalytics(api_key="phc_test_only", host=stub.url)
+            analytics.capture(uuid.uuid4(), "user_email_changed", {"source": "api"})
+            assert analytics.flush() is True
+            analytics.shutdown()
+        assert "user_email_changed" not in str([r.body for r in stub.requests])
+
+
+def test_an_analytics_event_a_request_queued_is_exported_before_the_request_returns() -> None:
+    """The production flush against a loopback PostHog: PostHog's own schedule would send it 5 s later."""
+    with stub_server(lambda request: (200, {"status": 1})) as posthog:
+        analytics = PostHogAnalytics(api_key="phc_test_only", host=posthog.url)
+        router = APIRouter()
+
+        @router.get("/checkout")
+        async def checkout() -> dict[str, str]:
+            analytics.capture(uuid.uuid4(), "checkout_started", {"plan": "pro_monthly"})
+            return {"ok": "yes"}
+
+        app = build_fastapi(
+            settings=make_settings(),
+            title="t",
+            routers=[router],
+            worker_threads=4,
+            flush_telemetry=lambda seconds: flush_telemetry(analytics, seconds),
+        )
+        try:
+            started = time.monotonic()
+            assert TestClient(app).get("/api/v1/checkout").status_code == 200
+            batches = [r for r in posthog.requests if r.path.startswith("/batch")]
+            assert [e["event"] for r in batches for e in r.json()["batch"]] == ["checkout_started"]
+            assert time.monotonic() - started < 4  # not the 5 s interval
+        finally:
+            analytics.shutdown()
+
+
+def test_posthog_exports_a_registered_event_and_nothing_else() -> None:
+    events = AnalyticsEvents()
+    events.register(NOTE)
+    with stub_server(lambda request: (200, {"status": 1})) as posthog:
+        analytics = PostHogAnalytics(api_key="phc_test_only", host=posthog.url, events=events)
+        try:
+            analytics.capture(uuid.uuid4(), "note_created", {"source": "api", "title": "Secret plan"})
+            analytics.capture(uuid.uuid4(), "note_deleted", {"source": "api"})
+            assert analytics.flush()
+        finally:
+            analytics.shutdown()
+        sent: list[dict[str, Any]] = [
+            e for r in posthog.requests if r.path.startswith("/batch") for e in r.json()["batch"]
+        ]
+    assert [(e["event"], e["properties"].get("source"), "title" in e["properties"]) for e in sent] == [
+        ("note_created", "api", False)
+    ]

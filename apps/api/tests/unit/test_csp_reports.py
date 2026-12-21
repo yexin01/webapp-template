@@ -410,13 +410,15 @@ def test_a_noisy_page_cannot_flood_the_logs(caplog: pytest.LogCaptureFixture, mo
     assert len(_lines(caplog, "csp_reports_suppressed")) == 1
 
 
-# The policy the web app sends in production with every optional origin configured (a custom Clerk domain, PostHog,
-# Sentry; apps/web/src/lib/csp.ts): each report of the Reporting API carries it whole, as its originalPolicy.
+# The policy the web app sends in production with every optional origin configured (a custom Clerk domain and the
+# telemetry providers'; apps/web/src/lib/csp.ts): each report of the Reporting API carries it whole, as its
+# originalPolicy.
 APP_POLICY = (
     "default-src 'self'; script-src 'self' 'unsafe-inline' https://clerk.app.example.com "
     "https://challenges.cloudflare.com https://*.protect.clerk.com; script-src-attr 'none'; connect-src 'self' "
-    "https://clerk.app.example.com https://*.protect.clerk.com:* https://eu.i.posthog.com "
-    "https://eu-assets.i.posthog.com https://o123456.ingest.de.sentry.io; img-src 'self' data: https://img.clerk.com; "
+    "https://clerk.app.example.com https://*.protect.clerk.com:* "
+    "https://eu.i.posthog.com https://eu-assets.i.posthog.com "  # pack:posthog
+    "https://o123456.ingest.de.sentry.io; img-src 'self' data: https://img.clerk.com; "
     "style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src https://challenges.cloudflare.com "
     "https://*.protect.clerk.com; worker-src 'self' blob:; form-action 'self'; base-uri 'self'; object-src 'none'; "
     "frame-ancestors 'none'; upgrade-insecure-requests; report-uri /api/v1/csp-reports; report-to csp-endpoint"

@@ -1,9 +1,9 @@
 """OBS-06: on a serverless instance, telemetry queued by a request is sent before the instance can idle.
 
-Sentry and PostHog send in the background (PostHog every 5 s), and a serverless platform may freeze the
+Sentry and the analytics provider send in the background, and a serverless platform may freeze the
 instance once the invocation ends. A request that queued an error event or an analytics event hands it
 to a flush after its response, waits for it at most the budget, and never changes the response
-(mocked: capturing transports and a loopback PostHog stub).
+(mocked: capturing transports and fakes).
 """
 
 from __future__ import annotations
@@ -11,7 +11,6 @@ from __future__ import annotations
 import logging
 import threading
 import time
-import uuid
 from collections.abc import Iterator
 from typing import Any
 
@@ -27,10 +26,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.kernel.http import middleware
 from app.kernel.http.app import build_fastapi
 from app.kernel.infrastructure import observability
-from app.kernel.infrastructure.observability import PostHogAnalytics, flush_telemetry, sentry_options
+from app.kernel.infrastructure.observability import flush_telemetry, sentry_options
 from app.kernel.request_context import note_unsent_telemetry
 from tests.conftest import make_settings
-from tests.stub_server import stub_server
 
 DSN = "https://public@o0.ingest.example/0"
 BUDGET = 0.4
@@ -57,7 +55,7 @@ class Journal:
     def flush(self, seconds: float) -> None:
         self.entries.append("flush")
         if self.failing:
-            raise RuntimeError("PostHog is down")
+            raise RuntimeError("the telemetry providers are down")
         if self.blocking:
             self.block.wait(10)
 
@@ -185,14 +183,14 @@ def test_a_flush_that_fails_leaves_the_response_alone(
     assert "telemetry_flush_failed" in [r.getMessage() for r in caplog.records]
 
 
-def test_the_production_flush_sends_what_sentry_and_posthog_queued(
+def test_the_production_flush_sends_what_sentry_and_the_analytics_provider_queued(
     sentry: _Capture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     journal = Journal()
 
     class Idle:
         def flush(self) -> bool:
-            journal.entries.append("posthog flush")
+            journal.entries.append("analytics flush")
             return True
 
     monkeypatch.setattr(
@@ -203,7 +201,7 @@ def test_the_production_flush_sends_what_sentry_and_posthog_queued(
     assert response.status_code == 500
     assert [e["level"] for e in sentry.events] == ["error"]
     assert sentry.events[0]["tags"]["request_id"] == response.headers["x-request-id"]
-    assert journal.entries == ["response sent", f"sentry flush {BUDGET}", "posthog flush"]
+    assert journal.entries == ["response sent", f"sentry flush {BUDGET}", "analytics flush"]
 
 
 def test_flushing_never_raises(
@@ -211,7 +209,7 @@ def test_flushing_never_raises(
 ) -> None:
     class Down:
         def flush(self) -> bool:
-            raise RuntimeError("PostHog is down")
+            raise RuntimeError("the analytics provider is down")
 
     def failing(timeout: float) -> None:
         raise RuntimeError("Sentry is down")
@@ -220,31 +218,5 @@ def test_flushing_never_raises(
     with caplog.at_level(logging.WARNING):
         flush_telemetry(Down(), 1.0)  # type: ignore[arg-type]
     assert [r.getMessage() for r in caplog.records] == ["telemetry_flush_failed"] * 2
-
-
-def test_an_analytics_event_a_request_queued_is_exported_before_the_request_returns() -> None:
-    """The production flush against a loopback PostHog: PostHog's own schedule would send it 5 s later."""
-    with stub_server(lambda request: (200, {"status": 1})) as posthog:
-        analytics = PostHogAnalytics(api_key="phc_test_only", host=posthog.url)
-        router = APIRouter()
-
-        @router.get("/checkout")
-        async def checkout() -> dict[str, str]:
-            analytics.capture(uuid.uuid4(), "checkout_started", {"plan": "pro_monthly"})
-            return {"ok": "yes"}
-
-        app = build_fastapi(
-            settings=make_settings(),
-            title="t",
-            routers=[router],
-            worker_threads=4,
-            flush_telemetry=lambda seconds: flush_telemetry(analytics, seconds),
-        )
-        try:
-            started = time.monotonic()
-            assert TestClient(app).get("/api/v1/checkout").status_code == 200
-            batches = [r for r in posthog.requests if r.path.startswith("/batch")]
-            assert [e["event"] for r in batches for e in r.json()["batch"]] == ["checkout_started"]
-            assert time.monotonic() - started < 4  # not the 5 s interval
-        finally:
-            analytics.shutdown()
+    # The analytics client's failure names it by its job, whichever provider an app has.
+    assert caplog.records[-1].__dict__["service"] == "analytics"

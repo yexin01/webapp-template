@@ -52,7 +52,44 @@ export const PACKS = [
     job: "Product analytics",
     provider: "PostHog",
     keys: "NEXT_PUBLIC_POSTHOG_KEY, NEXT_PUBLIC_POSTHOG_HOST",
-    identifiers: /posthog/i,
+    // The API's adapter, settings and probe, the browser's provider and its card on /integrations, the real-SDK tests
+    // (the files lint lets import posthog-js), and their transport stub. The analytics port, its allowlist and track() stay in every app.
+    owns: [
+      "apps/api/app/kernel/infrastructure/posthog.py",
+      "apps/api/tests/unit/test_posthog_analytics.py",
+      "apps/api/tests/unit/test_posthog_settings.py",
+      "apps/api/tests/integration/test_posthog_adapter.py",
+      "apps/web/src/features/integrations/posthog-check.tsx",
+      "apps/web/src/lib/analytics-provider.tsx",
+      "apps/web/src/lib/posthog-transport.testing.ts",
+      "apps/web/src/lib/analytics.test.tsx",
+      "apps/web/src/lib/analytics-guards.test.ts",
+      "apps/web/src/lib/analytics-canary.test.ts",
+      "apps/web/src/lib/analytics-direct-capture.test.tsx",
+      "apps/web/src/lib/analytics-external-scripts.test.ts",
+      "apps/web/src/lib/analytics-identity-signed-in.test.tsx",
+      "apps/web/src/lib/analytics-identity-signed-out.test.tsx",
+      "apps/web/src/lib/analytics-pending.test.tsx",
+      "apps/web/src/lib/analytics-rate-limit.test.tsx",
+      "apps/web/src/lib/analytics-referrer-storage.test.ts",
+      "apps/web/src/lib/analytics-storage.test.ts",
+    ],
+    npm: [{ dir: "apps/web", packages: ["posthog-js"] }],
+    python: ["posthog"],
+    // Every case runs with ANALYTICS_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    // The cases of PostHog's own settings go with it.
+    edits: [
+      { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["ANALYTICS_MODE"] },
+      { file: "packages/contracts/config-cases.json", op: "deleteWhere", at: ["cases"], match: { pack: "posthog" } },
+      // The floor for a dependency of posthog-js's, which nothing else installs.
+      { file: "package.json", op: "deleteKeys", at: ["pnpm", "overrides"], keys: ["dompurify@<=3.5.0"] },
+    ],
+    // PostHog by name (`posthog-js`, `POSTHOG_*`, `PostHogAnalytics`), its key prefixes, its mode, the analytics
+    // integration of /integrations, the browser loader's functions and provider, and the adapter's log lines. Never
+    // the analytics port, its allowlist or its events (`track`, `ANALYTICS_EVENTS`, `AnalyticsEvents`,
+    // `NoopAnalytics`), which every app keeps.
+    identifiers:
+      /posthog|\bph[cxsar]_|analytics_(?:mode|enabled)\b|IntegrationKey\.ANALYTICS\b|\bAnalyticsProbe\b|\bdescribe_analytics\b|\bAnalyticsProvider\b|analytics-provider|\banalyticsEnabled\b|\b(?:load|start|reset)Analytics\b|\bsendTestEvent\b|\b(?:flush|discard)PendingEvents\b|\banalytics_(?:export_failed|send_unconfirmed|flush_failed|flush_unconfirmed|capture_failed|shutdown_failed)\b|env\.analytics\b/i,
   }),
   pack({
     name: "resend",
@@ -158,8 +195,9 @@ export const ALLOW = [
   { path: "dev-docs/01-plans/", packs: "*", reason: "plans are history" },
   { path: ".gitleaks.toml", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
   { path: ".gitleaksignore", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
-  { path: "scripts/check-secret-scan.mjs", packs: ["resend"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
-  { path: "scripts/tests/check-secret-scan.test.mjs", packs: ["resend"], reason: "the test of the secret rules' self-test, which every app keeps" },
+  { path: "scripts/check-secret-scan.mjs", packs: ["resend", "posthog"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
+  { path: "scripts/tests/check-secret-scan.test.mjs", packs: ["resend", "posthog"], reason: "the test of the secret rules' self-test, which every app keeps" },
+  { path: "apps/web/src/boundaries.test.ts", packs: ["posthog"], reason: "it tests eslint.guards.mjs, whose posthog-js guard every app keeps" },
   { path: "pnpm-lock.yaml", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/api/uv.lock", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "packages/contracts/openapi.json", packs: "*", reason: "generated; regenerated after a removal" },

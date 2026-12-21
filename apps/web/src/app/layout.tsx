@@ -2,7 +2,7 @@ import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
-import { AnalyticsProvider } from "@/lib/analytics-provider";
+import { AnalyticsProvider } from "@/lib/analytics-provider"; // pack:posthog
 import { clerkRedirectOrigins } from "@/lib/clerk-redirects";
 import { DiagnosticsAccessProvider } from "@/lib/diagnostics-access";
 import { PageGate } from "@/ui/page-gate";
@@ -37,7 +37,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <PageGate>{children}</PageGate>
             </main>
           </DiagnosticsAccessProvider>
+          {/* pack:posthog:start */}
           <AnalyticsProvider />
+          {/* pack:posthog:end */}
         </ClerkProvider>
       </body>
     </html>

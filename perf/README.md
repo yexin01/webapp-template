@@ -20,7 +20,7 @@ Scripts for the scenarios in spec §15.2 (PERF-01 to PERF-07). Read the safety r
 
 ## How it works
 
-`perf/server.py` runs the real API (routes, services, repositories, PostgreSQL with row-level security) against a dedicated local database, `app_perf`. The database is dropped, re-created, migrated, and seeded on every start, and every external integration is mocked: the Clerk directory, Stripe, and any other. Telemetry is off; with `--telemetry` the real PostHog and Sentry SDKs send to a loopback sink instead.
+`perf/server.py` runs the real API (routes, services, repositories, PostgreSQL with row-level security) against a dedicated local database, `app_perf`. The database is dropped, re-created, migrated, and seeded on every start, and every external integration is mocked: the Clerk directory, Stripe, and any other. Telemetry is off; with `--telemetry` the real telemetry SDKs send to a loopback sink instead.
 
 **Authentication (ENV-08).** The launcher lives outside the application package and is never deployed. It composes the app with a token table that maps `perf-token-perf_user_NNNN` to synthetic users, the same technique the test suite uses. The application itself has no test-only authentication path.
 
@@ -92,7 +92,7 @@ PERF-07 runs with `INCLUDE_LLM=1` too (`SCENARIO=baseline INCLUDE_LLM=1 LABEL=<k
 |---|---|
 | `--db-latency-ms 20` | Every API-to-PostgreSQL round trip passes through a loopback proxy that adds 20 ms, like a remote database |
 | `--provider-latency-ms 200` | Every mocked provider (the identity directory, the Stripe API, and the like) waits 200 ms per call |
-| `--telemetry [--traces-sample-rate 0.1]` | The real PostHog and Sentry SDKs run, sending to a loopback sink. Nothing leaves the machine; the sink counts uploads on exit |
+| `--telemetry [--traces-sample-rate 0.1]` | The real telemetry SDKs run, sending to a loopback sink. Nothing leaves the machine; the sink counts uploads on exit |
 
 Pass server options directly, without `--`: `pnpm perf:server --db-latency-ms 20`. With pnpm 9, `pnpm perf:server -- --db-latency-ms 20` passes the `--` on, and the server rejects it.
 

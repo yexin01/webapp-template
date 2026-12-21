@@ -49,7 +49,7 @@ from fastapi.testclient import TestClient
 
 from app.kernel.errors import AuthenticationError
 from app.kernel.infrastructure.config import REPO_ROOT, Mode
-from app.kernel.infrastructure.observability import PostHogAnalytics
+from app.kernel.infrastructure.posthog import PostHogAnalytics  # pack:posthog
 from app.kernel.webhooks import EventStatus
 from app.modules.billing.adapters.repository import PgBillingRepository
 from app.modules.identity.module import _verifier
@@ -174,30 +174,36 @@ def test_the_llm_check_class_of_the_load_test_gets_its_200(
 def test_the_telemetry_variants_settings_load_with_both_sdks_in_sandbox_mode_on_the_sinks_port(
     perf_server: ModuleType,
 ) -> None:
-    """The settings of --telemetry load. Its placeholder key was once no PostHog project token (phc_...), so the
-    settings refused it and the mode could not start.
+    """The settings of --telemetry load, each SDK's aimed at the sink.
 
     Only the settings are loaded here. build_app goes on to start Sentry for the whole process, which no test
     may do in its own: tests/telemetry_child.py runs the real SDKs in a process of its own.
     """
     settings = make_settings(**perf_server.telemetry_settings(SINK_PORT, 0.25))
-    assert (settings.analytics_mode, settings.error_reporting_mode) == (Mode.SANDBOX, Mode.SANDBOX)
+    # pack:posthog:start
+    # Its placeholder key was once no PostHog project token (phc_...), so the settings refused it and the mode could
+    # not start.
+    assert settings.analytics_mode is Mode.SANDBOX
     posthog = urlparse(settings.posthog_host)
     assert (posthog.hostname, posthog.port) == ("127.0.0.1", SINK_PORT)
+    # pack:posthog:end
+    assert settings.error_reporting_mode is Mode.SANDBOX
     assert settings.sentry_dsn is not None
     dsn = urlparse(settings.sentry_dsn.get_secret_value())
     assert (dsn.hostname, dsn.port) == ("127.0.0.1", SINK_PORT)
     assert settings.sentry_traces_sample_rate == 0.25
     # Without --telemetry no SDK runs.
     plain = make_settings(**perf_server.telemetry_settings(None))
-    assert (plain.analytics_mode, plain.error_reporting_mode) == (Mode.DISABLED, Mode.DISABLED)
+    assert plain.analytics_mode is Mode.DISABLED  # pack:posthog
+    assert plain.error_reporting_mode is Mode.DISABLED
 
 
 @pytest.mark.db
-def test_the_telemetry_variant_hands_its_settings_to_error_reporting_and_builds_the_posthog_adapter(
+def test_the_telemetry_variant_hands_its_settings_to_error_reporting_and_the_analytics_adapter(
     perf_server: ModuleType, db: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """build_app loads the telemetry variant's settings, builds the real PostHog client, and starts Sentry from them.
+    """build_app loads the telemetry variant's settings, builds the analytics provider's real client, and starts
+    Sentry from them.
 
     init_error_reporting is replaced by a recorder: the real one would initialize Sentry for this whole process.
     """
@@ -206,7 +212,7 @@ def test_the_telemetry_variant_hands_its_settings_to_error_reporting_and_builds_
     app, _ = perf_server.build_app(db, USERS, ORGS, 4, telemetry_port=SINK_PORT, traces_sample_rate=0.25)
     try:
         assert [(s.error_reporting_mode, s.sentry_traces_sample_rate) for s in started] == [(Mode.SANDBOX, 0.25)]
-        assert isinstance(app.state.container.kernel.analytics, PostHogAnalytics)
+        assert isinstance(app.state.container.kernel.analytics, PostHogAnalytics)  # pack:posthog
     finally:
         app.state.container.close()
 

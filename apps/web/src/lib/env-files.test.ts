@@ -18,8 +18,8 @@ describe("loading the shared root .env", () => {
       path.join(dir, ".env"),
       [
         "APP_ENV=local",
-        "export ANALYTICS_MODE=disabled",
-        "NEXT_PUBLIC_POSTHOG_HOST=https://eu.i.posthog.com # comment",
+        "export NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_not_a_real_key",
+        "APP_BASE_URL=https://app.example.com # comment",
         "STRIPE_SECRET_KEY=sk_test_not_a_real_secret",
         "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/app",
         "LLM_API_KEY=not_a_real_secret", // pack:llm
@@ -30,16 +30,16 @@ describe("loading the shared root .env", () => {
     const loaded = loadEnvFiles(dir, isWebVariable, target);
     expect(target).toEqual({
       APP_ENV: "local",
-      ANALYTICS_MODE: "disabled",
-      NEXT_PUBLIC_POSTHOG_HOST: "https://eu.i.posthog.com",
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_not_a_real_key",
+      APP_BASE_URL: "https://app.example.com",
     });
-    expect(loaded.sort()).toEqual(["ANALYTICS_MODE", "APP_ENV", "NEXT_PUBLIC_POSTHOG_HOST"]);
+    expect(loaded.sort()).toEqual(["APP_BASE_URL", "APP_ENV", "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"]);
   });
 
   it("reads only the root .env, like the API and the bundle scan, and never overrides the process environment", () => {
     writeFileSync(
       path.join(dir, ".env"),
-      "APP_ENV=local\nAPI_ORIGIN=http://from-env\nANALYTICS_MODE=disabled\n",
+      "APP_ENV=local\nAPI_ORIGIN=http://from-env\nAPP_BASE_URL=https://from-env.example\n",
     );
     // The API and scripts/check-bundle-secrets.mjs read none of these, so the web app must not either.
     writeFileSync(
@@ -47,14 +47,17 @@ describe("loading the shared root .env", () => {
       "API_ORIGIN=http://from-env-local\nERROR_REPORTING_MODE=live\n",
     );
     writeFileSync(path.join(dir, ".env.production"), "API_ORIGIN=http://from-env-production\n");
-    writeFileSync(path.join(dir, ".env.development.local"), "ANALYTICS_MODE=sandbox\n");
-    writeFileSync(path.join(dir, ".env 2"), "ANALYTICS_MODE=live\n");
+    writeFileSync(
+      path.join(dir, ".env.development.local"),
+      "APP_BASE_URL=https://from-env-development-local.example\n",
+    );
+    writeFileSync(path.join(dir, ".env 2"), "APP_BASE_URL=https://from-env-2.example\n");
     const target: Record<string, string | undefined> = { APP_ENV: "test" };
     loadEnvFiles(dir, isWebVariable, target);
     expect(target).toEqual({
       APP_ENV: "test",
       API_ORIGIN: "http://from-env",
-      ANALYTICS_MODE: "disabled",
+      APP_BASE_URL: "https://from-env.example",
     });
   });
 

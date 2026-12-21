@@ -39,7 +39,7 @@ const world = vi.hoisted(() => ({
   organization: null as { id: string; name: string } | null,
   operator: false,
   query: "",
-  analytics: "sent" as "sent" | "disabled",
+  analytics: "sent" as "sent" | "disabled", // pack:posthog
   // What the mocked useApi throws, for a panel that fails while it renders.
   broken: undefined as unknown,
 }));
@@ -70,8 +70,8 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/lib/analytics", () => ({
   track: vi.fn(),
-  analyticsEnabled: () => true,
-  sendTestEvent: () => world.analytics,
+  analyticsEnabled: () => true, // pack:posthog
+  sendTestEvent: () => world.analytics, // pack:posthog
 }));
 vi.mock("@/lib/error-reporting", () => ({
   reportError: vi.fn(),
@@ -164,7 +164,7 @@ beforeEach(() => {
   world.organization = null;
   world.operator = false;
   world.query = "";
-  world.analytics = "sent";
+  world.analytics = "sent"; // pack:posthog
   world.broken = undefined;
   api.listProjects.mockReset().mockResolvedValue(page([project("p1", "Alpha"), project("p2", "Beta")], "c2"));
   api.createProject
@@ -627,6 +627,7 @@ describe("integrations panel", () => {
         return container;
       },
     ],
+    // pack:posthog:start
     [
       "a browser analytics event sent",
       async () => {
@@ -646,6 +647,7 @@ describe("integrations panel", () => {
         return container;
       },
     ],
+    // pack:posthog:end
     [
       "sending a browser test error",
       async () => {

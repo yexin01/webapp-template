@@ -55,7 +55,7 @@ const SECRET_PATTERNS = [
   /\bsk-proj-[A-Za-z0-9_-]{20,}/, // OpenAI project keys
   // pack:llm:end
   /\bsntrys_[A-Za-z0-9+/=_-]{20,}/, // Sentry auth tokens
-  /\bph[xsar]_[A-Za-z0-9]{20,}/, // PostHog personal, secret and OAuth keys (the public project token is phc_)
+  /\bph[xsar]_[A-Za-z0-9]{20,}/, // PostHog personal, secret and OAuth keys (the public project token is phc_) // pack:posthog
   /postgres(?:ql)?:\/\/[^\s"']+:[^\s"'@]+@/, // database URLs with a password
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 ];
@@ -255,7 +255,7 @@ function selfTest() {
       "sk-proj-": `sk-${"proj"}-${token(40)}`,
       // pack:llm:end
       sntrys_: `${"sntrys"}_${token(40)}`,
-      "ph[xsar]_": `${"phx"}_${token(40)}`,
+      "ph[xsar]_": `${"phx"}_${token(40)}`, // pack:posthog
       "[sr]k_": `${"sk"}_${"live"}_${token(24)}`,
       whsec_: `${"whsec"}_${token(24)}`,
       "postgres": `postgresql://app:${token(16)}@db.example.internal/app`,

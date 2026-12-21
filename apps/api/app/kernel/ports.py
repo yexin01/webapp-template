@@ -204,14 +204,14 @@ class Analytics(Protocol):
 
         Without ``event_id`` the event is queued, and the call never waits for
         the export. With one, it is sent before the call returns, waiting a
-        bounded time (2 s by default for PostHog), so ``flush()`` can confirm
+        bounded time (the adapter's confirm timeout), so ``flush()`` can confirm
         it: pass one from outbox handlers only, never on the request path.
         While the provider is not answering, such an event may instead be
         reported unconfirmed at once, without being sent.
 
         Outbox handlers pass the outbox event's ``id`` and ``occurred_at``, so a
-        redelivery produces the same provider event: PostHog deduplicates an
-        event by its uuid together with its event, distinct ID, and timestamp.
+        redelivery produces the same provider event, which a provider that
+        deduplicates by event ID and timestamp counts once.
         Without ``event_id`` every call is a new event, and without
         ``occurred_at`` it is stamped with the current time.
         """

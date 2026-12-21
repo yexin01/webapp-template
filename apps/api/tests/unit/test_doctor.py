@@ -73,7 +73,7 @@ def test_the_shipped_env_example_is_valid_and_reports_clerk_as_not_configured() 
         "Clerk",
         "Stripe",
         "LLM provider",  # pack:llm
-        "PostHog",
+        "PostHog",  # pack:posthog
         "Sentry",
     ):
         assert name in out
@@ -200,7 +200,7 @@ def sandbox_probes() -> dict[IntegrationKey, FakeProbe]:
         IntegrationKey.BILLING: IntegrationMode.SANDBOX,
         IntegrationKey.EMAIL: IntegrationMode.SANDBOX,  # pack:resend
         IntegrationKey.LLM: IntegrationMode.SANDBOX,  # pack:llm
-        IntegrationKey.ANALYTICS: IntegrationMode.SANDBOX,
+        IntegrationKey.ANALYTICS: IntegrationMode.SANDBOX,  # pack:posthog
         IntegrationKey.ERROR_REPORTING: IntegrationMode.SANDBOX,
     }
     probes = {key: FakeProbe(key, mode) for key, mode in modes.items()}
@@ -221,14 +221,18 @@ def test_test_events_are_sent_only_when_asked() -> None:
     probes = sandbox_probes()
     results = doctor.run_checks(list(probes.values()), send_test_events=False)
     by_key = {r.key: r for r in results}
-    assert probes[IntegrationKey.ANALYTICS].calls == probes[IntegrationKey.ERROR_REPORTING].calls == 0
-    for key in (IntegrationKey.ANALYTICS, IntegrationKey.ERROR_REPORTING):
+    assert set(doctor._TEST_EVENT_KEYS) == {
+        IntegrationKey.ANALYTICS,  # pack:posthog
+        IntegrationKey.ERROR_REPORTING,
+    }
+    for key in doctor._TEST_EVENT_KEYS:
+        assert probes[key].calls == 0
         assert by_key[key].outcome is Outcome.SKIPPED
         assert "--send-test-events" in by_key[key].summary
     assert all(probes[key].calls == 1 for key in probes if key not in doctor._TEST_EVENT_KEYS)
 
     results = doctor.run_checks(list(probes.values()), send_test_events=True)
-    assert probes[IntegrationKey.ANALYTICS].calls == probes[IntegrationKey.ERROR_REPORTING].calls == 1
+    assert all(probes[key].calls == 1 for key in doctor._TEST_EVENT_KEYS)
     assert {r.key: r.outcome for r in results}[IntegrationKey.ERROR_REPORTING] is Outcome.SENT
 
 
@@ -267,7 +271,7 @@ def test_a_disabled_or_mock_integration_is_never_told_to_send_test_events(mode: 
         assert result.outcome is Outcome.SKIPPED
         assert result.summary.startswith(summary)
         assert "--send-test-events" not in result.summary
-    assert [probe.calls for probe in probes] == [0, 0]
+    assert [probe.calls for probe in probes] == [0] * len(doctor._TEST_EVENT_KEYS)
 
 
 def test_a_live_integration_is_not_contacted_until_test_events_are_asked_for() -> None:
@@ -277,7 +281,7 @@ def test_a_live_integration_is_not_contacted_until_test_events_are_asked_for() -
         assert result.outcome is Outcome.SKIPPED
         assert "--send-test-events" in result.summary
         assert "your live project" in result.summary
-    assert [probe.calls for probe in probes] == [0, 0]
+    assert [probe.calls for probe in probes] == [0] * len(doctor._TEST_EVENT_KEYS)
 
 
 def test_the_clerk_pass_does_not_claim_a_verified_session_token() -> None:
@@ -337,7 +341,7 @@ def test_a_sent_test_event_is_never_a_pass() -> None:
     block = doctor.evidence_block(make_settings(), [result], infos, commit="c", today="d", send_test_events=True)
     assert "| Sentry | sandbox | SENT (unconfirmed) | NOT VERIFIED | Queued. Reference: e1. |" in block
     assert f"| Test events sent | {doctor._in_words(doctor._TEST_EVENTS)}, for each of them in sandbox mode |" in block
-    assert "one PostHog event" in doctor._TEST_EVENTS
+    assert "one PostHog event" in doctor._TEST_EVENTS  # pack:posthog
     assert "one Sentry issue" in doctor._TEST_EVENTS
     assert "one email to delivered@resend.dev" in doctor._TEST_EVENTS  # pack:resend
 
@@ -371,7 +375,7 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
         (IntegrationKey.IDENTITY, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),
         (IntegrationKey.BILLING, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),
         (IntegrationKey.LLM, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:llm
-        (IntegrationKey.ANALYTICS, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),
+        (IntegrationKey.ANALYTICS, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),  # pack:posthog
         (IntegrationKey.ERROR_REPORTING, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),
     )
     steps = steps_for(placeholder, results)
@@ -380,7 +384,7 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
         "Clerk: create a free development instance",
         "pnpm setup:stripe",
         "LLM_MODE=sandbox",  # pack:llm
-        "PostHog (optional)",
+        "PostHog (optional)",  # pack:posthog
         "Sentry (optional)",
         "Fix the FAIL lines",
     ):
@@ -401,7 +405,7 @@ def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
         (IntegrationKey.IDENTITY, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),
         (IntegrationKey.BILLING, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),
         (IntegrationKey.LLM, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:llm
-        (IntegrationKey.ANALYTICS, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),
+        (IntegrationKey.ANALYTICS, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),  # pack:posthog
         (IntegrationKey.ERROR_REPORTING, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),
     )
     steps = steps_for(settings, results)

@@ -8,9 +8,6 @@ name stops the application from starting.
 
 from __future__ import annotations
 
-import uuid
-from typing import Any
-
 import pytest
 
 from app.bootstrap import build_container
@@ -19,13 +16,11 @@ from app.kernel.infrastructure.observability import (
     PERSONAL_DATA_WORDS,
     AnalyticsEvents,
     NoopAnalytics,
-    PostHogAnalytics,
     _filter,
 )
 from app.kernel.infrastructure.redaction import SENSITIVE_KEYS
 from app.kernel.wiring import Contribution
 from tests.conftest import make_settings
-from tests.stub_server import stub_server
 
 NOTE = {"note_created": frozenset({"source", "length"})}
 
@@ -205,22 +200,3 @@ def test_the_composition_root_registers_what_modules_contribute(monkeypatch: pyt
     )
     with pytest.raises(ValueError, match="already registered"):
         build_container(make_settings())
-
-
-def test_posthog_exports_a_registered_event_and_nothing_else() -> None:
-    events = AnalyticsEvents()
-    events.register(NOTE)
-    with stub_server(lambda request: (200, {"status": 1})) as posthog:
-        analytics = PostHogAnalytics(api_key="phc_test_only", host=posthog.url, events=events)
-        try:
-            analytics.capture(uuid.uuid4(), "note_created", {"source": "api", "title": "Secret plan"})
-            analytics.capture(uuid.uuid4(), "note_deleted", {"source": "api"})
-            assert analytics.flush()
-        finally:
-            analytics.shutdown()
-        sent: list[dict[str, Any]] = [
-            e for r in posthog.requests if r.path.startswith("/batch") for e in r.json()["batch"]
-        ]
-    assert [(e["event"], e["properties"].get("source"), "title" in e["properties"]) for e in sent] == [
-        ("note_created", "api", False)
-    ]

@@ -1,30 +1,36 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-import { act, render } from "@testing-library/react";
-import { createElement } from "react";
+import { act } from "@testing-library/react";
+import { render } from "@testing-library/react"; // pack:posthog
+import { createElement } from "react"; // pack:posthog
 import ts from "typescript";
 
 /**
- * ADR-0005 §15: neither browser SDK reaches a browser while its mode is disabled. posthog-js and the Sentry browser SDK
- * are loaded with import() only when analytics or error reporting is enabled, so the visitors of a deployment that
- * has them off download neither (about 106 KB and 65 KB gzip of the signed-out page's script before this).
+ * ADR-0005 §15: no browser SDK reaches a browser while its mode is disabled. Each telemetry SDK is loaded with
+ * import() only when its mode (analytics, error reporting) is enabled, so the visitors of a deployment that has them
+ * off download none of them (the template's two were about 106 KB and 65 KB gzip of the signed-out page's script
+ * before this).
  *
  * 1. No module that can reach a browser imports either SDK as a value statically: a type-only import is erased,
  *    and an import() becomes a chunk of its own, fetched only when it runs. Two exceptions: the server's
  *    instrumentation, which no module that ships imports, and lib/sentry-browser.ts, the part of the Sentry SDK the
  *    browser calls, which modules load only with import(). An import() of a Sentry package itself is refused: it
  *    bundles all of the SDK. The import() sites are listed, so a new one gets looked at.
- * 2. With both modes disabled, the app's telemetry imports neither module: the browser instrumentation and a
- *    navigation, the analytics provider for a signed-out and a signed-in visitor, and every analytics and
- *    error-reporting function. Once a mode is enabled, its SDK is imported, so the check can fail.
+ * 2. With every mode disabled, the app's telemetry imports no SDK: the browser instrumentation and a navigation,
+ *    every analytics and error-reporting function, and what starts analytics for a signed-out and a signed-in
+ *    visitor. Once a mode is enabled, its SDK is imported, so the check can fail.
  *
  * Both hold without a build. The build's own output was measured once (`local`, the ops report).
  */
 const srcDir = import.meta.dirname;
 
-/** posthog-js and Sentry's packages, with their subpaths. */
-const SDK = /^(?:posthog-js|@sentry\/[^/]+)(?:\/|$)/;
+/** The telemetry SDKs' packages, as patterns: each with its subpaths. */
+const SDK_PACKAGES = [
+  "posthog-js", // pack:posthog
+  "@sentry/[^/]+",
+];
+const SDK = new RegExp(`^(?:${SDK_PACKAGES.join("|")})(?:/|$)`);
 
 type Reference = {
   /** Relative to src, with forward slashes. */
@@ -102,11 +108,11 @@ const SERVER_ONLY = ["instrumentation.ts", "sentry.server.config.ts"];
 const SDK_SURFACE = "lib/sentry-browser.ts";
 
 /**
- * Where posthog-js or the Sentry SDK's surface is imported lazily; each site checks its mode first (part 2). The
- * browser instrumentation starts Sentry through lib/error-reporting.ts, which imports it in one place.
+ * Where a telemetry SDK (the Sentry SDK through its surface) is imported lazily; each site checks its mode first
+ * (part 2). The browser instrumentation starts Sentry through lib/error-reporting.ts, which imports it in one place.
  */
 const LAZY_SITES = [
-  { file: "lib/analytics.ts", specifier: "posthog-js", kind: "lazy" },
+  { file: "lib/analytics.ts", specifier: "posthog-js", kind: "lazy" }, // pack:posthog
   { file: "lib/error-reporting.ts", specifier: "./sentry-browser", kind: "lazy" },
 ];
 
@@ -130,18 +136,18 @@ function importersOf(module: string, sources: { file: string; text: string }[]):
 
 describe("which imports load an SDK", () => {
   it.each([
-    ["a default import", 'import posthog from "posthog-js";', "value"],
+    ["a default import", 'import posthog from "posthog-js";', "value"], // pack:posthog
     ["a namespace import", 'import * as Sentry from "@sentry/nextjs";', "value"],
-    ["named imports marked as types one by one", 'import { type CaptureResult } from "posthog-js";', "value"],
-    ["a bare import", 'import "posthog-js";', "value"],
+    ["named imports marked as types one by one", 'import { type CaptureResult } from "posthog-js";', "value"], // pack:posthog
+    ["a bare import", 'import "posthog-js";', "value"], // pack:posthog
     ["a re-export", 'export { captureException } from "@sentry/nextjs";', "value"],
-    ["require()", 'const sdk = require("posthog-js");', "value"],
+    ["require()", 'const sdk = require("posthog-js");', "value"], // pack:posthog
     ["import = require()", 'import Sentry = require("@sentry/nextjs");', "value"],
-    ["a subpath", 'import { PostHog } from "posthog-js/dist/module.full";', "value"],
+    ["a subpath", 'import { PostHog } from "posthog-js/dist/module.full";', "value"], // pack:posthog
     ["another Sentry package", 'import * as Sentry from "@sentry/browser";', "value"],
     ["an import type", 'import type { ErrorEvent } from "@sentry/nextjs";', "type"],
-    ["an export type", 'export type { CaptureResult } from "posthog-js";', "type"],
-    ["import()", 'const sdk = () => import("posthog-js");', "lazy"],
+    ["an export type", 'export type { CaptureResult } from "posthog-js";', "type"], // pack:posthog
+    ["import()", 'const sdk = () => import("posthog-js");', "lazy"], // pack:posthog
     ["import() written as a template literal", "const sdk = () => import(`@sentry/nextjs`);", "lazy"],
   ])("reads %s", (_case, code, kind) => {
     expect(sdkReferences("lib/probe.ts", code).map((reference) => reference.kind)).toEqual([kind]);
@@ -149,9 +155,9 @@ describe("which imports load an SDK", () => {
 
   it.each([
     ["a type query", 'type Sdk = typeof import("@sentry/nextjs");'],
-    ["a comment", '// import posthog from "posthog-js";'],
-    ["a string", "const text = 'import posthog from \"posthog-js\"';"],
-    ["a package whose name only starts like one", 'import x from "posthog-js-lite-wrapper";'],
+    ["a comment", '// import posthog from "posthog-js";'], // pack:posthog
+    ["a string", "const text = 'import posthog from \"posthog-js\"';"], // pack:posthog
+    ["a package whose name only starts like one", 'import x from "posthog-js-lite-wrapper";'], // pack:posthog
     ["a package of another scope", 'import x from "@sentryish/sdk";'],
   ])("ignores %s", (_case, code) => {
     expect(sdkReferences("lib/probe.ts", code)).toEqual([]);
@@ -218,7 +224,7 @@ describe("the modules that ship (ADR-0005 §15)", () => {
     expect(surface.length).toBeGreaterThan(0);
   });
 
-  it("load posthog-js and the Sentry SDK's surface lazily in these modules only", () => {
+  it("load the telemetry SDKs lazily in these modules only", () => {
     const lazy = [...found, ...importersOf(SDK_SURFACE, tree)].filter(({ kind }) => kind === "lazy");
     expect(lazy.sort((a, b) => a.file.localeCompare(b.file))).toEqual(LAZY_SITES);
   });
@@ -226,11 +232,18 @@ describe("the modules that ship (ADR-0005 §15)", () => {
 
 const env = vi.hoisted(() => ({
   appEnv: "test",
-  analytics: { enabled: false, key: "phc_test", host: "https://ph.invalid" },
+  analytics: { enabled: false, key: "phc_test", host: "https://ph.invalid" }, // pack:posthog
   errorReporting: { enabled: false, dsn: "https://key@o1.ingest.sentry.io/1" },
 }));
 /** How often each SDK's module was loaded: its factory runs at the first import after the mock is registered. */
-const imports = vi.hoisted(() => ({ posthog: 0, sentry: 0 }));
+const imports = vi.hoisted(() => ({
+  posthog: 0, // pack:posthog
+  sentry: 0,
+}));
+
+vi.mock("./lib/env", () => ({ publicEnv: env }));
+// pack:posthog:start
+// The signed-in visitor and the API client of the analytics provider's component.
 const auth = vi.hoisted(() => ({ isLoaded: true, userId: null as string | null }));
 const api = vi.hoisted(() => ({ me: vi.fn(async () => ({ user_id: "internal-a" })) }));
 /**
@@ -243,11 +256,9 @@ const posthog = vi.hoisted(() => ({
   stored: { identified: false, distinctId: "anonymous-id" },
   failingInits: 0,
 }));
-
-vi.mock("./lib/env", () => ({ publicEnv: env }));
 vi.mock("@clerk/nextjs", () => ({ useAuth: () => auth }));
 vi.mock("@/lib/api/use-api", () => ({ useApi: () => ({ me: api.me }) }));
-/** posthog-js and the Sentry SDK, counting each import that runs their module. */
+/** posthog-js, counting each import that runs its module. */
 const posthogModule = vi.hoisted(() => async () => {
   imports.posthog += 1;
   await posthog.opened;
@@ -268,6 +279,9 @@ const posthogModule = vi.hoisted(() => async () => {
   posthog.sdk = sdk;
   return { default: sdk };
 });
+vi.mock("posthog-js", posthogModule);
+// pack:posthog:end
+/** The Sentry SDK, counting each import that runs its module. */
 const sentryModule = vi.hoisted(() => () => {
   imports.sentry += 1;
   return {
@@ -278,7 +292,6 @@ const sentryModule = vi.hoisted(() => () => {
     flush: vi.fn(async () => true),
   };
 });
-vi.mock("posthog-js", posthogModule);
 vi.mock("@sentry/nextjs", sentryModule);
 
 /** Lets every import() and promise that was started settle. */
@@ -287,45 +300,52 @@ const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20))
 beforeEach(() => {
   vi.resetModules();
   // A mocked module outlives vi.resetModules() until it is mocked again, so each test counts its own imports.
-  vi.doMock("posthog-js", posthogModule);
+  vi.doMock("posthog-js", posthogModule); // pack:posthog
   vi.doMock("@sentry/nextjs", sentryModule);
-  imports.posthog = 0;
+  imports.posthog = 0; // pack:posthog
   imports.sentry = 0;
+  env.errorReporting.enabled = false;
+  // pack:posthog:start
   posthog.sdk = undefined;
   posthog.opened = Promise.resolve();
   posthog.stored = { identified: false, distinctId: "anonymous-id" };
   posthog.failingInits = 0;
   api.me.mockReset().mockResolvedValue({ user_id: "internal-a" });
   env.analytics.enabled = false;
-  env.errorReporting.enabled = false;
   auth.isLoaded = true;
   auth.userId = null;
+  // pack:posthog:end
 });
 
 describe("the browser's telemetry", () => {
-  it("imports neither SDK while both modes are disabled", async () => {
+  it("imports no SDK while every mode is disabled", async () => {
     const { onRouterTransitionStart } = await import("./instrumentation-client");
     const analytics = await import("./lib/analytics");
     const errors = await import("./lib/error-reporting");
-    const { AnalyticsProvider } = await import("./lib/analytics-provider");
 
+    onRouterTransitionStart("/dashboard", "push");
+    analytics.track("upgrade_clicked", { plan: "pro_monthly" });
+    errors.reportError(new Error("boom"));
+    await expect(errors.sendTestError()).resolves.toEqual({ status: "disabled" });
+    // pack:posthog:start
+    const { AnalyticsProvider } = await import("./lib/analytics-provider");
     const view = render(createElement(AnalyticsProvider));
     auth.userId = "user_a";
     view.rerender(createElement(AnalyticsProvider));
-    onRouterTransitionStart("/dashboard", "push");
     await analytics.loadAnalytics();
     analytics.startAnalytics();
-    analytics.track("upgrade_clicked", { plan: "pro_monthly" });
     analytics.identify("internal-a");
     analytics.resetAnalytics();
     analytics.flushPendingEvents();
     expect(analytics.sendTestEvent()).toBe("disabled");
-    errors.reportError(new Error("boom"));
-    await expect(errors.sendTestError()).resolves.toEqual({ status: "disabled" });
+    // pack:posthog:end
     await settle();
 
-    expect(imports).toEqual({ posthog: 0, sentry: 0 });
-    view.unmount();
+    expect(imports).toEqual({
+      posthog: 0, // pack:posthog
+      sentry: 0,
+    });
+    view.unmount(); // pack:posthog
   });
 
   it("imports the Sentry SDK, and only it, once error reporting is enabled", async () => {
@@ -333,9 +353,32 @@ describe("the browser's telemetry", () => {
     await import("./instrumentation-client");
     await vi.waitFor(() => expect(imports.sentry).toBe(1));
     await settle();
-    expect(imports.posthog).toBe(0);
+    expect(imports.posthog).toBe(0); // pack:posthog
   });
 
+  it("listens for no early errors while error reporting is disabled", async () => {
+    const added = vi.spyOn(window, "addEventListener");
+    const errorListeners = () =>
+      added.mock.calls
+        .map(([type]) => type)
+        .filter((type) => type === "error" || type === "unhandledrejection");
+    try {
+      await import("./instrumentation-client");
+      expect(errorListeners()).toEqual([]);
+
+      // Not vacuous: with error reporting enabled, the same import listens for both until the SDK has started.
+      env.errorReporting.enabled = true;
+      vi.resetModules();
+      vi.doMock("@sentry/nextjs", sentryModule);
+      await import("./instrumentation-client");
+      expect(errorListeners().sort()).toEqual(["error", "unhandledrejection"]);
+      await settle();
+    } finally {
+      added.mockRestore();
+    }
+  });
+
+  // pack:posthog:start
   it("imports posthog-js, and only it, once analytics is enabled: while Clerk loads, starting it once loaded", async () => {
     env.analytics.enabled = true;
     auth.isLoaded = false;
@@ -349,7 +392,10 @@ describe("the browser's telemetry", () => {
     auth.isLoaded = true;
     view.rerender(createElement(AnalyticsProvider));
     await vi.waitFor(() => expect(posthog.sdk?.init).toHaveBeenCalledOnce());
-    expect(imports).toEqual({ posthog: 1, sentry: 0 });
+    expect(imports).toEqual({
+      posthog: 1,
+      sentry: 0,
+    });
     view.unmount();
   });
 
@@ -437,28 +483,6 @@ describe("the browser's telemetry", () => {
     view.unmount();
   });
 
-  it("listens for no early errors while error reporting is disabled", async () => {
-    const added = vi.spyOn(window, "addEventListener");
-    const errorListeners = () =>
-      added.mock.calls
-        .map(([type]) => type)
-        .filter((type) => type === "error" || type === "unhandledrejection");
-    try {
-      await import("./instrumentation-client");
-      expect(errorListeners()).toEqual([]);
-
-      // Not vacuous: with error reporting enabled, the same import listens for both until the SDK has started.
-      env.errorReporting.enabled = true;
-      vi.resetModules();
-      vi.doMock("@sentry/nextjs", sentryModule);
-      await import("./instrumentation-client");
-      expect(errorListeners().sort()).toEqual(["error", "unhandledrejection"]);
-      await settle();
-    } finally {
-      added.mockRestore();
-    }
-  });
-
   it("starts posthog-js only once identity can be settled with it, never for a state left while it loaded", async () => {
     env.analytics.enabled = true;
     // A returning visitor: PostHog restores their own identity from storage.
@@ -486,4 +510,5 @@ describe("the browser's telemetry", () => {
     expect(posthog.sdk?.reset).not.toHaveBeenCalled();
     view.unmount();
   });
+  // pack:posthog:end
 });

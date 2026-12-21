@@ -9,7 +9,7 @@ vi.mock("@clerk/nextjs", () => ({
   useAuth: () => ({ isLoaded: true, isSignedIn: true, sessionId: "sess_1" }),
   useOrganization: () => ({ organization: null }),
 }));
-vi.mock("@/lib/analytics", () => ({ analyticsEnabled: () => false, sendTestEvent: vi.fn() }));
+vi.mock("@/lib/analytics", () => ({ analyticsEnabled: () => false, sendTestEvent: vi.fn() })); // pack:posthog
 vi.mock("@/lib/error-reporting", () => ({ errorReportingEnabled: () => true, sendTestError: vi.fn() }));
 
 const sent: TestErrorResult = { status: "sent", eventId: "evt_123", flushed: true };

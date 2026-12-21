@@ -299,7 +299,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument(
         "--send-test-events",
         action="store_true",
-        help="Also send one PostHog event and one Sentry issue (sandbox projects only)",
+        help="Also send one test event to each integration in sandbox mode (sandbox projects only)",
     )
     p.set_defaults(func=cmd_diagnose)
 

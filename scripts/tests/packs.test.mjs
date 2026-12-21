@@ -311,6 +311,72 @@ test("mcp's identifiers match its module, settings, agent-tool machinery and nam
   }
 });
 
+test("posthog's identifiers match PostHog, its settings, adapter, loader and probe, and never the analytics port or its events", () => {
+  const posthog = PACKS.find((p) => p.name === "posthog").identifiers;
+  for (const hit of [
+    "from posthog import Posthog",
+    '  "posthog>=7.68,<8",',
+    "class PostHogAnalytics:",
+    "PostHog's /flags request",
+    "the PostHog hosts' scripts",
+    "NEXT_PUBLIC_POSTHOG_KEY=",
+    "POSTHOG_PROJECT_API_KEY",
+    'export const DEFAULT_POSTHOG_HOST = "https://us.i.posthog.com";',
+    'import type { CaptureResult, PostHog, Properties } from "posthog-js";',
+    "a link with a `#__posthog=` state",
+    "ANALYTICS_MODE=disabled",
+    "    analytics_mode: Mode = Mode.DISABLED",
+    "      NEXT_PUBLIC_ANALYTICS_ENABLED: String(env.analytics.enabled),",
+    "  return publicEnv.analytics.enabled;",
+    '    IntegrationKey.ANALYTICS: "one PostHog event",',
+    "            AnalyticsProbe(describe_analytics(self.settings), self.kernel.analytics),",
+    'import { AnalyticsProvider } from "@/lib/analytics-provider";',
+    "        <AnalyticsProvider />",
+    'import { analyticsEnabled, sendTestEvent } from "@/lib/analytics";',
+    "    await analytics.loadAnalytics();",
+    "    analytics.startAnalytics();",
+    "    analytics.resetAnalytics();",
+    "    analytics.flushPendingEvents();",
+    "discardPendingEvents();",
+    "| `analytics_export_failed` | WARNING |",
+    "`analytics_send_unconfirmed`, `analytics_flush_failed`",
+    'logger.warning("analytics_capture_failed")',
+    '      ANALYTICS_MODE: "phc_CANARYpasted_into_the_wrong_field",',
+    'api_key="phc_test"',
+    "--selection no-posthog",
+    "apps/api/tests/unit/test_posthog_analytics.py",
+  ]) {
+    assert.match(hit, posthog, hit);
+  }
+  for (const miss of [
+    // The analytics port, its allowlist and its events stay in every app: without PostHog they go nowhere.
+    'import { track } from "@/lib/analytics";',
+    '    track("upgrade_clicked", { plan });',
+    "export const ANALYTICS_EVENTS = {",
+    "export type AnalyticsEvent = keyof typeof ANALYTICS_EVENTS;",
+    "export function filterProperties<E extends AnalyticsEvent>(",
+    "    analytics_events = AnalyticsEvents()",
+    "class NoopAnalytics:",
+    "from app.kernel.ports import Analytics",
+    "ANALYTICS_ALLOWLIST: Mapping[str, frozenset[str]] = {",
+    '    "integration_test_sent": frozenset({"source"}),',
+    'logger.warning("analytics_event_not_allowlisted", extra={"analytics_event": event})',
+    "analytics_events: Mapping[str, frozenset[str]] = field(default_factory=dict)",
+    "        closing.run(self.kernel.analytics.shutdown)",
+    '        logger.warning("telemetry_flush_failed", extra={"service": "analytics"})',
+    "### Adding an analytics event",
+    "Product analytics",
+    "pnpm init-template --with stripe,analytics",
+    "IntegrationKey.ERROR_REPORTING",
+    "env.errorReporting.enabled",
+    // Words that only start like a PostHog key.
+    "phone_number",
+    "PHASE_PRODUCTION_BUILD",
+  ]) {
+    assert.doesNotMatch(miss, posthog, miss);
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------- selection
 
 test("resolveSelection without a value keeps every public pack", () => {

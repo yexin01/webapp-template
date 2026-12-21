@@ -19,7 +19,8 @@
  * environment in. Browser code uses the public half, env.ts.
  */
 import { clerkFrontendApiOrigin } from "./csp";
-import { DEFAULT_POSTHOG_HOST, isAppEnv, type AppEnv } from "./env";
+import { DEFAULT_POSTHOG_HOST } from "./env"; // pack:posthog
+import { isAppEnv, type AppEnv } from "./env";
 
 /** Server-only variables the web app reads. next.config.ts loads only these and NEXT_PUBLIC_* from the root .env. */
 export const SERVER_VARIABLES = [
@@ -29,7 +30,7 @@ export const SERVER_VARIABLES = [
   "CLERK_AUTHORIZED_PARTIES",
   "API_ORIGIN",
   "NEXT_DEV_MCP_ENABLED",
-  "ANALYTICS_MODE",
+  "ANALYTICS_MODE", // pack:posthog
   "ERROR_REPORTING_MODE",
   "SENTRY_TRACES_SAMPLE_RATE",
   "CLERK_SECRET_KEY",
@@ -76,7 +77,7 @@ export type ServerEnv = Readonly<{
    * `next start` never serve it.
    */
   devMcpServer: boolean;
-  analytics: Readonly<{ mode: TelemetryMode; enabled: boolean; host: string }>;
+  analytics: Readonly<{ mode: TelemetryMode; enabled: boolean; host: string }>; // pack:posthog
   errorReporting: Readonly<{ mode: TelemetryMode; enabled: boolean; dsn: string; tracesSampleRate: number }>;
 }>;
 
@@ -342,6 +343,7 @@ function clerkProblems(source: (name: string) => string | undefined, appEnv: App
   return problems;
 }
 
+// pack:posthog:start
 /**
  * PostHog's project token (phc_...) is public and ships in every browser bundle, whatever
  * ANALYTICS_MODE says. Its personal, secret, and OAuth keys give account access and must never
@@ -356,6 +358,7 @@ function posthogKeyProblems(key: string | undefined): string[] {
   }
   return /^phc_\S+$/.test(key) ? [] : ["NEXT_PUBLIC_POSTHOG_KEY must be a PostHog project token (phc_...)"];
 }
+// pack:posthog:end
 
 /**
  * Reads and validates the web app's configuration. Throws a ConfigError that
@@ -406,6 +409,7 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
   if (rawDevMcp !== "true" && rawDevMcp !== "false")
     problems.push("NEXT_DEV_MCP_ENABLED must be true or false");
 
+  // pack:posthog:start
   const analyticsMode = telemetryMode("ANALYTICS_MODE", source("ANALYTICS_MODE"), appEnv, problems);
   const analyticsEnabled = analyticsMode !== "disabled";
   if (analyticsEnabled && !source("NEXT_PUBLIC_POSTHOG_KEY")) {
@@ -414,6 +418,7 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
   problems.push(...posthogKeyProblems(source("NEXT_PUBLIC_POSTHOG_KEY")));
   const posthogHost = source("NEXT_PUBLIC_POSTHOG_HOST") ?? DEFAULT_POSTHOG_HOST;
   if (!isHttpUrl(posthogHost)) problems.push("NEXT_PUBLIC_POSTHOG_HOST must be an absolute http(s) URL");
+  // pack:posthog:end
 
   const errorReportingMode = telemetryMode(
     "ERROR_REPORTING_MODE",
@@ -444,7 +449,7 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
     clerkJwtKey: clerkJwtKey(source),
     stripeCustomDomain,
     devMcpServer: rawDevMcp === "true",
-    analytics: Object.freeze({ mode: analyticsMode, enabled: analyticsEnabled, host: posthogHost }),
+    analytics: Object.freeze({ mode: analyticsMode, enabled: analyticsEnabled, host: posthogHost }), // pack:posthog
     errorReporting: Object.freeze({
       mode: errorReportingMode,
       enabled: errorReportingEnabled,

@@ -172,9 +172,9 @@ describe("integrations panel", () => {
 
   it("reports disabled browser telemetry as skipped", async () => {
     render(<IntegrationsPanel />);
-    await userEvent.click(await screen.findByRole("button", { name: "Send test event" }));
-    expect(within(card("PostHog (browser)")).getByText("Skipped")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Send test error" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Send test event" })); // pack:posthog
+    expect(within(card("PostHog (browser)")).getByText("Skipped")).toBeInTheDocument(); // pack:posthog
+    await userEvent.click(await screen.findByRole("button", { name: "Send test error" }));
     expect(await within(card("Sentry (browser)")).findByText("Skipped")).toBeInTheDocument();
   });
 });
@@ -438,15 +438,20 @@ describe("integrations panel keyboard focus while a check runs", () => {
     api.runIntegrationCheck.mockImplementation((key) =>
       key === "database" ? first.promise : Promise.resolve(result(key)),
     );
-    render(<IntegrationsPanel />);
+    render(
+      <>
+        <IntegrationsPanel />
+        <button type="button">Elsewhere</button>
+      </>,
+    );
     await userEvent.click(await screen.findByRole("button", { name: "Run all server checks" }));
-    const sendEvent = screen.getByRole("button", { name: "Send test event" });
-    await userEvent.click(sendEvent);
-    expect(sendEvent).toHaveFocus();
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    await userEvent.click(elsewhere);
+    expect(elsewhere).toHaveFocus();
 
     await act(async () => first.resolve(result("database")));
     await waitFor(() => expect(screen.getByRole("button", { name: "Run all server checks" })).toBeEnabled());
-    expect(sendEvent).toHaveFocus();
+    expect(elsewhere).toHaveFocus();
   });
 });
 
