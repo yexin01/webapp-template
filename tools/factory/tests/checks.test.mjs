@@ -9,7 +9,7 @@ import { LockBusyError, acquireLock, readLock } from "../lib/locks.mjs";
 import { isHeavy, listChecks, passingCheckFor, runCheck } from "../lib/checks.mjs";
 import { readJson } from "../lib/store.mjs";
 import { commitAll, gitEnv } from "./helpers/git.mjs";
-import { exited, groupExists, processes, until } from "./helpers/proc.mjs";
+import { exited, groupExists, heartbeat, processes, until } from "./helpers/proc.mjs";
 import { FIXED, FIXED_ISO, makeCheckout } from "./helpers/repo.mjs";
 import { tempDir } from "./helpers/tmp.mjs";
 
@@ -289,14 +289,11 @@ test("a check past its timeout is stopped and recorded as timeout", async (t) =>
   assert.deepEqual(readJson(path.join(runDir, "checks", "1-quick.json")), record);
 });
 
-/** A shell command that appends to `file` every 20 ms, as a background job of its own. */
-const heartbeat = (file) => `( while true; do printf x >> "${file}"; sleep 0.02; done ) &`;
-
 test("what a command left running in its process group is stopped with it", async (t) => {
   const { wt, runDir } = fixture(t);
   const beat = path.join(wt, "..", "beat");
   // a background job that keeps running, and a shell that waits for it
-  const record = await runCheck({ command: `${heartbeat(beat)} wait`, kind: "quick", cwd: wt, runDir, env, timeoutMs: 500 });
+  const record = await runCheck({ command: `${heartbeat(beat)} & wait`, kind: "quick", cwd: wt, runDir, env, timeoutMs: 500 });
   assert.equal(record.status, "timeout");
   const size = statSync(beat).size;
   assert.ok(size > 0, "the background job ran");
@@ -307,7 +304,7 @@ test("what a command left running in its process group is stopped with it", asyn
 test("a command that ignores SIGTERM is killed after the grace period, with what it left running", async (t) => {
   const { wt, runDir } = fixture(t);
   const beat = path.join(wt, "..", "beat");
-  const record = await runCheck({ command: `trap '' TERM; ${heartbeat(beat)} wait`, kind: "quick", cwd: wt, runDir, env, timeoutMs: 400, killGraceMs: 300 });
+  const record = await runCheck({ command: `trap '' TERM; ${heartbeat(beat)} & wait`, kind: "quick", cwd: wt, runDir, env, timeoutMs: 400, killGraceMs: 300 });
   assert.equal(record.status, "timeout");
   assert.equal(record.signal, "SIGKILL");
   assert.equal(record.exitCode, null);
@@ -430,6 +427,66 @@ test("a check is recorded only when its whole process group has ended, a job tha
   const size = statSync(beat).size;
   await sleep(300);
   assert.equal(statSync(beat).size, size, "nothing of the check runs any more");
+});
+
+test("what a command leaves running is stopped before the check is recorded, and the status is the shell's own", async (t) => {
+  const { wt, runDir } = fixture(t);
+  const root = path.join(wt, "..");
+  const beat = path.join(root, "beat");
+  const late = path.join(root, "late");
+  const pass = await runCheck({ command: `${heartbeat(beat)} & ( sleep 0.5; echo late >> "${late}" ) & while [ ! -s "${beat}" ]; do sleep 0.01; done; echo done`, kind: "quick", cwd: wt, runDir, env });
+  assert.equal(pass.status, "pass", "a check is its command");
+  assert.equal(pass.exitCode, 0);
+  assert.equal(pass.tail, "done");
+  assert.ok(statSync(beat).size > 0, "the job ran");
+  const size = statSync(beat).size;
+  await sleep(800);
+  assert.equal(statSync(beat).size, size, "the job is gone");
+  assert.equal(existsSync(late), false, "and so is the job that was to write later");
+  assert.equal(readFileSync(pass.logPath, "utf8"), "done\n", "the log has nothing that came after the record");
+
+  const fail = await runCheck({ command: `${heartbeat(beat)} & while [ ! -s "${beat}" ]; do sleep 0.01; done; exit 3`, kind: "quick", cwd: wt, runDir, env });
+  assert.equal(fail.status, "fail");
+  assert.equal(fail.exitCode, 3);
+  const after = statSync(beat).size;
+  await sleep(200);
+  assert.equal(statSync(beat).size, after, "also after a failure");
+});
+
+test("a heavy check keeps the heavy lock until what it left running is gone", async (t) => {
+  const { wt, runDir, home } = fixture(t);
+  const beat = path.join(wt, "..", "beat");
+  const started = path.join(wt, "..", "started");
+  let recorded = null;
+  // the shell is done at once; the job it leaves ignores SIGTERM, so it is killed only after the grace period
+  const running = runCheck({
+    command: `${heartbeat(beat, { ignoreTerm: true })} & while [ ! -s "${beat}" ]; do sleep 0.01; done; echo started > "${started}"; echo done`,
+    kind: "full",
+    cwd: wt,
+    runDir,
+    env,
+    heavy: true,
+    home,
+    purpose: "20261221-x:verify",
+    killGraceMs: 1200,
+  }).then((record) => (recorded = record));
+  await until(() => existsSync(started));
+  await sleep(500);
+  assert.equal(recorded, null, "the record waits for the job");
+  assert.equal(readLock({ home, name: "heavy" })?.purpose, "20261221-x:verify", "the lock is still held");
+  await assert.rejects(acquireLock({ home, name: "heavy", purpose: "the next heavy check" }), LockBusyError);
+  const during = statSync(beat).size;
+  await sleep(100);
+  assert.ok(statSync(beat).size > during, "the job is still running");
+
+  await running;
+  assert.equal(recorded.status, "pass");
+  assert.equal(recorded.tail, "done");
+  assert.ok(recorded.durationMs >= 1000, `the grace period was waited for: ${recorded.durationMs} ms`);
+  const size = statSync(beat).size;
+  await sleep(300);
+  assert.equal(statSync(beat).size, size, "no process of the check outlives its record");
+  assert.equal(readLock({ home, name: "heavy" }), null, "the lock is given back after the group is gone");
 });
 
 test("no signal handler stays installed after a check, whichever way it ended", async (t) => {

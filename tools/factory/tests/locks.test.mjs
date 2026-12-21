@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -11,7 +11,7 @@ import { LockBusyError, acquireLock, readBootId, readLock, readMachineId, withLo
 import { homeLayout } from "../lib/paths.mjs";
 import { runCli } from "./helpers/cli.mjs";
 import { gitEnv } from "./helpers/git.mjs";
-import { exited, groupExists, processes, until } from "./helpers/proc.mjs";
+import { exited, groupExists, heartbeat, processes, until } from "./helpers/proc.mjs";
 import { tempDir } from "./helpers/tmp.mjs";
 
 const LOCKS_MODULE = fileURLToPath(new URL("../lib/locks.mjs", import.meta.url));
@@ -422,6 +422,45 @@ test("a command that answers the signal by exiting with a code of its own still 
   } finally {
     procs.cleanup();
   }
+});
+
+test("factory lock returns only when what its command left running is gone, then gives the lock back", async (t) => {
+  const home = homeIn(t);
+  const root = tempDir(t);
+  for (const [name, script] of [
+    ["a job that holds the output", (beat) => `${heartbeat(beat)} & while [ ! -s "${beat}" ]; do sleep 0.01; done`],
+    ["a job that redirects its output", (beat) => `${heartbeat(beat)} > /dev/null 2>&1 & while [ ! -s "${beat}" ]; do sleep 0.01; done; echo out`],
+  ]) {
+    const beat = path.join(root, `beat-${name.length}`);
+    const r = await lockCli(home, ["--", "sh", "-c", script(beat)]);
+    assert.equal(r.code, 0, `${name}: ${r.stderr}`);
+    assert.ok(statSync(beat).size > 0, `${name}: the job ran`);
+    assert.equal(readLock({ home, name: "heavy" }), null, `${name}: the lock is given back`);
+    const size = statSync(beat).size;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(statSync(beat).size, size, `${name}: the job is gone`);
+  }
+  const failed = await lockCli(home, ["--", "sh", "-c", `${heartbeat(path.join(root, "beat-3"))} & exit 4`]);
+  assert.equal(failed.code, 4, "the command's own status");
+});
+
+test("with a machine id missing on either side, the host name places the holder", async (t) => {
+  const home = homeIn(t);
+  const ours = { machineId: () => "machine-a", bootId: () => "boot-1" };
+  const none = { machineId: () => null, bootId: () => "boot-1" };
+  // the holder has no machine id: placed by its host name, whatever ours is
+  plantLock(home, "holder-bare-elsewhere", { host: "another-host.invalid", pid: deadPid() });
+  await assert.rejects(acquireLock({ home, name: "holder-bare-elsewhere", purpose: "x", ...ours }), LockBusyError);
+  plantLock(home, "holder-bare-here", { host: hostname(), pid: deadPid() });
+  await (await acquireLock({ home, name: "holder-bare-here", purpose: "x", ...ours })).release();
+  // we have no machine id: the holder's, whatever it is, is not compared, and the host name decides
+  plantLock(home, "ours-missing-elsewhere", { machine: "machine-a", host: "another-host.invalid", pid: deadPid() });
+  await assert.rejects(acquireLock({ home, name: "ours-missing-elsewhere", purpose: "x", ...none }), LockBusyError);
+  plantLock(home, "ours-missing-here", { machine: "machine-b", host: hostname(), pid: deadPid() });
+  const taken = await acquireLock({ home, name: "ours-missing-here", purpose: "x", ...none });
+  assert.equal(readLock({ home, name: "ours-missing-here" }).machine, null, "the record says the machine id was not known");
+  assert.equal(entries(home).filter((entry) => entry.startsWith("ours-missing-here.lock.stale-")).length, 1);
+  await taken.release();
 });
 
 test("factory lock holds its lock until a command that ignores the signal is killed", async (t) => {

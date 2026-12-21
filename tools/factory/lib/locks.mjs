@@ -129,10 +129,11 @@ const isPid = (value) => Number.isInteger(value) && value > 0;
 /**
  * What can be said of the holder in an owner record: "stale" (gone: its machine booted since, or neither it nor a
  * process it started is running), "alive", or "unknown" (on another machine, or a record that says too little).
- * `here` is `{machine, boot}` of this machine. A record without a machine id is placed by its host name.
+ * `here` is `{machine, boot}` of this machine. When either side has no machine id, the holder is placed by its host
+ * name.
  */
 function judge(holder, { machine, boot: bootNow }, isAlive) {
-  const here = typeof holder.machine === "string" ? holder.machine === machine : holder.host === hostname();
+  const here = typeof holder.machine === "string" && typeof machine === "string" ? holder.machine === machine : holder.host === hostname();
   if (!here) return "unknown";
   if (typeof holder.boot === "string" && bootNow !== null && holder.boot !== bootNow) return "stale";
   const children = holder.children ?? [];

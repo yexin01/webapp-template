@@ -17,6 +17,7 @@ import { performance } from "node:perf_hooks";
 import { FactoryError } from "./cli.mjs";
 import { GitError, changedFiles, headOf, isDirty } from "./git.mjs";
 import { acquireLock } from "./locks.mjs";
+import { KILL_GRACE_MS, superviseGroup } from "./proc.mjs";
 import { readJson, writeJsonAtomic } from "./store.mjs";
 
 /** The lock that one heavy check at a time holds. */
@@ -27,20 +28,12 @@ const TAIL_LINES = 60;
 const MAX_TAIL_CHARS = 64 * 1024;
 /** How much of the end of a log is read to find those lines. */
 const TAIL_READ_BYTES = 1024 * 1024;
-/** How long a command that was told to stop may take, before it is killed. */
-export const KILL_GRACE_MS = 10_000;
-/** The signals that are passed on to a running command: the ones that end a session, or ask a process to stop. */
-const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
-/** The longest delay `setTimeout` takes; a longer one fires at once. */
-const MAX_TIMER_MS = 2 ** 31 - 1;
 /** What a check's kind may be: it becomes part of a file name. */
 const KIND = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 /** The files of `checks/` that are records: `<n>-<kind>.json`. */
 const RECORD_FILE = /^(\d+)-([A-Za-z0-9][A-Za-z0-9_-]*)\.json$/;
 /** A full object name (SHA-1 or SHA-256): what `headOf` returns, and the only thing a record's `head` may be. */
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Whether `command` is one of the heavy ones: `patterns` are exact commands, or commands that end in `*`, which
@@ -113,62 +106,10 @@ function tailOf(file) {
   return tail.length > MAX_TAIL_CHARS ? tail.slice(-MAX_TAIL_CHARS) : tail;
 }
 
-/** Sends `signal` to the process group that `pid` leads; a group that is gone is not an error. */
-export function signalGroup(pid, signal) {
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    // gone already, or not ours to signal: the loop that waits for the group looks again
-  }
-}
-
-/** Whether the process group led by `pid` has a process (one that ended and is not yet reaped counts). */
-function groupExists(pid) {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    return error.code !== "ESRCH";
-  }
-}
-
-/** Sends `signal` (SIGTERM by default) to the group, and kills what is left of it with SIGKILL after `graceMs`. */
-async function stopGroup(pid, graceMs, signal = "SIGTERM") {
-  signalGroup(pid, signal);
-  const deadline = performance.now() + graceMs;
-  while (groupExists(pid) && performance.now() < deadline) await delay(25);
-  if (groupExists(pid)) signalGroup(pid, "SIGKILL");
-}
-
 /**
- * From now until `dispose()`, a SIGINT, SIGTERM or SIGHUP that this process gets is sent on to the process group
- * `pid` leads (a command that runs detached from the terminal would not get it otherwise), which is then given
- * `graceMs` to end before it is killed. `received` is the first of those signals, and `pending` resolves when the
- * group has been stopped; a later signal is passed on too.
- */
-export function forwardSignals(pid, graceMs) {
-  const watch = { received: null, pending: null };
-  const handlers = FORWARDED_SIGNALS.map((signal) => {
-    const handler = () => {
-      if (watch.received !== null) return signalGroup(pid, signal);
-      watch.received = signal;
-      watch.pending = stopGroup(pid, graceMs, signal);
-    };
-    process.on(signal, handler);
-    return [signal, handler];
-  });
-  watch.dispose = () => {
-    for (const [signal, handler] of handlers) process.off(signal, handler);
-  };
-  return watch;
-}
-
-/**
- * Runs `sh -c <command>` in its own process group, with stdout and stderr both going to `fd` (the one open file, so
- * their lines stay in order and a process the command leaves running cannot hold the check open). `onSpawn(pid)`
- * is called as soon as the shell exists. At `timeoutMs` the group is stopped (see `stopGroup`), and so it is by a
- * signal this process gets (see `forwardSignals`). Resolves to `{exitCode, signal, timedOut, forwarded}` when the
- * shell has ended and, after either, the group with it.
+ * Starts `sh -c <command>` in its own process group, with stdout and stderr both going to `fd` (the one open file, so
+ * their lines stay in order), and supervises it (see `superviseGroup`): the result is `{exitCode, signal, timedOut,
+ * forwarded}`, and nothing of the command is left running when it comes.
  */
 async function runShell({ command, cwd, env, fd, timeoutMs, killGraceMs, onSpawn }) {
   let child;
@@ -177,38 +118,7 @@ async function runShell({ command, cwd, env, fd, timeoutMs, killGraceMs, onSpawn
   } finally {
     closeSync(fd); // the shell has its own copy
   }
-  const ended = new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", (exitCode, signal) => resolve({ exitCode, signal }));
-  });
-  const watch = child.pid === undefined ? null : forwardSignals(child.pid, killGraceMs);
-  let timedOut = false;
-  let stopping = null;
-  const timer =
-    timeoutMs === undefined
-      ? null
-      : setTimeout(() => {
-          if (child.exitCode !== null || child.signalCode !== null || watch?.received) return;
-          timedOut = true;
-          stopping = stopGroup(child.pid, killGraceMs);
-        }, Math.min(timeoutMs, MAX_TIMER_MS));
-  try {
-    if (child.pid !== undefined) {
-      try {
-        onSpawn?.(child.pid);
-      } catch (error) {
-        signalGroup(child.pid, "SIGKILL"); // a check that cannot be recorded as running must not run
-        throw error;
-      }
-    }
-    const { exitCode, signal } = await ended;
-    await stopping;
-    await watch?.pending;
-    return { exitCode, signal, timedOut, forwarded: watch?.received ?? null };
-  } finally {
-    clearTimeout(timer);
-    watch?.dispose();
-  }
+  return superviseGroup({ child, graceMs: killGraceMs, timeoutMs, onSpawn });
 }
 
 /** The arguments of `runCheck`, checked: a check that cannot be recorded exactly is not run. */
@@ -242,7 +152,9 @@ function validate({ command, cwd, runDir, kind, timeoutMs, heavy, home }) {
  * `timeoutMs` (none by default) stops the command with SIGTERM, and with SIGKILL `killGraceMs` later (10 s) if
  * anything of its process group is still there. So does a SIGINT, SIGTERM or SIGHUP that this process gets while
  * the command runs: it is sent on to the command's process group, the record is made when the group has ended,
- * and the lock is given back after; what the process does next is for the caller to decide. A `heavy` check first takes the `heavy` lock (`home` is the data
+ * and the lock is given back after; what the process does next is for the caller to decide. What the command
+ * leaves running when it ends is stopped too (SIGTERM, SIGKILL after the grace period) before the record is made:
+ * the status is the shell's own, and nothing of the check outlives its record or the heavy lock. A `heavy` check first takes the `heavy` lock (`home` is the data
  * directory, `purpose` what the next one to ask is told) and waits for it up to `lockWaitMs` (default: `timeoutMs`,
  * else not at all, polling every `lockPollMs`); a lock that stays busy is a LockBusyError and no record. The
  * command's pid is recorded in the lock, so that the lock stays held if this process dies and the command goes on.

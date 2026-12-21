@@ -2,9 +2,9 @@ import { spawn } from "node:child_process";
 import { constants as osConstants } from "node:os";
 
 import { FactoryError, UsageError, command } from "../cli.mjs";
-import { KILL_GRACE_MS, forwardSignals, signalGroup } from "../checks.mjs";
 import { withLock } from "../locks.mjs";
 import { assertUsableHome, factoryHome } from "../paths.mjs";
+import { KILL_GRACE_MS, superviseGroup } from "../proc.mjs";
 
 /** How often a command that waits for a lock looks at it again. */
 const POLL_MS = 250;
@@ -20,35 +20,22 @@ function waitSeconds(text) {
 
 /**
  * Runs `argv` (a program and its arguments; no shell) in the folder and with the environment of the call, its output
- * going to the call's streams, and records its pid in the lock `held`. The command runs in a process group of its own, and a
- * SIGINT, SIGTERM or SIGHUP that this process gets is sent on to that group (see `forwardSignals`). Resolves to the
- * exit status the way a shell reports it: the command's, or 128 plus the number of the signal that ended it, or of
- * the one that was passed on.
+ * going to the call's streams, and records its pid in the lock `held`. The command runs in a process group of its
+ * own, supervised (see `superviseGroup`): a SIGINT, SIGTERM or SIGHUP that this process gets is sent on to the
+ * group, and what the command leaves running is stopped when it ends. Resolves to the exit status the way a shell
+ * reports it: the command's, or 128 plus the number of the signal that ended it, or of the one that was passed on.
  */
 async function runCommand(argv, { io, env, cwd }, held) {
   const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   child.stdout.setEncoding("utf8").on("data", (chunk) => io.stdout.write(chunk));
   child.stderr.setEncoding("utf8").on("data", (chunk) => io.stderr.write(chunk));
-  const ended = new Promise((resolve, reject) => {
-    child.once("error", (error) => reject(new FactoryError(`cannot run ${JSON.stringify(argv[0])}: ${error.message}`)));
-    child.once("close", (code, signal) => resolve({ code, signal }));
-  });
-  const watch = child.pid === undefined ? null : forwardSignals(child.pid, KILL_GRACE_MS);
   try {
-    if (child.pid !== undefined) {
-      try {
-        held.addChild(child.pid);
-      } catch (error) {
-        signalGroup(child.pid, "SIGKILL");
-        throw error;
-      }
-    }
-    const { code, signal } = await ended;
-    await watch?.pending;
-    if (watch?.received) return 128 + osConstants.signals[watch.received];
-    return signal === null ? code : 128 + osConstants.signals[signal];
-  } finally {
-    watch?.dispose();
+    const { exitCode, signal, forwarded } = await superviseGroup({ child, graceMs: KILL_GRACE_MS, onSpawn: (pid) => held.addChild(pid) });
+    if (forwarded !== null) return 128 + osConstants.signals[forwarded];
+    return signal === null ? exitCode : 128 + osConstants.signals[signal];
+  } catch (error) {
+    if (child.pid === undefined) throw new FactoryError(`cannot run ${JSON.stringify(argv[0])}: ${error.message}`);
+    throw error;
   }
 }
 

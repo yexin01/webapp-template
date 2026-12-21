@@ -48,3 +48,10 @@ export function processes() {
     },
   };
 }
+
+/**
+ * A shell subshell (to be put in the background with `&`) that appends to `file` every 20 ms: a job that keeps running
+ * until it is stopped, and whose writes show whether it is. With `ignoreTerm` it ignores SIGTERM.
+ */
+export const heartbeat = (file, { ignoreTerm = false } = {}) =>
+  `( ${ignoreTerm ? "trap '' TERM; " : ""}while true; do printf x >> "${file}"; sleep 0.02; done )`;
