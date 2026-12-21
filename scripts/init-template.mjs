@@ -27,12 +27,14 @@
  *
  * The template's own records are not the adopter's: unless
  * `--keep-template-material` is given, the first run also removes the DEC-001
- * deployment proof (proofs/), the integration notes (docs-notes/), and the
- * template's evidence files (dev-docs/evidence/, which then holds only a README
- * for the adopter's own); replaces AGENTS.md with a neutral version that keeps the
- * engineering rules but not the template owner's open-decisions regime; adds a
- * banner to the specification, which stays as inherited reference with the ADRs;
- * drops prose wrapped in template-only markers from the Markdown files; and
+ * deployment proof (proofs/), the integration notes (docs-notes/), the
+ * factory (tools/factory/ and .claude-plugin/, then tools/ if nothing else is
+ * left in it), and the template's evidence files (dev-docs/evidence/, which
+ * then holds only a README for the adopter's own); replaces AGENTS.md with a
+ * neutral version that keeps the engineering rules but not the template
+ * owner's open-decisions regime; adds a banner to the specification, which
+ * stays as inherited reference with the ADRs; drops prose wrapped in
+ * template-only markers from the Markdown files; and
  * turns links to the removed files into plain text. A copy that has finished
  * initializing is not touched again, so the adopter's later edits stay.
  */
@@ -45,6 +47,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -224,6 +227,23 @@ if (initialized && composeName === undefined) {
 
 /** Files and folders the adopter's copy drops (repository-relative), computed before anything is removed. */
 const removals = [];
+/** The folders above `rel`, nearest first, up to but not including the project folder. */
+function parentFolders(rel) {
+  const parents = [];
+  for (let dir = path.dirname(rel); dir !== "."; dir = path.dirname(dir)) parents.push(dir);
+  return parents;
+}
+/** Removes the folders above a removed path while they are empty (tools/ once tools/factory is gone). */
+function removeEmptyParents(rel) {
+  for (const dir of parentFolders(rel)) {
+    try {
+      rmdirSync(path.join(root, dir));
+    } catch (error) {
+      if (error.code === "ENOTEMPTY" || error.code === "EEXIST") return;
+      throw error;
+    }
+  }
+}
 function create(rel, text) {
   const file = path.join(root, rel);
   if (!existsSync(file) || readFileSync(file, "utf8") !== text) pending.set(rel, text);
@@ -258,7 +278,11 @@ const envCreated = !existsSync(envFile);
 if (!dryRun) {
   // Check every target first, so a permission problem changes nothing.
   const targets = [...pending.keys()].map((rel) => [rel, constants.W_OK]);
-  for (const rel of removals) targets.push([path.dirname(rel), constants.W_OK | constants.X_OK]);
+  for (const rel of removals) {
+    targets.push([path.dirname(rel), constants.W_OK | constants.X_OK]);
+    // A parent folder that the removal leaves empty is removed too, which needs the folder above it.
+    for (const parent of parentFolders(rel)) targets.push([path.dirname(parent), constants.W_OK | constants.X_OK]);
+  }
   if (envCreated) targets.push([".", constants.W_OK | constants.X_OK]);
   for (const [rel, mode] of targets) {
     try {
@@ -273,7 +297,10 @@ if (!dryRun) {
   const rank = (rel) => (rel === "apps/api/app/bootstrap.py" ? 0 : rel === "package.json" ? 2 : 1);
   const order = [...pending.keys()].sort((a, b) => rank(a) - rank(b));
   const added = order.filter((rel) => !existsSync(path.join(root, rel)));
-  for (const rel of removals) rmSync(path.join(root, rel), { recursive: true, force: true });
+  for (const rel of removals) {
+    rmSync(path.join(root, rel), { recursive: true, force: true });
+    removeEmptyParents(rel);
+  }
   for (const rel of order) {
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     writeFileSync(path.join(root, rel), pending.get(rel));

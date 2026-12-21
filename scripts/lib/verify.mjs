@@ -147,6 +147,7 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
       summary: "contract-compat",
     }),
     pnpm("scripts-tests", "Scripts: node --test", ["test:scripts"], { summary: "node-test" }),
+    pnpm("factory-tests", "Factory: node --test", ["test:factory"], { summary: "node-test" }),
     pnpm("init-template", "Template initialization (REPO-07)", ["test:init-template"]),
     pnpm("placeholders", "Adopter placeholders: community contacts (DEC-012), code owners", ["check:placeholders"]),
     pnpm("links", "Documentation links resolve", ["check:links"]),

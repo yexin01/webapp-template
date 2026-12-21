@@ -101,10 +101,12 @@ export function holdsCodeOwners(text, value) {
 /**
  * The template maintainers' own records. An adopter's copy drops them by default
  * (`--keep-template-material` keeps them): the DEC-001 deployment proof and the
- * integration notes, and the files in the evidence folder, which describe runs
- * of the template itself. The adopter's evidence starts empty.
+ * integration notes, the factory (tools/factory and the plugin that installs it,
+ * .claude-plugin: an adopter's project installs it by reference, with no copy),
+ * and the files in the evidence folder, which describe runs of the template
+ * itself. The adopter's evidence starts empty.
  */
-export const TEMPLATE_ONLY_PATHS = ["proofs", "docs-notes"];
+export const TEMPLATE_ONLY_PATHS = ["proofs", "docs-notes", "tools/factory", ".claude-plugin"];
 export const EVIDENCE_DIR = "dev-docs/evidence";
 
 /** The specification stays as inherited reference; this marks the banner init-template adds to it. */
