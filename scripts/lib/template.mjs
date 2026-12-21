@@ -88,6 +88,29 @@ export function holdsContact(text, value) {
   return new RegExp(`(?:^|[\\s*<(\\[])${escaped}(?=$|[\\s*>)\\]])`, "m").test(text);
 }
 
+/**
+ * `text`, the contents of .github/CODEOWNERS, without the rules for the paths in `gone` (repository-relative, no
+ * slashes at the ends) or for anything inside them. A paragraph (lines between blank lines) that has no rule left
+ * loses its comment too; one that keeps a rule keeps its comment.
+ */
+export function dropCodeOwnersRules(text, gone) {
+  const isRule = (line) => line.trim() !== "" && !line.trim().startsWith("#");
+  const goes = (line) => {
+    const target = line.trim().split(/\s+/)[0].replace(/^\/|\/$/g, "");
+    return gone.some((path) => target === path || target.startsWith(`${path}/`));
+  };
+  // The paragraphs and the blank lines between them, alternately.
+  const parts = text.split(/(\n\n+)/);
+  let result = "";
+  for (let i = 0; i < parts.length; i += 2) {
+    const lines = parts[i].split("\n");
+    const kept = lines.filter((line) => !(isRule(line) && goes(line)));
+    if (kept.length < lines.length && !kept.some(isRule)) continue;
+    result += (result ? parts[i - 1] : "") + kept.join("\n");
+  }
+  return text.endsWith("\n") && result && !result.endsWith("\n") ? `${result}\n` : result;
+}
+
 /** Whether a rule of .github/CODEOWNERS has exactly the owners `value`, in any order (GitHub ignores the order). */
 export function holdsCodeOwners(text, value) {
   const owners = (list) => [...list].sort().join(" ");

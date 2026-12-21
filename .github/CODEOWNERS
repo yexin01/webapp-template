@@ -23,6 +23,10 @@
 /.gitleaksignore {{CODE_OWNERS}}
 /scripts/ {{CODE_OWNERS}}
 
+# The factory, which the template's CI runs through `pnpm verify` and which adopters install by reference. A copy made
+# from the template does not carry it, and `pnpm init-template` drops this rule with the folder.
+/tools/factory/ {{CODE_OWNERS}}
+
 # Dependencies: manifests, lockfiles, and pnpm's settings (the release-age limit, and the pnpm release that runs).
 /package.json {{CODE_OWNERS}}
 /pnpm-lock.yaml {{CODE_OWNERS}}

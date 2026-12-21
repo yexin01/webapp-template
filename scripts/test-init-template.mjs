@@ -174,6 +174,7 @@ try {
   const dir = copyTrackedFiles();
   dirs.push(dir);
   const toolsBefore = existsSync(path.join(dir, "tools")) ? readdirSync(path.join(dir, "tools")) : [];
+  const packageBefore = readFileSync(path.join(dir, "package.json"), "utf8");
   const first = init(dir, ["--name", NAME, "--slug", SLUG, "--db-port", PORT, ...CONTACTS]);
   check(first.status === 0, `init failed: ${first.stderr}`);
   for (const rel of walk(dir)) {
@@ -247,6 +248,17 @@ try {
     check(pattern.test(agents), `the adopter AGENTS.md lost the rule: ${rule}`);
   }
   const scripts = JSON.parse(read("package.json")).scripts;
+  // No trace of the factory's tests: the script goes with the folder, and nothing else of package.json changes.
+  check(!("test:factory" in scripts), "package.json still has the script test:factory, for a folder that was removed");
+  check(
+    read("package.json") ===
+      packageBefore
+        .replaceAll(ORIGINAL_NAME, NAME)
+        .replaceAll(ORIGINAL_SLUG, SLUG)
+        .replace(/^ *"test:factory": .*\n/m, ""),
+    "package.json changed in more than the name and the script test:factory",
+  );
+  check(!/tools\/factory/.test(ownersFile), ".github/CODEOWNERS still has a rule or a comment for tools/factory");
   for (const [, command] of agents.matchAll(/pnpm ([a-z][\w:-]*)/g)) {
     check(command in scripts, `the adopter AGENTS.md names pnpm ${command}, which package.json does not define`);
   }
@@ -487,6 +499,14 @@ try {
   );
   check(existsSync(path.join(kept, "proofs/dec-001/README.md")), "--keep-template-material removed the DEC-001 proof");
   check(existsSync(path.join(kept, "tools/factory/package.json")), "--keep-template-material removed the factory");
+  check(
+    "test:factory" in JSON.parse(readFileSync(path.join(kept, "package.json"), "utf8")).scripts,
+    "--keep-template-material removed the script test:factory, for a folder it kept",
+  );
+  check(
+    readFileSync(path.join(kept, ".github/CODEOWNERS"), "utf8").split("\n").some((line) => line.startsWith("/tools/factory/ ")),
+    "--keep-template-material removed the code owners rule of tools/factory",
+  );
   check(readdirSync(path.join(kept, "dev-docs/evidence")).length > 1, "--keep-template-material removed the template's evidence");
   check(readFileSync(path.join(kept, "AGENTS.md"), "utf8") === keptAgents, "--keep-template-material replaced AGENTS.md");
   check(readFileSync(path.join(kept, "README.md"), "utf8").includes("TEMPLATE ONLY TEXT"), "--keep-template-material dropped template-only prose");

@@ -68,6 +68,7 @@ import {
   TAKEN_PORTS,
   TEMPLATE_ONLY_BLOCK,
   TEMPLATE_ONLY_PATHS,
+  dropCodeOwnersRules,
   isValidName,
   isValidSlug,
 } from "./lib/template.mjs";
@@ -265,6 +266,15 @@ if (!renameDone && !keepTemplateMaterial) {
   rewrite(SPEC_FILE, (text) =>
     text.includes(SPEC_BANNER_MARKER) ? text : text.replace(/^(# .*\n)/, `$1\n${SPEC_BANNER}\n`),
   );
+  // No trace of what the copy does not carry: the script that runs the factory's tests, and the code owners' rules
+  // for its folders. (package.json is still written last: this is part of the same rewrite.)
+  rewrite("package.json", (text) => {
+    const manifest = JSON.parse(text);
+    if (!manifest.scripts || !("test:factory" in manifest.scripts)) return text;
+    delete manifest.scripts["test:factory"];
+    return `${JSON.stringify(manifest, null, 2)}\n`;
+  });
+  rewrite(".github/CODEOWNERS", (text) => dropCodeOwnersRules(text, [...TEMPLATE_ONLY_PATHS, ...removals]));
   const removedAbsolute = removals.map((rel) => path.join(root, rel));
   for (const rel of markdownFiles(root)) {
     if (removals.some((gone) => rel === gone || rel.startsWith(`${gone}/`))) continue;

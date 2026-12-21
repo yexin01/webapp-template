@@ -119,6 +119,10 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
   const uv = (id, label, args, extra = {}) => ({ id, job: "api", label, command: "uv", args: ["run", "--locked", ...args], cwd: "apps/api", needs: ["uv"], ...extra });
   const pnpm = (id, label, args, extra = {}) => ({ id, job: "web", label, command: "pnpm", args, cwd: ".", needs: ["pnpm"], ...extra });
   const node = (id, job, label, args, extra = {}) => ({ id, job, label, command: "node", args, cwd: ".", needs: [], ...extra });
+  // The factory is the template's own: init-template removes tools/factory (and the script) from a copy.
+  const factorySteps = existsSync(path.join(root, "tools/factory"))
+    ? [pnpm("factory-tests", "Factory: node --test", ["test:factory"], { summary: "node-test" })]
+    : [];
   return [
     uv("api-lint", "API: ruff check", ["ruff", "check", "app", "tests", "index.py", "../../perf"], { quick: true }),
     uv("api-format", "API: ruff format --check", ["ruff", "format", "--check", "app", "tests", "index.py", "../../perf"], { quick: true }),
@@ -147,7 +151,7 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
       summary: "contract-compat",
     }),
     pnpm("scripts-tests", "Scripts: node --test", ["test:scripts"], { summary: "node-test" }),
-    pnpm("factory-tests", "Factory: node --test", ["test:factory"], { summary: "node-test" }),
+    ...factorySteps,
     pnpm("init-template", "Template initialization (REPO-07)", ["test:init-template"]),
     pnpm("placeholders", "Adopter placeholders: community contacts (DEC-012), code owners", ["check:placeholders"]),
     pnpm("links", "Documentation links resolve", ["check:links"]),
