@@ -2,15 +2,18 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { GitError, headOf } from "../lib/git.mjs";
 import { LockBusyError, acquireLock, readLock } from "../lib/locks.mjs";
 import { isHeavy, listChecks, passingCheckFor, runCheck } from "../lib/checks.mjs";
 import { readJson } from "../lib/store.mjs";
 import { commitAll, gitEnv } from "./helpers/git.mjs";
+import { exited, groupExists, processes, until } from "./helpers/proc.mjs";
 import { FIXED, FIXED_ISO, makeCheckout } from "./helpers/repo.mjs";
 import { tempDir } from "./helpers/tmp.mjs";
 
+const CHECKS_MODULE = fileURLToPath(new URL("../lib/checks.mjs", import.meta.url));
 const env = gitEnv();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const write = (dir, rel, text = "x\n") => {
@@ -51,12 +54,6 @@ function reapAfter(t, file) {
       }
     }
   });
-}
-
-/** Waits until `check()` is true, polling every 10 ms, for at most `ms`. */
-async function until(check, ms = 10_000) {
-  for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(10)) if (check()) return;
-  assert.fail("the condition was not met in time");
 }
 
 test("isHeavy matches exact commands and trailing-star patterns only", () => {
@@ -221,6 +218,8 @@ test("a heavy check holds the heavy lock while it runs", async (t) => {
   const running = runCheck({ command: hold.wait, kind: "full", cwd: wt, runDir, env, heavy: true, home, purpose: "20261221-x:verify" });
   await until(() => readLock({ home, name: "heavy" }) !== null);
   assert.equal(readLock({ home, name: "heavy" }).purpose, "20261221-x:verify");
+  await until(() => readLock({ home, name: "heavy" }).children.length === 1);
+  assert.equal(groupExists(readLock({ home, name: "heavy" }).children[0]), true, "the lock names the process of the check");
   await assert.rejects(acquireLock({ home, name: "heavy", purpose: "y", waitMs: 0 }), (e) => e instanceof LockBusyError && /20261221-x:verify/.test(e.message));
   hold.open();
   const record = await running;
@@ -374,6 +373,140 @@ test("a log left by a check that never finished does not give its number to the 
   const record = await runCheck({ command: "echo next", kind: "quick", cwd: wt, runDir, env });
   assert.equal(record.id, "2-quick");
   assert.equal(readFileSync(path.join(runDir, "checks", "1-quick.log"), "utf8"), "the output of a check that was killed");
+});
+
+test("a signal this process gets while a check runs is passed on to the check, which is recorded as failed", async (t) => {
+  const { wt, runDir, home } = fixture(t);
+  const started = path.join(wt, "..", "started");
+  const before = process.listenerCount("SIGHUP");
+  const running = runCheck({ command: `echo started > "${started}"; sleep 30`, kind: "full", cwd: wt, runDir, env, heavy: true, home, purpose: "p", timeoutMs: 120_000 });
+  await until(() => existsSync(started));
+  assert.equal(process.listenerCount("SIGHUP"), before + 1, "a handler is installed while the check runs");
+  const [pgid] = readLock({ home, name: "heavy" }).children;
+  process.emit("SIGHUP", "SIGHUP"); // what the process does on a real SIGHUP
+  const record = await running;
+  assert.equal(record.status, "fail", "not a timeout, and never a pass");
+  assert.equal(record.signal, "SIGHUP");
+  assert.equal(process.listenerCount("SIGHUP"), before, "the handler is removed again");
+  assert.equal(readLock({ home, name: "heavy" }), null, "the lock is given back after the check has ended");
+  await until(() => !groupExists(pgid), 5000);
+  assert.deepEqual(readJson(path.join(runDir, "checks", "1-full.json")), record);
+});
+
+test("a check that exits normally after the signal is still a failure, and one that ignores it is killed after the grace period", async (t) => {
+  const { wt, runDir } = fixture(t);
+  const root = path.join(wt, "..");
+  for (const [name, setup, expectExit] of [
+    ["answers", `trap 'exit 0' HUP; sleep 30 & wait`, 0],
+    ["ignores", `trap '' HUP; ( while true; do printf x >> "${path.join(root, "beat")}"; sleep 0.02; done ) & wait`, null],
+  ]) {
+    const started = path.join(root, `started-${name}`);
+    const running = runCheck({ command: `echo started > "${started}"; ${setup}`, kind: "quick", cwd: wt, runDir, env, killGraceMs: 300 });
+    await until(() => existsSync(started));
+    await sleep(100); // let the shell reach its trap
+    process.emit("SIGHUP", "SIGHUP");
+    const record = await running;
+    assert.equal(record.status, "fail", name);
+    assert.equal(record.signal, "SIGHUP", name);
+    assert.equal(record.exitCode, expectExit, name);
+  }
+  const size = statSync(path.join(root, "beat")).size;
+  await sleep(300);
+  assert.equal(statSync(path.join(root, "beat")).size, size, "what ignored the signal was killed");
+});
+
+test("a check is recorded only when its whole process group has ended, a job that ignores the signal included", async (t) => {
+  const { wt, runDir } = fixture(t);
+  const beat = path.join(wt, "..", "beat");
+  const started = path.join(wt, "..", "started");
+  // the shell dies of the signal at once; the job it started ignores it
+  const running = runCheck({ command: `echo started > "${started}"; ( trap '' HUP; while true; do printf x >> "${beat}"; sleep 0.02; done ) & wait`, kind: "quick", cwd: wt, runDir, env, killGraceMs: 600 });
+  await until(() => existsSync(started));
+  await sleep(100);
+  process.emit("SIGHUP", "SIGHUP");
+  const record = await running;
+  assert.equal(record.signal, "SIGHUP");
+  assert.ok(record.durationMs >= 500, `the grace period was waited for: ${record.durationMs} ms`);
+  const size = statSync(beat).size;
+  await sleep(300);
+  assert.equal(statSync(beat).size, size, "nothing of the check runs any more");
+});
+
+test("no signal handler stays installed after a check, whichever way it ended", async (t) => {
+  const { wt, runDir } = fixture(t);
+  const counts = () => ["SIGINT", "SIGTERM", "SIGHUP"].map((signal) => process.listenerCount(signal));
+  const before = counts();
+  await runCheck({ command: "true", kind: "quick", cwd: wt, runDir, env });
+  await runCheck({ command: "exit 2", kind: "quick", cwd: wt, runDir, env });
+  await runCheck({ command: "sleep 30", kind: "quick", cwd: wt, runDir, env, timeoutMs: 200 });
+  await assert.rejects(runCheck({ command: "true", kind: "quick", cwd: path.join(wt, "missing"), runDir, env }), Error);
+  assert.deepEqual(counts(), before);
+});
+
+/** The program of a small process that runs one check as `process.argv[1]` says, and prints the record. */
+const CHECK_PROGRAM = `
+  const { runCheck } = await import(${JSON.stringify(CHECKS_MODULE)});
+  const record = await runCheck({ ...JSON.parse(process.argv[1]), env: process.env });
+  console.log(JSON.stringify(record));
+`;
+
+/** Starts that program for a heavy check of `command` and waits until the check runs under the lock. */
+async function startCheckProcess(procs, { wt, runDir, home, command }) {
+  const child = procs.spawn(process.execPath, ["--input-type=module", "-e", CHECK_PROGRAM, JSON.stringify({ command, kind: "full", cwd: wt, runDir, heavy: true, home, purpose: "20261221-x:verify", timeoutMs: 120_000 })], {
+    env: gitEnv(),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.output = "";
+  child.stdout.on("data", (chunk) => (child.output += chunk));
+  child.stderr.on("data", (chunk) => (child.output += chunk));
+  child.done = exited(child);
+  await until(() => readLock({ home, name: "heavy" })?.children.length > 0);
+  const [pgid] = readLock({ home, name: "heavy" }).children;
+  procs.watchGroup(pgid);
+  return { child, pgid };
+}
+
+test("a SIGTERM to the process that runs a check stops the check's process group, records a failure and gives the lock back", async (t) => {
+  const { wt, runDir, home } = fixture(t);
+  const procs = processes();
+  try {
+    const { child, pgid } = await startCheckProcess(procs, { wt, runDir, home, command: "sleep 30" });
+    child.kill("SIGTERM");
+    const { code } = await child.done;
+    assert.equal(code, 0, child.output);
+    const record = JSON.parse(child.output.trim().split("\n").at(-1));
+    assert.equal(record.status, "fail");
+    assert.equal(record.signal, "SIGTERM");
+    assert.deepEqual(listChecks(runDir), [record]);
+    await until(() => !groupExists(pgid), 5000);
+    assert.equal(readLock({ home, name: "heavy" }), null, "the lock is given back");
+  } finally {
+    procs.cleanup();
+  }
+});
+
+test("a check whose process is killed goes on running and keeps the heavy lock, so that two heavy checks never overlap", async (t) => {
+  const { wt, runDir, home } = fixture(t);
+  const procs = processes();
+  try {
+    const { child, pgid } = await startCheckProcess(procs, { wt, runDir, home, command: "sleep 30" });
+    child.kill("SIGKILL");
+    await child.done;
+    assert.equal(groupExists(pgid), true, "the check goes on without its parent");
+
+    const owner = readLock({ home, name: "heavy" });
+    assert.equal(owner.purpose, "20261221-x:verify");
+    await assert.rejects(acquireLock({ home, name: "heavy", purpose: "second heavy check" }), (e) => e instanceof LockBusyError && /20261221-x:verify/.test(e.message) && /wait/.test(e.hint));
+    assert.equal(readLock({ home, name: "heavy" }).token, owner.token, "the lock is still the first check's");
+
+    process.kill(-pgid, "SIGKILL"); // the check ends
+    const second = await acquireLock({ home, name: "heavy", purpose: "second heavy check", waitMs: 10_000, pollMs: 25 });
+    assert.equal(readLock({ home, name: "heavy" }).token, second.token);
+    assert.equal(readdirSync(path.join(home, "locks")).filter((entry) => entry.includes(".stale-")).length, 1);
+    await second.release();
+  } finally {
+    procs.cleanup();
+  }
 });
 
 /** A record as `runCheck` writes it, for the tests of `passingCheckFor`. */

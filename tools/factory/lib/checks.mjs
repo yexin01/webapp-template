@@ -27,8 +27,10 @@ const TAIL_LINES = 60;
 const MAX_TAIL_CHARS = 64 * 1024;
 /** How much of the end of a log is read to find those lines. */
 const TAIL_READ_BYTES = 1024 * 1024;
-/** How long a check that was told to stop may take, before it is killed. */
-const KILL_GRACE_MS = 10_000;
+/** How long a command that was told to stop may take, before it is killed. */
+export const KILL_GRACE_MS = 10_000;
+/** The signals that are passed on to a running command: the ones that end a session, or ask a process to stop. */
+const FORWARDED_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 /** The longest delay `setTimeout` takes; a longer one fires at once. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /** What a check's kind may be: it becomes part of a file name. */
@@ -112,7 +114,7 @@ function tailOf(file) {
 }
 
 /** Sends `signal` to the process group that `pid` leads; a group that is gone is not an error. */
-function signalGroup(pid, signal) {
+export function signalGroup(pid, signal) {
   try {
     process.kill(-pid, signal);
   } catch {
@@ -130,21 +132,45 @@ function groupExists(pid) {
   }
 }
 
-/** Asks the group to stop with SIGTERM, and kills what is left of it with SIGKILL after `graceMs`. */
-async function stopGroup(pid, graceMs) {
-  signalGroup(pid, "SIGTERM");
+/** Sends `signal` (SIGTERM by default) to the group, and kills what is left of it with SIGKILL after `graceMs`. */
+async function stopGroup(pid, graceMs, signal = "SIGTERM") {
+  signalGroup(pid, signal);
   const deadline = performance.now() + graceMs;
   while (groupExists(pid) && performance.now() < deadline) await delay(25);
   if (groupExists(pid)) signalGroup(pid, "SIGKILL");
 }
 
 /**
- * Runs `sh -c <command>` in its own process group, with stdout and stderr both going to `fd` (the one open file, so
- * their lines stay in order and a process the command leaves running cannot hold the check open). At `timeoutMs`
- * the group is stopped (see `stopGroup`). Resolves to `{exitCode, signal, timedOut}` when the shell has ended and,
- * after a timeout, the group with it.
+ * From now until `dispose()`, a SIGINT, SIGTERM or SIGHUP that this process gets is sent on to the process group
+ * `pid` leads (a command that runs detached from the terminal would not get it otherwise), which is then given
+ * `graceMs` to end before it is killed. `received` is the first of those signals, and `pending` resolves when the
+ * group has been stopped; a later signal is passed on too.
  */
-async function runShell({ command, cwd, env, fd, timeoutMs, killGraceMs }) {
+export function forwardSignals(pid, graceMs) {
+  const watch = { received: null, pending: null };
+  const handlers = FORWARDED_SIGNALS.map((signal) => {
+    const handler = () => {
+      if (watch.received !== null) return signalGroup(pid, signal);
+      watch.received = signal;
+      watch.pending = stopGroup(pid, graceMs, signal);
+    };
+    process.on(signal, handler);
+    return [signal, handler];
+  });
+  watch.dispose = () => {
+    for (const [signal, handler] of handlers) process.off(signal, handler);
+  };
+  return watch;
+}
+
+/**
+ * Runs `sh -c <command>` in its own process group, with stdout and stderr both going to `fd` (the one open file, so
+ * their lines stay in order and a process the command leaves running cannot hold the check open). `onSpawn(pid)`
+ * is called as soon as the shell exists. At `timeoutMs` the group is stopped (see `stopGroup`), and so it is by a
+ * signal this process gets (see `forwardSignals`). Resolves to `{exitCode, signal, timedOut, forwarded}` when the
+ * shell has ended and, after either, the group with it.
+ */
+async function runShell({ command, cwd, env, fd, timeoutMs, killGraceMs, onSpawn }) {
   let child;
   try {
     child = spawn("sh", ["-c", command], { cwd, env, detached: true, stdio: ["ignore", fd, fd] });
@@ -155,22 +181,33 @@ async function runShell({ command, cwd, env, fd, timeoutMs, killGraceMs }) {
     child.once("error", reject);
     child.once("close", (exitCode, signal) => resolve({ exitCode, signal }));
   });
+  const watch = child.pid === undefined ? null : forwardSignals(child.pid, killGraceMs);
   let timedOut = false;
   let stopping = null;
   const timer =
     timeoutMs === undefined
       ? null
       : setTimeout(() => {
-          if (child.exitCode !== null || child.signalCode !== null) return;
+          if (child.exitCode !== null || child.signalCode !== null || watch?.received) return;
           timedOut = true;
           stopping = stopGroup(child.pid, killGraceMs);
         }, Math.min(timeoutMs, MAX_TIMER_MS));
   try {
+    if (child.pid !== undefined) {
+      try {
+        onSpawn?.(child.pid);
+      } catch (error) {
+        signalGroup(child.pid, "SIGKILL"); // a check that cannot be recorded as running must not run
+        throw error;
+      }
+    }
     const { exitCode, signal } = await ended;
     await stopping;
-    return { exitCode, signal, timedOut };
+    await watch?.pending;
+    return { exitCode, signal, timedOut, forwarded: watch?.received ?? null };
   } finally {
     clearTimeout(timer);
+    watch?.dispose();
   }
 }
 
@@ -193,17 +230,22 @@ function validate({ command, cwd, runDir, kind, timeoutMs, heavy, home }) {
  *   command, cwd
  *   head        the commit `cwd` was at, and `dirty` whether it had uncommitted or untracked files, when the command
  *               started (not when it ended: a check that writes files does not make itself dirty)
- *   status      "pass" (exit code 0), "fail" (any other end), "timeout" (it was stopped)
+ *   status      "pass" (exit code 0), "fail" (any other end, a SIGINT, SIGTERM or SIGHUP that this process got
+ *               and passed on to the command included), "timeout" (it was stopped)
  *   exitCode    the command's, or null when a signal ended it
- *   signal      the signal that ended it: for a timeout, the SIGTERM that was sent (SIGKILL when it was killed)
+ *   signal      the signal that ended it: for a signal passed on, that one; for a timeout, the SIGTERM that was
+ *               sent (SIGKILL when it was killed)
  *   startedAt, endedAt  ISO times from `now`; durationMs the time between, measured with the machine's clock
  *   lockWaitMs  the time spent waiting for the heavy lock (0 when it is not heavy, or the lock was free)
  *   logPath     the log of stdout and stderr; tail its last 60 lines (at most 64 KiB) as a string
  *
  * `timeoutMs` (none by default) stops the command with SIGTERM, and with SIGKILL `killGraceMs` later (10 s) if
- * anything of its process group is still there. A `heavy` check first takes the `heavy` lock (`home` is the data
+ * anything of its process group is still there. So does a SIGINT, SIGTERM or SIGHUP that this process gets while
+ * the command runs: it is sent on to the command's process group, the record is made when the group has ended,
+ * and the lock is given back after; what the process does next is for the caller to decide. A `heavy` check first takes the `heavy` lock (`home` is the data
  * directory, `purpose` what the next one to ask is told) and waits for it up to `lockWaitMs` (default: `timeoutMs`,
- * else not at all, polling every `lockPollMs`); a lock that stays busy is a LockBusyError and no record.
+ * else not at all, polling every `lockPollMs`); a lock that stays busy is a LockBusyError and no record. The
+ * command's pid is recorded in the lock, so that the lock stays held if this process dies and the command goes on.
  */
 export async function runCheck(opts) {
   validate(opts);
@@ -224,7 +266,7 @@ export async function runCheck(opts) {
     const startedClock = performance.now();
     let outcome;
     try {
-      outcome = await runShell({ command, cwd, env, fd, timeoutMs, killGraceMs });
+      outcome = await runShell({ command, cwd, env, fd, timeoutMs, killGraceMs, onSpawn: (pid) => lock?.addChild(pid) });
     } catch (error) {
       rmSync(logPath, { force: true });
       throw new FactoryError(`could not run the ${kind} check in ${cwd}: ${error.message}`);
@@ -237,9 +279,9 @@ export async function runCheck(opts) {
       cwd: path.resolve(cwd),
       head,
       dirty,
-      status: outcome.timedOut ? "timeout" : outcome.exitCode === 0 && outcome.signal === null ? "pass" : "fail",
+      status: outcome.timedOut ? "timeout" : outcome.forwarded === null && outcome.exitCode === 0 && outcome.signal === null ? "pass" : "fail",
       exitCode: outcome.exitCode,
-      signal: outcome.signal ?? (outcome.timedOut ? "SIGTERM" : null),
+      signal: outcome.forwarded ?? outcome.signal ?? (outcome.timedOut ? "SIGTERM" : null),
       startedAt,
       endedAt: now().toISOString(),
       durationMs,
