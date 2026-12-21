@@ -330,12 +330,14 @@ test("each registered repository's clone, branch, remotes and stage folders are 
   assert.deepEqual(Object.keys(fresh), ["config", "clone", "next", "remote", "stages"]);
   for (const [what, check] of Object.entries(fresh)) assert.deepEqual({ status: check.status, fix: check.fix }, { status: "ok", fix: undefined }, what);
 
-  // the checkout's factory remote removed: it fails with the command that puts it back
+  // the checkout's factory remote removed: it fails with the command that puts it back (R73: with its tag option, in one step)
   git(checkout, "remote", "remove", "factory");
   const remote = pick(f.run(), `repo:${name}:remote`);
-  assert.deepEqual(remote, { status: "fail", fix: `git -C ${quoted(checkout)} remote add factory ${clone}` });
-  git(checkout, "remote", "add", "--no-tags", "factory", clone);
-  assert.deepEqual(pick(f.run(), `repo:${name}:remote`), { status: "ok" });
+  assert.deepEqual(remote, { status: "fail", fix: `git -C ${quoted(checkout)} remote add --no-tags factory ${clone}` });
+  const pasted = paste(remote.fix, f.env);
+  assert.equal(pasted.status, 0, pasted.stderr);
+  assert.deepEqual(pick(f.run(), `repo:${name}:remote`), { status: "ok" }, "one fix is enough");
+  assert.equal(git(checkout, "config", "--get", "remote.factory.tagOpt"), "--no-tags");
 
   // pointing somewhere else
   git(checkout, "remote", "set-url", "factory", path.join(f.root, "elsewhere"));
@@ -382,18 +384,29 @@ test("a suggested fix works when pasted into a shell, whatever the path holds", 
 
   const first = pick(f.run(), `repo:${f.name}:remote`);
   assert.equal(first.status, "fail");
-  assert.equal(first.fix, `git -C '${f.checkout.replaceAll("'", "'\\''")}' remote add factory ${f.clone}`);
+  assert.equal(first.fix, `git -C '${f.checkout.replaceAll("'", "'\\''")}' remote add --no-tags factory ${f.clone}`);
   const added = paste(first.fix, f.env);
   assert.equal(added.status, 0, added.stderr);
   assert.equal(git(f.checkout, "remote", "get-url", "factory"), f.clone);
+  assert.deepEqual(pick(f.run(), `repo:${f.name}:remote`), { status: "ok" }, "that one fix satisfies the tag option too");
 
-  // the remote that was added by hand has no tagOpt yet: the next fix sets it
+  // a remote that exists without its tag option has a fix of its own
+  git(f.checkout, "config", "--unset", "remote.factory.tagOpt");
   const second = pick(f.run(), `repo:${f.name}:remote`);
   assert.equal(second.status, "fail");
   assert.equal(second.fix, `git -C '${f.checkout.replaceAll("'", "'\\''")}' config remote.factory.tagOpt --no-tags`);
   const set = paste(second.fix, f.env);
   assert.equal(set.status, 0, set.stderr);
   assert.deepEqual(pick(f.run(), `repo:${f.name}:remote`), { status: "ok" });
+
+  // the clone's owner remote, pointed elsewhere: the fix names the checkout the way a shell reads it back
+  git(f.clone, "remote", "set-url", "owner", path.join(f.root, "elsewhere"));
+  const owner = ofRepo(f.run(), f.name).clone;
+  assert.equal(owner.status, "fail");
+  assert.equal(owner.fix, `git -C ${f.clone} remote set-url owner '${f.checkout.replaceAll("'", "'\\''")}'`);
+  const reset = paste(owner.fix, f.env);
+  assert.equal(reset.status, 0, reset.stderr);
+  assert.equal(ofRepo(f.run(), f.name).clone.status, "ok");
 
   // the init command in a fix names the checkout the way a shell reads it back
   rmSync(path.join(f.checkout, "docs/factory/00-intake"), { recursive: true });
@@ -403,19 +416,30 @@ test("a suggested fix works when pasted into a shell, whatever the path holds", 
   assert.equal(echoed.stdout, f.checkout);
 });
 
-test("a clone that is gone, or is a clone of something else, fails with factory init", (t) => {
+test("a clone of something else is pointed back at the checkout; a clone that is gone fails with factory init", (t) => {
   const f = repoFixture(t);
   const init = `factory init ${quoted(f.checkout)}`;
-  // the owner remote of the clone points somewhere else
+  // R72: factory init refuses a clone of another checkout, so the fix sets the one remote the check judges
+  const setUrl = `git -C ${f.clone} remote set-url owner ${quoted(f.checkout)}`;
   git(f.clone, "remote", "set-url", "owner", path.join(f.root, "elsewhere"));
   const moved = ofRepo(f.run(), f.name);
-  assert.deepEqual({ status: moved.clone.status, fix: moved.clone.fix }, { status: "fail", fix: init });
-  git(f.clone, "remote", "set-url", "owner", f.checkout);
-  assert.equal(ofRepo(f.run(), f.name).clone.status, "ok");
+  assert.deepEqual({ status: moved.clone.status, fix: moved.clone.fix }, { status: "fail", fix: setUrl });
+  const pasted = paste(moved.clone.fix, f.env);
+  assert.equal(pasted.status, 0, pasted.stderr);
+  assert.equal(git(f.clone, "remote", "get-url", "owner"), f.checkout);
+  assert.deepEqual({ status: ofRepo(f.run(), f.name).clone.status }, { status: "ok" });
   // a relative address is not the checkout, whatever the current folder is
   git(f.clone, "remote", "set-url", "owner", path.relative(process.cwd(), f.checkout));
-  assert.equal(ofRepo(f.run(), f.name).clone.status, "fail");
+  const relative = ofRepo(f.run(), f.name).clone;
+  assert.deepEqual({ status: relative.status, fix: relative.fix }, { status: "fail", fix: setUrl });
   git(f.clone, "remote", "set-url", "owner", f.checkout);
+  // no owner remote at all: set-url would fail, so the fix adds it
+  git(f.clone, "remote", "remove", "owner");
+  const lost = ofRepo(f.run(), f.name).clone;
+  assert.deepEqual({ status: lost.status, fix: lost.fix }, { status: "fail", fix: `git -C ${f.clone} remote add owner ${quoted(f.checkout)}` });
+  const added = paste(lost.fix, f.env);
+  assert.equal(added.status, 0, added.stderr);
+  assert.equal(ofRepo(f.run(), f.name).clone.status, "ok");
 
   // the clone's folder removed: its config, branch and the clone itself fail; the checkout's checks stand
   rmSync(f.clone, { recursive: true, force: true });

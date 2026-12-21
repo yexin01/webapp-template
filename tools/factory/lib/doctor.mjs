@@ -194,8 +194,12 @@ function checkRepo({ home, env, info }) {
   let cloneCheck = fail(id("clone"), label("clone"), init);
   let nextCheck = fail(id("next"), label("branch factory/next"), init);
   if (cloneIsRepo) {
+    // `factory init` refuses a clone of another checkout, so the fix for a remote that is wrong sets that remote itself
+    const inClone = `git -C ${quoted(clone)}`;
     const owner = readGit(["remote", "get-url", OWNER_REMOTE], clone, env);
     if (owner.status === 0 && path.isAbsolute(owner.stdout) && sameFolder(owner.stdout, checkout)) cloneCheck = ok(id("clone"), label("clone"));
+    else if (owner.status === 0) cloneCheck = fail(id("clone"), label("clone"), `${inClone} remote set-url ${OWNER_REMOTE} ${quoted(checkout)}`);
+    else if (owner.status === 2) cloneCheck = fail(id("clone"), label("clone"), `${inClone} remote add ${OWNER_REMOTE} ${quoted(checkout)}`);
     if (readGit(["rev-parse", "--verify", "--quiet", NEXT_REF], clone, env).status === 0) nextCheck = ok(id("next"), label("branch factory/next"));
   }
 
@@ -207,7 +211,7 @@ function checkRepo({ home, env, info }) {
     const inCheckout = `git -C ${quoted(checkout)}`;
     const url = readGit(["remote", "get-url", FACTORY_REMOTE], checkout, env);
     if (url.status === 2) {
-      remoteCheck = fail(id("remote"), remoteName, `${inCheckout} remote add ${FACTORY_REMOTE} ${quoted(clone)}`);
+      remoteCheck = fail(id("remote"), remoteName, `${inCheckout} remote add --no-tags ${FACTORY_REMOTE} ${quoted(clone)}`);
     } else if (url.status !== 0) {
       remoteCheck = fail(id("remote"), remoteName, `git could not read the checkout ${checkout}: run factory init where it is now`);
     } else if (!path.isAbsolute(url.stdout) || !sameFolder(url.stdout, clone)) {
