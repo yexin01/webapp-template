@@ -1,11 +1,7 @@
 /**
- * `pnpm verify:sandbox`: the owner's one command after pasting sandbox keys into .env. It runs the three
- * checks that need provider accounts, each only when its keys are there, says plainly which it skipped and
- * what to paste to enable it, and ends with a spec section 20 evidence record to keep under dev-docs/evidence/:
- *
- *   setup   `pnpm check:setup`: the integrations the .env puts in sandbox mode, checked the way /integrations does
- *   stripe  `pnpm test:stripe-sandbox`: the billing adapter and synchronization against real Stripe test-mode objects
- *   e2e     `E2E_SANDBOX=1 pnpm test:e2e`: the signed-in browser flows against a real Clerk development instance
+ * `pnpm verify:sandbox`: the owner's one command after pasting sandbox keys into .env. It runs the checks
+ * that need provider accounts (PARTS), each only when its keys are there, says plainly which it skipped and
+ * what to paste to enable it, and ends with a spec section 20 evidence record to keep under dev-docs/evidence/.
  *
  * With nothing configured every part is SKIPPED and the exit status is 0: nothing was verified, and the record
  * says NOT VERIFIED. A part whose keys are there but cannot run (the database is down) is BLOCKED, and a part
@@ -20,7 +16,23 @@ import { FAIL, PASS, SKIPPED, formatDuration, renderTable, runCommand, summarize
 import { UsageError, databaseEndpoint, gather, systemProbe } from "./verify.mjs";
 
 export const BLOCKED = "BLOCKED";
-export const PARTS = ["setup", "stripe", "e2e"];
+// The parts, in the order they run. One per line: a pack's part goes with the pack.
+export const PARTS = [
+  // `pnpm check:setup`: the integrations the .env puts in sandbox mode, checked the way /integrations does.
+  "setup",
+  // pack:stripe:start
+  // `pnpm test:stripe-sandbox`: the billing adapter and synchronization against real Stripe test-mode objects.
+  "stripe",
+  // pack:stripe:end
+  // `E2E_SANDBOX=1 pnpm test:e2e`: the signed-in browser flows against a real Clerk development instance.
+  "e2e",
+];
+// What --help says each part runs, in the same order.
+const PART_COMMANDS = [
+  "setup = pnpm check:setup",
+  "stripe = pnpm test:stripe-sandbox (set STRIPE_SANDBOX_TESTS=0 to leave it out)", // pack:stripe
+  "e2e = E2E_SANDBOX=1 pnpm test:e2e",
+];
 
 export const USAGE = `Usage: pnpm verify:sandbox [options]
 
@@ -32,8 +44,7 @@ or could not run; with nothing configured every part is skipped, and nothing is 
   --skip <part>        leave a part out: ${PARTS.join(", ")} (repeatable)
   --help               this text
 
-Parts: setup = pnpm check:setup; stripe = pnpm test:stripe-sandbox (set STRIPE_SANDBOX_TESTS=0 to leave it out);
-e2e = E2E_SANDBOX=1 pnpm test:e2e.`;
+Parts: ${PART_COMMANDS.join("; ")}.`;
 
 export function parseArguments(argv) {
   let parsed;
@@ -59,7 +70,7 @@ export function parseArguments(argv) {
 /** How the run's first line names each integration of `configuration`, in its order. */
 const LABELS = {
   clerk: "Clerk",
-  billing: "billing",
+  billing: "billing", // pack:stripe
   email: "email", // pack:resend
   llm: "LLM", // pack:llm
   analytics: "analytics", // pack:posthog
@@ -80,6 +91,13 @@ const testEventsSent = () =>
 /** "a", "a and b", "a, b and c", as the API's evidence record lists them. */
 const inWords = (items) => (items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items.at(-1)}` : items.join(""));
 
+/** What the end-to-end run writes to the DATABASE_URL database. One per line: a pack's rows go with the pack. */
+const E2E_WRITES = [
+  "a test user",
+  "a project",
+  "a billing-customer mapping", // pack:stripe
+];
+
 /** The integrations the .env sets up, from names only. Modes default as the API's local settings do. */
 export function configuration(env) {
   const state = clerkKeyState(env);
@@ -90,7 +108,7 @@ export function configuration(env) {
   else if (state === "configured") clerk = live ? "production keys" : "sandbox";
   return {
     clerk,
-    billing: env.BILLING_MODE?.trim() || "mock",
+    billing: env.BILLING_MODE?.trim() || "mock", // pack:stripe
     email: env.EMAIL_MODE?.trim() || "mock", // pack:resend
     llm: env.LLM_MODE?.trim() || "mock", // pack:llm
     analytics: env.ANALYTICS_MODE?.trim() || "disabled", // pack:posthog
@@ -120,7 +138,8 @@ export async function planParts({ root, env, hasDotenv, options, probe }) {
 
   // setup: needs a .env that sets up something beyond the placeholders and mocks.
   const sandboxModes = Object.entries(mode).filter(([name, value]) => name !== "clerk" && value === "sandbox");
-  const setup = { id: "setup", name: "Setup check", command: `pnpm check:setup${options.sendTestEvents ? " --send-test-events" : ""}`, mode: "per integration: mock, sandbox or disabled (the table below says which)" };
+  const setupArgs = ["check:setup", ...(options.sendTestEvents ? ["--send-test-events"] : [])];
+  const setup = { id: "setup", name: "Setup check", command: `pnpm ${setupArgs.join(" ")}`, args: setupArgs, mode: "per integration: mock, sandbox or disabled (the table below says which)" };
   if (options.skip.includes("setup")) Object.assign(setup, { status: SKIPPED, reason: "left out with --skip" });
   else if (!hasDotenv) Object.assign(setup, { status: SKIPPED, need: "env", reason: "there is no .env file yet (pnpm init-template creates one, or cp .env.example .env)" });
   else if (mode.clerk !== "sandbox" && !sandboxModes.length) {
@@ -128,9 +147,10 @@ export async function planParts({ root, env, hasDotenv, options, probe }) {
   }
   parts.push(setup);
 
+  // pack:stripe:start
   // stripe: an unrestricted sandbox key and the Pro prices and product; STRIPE_SANDBOX_TESTS=0 leaves it out.
   const key = env.STRIPE_SECRET_KEY?.trim() ?? "";
-  const stripe = { id: "stripe", name: "Stripe sandbox suite", command: "pnpm test:stripe-sandbox --require-db", mode: "sandbox (Stripe test mode)" };
+  const stripe = { id: "stripe", name: "Stripe sandbox suite", command: "pnpm test:stripe-sandbox --require-db", args: ["test:stripe-sandbox", "--require-db"], mode: "sandbox (Stripe test mode)" };
   if (options.skip.includes("stripe")) Object.assign(stripe, { status: SKIPPED, reason: "left out with --skip" });
   else if (["0", "false"].includes((env.STRIPE_SANDBOX_TESTS ?? "").trim().toLowerCase())) Object.assign(stripe, { status: SKIPPED, reason: "STRIPE_SANDBOX_TESTS=0 leaves it out" });
   else if (!key) Object.assign(stripe, { status: SKIPPED, need: "stripe", reason: "STRIPE_SECRET_KEY is not set (a Stripe sandbox key, sk_test_...)" });
@@ -145,20 +165,24 @@ export async function planParts({ root, env, hasDotenv, options, probe }) {
     }
   }
   parts.push(stripe);
+  // pack:stripe:end
 
   // e2e: Clerk development keys, the .env database up (and local: the run writes test rows to it), Chromium.
+  const instance = ["Clerk development instance"];
+  instance.push(`billing is ${mode.billing}`); // pack:stripe
   const e2e = {
     id: "e2e",
     name: "Sandbox end-to-end",
     command: "E2E_SANDBOX=1 pnpm test:e2e",
-    mode: `sandbox (Clerk development instance; billing is ${mode.billing})`,
+    args: ["test:e2e"],
+    mode: `sandbox (${instance.join("; ")})`,
   };
   const target = endpointOf(env.DATABASE_URL ?? "");
   if (options.skip.includes("e2e")) Object.assign(e2e, { status: SKIPPED, reason: "left out with --skip" });
   else if (mode.clerk === "production keys") Object.assign(e2e, { status: SKIPPED, need: "development-keys", reason: "the Clerk keys are production keys (pk_live_/sk_live_): this run signs in and creates a test user, so it only uses a development instance" });
   else if (mode.clerk !== "sandbox") Object.assign(e2e, { status: SKIPPED, need: "clerk", reason: "the Clerk development keys are not in .env (NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY are missing or still the placeholders)" });
   else if (!target) Object.assign(e2e, { status: BLOCKED, need: "database", reason: "DATABASE_URL is not set to a URL: the API needs the development database" });
-  else if (!isLoopback(target.host)) Object.assign(e2e, { status: BLOCKED, need: "local-database", reason: `DATABASE_URL points at ${target.host}, not at this machine: the run writes a test user, a project and a billing-customer mapping to that database. Point .env at a disposable local database, or run E2E_SANDBOX=1 pnpm test:e2e yourself if you mean it` });
+  else if (!isLoopback(target.host)) Object.assign(e2e, { status: BLOCKED, need: "local-database", reason: `DATABASE_URL points at ${target.host}, not at this machine: the run writes ${inWords(E2E_WRITES)} to that database. Point .env at a disposable local database, or run E2E_SANDBOX=1 pnpm test:e2e yourself if you mean it` });
   else if (!(await probe.reachable(target.host, target.port))) Object.assign(e2e, { status: BLOCKED, need: "database", reason: `the database in DATABASE_URL is not reachable (${target.host}:${target.port}): pnpm db:up, then pnpm db:migrate` });
   else {
     const executable = probe.chromiumPath();
@@ -167,6 +191,12 @@ export async function planParts({ root, env, hasDotenv, options, probe }) {
   parts.push(e2e);
   return parts;
 }
+
+/** The test runner of each suite part, whose summary line `judge` reads. One per line: a pack's goes with the pack. */
+const RUNNERS = {
+  stripe: "pytest", // pack:stripe
+  e2e: "playwright",
+};
 
 const countOf = (summary, word) => Number(new RegExp(`(\\d+) ${word}\\b`).exec(summary ?? "")?.[1] ?? 0);
 
@@ -196,7 +226,7 @@ export function judge(part, outcome, output) {
     const tally = policies ? `${integrations}; outbox insert policies ${policies}` : integrations;
     return outcome.code === 0 ? { status: PASS, detail: tally } : { status: FAIL, detail: `exit ${outcome.code}; ${tally}` };
   }
-  const summary = summarizeOutput(part.id === "stripe" ? "pytest" : "playwright", outcome.tail ?? []);
+  const summary = summarizeOutput(RUNNERS[part.id], outcome.tail ?? []);
   if (outcome.code !== 0) return { status: FAIL, detail: `exit ${outcome.code}${summary ? `; ${summary}` : ""}` };
   if (countOf(summary, "passed") === 0) return { status: SKIPPED, detail: `it exited 0 but ran no test${summary ? ` (${summary})` : ""}: see the skip reasons above` };
   return { status: PASS, detail: summary ?? "" };
@@ -205,12 +235,21 @@ export function judge(part, outcome, output) {
 const statusOf = (status) => ({ PASS: "PASS", FAIL: "FAIL", BLOCKED: "BLOCKED", SKIPPED: "NOT VERIFIED" })[status];
 
 /** The spec section 20 record: from what actually ran. SKIPPED parts are NOT VERIFIED. */
-export function evidenceBlock({ results, meta, setupRows, sendTestEvents, config, appEnv }) {
+export function evidenceBlock({
+  results,
+  meta,
+  setupRows,
+  sendTestEvents,
+  config, // pack:stripe
+  appEnv,
+}) {
   const ran = results.filter((result) => [PASS, FAIL].includes(result.status));
+  const e2eProviders = ["Clerk (development instance)"];
+  if (config.billing === "sandbox") e2eProviders.push("Stripe (test mode)"); // pack:stripe
   const contacted = [
     ran.some((result) => result.id === "setup") && "the providers in sandbox mode (see the integration table)",
-    ran.some((result) => result.id === "stripe") && "Stripe (test mode)",
-    ran.some((result) => result.id === "e2e") && `Clerk (development instance)${config.billing === "sandbox" ? ", Stripe (test mode)" : ""}`,
+    ran.some((result) => result.id === "stripe") && "Stripe (test mode)", // pack:stripe
+    ran.some((result) => result.id === "e2e") && e2eProviders.join(", "),
   ].filter(Boolean);
   const tree = meta.dirty === null ? "working tree unknown" : meta.dirty ? "working tree has uncommitted changes" : "working tree clean";
   const lines = [
@@ -235,13 +274,14 @@ export function evidenceBlock({ results, meta, setupRows, sendTestEvents, config
     }),
   ];
   if (setupRows.length) lines.push("", "Integration diagnostics (from `pnpm check:setup`):", "", ...setupRows);
-  lines.push(
-    "",
-    "Limitations: a `sandbox` pass proves the checks above against test credentials only (TEST-04), not production behaviour or any `live` integration. " +
-      "Skipped parts were not run and stay NOT VERIFIED until they run and pass. The Stripe suite creates and deletes customers, test clocks and subscriptions in the Stripe sandbox; " +
-      "the end-to-end run creates a Clerk test user in the development instance and writes a test user, a project (deleted again) and a billing-customer mapping to the DATABASE_URL database. " +
-      "No secrets, tokens, or personal data are recorded here.",
-  );
+  const limitations = [
+    "Limitations: a `sandbox` pass proves the checks above against test credentials only (TEST-04), not production behaviour or any `live` integration.",
+    "Skipped parts were not run and stay NOT VERIFIED until they run and pass.",
+    "The Stripe suite creates and deletes customers, test clocks and subscriptions in the Stripe sandbox.", // pack:stripe
+    `The end-to-end run creates a Clerk test user in the development instance and writes ${inWords(E2E_WRITES)} to the DATABASE_URL database (the project is deleted again).`,
+    "No secrets, tokens, or personal data are recorded here.",
+  ];
+  lines.push("", limitations.join(" "));
   return lines.join("\n");
 }
 
@@ -256,9 +296,11 @@ export function nextSteps({ results }) {
     );
   }
   if (needs.has("development-keys")) steps.push("Clerk: .env holds production keys. Use the keys of a development instance there; keep the production ones in the deployment's environment.");
+  // pack:stripe:start
   if (needs.has("stripe") || needs.has("keys")) {
     steps.push("Stripe: create a sandbox, put its sk_test_ key in STRIPE_SECRET_KEY, run `pnpm setup:stripe --currency usd --monthly 900 --yearly 9000`, and paste the lines it prints into .env.");
   }
+  // pack:stripe:end
   if (needs.has("database")) steps.push("Database: `pnpm db:up` (needs Docker), then `pnpm db:migrate`; verify never starts it.");
   if (needs.has("local-database")) steps.push("Database: point DATABASE_URL in .env at a disposable local database (`pnpm db:up`), never at a hosted project.");
   if (needs.has("chromium")) steps.push("Browser: `pnpm --filter web exec playwright install chromium`.");
@@ -317,8 +359,7 @@ export async function main(
     const tee = { write: (chunk) => (stdout.write(chunk), collected.push(String(chunk))) };
     const start = now();
     const commandEnv = { ...env, NEXT_TELEMETRY_DISABLED: "1", ...(part.id === "e2e" ? { E2E_SANDBOX: "1" } : {}) };
-    const args = part.id === "setup" ? ["check:setup", ...(options.sendTestEvents ? ["--send-test-events"] : [])] : part.id === "stripe" ? ["test:stripe-sandbox", "--require-db"] : ["test:e2e"];
-    const outcome = await run({ command: "pnpm", args, cwd: root, env: commandEnv, stdout: tee });
+    const outcome = await run({ command: "pnpm", args: part.args, cwd: root, env: commandEnv, stdout: tee });
     const verdict = judge(part, outcome, collected.join(""));
     if (part.id === "setup") setupRows = integrationRows(collected.join(""));
     results.push({ ...part, ...verdict, ms: now() - start });

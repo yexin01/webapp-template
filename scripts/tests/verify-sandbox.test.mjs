@@ -6,16 +6,16 @@ import test from "node:test";
 
 import { PLACEHOLDER_PUBLISHABLE_KEY, PLACEHOLDER_SECRET_KEY } from "../lib/clerk.mjs";
 import { FAIL, PASS, SKIPPED } from "../lib/steps.mjs";
-import { BLOCKED, configuration, evidenceBlock, integrationRows, judge, main, nextSteps, parseArguments, planParts } from "../lib/verify-sandbox.mjs";
+import { BLOCKED, PARTS, configuration, evidenceBlock, integrationRows, judge, main, nextSteps, parseArguments, planParts } from "../lib/verify-sandbox.mjs";
 import { UsageError } from "../lib/verify.mjs";
 
 // Built at run time: no secret-shaped literal in the source. The canaries must never reach the output.
 const devPublishable = `pk_${"test"}_${Buffer.from("example-app.clerk.accounts.dev$").toString("base64")}`;
 const devSecret = `sk_${"test"}_${"c".repeat(24)}CANARYCLERK`;
-const stripeKey = `sk_${"test"}_${"s".repeat(24)}CANARYSTRIPE`;
+const stripeKey = `sk_${"test"}_${"s".repeat(24)}CANARYSTRIPE`; // pack:stripe
 const livePublishable = `pk_${"live"}_${Buffer.from("clerk.example.com$").toString("base64")}`;
 const clerk = { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: devPublishable, CLERK_SECRET_KEY: devSecret };
-const stripe = { STRIPE_SECRET_KEY: stripeKey, STRIPE_PRICE_PRO_MONTHLY: "price_month", STRIPE_PRICE_PRO_YEARLY: "price_year", STRIPE_PRODUCT_PRO: "prod_pro" };
+const stripe = { STRIPE_SECRET_KEY: stripeKey, STRIPE_PRICE_PRO_MONTHLY: "price_month", STRIPE_PRICE_PRO_YEARLY: "price_year", STRIPE_PRODUCT_PRO: "prod_pro" }; // pack:stripe
 const database = { DATABASE_URL: "postgresql://postgres:CANARYDB@127.0.0.1:5999/app" };
 
 const probe = (overrides = {}) => ({
@@ -40,15 +40,16 @@ const byId = (parts) => Object.fromEntries(parts.map((part) => [part.id, part]))
 
 test("the options are the test-event pass-through and the parts to leave out", () => {
   assert.deepEqual(parseArguments([]), { sendTestEvents: false, skip: [], help: false });
-  assert.deepEqual(parseArguments(["--send-test-events", "--skip", "e2e", "--skip", "stripe"]), { sendTestEvents: true, skip: ["e2e", "stripe"], help: false });
-  assert.throws(() => parseArguments(["--skip", "deploy"]), (error) => error instanceof UsageError && /unknown part "deploy" \(parts: setup, stripe, e2e\)/.test(error.message));
+  assert.deepEqual(parseArguments(["--send-test-events", "--skip", "e2e", "--skip", "setup"]), { sendTestEvents: true, skip: ["e2e", "setup"], help: false });
+  assert.deepEqual(parseArguments(["--skip", "stripe"]).skip, ["stripe"]); // pack:stripe
+  assert.throws(() => parseArguments(["--skip", "deploy"]), (error) => error instanceof UsageError && error.message === `unknown part "deploy" (parts: ${PARTS.join(", ")})`);
   assert.throws(() => parseArguments(["--force"]), UsageError);
 });
 
 test("the configuration is read from names and modes, with the API's local defaults", () => {
   assert.deepEqual(configuration({}), {
     clerk: "not set",
-    billing: "mock",
+    billing: "mock", // pack:stripe
     email: "mock", // pack:resend
     llm: "mock", // pack:llm
     analytics: "disabled", // pack:posthog
@@ -59,14 +60,15 @@ test("the configuration is read from names and modes, with the API's local defau
   assert.equal(configuration({ ...clerk, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: livePublishable }).clerk, "production keys");
   assert.equal(configuration({ ...clerk, CLERK_SECRET_KEY: "" }).clerk, "not set");
   assert.equal(configuration({ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_replace_me", CLERK_SECRET_KEY: "sk_test_replace_me" }).clerk, "not configured");
-  assert.equal(configuration({ BILLING_MODE: " sandbox " }).billing, "sandbox");
+  assert.equal(configuration({ BILLING_MODE: " sandbox " }).billing, "sandbox"); // pack:stripe
 });
 
 test("with nothing configured every part is skipped, and each says what is missing", async (t) => {
   const parts = byId(await plan(t, {}, { hasDotenv: false }));
-  assert.deepEqual(Object.values(parts).map((part) => part.status), [SKIPPED, SKIPPED, SKIPPED]);
+  assert.deepEqual(Object.keys(parts), PARTS);
+  assert.deepEqual(Object.values(parts).map((part) => part.status), PARTS.map(() => SKIPPED));
   assert.match(parts.setup.reason, /there is no \.env file yet/);
-  assert.match(parts.stripe.reason, /^STRIPE_SECRET_KEY is not set/);
+  assert.match(parts.stripe.reason, /^STRIPE_SECRET_KEY is not set/); // pack:stripe
   assert.match(parts.e2e.reason, /Clerk development keys are not in \.env/);
 });
 
@@ -74,7 +76,7 @@ test("a .env that still holds the placeholders and mocks is nothing configured",
   const placeholders = {
     NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: PLACEHOLDER_PUBLISHABLE_KEY,
     CLERK_SECRET_KEY: PLACEHOLDER_SECRET_KEY,
-    BILLING_MODE: "mock",
+    BILLING_MODE: "mock", // pack:stripe
     LLM_MODE: "mock", // pack:llm
     ANALYTICS_MODE: "disabled", // pack:posthog
     ERROR_REPORTING_MODE: "disabled", // pack:sentry
@@ -87,7 +89,7 @@ test("a .env that still holds the placeholders and mocks is nothing configured",
 test("the setup check runs once anything is in sandbox mode: Clerk keys, or a sandbox mode", async (t) => {
   assert.equal(byId(await plan(t, clerk)).setup.status, undefined);
   const modes = [
-    "BILLING_MODE",
+    "BILLING_MODE", // pack:stripe
     "EMAIL_MODE", // pack:resend
     "LLM_MODE", // pack:llm
     "ANALYTICS_MODE", // pack:posthog
@@ -98,6 +100,7 @@ test("the setup check runs once anything is in sandbox mode: Clerk keys, or a sa
   }
 });
 
+// pack:stripe:start
 test("the Stripe suite needs an unrestricted sandbox key and the Pro prices and product, and can be turned off", async (t) => {
   const reason = async (env) => byId(await plan(t, env)).stripe.reason;
   assert.equal(byId(await plan(t, stripe)).stripe.status, undefined);
@@ -118,6 +121,7 @@ test("a Stripe suite whose test database is down is BLOCKED, with the command to
   assert.match(stripePart.reason, /test database is not reachable \(127\.0\.0\.1:55555\): pnpm db:up/);
   assert.ok(!stripePart.reason.includes("pw"));
 });
+// pack:stripe:end
 
 test("the end-to-end run needs Clerk development keys, a local database that answers, and Chromium", async (t) => {
   const run = async (env, options) => byId(await plan(t, { ...clerk, ...database, ...env }, options)).e2e;
@@ -139,8 +143,8 @@ test("the end-to-end run needs Clerk development keys, a local database that ans
 });
 
 test("--skip leaves a part out whatever the .env holds", async (t) => {
-  const parts = byId(await plan(t, { ...clerk, ...stripe, ...database }, { options: { sendTestEvents: false, skip: ["setup", "stripe", "e2e"] } }));
-  assert.deepEqual(Object.values(parts).map((part) => part.reason), ["left out with --skip", "left out with --skip", "left out with --skip"]);
+  const parts = byId(await plan(t, everything, { options: { sendTestEvents: false, skip: PARTS } }));
+  assert.deepEqual(Object.values(parts).map((part) => part.reason), PARTS.map(() => "left out with --skip"));
 });
 
 // What `pnpm check:setup` prints for its record: the rows are carried into this one.
@@ -156,7 +160,7 @@ const setupOutput = [
   "|---|---|---|---|---|",
   "| PostgreSQL | local | PASSED | PASS | Connected as app_api. |",
   "| Clerk | sandbox | PASSED | PASS | Secret key accepted. |",
-  "| Stripe | mocked | SKIPPED | NOT VERIFIED | Mock mode. |",
+  "| A mocked integration | mocked | SKIPPED | NOT VERIFIED | Mock mode. |",
   "",
   "Limitations: ...",
 ].join("\n");
@@ -177,10 +181,12 @@ test("a part's verdict: setup by exit status, the suites by whether they ran a t
   const withPolicies = (label) => setupOutput.replace("## Evidence", `Outbox insert policies:\n\n  ${label.padEnd(8)} The summary.\n\n## Evidence`);
   assert.deepEqual(judge(part("setup"), { code: 1 }, withPolicies("FAIL")), { status: FAIL, detail: "exit 1; 2 PASS, 0 FAIL, 1 SKIPPED; outbox insert policies FAIL" });
   assert.deepEqual(judge(part("setup"), { code: 0 }, withPolicies("SKIPPED")), { status: PASS, detail: "2 PASS, 0 FAIL, 1 SKIPPED; outbox insert policies SKIPPED" });
+  // pack:stripe:start
   assert.deepEqual(judge(part("stripe"), { code: 0, tail: ["==== 5 passed in 120.5s (0:02:00) ===="] }, ""), { status: PASS, detail: "5 passed in 120.5s (0:02:00)" });
   assert.equal(judge(part("stripe"), { code: 0, tail: ["==== 5 skipped in 0.2s ===="] }, "").status, SKIPPED);
   assert.match(judge(part("stripe"), { code: 0, tail: ["==== 5 skipped in 0.2s ===="] }, "").detail, /exited 0 but ran no test \(5 skipped in 0\.2s\)/);
   assert.deepEqual(judge(part("stripe"), { code: 1, tail: ["==== 1 failed, 4 passed in 9.0s ===="] }, ""), { status: FAIL, detail: "exit 1; 1 failed, 4 passed in 9.0s" });
+  // pack:stripe:end
   assert.deepEqual(judge(part("e2e"), { code: 0, tail: ["  14 skipped", "  56 passed (2.1m)"] }, ""), { status: PASS, detail: "14 skipped, 56 passed" });
   assert.equal(judge(part("e2e"), { code: 0, tail: ["  70 skipped"] }, "").status, SKIPPED);
   assert.equal(judge(part("e2e"), { code: null, missing: true }, "").status, FAIL);
@@ -193,13 +199,13 @@ test("the record states date, commit, environment, mode, outcome and status per 
   const block = evidenceBlock({
     results: [
       ran("setup", "Setup check", "pnpm check:setup", "per integration", PASS, "2 PASS"),
-      ran("stripe", "Stripe sandbox suite", "pnpm test:stripe-sandbox --require-db", "sandbox (Stripe test mode)", SKIPPED, "STRIPE_SECRET_KEY is not set"),
-      ran("e2e", "Sandbox end-to-end", "E2E_SANDBOX=1 pnpm test:e2e", "sandbox (Clerk development instance; billing is mock)", FAIL, "exit 1; 1 failed | 4 passed"),
+      ran("stripe", "Stripe sandbox suite", "pnpm test:stripe-sandbox --require-db", "sandbox (Stripe test mode)", SKIPPED, "STRIPE_SECRET_KEY is not set"), // pack:stripe
+      ran("e2e", "Sandbox end-to-end", "E2E_SANDBOX=1 pnpm test:e2e", "sandbox (Clerk development instance)", FAIL, "exit 1; 1 failed | 4 passed"),
     ],
     meta,
     setupRows: integrationRows(setupOutput),
     sendTestEvents: false,
-    config: { billing: "mock" },
+    config: { billing: "mock" }, // pack:stripe
     appEnv: "local",
   });
   assert.match(block, /^## Evidence: sandbox verification \(2026-10-30\)/);
@@ -208,8 +214,8 @@ test("the record states date, commit, environment, mode, outcome and status per 
   assert.match(block, /\| Environment \| APP_ENV=local; Node 24\.1\.0;/);
   assert.match(block, /\| Providers contacted \| the providers in sandbox mode \(see the integration table\); Clerk \(development instance\) \|/);
   assert.match(block, /\| Setup check \| `pnpm check:setup` \| per integration \| PASS \| PASS \| 2 PASS \|/);
-  assert.match(block, /\| Stripe sandbox suite \| `pnpm test:stripe-sandbox --require-db` \| not run \| SKIPPED \| NOT VERIFIED \| STRIPE_SECRET_KEY is not set \|/);
-  assert.match(block, /\| Sandbox end-to-end \| `E2E_SANDBOX=1 pnpm test:e2e` \| sandbox \(Clerk development instance; billing is mock\) \| FAIL \| FAIL \| exit 1; 1 failed \\\| 4 passed \|/);
+  assert.match(block, /\| Stripe sandbox suite \| `pnpm test:stripe-sandbox --require-db` \| not run \| SKIPPED \| NOT VERIFIED \| STRIPE_SECRET_KEY is not set \|/); // pack:stripe
+  assert.match(block, /\| Sandbox end-to-end \| `E2E_SANDBOX=1 pnpm test:e2e` \| sandbox \(Clerk development instance\) \| FAIL \| FAIL \| exit 1; 1 failed \\\| 4 passed \|/);
   assert.match(block, /Integration diagnostics \(from `pnpm check:setup`\):\n\n\| Integration \| Integration mode/);
   assert.match(block, /Test events sent \| none \(run with --send-test-events/);
   assert.match(block, /No secrets, tokens, or personal data are recorded here\./);
@@ -219,21 +225,24 @@ test("each thing that stopped a part is asked for once, in the order of the setu
   const steps = nextSteps({
     results: [
       { status: SKIPPED, need: "env" },
-      { status: SKIPPED, need: "stripe" },
+      { status: SKIPPED, need: "stripe" }, // pack:stripe
       { status: SKIPPED, need: "clerk" },
       { status: BLOCKED, need: "database" },
       { status: BLOCKED, need: "database" },
       { status: BLOCKED, need: "chromium" },
     ],
   });
-  assert.equal(steps.length, 7);
-  assert.match(steps[0], /^Create \.env/);
-  assert.match(steps[1], /^Clerk: .*Membership optional.*\(docs\/setup\.md#clerk\)/);
-  assert.match(steps[2], /^Stripe: .*pnpm setup:stripe/);
-  assert.match(steps[3], /^Database: `pnpm db:up`/);
-  assert.match(steps[4], /^Browser: .*playwright install chromium/);
-  assert.match(steps[5], /^Then run `pnpm verify:sandbox` again\./);
-  assert.match(steps[6], /dev-docs\/evidence\//);
+  const expected = [
+    /^Create \.env/,
+    /^Clerk: .*Membership optional.*\(docs\/setup\.md#clerk\)/,
+    /^Stripe: .*pnpm setup:stripe/, // pack:stripe
+    /^Database: `pnpm db:up`/,
+    /^Browser: .*playwright install chromium/,
+    /^Then run `pnpm verify:sandbox` again\./,
+    /dev-docs\/evidence\//,
+  ];
+  assert.equal(steps.length, expected.length);
+  expected.forEach((pattern, index) => assert.match(steps[index], pattern));
   assert.ok(nextSteps({ results: [{ status: FAIL }] }).some((step) => /^Fix the FAIL lines/.test(step)));
 });
 
@@ -268,38 +277,58 @@ async function runMain(t, argv, { env = {}, dotenv = "", answers = {}, probeOver
   return { status, out: out.lines.join("\n"), err: err.lines.join("\n"), calls };
 }
 
-const everything = { ...clerk, ...stripe, ...database, BILLING_MODE: "sandbox", APP_ENV: "local" };
+const everything = {
+  ...clerk,
+  ...stripe, // pack:stripe
+  ...database,
+  BILLING_MODE: "sandbox", // pack:stripe
+  APP_ENV: "local",
+};
 const passing = {
   "check:setup": { code: 0, tail: [], output: setupOutput },
-  "test:stripe-sandbox": { code: 0, tail: ["==== 5 passed in 120.5s ===="] },
+  "test:stripe-sandbox": { code: 0, tail: ["==== 5 passed in 120.5s ===="] }, // pack:stripe
   "test:e2e": { code: 0, tail: ["  14 skipped", "  56 passed (2.1m)"] },
 };
+// The commands `pnpm verify:sandbox` runs with everything configured, in order.
+const SCRIPTS = [
+  ["check:setup"],
+  ["test:stripe-sandbox", "--require-db"], // pack:stripe
+  ["test:e2e"],
+];
 
 test("with nothing configured nothing runs, the exit status is 0, and the record says NOT VERIFIED", async (t) => {
   const { status, out, calls } = await runMain(t, [], { dotenv: null });
   assert.equal(status, 0);
   assert.equal(calls.length, 0);
-  assert.match(out, /verify:sandbox: 0 of 3 parts can run/);
+  assert.ok(out.includes(`verify:sandbox: 0 of ${PARTS.length} parts can run`), out);
   // Each integration of `configuration`, in its order, with its label and mode.
   const first = out.split("\n").find((line) => line.includes("parts can run"));
   const listed = [...first.matchAll(/(?:\(|; )([^:;()]+): ([^;()]+)/g)].map(([, label, value]) => [label, value]);
   assert.deepEqual(listed.map(([, value]) => value), Object.values(configuration({})));
   assert.deepEqual(listed[0], ["Clerk", "not set"]);
   assert.ok(listed.every(([label]) => label !== "undefined"), first);
-  assert.equal((out.match(/\| NOT VERIFIED \|/g) ?? []).length, 3);
+  assert.equal((out.match(/\| NOT VERIFIED \|/g) ?? []).length, PARTS.length);
   assert.match(out, /Next steps:\n  1\. Create \.env/);
   assert.match(out, /verify:sandbox: nothing was verified: every part was skipped \(exit 0\)\./);
 });
 
-test("everything configured runs the three parts, the end-to-end one alone with the sandbox switch", async (t) => {
+test("everything configured runs every part, the end-to-end one alone with the sandbox switch", async (t) => {
   const { status, out, calls } = await runMain(t, [], { env: everything, answers: passing });
   assert.equal(status, 0);
-  assert.deepEqual(calls.map((call) => [call.command, ...call.args]), [["pnpm", "check:setup"], ["pnpm", "test:stripe-sandbox", "--require-db"], ["pnpm", "test:e2e"]]);
-  assert.deepEqual(calls.map((call) => call.env.E2E_SANDBOX), [undefined, undefined, "1"]);
+  assert.deepEqual(calls.map((call) => [call.command, ...call.args]), SCRIPTS.map((args) => ["pnpm", ...args]));
+  assert.deepEqual(calls.map((call) => call.env.E2E_SANDBOX), SCRIPTS.map(([script]) => (script === "test:e2e" ? "1" : undefined)));
   assert.ok(calls.every((call) => call.cwd.includes("verify-sandbox-")));
-  assert.match(out, /verify:sandbox: done - 3 passed, 0 skipped\./);
-  assert.match(out, /\| Sandbox end-to-end \| `E2E_SANDBOX=1 pnpm test:e2e` \| sandbox \(Clerk development instance; billing is sandbox\) \| PASS \| PASS \| 14 skipped, 56 passed \|/);
-  assert.match(out, /Providers contacted \| the providers in sandbox mode \(see the integration table\); Stripe \(test mode\); Clerk \(development instance\), Stripe \(test mode\)/);
+  assert.ok(out.includes(`verify:sandbox: done - ${PARTS.length} passed, 0 skipped.`), out);
+  const instance = ["Clerk development instance"];
+  instance.push("billing is sandbox"); // pack:stripe
+  assert.ok(out.includes(`| Sandbox end-to-end | \`E2E_SANDBOX=1 pnpm test:e2e\` | sandbox (${instance.join("; ")}) | PASS | PASS | 14 skipped, 56 passed |`), out);
+  // Each part that ran names the providers it contacted, in the order the parts ran.
+  const e2eProviders = ["Clerk (development instance)"];
+  e2eProviders.push("Stripe (test mode)"); // pack:stripe
+  const contacted = ["the providers in sandbox mode (see the integration table)"];
+  contacted.push("Stripe (test mode)"); // pack:stripe
+  contacted.push(e2eProviders.join(", "));
+  assert.ok(out.includes(`| Providers contacted | ${contacted.join("; ")} |`), out);
   assert.match(out, /\| PostgreSQL \| local \| PASSED \| PASS \|/);
 });
 
@@ -315,17 +344,27 @@ test("--send-test-events reaches check:setup and is recorded", async (t) => {
 });
 
 test("a failing part does not stop the others, and the exit status is 1", async (t) => {
+  const { status, out, calls } = await runMain(t, [], { env: everything, answers: { ...passing, "check:setup": { code: 1, tail: [], output: setupOutput } } });
+  assert.equal(status, 1);
+  assert.equal(calls.length, PARTS.length);
+  assert.match(out, /verify:sandbox: FAIL - setup FAIL\./);
+  assert.match(out, /Fix the FAIL lines above/);
+});
+
+// pack:stripe:start
+test("a failing Stripe suite does not stop the end-to-end run, and the exit status is 1", async (t) => {
   const { status, out, calls } = await runMain(t, [], { env: everything, answers: { ...passing, "test:stripe-sandbox": { code: 1, tail: ["==== 1 failed, 4 passed in 9.0s ===="] } } });
   assert.equal(status, 1);
   assert.equal(calls.length, 3);
   assert.match(out, /verify:sandbox: FAIL - stripe FAIL\./);
   assert.match(out, /Fix the FAIL lines above/);
 });
+// pack:stripe:end
 
 test("a part that is blocked fails the run with what to do", async (t) => {
   const { status, out, calls } = await runMain(t, [], { env: everything, answers: passing, probeOverrides: { chromiumPath: () => null } });
   assert.equal(status, 1);
-  assert.deepEqual(calls.map((call) => call.args[0]), ["check:setup", "test:stripe-sandbox"]);
+  assert.deepEqual(calls.map((call) => call.args[0]), SCRIPTS.map(([script]) => script).filter((script) => script !== "test:e2e"));
   assert.match(out, /verify:sandbox: FAIL - e2e BLOCKED\./);
   assert.match(out, /Browser: `pnpm --filter web exec playwright install chromium`\./);
 });
@@ -337,21 +376,28 @@ test("a suite that exits 0 but ran no test is not a pass", async (t) => {
 });
 
 test("no value from the .env or the environment ever reaches the output", async (t) => {
-  const canaries = ["CANARYCLERK", "CANARYSTRIPE", "CANARYDB", "CANARYLIVE", "CANARYRESTRICTED", devPublishable];
-  const wrongStripeKey = (key) => ({ ...everything, STRIPE_SECRET_KEY: key });
+  const canaries = [
+    "CANARYCLERK",
+    "CANARYSTRIPE", // pack:stripe
+    "CANARYDB",
+    "CANARYLIVE", // pack:stripe
+    "CANARYRESTRICTED", // pack:stripe
+    devPublishable,
+  ];
+  const wrongStripeKey = (key) => ({ ...everything, STRIPE_SECRET_KEY: key }); // pack:stripe
   const runs = [
     await runMain(t, [], { env: everything, answers: passing }),
     await runMain(t, [], { env: everything, answers: { ...passing, "test:e2e": { code: 1, tail: ["  1 failed"] } }, probeOverrides: { reachable: async () => false } }),
-    await runMain(t, [], { env: { ...clerk, ...stripe, DATABASE_URL: "postgresql://u:CANARYDB@db.example.com:5432/x" } }),
-    await runMain(t, [], { env: wrongStripeKey(`sk_${"live"}_${"l".repeat(24)}CANARYLIVE`), answers: passing }),
-    await runMain(t, [], { env: wrongStripeKey(`rk_${"test"}_${"r".repeat(24)}CANARYRESTRICTED`), answers: passing }),
+    await runMain(t, [], { env: { ...everything, DATABASE_URL: "postgresql://u:CANARYDB@db.example.com:5432/x" } }),
+    await runMain(t, [], { env: wrongStripeKey(`sk_${"live"}_${"l".repeat(24)}CANARYLIVE`), answers: passing }), // pack:stripe
+    await runMain(t, [], { env: wrongStripeKey(`rk_${"test"}_${"r".repeat(24)}CANARYRESTRICTED`), answers: passing }), // pack:stripe
   ];
   for (const run of runs) for (const canary of canaries) assert.ok(!(run.out + run.err).includes(canary), `${canary} reached the output`);
 });
 
 test("--skip, --help and a usage error", async (t) => {
   const skipped = await runMain(t, ["--skip", "e2e", "--skip", "setup"], { env: everything, answers: passing });
-  assert.deepEqual(skipped.calls.map((call) => call.args[0]), ["test:stripe-sandbox"]);
+  assert.deepEqual(skipped.calls.map((call) => call.args[0]), SCRIPTS.map(([script]) => script).filter((script) => !["check:setup", "test:e2e"].includes(script)));
   assert.equal((await runMain(t, ["--help"])).status, 0);
   const bad = await runMain(t, ["--skip", "deploy"]);
   assert.equal(bad.status, 2);

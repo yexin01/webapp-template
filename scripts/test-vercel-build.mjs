@@ -84,8 +84,8 @@ function canaries() {
   return {
     CLERK_SECRET_KEY: `${"sk"}_${"test"}_${hex(16)}`,
     CLERK_WEBHOOK_SIGNING_SECRET: `${"whsec"}_${hex(16)}`,
-    STRIPE_SECRET_KEY: `${"sk"}_${"test"}_${hex(16)}`,
-    STRIPE_WEBHOOK_SECRET: `${"whsec"}_${hex(16)}`,
+    STRIPE_SECRET_KEY: `${"sk"}_${"test"}_${hex(16)}`, // pack:stripe
+    STRIPE_WEBHOOK_SECRET: `${"whsec"}_${hex(16)}`, // pack:stripe
     DATABASE_URL: `postgresql://app_login.canary:${hex(12)}@pooler.invalid:6543/postgres`,
     MIGRATION_DATABASE_URL: `postgresql://postgres.canary:${hex(12)}@pooler.invalid:5432/postgres`,
     API_DB_PASSWORD: hex(12),

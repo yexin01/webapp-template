@@ -15,20 +15,18 @@ Degradation knobs for PERF-07 (all default off, so other scenarios are unchanged
 
 - ``--db-latency-ms N``: every API-to-PostgreSQL round trip goes through a
   loopback proxy that adds N ms (N/2 each way), like a remote database.
-- ``--provider-latency-ms N``: every mocked provider (the identity directory,
-  the Stripe API, and the like) waits N ms before every call.
+- ``--provider-latency-ms N``: every mocked provider (the identity directory
+  and the like) waits N ms before every call.
 - ``--telemetry``: the real telemetry SDKs run, pointed at a loopback sink
   on this machine. Nothing leaves the machine.
 
 Pool sizes: ``--pool-size`` (request pool) and ``--worker-pool-size``
-(system pool; the app default when omitted). Billing synchronization admits
-``worker pool - 1`` webhooks at a time, so that caps how many deliveries
-reach the database together (PERF-06). Startup and exit reports print all three.
+(system pool; the app default when omitted). Startup and exit reports print
+them, with what each integration derives from them.
 
-On exit (Ctrl+C or SIGTERM) it prints JSON: webhook ledger counts, the number of Stripe
-re-reads against the number of events processed (PERF-06 exactly-once), the
-peak number of connections observed, and telemetry sink counts. It exits
-non-zero when the re-reads and processed events differ.
+On exit (Ctrl+C or SIGTERM) it prints JSON: the peak number of connections
+observed, the pools, telemetry sink counts, and each integration's own
+report. It exits non-zero when one of those reports a failed run.
 """
 
 from __future__ import annotations
@@ -437,6 +435,10 @@ class ConnectionSampler(threading.Thread):
 
 
 # pack:stripe:start
+# The mocked Stripe API is one of the providers --provider-latency-ms delays. Billing synchronization admits
+# ``worker pool - 1`` webhooks at a time, so that caps how many deliveries reach the database together (PERF-06). On
+# exit, the report adds webhook ledger counts and the number of Stripe re-reads against the number of events processed
+# (PERF-06 exactly-once), and the server exits non-zero when the two differ.
 def ledger_stats(url: str) -> dict[str, Any]:
     """Ledger rows by status. ``claims`` counts deliveries that reached the ledger (duplicates included)."""
     with psycopg.connect(url) as conn:
@@ -504,7 +506,7 @@ def main() -> None:
         "--worker-pool-size",
         type=int,
         default=None,
-        help="system (app_worker) pool, app default when omitted; billing sync slots are this minus one",
+        help="system (app_worker) pool, app default when omitted",
     )
     parser.add_argument("--port", type=int, default=8001)
     parser.add_argument("--db-latency-ms", type=float, default=0, help="added API-to-database round-trip time")

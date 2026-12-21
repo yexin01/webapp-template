@@ -153,13 +153,13 @@ def test_clerk_key_set_lookups_are_among_the_reserved_threads(db: str, monkeypat
         clerk_authorized_parties=ORIGIN,
     )
     # The threads that the bounded external work holds: each bulkhead's, and the work's that holds worker connections.
+    # One per line: a pack's goes with the pack.
+    held = [settings.clerk_max_concurrent_reads]
     # Billing's synchronizations hold the worker pool but one.  # pack:stripe
-    providers = (
-        settings.clerk_max_concurrent_reads
-        + (settings.database_worker_pool_max_size - 1)  # pack:stripe
-        + settings.billing_max_concurrent_stripe_calls  # pack:stripe
-        + settings.llm_max_concurrent_checks  # pack:llm
-    )
+    held.append(settings.database_worker_pool_max_size - 1)  # pack:stripe
+    held.append(settings.billing_max_concurrent_stripe_calls)  # pack:stripe
+    held.append(settings.llm_max_concurrent_checks)  # pack:llm
+    providers = sum(held)
     key_set_threads = 1 + clerk._JWKS_MAX_WAITERS  # the fetch, and the requests that may wait for it
     refused_lookups = 2
     threads = settings.database_pool_max_size + providers + key_set_threads + 3  # three waiter places

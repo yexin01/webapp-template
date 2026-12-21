@@ -16,7 +16,8 @@ import { loadEnvFiles } from "./src/lib/env-files";
  * - Sandbox: a real Clerk development instance. The Clerk keys come from the root .env, and the run refuses
  *   to start, naming the variable, when they are missing, placeholders, or production keys. The clerk-setup
  *   project (e2e/clerk.setup.ts) creates the test user and proves one sign-in first; the signed-in flows
- *   (e2e/authenticated.spec.ts, and every spec that uses its setup) depend on it. Sandbox evidence, never live.
+ *   (the specs that call signedInTests() from e2e/support/clerk-session.ts) depend on it. Sandbox evidence,
+ *   never live.
  *
  * Databases:
  * - Account-free runs make no database calls. Their API points at a database name nothing creates (or at

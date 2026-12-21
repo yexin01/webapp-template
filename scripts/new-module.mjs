@@ -38,9 +38,11 @@ const root = process.env.TEMPLATE_ROOT ?? path.resolve(import.meta.dirname, ".."
 const templates = path.join(import.meta.dirname, "templates", "module");
 
 const RESERVED = new Set([
-  "api", "app", "audit", "billing", "diagnostics", "events", "identity", "jobs", "kernel", "modules",
+  "api", "app", "audit", "diagnostics", "events", "identity", "jobs", "kernel", "modules",
+  "billing", // pack:stripe
   "llm", // pack:llm
-  "organizations", "outbox", "projects", "settings", "subscriptions", "users", "webhooks",
+  "organizations", "outbox", "projects", "settings", "users", "webhooks",
+  "subscriptions", // pack:stripe
   // The alias of app.organization_memberships in the generated row-level security policy.
   "membership",
 ]);

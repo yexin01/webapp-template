@@ -131,7 +131,7 @@ test("the web check runs the web app's own validators through Next's config load
     ERROR_REPORTING_MODE: "disabled", // pack:sentry
     API_ORIGIN: "http://127.0.0.1:8000",
     CLERK_JWT_KEY: "",
-    STRIPE_CUSTOM_DOMAIN: "",
+    STRIPE_CUSTOM_DOMAIN: "", // pack:stripe
     SENTRY_TRACES_SAMPLE_RATE: "0", // pack:sentry
     NEXT_PUBLIC_POSTHOG_HOST: "https://us.i.posthog.com", // pack:posthog
     NEXT_PUBLIC_POSTHOG_KEY: "", // pack:posthog

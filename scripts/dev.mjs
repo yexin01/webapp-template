@@ -2,12 +2,16 @@
 // Runs the Python API and the Next.js app together for local development.
 // macOS and Linux only; on Windows, use WSL.
 //
-// Before it starts anything it checks the configuration (scripts/lib/preflight.mjs)
-// and stops with a short list of problems. With BILLING_MODE=sandbox, an sk_test_ key
-// and the Stripe CLI installed, it also supplies the Stripe webhook signing secret to
-// the API (this run only; never written to .env) and forwards webhooks to it. Once the
-// servers are up it asks the API for /api/v1/health: uvicorn's reloader stays alive
-// when its worker dies at import, so a dead API is otherwise silent.
+// Before it starts anything it lets each integration that needs it prepare the API's
+// environment for this run (scripts/lib/local-env.mjs), checks the configuration
+// (scripts/lib/preflight.mjs), and stops with a short list of problems.
+// pack:stripe:start
+// With BILLING_MODE=sandbox, an sk_test_ key and the Stripe CLI installed, the Stripe
+// webhook signing secret goes to the API (this run only; never written to .env), and
+// once the API is up the CLI forwards webhooks to it.
+// pack:stripe:end
+// Once the servers are up it asks the API for /api/v1/health: uvicorn's reloader stays
+// alive when its worker dies at import, so a dead API is otherwise silent.
 //
 // Each server starts in its own process group, and stopping signals the whole
 // group, so pnpm, the shell, uvicorn's reloader and worker, and next dev's
@@ -20,7 +24,7 @@ import { constants } from "node:os";
 import path from "node:path";
 
 import { HEALTH_URL, lastErrorLine, waitForHealth } from "./lib/dev-health.mjs";
-import { startListener } from "./lib/dev-stripe.mjs";
+import { startListener } from "./lib/dev-stripe.mjs"; // pack:stripe
 import { prepareLocalEnv } from "./lib/local-env.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -131,6 +135,7 @@ function start(command, args, { env, pipeStderr = false } = {}) {
   return child;
 }
 
+// pack:stripe:start
 function startStripeListener({ apiKey, secret }) {
   const child = startListener({
     apiKey,
@@ -148,6 +153,7 @@ function startStripeListener({ apiKey, secret }) {
   children.push(child);
 }
 
+// pack:stripe:end
 async function main() {
   const prepared = await prepareLocalEnv({ root, command: "dev", requireClerk: true });
   if (stopping) return;
@@ -177,10 +183,12 @@ async function main() {
     return;
   }
   console.error("dev: the API is up. Web: http://localhost:3000");
+  // pack:stripe:start
   if (prepared.listen) {
     console.error("dev: forwarding Stripe webhooks to the API with the Stripe CLI (its signing secret is used for this run only).");
     startStripeListener(prepared.listen);
   }
+  // pack:stripe:end
 }
 
 main().catch((error) => {

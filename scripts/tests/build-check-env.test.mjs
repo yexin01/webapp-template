@@ -31,7 +31,7 @@ const developer = {
   VERCEL_ENV: "production",
   VERCEL_URL: "developer.vercel.invalid",
   NODE_ENV: "development",
-  STRIPE_SECRET_KEY: "sk_live_stripe",
+  STRIPE_SECRET_KEY: "sk_live_stripe", // pack:stripe
   AWS_SECRET_ACCESS_KEY: "developer-aws",
   GITHUB_TOKEN: "developer-github",
 };
@@ -56,7 +56,15 @@ test("what the shell exports reaches the build only if it is a machine variable"
     assert.doesNotMatch(name, /^SENTRY_/, `${name} reached the build`); // pack:sentry
     if (name.startsWith("NEXT_PUBLIC_")) assert.equal(name, "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", `${name} reached the build`);
   }
-  for (const name of ["API_ORIGIN", "APP_BASE_URL", "NODE_ENV", "STRIPE_SECRET_KEY", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN"]) {
+  const kept = [
+    "API_ORIGIN",
+    "APP_BASE_URL",
+    "NODE_ENV",
+    "STRIPE_SECRET_KEY", // pack:stripe
+    "AWS_SECRET_ACCESS_KEY",
+    "GITHUB_TOKEN",
+  ];
+  for (const name of kept) {
     assert.equal(name in env, false, `${name} reached the build`);
   }
   // Exactly the machine variables and the values the script sets.

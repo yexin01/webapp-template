@@ -13,22 +13,27 @@ Scripts for the scenarios in spec §15.2 (PERF-01 to PERF-07). Read the safety r
   - cost acknowledgement;
   - the isolated database and its synthetic dataset.
 
-  Only then set `PERF_ALLOW_REMOTE=1`. A deployed target also needs the synthetic users' session tokens (`PERF_USERS_FILE`) and, for PERF-06, its test-only webhook secret (`PERF_WEBHOOK_SECRET`). A preview behind Vercel Deployment Protection also needs `VERCEL_AUTOMATION_BYPASS_SECRET`. The run plan explains how to get them. Without the tokens or the webhook secret, the run refuses to start: the built-in ones work only with `perf/server.py`. None of these values is ever printed, and a `BASE_URL` with a user name or password is refused.
+  Only then set `PERF_ALLOW_REMOTE=1`. A deployed target also needs the synthetic users' session tokens (`PERF_USERS_FILE`).
+  PERF-06 needs the target's test-only webhook secret instead (`PERF_WEBHOOK_SECRET`). <!-- pack:stripe -->
+  A preview behind Vercel Deployment Protection also needs `VERCEL_AUTOMATION_BYPASS_SECRET`. The run plan explains how to get them. Without them, the run refuses to start: the built-in ones work only with `perf/server.py`. None of these values is ever printed, and a `BASE_URL` with a user name or password is refused.
 - **Production load testing is prohibited** without explicit authorization and an approved safety plan.
-- **Every scenario aborts automatically** when more than 5% of requests fail (`http_req_failed`, evaluated after 10 s). The rate is cumulative over the run, so late in a long soak a short surge may stay under it; check the per-stage results. A `401` or a rejected webhook signature stops the run at once. A `401` from `/health` or the webhook route on a deployed target means Deployment Protection, not a bad token. Session tokens are short-lived (about 60 s by default), so a deployed run longer than their lifetime stops at the first `401` (see the run plan).
+- **Every scenario aborts automatically** when more than 5% of requests fail (`http_req_failed`, evaluated after 10 s). The rate is cumulative over the run, so late in a long soak a short surge may stay under it; check the per-stage results. A `401` stops the run at once. A `401` from `/health` on a deployed target means Deployment Protection, not a bad token.
+  In PERF-06, a rejected webhook signature stops the run at once too, and a `401` from the webhook route means Deployment Protection as well. <!-- pack:stripe -->
+  Session tokens are short-lived (about 60 s by default), so a deployed run longer than their lifetime stops at the first `401` (see the run plan).
 - **Raw output goes to `perf/results/`**, which is git-ignored. Summaries go to `dev-docs/evidence/`.
 
 ## How it works
 
-`perf/server.py` runs the real API (routes, services, repositories, PostgreSQL with row-level security) against a dedicated local database, `app_perf`. The database is dropped, re-created, migrated, and seeded on every start, and every external integration is mocked: the Clerk directory, Stripe, and any other. Telemetry is off; with `--telemetry` the real telemetry SDKs send to a loopback sink instead.
+`perf/server.py` runs the real API (routes, services, repositories, PostgreSQL with row-level security) against a dedicated local database, `app_perf`. The database is dropped, re-created, migrated, and seeded on every start, and every external integration is mocked, the Clerk directory among them. Telemetry is off; with `--telemetry` the real telemetry SDKs send to a loopback sink instead.
 
 **Authentication (ENV-08).** The launcher lives outside the application package and is never deployed. It composes the app with a token table that maps `perf-token-perf_user_NNNN` to synthetic users, the same technique the test suite uses. The application itself has no test-only authentication path.
 
 **Dataset.** The dataset is fully deterministic: identifiers derive from indexes, and there is no randomness.
 
 - Defaults: 200 users, 20 organizations, and 50 projects per tenant, which comes to 11,000 projects.
-- Every user is a member of one organization and has a billing customer (`cus_perfNNNN`).
-- Even-numbered users have an active Pro subscription. Odd-numbered users have none; PERF-06 sends its events for their customers.
+- Every user is a member of one organization.
+- Every user has a billing customer (`cus_perfNNNN`). <!-- pack:stripe -->
+- Even-numbered users have an active Pro subscription. Odd-numbered users have none; PERF-06 sends its events for their customers. <!-- pack:stripe -->
 - Change the size with `--users`, `--orgs`, and `--projects`.
 
 **Load generator.** k6 1.3.0 runs in Docker (`grafana/k6:1.3.0`), so nothing needs to be installed.
@@ -50,8 +55,8 @@ This skips `pnpm perf:run`'s target and credential guards, so use it for the loc
 | `auth_read` | `GET /me` |
 | `tenant_list` | `GET /projects?limit=20` |
 | `org_list` | `GET /orgs/{org}/projects?limit=20` |
-| `billing_status` | `GET /billing/status` |
-| `entitlement_gated` | `GET /pro/insight` (`200` for Pro users, `403` expected for Free users) |
+| `billing_status` | `GET /billing/status` | <!-- pack:stripe -->
+| `entitlement_gated` | `GET /pro/insight` (`200` for Pro users, `403` expected for Free users) | <!-- pack:stripe -->
 | `auth_write` | `POST /projects`, then `DELETE` |
 | `llm_check` | `POST /llm/check` (mocked provider). Only with `INCLUDE_LLM=1` | <!-- pack:llm -->
 
@@ -77,30 +82,35 @@ SCENARIO=baseline pnpm perf:run       # terminal 2
 | Stress | PERF-03 | `SCENARIO=stress MAX_RATE=100 STEP=1m pnpm perf:run` | Six steps of `STEP` each, held at 10, 20, 40, 60, 80, and 100% of `MAX_RATE`; aborts on errors |
 | Spike | PERF-04 | `SCENARIO=spike SPIKE_RATE=60 pnpm perf:run` | Idle, then a jump to `SPIKE_RATE` for 30 s |
 | Soak | PERF-05 | `SCENARIO=soak RATE=10 DURATION=30m pnpm perf:run` | Constant moderate load |
-| Webhooks | PERF-06 | `SCENARIO=webhooks WEBHOOK_EVENTS=100 DUPLICATES=3 EVENTS_PER_CUSTOMER=4 pnpm perf:run` | The `DUPLICATES` copies of each signed event arrive at the same time and contend for its ledger row. Each customer gets `EVENTS_PER_CUSTOMER` distinct events at the same time, which contend for the customer lock. 20 VUs (`WEBHOOK_VUS`, at least `DUPLICATES`). Every delivery must come back `processed`. See [PERF-06](#perf-06-webhooks) |
+| Webhooks | PERF-06 | `SCENARIO=webhooks WEBHOOK_EVENTS=100 DUPLICATES=3 EVENTS_PER_CUSTOMER=4 pnpm perf:run` | The `DUPLICATES` copies of each signed event arrive at the same time and contend for its ledger row. Each customer gets `EVENTS_PER_CUSTOMER` distinct events at the same time, which contend for the customer lock. 20 VUs (`WEBHOOK_VUS`, at least `DUPLICATES`). Every delivery must come back `processed`. See [PERF-06](#perf-06-webhooks) | <!-- pack:stripe -->
 | Degradation | PERF-07 | Restart the server with a knob below, then `SCENARIO=baseline LABEL=<knob> pnpm perf:run` | Compare against a control run with no knobs |
 
 <!-- pack:llm:start -->
 PERF-07 runs with `INCLUDE_LLM=1` too (`SCENARIO=baseline INCLUDE_LLM=1 LABEL=<knob> pnpm perf:run`), so that the measure includes the `llm_check` class and the mocked LLM provider's delay.
 
 <!-- pack:llm:end -->
-`RATE`, `MAX_RATE`, `SPIKE_RATE`, `MAX_VUS`, and `WEBHOOK_VUS` are whole numbers; `DURATION` and `STEP` are durations such as `90s` or `5m`. `MAX_VUS` caps the VUs of every arrival-rate scenario.
+`RATE`, `MAX_RATE`, `SPIKE_RATE`, and `MAX_VUS` are whole numbers; `DURATION` and `STEP` are durations such as `90s` or `5m`. `MAX_VUS` caps the VUs of every arrival-rate scenario.
+PERF-06's `WEBHOOK_EVENTS`, `WEBHOOK_VUS`, `DUPLICATES`, and `EVENTS_PER_CUSTOMER` are whole numbers too. <!-- pack:stripe -->
 
 **PERF-07 server knobs.** All of them are off by default:
 
 | Knob | Effect |
 |---|---|
 | `--db-latency-ms 20` | Every API-to-PostgreSQL round trip passes through a loopback proxy that adds 20 ms, like a remote database |
-| `--provider-latency-ms 200` | Every mocked provider (the identity directory, the Stripe API, and the like) waits 200 ms per call |
+| `--provider-latency-ms 200` | Every mocked provider (the identity directory and the like) waits 200 ms per call |
 | `--telemetry` | The real telemetry SDKs run, sending to a loopback sink. Nothing leaves the machine; the sink counts uploads on exit |
 | `--telemetry --traces-sample-rate 0.1` | Sentry also samples this share of requests as traces | <!-- pack:sentry -->
 
 Pass server options directly, without `--`: `pnpm perf:server --db-latency-ms 20`. With pnpm 9, `pnpm perf:server -- --db-latency-ms 20` passes the `--` on, and the server rejects it.
 
-**Pools.** `--pool-size` sets the request pool (default 10 here; the app default is 5). `--worker-pool-size` sets the system pool (the app default, 3, when omitted). Billing synchronization runs `worker pool - 1` webhooks at a time (the sync slots), each holding a worker connection. Other deliveries queue for a slot for up to `DATABASE_CONNECT_TIMEOUT_SECONDS`. The server prints all three numbers when it starts and when it stops.
+**Pools.** `--pool-size` sets the request pool (default 10 here; the app default is 5). `--worker-pool-size` sets the system pool (the app default, 3, when omitted). The server prints both when it starts and when it stops.
+Billing synchronization runs `worker pool - 1` webhooks at a time (the sync slots), each holding a worker connection, and the server prints that number with the pools. Other deliveries queue for a slot for up to `DATABASE_CONNECT_TIMEOUT_SECONDS`. <!-- pack:stripe -->
 
-Stop the server with Ctrl+C. It then prints the peak number of database connections, the pool sizes, telemetry sink counts, and the PERF-06 webhook report, and exits non-zero if the report shows a PERF-06 failure. SIGTERM does the same, but only when it reaches the server process. Whether SIGTERM sent to the `pnpm perf:server` process gets there depends on the shell pnpm runs scripts with. On macOS it stops pnpm alone, and the server keeps running in the background, with no report. To stop a scripted run, start the server with `cd apps/api && uv run python ../../perf/server.py` and the same options instead. uv passes SIGTERM on and exits with the server's status, so stop it with `kill`, or run it under `timeout --preserve-status <duration>`.
+Stop the server with Ctrl+C. It then prints the peak number of database connections, the pool sizes, and telemetry sink counts.
+It adds the PERF-06 webhook report, and exits non-zero if the report shows a PERF-06 failure. <!-- pack:stripe -->
+SIGTERM does the same, but only when it reaches the server process. Whether SIGTERM sent to the `pnpm perf:server` process gets there depends on the shell pnpm runs scripts with. On macOS it stops pnpm alone, and the server keeps running in the background, with no report. To stop a scripted run, start the server with `cd apps/api && uv run python ../../perf/server.py` and the same options instead. uv passes SIGTERM on and exits with the server's status, so stop it with `kill`, or run it under `timeout --preserve-status <duration>`.
 
+<!-- pack:stripe:start -->
 ### PERF-06 webhooks
 
 - **What proves exactly-once.** Each synchronization re-reads the customer's subscriptions from the mocked Stripe API once. So the server's exit report compares `stripe_resyncs` (those re-reads; `stripe_calls` lists every mocked Stripe call) with `events_processed` (ledger rows with status `processed`). If they differ, it prints `PERF-06 FAILED` and exits non-zero. The ledger counts alone (`billing_events`: events and `claims` by status) cannot show double processing: a duplicate that ran the synchronization again leaves the same final row. A failed synchronization that is retried also adds a re-read, but its delivery got a non-200, which k6 reports.
@@ -110,6 +120,7 @@ Stop the server with Ctrl+C. It then prints the peak number of database connecti
 - **Default pool, recorded 2026-10-15 (local, mocked):** two runs of the default PERF-06 shape (20 VUs, 100 events × 3 copies, `USERS=40 ORGS=4`) against `perf/server.py --users 40 --orgs 4 --projects 2` with the default pools (2 sync slots) each processed all 300 deliveries (0 `busy`), with 100 Stripe re-reads for 100 processed events. Those runs predate the change of PERF-06's customers to ones without a subscription, so each synchronization then also stored one subscription.
 - **Event IDs are new on every run** (`evt_perf_<run>_00000` onwards), so a rerun exercises first deliveries as well as duplicates. The server's report covers every run since it started.
 
+<!-- pack:stripe:end -->
 ## Reading results
 
 - Each run writes `perf/results/<scenario>-<timestamp>.json`. It contains p50/p90/p95/p99/max latency per class, throughput, error rate, check pass rate, and dropped iterations.

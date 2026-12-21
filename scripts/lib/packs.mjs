@@ -39,7 +39,8 @@ export const PACKS = [
     // The billing module (Stripe's adapters, the entitlement error, the probe, the setup command's work), its tables
     // and their migrations, and the tests of billing and of Stripe, the sandbox suite among them. In the web app, the
     // billing feature (the billing page's panel, Checkout's confirmation, the paywall, the plan badge, the Pro
-    // feature), its pages (/billing, /billing/success, /pro) and its signed-in end-to-end tests.
+    // feature), its pages (/billing, /billing/success, /pro) and its signed-in end-to-end tests. In the scripts, the Stripe
+    // CLI's webhook listener that `pnpm dev` starts for sandbox billing, and its test.
     owns: [
       "apps/api/app/modules/billing/",
       "apps/api/tests/sandbox/",
@@ -72,21 +73,28 @@ export const PACKS = [
       "apps/web/src/app/billing/",
       "apps/web/src/app/pro/",
       "apps/web/e2e/billing.spec.ts",
+      "scripts/lib/dev-stripe.mjs",
+      "scripts/tests/dev-stripe.test.mjs",
     ],
     python: ["stripe"],
-    // The reconcile-billing job's schedule: Vercel runs the crons of the root vercel.json, which lists the registered jobs.
-    // The shared configuration cases of billing's own settings.
     edits: [
+      // The reconcile-billing job's schedule: Vercel runs the crons of the root vercel.json, which lists the registered jobs.
       { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/reconcile-billing" } },
+      // Every case runs with BILLING_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+      // The cases of billing's own settings go with it.
+      { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["BILLING_MODE"] },
       { file: "packages/contracts/config-cases.json", op: "deleteWhere", at: ["cases"], match: { pack: "stripe" } },
+      // The commands of billing and of its sandbox suite: Stripe's setup, the reconciliation and the suite against Stripe.
+      { file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["test:stripe-sandbox", "billing:reconcile", "setup:stripe"] },
     ],
     // Stripe and billing by name, the entitlements only billing grants, Pro's routes, keys and plan values, checkout and
     // the Customer Portal, the subscriptions billing stores, Stripe's object IDs and restricted keys, and the pack's
     // requirements and decisions (BILL-*, DEC-002, DEC-010, DEC-013). Never a bare plan, subscription, checkout or Pro: the
     // kernel's event subscriptions, a migration plan, a repository checkout and Vercel's Pro plan are core, and so are the
-    // key prefixes Clerk and Svix share with Stripe (sk_test_, whsec_).
+    // key prefixes Clerk and Svix share with Stripe (sk_test_, whsec_) and a snake-case name that only starts like a
+    // Stripe ID (`prod_default`, `sub_parser`).
     identifiers:
-      /stripe|billing|entitle(?!ments-contacts)|(?<![a-z])pro_(?:monthly|yearly|insight|features?)|_pro\b|\bProInsight\b|\bPlan\.(?:PRO|FREE)\b|\/pro\b|"pro"(?! \+)|\bPlanKey\b|\bplan_(?:key|changed)\b|\bX-Plan\b|\bPriceCatalog\b|\bprice_|checkout(?:_started|s?_per_user|[ _-]?sessions?)|\bstart_?checkout\b|open_checkouts?\b|\bCheckout(?:Block|Request)\b|\bportal_|\bopenPortal\b|\bPortalConfiguration\b|customer portal|paywall|plan[ -]?badge|\bpro ?features?\b|upgrade_clicked|(?<!\.get\()"upgrade"|upgrade to pro\b|\bpro — (?:monthly|yearly)\b|\bSubscription(?:Status|Snapshot)\b|\bapp\.subscriptions\b|\bsubscriptions_|(?<=_)subscriptions?\b|customer\.subscription\b|\b(?:cus|sub|prod)_\w|\b(?:cs|rk)_(?:test|live)_|\bBILL-(?:ORG-)?\d|\bDEC-0(?:02|10|13)\b/i,
+      /stripe|billing|entitle(?!ments-contacts)|(?<![a-z])pro_(?:monthly|yearly|insight|features?)|_pro\b|\bProInsight\b|\bPlan\.(?:PRO|FREE)\b|\/pro\b|"pro"(?! \+)|\bPlanKey\b|\bplan_(?:key|changed)\b|\bX-Plan\b|\bPriceCatalog\b|\bprice_|checkout(?:_started|s?_per_user|[ _-]?sessions?)|\bstart_?checkout\b|open_checkouts?\b|\bCheckout(?:Block|Request)\b|\bportal_|\bopenPortal\b|\bPortalConfiguration\b|customer portal|paywall|plan[ -]?badge|\bpro ?features?\b|upgrade_clicked|(?<!\.get\()"upgrade"|upgrade to pro\b|\bpro — (?:monthly|yearly)\b|\bSubscription(?:Status|Snapshot)\b|\bapp\.subscriptions\b|\bsubscriptions_|(?<=_)subscriptions?\b|customer\.subscription\b|\b(?:cus|sub|prod)_(?!(?:default|parsers?|commands?|dirs?|paths?)\b)\w|\b(?:cs|rk)_(?:test|live)_|\bBILL-(?:ORG-)?\d|\bDEC-0(?:02|10|13)\b/i,
   }),
   pack({
     name: "sentry",
@@ -290,8 +298,8 @@ export const ALLOW = [
   { path: "dev-docs/01-plans/", packs: "*", reason: "plans are history" },
   { path: ".gitleaks.toml", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
   { path: ".gitleaksignore", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
-  { path: "scripts/check-secret-scan.mjs", packs: ["resend", "posthog"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
-  { path: "scripts/tests/check-secret-scan.test.mjs", packs: ["resend", "posthog"], reason: "the test of the secret rules' self-test, which every app keeps" },
+  { path: "scripts/check-secret-scan.mjs", packs: ["resend", "posthog", "stripe"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },
+  { path: "scripts/tests/check-secret-scan.test.mjs", packs: ["resend", "posthog", "stripe"], reason: "the test of the secret rules' self-test, which every app keeps" },
   { path: "apps/web/src/boundaries.test.ts", packs: ["posthog", "sentry", "stripe"], reason: "it tests eslint.guards.mjs, whose posthog-js guard, stripe and @stripe/* ban, and src/sentry.*.ts server files every app keeps" },
   { path: "pnpm-lock.yaml", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/api/uv.lock", packs: "*", reason: "generated; regenerated after a removal" },

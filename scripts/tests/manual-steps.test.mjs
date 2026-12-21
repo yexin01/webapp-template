@@ -31,8 +31,18 @@ const setup = read("docs/setup.md");
 const deployment = read("docs/deployment.md");
 const problems = (changedSetup, changedDeployment = deployment) => checklistProblems(changedSetup, changedSetup, changedDeployment);
 
+// The checklist is read when it has more rows than the sum of these: 20 for the rows every app has, and each pack's
+// rows, one per line (a pack's go with the pack).
+const FEWEST_ROWS = [20];
+FEWEST_ROWS.push(5); // pack:stripe
+FEWEST_ROWS.push(1); // pack:sentry
+FEWEST_ROWS.push(1); // pack:posthog
+FEWEST_ROWS.push(2); // pack:resend
+FEWEST_ROWS.push(1); // pack:llm
+const fewestRows = FEWEST_ROWS.reduce((sum, rows) => sum + rows, 0);
+
 test("every step of the manual-steps checklist is tagged in the guide, and every tag has a row", () => {
-  assert.ok(idsOf(setup, rowPattern).length > 30, "the checklist rows were not found: the table format changed");
+  assert.ok(idsOf(setup, rowPattern).length > fewestRows, "the checklist rows were not found: the table format changed");
   assert.ok(idsOf(deployment, tagPattern).length > 10, "the tags in docs/deployment.md were not found: the tag format changed");
   assert.deepEqual(problems(setup), []);
 });

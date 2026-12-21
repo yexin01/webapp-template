@@ -1,15 +1,24 @@
 /**
- * What `pnpm dev` and `pnpm check:setup` do before they start anything: obtain the
- * Stripe webhook signing secret from the Stripe CLI when it applies, then run the
- * configuration preflight with that secret in the API's environment.
+ * What `pnpm dev` and `pnpm check:setup` do before they start anything: let each integration that needs it
+ * prepare the API's environment for this run (PREPARATIONS), then run the configuration preflight with that
+ * environment.
  */
+import { prepareWebhooks } from "./dev-stripe.mjs"; // pack:stripe
 import { effectiveEnv } from "./env.mjs";
-import { MESSAGES, listenPlan, readSigningSecret } from "./dev-stripe.mjs";
 import { describeFailure, runPreflight } from "./preflight.mjs";
 
 /**
- * @returns {Promise<{ok: boolean, apiEnv: Record<string, string>, listen: null | {apiKey: string, secret: string}}>}
- * `apiEnv` holds what only the API process gets (the signing secret). Messages go to `log`.
+ * Each integration's step before the preflight, in order: `({ env, base, log, options })` resolves to
+ * `{ apiEnv, ...fields }`. `env` is the effective environment (the process's over .env), `log` prefixes the
+ * command, and `options` are the caller's other options. `apiEnv` holds what only the API process gets for this
+ * run; the other fields join the result. One per line: an integration's step goes with its pack.
+ */
+export const PREPARATIONS = [];
+PREPARATIONS.push(prepareWebhooks); // pack:stripe
+
+/**
+ * @returns {Promise<{ok: boolean, apiEnv: Record<string, string>}>} and the fields the preparations add.
+ * `apiEnv` holds what only the API process gets. Messages go to `log`.
  */
 export async function prepareLocalEnv({
   root,
@@ -17,24 +26,17 @@ export async function prepareLocalEnv({
   requireClerk = false,
   log = console.error,
   base = process.env,
-  readSecret = readSigningSecret,
   preflight = runPreflight,
+  preparations = PREPARATIONS,
+  ...options
 }) {
   const env = effectiveEnv(root, base);
   const apiEnv = {};
-  let listen = null;
-
-  const plan = listenPlan(env);
-  if (plan.notice) log(`${command}: ${plan.notice}`);
-  if (plan.run) {
-    const result = await readSecret({ apiKey: plan.apiKey, base });
-    if (result.status === "ok") {
-      apiEnv.STRIPE_WEBHOOK_SECRET = result.secret;
-      listen = { apiKey: plan.apiKey, secret: result.secret };
-    } else {
-      const message = result.status === "missing" ? MESSAGES.missing : result.status === "invalid" ? MESSAGES.invalid : MESSAGES.failed;
-      log(`${command}: ${message}`);
-    }
+  const fields = {};
+  for (const prepare of preparations) {
+    const { apiEnv: variables = {}, ...more } = await prepare({ env, base, log: (line) => log(`${command}: ${line}`), options });
+    Object.assign(apiEnv, variables);
+    Object.assign(fields, more);
   }
 
   const checked = await preflight({
@@ -45,5 +47,5 @@ export async function prepareLocalEnv({
   });
   for (const warning of checked.warnings) log(`${command}: ${warning}`);
   if (!checked.ok) log(describeFailure(command, checked.problems));
-  return { ok: checked.ok, apiEnv, listen };
+  return { ok: checked.ok, apiEnv, ...fields };
 }

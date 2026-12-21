@@ -2,29 +2,32 @@
 // perf server only (perf/server.py) unless an owner-approved run plan says
 // otherwise. See perf/README.md for commands.
 //
-//   SCENARIO=baseline|load|stress|spike|soak|webhooks
+//   SCENARIO=baseline|load|stress|spike|soak
+//   SCENARIO=webhooks  signed Stripe webhook deliveries and their duplicates (PERF-06) // pack:stripe
 //   INCLUDE_LLM=1   adds the mocked LLM check to each iteration (PERF-07) // pack:llm
 //   LABEL=name      tags the results file, e.g. a PERF-07 server configuration
 //   SEED=n          request seed: which synthetic user each iteration uses (default 1)
 //
 // Credentials for a deployed target (never logged; see perf/run-plan-template.md):
-//   PERF_USERS_FILE      JSON array of synthetic users: [{"token", "org", "pro"}, ...]
-//   PERF_WEBHOOK_SECRET  the target's test-only STRIPE_WEBHOOK_SECRET (PERF-06)
+//   PERF_USERS_FILE      JSON array of synthetic users: [{"token", "org"}, ...]
+//                        each also has a boolean "pro": whether it has the Pro plan // pack:stripe
+//   PERF_WEBHOOK_SECRET  the target's test-only STRIPE_WEBHOOK_SECRET (PERF-06) // pack:stripe
 //   VERCEL_AUTOMATION_BYPASS_SECRET  the project's Protection Bypass for Automation
 //                        secret, sent as x-vercel-protection-bypass on every request
 // Without them, only a local target works: perf/server.py's synthetic users
-// and test-only webhook secret are the defaults.
+// and test-only secrets are the defaults.
 //
 // Thresholds below are ABORT CRITERIA, run-validity checks, and summary
 // selectors, not performance targets. No targets exist until DEC-003 is resolved.
 import { check } from "k6";
-import crypto from "k6/crypto";
+import crypto from "k6/crypto"; // pack:stripe
 import { SharedArray } from "k6/data";
 import exec from "k6/execution";
 import http from "k6/http";
 import { Counter } from "k6/metrics";
 
-import { customerFor, syntheticUser } from "./dataset.mjs";
+import { customerFor } from "./dataset.mjs"; // pack:stripe
+import { syntheticUser } from "./dataset.mjs";
 import { stageResults } from "./summary.mjs";
 
 const BASE_URL = __ENV.BASE_URL || "http://127.0.0.1:8001";
@@ -57,9 +60,16 @@ function seconds(name, fallback) {
 }
 
 const SEED = integer("SEED", 1, 0);
+// pack:stripe:start
 const WEBHOOK_EVENTS = integer("WEBHOOK_EVENTS", 100);
 const DUPLICATES = integer("DUPLICATES", 3);
 const EVENTS_PER_CUSTOMER = integer("EVENTS_PER_CUSTOMER", 4);
+// pack:stripe:end
+
+// The scenarios that are not arrival-rate ones, by name: the k6 scenario, its thresholds, its part of the summary,
+// and whether its requests carry a synthetic user's bearer token. One per line: a pack's goes with the pack.
+const OWN_SCENARIOS = new Map();
+OWN_SCENARIOS.set("webhooks", { config: webhookScenario, thresholds: webhookThresholds, summary: webhookSummary, bearer: false }); // pack:stripe
 
 // Same hosts as scripts/perf.mjs. Anything else is a deployed target.
 const TARGET_HOST = (
@@ -96,18 +106,27 @@ function fileUsers(path) {
       typeof u.token === "string" &&
       /^\S+$/.test(u.token) &&
       typeof u.org === "string" &&
-      u.org !== "" &&
-      typeof u.pro === "boolean";
-    if (!valid) throw new Error(`PERF_USERS_FILE entry ${i} needs a "token" string, an "org" string, and a boolean "pro"`);
+      u.org !== "";
+    if (!valid) throw new Error(`PERF_USERS_FILE entry ${i} needs a "token" string and an "org" string`);
+    // pack:stripe:start
+    if (typeof u.pro !== "boolean") throw new Error(`PERF_USERS_FILE entry ${i} needs a boolean "pro"`);
+    // pack:stripe:end
   });
   const count = integer("USERS", users.length);
   if (count > users.length) throw new Error(`USERS=${count}, but PERF_USERS_FILE has ${users.length} entries`);
-  return users.slice(0, count).map(({ token, org, pro }) => ({ token, org, pro }));
+  return users.slice(0, count).map((u) => Object.fromEntries(USER_FIELDS.map((field) => [field, u[field]])));
 }
+
+// What the scenarios read of a user, one per line: a pack's field goes with the pack.
+const USER_FIELDS = [
+  "token",
+  "org",
+  "pro", // pack:stripe
+];
 
 const USER_LIST = new SharedArray("perf users", () => {
   if (__ENV.PERF_USERS_FILE) return fileUsers(__ENV.PERF_USERS_FILE);
-  if (!LOCAL_TARGET && SCENARIO !== "webhooks") {
+  if (!LOCAL_TARGET && OWN_SCENARIOS.get(SCENARIO)?.bearer !== false) {
     // Fail before the first request instead of aborting on a wall of 401s.
     throw new Error(
       `${TARGET} is not the local perf server, which is the only target that accepts the built-in ` +
@@ -118,6 +137,7 @@ const USER_LIST = new SharedArray("perf users", () => {
 });
 const USERS = USER_LIST.length;
 
+// pack:stripe:start
 // Test-only signing secret shared with perf/server.py. Not a credential.
 const LOCAL_WEBHOOK_SECRET = "whsec_perf_test_only_not_a_real_secret"; // gitleaks:allow
 const WEBHOOK_SECRET = __ENV.PERF_WEBHOOK_SECRET || (LOCAL_TARGET ? LOCAL_WEBHOOK_SECRET : "");
@@ -127,14 +147,15 @@ if (SCENARIO === "webhooks" && !WEBHOOK_SECRET) {
       "test-only STRIPE_WEBHOOK_SECRET (perf/run-plan-template.md).",
   );
 }
+// pack:stripe:end
 
 const CLASSES = [
   "health",
   "auth_read",
   "tenant_list",
   "org_list",
-  "billing_status",
-  "entitlement_gated",
+  "billing_status", // pack:stripe
+  "entitlement_gated", // pack:stripe
   "auth_write",
   ...(INCLUDE_LLM ? ["llm_check"] : []), // pack:llm
 ];
@@ -230,6 +251,7 @@ function arrivalScenario(name) {
   }
 }
 
+// pack:stripe:start
 // PERF-06: concurrent and duplicate signed webhook deliveries.
 function webhookScenario() {
   const vus = integer("WEBHOOK_VUS", 20);
@@ -243,7 +265,9 @@ function webhookScenario() {
   return { executor: "shared-iterations", exec: "webhooks", vus, iterations: WEBHOOK_EVENTS * DUPLICATES, maxDuration: "5m" };
 }
 
-const SCENARIO_CONFIG = SCENARIO === "webhooks" ? webhookScenario() : arrivalScenario(SCENARIO);
+// pack:stripe:end
+const OWN_SCENARIO = OWN_SCENARIOS.get(SCENARIO);
+const SCENARIO_CONFIG = OWN_SCENARIO ? OWN_SCENARIO.config() : arrivalScenario(SCENARIO);
 if (!SCENARIO_CONFIG) throw new Error(`Unknown SCENARIO ${SCENARIO}`);
 
 // The offered load, stage by stage, in iterations per second. Zero-length
@@ -277,7 +301,7 @@ function stageAt(elapsedSeconds) {
   return PROFILE[PROFILE.length - 1].stage;
 }
 
-const WEBHOOK_RESULTS = ["processed", "ignored", "needs_reconciliation", "failed", "received", "busy", "error"];
+const WEBHOOK_RESULTS = ["processed", "ignored", "needs_reconciliation", "failed", "received", "busy", "error"]; // pack:stripe
 
 const classThresholds = Object.fromEntries(
   CLASSES.map((name) => [`http_req_duration{class:${name}}`, ["max>=0"]]),
@@ -292,15 +316,20 @@ const stageThresholds = Object.fromEntries(
     [`http_req_duration{stage:${stage}}`, ["max>=0"]],
   ]),
 );
-const webhookThresholds = {
-  "http_req_duration{class:webhook}": ["max>=0"],
-  // Every delivery, duplicates included, must be acknowledged as processed:
-  // an event that did no synchronization work proves nothing about duplicates.
-  "webhook_results{result:processed}": [`count==${WEBHOOK_EVENTS * DUPLICATES}`],
-  ...Object.fromEntries(
-    WEBHOOK_RESULTS.filter((r) => r !== "processed").map((r) => [`webhook_results{result:${r}}`, ["count>=0"]]),
-  ),
-};
+// pack:stripe:start
+function webhookThresholds() {
+  return {
+    "http_req_duration{class:webhook}": ["max>=0"],
+    // Every delivery, duplicates included, must be acknowledged as processed:
+    // an event that did no synchronization work proves nothing about duplicates.
+    "webhook_results{result:processed}": [`count==${WEBHOOK_EVENTS * DUPLICATES}`],
+    ...Object.fromEntries(
+      WEBHOOK_RESULTS.filter((r) => r !== "processed").map((r) => [`webhook_results{result:${r}}`, ["count>=0"]]),
+    ),
+  };
+}
+
+// pack:stripe:end
 
 export const options = {
   scenarios: { [SCENARIO]: SCENARIO_CONFIG },
@@ -310,14 +339,14 @@ export const options = {
     // cumulative over the run, so late in a long soak a short surge may not
     // reach it; read the per-stage results as well.
     http_req_failed: [{ threshold: "rate<0.05", abortOnFail: true, delayAbortEval: "10s" }],
-    ...(SCENARIO === "webhooks" ? webhookThresholds : { ...classThresholds, ...stageThresholds }),
+    ...(OWN_SCENARIO ? OWN_SCENARIO.thresholds() : { ...classThresholds, ...stageThresholds }),
     ...(DROPPED_LIMIT === null ? {} : { dropped_iterations: [`count<=${DROPPED_LIMIT}`] }),
   },
 };
 
 const unexpected = new Counter("unexpected_responses");
 const iterationStarts = new Counter("iteration_starts");
-const webhookResults = new Counter("webhook_results");
+const webhookResults = new Counter("webhook_results"); // pack:stripe
 
 // One identifier per run, shared by every VU, so event IDs never repeat across runs.
 export function setup() {
@@ -335,8 +364,8 @@ function userFor(iteration) {
   return ((x ^ (x >>> 16)) >>> 0) % USERS;
 }
 
-// health and webhook requests carry no bearer token: the app never answers them
-// with 401, but Vercel Deployment Protection does.
+// Requests that carry no bearer token (health among them): the app never answers
+// them with 401, but Vercel Deployment Protection does.
 function expect(response, status, name, bearer = true) {
   if (response.status === 401 && !bearer && !LOCAL_TARGET) {
     exec.test.abort(
@@ -374,10 +403,12 @@ export default function () {
   expect(http.get(`${BASE_URL}/api/v1/projects?limit=20`, tag("tenant_list")), 200, "tenant_list");
   const orgProjects = `${BASE_URL}/api/v1/orgs/${encodeURIComponent(user.org)}/projects?limit=20`;
   expect(http.get(orgProjects, tag("org_list")), 200, "org_list");
+  // pack:stripe:start
   expect(http.get(`${BASE_URL}/api/v1/billing/status`, tag("billing_status")), 200, "billing_status");
   // Free users are expected to get 403 here; only this request treats 403 as success.
   const gated = { ...tag("entitlement_gated"), responseCallback: http.expectedStatuses(user.pro ? 200 : 403) };
   expect(http.get(`${BASE_URL}/api/v1/pro/insight`, gated), user.pro ? 200 : 403, "entitlement_gated");
+  // pack:stripe:end
 
   const created = http.post(`${BASE_URL}/api/v1/projects`, JSON.stringify({ name: "perf write" }), tag("auth_write"));
   expect(created, 201, "auth_write");
@@ -392,6 +423,7 @@ export default function () {
   }
   // pack:llm:end
 }
+// pack:stripe:start
 
 function sign(payload) {
   const timestamp = Math.floor(Date.now() / 1000);
@@ -445,6 +477,22 @@ export function webhooks(data) {
   }
 }
 
+function webhookSummary(data) {
+  const results = Object.fromEntries(WEBHOOK_RESULTS.map((r) => [r, count(data.metrics, `webhook_results{result:${r}}`)]));
+  return {
+    webhooks: {
+      run: data.setup_data ? data.setup_data.run : null,
+      events: WEBHOOK_EVENTS,
+      duplicates: DUPLICATES,
+      events_per_customer: EVENTS_PER_CUSTOMER,
+      vus: SCENARIO_CONFIG.vus,
+      results,
+      all_processed: results.processed === WEBHOOK_EVENTS * DUPLICATES,
+    },
+  };
+}
+// pack:stripe:end
+
 function count(metrics, name) {
   return metrics[name] ? metrics[name].values.count : 0;
 }
@@ -455,7 +503,7 @@ export function handleSummary(data) {
   for (const [name, metric] of Object.entries(data.metrics)) {
     if (
       name.startsWith("http_req_duration{") ||
-      name.startsWith("webhook_results") ||
+      name.startsWith("webhook_results") || // pack:stripe
       ["http_reqs", "http_req_failed", "iterations", "dropped_iterations", "vus_max", "unexpected_responses", "checks"].includes(name)
     ) {
       metrics[name] = metric.values;
@@ -467,9 +515,6 @@ export function handleSummary(data) {
   const { planned_duration_s, aborted, stages } = stageResults(PROFILE, data.metrics, elapsed);
   const errorThreshold = data.metrics.http_req_failed?.thresholds?.["rate<0.05"];
   const dropped = count(data.metrics, "dropped_iterations");
-  const webhookCounts = Object.fromEntries(
-    WEBHOOK_RESULTS.map((r) => [r, count(data.metrics, `webhook_results{result:${r}}`)]),
-  );
   const summary = {
     scenario: SCENARIO,
     label: LABEL || null,
@@ -481,18 +526,8 @@ export function handleSummary(data) {
     protection_bypass: Boolean(BYPASS),
     // The abort criterion: more than 5% of requests failed (which stops the run once crossed).
     error_threshold_crossed: errorThreshold ? !errorThreshold.ok : null,
-    ...(SCENARIO === "webhooks"
-      ? {
-          webhooks: {
-            run: data.setup_data ? data.setup_data.run : null,
-            events: WEBHOOK_EVENTS,
-            duplicates: DUPLICATES,
-            events_per_customer: EVENTS_PER_CUSTOMER,
-            vus: SCENARIO_CONFIG.vus,
-            results: webhookCounts,
-            all_processed: webhookCounts.processed === WEBHOOK_EVENTS * DUPLICATES,
-          },
-        }
+    ...(OWN_SCENARIO
+      ? OWN_SCENARIO.summary(data)
       : {
           offered_iterations: Math.round(OFFERED_ITERATIONS),
           planned_duration_s,

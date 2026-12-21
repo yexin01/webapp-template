@@ -1,11 +1,11 @@
 """DEC-001 local proof: host-side steps (spec §3.3). LOCAL USE ONLY; never deployed.
 
 ``run.sh`` calls these subcommands in order. Every credential is generated for
-the run and is test-only. Nothing contacts Vercel, Clerk, Stripe, or any other
-provider: the Clerk Backend API URL points at a closed loopback port, and
-billing and the other integrations are mocked or turned off.
+the run and is test-only. Nothing contacts Vercel, Clerk, or any other
+provider: the Clerk Backend API URL points at a closed loopback port, and the
+other integrations are mocked or turned off.
 
-    env         write a proof-only .env (RSA key pair, webhook and cron secrets)
+    env         write a proof-only .env (RSA key pair and test-only secrets)
     db          create and migrate a dedicated local database
     bundle      measure the packaged Python function and assemble it as /var/task
     runtime     start the packaged function in a linux/amd64 container (emulator.py)
@@ -27,8 +27,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
-import hashlib
-import hmac
+import hashlib  # pack:stripe
+import hmac  # pack:stripe
 import itertools
 import json
 import os
@@ -143,7 +143,7 @@ def cmd_env(args: argparse.Namespace) -> None:
     proof = {
         "issuer": f"https://{host}",
         "azp": origin,
-        "webhook_secret": "whsec_" + secrets.token_hex(24),
+        "webhook_secret": "whsec_" + secrets.token_hex(24),  # pack:stripe
         "cron_secret": secrets.token_hex(24),
         "private_key_file": str(key_file),
     }
@@ -156,8 +156,8 @@ def cmd_env(args: argparse.Namespace) -> None:
         "CLERK_AUTHORIZED_PARTIES": origin,
         "CLERK_JWT_KEY": public_pem,
         "CLERK_API_URL": "http://127.0.0.1:9",  # closed port: organization lookups cannot leave the machine
-        "BILLING_MODE": "mock",
-        "STRIPE_WEBHOOK_SECRET": proof["webhook_secret"],
+        "BILLING_MODE": "mock",  # pack:stripe
+        "STRIPE_WEBHOOK_SECRET": proof["webhook_secret"],  # pack:stripe
         "LLM_MODE": "mock",  # pack:llm
         "EMAIL_MODE": "mock",  # pack:resend
         "ANALYTICS_MODE": "disabled",  # pack:posthog
@@ -311,20 +311,23 @@ def registered_jobs() -> dict[str, str]:
     """The API's job registry as Vercel Cron paths and schedules. Builds the app without contacting any service."""
     sys.path.insert(0, str(API_DIR))
     from app.bootstrap import build_container
-    from app.modules.billing.adapters.fakes import InMemoryBillingProvider
+    from app.modules.billing.adapters.fakes import InMemoryBillingProvider  # pack:stripe
     from app.settings import load_settings
 
     settings = load_settings(
         _env_file=None,
         app_env="test",
         database_url="postgresql://unused:unused@127.0.0.1:1/unused",
-        billing_mode="mock",
-        stripe_price_pro_monthly="price_placeholder_monthly",
-        stripe_price_pro_yearly="price_placeholder_yearly",
+        billing_mode="mock",  # pack:stripe
+        stripe_price_pro_monthly="price_placeholder_monthly",  # pack:stripe
+        stripe_price_pro_yearly="price_placeholder_yearly",  # pack:stripe
         llm_mode="mock",  # pack:llm
         email_mode="mock",  # pack:resend
     )
-    container = build_container(settings, billing_provider=InMemoryBillingProvider())
+    container = build_container(
+        settings,
+        billing_provider=InMemoryBillingProvider(),  # pack:stripe
+    )
     try:
         return {f"/api/v1/jobs/{job.name}": job.schedule for job in container.kernel.jobs.all()}
     finally:
@@ -477,11 +480,13 @@ def bypass_headers() -> dict[str, str]:
     return {"x-vercel-protection-bypass": secret} if secret else {}
 
 
+# pack:stripe:start
 def stripe_signature(payload: bytes, secret: str, timestamp: int) -> str:
     signed = f"{timestamp}.".encode() + payload
     return f"t={timestamp},v1={hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()}"
 
 
+# pack:stripe:end
 class InvocationIds:
     """The per-request IDs Vercel's proxy adds, so the runtime's IPC messages can be paired.
 
@@ -707,6 +712,7 @@ def cmd_probe(args: argparse.Namespace) -> None:
         "auth_rejections", all(s == 401 for s in results.values()) and valid == 200, rejected=results, valid=valid
     )
 
+    # pack:stripe:start
     # Stripe webhooks: the handler must see the body byte-for-byte (BILL-08).
     secret = proof["webhook_secret"]
     event_id = f"evt_proof_{secrets.token_hex(8)}"
@@ -762,6 +768,7 @@ def cmd_probe(args: argparse.Namespace) -> None:
     ledger = {"rows": row[0], "attempts": row[1], "status": row[2]} if row else {}
     checks.add("stripe_webhook_duplicate_ledger", ledger == {"rows": 1, "attempts": 2, "status": "ignored"}, **ledger)
 
+    # pack:stripe:end
     # Request body limit enforced by the app (MAX_REQUEST_BODY_BYTES; SEC-09).
     token = tokens.mint(sub)
     big = b'{"name": "' + b"x" * 1_500_000 + b'"}'

@@ -95,13 +95,13 @@ Process SpawnProcess-1:
 Traceback (most recent call last):
   File "/work/apps/api/app/settings.py", line 99, in load_settings
     raise ConfigError("Invalid configuration: " + " | ".join(details)) from None
-app.kernel.infrastructure.config.ConfigError: Invalid configuration: STRIPE_SECRET_KEY is required when BILLING_MODE is sandbox or live
+app.kernel.infrastructure.config.ConfigError: Invalid configuration: APP_BASE_URL is required when APP_ENV=preview
 `;
 
 test("lastErrorLine finds the exception line of a traceback and of uvicorn's own errors", () => {
   assert.equal(
     lastErrorLine(TRACEBACK),
-    "app.kernel.infrastructure.config.ConfigError: Invalid configuration: STRIPE_SECRET_KEY is required when BILLING_MODE is sandbox or live",
+    "app.kernel.infrastructure.config.ConfigError: Invalid configuration: APP_BASE_URL is required when APP_ENV=preview",
   );
   assert.equal(
     lastErrorLine("ERROR:    [Errno 48] error while attempting to bind on address ('127.0.0.1', 8000): address already in use\n"),

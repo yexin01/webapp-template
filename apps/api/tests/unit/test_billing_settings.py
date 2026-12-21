@@ -190,9 +190,9 @@ def test_sandbox_billing_requires_prices_and_webhook_secret() -> None:
 @pytest.mark.parametrize("worker_pool", [2, 3, 10])
 def test_billing_reserves_as_many_threads_as_it_gives_synchronizations_slots(worker_pool: int) -> None:
     """BILL-10: synchronizations hold all but one worker connection across Stripe calls."""
-    settings = make_settings(database_worker_pool_max_size=worker_pool)
-    [reserved] = [r for r in request_thread_reservations(settings) if r.setting == "DATABASE_WORKER_POOL_MAX_SIZE"]
-    container = build_container(settings)
+    configured = make_settings(database_worker_pool_max_size=worker_pool)
+    [reserved] = [r for r in request_thread_reservations(configured) if r.setting == "DATABASE_WORKER_POOL_MAX_SIZE"]
+    container = build_container(configured)
     try:
         assert container.billing.service.sync_slots == reserved.threads == worker_pool - 1
     finally:

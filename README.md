@@ -3,14 +3,16 @@
 An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeScript, strict) web app and a **Python (FastAPI)** API, with
 
 - **Clerk** authentication and organizations
-- **Stripe** Free/Pro billing (monthly and yearly)
+- **Stripe** Free/Pro billing (monthly and yearly) <!-- pack:stripe -->
 - **Supabase/PostgreSQL** with forced row-level security
 - **Resend** transactional email <!-- pack:resend -->
 - **PostHog** analytics <!-- pack:posthog -->
 - **Sentry** error monitoring <!-- pack:sentry -->
 - a provider-agnostic **LLM** connectivity check <!-- pack:llm -->
 
-It is secure by default: every API operation is authorized on the server, tenants are isolated by the database as well as the application, and Pro access is granted only from verified Stripe data. Subscriptions belong to individuals: a user's Pro plan covers their own actions in every workspace they belong to and is never shared ([ADR-0002](dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)). A minimal UI exercises every integration, including an **Integrations** page (`/integrations`) that shows each service's mode and runs a live check against it.
+It is secure by default: every API operation is authorized on the server, and tenants are isolated by the database as well as the application.
+Pro access is granted only from verified Stripe data. Subscriptions belong to individuals: a user's Pro plan covers their own actions in every workspace they belong to and is never shared ([ADR-0002](dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)). <!-- pack:stripe -->
+A minimal UI exercises every integration, including an **Integrations** page (`/integrations`) that shows each service's mode and runs a live check against it.
 
 The authoritative engineering specification is [`dev-docs/engineering-implementation-plan.md`](dev-docs/engineering-implementation-plan.md). Decisions are recorded in [`dev-docs/adr/`](dev-docs/adr/).
 
@@ -49,7 +51,8 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 |---|---|
 | `pnpm bootstrap` | Install JavaScript and Python dependencies from the lockfiles |
 | `pnpm api:lock` | Update `apps/api/uv.lock` after you edit a Python dependency (`pnpm install` updates the JavaScript lockfile) |
-| `pnpm dev` | Check the configuration, then run the API and web app with reload (starts the Stripe CLI listener when billing is in sandbox mode). macOS and Linux only: on Windows use WSL, or run `pnpm dev:api` and `pnpm dev:web` in separate terminals |
+| `pnpm dev` | Check the configuration, then run the API and web app with reload. macOS and Linux only: on Windows use WSL, or run `pnpm dev:api` and `pnpm dev:web` in separate terminals |
+| `pnpm dev`, billing in sandbox mode | Also starts the Stripe CLI's webhook listener | <!-- pack:stripe -->
 | `pnpm build` | Production build of the web app from your `.env`. The placeholder Clerk keys of `.env.example` build; a build you deploy needs your own |
 | `pnpm build:check` | Account-free production build (it gets a minimal environment, not your shell's, and reads no `.env`; the scan reads both, to look for their values), a check that the build prerendered every page (only the Clerk sign-in and sign-up pages render on demand), plus the bundle secret scan: what CI runs |
 | `pnpm format` | Format the web app (Prettier) and the API and perf code (Ruff) |
@@ -57,6 +60,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm new:module <name>` | Scaffold a tenant-scoped feature module end to end ([docs/architecture.md](docs/architecture.md#adding-a-feature)) |
 | `pnpm hooks:install` | Scan staged changes for secrets before each commit ([gitleaks](https://github.com/gitleaks/gitleaks), or its pinned container image when Docker runs). Undo with `git config --unset core.hooksPath` |
 | `pnpm perf:server` / `pnpm perf:run` | Local performance server and k6 scenarios ([perf/README.md](perf/README.md)) |
+| `cd apps/api && uv run python -m app.cli job [name]` | List or run the scheduled jobs (`drain-outbox`, `prune-expired`, `reconcile-memberships`, and those of the integrations) |
 
 **Check**
 
@@ -65,11 +69,11 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm check:setup [--send-test-events]` | Validate the configuration and run the checks of the Integrations page without signing in |
 | `pnpm verify` | The checks of CI's api, web and secrets jobs, in CI's order, ending with a PASS/FAIL table; a step that cannot run is SKIPPED, and a run in which nothing passed ends NOTHING RAN (`--help` lists the options). It stops first at a file git does not track yet (`git add -A`: the generator step copies tracked files). CI's other jobs are `pnpm test:vercel-build` and `pnpm test:supabase` |
 | `pnpm verify:quick` | Lint, format, types, and the API and web tests |
-| `pnpm verify:sandbox` | The checks that need provider accounts, each when its keys are in `.env`; ends with an evidence record. It creates a test user in your Clerk development instance and objects in your Stripe sandbox, so it needs the owner's go-ahead (A3 in the [checklist](docs/setup.md#manual-steps-checklist)) |
+| `pnpm verify:sandbox` | The checks that need provider accounts, each when its keys are in `.env`; ends with an evidence record. It creates objects in those accounts, a test user in your Clerk development instance among them, so it needs the owner's go-ahead (A3 in the [checklist](docs/setup.md#manual-steps-checklist)) |
 | `pnpm test` | API tests (needs `pnpm db:up`) and web unit tests |
 | `pnpm test:e2e` | Playwright tests. Account-free pages, axe and keyboard checks run by default; `E2E_SANDBOX=1` adds the signed-in flows, which create a Clerk test user (A3) |
 | `pnpm test:coverage` | Coverage of the API (`pytest-cov`, with branches) and the web app (`@vitest/coverage-v8`), printed in the terminal; needs `pnpm db:up`. It reports only: no threshold fails it ([limitations](docs/limitations.md#what-the-template-deliberately-does-not-do)) |
-| `pnpm test:stripe-sandbox` | The Stripe lifecycle suite against your sandbox (needs keys; changes the sandbox) |
+| `pnpm test:stripe-sandbox` | The Stripe lifecycle suite against your sandbox (needs keys; changes the sandbox) | <!-- pack:stripe -->
 | `pnpm lint` / `pnpm typecheck` | ESLint, the Prettier check, Ruff (lint and format check), import contracts and migration lint / `tsc` and mypy (strict) |
 | `pnpm contracts:check` | Fail if the generated contracts are stale |
 | `pnpm contracts:compat` | Fail if the OpenAPI document breaks a client of the previous one without raising `info.version` (compared with the merge base of HEAD and `CONTRACT_BASE`, else `origin/HEAD`, `origin/main` or `main`) |
@@ -88,14 +92,15 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm db:reset --yes` | Drop schema `app` and the migration ledger, re-apply the migrations and seed (**local** only). Objects a migration creates outside `app` survive it; for an empty start use `docker compose down -v && pnpm db:up && pnpm db:migrate`. Pass `--yes` after the script name, not after `--`. Both seed and reset need `APP_ENV=local` or `test` set explicitly (`.env` from `.env.example` does), and a local host or a Unix socket in a standard local directory |
 | `pnpm db:restore-drill` | Dump the local database, restore it into a throwaway PostgreSQL container, verify it, and remove the container ([details](docs/operations.md#backup-and-restore)) |
 
+<!-- pack:stripe:start -->
 **Billing**
 
 | Command | Purpose |
 |---|---|
 | `pnpm setup:stripe --currency usd --monthly 900 --yearly 9000` | Create the Pro product and its two prices in a Stripe **sandbox** and print the `.env` lines (amounts in minor units) |
-| `pnpm billing:reconcile` | Compare billing records with Stripe (dry run; add `--apply`) |
-| `cd apps/api && uv run python -m app.cli job [name]` | List or run scheduled jobs (`drain-outbox`, `prune-expired`, `reconcile-billing`, `reconcile-memberships`) |
+| `pnpm billing:reconcile` | Compare billing records with Stripe (dry run; add `--apply`), as the scheduled `reconcile-billing` job does |
 
+<!-- pack:stripe:end -->
 **Deploy and CI**
 
 | Command | Purpose |
@@ -119,7 +124,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 - `apps/web/`: the Next.js app. Routes in `src/app`, feature UI in `src/features/*`, presentational components in `src/ui`, infrastructure in `src/lib`.
 - `apps/api/`: the FastAPI app. A shared kernel (`app/kernel`) and feature modules in `app/modules/`, each with domain, ports, service, adapters, routes and wiring. Tests in `tests/`. The modules:
   - `identity`: users, the organization-membership mirror and the tenant context, from Clerk
-  - `billing`: Free and Pro subscriptions
+  - `billing`: Free and Pro subscriptions <!-- pack:stripe -->
   - `projects`: the example tenant-scoped resource, and the generator's reference
   - `email`: transactional email <!-- pack:resend -->
   - `diagnostics`: the operators' integration report and checks

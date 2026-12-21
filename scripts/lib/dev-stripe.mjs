@@ -21,6 +21,30 @@ export const MESSAGES = {
     "BILLING_MODE=sandbox, but STRIPE_SECRET_KEY is not an sk_test_ key, so the Stripe CLI is not started. Forward webhooks yourself: stripe listen --forward-to localhost:8000/api/v1/webhooks/stripe",
 };
 
+/**
+ * The step `pnpm dev` and `pnpm check:setup` take for Stripe before the preflight (PREPARATIONS in local-env.mjs):
+ * with the listener's plan, the signing secret from the CLI for the API's environment, and `listen`, what `pnpm dev`
+ * starts the listener with once the API is up (null when it does not). A CLI that cannot supply the secret gets one
+ * line in the log, and the preflight decides whether the run goes on. `options.readSecret` replaces the CLI in tests.
+ * @returns {Promise<{apiEnv: Record<string, string>, listen: null | {apiKey: string, secret: string}}>}
+ */
+export async function prepareWebhooks({ env, base, log, options: { readSecret = readSigningSecret } = {} }) {
+  const apiEnv = {};
+  let listen = null;
+  const plan = listenPlan(env);
+  if (plan.notice) log(plan.notice);
+  if (plan.run) {
+    const result = await readSecret({ apiKey: plan.apiKey, base });
+    if (result.status === "ok") {
+      apiEnv.STRIPE_WEBHOOK_SECRET = result.secret;
+      listen = { apiKey: plan.apiKey, secret: result.secret };
+    } else {
+      log(result.status === "missing" ? MESSAGES.missing : result.status === "invalid" ? MESSAGES.invalid : MESSAGES.failed);
+    }
+  }
+  return { apiEnv, listen };
+}
+
 /** Whether the listener applies, from the API's environment. */
 export function listenPlan(env) {
   if ((env.BILLING_MODE ?? "").trim().toLowerCase() !== "sandbox") return { run: false };

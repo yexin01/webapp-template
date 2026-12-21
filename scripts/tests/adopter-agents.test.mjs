@@ -83,7 +83,10 @@ test("both files forbid bypassing a hook with --no-verify", () => {
 
 test("both files list the same commands that need the owner's authorization", () => {
   const commands = authorizedCommands(root);
-  assert.ok(commands.length >= 5 && commands.includes("pnpm setup:stripe") && commands.includes("--allow-remote"), `read from AGENTS.md: ${commands.join(" | ")}`);
+  // Commands the list must hold, so that a parse that reads too little fails. One per line: a pack's go with the pack.
+  const known = ["pnpm verify:sandbox", "E2E_SANDBOX=1 pnpm test:e2e", "pnpm check:setup --send-test-events", "--allow-remote"];
+  known.push("pnpm setup:stripe", "pnpm test:stripe-sandbox"); // pack:stripe
+  assert.ok(known.every((command) => commands.includes(command)), `read from AGENTS.md: ${commands.join(" | ")}`);
   assert.deepEqual(authorizedCommands(adopter), commands);
 });
 

@@ -1,50 +1,101 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process"; // pack:stripe
+import { existsSync, readFileSync } from "node:fs"; // pack:stripe
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { parseEnv } from "node:util";
+import { parseEnv } from "node:util"; // pack:stripe
 
-import { MESSAGES } from "../lib/dev-stripe.mjs";
+import { MESSAGES } from "../lib/dev-stripe.mjs"; // pack:stripe
 import { prepareLocalEnv } from "../lib/local-env.mjs";
-
-const API_KEY = `sk_${"test"}_${"k".repeat(30)}`;
-const SIGNING_SECRET = `whsec_${"b2".repeat(32)}`;
 
 function setup(t, dotenv) {
   const root = mkdtempSync(path.join(tmpdir(), "local-env-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(path.join(root, ".env"), dotenv);
   const logged = [];
-  const calls = { secret: [], preflight: [] };
+  const calls = { preflight: [] };
   const base = { PATH: "/bin", HOME: "/home/x" };
   return {
     root,
     logged,
     calls,
     base,
-    options: (readSecret, preflight) => ({
+    // `more`: further options of prepareLocalEnv, which it hands to each preparation.
+    options: (preflight, more = {}) => ({
       root,
       command: "dev",
       base,
       log: (line) => logged.push(line),
-      readSecret: async (arguments_) => {
-        calls.secret.push(arguments_);
-        return readSecret(arguments_);
-      },
       preflight: async (arguments_) => {
         calls.preflight.push(arguments_);
         return preflight(arguments_);
       },
+      ...more,
     }),
   };
 }
 const ok = async () => ({ ok: true, problems: [], warnings: [] });
 
+test("a preparation's variables reach the API's environment and the preflight only, and its other fields join the result", async (t) => {
+  const s = setup(t, "APP_ENV=local\nEXAMPLE_TOKEN=from-dotenv\n");
+  const seen = [];
+  const prepare = async (arguments_) => {
+    seen.push(arguments_);
+    arguments_.log("prepared");
+    return { apiEnv: { EXAMPLE_SECRET: "for-the-api" }, started: "later" };
+  };
+  const result = await prepareLocalEnv(s.options(ok, { preparations: [prepare], example: "an option" }));
+  assert.deepEqual(result, { ok: true, apiEnv: { EXAMPLE_SECRET: "for-the-api" }, started: "later" });
+  // The preparation reads the effective environment (.env under the process's) and the caller's other options.
+  assert.equal(seen[0].env.EXAMPLE_TOKEN, "from-dotenv");
+  assert.equal(seen[0].base, s.base);
+  assert.deepEqual(seen[0].options, { example: "an option" });
+  assert.deepEqual(s.logged, ["dev: prepared"]);
+  // The preflight sees the variable, but the process environment is untouched.
+  assert.equal(s.calls.preflight[0].env.EXAMPLE_SECRET, "for-the-api");
+  assert.equal(s.calls.preflight[0].childEnv.EXAMPLE_SECRET, "for-the-api");
+  assert.equal(s.base.EXAMPLE_SECRET, undefined);
+});
+
+test("the caller decides whether the placeholder Clerk pair may start the web app", async (t) => {
+  for (const requireClerk of [true, false]) {
+    const s = setup(t, "APP_ENV=local\n");
+    await prepareLocalEnv({ ...s.options(ok), requireClerk });
+    assert.equal(s.calls.preflight[0].requireClerk, requireClerk);
+  }
+});
+
+test("a failed preflight is reported as a short list and the run does not start", async (t) => {
+  const s = setup(t, "APP_ENV=local\n");
+  const result = await prepareLocalEnv(
+    s.options(async () => ({ ok: false, problems: ["DATABASE_URL is required"], warnings: ["Clerk is not configured"] })),
+  );
+  assert.equal(result.ok, false);
+  assert.equal(s.logged[0], "dev: Clerk is not configured");
+  assert.match(s.logged[1], /^dev: the configuration has problems\.\n {2}- DATABASE_URL is required\nEdit \.env/);
+});
+
+// pack:stripe:start
+// -- Stripe's preparation (prepareWebhooks in scripts/lib/dev-stripe.mjs), with the Stripe CLI stubbed -------------
+const API_KEY = `sk_${"test"}_${"k".repeat(30)}`;
+const SIGNING_SECRET = `whsec_${"b2".repeat(32)}`;
+
+/** The option that replaces the Stripe CLI's secret read: it records each call in `s.calls.secret`. */
+function readingSecret(s, readSecret) {
+  s.calls.secret = [];
+  return {
+    readSecret: async (arguments_) => {
+      s.calls.secret.push(arguments_);
+      return readSecret(arguments_);
+    },
+  };
+}
+
 test("sandbox billing: the signing secret goes to the API's environment only, and is never logged", async (t) => {
   const s = setup(t, `BILLING_MODE=sandbox\nSTRIPE_SECRET_KEY=${API_KEY}\n`);
-  const result = await prepareLocalEnv(s.options(async () => ({ status: "ok", secret: SIGNING_SECRET }), ok));
+  const result = await prepareLocalEnv(s.options(ok, readingSecret(s, async () => ({ status: "ok", secret: SIGNING_SECRET }))));
   assert.deepEqual(result, { ok: true, apiEnv: { STRIPE_WEBHOOK_SECRET: SIGNING_SECRET }, listen: { apiKey: API_KEY, secret: SIGNING_SECRET } });
   assert.equal(s.calls.secret[0].apiKey, API_KEY);
   // The preflight sees the secret (so a sandbox configuration validates), but the process environment is untouched.
@@ -56,7 +107,7 @@ test("sandbox billing: the signing secret goes to the API's environment only, an
 
 test("mock billing never calls the Stripe CLI", async (t) => {
   const s = setup(t, "BILLING_MODE=mock\n");
-  const result = await prepareLocalEnv(s.options(async () => assert.fail("the CLI was called"), ok));
+  const result = await prepareLocalEnv(s.options(ok, readingSecret(s, async () => assert.fail("the CLI was called"))));
   assert.deepEqual(result, { ok: true, apiEnv: {}, listen: null });
   assert.deepEqual(s.logged, []);
 });
@@ -64,28 +115,10 @@ test("mock billing never calls the Stripe CLI", async (t) => {
 test("a missing or logged-out CLI gives one clear line, and the preflight (stubbed to pass here) decides whether the run goes on", async (t) => {
   for (const [status, message] of [["missing", MESSAGES.missing], ["failed", MESSAGES.failed], ["invalid", MESSAGES.invalid]]) {
     const s = setup(t, `BILLING_MODE=sandbox\nSTRIPE_SECRET_KEY=${API_KEY}\n`);
-    const result = await prepareLocalEnv(s.options(async () => ({ status }), ok));
+    const result = await prepareLocalEnv(s.options(ok, readingSecret(s, async () => ({ status }))));
     assert.deepEqual(result, { ok: true, apiEnv: {}, listen: null });
     assert.deepEqual(s.logged, [`dev: ${message}`]);
   }
-});
-
-test("the caller decides whether the placeholder Clerk pair may start the web app", async (t) => {
-  for (const requireClerk of [true, false]) {
-    const s = setup(t, "BILLING_MODE=mock\n");
-    await prepareLocalEnv({ ...s.options(async () => assert.fail("the CLI was called"), ok), requireClerk });
-    assert.equal(s.calls.preflight[0].requireClerk, requireClerk);
-  }
-});
-
-test("a failed preflight is reported as a short list and the run does not start", async (t) => {
-  const s = setup(t, "BILLING_MODE=mock\n");
-  const result = await prepareLocalEnv(
-    s.options(ok, async () => ({ ok: false, problems: ["STRIPE_SECRET_KEY is required"], warnings: ["Clerk is not configured"] })),
-  );
-  assert.equal(result.ok, false);
-  assert.equal(s.logged[0], "dev: Clerk is not configured");
-  assert.match(s.logged[1], /^dev: the configuration has problems\.\n {2}- STRIPE_SECRET_KEY is required\nEdit \.env/);
 });
 
 // -- With the validators the API and the web app really run (no stubbed preflight) ----------------------------
@@ -154,3 +187,4 @@ test("with the Stripe CLI the signing secret needs no .env at all: the API gets 
   assert.ok(!logged.includes("the configuration has problems"));
   assert.ok(!logged.includes(WEBHOOK_SECRET));
 });
+// pack:stripe:end

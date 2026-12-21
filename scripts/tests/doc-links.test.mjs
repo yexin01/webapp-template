@@ -177,19 +177,19 @@ test("brokenLinks checks #fragments against the headings of the target file, and
 test("a heading that was renamed leaves its links dead, and the pointers in code are checked too", (t) => {
   const root = repo(t, {
     "docs/setup.md": "# Setup\n## Clerk\n",
-    "README.md": "[a](docs/setup.md#clerk) [b](docs/setup.md#stripe)",
-    ".github/workflows/ci.yml": "# see docs/setup.md#clerk and docs/setup.md#stripe-gone\n",
+    "README.md": "[a](docs/setup.md#clerk) [b](docs/setup.md#supabase)",
+    ".github/workflows/ci.yml": "# see docs/setup.md#clerk and docs/setup.md#supabase-gone\n",
     "apps/api/app/messages.py": 'HELP = "docs/setup.md#clerk, docs/missing.md#x"\n',
     "apps/api/tests/test_x.py": '"docs/setup.md#made-up-in-a-test"\n',
     "scripts/tests/fixture.test.mjs": "docs/setup.md#made-up-in-a-fixture\n",
     "node_modules/pkg/index.js": "docs/setup.md#vendored\n",
   });
   assert.deepEqual(citedAnchors(root), [
-    { file: ".github/workflows/ci.yml", target: "docs/setup.md#stripe-gone", reason: 'no heading or id "stripe-gone" in setup.md' },
+    { file: ".github/workflows/ci.yml", target: "docs/setup.md#supabase-gone", reason: 'no heading or id "supabase-gone" in setup.md' },
   ]);
   assert.deepEqual(
     brokenLinks(root).map(({ file, target }) => `${file}: ${target}`),
-    ["README.md: docs/setup.md#stripe", ".github/workflows/ci.yml: docs/setup.md#stripe-gone"],
+    ["README.md: docs/setup.md#supabase", ".github/workflows/ci.yml: docs/setup.md#supabase-gone"],
   );
 });
 

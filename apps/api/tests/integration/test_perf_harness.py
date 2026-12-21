@@ -345,7 +345,7 @@ def _accepts_connections(port: int) -> bool:
 
 @pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGTERM], ids=["ctrl_c", "sigterm"])
 def test_stopping_the_server_by_signal_still_prints_the_exit_report(stop: signal.Signals) -> None:
-    """SIGTERM that reaches the server (kill, timeout) prints the report and the PERF-06 verdict, as Ctrl+C does."""
+    """SIGTERM that reaches the server (kill, timeout) prints the report and the run's verdict, as Ctrl+C does."""
     assert REPO_ROOT is not None
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
@@ -361,7 +361,7 @@ def test_stopping_the_server_by_signal_still_prints_the_exit_report(stop: signal
             server.serve(Starlette(), {port})
         finally:
             print("exit report", flush=True)
-        sys.exit("PERF-06 verdict")
+        sys.exit("the run's verdict")
     """)
     proc = subprocess.Popen(  # noqa: S603 (fixed interpreter and script)
         [sys.executable, "-c", driver], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
@@ -381,7 +381,7 @@ def test_stopping_the_server_by_signal_still_prints_the_exit_report(stop: signal
     # Exited with the verdict (status 1), not killed by the signal (a negative status).
     assert proc.returncode == 1, (proc.returncode, out, err)
     assert "exit report" in out
-    assert "PERF-06 verdict" in err
+    assert "the run's verdict" in err
 
 
 @pytest.fixture(scope="module")

@@ -10,7 +10,9 @@ Reference material is elsewhere: what each provider does and how it fails is in 
 
 ## Manual-steps checklist
 
-Everything in this guide is a command, except the steps below. Only a person can do these: create an account, copy a key, change a dashboard-only setting, or authorize a change to a remote service. Everything else is automated: the template renames itself, creates `.env`, migrates the database, creates the Stripe product and prices, starts the Stripe listener, and verifies each integration. The commands that change a provider account or a hosted database also need the owner's authorization (A3).
+Everything in this guide is a command, except the steps below. Only a person can do these: create an account, copy a key, change a dashboard-only setting, or authorize a change to a remote service. Everything else is automated: the template renames itself, creates `.env`, migrates the database, and verifies each integration.
+With billing, it also creates the Stripe product and prices and starts the Stripe listener. <!-- pack:stripe -->
+The commands that change a provider account or a hosted database also need the owner's authorization (A3).
 
 Each row has an ID. The step in the guide that does it carries a bold tag made of `YOU` and the same ID. `pnpm test:scripts`, which `pnpm verify` and CI run, fails and names the ID when a row has no tag, a tag has no row, or an ID appears twice on either side (`scripts/tests/manual-steps.test.mjs`). It compares IDs, not wording.
 
@@ -27,11 +29,11 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S1 | Create a Clerk account and an application; use its Development instance | A Clerk instance | [Clerk](#clerk) |
 | S2 | Enable Organizations with **Membership optional** | The personal workspace appears | [Clerk](#clerk) |
 | S3 | Copy the publishable and secret key into `.env` | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`; `pnpm dev` starts | [Clerk](#clerk) |
-| S12 | Decide whether users may delete their own account (Clerk: User & authentication > User model) | Self-deletion on or off, as you decide. A deleted user's subscription ends at the period's end only once the Clerk webhook (D12) reaches the API; a local sandbox has no such webhook | [Clerk](#clerk) |
-| S4 | Create a Stripe sandbox and put its `sk_test_` key in `.env` | `STRIPE_SECRET_KEY` | [Stripe](#stripe) |
-| S5 | Save the Customer Portal settings and turn off bank debits in the Stripe Dashboard (test mode) | The portal check passes; Pro is not granted before funds arrive | [Stripe](#stripe) |
-| S6 | Set Billing > Revenue recovery > Retries to cancel or mark unpaid | Pro does not last forever on `past_due` | [Stripe](#stripe) |
-| S7 | Install the Stripe CLI, or copy the signing secret of a webhook destination from the Stripe Dashboard into `.env` | `pnpm dev` starts with sandbox billing; the CLI also gives it local webhooks | [Stripe](#stripe) |
+| S12 | Decide whether users may delete their own account (Clerk: User & authentication > User model) | Self-deletion on or off, as you decide. A deletion takes effect in the app only once the Clerk webhook (D12) reaches the API; a local sandbox has no such webhook | [Clerk](#clerk) |
+| S4 | Create a Stripe sandbox and put its `sk_test_` key in `.env` | `STRIPE_SECRET_KEY` | [Stripe](#stripe) | <!-- pack:stripe -->
+| S5 | Save the Customer Portal settings and turn off bank debits in the Stripe Dashboard (test mode) | The portal check passes; Pro is not granted before funds arrive | [Stripe](#stripe) | <!-- pack:stripe -->
+| S6 | Set Billing > Revenue recovery > Retries to cancel or mark unpaid | Pro does not last forever on `past_due` | [Stripe](#stripe) | <!-- pack:stripe -->
+| S7 | Install the Stripe CLI, or copy the signing secret of a webhook destination from the Stripe Dashboard into `.env` | `pnpm dev` starts with sandbox billing; the CLI also gives it local webhooks | [Stripe](#stripe) | <!-- pack:stripe -->
 | S8 | Optional: create a Supabase project and copy its two pooler strings | A hosted database | [Supabase](#supabase-optional-hosted-database) |
 | S9 | Create a PostHog project; copy the project token; enable "Discard client IP data" | `NEXT_PUBLIC_POSTHOG_KEY` | [PostHog](#posthog) | <!-- pack:posthog -->
 | S10 | Create the Sentry project(s); copy the DSNs; enable "Prevent storing of IP addresses" | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` | [Sentry](#sentry) | <!-- pack:sentry -->
@@ -53,9 +55,9 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D9 | Create the branch ruleset with the required checks | [Owner steps that change GitHub settings](#owner-steps-that-change-github-settings) |
 | D10 | Turn on push protection and private vulnerability reporting | [Owner steps that change GitHub settings](#owner-steps-that-change-github-settings) |
 | D11 | Decide on CodeQL (a license for private repositories) | [Set up GitHub](deployment.md#set-up-github) |
-| D12 | Create the Clerk and Stripe webhook endpoints of each deployed environment | [Preview deployments](deployment.md#preview-deployments) |
+| D12 | Create the webhook endpoints of each deployed environment: Clerk's, and those of the integrations you use | [Preview deployments](deployment.md#preview-deployments) |
 | D13 | Set up the Clerk production instance (domain, DNS, certificates, OAuth, Paths, webhook, live keys) | [Clerk production instance](deployment.md#clerk-production-instance) |
-| D14 | Repeat the Stripe setup in live mode | [Stripe live mode](deployment.md#stripe-live-mode) |
+| D14 | Repeat the Stripe setup in live mode | [Stripe live mode](deployment.md#stripe-live-mode) | <!-- pack:stripe -->
 | D15 | Create the telemetry providers' production projects | [Telemetry production](deployment.md#telemetry-production) |
 | D16 | Put your Clerk user ID in `DIAGNOSTICS_OPERATOR_IDS` | [Verify the first preview](deployment.md#verify-the-first-preview) |
 | D17 | Make the adopter decisions (contacts, data policy, backups, performance targets) | [Before you launch](deployment.md#before-you-launch) |
@@ -67,7 +69,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 |---|---|---|
 | A1 | Push to a remote repository, or change its settings | [Authorizations](deployment.md#authorizations) |
 | A2 | The first preview deployment, with sandbox credentials | [Authorizations](deployment.md#authorizations) |
-| A3 | Commands that change a provider account or a hosted database (`pnpm setup:stripe`, `--send-test-events`, `pnpm test:stripe-sandbox`, `E2E_SANDBOX=1 pnpm test:e2e`, which creates a user in your Clerk development instance, `pnpm verify:sandbox`, which runs both, `--allow-remote`, the Database migrate workflow), or the same actions through a provider's MCP server or CLI | [Authorizations](deployment.md#authorizations) |
+| A3 | Commands that change a provider account or a hosted database (`--send-test-events`, `E2E_SANDBOX=1 pnpm test:e2e`, which creates a user in your Clerk development instance, `pnpm verify:sandbox`, which runs it, the commands of the integrations you use, `--allow-remote`, the Database migrate workflow), or the same actions through a provider's MCP server or CLI | [Authorizations](deployment.md#authorizations) |
 | A4 | A production release | [Authorizations](deployment.md#authorizations) |
 | A5 | Live verification in production | [Authorizations](deployment.md#authorizations) |
 
@@ -109,7 +111,8 @@ You get: dependencies installed, a migrated local database, a passing test suite
 
 - Any pnpm from 9.7 on works: `.npmrc` makes it download the pinned release (10.34.9) once, into pnpm's home folder, and hand every command in the repository to it. `pnpm --version` in the repository prints `10.34.9`; your global pnpm does not change. Without pnpm: on Node 24 and earlier, `corepack enable` (Corepack reads `packageManager`). Node 25 and later no longer distribute Corepack ([Node.js 25.0.0 release notes](https://nodejs.org/en/blog/release/v25.0.0)): run `npm install -g pnpm@10.34.9`, or `npm install -g corepack` first.
 - pnpm installs no dependency version younger than 15 days (`minimumReleaseAge` in `pnpm-workspace.yaml`, SEC-04; decided by the owner on 2026-12-16), and runs no dependency's install script unless `pnpm.onlyBuiltDependencies` in `package.json` allows it (it allows none).
-- Optional, installed when you reach the step that needs them: the Stripe CLI (S7), Playwright's Chromium for the end-to-end tests (`pnpm --filter web exec playwright install chromium`), and `gitleaks` for the pre-commit hook (the hook falls back to a pinned container image when Docker is running).
+- Optional, installed when you reach the step that needs them: Playwright's Chromium for the end-to-end tests (`pnpm --filter web exec playwright install chromium`), and `gitleaks` for the pre-commit hook (the hook falls back to a pinned container image when Docker is running).
+  With billing, the Stripe CLI (S7) too. <!-- pack:stripe -->
 - macOS and Linux. On Windows use WSL, or run `pnpm dev:api` and `pnpm dev:web` in two terminals.
 
 ### Steps
@@ -216,7 +219,7 @@ This repository ships no MCP client configuration, on purpose: a project file ca
   ```
 
   `claude mcp add` stores the server for you alone; `--scope project` would write `.mcp.json`. Other clients take the same command, arguments and environment in their user-level configuration. Never use `@latest`, the form the package's README shows: it runs whatever was published last, at every client start (a pin does not cover the package's own range dependencies). The bridge sends anonymous usage counts unless `NEXT_TELEMETRY_DISABLED=1` is set, as above.
-- **Provider and database servers.** A server for Stripe, Clerk, Vercel, Supabase or any other provider can change your account: connecting one is an owner-only step ([A3](#authorizations-only-the-owner-can-give)), and having it connected is not an authorization. Do not point a database MCP server at `DATABASE_URL`: the local role is the superuser, and no role in this repository is both read-only and tenant-safe.
+- **Provider and database servers.** A server for Clerk, Vercel, Supabase or any other provider can change your account: connecting one is an owner-only step ([A3](#authorizations-only-the-owner-can-give)), and having it connected is not an authorization. Do not point a database MCP server at `DATABASE_URL`: the local role is the superuser, and no role in this repository is both read-only and tenant-safe.
 
 ---
 
@@ -242,20 +245,24 @@ Sign-in, sessions and organizations. Use a **development** instance for everythi
    ```
 
    Do not use Clerk's keyless mode: the API verifies tokens against the issuer in the publishable key and reads memberships with the secret key, so both keys are required.
-4. **[YOU S12]** Decide whether users may delete their own account. In the Dashboard open **User & authentication**, find the **User model** section, and set **Allow users to delete their accounts** as you want it ([Clerk: sign-up and sign-in options](https://clerk.com/docs/guides/configure/auth-strategies/sign-up-sign-in-options)). The template's header shows Clerk's `<UserButton />`, whose profile offers deletion when this is on; Clerk does not state the setting's default (NOT VERIFIED), and you can delete a user in the Dashboard whatever it says. However a user is deleted, the template handles it once Clerk reports `user.deleted`: the API revokes the user's memberships, marks the user so that a token they still hold is refused, and records `identity.user_deleted`, and billing expires the user's open Checkout Sessions and asks Stripe to end each of the user's subscriptions at the end of the period they paid for (one still awaiting its first payment is cancelled at once; `BILLING_ON_USER_DELETED`, default `cancel_at_period_end`; `log` only reports it). That needs the Clerk webhook endpoint (D12), which only a deployed environment has: the API learns of a deletion nowhere else, so in a local sandbox a deleted user's subscription keeps renewing until you end it in the Stripe Dashboard. A restricted Stripe key needs write access to Subscriptions for it, or set `BILLING_ON_USER_DELETED=log`. Refunds, deleting data and exports are your deletion policy (DEC-004), not the template's ([operations.md](operations.md#a-user-deleted-in-clerk), [data-inventory.md](data-inventory.md#adopter-decision-checklist)).
+4. **[YOU S12]** Decide whether users may delete their own account. In the Dashboard open **User & authentication**, find the **User model** section, and set **Allow users to delete their accounts** as you want it ([Clerk: sign-up and sign-in options](https://clerk.com/docs/guides/configure/auth-strategies/sign-up-sign-in-options)). The template's header shows Clerk's `<UserButton />`, whose profile offers deletion when this is on; Clerk does not state the setting's default (NOT VERIFIED), and you can delete a user in the Dashboard whatever it says. However a user is deleted, the template handles it once Clerk reports `user.deleted`: the API revokes the user's memberships, marks the user so that a token they still hold is refused, and records `identity.user_deleted`. That needs the Clerk webhook endpoint (D12), which only a deployed environment has: the API learns of a deletion nowhere else.
+   Billing then expires the user's open Checkout Sessions and asks Stripe to end each of the user's subscriptions at the end of the period they paid for (one still awaiting its first payment is cancelled at once; `BILLING_ON_USER_DELETED`, default `cancel_at_period_end`; `log` only reports it). In a local sandbox a deleted user's subscription keeps renewing until you end it in the Stripe Dashboard. A restricted Stripe key needs write access to Subscriptions for it, or set `BILLING_ON_USER_DELETED=log`. <!-- pack:stripe -->
+   Refunds, deleting data and exports are your deletion policy (DEC-004), not the template's ([operations.md](operations.md#a-user-deleted-in-clerk), [data-inventory.md](data-inventory.md#adopter-decision-checklist)).
 5. Start the apps.
 
    ```bash
    pnpm dev
    ```
 
-   Success: the API on `:8000` and the web app on `:3000`, with the line "dev: the API is up. Web: http://localhost:3000". Open http://localhost:3000, sign up, then open `/dashboard`: the heading is "Personal workspace" with an empty project list. `/billing` shows the Free plan. `/integrations` shows each service's mode.
+   Success: the API on `:8000` and the web app on `:3000`, with the line "dev: the API is up. Web: http://localhost:3000". Open http://localhost:3000, sign up, then open `/dashboard`: the heading is "Personal workspace" with an empty project list. `/integrations` shows each service's mode.
+   `/billing` shows the Free plan. <!-- pack:stripe -->
 
    Otherwise: the preflight lists the problem by variable name and nothing starts. "This address is not set up for sign-in." or `401` after signing in: open the app at the origin in `APP_BASE_URL`; see [Troubleshooting](#troubleshooting).
 6. Check: `pnpm check:setup` shows Clerk with the secret key accepted ("no session token was verified"). With the app running, select **Run all server checks** on `/integrations`: with a session, the Clerk check shows the session token verified. With `APP_ENV=local` and no operators listed, any signed-in user may use the page.
 
 The membership webhook (instant removal of a member's access) needs a public URL, so it belongs to a deployed environment ([D12](deployment.md#preview-deployments)). Locally, memberships are re-verified every 300 s.
 
+<!-- pack:stripe:start -->
 ### Stripe
 
 Billing with Free and Pro. Use a Stripe **sandbox** (test mode).
@@ -280,6 +287,7 @@ Billing with Free and Pro. Use a Stripe **sandbox** (test mode).
 
 A restricted `rk_test_` key runs the app but not `setup:stripe` or the sandbox suite; its permissions are in [integrations.md](integrations.md#stripe).
 
+<!-- pack:stripe:end -->
 ### Supabase (optional hosted database)
 
 Use it when you want a hosted sandbox or preview database. The local Docker database needs no account. Connection details and failure modes: [integrations.md](integrations.md#supabase-and-postgresql).
@@ -363,7 +371,9 @@ Transactional email, optional. The template sends no product email of its own: t
 pnpm verify:sandbox
 ```
 
-ends with no `FAIL` and no `BLOCKED` and shows `PASS` for each part you configured. It runs three parts, each only when its keys are there: `pnpm check:setup`, `pnpm test:stripe-sandbox` (customers, test clocks and subscriptions are created and deleted in your Stripe sandbox), and the signed-in browser tests (`E2E_SANDBOX=1 pnpm test:e2e`, which create a Clerk test user `e2e+clerk_test@example.com` in your development instance and need a local `DATABASE_URL` and Chromium; a hosted `DATABASE_URL` from S8 makes that part BLOCKED). A part without keys is `SKIPPED` and stays NOT VERIFIED. It ends with an evidence record: paste it into a new file under `dev-docs/evidence/` (spec §20). If sign-up restrictions in your Clerk instance block `+clerk_test` addresses, relax them (the Restrictions setting; label not re-checked). Also open `/integrations` and select **Run all server checks**; each configured service must be Passed.
+ends with no `FAIL` and no `BLOCKED` and shows `PASS` for each part you configured. It runs its parts, each only when its keys are there: `pnpm check:setup` and the signed-in browser tests (`E2E_SANDBOX=1 pnpm test:e2e`, which create a Clerk test user `e2e+clerk_test@example.com` in your development instance and need a local `DATABASE_URL` and Chromium; a hosted `DATABASE_URL` from S8 makes that part BLOCKED).
+With billing, it also runs `pnpm test:stripe-sandbox`, which creates and deletes customers, test clocks and subscriptions in your Stripe sandbox. <!-- pack:stripe -->
+A part without keys is `SKIPPED` and stays NOT VERIFIED. It ends with an evidence record: paste it into a new file under `dev-docs/evidence/` (spec §20). If sign-up restrictions in your Clerk instance block `+clerk_test` addresses, relax them (the Restrictions setting; label not re-checked). Also open `/integrations` and select **Run all server checks**; each configured service must be Passed.
 
 ---
 
@@ -371,15 +381,18 @@ ends with no `FAIL` and no `BLOCKED` and shows `PASS` for each part you configur
 
 Summary; every step, setting and check is in [deployment.md](deployment.md). The shipped topology is one Vercel project with Vercel Services (web and API together), which has **not** been verified on the platform: the first preview is where that is checked.
 
-The first deployment needs `APP_BASE_URL`, and the Clerk and Stripe webhook endpoints need the URL of a deployment, which does not exist until the first one. So there are two passes: the first deploys with billing mocked and creates no endpoint, the second adds the endpoints at the real URL ([why, and the details](deployment.md#the-first-preview-in-order)).
+The first deployment needs `APP_BASE_URL`, and the webhook endpoints (Clerk's, and those of the integrations you use) need the URL of a deployment, which does not exist until the first one. So there are two passes: the first deploys with the integrations mocked or disabled and creates no endpoint, the second adds the endpoints at the real URL ([why, and the details](deployment.md#the-first-preview-in-order)).
 
 1. Put the repository on a Git host and push it (A1). Create your own repository there and point `origin` at it first (`git remote -v` shows where your clone came from).
 2. Create the Vercel project and its settings: root directory, Framework Preset **Services**, function region, Deployment Protection, plan (D1 to D3, D5, D6).
 3. Create the preview database and run the **Database migrate** workflow for `preview`, then `pnpm db:api-login` (D8, A3; [Hosted database and migrations](deployment.md#hosted-database-and-migrations)).
-4. Work out the branch URL, `https://<project-name>-git-<branch-name>-<scope-slug>.vercel.app` ([how, and its limits](deployment.md#the-first-preview-in-order)), and add the Preview variables of the first pass (D4, D16; [the map](deployment.md#variables-which-service-reads-what)): `APP_BASE_URL` set to that URL, `DATABASE_URL` with the `app_login` role, the Clerk development keys, `BILLING_MODE=mock` with every other `*_MODE` variable set to `disabled`, and your Clerk user ID in `DIAGNOSTICS_OPERATOR_IDS`.
+4. Work out the branch URL, `https://<project-name>-git-<branch-name>-<scope-slug>.vercel.app` ([how, and its limits](deployment.md#the-first-preview-in-order)), and add the Preview variables of the first pass (D4, D16; [the map](deployment.md#variables-which-service-reads-what)): `APP_BASE_URL` set to that URL, `DATABASE_URL` with the `app_login` role, the Clerk development keys, every `*_MODE` variable set to `disabled`, and your Clerk user ID in `DIAGNOSTICS_OPERATOR_IDS`.
+   `BILLING_MODE` has no `disabled`: set it to `mock`. <!-- pack:stripe -->
 5. Authorize the first preview deployment (A2). Read the deployment's URLs on the project's Overview or Deployments tab: if its branch URL differs from `APP_BASE_URL`, correct `APP_BASE_URL` and redeploy.
 6. Run checks 1 to 4, 7 and 8 of [Verify the first preview](deployment.md#verify-the-first-preview). The first takes two minutes: `curl -sI https://<preview-host>/dashboard` signed out (add `-H "x-vercel-protection-bypass: <secret>"` if the preview is protected). A `307` to `/sign-in?redirect_url=...` means the Next.js proxy ran inside the service (a browser-like request on a development instance is sent to Clerk's handshake URL instead, which also comes from the proxy: [check 1](deployment.md#verify-the-first-preview)). A `200` means only the page gate in the browser protects pages; the API authorizes every operation either way. Whether the proxy runs under Services is **NOT VERIFIED** until you do this. Then sign in: the dashboard must show "No projects yet", which also shows that a protected preview lets the app's own API calls through.
-7. Second pass: create the Clerk and Stripe webhook endpoints at the real URL (D12). Add `BILLING_MODE=sandbox`, the Stripe variables, the two signing secrets, and the variables of each other integration you use. Redeploy, and run checks 4 to 6 again.
+7. Second pass: create the webhook endpoints at the real URL (D12). Add the Clerk endpoint's signing secret and the variables of each integration you use.
+   For billing: `BILLING_MODE=sandbox`, the Stripe variables, and the Stripe endpoint's signing secret. <!-- pack:stripe -->
+   Redeploy, and run checks 4 to 6 again.
 
 You are done with Part 3 when checks 1 to 8 under [Verify the first preview](deployment.md#verify-the-first-preview) pass and you have recorded the results as `sandbox` evidence. Production is a separate sequence ([deployment.md](deployment.md#production)).
 
@@ -396,10 +409,10 @@ You are done with Part 3 when checks 1 to 8 under [Verify the first preview](dep
 | `/api/v1/*` returns 500 in the browser | The API is not running or stopped at start. Look for `Invalid configuration` in the `pnpm dev` output; run `pnpm check:setup`; fix `.env`; restart `pnpm dev` (the API does not reload `.env`) |
 | Every sign-in asks you to create an organization, or there is no "Personal workspace" | Membership required: set **Membership optional** (S2) |
 | "This address is not set up for sign-in." (403), or `401` from the API after signing in | Open the app at the origin in `APP_BASE_URL` (`localhost` is not `127.0.0.1`), or add the origin to `CLERK_AUTHORIZED_PARTIES` and restart or redeploy (outside production the page names the origin to add). The API logs `clerk_azp_refused` with the origin. A token that is not a session token logs `clerk_token_refused` with its cause instead (`token_category_missing`: the token has no `cat` header, which Clerk's session tokens carry) |
-| The preview's build fails with `APP_BASE_URL is required when APP_ENV=preview`, or its function logs show `Invalid configuration` | A variable of the Preview scope is missing, and the message names it. For the first deployment set `APP_BASE_URL` to the branch URL and use `BILLING_MODE=mock`, so no Stripe endpoint is needed yet ([the first preview](deployment.md#the-first-preview-in-order)) |
+| The preview's build fails with `APP_BASE_URL is required when APP_ENV=preview`, or its function logs show `Invalid configuration` | A variable of the Preview scope is missing, and the message names it. For the first deployment set `APP_BASE_URL` to the branch URL and mock or disable the integrations, so no webhook endpoint is needed yet ([the first preview](deployment.md#the-first-preview-in-order)) |
 | On a protected preview, signing in works but every panel says "Something went wrong" | Vercel answered the app's `/api/v1` calls with `401`: the cookie that proves your Vercel session did not travel with them. The client sends same-origin cookies, which should carry it (NOT VERIFIED on a deployment). To test in a browser meanwhile, open the preview once with `?x-vercel-protection-bypass=<the tools secret>&x-vercel-set-bypass-cookie=true`, or change the protection ([Deployment Protection](deployment.md#preview-details)) |
 | Organization pages return `404` | You are not a member, or `CLERK_SECRET_KEY` belongs to another Clerk instance than the publishable key. A `503` "Organization directory is unavailable" means Clerk is unreachable or rejected the key |
-| Upgrade succeeded but the plan is still Free | Webhooks are not reaching the API: install the Stripe CLI (S7), or fix the deployed endpoint (payload format **Snapshot**). The billing page re-reads once; `pnpm billing:reconcile` repairs the rest |
+| Upgrade succeeded but the plan is still Free | Webhooks are not reaching the API: install the Stripe CLI (S7), or fix the deployed endpoint (payload format **Snapshot**). The billing page re-reads once; `pnpm billing:reconcile` repairs the rest | <!-- pack:stripe -->
 | "Integrations page: diagnostics are not available" | Add your Clerk user ID to `DIAGNOSTICS_OPERATOR_IDS`, or use `APP_ENV=local`. In production also set `DIAGNOSTICS_ENABLED=true` |
 | A check is "Skipped" | That integration is in `mock` or `disabled` mode: set it to `sandbox` in `.env` |
 | `pnpm verify:sandbox` or `E2E_SANDBOX=1 pnpm test:e2e` stops "pending ... choose-organization" | Membership required: set **Membership optional** (S2) |

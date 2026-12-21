@@ -11,8 +11,8 @@ should queue at the admission gate, which holds no thread, not on threads that w
 database refuses those past its waiter budget with 503). It runs before the transaction opens a
 connection, so it never holds an API connection while it waits for a worker one.
 
-A route with a limit of its own (checkout, the portal, diagnostics, and the like) and the
-webhooks, which have no user, do not use it. A test lists them, so a new write route is limited
+A route with a limit of its own (diagnostics, and the like) and the webhooks, which have
+no user, do not use it. A test lists them, so a new write route is limited
 unless it says why not.
 """
 

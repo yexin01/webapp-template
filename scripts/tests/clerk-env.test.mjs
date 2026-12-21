@@ -42,11 +42,11 @@ test("the process environment wins over .env, as it does for the API", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "env-test-"));
   try {
     assert.equal(readDotenv(dir), null);
-    writeFileSync(path.join(dir, ".env"), "BILLING_MODE=mock\nSTRIPE_SECRET_KEY=from-file\n");
-    assert.deepEqual(readDotenv(dir), { BILLING_MODE: "mock", STRIPE_SECRET_KEY: "from-file" });
-    assert.deepEqual(effectiveEnv(dir, { BILLING_MODE: "sandbox", OTHER: "x", UNSET: undefined }), {
-      BILLING_MODE: "sandbox",
-      STRIPE_SECRET_KEY: "from-file",
+    writeFileSync(path.join(dir, ".env"), "APP_ENV=local\nAPI_ORIGIN=from-file\n");
+    assert.deepEqual(readDotenv(dir), { APP_ENV: "local", API_ORIGIN: "from-file" });
+    assert.deepEqual(effectiveEnv(dir, { APP_ENV: "preview", OTHER: "x", UNSET: undefined }), {
+      APP_ENV: "preview",
+      API_ORIGIN: "from-file",
       OTHER: "x",
     });
   } finally {

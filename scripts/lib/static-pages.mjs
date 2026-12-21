@@ -31,8 +31,8 @@ const isRecord = (value) => typeof value === "object" && value !== null && !Arra
 
 /**
  * The routes that are neither prerendered nor allowed to render on demand, in manifest order.
- * @param appPathRoutes the parsed app-path-routes-manifest.json: `{ "/billing/page": "/billing", ... }`
- * @param prerender the parsed prerender-manifest.json: `{ version: 4, routes: { "/billing": {...}, ... } }`
+ * @param appPathRoutes the parsed app-path-routes-manifest.json: `{ "/dashboard/page": "/dashboard", ... }`
+ * @param prerender the parsed prerender-manifest.json: `{ version: 4, routes: { "/dashboard": {...}, ... } }`
  * @throws when either manifest is not in the format this check reads, which would otherwise pass every page
  */
 export function onDemandPages(appPathRoutes, prerender, allowed = ALLOWED_ON_DEMAND) {

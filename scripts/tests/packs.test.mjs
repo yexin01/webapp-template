@@ -558,6 +558,12 @@ test("stripe's identifiers match Stripe, billing, its plans, sessions, records a
     'assert domain.sanitize(f"pro{hidden}ject") == "project"',
     'assert domain.sanitize("pro" + "".join(map(chr, points)) + "ject") == "project"',
     "focus_ring",
+    // Snake-case names that only start like a Stripe ID (cus_, sub_, prod_).
+    "    prod_default = s(app_env=AppEnv.PRODUCTION, diagnostics_enabled=None)",
+    "    sub_parser = subparsers.add_parser(name, help=text)",
+    "for sub_command in sub_commands:",
+    "    sub_dir = root / \"apps\"",
+    "    sub_path = path.join(root, rel)",
     // A repository checkout, the CI's, a pool's, and anyio's blocking portal.
     "In a repository checkout this file is apps/api/app/kernel/infrastructure/config.py,",
     "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",

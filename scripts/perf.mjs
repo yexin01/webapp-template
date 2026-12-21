@@ -8,7 +8,7 @@
  *
  * BASE_URL must point at a local server unless an owner-approved run plan
  * says otherwise (spec §15.2). A deployed target also needs PERF_USERS_FILE
- * (synthetic users' session tokens) or, for webhooks, PERF_WEBHOOK_SECRET, and
+ * (synthetic users' session tokens) or the secret its scenario signs with, and
  * a protected preview needs VERCEL_AUTOMATION_BYPASS_SECRET; see
  * perf/run-plan-template.md. None of these values is printed or put on a command line.
  *
@@ -32,14 +32,18 @@ const PASSTHROUGH = [
   "USERS",
   "ORGS",
   "SEED",
-  "WEBHOOK_EVENTS",
-  "WEBHOOK_VUS",
-  "DUPLICATES",
-  "EVENTS_PER_CUSTOMER",
+  "WEBHOOK_EVENTS", // pack:stripe
+  "WEBHOOK_VUS", // pack:stripe
+  "DUPLICATES", // pack:stripe
+  "EVENTS_PER_CUSTOMER", // pack:stripe
   "INCLUDE_LLM", // pack:llm
   "LABEL",
 ];
 const USERS_FILE_IN_CONTAINER = "/secrets/perf-users.json";
+// The scenarios that sign their requests with a secret instead of sending a synthetic user's token: the variable
+// that holds it, and the target's setting it must match. One per line: a pack's goes with the pack.
+const SIGNED = {};
+SIGNED.webhooks = { secret: "PERF_WEBHOOK_SECRET", of: "STRIPE_WEBHOOK_SECRET" }; // pack:stripe
 
 function fail(message) {
   console.error(message);
@@ -58,11 +62,12 @@ if (!local && process.env.PERF_ALLOW_REMOTE !== "1") {
 
 const scenario = process.env.SCENARIO ?? "baseline";
 const usersFile = process.env.PERF_USERS_FILE ? path.resolve(process.env.PERF_USERS_FILE) : null;
-if (!local && scenario !== "webhooks" && !usersFile) {
+const signed = Object.hasOwn(SIGNED, scenario) ? SIGNED[scenario] : null;
+if (!local && !signed && !usersFile) {
   fail(`${host} needs PERF_USERS_FILE: only the local perf server accepts the built-in synthetic tokens. See perf/run-plan-template.md.`);
 }
-if (!local && scenario === "webhooks" && !process.env.PERF_WEBHOOK_SECRET) {
-  fail(`${host} needs PERF_WEBHOOK_SECRET (its test-only STRIPE_WEBHOOK_SECRET). See perf/run-plan-template.md.`);
+if (!local && signed && !process.env[signed.secret]) {
+  fail(`${host} needs ${signed.secret} (its test-only ${signed.of}). See perf/run-plan-template.md.`);
 }
 
 mkdirSync(path.join(root, "perf/results"), { recursive: true });
@@ -81,7 +86,7 @@ if (usersFile) {
   env.push("-e", `PERF_USERS_FILE=${USERS_FILE_IN_CONTAINER}`);
 }
 // Names only: Docker copies the values from this process's environment.
-for (const name of ["PERF_WEBHOOK_SECRET", "VERCEL_AUTOMATION_BYPASS_SECRET"]) {
+for (const name of [...Object.values(SIGNED).map(({ secret }) => secret), "VERCEL_AUTOMATION_BYPASS_SECRET"]) {
   if (process.env[name]) env.push("-e", name);
 }
 

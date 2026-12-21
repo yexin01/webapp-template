@@ -3,13 +3,13 @@
 Clerk reports ``user.deleted``. Processing it removes the user's memberships, as before, and marks the user
 (``app.users.deleted_at``). A token issued before the deletion verifies offline until it expires (a session token for
 about a minute), so the mark is what refuses it: its context gets 401 wherever it is resolved, on every route, so it
-reads and writes no application data, and calls no provider on the user's behalf: no payment customer and no checkout
-(the effect on payments the owner approved). What is answered before a context is resolved is answered as for any token: the rate limits, which
-count requests by Clerk user ID. No membership event and no membership read gives the user a row or a membership
-again. The mark erases nothing (DEC-004).
+reads and writes no application data, and calls no provider on the user's behalf. What is answered before a context
+is resolved is answered as for any token: the rate limits, which count requests by Clerk user ID. No membership event
+and no membership read gives the user a row or a membership again. The mark erases nothing (DEC-004).
 
 Evidence: mocked (tokens, the membership directory, the providers), local (PostgreSQL).
 """
+# With billing: no payment customer and no checkout either (the effect on payments the owner approved).  # pack:stripe
 
 from __future__ import annotations
 

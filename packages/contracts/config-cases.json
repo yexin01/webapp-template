@@ -4,6 +4,7 @@
     "APP_ENV": "local",
     "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_ZXhhbXBsZS1hcHAuY2xlcmsuYWNjb3VudHMuZGV2JA==",
     "CLERK_SECRET_KEY": "sk_test_not_a_real_secret",
+    "BILLING_MODE": "mock",
     "EMAIL_MODE": "mock",
     "LLM_MODE": "mock",
     "ANALYTICS_MODE": "disabled",
@@ -283,7 +284,6 @@
       "name": "the .env.example placeholder pair on a preview deployment",
       "env": {
         "APP_ENV": "preview",
-        "BILLING_MODE": "mock",
         "APP_BASE_URL": "https://preview.example.com",
         "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_Y2xlcmsubm90LWNvbmZpZ3VyZWQteWV0LmludmFsaWQk",
         "CLERK_SECRET_KEY": "sk_test_clerk_not_configured_yet"
@@ -323,7 +323,6 @@
       "name": "the .env.example placeholder pair on a preview deployment, in capitals",
       "env": {
         "APP_ENV": "preview",
-        "BILLING_MODE": "mock",
         "APP_BASE_URL": "https://preview.example.com",
         "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_Q0xFUksuTk9ULUNPTkZJR1VSRUQtWUVULklOVkFMSUQk",
         "CLERK_SECRET_KEY": "sk_test_CLERK_NOT_CONFIGURED_YET"
@@ -464,8 +463,7 @@
     {
       "name": "a preview deployment that does not name APP_BASE_URL",
       "env": {
-        "APP_ENV": "preview",
-        "BILLING_MODE": "mock"
+        "APP_ENV": "preview"
       },
       "names": [
         "APP_BASE_URL"
@@ -487,7 +485,6 @@
       "name": "a preview deployment trusts its own origin and its branch's",
       "env": {
         "APP_ENV": "preview",
-        "BILLING_MODE": "mock",
         "APP_BASE_URL": "https://preview.example.com",
         "VERCEL_ENV": "preview",
         "VERCEL_URL": "my-app-abc123-team.vercel.app",
@@ -504,7 +501,6 @@
       "name": "the derived origins are added to a list and never replace it",
       "env": {
         "APP_ENV": "preview",
-        "BILLING_MODE": "mock",
         "APP_BASE_URL": "https://stable.example.com",
         "VERCEL_ENV": "preview",
         "VERCEL_URL": "my-app-abc123-team.vercel.app",
@@ -522,7 +518,6 @@
       "name": "a staging project on Vercel production derives nothing",
       "env": {
         "APP_ENV": "preview",
-        "BILLING_MODE": "mock",
         "APP_BASE_URL": "https://preview.example.com",
         "VERCEL_ENV": "production",
         "VERCEL_URL": "my-app-abc123-team.vercel.app",
@@ -537,7 +532,6 @@
       "name": "only bare hostnames are taken from the platform",
       "env": {
         "APP_ENV": "preview",
-        "BILLING_MODE": "mock",
         "APP_BASE_URL": "https://preview.example.com",
         "VERCEL_ENV": "preview",
         "VERCEL_URL": "https://my-app-abc123-team.vercel.app/x",

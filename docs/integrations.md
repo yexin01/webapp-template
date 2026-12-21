@@ -15,7 +15,7 @@ Each integration has a mode in `.env`:
 
 | Variable | local, test | preview | production |
 |---|---|---|---|
-| `BILLING_MODE` | `mock`, `sandbox` | `mock`, `sandbox` | `live` |
+| `BILLING_MODE` | `mock`, `sandbox` | `mock`, `sandbox` | `live` | <!-- pack:stripe -->
 | `EMAIL_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:resend -->
 | `LLM_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:llm -->
 | `ANALYTICS_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:posthog -->
@@ -36,7 +36,7 @@ Status in this repository on 2026-12-11. Nothing has been run against a real pro
 |---|---|---|---|
 | Clerk | Token verification (issuer, `azp`, `act`, the session token class, key rotation), the key-pair check, the membership mirror and its webhooks, and the page gate and proxy, against fakes and local stubs (`apps/api/tests/unit/test_clerk_verifier.py`, `test_clerk_directory.py`, `test_identity.py`; `apps/web/src/proxy.test.ts`, `src/ui/page-gate.test.tsx`). Signed-in browser flows: `apps/web/e2e/authenticated.spec.ts` | `mocked`. Browser flows `NOT RUN` | `pnpm verify:sandbox` (its `e2e` part; needs Clerk development keys) |
 | MCP clients (off by default) | The endpoint, Clerk OAuth access-token verification, tools, scopes, limits and the log line, against locally signed tokens and fakes (`apps/api/tests/integration/test_mcp.py`, `test_mcp_tools.py`; `tests/unit/test_clerk_access_tokens.py`, `test_mcp_protocol.py`, `test_mcp_routes.py`). A real Clerk OAuth token and a real MCP client | `mocked` (with `local` PostgreSQL). Real tokens and clients `NOT VERIFIED` (DEC-006) | None yet: a run against a Clerk development instance with OAuth applications on ([MCP clients](#mcp-clients-optional)) | <!-- pack:mcp -->
-| Stripe | Adapter, webhook signature and payload handling, synchronization, checkout rules, portal policy and `setup:stripe` against an in-memory provider and loopback stubs (`test_stripe_adapter.py`, `test_stripe_setup.py`, `test_billing.py`). Sandbox lifecycle: `apps/api/tests/sandbox/test_stripe_lifecycle.py` | `mocked`. Sandbox suite `NOT RUN` | `pnpm test:stripe-sandbox` (or `pnpm verify:sandbox`; needs an unrestricted `sk_test_` key, the two prices and their product) |
+| Stripe | Adapter, webhook signature and payload handling, synchronization, checkout rules, portal policy and `setup:stripe` against an in-memory provider and loopback stubs (`test_stripe_adapter.py`, `test_stripe_setup.py`, `test_billing.py`). Sandbox lifecycle: `apps/api/tests/sandbox/test_stripe_lifecycle.py` | `mocked`. Sandbox suite `NOT RUN` | `pnpm test:stripe-sandbox` (or `pnpm verify:sandbox`; needs an unrestricted `sk_test_` key, the two prices and their product) | <!-- pack:stripe -->
 | PostgreSQL | Row-level security, roles, migrations, the login-role guard and the restore drill on PostgreSQL 17 | `local` | Already run on every `pnpm test` |
 | Supabase | Migrations and the login role on Supabase's PostgreSQL image (`pnpm test:supabase`, needs Docker). A hosted project (pooler user routing `app_login.<project-ref>`, TLS, hosted extensions) | image: `local`. Hosted: `NOT VERIFIED` | `pnpm db:migrate --allow-remote`, `pnpm db:api-login --allow-remote`, then `pnpm check:setup` against the hosted project |
 | PostHog | Event allowlist, property scrubbing, pending-event buffer, flush after the response, wire contents (`test_posthog_analytics.py`, `test_telemetry_wire.py`, `apps/web/src/lib/analytics*.test.*`). Real delivery | `mocked`. Delivery `NOT RUN` | `pnpm check:setup --send-test-events` | <!-- pack:posthog -->
@@ -56,7 +56,7 @@ The preflight of `pnpm dev`, then the checks behind the Integrations page, run f
   - Sentry: one issue, to the sandbox project <!-- pack:sentry -->
   - Resend: one email, to its test inbox `delivered@resend.dev` <!-- pack:resend -->
 - Clerk: with no session, a pass only shows that the secret key was accepted ("no session token was verified"). The check fails first when the keys do not name one Clerk instance (`clerk_instances_differ`, `clerk_jwt_key_foreign`, `clerk_keys_missing`), as on the Integrations page.
-- Stripe: the webhook endpoint is not checked, because listing endpoints needs a restricted-key permission the setup does not require.
+- Stripe: the webhook endpoint is not checked, because listing endpoints needs a restricted-key permission the setup does not require. <!-- pack:stripe -->
 
 ### The Integrations page
 
@@ -66,7 +66,7 @@ After filling in `.env` and running `pnpm dev`, sign in and open `/integrations`
 |---|---|---|
 | PostgreSQL | Confirms queries run as `app_api` with row-level security and the tenant context applied, and reads the login role. In preview and production a login role that could skip row-level security FAILS the check and names the fix | None |
 | Clerk | Checks that the secret key, the publishable key and `CLERK_JWT_KEY` belong to one Clerk instance (their key sets share a key: `GET /v1/jwks` on the Backend API, `<issuer>/.well-known/jwks.json`), failing with `clerk_instances_differ`, `clerk_jwt_key_foreign` or `clerk_keys_missing`, then reads your organization memberships from the Clerk Backend API (your session token was already verified). The key-set comparison is NOT VERIFIED against a Clerk instance | None |
-| Stripe | Retrieves both Pro prices and checks they are active, recurring monthly and yearly, in one currency, in the right mode, and on the product `STRIPE_PRODUCT_PRO` (it names the product of a price that is on another one). Lists one page of subscriptions and fails (`permission_denied`) when the key may not read them: every synchronization would fail. It does not test write access to Subscriptions, which ending a deleted user's subscription needs; its PASS text says so. Reads the Customer Portal configuration and fails (`portal_mismatch`) when it does not match [what the template expects](#stripe) | None |
+| Stripe | Retrieves both Pro prices and checks they are active, recurring monthly and yearly, in one currency, in the right mode, and on the product `STRIPE_PRODUCT_PRO` (it names the product of a price that is on another one). Lists one page of subscriptions and fails (`permission_denied`) when the key may not read them: every synchronization would fail. It does not test write access to Subscriptions, which ending a deleted user's subscription needs; its PASS text says so. Reads the Customer Portal configuration and fails (`portal_mismatch`) when it does not match [what the template expects](#stripe) | None | <!-- pack:stripe -->
 | Resend | Reads the account's domains and fails when the domain of `EMAIL_FROM` is missing (`domain_missing`), not verified (`domain_not_verified`), not allowed to send (`sending_disabled`), or `resend.dev` (`testing_domain`). A key with sending access only cannot read them, and the result says so. Then sends one email to `delivered@resend.dev` and shows Resend's ID of it | One email to Resend's test inbox: it reaches no person and counts toward the quota. `pnpm check:setup` sends it only with `--send-test-events` | <!-- pack:resend -->
 | LLM provider | Retrieves the model's metadata (no tokens generated) | None; counts toward the LLM check limits | <!-- pack:llm -->
 | PostHog | Sends the allowlisted event `integration_test_sent` and flushes it | One event in your project | <!-- pack:posthog -->
@@ -89,21 +89,22 @@ Diagnostics are an operator tool:
 
 ### `pnpm verify:sandbox`
 
-The one command after you paste sandbox keys. It runs three parts, each only when its keys are there, skips the others and says why, and ends with an evidence record to keep under `dev-docs/evidence/`.
+The one command after you paste sandbox keys. It runs the parts below, each only when its keys are there, skips the others and says why, and ends with an evidence record to keep under `dev-docs/evidence/`.
 
 | Part | Runs | When |
 |---|---|---|
 | `setup` | `pnpm check:setup` | A `.env` exists and Clerk development keys, or a `*_MODE=sandbox`, are set |
-| `stripe` | `pnpm test:stripe-sandbox` | `STRIPE_SECRET_KEY` is an unrestricted `sk_test_` key, both `STRIPE_PRICE_PRO_*` and `STRIPE_PRODUCT_PRO` are set, and the test database answers. `STRIPE_SANDBOX_TESTS=0` leaves it out |
+| `stripe` | `pnpm test:stripe-sandbox` | `STRIPE_SECRET_KEY` is an unrestricted `sk_test_` key, both `STRIPE_PRICE_PRO_*` and `STRIPE_PRODUCT_PRO` are set, and the test database answers. `STRIPE_SANDBOX_TESTS=0` leaves it out | <!-- pack:stripe -->
 | `e2e` | `E2E_SANDBOX=1 pnpm test:e2e` | Clerk development keys, a local `DATABASE_URL` that answers (the run writes test rows), and Chromium installed |
 
-With nothing configured every part is skipped, the exit status is 0, and the record says NOT VERIFIED. A part that failed, or could not run, exits 1. `--skip <part>` leaves a part out. The command changes your accounts (a Clerk test user; Stripe customers, test clocks and subscriptions), so it is authorization A3 ([setup.md](setup.md#manual-steps-checklist)).
+With nothing configured every part is skipped, the exit status is 0, and the record says NOT VERIFIED. A part that failed, or could not run, exits 1. `--skip <part>` leaves a part out. The command changes your accounts (it creates a Clerk test user, for one), so it is authorization A3 ([setup.md](setup.md#manual-steps-checklist)).
+Its `stripe` part creates Stripe customers, test clocks and subscriptions. <!-- pack:stripe -->
 
 Checks that no automated test covers, to do by hand and record:
 
-1. **Clerk organizations.** Sign up, create an organization, invite a second test user, then remove them. The removed user gets `404` on that organization's API routes: immediately with the membership webhook, within `MEMBERSHIP_MAX_STALENESS_SECONDS` without it.
-2. **Stripe.** A 3-D Secure test card (abandon a Checkout session, then check out again), and a declining card through all retries (needs the Retries setting). To move time for a customer that Checkout created, Stripe's **Run simulation** on the subscription creates a test clock for an existing customer, within the limits on [Stripe's test clock page](https://docs.stripe.com/billing/testing/test-clocks/api-advanced-usage) (for example, the start time cannot be in the past, and the account must have no Automations); whether it accepts a Checkout customer is NOT VERIFIED here. `pnpm test:stripe-sandbox` creates its customers with test clocks through the API.
-3. **Telemetry.** Confirm in each provider's dashboard that the events arrived, and that no emails, tokens or query strings were captured.
+- **Clerk organizations.** Sign up, create an organization, invite a second test user, then remove them. The removed user gets `404` on that organization's API routes: immediately with the membership webhook, within `MEMBERSHIP_MAX_STALENESS_SECONDS` without it.
+- **Stripe.** A 3-D Secure test card (abandon a Checkout session, then check out again), and a declining card through all retries (needs the Retries setting). To move time for a customer that Checkout created, Stripe's **Run simulation** on the subscription creates a test clock for an existing customer, within the limits on [Stripe's test clock page](https://docs.stripe.com/billing/testing/test-clocks/api-advanced-usage) (for example, the start time cannot be in the past, and the account must have no Automations); whether it accepts a Checkout customer is NOT VERIFIED here. `pnpm test:stripe-sandbox` creates its customers with test clocks through the API. <!-- pack:stripe -->
+- **Telemetry.** Confirm in each provider's dashboard that the events arrived, and that no emails, tokens or query strings were captured.
 
 ---
 
@@ -121,7 +122,8 @@ Sign-in, sessions and organizations. API: `apps/api/app/modules/identity` (token
 | `CLERK_WEBHOOK_SIGNING_SECRET` | api | `whsec_...` of this environment's endpoint. Without it, memberships are re-verified when older than `MEMBERSHIP_MAX_STALENESS_SECONDS` (300 s, the approved bound; lower is allowed, higher is rejected: DEC-009, ADR-0002) |
 | `CLERK_ALLOW_IMPERSONATION` | api | Default `false`: a session someone else started as a user (dashboard impersonation, actor tokens, agent tasks; an `act` claim) gets `403`. When `true`, the audit entry names the actor (`app.audit_log.impersonator_clerk_id`) and the log line `actor_session` records it |
 
-The webhook endpoint is `<api-host>/api/v1/webhooks/clerk`. Events: `organizationMembership.created`, `organizationMembership.updated`, `organizationMembership.deleted`, `organization.deleted`, `user.deleted`. `user.deleted` also expires the user's open Checkout Sessions and sets the user's Stripe subscription to end at the period's end, and marks the user, so a token they still hold gets `401` (a user deleted before the API saw them gets a row holding only their Clerk user ID and the mark).
+The webhook endpoint is `<api-host>/api/v1/webhooks/clerk`. Events: `organizationMembership.created`, `organizationMembership.updated`, `organizationMembership.deleted`, `organization.deleted`, `user.deleted`. `user.deleted` marks the user, so a token they still hold gets `401` (a user deleted before the API saw them gets a row holding only their Clerk user ID and the mark).
+With billing, it also expires the user's open Checkout Sessions and sets the user's Stripe subscription to end at the period's end. <!-- pack:stripe -->
 An agent's access token gets it too. <!-- pack:mcp -->
 Nothing else tells the API that a user was deleted ([operations.md](operations.md#a-user-deleted-in-clerk)). Locally, Clerk needs a public URL to reach your machine, so skip the webhook there; the 300 s bound and the daily `reconcile-memberships` job cover it. The production instance (domain, DNS, Paths, OAuth credentials, webhook): [deployment.md](deployment.md#clerk-production-instance).
 
@@ -192,6 +194,7 @@ Clients discover everything from the `WWW-Authenticate` header of the first `401
 | `401` for an agent whose user was deleted in Clerk; the API logs `identity_refused` with cause `user_deleted` | The user was deleted: their access tokens are refused once `user.deleted` is processed | Nothing to fix; the agent needs a user that exists |
 
 <!-- pack:mcp:end -->
+<!-- pack:stripe:start -->
 ## Stripe
 
 Billing: Free and Pro (monthly and yearly). Subscriptions belong to individuals: a user's Pro plan covers their own actions in their personal workspace and in every organization they belong to, is never shared with other members, and organization roles neither grant nor remove it ([ADR-0002](../dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)). API: `apps/api/app/modules/billing` (`adapters/stripe.py`, `adapters/stripe_setup.py`). Web: `apps/web/src/features/billing`. Steps: [setup.md](setup.md#stripe).
@@ -254,6 +257,7 @@ The template creates customers, Checkout sessions and portal sessions. It never 
 
 Test cards and clocks: [Stripe: testing](https://docs.stripe.com/testing).
 
+<!-- pack:stripe:end -->
 ## Supabase and PostgreSQL
 
 All data lives in PostgreSQL schema `app` with forced row-level security. API: `apps/api/app/kernel/infrastructure` (`db.py`, `migrations.py`, `config.py`). Migrations: `supabase/migrations/`. Steps for a hosted project: [setup.md](setup.md#supabase-optional-hosted-database). Local: `pnpm db:up` runs PostgreSQL 17 in Docker on `127.0.0.1:54329`; `.env.example` already points there, and no Supabase account is required.
@@ -268,7 +272,11 @@ All data lives in PostgreSQL schema `app` with forced row-level security. API: `
 
 **Roles.** The migrations create `app_api` and `app_worker` (`NOLOGIN`) and `app_login`. They also create `app_membership_lock` (`NOLOGIN`, no password), which owns the `SECURITY DEFINER` function `app.lock_my_membership` and nothing else; no runtime role is a member of it, and the migration stops if one is. Every request transaction switches into `app_api` or `app_worker` transaction-locally. The API connects as `app_login` (adopted by delegation of the owner and reversible; the alternative is to connect as the migration role, as before, which the check below now refuses in preview and production), which is `NOLOGIN` until `pnpm db:api-login` gives it a password: no superuser, no `BYPASSRLS`, no `CREATEROLE`, owns nothing, member of `app_api` and `app_worker` only. In preview and production the first transaction of a process checks `session_user`: if it is a superuser, has `BYPASSRLS` or `CREATEROLE`, is a member of such a role, or owns a table in schema `app`, every database transaction fails with a `503` that names the fix, `/ready` reports not ready, and `/health` stays up. Local and test may use a superuser (the shipped `.env.example` does). A refused process keeps refusing until it restarts: redeploy after fixing `DATABASE_URL`.
 
-**What this does not stop.** `app_login` can still `SET ROLE app_worker`, and the worker's policies are `USING (true)` on users, organizations, memberships, billing, audit and the outbox. Code that can run arbitrary SQL (an injection, raw database access an adopter adds) can therefore still read across tenants, and write across them on the tables where the worker holds INSERT, UPDATE or DELETE: it can add itself to an organization as an admin (`organization_memberships`), mark a subscription active (`subscriptions`), change organizations, and of a user the three membership stamps and the deletion mark (which it could set or clear), and append audit entries as anyone (`audit_log` gives the worker no UPDATE or DELETE). It can no longer read a tenant's resources: since migration `20261212000100` the worker holds no privilege on `app.projects` or on the table of a module generated from the template since then (a module generated earlier keeps its worker grant until its adopter revokes it; see the [release note](operations.md#migration-20261212000100-narrower-runtime-privileges)). It can delete, but not read, the stored responses of keyed creates (`app.idempotency_keys`, since migration `20261216000200`), which takes away their replay protection. As the worker it can still append any outbox event, `identity.user_deleted` included (a request, as `app_api`, may append only the event types requests record). Row-level security is a second line behind the application's checks, not a defense against SQL injection. Closing the rest needs a second login role that is a member of `app_worker` only, with its own URL and pool; that is not built (answered by the owner on 2026-12-16: it comes once the worker has a deployment of its own, after DEC-001's platform verification).
+**What this does not stop.** `app_login` can still `SET ROLE app_worker`, and the worker's policies are `USING (true)` on users, organizations, memberships, audit and the outbox.
+They are on billing's tables too. <!-- pack:stripe -->
+Code that can run arbitrary SQL (an injection, raw database access an adopter adds) can therefore still read across tenants, and write across them on the tables where the worker holds INSERT, UPDATE or DELETE: it can add itself to an organization as an admin (`organization_memberships`), change organizations, and of a user the three membership stamps and the deletion mark (which it could set or clear), and append audit entries as anyone (`audit_log` gives the worker no UPDATE or DELETE).
+It can mark a subscription active (`subscriptions`) as well. <!-- pack:stripe -->
+It can no longer read a tenant's resources: since migration `20261212000100` the worker holds no privilege on `app.projects` or on the table of a module generated from the template since then (a module generated earlier keeps its worker grant until its adopter revokes it; see the [release note](operations.md#migration-20261212000100-narrower-runtime-privileges)). It can delete, but not read, the stored responses of keyed creates (`app.idempotency_keys`, since migration `20261216000200`), which takes away their replay protection. As the worker it can still append any outbox event, `identity.user_deleted` included (a request, as `app_api`, may append only the event types requests record). Row-level security is a second line behind the application's checks, not a defense against SQL injection. Closing the rest needs a second login role that is a member of `app_worker` only, with its own URL and pool; that is not built (answered by the owner on 2026-12-16: it comes once the worker has a deployment of its own, after DEC-001's platform verification).
 
 **Connection strings for a hosted Supabase project** ([Supabase: connecting to Postgres](https://supabase.com/docs/guides/database/connecting-to-postgres)):
 
@@ -427,10 +435,10 @@ Before any call the service refuses a message Resend would refuse (1 to 50 recip
 | Provider | URL | Environment |
 |---|---|---|
 | Clerk webhook | `<api-host>/api/v1/webhooks/clerk` | Per environment; its own signing secret |
-| Stripe webhook | `<api-host>/api/v1/webhooks/stripe` | Per environment; its own signing secret |
-| Stripe Checkout success | `<APP_BASE_URL>/billing/success?session_id={CHECKOUT_SESSION_ID}` | Built by the API |
-| Stripe Checkout cancel | `<APP_BASE_URL>/billing?checkout=canceled` | Built by the API |
-| Stripe portal return | `<APP_BASE_URL>/billing?from=portal` | Built by the API |
+| Stripe webhook | `<api-host>/api/v1/webhooks/stripe` | Per environment; its own signing secret | <!-- pack:stripe -->
+| Stripe Checkout success | `<APP_BASE_URL>/billing/success?session_id={CHECKOUT_SESSION_ID}` | Built by the API | <!-- pack:stripe -->
+| Stripe Checkout cancel | `<APP_BASE_URL>/billing?checkout=canceled` | Built by the API | <!-- pack:stripe -->
+| Stripe portal return | `<APP_BASE_URL>/billing?from=portal` | Built by the API | <!-- pack:stripe -->
 | Clerk allowed origins | `CLERK_AUTHORIZED_PARTIES` | Per environment |
 
 Resend needs none: the template receives no Resend webhook. <!-- pack:resend -->

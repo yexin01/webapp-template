@@ -1,10 +1,11 @@
-"""Negative security tests through the HTTP API (spec §7.4: NT-01 to NT-12).
+"""Negative security tests through the HTTP API (spec §7.4: the NT cases of the core routes).
 
 Identity is injected with a token-table verifier (test code only); real token
 verification is covered in tests/unit/test_clerk_verifier.py and in
 test_real_verifier_end_to_end below.
 """
 
+# Billing's, NT-10 and NT-12, are in tests/integration/test_billing_security.py.  # pack:stripe
 from __future__ import annotations
 
 import threading

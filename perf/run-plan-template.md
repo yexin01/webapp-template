@@ -11,7 +11,8 @@ Performance targets are an **adopter decision** (DEC-003, [ADR-0002](../dev-docs
 | Database | Non-production project with synthetic data only |
 | Function region | The API service's region at that commit: `services.api.functions["index.py"].regions` in `vercel.json`. Also record the region the deployment reports ([deployment.md](../docs/deployment.md#verify-the-first-preview), step 8) |
 | Database region | The region of the database project, read from the pooled `DATABASE_URL` host (`aws-<n>-<region>.pooler.supabase.com`). A run is comparable with another only when both regions match: every database statement of a request pays one round trip between the two |
-| Dataset | `perf/server.py`-equivalent sizes: users, organizations, projects per tenant, Pro share |
+| Dataset | `perf/server.py`-equivalent sizes: users, organizations, projects per tenant |
+| Billing dataset | The Pro share, and the billing customers PERF-06's events name (see [`PERF_WEBHOOK_SECRET`](#credentials-for-a-deployed-run)) | <!-- pack:stripe -->
 | Authentication for load | How the synthetic users' session tokens in `PERF_USERS_FILE` were issued, and their lifetime (see [Credentials](#credentials-for-a-deployed-run); ENV-08: no test-only path in the deployed app) |
 | Scenarios | PERF-01 to PERF-07; `SCENARIO=` values and parameters |
 | Request mix and think time | Default: every endpoint class once per iteration, no think time |
@@ -19,7 +20,8 @@ Performance targets are an **adopter decision** (DEC-003, [ADR-0002](../dev-docs
 | Duration cap | Per scenario, and in total |
 | Abort criteria | Error rate above 5% (built in); provider rate-limit warnings; spend above the cost threshold |
 | Cost acknowledgement | Expected platform, database, and provider cost; who accepts it |
-| External providers | Every provider stays mocked (Stripe, any other); webhooks use synthetic events signed with a test-only secret (`PERF_WEBHOOK_SECRET`) |
+| External providers | Every provider stays mocked |
+| Webhooks | PERF-06 sends synthetic Stripe events, signed with a test-only secret (`PERF_WEBHOOK_SECRET`) | <!-- pack:stripe -->
 | Request seed | `SEED` value (default `1`) |
 | Approved by / date | |
 
@@ -27,25 +29,34 @@ Run against a deployed URL only after the plan is approved:
 
 ```bash
 export PERF_USERS_FILE=/path/outside/the/repo/perf-users.json
-read -rs PERF_WEBHOOK_SECRET && export PERF_WEBHOOK_SECRET   # PERF-06 only; stays out of shell history
-read -rs VERCEL_AUTOMATION_BYPASS_SECRET && export VERCEL_AUTOMATION_BYPASS_SECRET   # protected previews only
+read -rs VERCEL_AUTOMATION_BYPASS_SECRET && export VERCEL_AUTOMATION_BYPASS_SECRET   # protected previews only; stays out of shell history
 BASE_URL=https://<preview-host> PERF_ALLOW_REMOTE=1 SEED=1 SCENARIO=... pnpm perf:run
 ```
 
+<!-- pack:stripe:start -->
+PERF-06 needs no `PERF_USERS_FILE`. It needs the webhook secret, exported the same way:
+
+```bash
+read -rs PERF_WEBHOOK_SECRET && export PERF_WEBHOOK_SECRET
+```
+
+<!-- pack:stripe:end -->
+
 ### Credentials for a deployed run
 
-The built-in tokens and webhook secret work only with the local `perf/server.py`. For a deployed target, the run refuses to start until you supply the values below. `pnpm perf:run` never prints them or puts them on a command line. Never commit them.
+The built-in tokens and secrets work only with the local `perf/server.py`. For a deployed target, the run refuses to start until you supply the values below. `pnpm perf:run` never prints them or puts them on a command line. Never commit them.
 
-**`PERF_USERS_FILE`** (every scenario except PERF-06). The file must live outside the repository; `pnpm perf:run` refuses one inside it. It is a JSON array with one entry per synthetic user, in a fixed order:
+**`PERF_USERS_FILE`** (the scenarios that send requests as the synthetic users). The file must live outside the repository; `pnpm perf:run` refuses one inside it. It is a JSON array with one entry per synthetic user, in a fixed order:
 
 ```json
 [
-  { "token": "<session token>", "org": "<Clerk organization ID>", "pro": true },
-  { "token": "<session token>", "org": "<Clerk organization ID>", "pro": false }
+  { "token": "<session token>", "org": "<Clerk organization ID>" },
+  { "token": "<session token>", "org": "<Clerk organization ID>" }
 ]
 ```
 
-- `org` is an organization the user belongs to (`org_list`). `pro` says whether the seeded dataset gives the user an active Pro subscription (`entitlement_gated` expects `200` or `403`).
+- `org` is an organization the user belongs to (`org_list`).
+- Each entry also has `"pro": true` or `false`: whether the seeded dataset gives the user an active Pro subscription (`entitlement_gated` expects `200` or `403`). <!-- pack:stripe -->
 - `USERS` defaults to the number of entries; a smaller value uses the first entries. Keep the order fixed between runs: together with `SEED`, it decides which user sends each request.
 - To obtain the tokens:
   1. Create the synthetic users and organizations in the preview's Clerk **development** instance, never in a production instance. Seed the matching rows in the isolated preview database.
@@ -54,6 +65,7 @@ The built-in tokens and webhook secret work only with the local `perf/server.py`
 - **Token lifetime.** Clerk session tokens are short-lived by default (about 60 seconds), and the harness does not refresh them. The run stops at the first `401`. Issue tokens that outlive the duration cap, or split the run into shorter runs, and record the method in the plan.
 - Never add a test-only authentication path to the deployed app to get tokens (ENV-08). Delete the file after the run.
 
+<!-- pack:stripe:start -->
 **`PERF_WEBHOOK_SECRET`** (PERF-06). It must equal the preview's `STRIPE_WEBHOOK_SECRET`. With Stripe mocked, Stripe does not issue this value:
 
 1. Generate a test-only value for the run, for example `whsec_$(openssl rand -hex 24)`. Never reuse a production secret or a signing secret that Stripe issued.
@@ -64,9 +76,10 @@ The events name the customers of the odd-numbered users in `perf/server.py`'s da
 
 PERF-06 against a deployed target measures latency and acknowledgements only. It **cannot show double processing**: the local server proves exactly-once by counting the mocked Stripe API's re-reads, and a preview offers no such count. Use the local result for that claim.
 
+<!-- pack:stripe:end -->
 **`VERCEL_AUTOMATION_BYPASS_SECRET`** (previews behind Vercel Deployment Protection). Deployment Protection answers `401` before the API sees a request, and k6 then stops with a "Deployment Protection" message. With this variable set, every request carries the `x-vercel-protection-bypass` header.
 
-1. In the Vercel project's Deployment Protection settings, create a **Protection Bypass for Automation** secret, with the owner's approval. Use one secret for your tools and not the one that sits in the webhook URLs at Stripe and Clerk: each secret bypasses protection on all deployments of the project ([deployment.md](../docs/deployment.md#preview-details)). On Vercel, deployments receive one of the secrets as `VERCEL_AUTOMATION_BYPASS_SECRET`.
+1. In the Vercel project's Deployment Protection settings, create a **Protection Bypass for Automation** secret, with the owner's approval. Use one secret for your tools and not the one that sits in the providers' webhook URLs (Clerk's among them): each secret bypasses protection on all deployments of the project ([deployment.md](../docs/deployment.md#preview-details)). On Vercel, deployments receive one of the secrets as `VERCEL_AUTOMATION_BYPASS_SECRET`.
 2. Export it as shown above. `pnpm perf:run` passes it to Docker by name only. It is never printed or written to the results, which record only `protection_bypass: true`.
 3. Revoke or regenerate it after the run if it was created only for the run.
 
@@ -93,9 +106,9 @@ Propose targets from the observed baseline (PERF-01) and saturation point (PERF-
 | `health` | Latency | p95 | | Preview | | | |
 | `auth_read` | Latency | p95 | | Preview | | | |
 | `tenant_list` / `org_list` | Latency | p95 | | Preview | | | |
-| `billing_status` | Latency | p95 | | Preview | | | |
-| `entitlement_gated` | Latency | p95 | | Preview | | | |
+| `billing_status` | Latency | p95 | | Preview | | | | <!-- pack:stripe -->
+| `entitlement_gated` | Latency | p95 | | Preview | | | | <!-- pack:stripe -->
 | `auth_write` | Latency | p95 | | Preview | | | |
-| `webhook` | Latency; duplicate handling | p99; 0 double-processed | | Preview | | | |
+| `webhook` | Latency; duplicate handling | p99; 0 double-processed | | Preview | | | | <!-- pack:stripe -->
 | All | Error rate | — | | Preview | | | |
 | Frontend (FE-12) | LCP, INP, CLS, JS bundle size | p75 | | Preview | | | |

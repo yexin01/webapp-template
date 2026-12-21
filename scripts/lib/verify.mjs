@@ -108,6 +108,12 @@ function migrationFiles(root) {
     .map((name) => `../../supabase/migrations/${name}`);
 }
 
+// What the API tests run with: each sandbox suite's switch off, so the gate runs mocked whatever the environment says.
+// One per line: a pack's switch goes with the pack.
+const API_TEST_ENV = {};
+// The Stripe sandbox suite calls Stripe when this is 1. // pack:stripe
+API_TEST_ENV.STRIPE_SANDBOX_TESTS = ""; // pack:stripe
+
 /**
  * The step list. `quick`: part of `--quick`. `db`: "tests" are the API tests, which skip their database tests
  * unless told to require them; "required" steps cannot run without a database. `network`: needs the network.
@@ -132,8 +138,7 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
       quick: true,
       db: "tests",
       summary: "pytest",
-      // The Stripe sandbox suite calls Stripe when this is 1: the gate runs mocked.
-      env: { STRIPE_SANDBOX_TESTS: "" },
+      env: API_TEST_ENV,
     }),
     { id: "api-audit", job: "api", label: "API: dependency audit (locked versions)", command: "sh", args: ["scripts/pip-audit-locked.sh"], cwd: ".", needs: ["uv"], network: true },
     pnpm("web-format", "Web: prettier --check", ["--filter", "web", "format:check"], { quick: true }),

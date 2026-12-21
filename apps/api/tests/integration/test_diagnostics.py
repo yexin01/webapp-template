@@ -110,9 +110,8 @@ def _stripe_configured(h: Harness) -> None:
 
 # pack:stripe:end
 # What each pack's fake provider holds before a check runs: one entry per line, each with its pack.
-CONFIGURED: list[Callable[[Harness], None]] = [
-    _stripe_configured,  # pack:stripe
-]
+CONFIGURED: list[Callable[[Harness], None]] = []
+CONFIGURED.append(_stripe_configured)  # pack:stripe
 
 
 @pytest.fixture(name="sandbox")
@@ -185,13 +184,12 @@ def test_non_operators_cannot_see_or_run_diagnostics(make_harness: Callable[...,
 
 def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness: Harness) -> None:
     h = operator_harness
-    for key in (
-        "billing",  # pack:stripe
-        "llm",  # pack:llm
-        "identity",
-        "analytics",  # pack:posthog
-        "error_reporting",  # pack:sentry
-    ):
+    skipped = ["identity"]
+    skipped.append("billing")  # pack:stripe
+    skipped.append("llm")  # pack:llm
+    skipped.append("analytics")  # pack:posthog
+    skipped.append("error_reporting")  # pack:sentry
+    for key in skipped:
         body = check(h, key)
         assert body["outcome"] == "skipped", key
         assert body["mode"] in ("mock", "disabled")

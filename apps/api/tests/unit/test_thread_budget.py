@@ -5,6 +5,7 @@ never exceed the request threads."""
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -12,7 +13,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app.bootstrap import build_container
-from app.kernel.infrastructure.config import ConfigError
+from app.kernel.infrastructure.config import POOLS_MAX_TOTAL, ConfigError
 from app.kernel.infrastructure.db import API_ROLE, REQUEST_THREADS, WORKER_ROLE, Database
 from app.modules.identity import module as identity_module
 from app.modules.identity.adapters import clerk
@@ -37,10 +38,9 @@ BULKHEADS = {
 }
 # The threads that work holding worker connections reserves, for a worker pool of a given size. One entry per line,
 # as above.
+WORKER_HOLDS: list[Callable[[int], int]] = []
 # Billing synchronizations hold every worker connection but one (BILL-10).  # pack:stripe
-WORKER_HOLDS = [
-    lambda worker_pool: worker_pool - 1,  # pack:stripe
-]
+WORKER_HOLDS.append(lambda worker_pool: worker_pool - 1)  # pack:stripe
 DEFAULT_BULKHEADS = {name: bounds[0] for name, bounds in BULKHEADS.items()}
 SMALLEST_BULKHEADS = {name: bounds[1] for name, bounds in BULKHEADS.items()}
 LARGEST_BULKHEADS = {name: bounds[2] for name, bounds in BULKHEADS.items()}
@@ -56,9 +56,14 @@ def reserved(worker_pool: int = 3, **bulkheads: int) -> int:
 
 DEFAULT_RESERVED = reserved()
 SMALLEST_RESERVED = reserved(2, **SMALLEST_BULKHEADS)
-# The largest request pool the smallest bounds allow, and the largest while Clerk key-set lookups keep threads.
-LARGEST_POOL = REQUEST_THREADS - MIN_WAITER_PLACES - SMALLEST_RESERVED
-LARGEST_POOL_WITH_KEY_SET = LARGEST_POOL - CLERK_KEY_SET_THREADS
+# The largest request pool the smallest bounds allow, and the largest while Clerk key-set lookups keep threads: the
+# threads the waiters' minimum leaves, unless the pools' own limit comes first beside the smallest worker pool (it does
+# when the bulkheads that remain reserve few threads).
+POOLS_LIMIT = POOLS_MAX_TOTAL - SMALLEST["database_worker_pool_max_size"]
+LARGEST_POOL = min(REQUEST_THREADS - MIN_WAITER_PLACES - SMALLEST_RESERVED, POOLS_LIMIT)
+LARGEST_POOL_WITH_KEY_SET = min(
+    REQUEST_THREADS - MIN_WAITER_PLACES - SMALLEST_RESERVED - CLERK_KEY_SET_THREADS, POOLS_LIMIT
+)
 # The defaults with the largest request pool they allow: exactly MIN_WAITER_PLACES places for connection waiters.
 AT_THE_LIMIT = {"database_pool_max_size": REQUEST_THREADS - MIN_WAITER_PLACES - DEFAULT_RESERVED}
 PUBLISHABLE = "pk_test_" + base64.b64encode(b"example-app.clerk.accounts.dev$").decode()
@@ -231,19 +236,6 @@ def test_key_set_lookups_leave_less_room_for_the_other_bounds(jwt_key: str) -> N
     assert with_jwt_key.database_pool_max_size == AT_THE_LIMIT["database_pool_max_size"]
 
 
-def test_an_overdrawn_budget_leaves_no_thread_rather_than_fewer_than_none() -> None:
-    """The largest request pool, beside the smallest worker pool, and every bulkhead at its largest would take more
-    threads than the server has: the refusal says none are left, and by how much to lower them."""
-    pool = 30 - 2  # the pools together have at most 30 connections, the worker pool at least 2
-    held = reserved(2, **LARGEST_BULKHEADS)
-    assert pool + held > REQUEST_THREADS
-    with pytest.raises(ConfigError) as excinfo:
-        make_settings(**LARGEST_BULKHEADS, database_pool_max_size=pool, database_worker_pool_max_size=2)
-    message = str(excinfo.value)
-    assert f"leave 0 of the {REQUEST_THREADS} request threads" in message
-    assert f"lower them by {MIN_WAITER_PLACES + pool + held - REQUEST_THREADS} in total" in message
-
-
 # pack:stripe:start
 def test_bulkheads_at_their_maximum_cannot_take_every_request_thread() -> None:
     """External work alone would take more threads than the server has: 16 for each bulkhead, and 9
@@ -258,3 +250,14 @@ def test_bulkheads_at_their_maximum_cannot_take_every_request_thread() -> None:
 
 
 # pack:stripe:end
+def test_an_overdrawn_budget_leaves_no_thread_rather_than_fewer_than_none() -> None:
+    """The largest request pool, beside the smallest worker pool, and every bulkhead at its largest would take more
+    threads than the server has: the refusal says none are left, and by how much to lower them."""
+    pool = 30 - 2  # the pools together have at most 30 connections, the worker pool at least 2
+    held = reserved(2, **LARGEST_BULKHEADS)
+    assert pool + held > REQUEST_THREADS
+    with pytest.raises(ConfigError) as excinfo:
+        make_settings(**LARGEST_BULKHEADS, database_pool_max_size=pool, database_worker_pool_max_size=2)
+    message = str(excinfo.value)
+    assert f"leave 0 of the {REQUEST_THREADS} request threads" in message
+    assert f"lower them by {MIN_WAITER_PLACES + pool + held - REQUEST_THREADS} in total" in message

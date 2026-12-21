@@ -53,13 +53,12 @@ def test_the_shipped_defaults_pass_the_database_and_skip_everything_else(
     assert cli.main(["diagnose", "--env-file", local_env(tmp_path, db)]) == 0
     out = capsys.readouterr().out
     assert "PASS     PostgreSQL" in out
-    for name in (
-        "Clerk",
-        "Stripe",  # pack:stripe
-        "LLM provider",  # pack:llm
-        "PostHog",  # pack:posthog
-        "Sentry",  # pack:sentry
-    ):
+    skipped = ["Clerk"]
+    skipped.append("Stripe")  # pack:stripe
+    skipped.append("LLM provider")  # pack:llm
+    skipped.append("PostHog")  # pack:posthog
+    skipped.append("Sentry")  # pack:sentry
+    for name in skipped:
         assert f"SKIPPED  {name}" in out
     assert "| PostgreSQL | local | PASS | PASS |" in out
     assert "| Stripe | mocked | SKIPPED | NOT VERIFIED |" in out  # pack:stripe

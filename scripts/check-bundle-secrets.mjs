@@ -35,8 +35,8 @@ const SERVER_ONLY_NAMES = [
   "CLERK_SECRET_KEY",
   "CLERK_WEBHOOK_SIGNING_SECRET",
   "CLERK_JWT_KEY",
-  "STRIPE_SECRET_KEY",
-  "STRIPE_WEBHOOK_SECRET",
+  "STRIPE_SECRET_KEY", // pack:stripe
+  "STRIPE_WEBHOOK_SECRET", // pack:stripe
   "DATABASE_URL",
   "MIGRATION_DATABASE_URL",
   "API_DB_PASSWORD",
@@ -50,7 +50,7 @@ const SERVER_ONLY_NAMES = [
 // browser receives the same value as NEXT_PUBLIC_SENTRY_DSN.
 // pack:sentry:end
 const SECRET_PATTERNS = [
-  /\b[sr]k_(?:live|test)_[A-Za-z0-9]{10,}/, // Stripe and Clerk secret / restricted keys
+  /\b[sr]k_(?:live|test)_[A-Za-z0-9]{10,}/, // secret and restricted keys in the sk_ / rk_ form, Clerk's among them
   /\bwhsec_[A-Za-z0-9+/=]{10,}/, // webhook signing secrets
   // pack:llm:start
   /\bsk-ant-[A-Za-z0-9_-]{20,}/, // Anthropic API keys
@@ -246,7 +246,7 @@ function selfTest() {
       // Unquoted with "#": python-dotenv keeps all of it, dotenv and Node only the part before "#".
       "value of CLERK_WEBHOOK_SIGNING_SECRET": webhookSecret,
       "value of CLERK_WEBHOOK_SIGNING_SECRET ": webhookSecret.split("#")[0],
-      "value of STRIPE_SECRET_KEY": `stripe-${token(30)}`,
+      "value of STRIPE_SECRET_KEY": `stripe-${token(30)}`, // pack:stripe
       // Only the password of a connection URL reaches the bundle, as written or decoded.
       "value of MIGRATION_DATABASE_URL": migrationPassword,
       "value of DATABASE_URL ": encodedPassword,
@@ -263,7 +263,7 @@ function selfTest() {
       "postgres": `postgresql://app:${token(16)}@db.example.internal/app`,
     };
     const secrets = serverOnlyValues(envText, {
-      STRIPE_SECRET_KEY: planted["value of STRIPE_SECRET_KEY"],
+      STRIPE_SECRET_KEY: planted["value of STRIPE_SECRET_KEY"], // pack:stripe
       MIGRATION_DATABASE_URL: `postgresql://postgres.ref:${migrationPassword}@pooler.example.internal:5432/postgres`,
       DATABASE_URL: `postgresql://app_login.ref:${encodeURIComponent(encodedPassword)}@pooler.example.internal/postgres`,
       CLERK_JWT_KEY: publicKey.join("\n"),

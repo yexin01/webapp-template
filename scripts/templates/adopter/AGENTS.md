@@ -11,7 +11,7 @@ Instructions for AI coding agents and for contributors. Add this project's own c
 3. **Never** fabricate test results, measurements, security findings, or deployment evidence. Label integration evidence as `mocked`, `sandbox`, or `live`; a run on one machine against local services is `local`. Write `NOT RUN` for a check that exists and was not run.
 4. **Never** weaken tests or disable required checks to get a passing result. Never bypass a hook (`--no-verify`).
 5. Preserve unrelated work. Ask before destructive operations: deleting files or data you did not create, resetting a database, rewriting history.
-6. Ask before security-sensitive, billing-related, or architectural decisions, and record the outcome as a short ADR in `dev-docs/adr/`.
+6. Ask before security-sensitive, payment- or cost-related, or architectural decisions, and record the outcome as a short ADR in `dev-docs/adr/`.
 
 ## Where things are
 
@@ -35,7 +35,11 @@ pnpm hooks:install    # once per clone: scans staged changes for secrets before 
 
 - First-time setup, from clone to a running app, is in [`docs/setup.md`](docs/setup.md).
 - `pnpm verify --help` lists its options and `pnpm verify --list` its steps. A step that cannot run (gitleaks not installed, no secret scanner for the self-test, no earlier contract to compare with, `--offline`) is reported as SKIPPED with the reason, never as PASS; `--no-db` skips the steps that need PostgreSQL, and the API tests still run, with the database tests not required. `pnpm verify` and `pnpm test:new-module` copy the files git tracks and stop at a file git neither tracks nor ignores: run `git add -A` after you create files (`pnpm new:module`).
-- `pnpm check:setup` checks the configuration and the integration probes without signing in; it contacts only the providers whose mode is `sandbox`. Commands that contact a provider or create objects in an account need the owner's authorization (rule 1): `pnpm setup:stripe`, `pnpm verify:sandbox`, `E2E_SANDBOX=1 pnpm test:e2e` (it creates a Clerk test user), `pnpm test:stripe-sandbox`, `pnpm check:setup --send-test-events`, and anything with `--allow-remote`.
-- A provider's MCP server or CLI (Stripe, Clerk, Vercel, Supabase, or any other) is covered by the same rule: a tool that changes an account is an A3 step ([docs/setup.md](docs/setup.md#authorizations-only-the-owner-can-give)), and having it connected is not an authorization.
+- `pnpm check:setup` checks the configuration and the integration probes without signing in; it contacts only the providers whose mode is `sandbox`. Commands that contact a provider or create objects in an account need the owner's authorization (rule 1):
+  `pnpm verify:sandbox`, `E2E_SANDBOX=1 pnpm test:e2e` (it creates a Clerk test user), `pnpm check:setup --send-test-events`,
+  `pnpm setup:stripe`, `pnpm test:stripe-sandbox`, <!-- pack:stripe -->
+  and anything with `--allow-remote`.
+- A provider's MCP server or CLI (Clerk, Vercel, Supabase, or any other) is covered by the same rule: a tool that changes an account is an A3 step ([docs/setup.md](docs/setup.md#authorizations-only-the-owner-can-give)), and having it connected is not an authorization.
+  Stripe's are among them. <!-- pack:stripe -->
 
 Record results in `dev-docs/evidence/` (one file per run) and label each integration as mocked, local, sandbox, or live. `pnpm verify:sandbox` and `pnpm check:setup` print a record ready to paste. With sandbox keys in `.env`, the `/integrations` page runs a live check per service.

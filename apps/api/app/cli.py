@@ -220,11 +220,10 @@ def cmd_openapi(args: argparse.Namespace) -> int:
     return 0
 
 
-# The commands that connect as the API does; the others connect as the schema owner.
-_RUNTIME_COMMANDS = (
-    "reconcile",  # pack:stripe
-    "job",
-)
+# The commands that connect as the API does; the others connect as the schema owner. One per line: a pack's command
+# goes with the pack.
+_RUNTIME_COMMANDS = ["job"]
+_RUNTIME_COMMANDS.append("reconcile")  # pack:stripe
 
 
 def _database_down(command: str) -> str:
@@ -302,8 +301,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--monthly", required=True, type=_amount, help="Monthly price in minor units (cents)")
     p.add_argument("--yearly", required=True, type=_amount, help="Yearly price in minor units (cents)")
     p.set_defaults(func=cmd_setup_stripe)
-    # pack:stripe:end
 
+    # pack:stripe:end
     p = sub.add_parser("check-config", help="Validate the settings and print each integration's mode (no network)")
     p.add_argument("--env-file", help="Read this file instead of the repository .env")
     p.set_defaults(func=cmd_check_config)

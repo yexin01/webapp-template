@@ -98,20 +98,23 @@ def registered_jobs(api_dir: Path) -> dict[str, str]:
     """The API's job registry as Vercel Cron paths and schedules. Builds the app without contacting any service."""
     sys.path.insert(0, str(api_dir))
     from app.bootstrap import build_container
-    from app.modules.billing.adapters.fakes import InMemoryBillingProvider
+    from app.modules.billing.adapters.fakes import InMemoryBillingProvider  # pack:stripe
     from app.settings import load_settings
 
     settings = load_settings(
         _env_file=None,
         app_env="test",
         database_url="postgresql://unused:unused@127.0.0.1:1/unused",
-        billing_mode="mock",
-        stripe_price_pro_monthly="price_placeholder_monthly",
-        stripe_price_pro_yearly="price_placeholder_yearly",
+        billing_mode="mock",  # pack:stripe
+        stripe_price_pro_monthly="price_placeholder_monthly",  # pack:stripe
+        stripe_price_pro_yearly="price_placeholder_yearly",  # pack:stripe
         llm_mode="mock",  # pack:llm
         email_mode="mock",  # pack:resend
     )
-    container = build_container(settings, billing_provider=InMemoryBillingProvider())
+    container = build_container(
+        settings,
+        billing_provider=InMemoryBillingProvider(),  # pack:stripe
+    )
     try:
         return {f"/api/v1/jobs/{job.name}": job.schedule for job in container.kernel.jobs.all()}
     finally:

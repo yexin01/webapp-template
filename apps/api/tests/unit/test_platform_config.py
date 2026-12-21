@@ -254,13 +254,12 @@ def test_production_still_requires_https() -> None:
 
 
 # The integration modes: each pack's setting of type Mode.
-MODES = [
-    "billing_mode",  # pack:stripe
-    "email_mode",  # pack:resend
-    "llm_mode",  # pack:llm
-    "analytics_mode",  # pack:posthog
-    "error_reporting_mode",  # pack:sentry
-]
+MODES: list[str] = []
+MODES.append("billing_mode")  # pack:stripe
+MODES.append("email_mode")  # pack:resend
+MODES.append("llm_mode")  # pack:llm
+MODES.append("analytics_mode")  # pack:posthog
+MODES.append("error_reporting_mode")  # pack:sentry
 
 
 def test_the_modes_below_are_every_setting_of_type_mode() -> None:

@@ -93,6 +93,7 @@ describe("PostHog transport (real SDK)", () => {
   it("never sends a URL's query string or fragment", async () => {
     identify("internal-user-1");
     track("integration_test_sent", { source: "canary" });
+    track("upgrade_clicked", { plan: "pro_monthly" }); // pack:stripe
     expect(sendTestEvent()).toBe("sent");
     // A client-side navigation to a URL with its own token.
     window.history.pushState({}, "", `/dashboard?session_id=${CANARY}#${CANARY}`);
@@ -101,7 +102,9 @@ describe("PostHog transport (real SDK)", () => {
     const { text, events } = await transmitted();
     // The test is not vacuous: the SDK sent these events, with their URL properties scrubbed rather than dropped.
     const names = events.map((e) => e.event);
-    expect(names).toEqual(expect.arrayContaining(["$identify", "integration_test_sent", "$pageview"]));
+    const tracked = ["$identify", "integration_test_sent", "$pageview"];
+    tracked.push("upgrade_clicked"); // pack:stripe
+    expect(names).toEqual(expect.arrayContaining(tracked));
     // Both integration_test_sent events went out: track()'s and sendTestEvent()'s.
     const sources = events.filter((e) => e.event === "integration_test_sent").map((e) => e.properties.source);
     expect(sources).toEqual(expect.arrayContaining(["canary", "web"]));

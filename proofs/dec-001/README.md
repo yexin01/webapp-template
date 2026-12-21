@@ -8,8 +8,10 @@ Nothing here is template code. Delete this folder once DEC-001 is resolved, toge
 
 - No Vercel project is linked, created, or deployed. `vercel build` and `vercel dev -L` run with an empty global configuration (`-Q`), and `run.sh` unsets `VERCEL_TOKEN`, `VERCEL_ORG_ID`, and `VERCEL_PROJECT_ID`, which the CLI would read from the environment regardless. So they hold no credentials. Vercel and Next.js telemetry and the update check are disabled for the run.
 - The build installs packages from npm and PyPI, and Docker pulls the two pinned images. No other network access is needed.
-- Every credential is generated for the run and is test-only: an RSA key pair for session tokens, a Stripe webhook signing secret, and a cron secret. They live in the work directory, never in the repository.
-- No provider is contacted. Billing and the other integrations are mocked or turned off, and the Clerk Backend API URL points at a closed loopback port.
+- Every credential is generated for the run and is test-only: an RSA key pair for session tokens, and a cron secret.
+  So is a Stripe webhook signing secret. <!-- pack:stripe -->
+  They live in the work directory, never in the repository.
+- No provider is contacted. The integrations are mocked or turned off, and the Clerk Backend API URL points at a closed loopback port.
 - The proof uses its own database (`app_proof`) on the local PostgreSQL from `pnpm db:up`, and its own Docker network and containers (`dec001-*`). They are removed at the end, as are the generated keys. The work directory keeps the export and the results.
 - The packaged runtime (`APP_ENV=preview`) logs in through PgBouncer as a role of its own, `dec001_login`: a member of `app_api` and `app_worker` like `app_login`, with a throwaway password. Preview refuses the schema owner as login role (DEC-008). The role is dropped at the end, and the developer's `app_login` is never touched. The local PgBouncer has no TLS, so the pooled URL says `sslmode=disable`; a non-local host otherwise gets `sslmode=require`.
 - `run.sh` deletes and recreates its work directory only if that directory carries the marker file the script itself wrote. It refuses to start if one of its ports is in use.
@@ -45,7 +47,7 @@ These items stay `NOT VERIFIED` until the owner authorizes a preview deployment 
 - cold starts and limits observed on the platform (duration, 4.5 MB payload, memory);
 - behavior through the production router: raw body, headers, and preview URLs;
 - Supabase pooler connection counts and latency;
-- genuine Stripe sandbox webhook deliveries and retries;
+- genuine Stripe sandbox webhook deliveries and retries; <!-- pack:stripe -->
 - the job routes on the platform, called by hand with `Authorization: Bearer <CRON_SECRET>`;
 - after-response outbox dispatch when the platform freezes the instance (deviation D-002).
 - whether the Next.js proxy runs inside a service (the two-minute check below);
@@ -70,23 +72,31 @@ Whether the Next.js proxy (`apps/web/src/proxy.ts`, Clerk's `clerkMiddleware`) r
 
 Not run yet: a preview deployment needs the owner's authorization. `proof.py probe` can check a deployment only if that deployment trusts the test-only values of one proof run. `proof.py env` generates them (`proof.json`, next to the generated key pair), and `run.sh` deletes them when it exits:
 
-- session tokens signed with that run's RSA key, for the issuer `https://proof-dec-001.clerk.invalid` and the authorized party in `proof.json`'s `azp`, with Clerk's session category in their `cat` header, as the API requires (AUTH-01);
-- the job route called with that run's `CRON_SECRET`, and webhooks signed with its `STRIPE_WEBHOOK_SECRET`.
+- session tokens signed with that run's RSA key, for the issuer `https://proof-dec-001.clerk.invalid` and the authorized party in `proof.json`'s `azp`, with Clerk's session category in their `cat` header, as the API requires (AUTH-01).
+- the job route called with that run's `CRON_SECRET`.
+- Stripe webhooks signed with its `STRIPE_WEBHOOK_SECRET`. <!-- pack:stripe -->
 
-A preview with its own Clerk instance and secrets therefore fails `auth_rejections`, `cron_job_route`, `stripe_webhook_raw_body`, and `concurrent_isolation` while it works correctly. Such failures say nothing about the platform. To probe a preview, once the owner has authorized it:
+A preview with its own Clerk instance and secrets therefore fails `auth_rejections`, `cron_job_route`, and `concurrent_isolation` while it works correctly.
+It fails `stripe_webhook_raw_body` too. <!-- pack:stripe -->
+Such failures say nothing about the platform. To probe a preview, once the owner has authorized it:
 
 1. Generate a key set by hand, in a directory outside the repository: `uv run --project apps/api --frozen python proofs/dec-001/proof.py env --out <dir>/proof.env --keys <dir>/keys --port 3910 --database-url postgresql://unused@127.0.0.1:1/unused`. The port only names the authorized party, and the database URL is not used: the preview keeps its own `DATABASE_URL`.
-2. Deploy the preview from a dedicated proof branch. Set these five values as Preview variables scoped to that branch only (Vercel lets a Preview variable apply to a single Git branch), never to all previews or to Production:
+2. Deploy the preview from a dedicated proof branch. Set these values as Preview variables scoped to that branch only (Vercel lets a Preview variable apply to a single Git branch), never to all previews or to Production:
    - `CLERK_JWT_KEY`: the contents of `<dir>/keys/jwt-public.pem`, pasted as they are, on several lines (`proof.env` holds it on one line with `\n` escapes, which both apps accept too);
-   - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (the API derives the token issuer from it), `CLERK_AUTHORIZED_PARTIES`, `CRON_SECRET`, and `STRIPE_WEBHOOK_SECRET`: the values in `<dir>/proof.env`.
+   - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` (the API derives the token issuer from it), `CLERK_AUTHORIZED_PARTIES`, and `CRON_SECRET`: the values in `<dir>/proof.env`.
+   - `STRIPE_WEBHOOK_SECRET`: the value in `<dir>/proof.env`. <!-- pack:stripe -->
 
    The API and the web build refuse a preview that lacks the next three items (the web build reads the origin variables when it is built, so set them before you deploy, and deploy again after changing either):
    - `APP_BASE_URL`: the origin the preview is opened at, for example the proof branch's stable branch URL. It is required on every preview.
    - The value of `CLERK_AUTHORIZED_PARTIES` above must list the proof's `azp` (the value in `proof.env`) **and** the origin of `APP_BASE_URL`, unless that origin is the deployment's own URL or its branch URL: on a preview deployment of a preview application (`APP_ENV=preview` and `VERCEL_ENV=preview`), `https://$VERCEL_URL` and `https://$VERCEL_BRANCH_URL` are added to the list automatically. Without the origin of `APP_BASE_URL` in the effective list, the API stops with "CLERK_AUTHORIZED_PARTIES must list the origin of APP_BASE_URL".
    - Every integration mode (each `*_MODE` variable of `.env.example`) and `APP_ENV=preview` come from the project's Preview variables; a preview without them does not start. `mock` and `disabled` are valid there.
 
-   The rest of `proof.env` is for the local run only. While these values are set, that preview trusts only the proof's tokens and signing secret: sign-in does not work on it, and genuine Stripe sandbox deliveries fail their signature check (`400 WEBHOOK_SIGNATURE_INVALID`). That failure is not the raw-body failure the proof rules out. Verify sign-in and genuine deliveries and retries on a preview that has the sandbox values instead (the Stripe endpoint's own signing secret), or after removing the proof values. Afterwards, remove the variables and delete `<dir>`.
-3. Run the probe from the repository root. The preview's database must be non-production with synthetic data only, because the probe creates users, projects, and ledger rows:
+   The rest of `proof.env` is for the local run only. While these values are set, that preview trusts only the proof's tokens and secrets: sign-in does not work on it.
+   Genuine Stripe sandbox deliveries fail their signature check (`400 WEBHOOK_SIGNATURE_INVALID`), which is not the raw-body failure the proof rules out. <!-- pack:stripe -->
+   Verify sign-in on a preview that has the sandbox values instead, or after removing the proof values.
+   Verify genuine deliveries and retries the same way: the sandbox values include the Stripe endpoint's own signing secret. <!-- pack:stripe -->
+   Afterwards, remove the variables and delete `<dir>`.
+3. Run the probe from the repository root. The preview's database must be non-production with synthetic data only, because the probe creates users, projects, and other rows:
 
    ```bash
    read -rs PGPASSWORD && export PGPASSWORD   # the database password stays off the command line
@@ -95,7 +105,9 @@ A preview with its own Clerk instance and secrets therefore fails `auth_rejectio
      --admin-url postgresql://<user>@<direct-host>:5432/postgres --database <database> --max-db-clients <bound>
    ```
 
-   `--admin-url` is required and must be a direct, not pooled, connection: the ledger check reads `app.billing_events` through it, and `connection_bound` counts the client connections of `--database` during the concurrent burst, not counting the probe's own. Put connection options such as `PGSSLMODE` in the environment, not in the URL: the ledger check replaces everything after the URL's last `/` with `--database`. Leave out `--web` unless the preview serves the web app on the same host.
+   `--admin-url` is required and must be a direct, not pooled, connection: `connection_bound` counts the client connections of `--database` through it during the concurrent burst, not counting the probe's own.
+   The ledger check reads `app.billing_events` through it too, and replaces everything after the URL's last `/` with `--database`: put connection options such as `PGSSLMODE` in the environment, not in the URL. <!-- pack:stripe -->
+   Leave out `--web` unless the preview serves the web app on the same host.
 
    **`connection_bound` is only indicative on a hosted database.** The bound was written for one local instance, the only client of its database. On a hosted or pooled database, every other client of `--database` counts too: other function instances, a pooler's server connections, and the provider's own services (on Supabase, they use the `postgres` database). There the check, and with it the probe's exit status, can fail on a deployment that works correctly. A `connection_bound` failure is then not a platform failure: record the observed count together with the bound you passed.
 

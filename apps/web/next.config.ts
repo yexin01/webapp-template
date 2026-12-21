@@ -23,10 +23,10 @@ const repoRoot = path.resolve(webDir, "../..");
 const isDev = process.env.NODE_ENV !== "production";
 // One repository-root .env serves both apps (see .env.example). This loader copies
 // only the variables the web app reads (env.server.ts), so a local run never gives
-// API secrets such as DATABASE_URL to the web process. On
-// Vercel the platform sets the process environment, and one project gives every
-// service every variable (docs/deployment.md). `pnpm build:check` sets SKIP_ROOT_ENV_FILE so that
-// its build is the same on every machine whatever the .env holds.
+// API secrets such as DATABASE_URL to the web process. On Vercel the platform sets
+// the process environment, and one project gives every service every variable
+// (docs/deployment.md). `pnpm build:check` sets SKIP_ROOT_ENV_FILE so that its build
+// is the same on every machine whatever the .env holds.
 if (process.env.SKIP_ROOT_ENV_FILE !== "1") loadEnvFiles(repoRoot, isWebVariable, process.env);
 
 /**

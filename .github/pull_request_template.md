@@ -1,6 +1,6 @@
 ## What and why
 
-<!-- Link the requirement IDs (e.g. BILL-08, TEN-07) or decision (DEC-…) this change implements. -->
+<!-- Link the requirement IDs (e.g. TEN-07, AUTH-01) or decision (DEC-…) this change implements. -->
 
 ## Verification
 

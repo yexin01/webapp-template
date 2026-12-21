@@ -311,10 +311,12 @@ class CoreSettings(BaseSettings):
     # Well below the request threads (40, db.REQUEST_THREADS): admitted scoped
     # requests plus threads waiting for a connection must fit in them.
     database_pool_max_size: int = Field(default=5, ge=1, le=30)
-    # System work (the outbox, jobs, webhooks) takes its connections from this pool.
+    # System work (the outbox, jobs, webhooks) takes its connections from this pool. At least two, so that work
+    # holding one connection never leaves other system work without; at most ten, as it shares POOLS_MAX_TOTAL with
+    # the request pool.
     # pack:stripe:start
-    # At least two: billing synchronization may hold all but one (BILL-10). At most
-    # ten: each of those slots holds a request thread across Stripe calls.
+    # Billing synchronization may hold all but one (BILL-10), and each of those slots holds a request thread across
+    # Stripe calls.
     # pack:stripe:end
     database_worker_pool_max_size: int = Field(default=3, ge=2, le=10)
     database_connect_timeout_seconds: float = Field(default=5.0, gt=0, le=30)

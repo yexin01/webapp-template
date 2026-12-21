@@ -118,8 +118,8 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     customer = make_pro(h, "user_a")
     sweep("GET", f"{api}/pro/insight", 200, headers=a)
     sweep("GET", f"{api}/orgs/{ORG}/pro/insight", 200, headers=a)
-    # pack:stripe:end
 
+    # pack:stripe:end
     sweep("POST", f"{api}/llm/check", 200, headers=a)  # pack:llm
     sweep("GET", f"{api}/diagnostics/access", 200, headers=a)
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)

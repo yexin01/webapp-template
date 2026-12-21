@@ -71,10 +71,12 @@ test("the API steps are the ones CI runs from apps/api, with the migrations list
   assert.ok(steps.filter((step) => step.job === "api" && step.command === "uv").every((step) => step.cwd === "apps/api"));
 });
 
-test("the end-to-end step is always the account-free tier, and the API tests never reach Stripe", () => {
+test("the end-to-end step is always the account-free tier, and the API tests run no sandbox suite", () => {
   const steps = catalog({ root: repo });
   assert.equal(steps.find((step) => step.id === "e2e").env.E2E_SANDBOX, "");
-  assert.equal(steps.find((step) => step.id === "api-tests").env.STRIPE_SANDBOX_TESTS, "");
+  const switches = Object.entries(steps.find((step) => step.id === "api-tests").env);
+  assert.ok(switches.every(([name, value]) => name.endsWith("_SANDBOX_TESTS") && value === ""), JSON.stringify(switches));
+  assert.equal(steps.find((step) => step.id === "api-tests").env.STRIPE_SANDBOX_TESTS, ""); // pack:stripe
 });
 
 const ids = (steps) => steps.map((step) => step.id);
@@ -328,10 +330,14 @@ test("the parallel flags are not pytest's addopts: a test that runs pytest in a 
   assert.doesNotMatch(addopts, /(?:^|\s)(?:-n(?:\s|\d|$)|--numprocesses|--maxprocesses|--dist)/);
 });
 
-test("the API tests require the database unless --no-db, and a real run never reads the sandbox switch or the Stripe key", async (t) => {
-  const strict = await runMain(t, ["--only", "api-tests"], { env: { E2E_SANDBOX: "1", STRIPE_SANDBOX_TESTS: "1" } });
+test("the API tests require the database unless --no-db, and a real run never reads the sandbox switches", async (t) => {
+  const switches = {
+    E2E_SANDBOX: "1",
+    STRIPE_SANDBOX_TESTS: "1", // pack:stripe
+  };
+  const strict = await runMain(t, ["--only", "api-tests"], { env: switches });
   assert.deepEqual(strict.calls[0].args, ["run", "--locked", "pytest", ...PARALLEL, "--require-db"]);
-  assert.equal(strict.calls[0].env.STRIPE_SANDBOX_TESTS, "");
+  assert.equal(strict.calls[0].env.STRIPE_SANDBOX_TESTS, ""); // pack:stripe
   assert.equal(strict.calls[0].cwd, path.join(strict.root, "apps/api"));
   const lax = await runMain(t, ["--only", "api-tests", "--no-db"], { probe: healthy({ reachable: async () => false }) });
   assert.equal(lax.status, 0);
