@@ -575,32 +575,111 @@ test("args.json is the stage's copy: what is written into it changes no approval
   assert.equal((await fx.result(resultOf(build.record))).state, "verifying");
 });
 
-test("a branch that is there before the feature's first start gives its tip as the base commit; after a start, a record without one is refused", async (t) => {
-  const fx = await fixture(t);
-  // a branch made by hand, one commit past the base
-  const next = cloneRef(fx, "refs/heads/factory/next");
-  const tip = gitOk(["commit-tree", `${next}^{tree}`, "-p", next, "-m", "chore: by hand"], { cwd: fx.clone, env: fx.env });
-  gitOk(["branch", `factory/feat/${SPEC_ID}`, tip], { cwd: fx.clone, env: fx.env });
-  const plan = await fx.start("plan");
-  assert.equal(fx.load().baseSha, tip, "no run had started: no agent had touched the branch");
-  assert.equal(plan.args.git.baseSha, tip);
-  assert.equal(fx.inWorktree("rev-parse", "HEAD~1"), tip);
+/** The feature's branch in the clone of `fx`. */
+const FEATURE_BRANCH = `refs/heads/factory/feat/${SPEC_ID}`;
 
-  // a record that has had a run and has no base commit (repaired by hand, or older than base commits): refused
-  await interrupt(fx);
-  writeJsonAtomic(fx.layout.state, { ...readJson(fx.layout.state), baseSha: null });
+/** A commit on `parent` in the clone of `fx`, with the parent's tree and the message `message`. */
+const commitOn = (fx, parent, message) => gitOk(["commit-tree", `${parent}^{tree}`, "-p", parent, "-m", message], { cwd: fx.clone, env: fx.env });
+
+/** Moves factory/next in the clone of `fx` on by one commit, and returns that commit. */
+function moveBaseOn(fx) {
+  const moved = commitOn(fx, cloneRef(fx, "refs/heads/factory/next"), "chore: later");
+  gitOk(["update-ref", "refs/heads/factory/next", moved], { cwd: fx.clone, env: fx.env });
+  return moved;
+}
+
+/**
+ * A commit on `parent` that adds `.factory/x`, made as another feature's agent can make one: in a worktree of its
+ * own, whose refs are the clone's, so that it can then make or move any branch.
+ */
+function factoryCommitElsewhere(t, fx, parent) {
+  const other = path.join(tempDir(t), "other");
+  gitOk(["worktree", "add", "--quiet", "--detach", "--", other, parent], { cwd: fx.clone, env: fx.env });
+  mkdirSync(path.join(other, ".factory"));
+  writeFileSync(path.join(other, ".factory", "x"), "x\n");
+  return commitAll(other, "chore: x");
+}
+
+test("a branch that another feature's agent made before the first start, on a change to .factory, takes the base's commit as its base commit, and the change is seen", async (t) => {
+  const fx = await fixture(t);
+  const next = cloneRef(fx, "refs/heads/factory/next");
+  const tip = factoryCommitElsewhere(t, fx, next);
+  gitOk(["update-ref", FEATURE_BRANCH, tip], { cwd: fx.clone, env: fx.env });
+  const plan = await fx.start("plan");
+  assert.equal(fx.load().baseSha, next, "where the branch leaves the base's history, not its tip");
+  assert.equal(plan.args.git.baseSha, next);
+  assert.equal(fx.inWorktree("rev-parse", "HEAD~1"), tip, "the branch is worked on as it was found");
+  // plan's approval does not look at .factory; build's, the first that does, is refused
+  writeFileSync(path.join(plan.args.paths.docsDir, "plan.json"), `${JSON.stringify({ tasks: TASKS }, null, 2)}\n`);
+  commitAll(fx.worktree, "docs(factory): the plan");
+  assert.equal((await fx.result(resultOf(plan.record))).state, "building");
+  const build = await fx.start("build", { now: LATER });
+  assert.equal(build.args.git.baseSha, next);
+  assert.equal((await fx.check("quick", { now: LATER })).status, "pass");
+  await assert.rejects(fx.result(resultOf(build.record), { now: LATER }), /\.factory\/x/);
+  assert.equal(fx.load().state, "building");
+});
+
+test("a start that failed in setup leaves the branch it made: its retry records the commit the branch was made at, wherever the branch and the base have moved since", async (t) => {
+  const broken = path.join(tempDir(t), "broken");
+  writeFileSync(broken, "");
+  const fx = await fixture(t, { sets: [`setup=${JSON.stringify([`test ! -e "${broken}"`])}`] });
+  const made = cloneRef(fx, "refs/heads/factory/next");
+  await assert.rejects(fx.start("plan"), /setup/);
+  assert.equal(cloneRef(fx, FEATURE_BRANCH), made, "the failed start made the branch");
+  assert.equal(fx.load().baseSha, null, "and recorded no base commit");
+  // before the retry, another feature's agent moves the branch onto a change to .factory, and the base moves on
+  const tip = factoryCommitElsewhere(t, fx, made);
+  gitOk(["update-ref", FEATURE_BRANCH, tip], { cwd: fx.clone, env: fx.env });
+  moveBaseOn(fx);
+  rmSync(broken);
+  const plan = await fx.start("plan", { now: LATER });
+  assert.equal(fx.load().baseSha, made, "neither the branch's tip nor where the base is now");
+  assert.equal(plan.args.git.baseSha, made);
+  assert.equal(fx.inWorktree("rev-parse", "HEAD~1"), tip, "the branch is worked on as it was found");
+});
+
+test("a branch that is there at an older commit of the base, with a commit of its own, takes that older commit as its base commit", async (t) => {
+  const fx = await fixture(t);
+  const older = cloneRef(fx, "refs/heads/factory/next");
+  const own = commitOn(fx, older, "chore: its own");
+  gitOk(["update-ref", FEATURE_BRANCH, own], { cwd: fx.clone, env: fx.env });
+  moveBaseOn(fx);
+  const plan = await fx.start("plan");
+  assert.equal(fx.load().baseSha, older);
+  assert.equal(plan.args.git.baseSha, older);
+  assert.equal(fx.inWorktree("rev-parse", "HEAD~1"), own, "the branch keeps its commit, and is not moved to the base");
+});
+
+test("a branch that has no history in common with the base refuses the start, and changes nothing", async (t) => {
+  const fx = await fixture(t);
+  const next = cloneRef(fx, "refs/heads/factory/next");
+  const root = gitOk(["commit-tree", `${next}^{tree}`, "-m", "chore: a history of its own"], { cwd: fx.clone, env: fx.env });
+  gitOk(["update-ref", FEATURE_BRANCH, root], { cwd: fx.clone, env: fx.env });
   const stateText = readFileSync(fx.layout.state, "utf8");
-  const runs = readdirSync(fx.layout.runs);
-  await assert.rejects(fx.start("plan", { now: LATER }), (error) => {
+  await assert.rejects(fx.start("plan"), (error) => {
     assert.ok(error instanceof FactoryError, error.message);
-    assert.match(error.message, /base commit/);
-    assert.match(error.message, /not recorded/);
+    assert.match(error.message, /no history in common/);
     assert.match(error.message, /owner/);
     assert.ok(error.hint?.includes(`factory/feat/${SPEC_ID}`), error.hint);
     return true;
   });
-  assert.equal(readFileSync(fx.layout.state, "utf8"), stateText, "the record is as it was");
-  assert.deepEqual(readdirSync(fx.layout.runs), runs, "no run folder was made");
+  untouched(fx, stateText);
+  assert.equal(cloneRef(fx, FEATURE_BRANCH), root, "the branch is as it was");
+});
+
+test("a record that has had runs and keeps no base commit takes where its branch leaves the base's history, not its tip", async (t) => {
+  const fx = await fixture(t);
+  const next = cloneRef(fx, "refs/heads/factory/next");
+  await fx.start("plan");
+  await interrupt(fx);
+  // the record loses its base commit (repaired by hand), and the base moves on
+  writeJsonAtomic(fx.layout.state, { ...readJson(fx.layout.state), baseSha: null });
+  moveBaseOn(fx);
+  const again = await fx.start("plan", { now: LATER });
+  assert.equal(again.args.attempt, 2, "the rule holds whatever ran on the branch before");
+  assert.equal(fx.load().baseSha, next, "not the tip, which has the spec's commit, nor where the base is now");
+  assert.equal(again.args.git.baseSha, next);
 });
 
 test("an approval of a record without its base commit is refused", async (t) => {

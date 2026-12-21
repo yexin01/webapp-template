@@ -9,11 +9,11 @@
  * `state`, `resume`, `run`, `attempts` and `baseSha` are the machine's (state.mjs); the rest is fixed when the
  * feature is queued. `base` is the branch the feature's branch is made from: `factory/next` in a registered
  * repository, and the owner's main branch (`owner/<main>`) in one that is used on demand. `baseSha` is the commit
- * the branch was made from, a full object name: null until the start that makes the branch fixes it, and never
- * changed after (what the branch changed is told from it, so it is kept here, where only the CLI writes, and not in
- * a ref, which anything that writes to the clone can move). `specHash` is the hash of the spec as it
- * was queued, so that the same spec saved by another editor is the same spec, and another spec under the same id is
- * a different one.
+ * the branch was made from, where it leaves the base's history, a full object name: null until the feature's first
+ * start fixes it (runs.mjs, baseCommit), and never changed after (what the branch changed is told from it, so it is
+ * kept here, where only the CLI writes, and not in a ref, which anything that writes to the clone can move).
+ * `specHash` is the hash of the spec as it was queued, so that the same spec saved by another editor is the same
+ * spec, and another spec under the same id is a different one.
  *
  * Every change to a record is a read, a function and a write under the lock `feature-<repo>-<id>`, so two processes
  * (the conductor's `record` and the owner's `answer`, say) never lose each other's update. The readers take no lock:

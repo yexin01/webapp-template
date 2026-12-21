@@ -181,17 +181,23 @@ function resolveBase({ clone, base, env }) {
 }
 
 /**
- * The feature's base commit, the commit its branch is made from (R66): the record's, once a start has fixed it. With
- * none recorded, a start that makes the branch takes the commit the base is at now; a branch that is there already
- * gives its tip when no run has ever started (no agent has touched it), and is otherwise a FactoryError: what the
- * branch changed cannot be told, so the owner checks it.
+ * The feature's base commit, the commit its branch is made from (R66, R67): the record's, once a start has fixed it.
+ * With none recorded, the base is resolved now (resolveBase: an owner's branch is fetched first). A branch that is not
+ * there is made at that commit. A branch that is there already, whoever made it (the clone's refs are every
+ * worktree's), takes where it leaves the base's history: the merge base of its tip and that commit, never its tip.
+ * That commit is in the base's history, so whatever the branch has beyond it is the branch's change, and shows in
+ * `<baseSha>..HEAD`. A branch with no history in common with the base is a FactoryError: what it changed cannot be
+ * told, so the owner checks it.
  */
 function baseCommit({ clone, record, stateFile, env }) {
   if (record.baseSha !== null) return record.baseSha;
+  const base = resolveBase({ clone, base: record.base, env });
   const branchRef = `refs/heads/${record.branch}`;
-  if (!hasRef(clone, branchRef, { env })) return resolveBase({ clone, base: record.base, env });
-  if (Object.keys(record.attempts).length === 0) return gitReadOk(["rev-parse", "--verify", `${branchRef}^{commit}`], { cwd: clone, env });
-  throw new FactoryError(`the base commit of ${record.id} was not recorded when its branch was made, and runs have worked on ${record.branch} since: what the branch changed cannot be told, so no stage starts on it until the owner has checked it`, {
+  if (!hasRef(clone, branchRef, { env })) return base;
+  const found = gitRead(["merge-base", base, branchRef], { cwd: clone, env });
+  if (found.status === 0) return found.stdout.trim();
+  const reason = found.stderr.split("\n").find((line) => line.trim() !== "")?.trim() ?? `no commit of ${base} is in it`;
+  throw new FactoryError(`the branch ${record.branch} of ${record.id} has no history in common with its base ${record.base} (${reason}), so no base commit can be found for it and what it changed cannot be told: no stage starts on it until the owner has checked it`, {
     hint: `the owner checks ${record.branch} in ${clone}; to go on, either write the commit it was made from into ${stateFile} as "baseSha", or remove the branch and its worktree, and the next start makes the branch again from ${record.base}`,
   });
 }
@@ -283,17 +289,19 @@ function moveDocs({ worktree, from, to, id, env }) {
  *  1. the start is checked against the machine, and the queued spec against its hash: refused, nothing changes
  *  2. under the clone's lock (withCloneLock), which another feature's start, `factory init` and `feature create`
  *     take too: the clone's main is brought up to the owner's (R47), then both configurations are read from the
- *     clone and validated (problems are refused, listed); the feature's base commit is found (baseCommit: an
- *     owner's branch as the base is fetched first), and the worktree `<wtRoot>/<id>` is made on the feature's
- *     branch, which a start that makes it makes at that commit
+ *     clone and validated (problems are refused, listed); the feature's base commit is found (baseCommit: the
+ *     record's, else the base's commit now, an owner's branch as the base fetched first, or, for a branch that is
+ *     there already, where the branch leaves the base's history), and the worktree `<wtRoot>/<id>` is made on the
+ *     feature's branch, which a start that makes it makes at that commit
  *  3. the run's folder is made, and setup runs in it until it has passed (`setup.json`, R22)
  *  4. plan commits the spec into `<stages.plans>/<id>/`, and build moves that folder to `<stages.ongoing>/<id>`,
  *     whenever HEAD does not have them yet (R23)
- *  5. the start transition, with the worktree's HEAD and the base commit (which the record keeps from the start
- *     that made the branch on), and `runs/<runId>/args.json`, the stage's copy of its arguments
+ *  5. the start transition, with the worktree's HEAD and the base commit (which the record keeps from the
+ *     feature's first start on), and `runs/<runId>/args.json`, the stage's copy of its arguments
  *
- * A start that fails in setup keeps its run folder as the evidence and changes nothing else. `env` is the
- * environment the CLI runs with (the commands get `prepareCommandEnv` over it).
+ * A start that fails in setup keeps its run folder as the evidence and changes nothing else. A start that fails after
+ * it made the branch records no base commit for it: the next start finds it again where the branch leaves the base's
+ * history. `env` is the environment the CLI runs with (the commands get `prepareCommandEnv` over it).
  */
 export async function startStage({ home, id, repo, stage, sessionId = null, now = () => new Date(), env = process.env }) {
   if (!STAGES.includes(stage)) throw new FactoryError(`${JSON.stringify(stage)} is not a stage`, { hint: `the stages are ${STAGES.join(", ")}` });

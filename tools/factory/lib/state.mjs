@@ -100,8 +100,8 @@ const HANDLERS = {
       refuse(record, event, `${stage} starts in ${stageState}${fromQueued ? " or queued" : ""}, or resumes there after an interruption`, hint);
     }
     if (stage === "merge" && record.hold === true) refuse(record, event, "the feature is held: its merge waits until the owner lifts the hold");
-    // the feature's base commit, the commit its branch was made from: the start that makes the branch gives it, and
-    // no later start changes it
+    // the feature's base commit, the commit its branch was made from: the feature's first start gives it, and no
+    // later start changes it
     const baseSha = record.baseSha ?? null;
     if (event.baseSha !== undefined && event.baseSha !== null) {
       if (!isObjectName(event.baseSha)) refuse(record, event, `the base commit ${JSON.stringify(event.baseSha)} is not a full object name`);
