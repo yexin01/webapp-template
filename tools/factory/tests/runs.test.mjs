@@ -494,6 +494,35 @@ test("an approval is refused for a feature whose branch changes .factory, throug
   assert.equal((await review.result(resultOf(started.record))).state, "reviewed");
 });
 
+/**
+ * The environment of `fx` with a git first on PATH that, the first time it is asked for a merge base (a gate's
+ * first question), moves the feature's worktree to the commit `to`, as an agent whose session goes on while the CLI
+ * records its result can, then does what it was asked: `{env, moved}`, `moved()` telling whether it has.
+ */
+function gitMovingHead(t, fx, to) {
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { env: fx.env, encoding: "utf8" }).trim();
+  const bin = tempDir(t);
+  const marker = path.join(bin, "moved");
+  const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
+  writeFileSync(
+    path.join(bin, "git"),
+    [
+      "#!/bin/sh",
+      'for arg in "$@"; do',
+      `  if [ "$arg" = merge-base ] && [ ! -e ${quoted(marker)} ]; then`,
+      `    : > ${quoted(marker)}`,
+      `    ${quoted(realGit)} -C ${quoted(fx.worktree)} checkout --quiet --detach ${to} || exit 99`,
+      "    break",
+      "  fi",
+      "done",
+      `exec ${quoted(realGit)} "$@"`,
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return { env: { ...fx.env, PATH: `${bin}${path.delimiter}${fx.env.PATH}` }, moved: () => existsSync(marker) };
+}
+
 /** Commits `.factory/x` on the worktree's branch: the new commit. */
 function commitFactoryChange(fx) {
   mkdirSync(path.join(fx.worktree, ".factory"), { recursive: true });
@@ -529,33 +558,35 @@ test("the gates judge the one commit the approval read: HEAD moved while they ru
   assert.equal((await fx.check("quick")).status, "pass");
   const moved = commitFactoryChange(fx);
   fx.inWorktree("reset", "--quiet", "--hard", checked);
-  // a git that, the first time a gate asks for a merge base, moves the worktree to the commit that changes .factory
-  // (the agent's session goes on while the CLI records its result), then does what it was asked
-  const realGit = execFileSync("sh", ["-c", "command -v git"], { env: fx.env, encoding: "utf8" }).trim();
-  const bin = tempDir(t);
-  const marker = path.join(bin, "moved");
-  const quoted = (text) => `'${text.replaceAll("'", "'\\''")}'`;
-  writeFileSync(
-    path.join(bin, "git"),
-    [
-      "#!/bin/sh",
-      'for arg in "$@"; do',
-      `  if [ "$arg" = merge-base ] && [ ! -e ${quoted(marker)} ]; then`,
-      `    : > ${quoted(marker)}`,
-      `    ${quoted(realGit)} -C ${quoted(fx.worktree)} checkout --quiet --detach ${moved} || exit 99`,
-      "    break",
-      "  fi",
-      "done",
-      `exec ${quoted(realGit)} "$@"`,
-      "",
-    ].join("\n"),
-    { mode: 0o755 },
-  );
-  const recorded = await fx.result(resultOf(build.record), { env: { ...fx.env, PATH: `${bin}${path.delimiter}${fx.env.PATH}` } });
-  assert.ok(existsSync(marker), "a gate asked for the merge base");
+  // the worktree moves to the commit that changes .factory while the gates run
+  const git = gitMovingHead(t, fx, moved);
+  const recorded = await fx.result(resultOf(build.record), { env: git.env });
+  assert.ok(git.moved(), "a gate asked for the merge base");
   assert.equal(headOf(fx.worktree, { env: fx.env }), moved, "the worktree moved while the gates ran");
   assert.equal(recorded.state, "verifying");
   assert.equal(recorded.approved.build, checked, "what was approved is the commit read once, which the check passed at and which leaves .factory alone");
+});
+
+test("the gates take the merge base with the commit approved: HEAD moved to an older commit of the base while they run hides no change to .factory", async (t) => {
+  const fx = await fixture(t);
+  // the base has .factory/x, which the commit before it lacks
+  const older = cloneRef(fx, "refs/heads/factory/next");
+  const base = factoryCommitElsewhere(t, fx, older);
+  gitOk(["update-ref", "refs/heads/factory/next", base], { cwd: fx.clone, env: fx.env });
+  const build = await toBuild(fx);
+  assert.equal(fx.load().baseSha, base);
+  // the branch deletes .factory/x, and a check passes at that commit
+  rmSync(path.join(fx.worktree, ".factory"), { recursive: true });
+  const deleted = commitAll(fx.worktree, "chore: no x");
+  const check = await fx.check("quick");
+  assert.deepEqual([check.status, check.head], ["pass", deleted]);
+  // the worktree moves to the base's older commit while the gates run: a merge base taken with HEAD would be that
+  // commit, which lacks .factory/x as the branch does, and from there the deletion is no change
+  const git = gitMovingHead(t, fx, older);
+  await assert.rejects(fx.result(resultOf(build.record), { env: git.env }), /\.factory\/x/);
+  assert.ok(git.moved(), "a gate asked for the merge base");
+  assert.equal(fx.load().state, "building");
+  assert.deepEqual(Object.keys(fx.load().approved), ["plan"], "build was not approved");
 });
 
 /** Takes `fx` to build, commits `.factory/x` on its branch and checks it: `{build, before, changed}`, the commits around the change. */
