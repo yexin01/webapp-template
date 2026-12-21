@@ -601,7 +601,7 @@ test("missing stage folders are created empty in the checkout; --set is validate
 
   Each step appends a human-readable line to `actions`. `--dry-run` computes the actions without performing them.
 
-  Changed in execution: step 4's clone command is now `git --no-optional-locks clone --no-local --single-branch --origin owner --branch <main> -- <checkout> <clone>`, so that only the main branch's committed history reaches the clone ([ADR-0008](../adr/0008-factory.md), EC-10).
+  Changed in execution: step 4's clone command is now `git --no-optional-locks clone --no-local --single-branch --origin owner --branch <main> -- <checkout> <clone>`, so that only the main branch's committed history reaches the clone ([ADR-0008](../adr/0008-factory.md), EC-10). The copy of `user.name` and `user.email` is a step of its own after the clone (`copyIdentity`), run whenever the clone lacks a key the checkout has, and it never overwrites a key the clone sets, so that an `init` cut off between the clone and the copy, or a clone whose identity was unset, is completed by the next `init` (the final review's M4).
 
 - [ ] **Step 4: Run the tests and see them pass**
 
@@ -633,7 +633,7 @@ test("missing stage folders are created empty in the checkout; --set is validate
   - `isHeavy(command, patterns) → boolean`;
   - `listChecks(runDir) → CheckRecord[]`;
   - `passingCheckFor({records, kinds, commands, head, dir, docsDir, env}) → CheckRecord | null`. Changed in execution: it takes the commit to judge (`head`, a full object name, read once by the caller) and the configuration's check commands ([ADR-0008](../adr/0008-factory.md), EC-33).
-- `CheckRecord` = `{id: "<n>-<kind>", kind, command, cwd, head, dirty, status: "pass" | "fail" | "timeout", exitCode, signal, startedAt, endedAt, durationMs, lockWaitMs, logPath, tail}`. `tail` holds the last 60 lines. Records are written to `<runDir>/checks/<n>-<kind>.{json,log}`.
+- `CheckRecord` = `{id: "<n>-<kind>", kind, command, cwd, head, dirty, status: "pass" | "fail" | "timeout", exitCode, signal, startedAt, endedAt, durationMs, lockWaitMs, logPath, tail}`. `tail` holds the last 60 lines. Records are written to `<runDir>/checks/<n>-<kind>.{json,log}`. Changed in execution: the record also holds `headAtEnd` and `trackedChangedAtEnd`, after `dirty`: HEAD and whether a tracked file differed from it or an index entry was flagged, read again when the command has ended (null when git cannot read them). `dirty` also counts an index entry flagged skip-worktree or assume-unchanged, and its reads pin git's change detection ([ADR-0008](../adr/0008-factory.md), EC-40).
 - Produces the command `factory lock <name> --purpose <p> [--wait <seconds>] -- <command...>`. It runs the command under the lock and exits with its code.
 
 - [ ] **Step 1: Write the failing tests**
@@ -684,7 +684,7 @@ test("factory lock runs the command under the lock and passes its exit code", as
   - **How a check runs.** `spawn("sh", ["-c", command], {cwd, env})`. Its stdout and stderr are both written to the log file and to a ring buffer of 60 lines.
   - **A timeout.** Send SIGTERM, then SIGKILL 10 s later.
   - **`isAlive(pid)`.** `process.kill(pid, 0)`, where `ESRCH` means dead.
-  - **Which record `passingCheckFor` returns.** The newest record that has status `pass`, is not dirty, has a kind in `kinds`, and either has `head` equal to the commit judged (`head`; the caller resolves HEAD once, and the commit judged is the one the approval records), or every changed file between its `head` and that commit is under `docsDir`; and its `command` is the one `commands` gives its kind now.
+  - **Which record `passingCheckFor` returns.** The newest record that has status `pass`, is not dirty, has a kind in `kinds`, and either has `head` equal to the commit judged (`head`; the caller resolves HEAD once, and the commit judged is the one the approval records), or every changed file between its `head` and that commit is under `docsDir`; and its `command` is the one `commands` gives its kind now. Changed in execution: it also needs `headAtEnd` equal to the record's `head` and `trackedChangedAtEnd` false, so a check whose command committed, checked out or changed a tracked file counts for nothing, nor does a record without the two fields ([ADR-0008](../adr/0008-factory.md), EC-40).
 
 - [ ] **Step 4: Run the tests and see them pass**
 

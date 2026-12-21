@@ -781,7 +781,7 @@ Right after v1 comes the improvement program, `/factory:improve`.
 - **Morning review:** named `/factory:morning`, so that `/factory:review` can be the on-demand review.
 - **Product mode in v1:** it is built late. Until composable-integrations lands, it creates apps with every integration kept, then uses `--with`. It has its own acceptance criterion (12).
 - **The improvement program's topics for this repository:** the nine topics of the December 2026 program.
-- **The fence:**
+- **The fence:** (amended by [ADR-0008, DC-18](../adr/0008-factory.md#the-designs-calls-dc), until the owner confirms or reverses it)
   - writes go only to the clone, the worktrees, the data directory and temporary folders;
   - the network reaches only registries and the local database;
   - the owner's credentials are out of reach;

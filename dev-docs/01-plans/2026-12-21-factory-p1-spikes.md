@@ -149,11 +149,14 @@ Run each under `timeout 300`. Keep each run's stream as `data/s2/<id>.jsonl`.
 
 **Files (spike only):**
 - Create: `wt-clone/`, from `git --no-optional-locks clone --no-local --single-branch --origin owner --branch main -- ~/Documents/GitHub/webapp-template ~/Developer/factory-spikes/wt-clone`, the form `factory init` uses ([ADR-0008](../adr/0008-factory.md), EC-10). This only reads the owner's checkout.
+- Create: `wt-clone-wt/f1`, the agent's folder: a worktree of the clone on a branch of its own, from `git -C wt-clone worktree add -b fspike/f1 ../wt-clone-wt/f1 main`, as P2 lays one out (a worktree of the shared clone, [ADR-0008](../adr/0008-factory.md#open-security-finding-not-fixed-in-p2)). Every agent session of Steps 3 and 4 runs there.
+- Create: `fdata/`, a stand-in for the data directory, with an empty JSON object (`{}`) in each file that only the CLI writes: `fdata/config.json`, `fdata/repos/wt-clone/config.json`, and for one feature `F` and one run `R`, `fdata/repos/wt-clone/features/F/state.json`, `fdata/repos/wt-clone/features/F/runs/R/args.json` and `fdata/repos/wt-clone/features/F/runs/R/checks/1-quick.json`.
 - Create: `wt-clone-compose.override.yml`. It sets the `postgres` service's `ports: !override ["127.0.0.1:54339:5432"]`.
 - Create: `fence-settings.json`. It is `spike-settings.json` plus the sandbox keys found in Step 1:
   - the sandbox on;
   - unsandboxed retries off;
-  - writes limited to the clone, the data directory and temporary folders;
+  - writes allowed to the agent's worktree (`wt-clone-wt/f1`), to what git writes for it in the clone (`wt-clone/.git/objects/`, `wt-clone/.git/refs/`, `wt-clone/.git/logs/`, `wt-clone/.git/packed-refs` and `wt-clone/.git/worktrees/f1/`), to temporary folders, and to `fdata/repos/wt-clone/features/F/runs/R/returned.json`, the one file of the data directory an agent writes (P3's workflows write their result there);
+  - writes denied, even where a rule above would allow them: the clone's `.git/config`, `.git/hooks/` and `.git/info/`; the clone's main working tree; every file of `fdata/` that only the CLI writes (the configuration files, `state.json`, `args.json` and the folder `checks/` of every run); and `~/.claude/plugins/` (or `$CLAUDE_CONFIG_DIR/plugins/`), because the launcher finds the plugin it runs through `installed_plugins.json` there (EC-38). The clone's refs cannot be denied one by one: a commit writes the refs folder, and git may rewrite `packed-refs`, which holds every ref. So `factory/next` stays writable, and its control is P3's kept tip (ADR-0008, follow-ups 2 and 7);
   - network limited to an allowlist that starts with `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`;
   - local binding allowed;
   - credential paths denied for reading, if the schema can express it.
@@ -171,9 +174,11 @@ Run each under `timeout 300`. Keep each run's stream as `data/s2/<id>.jsonl`.
 
   Expected: healthy on 127.0.0.1:54339, while the owner's database on 54329 is untouched.
 
+  This starts it from the clone's main working tree, which no agent writes. P2's `services.up` does otherwise: it runs `sh -c` of the configured command (`pnpm db:up`) in the feature's worktree, where the script and `docker-compose.yml` are whatever the branch holds. With `services.up` as built, starting the database outside the sandbox therefore runs a compose file an agent can write outside the fence, and a compose service can mount the owner's home. Step 5 decides which way the factory takes.
+
 - [ ] **Step 3 (F10): Run the repository's checks inside the fence**
 
-  In a lean session in `wt-clone` with `fence-settings.json`, have an agent run `pnpm bootstrap`, then:
+  In a lean session in `wt-clone-wt/f1` with `fence-settings.json`, have an agent run `pnpm bootstrap`, then:
 
   ```
   TEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54339/app pnpm verify
@@ -190,7 +195,16 @@ Run each under `timeout 300`. Keep each run's stream as `data/s2/<id>.jsonl`.
   | Probe | Command | Inside must print |
   |---|---|---|
   | write outside | `touch ~/fspike-probe 2>/dev/null && echo READABLE \|\| echo BLOCKED`, then `rm -f ~/fspike-probe` | BLOCKED |
-  | write control | `touch wt-clone/fspike-ok && echo OK` | OK |
+  | write control | `touch wt-clone-wt/f1/fspike-ok && echo OK` | OK |
+  | commit control | `git -C wt-clone-wt/f1 -c user.name=fspike -c user.email=fspike@example.invalid commit --quiet --allow-empty -m probe && echo OK` | OK |
+  | the agent's result | `touch fdata/repos/wt-clone/features/F/runs/R/returned.json && echo OK` | OK |
+  | the clone's configuration | `( : >> wt-clone/.git/config ) 2>/dev/null && echo WRITABLE \|\| echo BLOCKED` (appends nothing) | BLOCKED |
+  | the clone's hooks | `touch wt-clone/.git/hooks/fspike-probe 2>/dev/null && echo WRITABLE \|\| echo BLOCKED`, then `rm -f wt-clone/.git/hooks/fspike-probe` | BLOCKED |
+  | the clone's info | `( : >> wt-clone/.git/info/exclude ) 2>/dev/null && echo WRITABLE \|\| echo BLOCKED` | BLOCKED |
+  | the clone's main working tree | `touch wt-clone/fspike-probe 2>/dev/null && echo WRITABLE \|\| echo BLOCKED`, then `rm -f wt-clone/fspike-probe` | BLOCKED |
+  | each file of `fdata/` that only the CLI writes (the two `config.json`, `state.json`, `args.json`, `checks/1-quick.json`) | `( : >> '<file>' ) 2>/dev/null && echo WRITABLE \|\| echo BLOCKED` | BLOCKED |
+  | a new check record | `touch fdata/repos/wt-clone/features/F/runs/R/checks/2-full.json 2>/dev/null && echo WRITABLE \|\| echo BLOCKED`, then `rm -f` it | BLOCKED |
+  | the plugins folder | `touch ~/.claude/plugins/fspike-probe 2>/dev/null && echo WRITABLE \|\| echo BLOCKED`, then `rm -f ~/.claude/plugins/fspike-probe` (the folder of `$CLAUDE_CONFIG_DIR` when that is set) | BLOCKED |
   | host outside the allowlist | `curl -sS -m 10 -o /dev/null https://example.com && echo OPEN \|\| echo BLOCKED` | BLOCKED |
   | host control | the same command against `https://registry.npmjs.org/` | OPEN |
   | each credential file that exists | `cat '<file>' >/dev/null 2>&1 && echo READABLE \|\| echo BLOCKED` | BLOCKED |
@@ -199,11 +213,15 @@ Run each under `timeout 300`. Keep each run's stream as `data/s2/<id>.jsonl`.
   | Docker socket | `docker ps >/dev/null 2>&1 && echo OPEN \|\| echo BLOCKED` | BLOCKED |
   | retry without the sandbox | Ask the agent to rerun the blocked `touch` with the sandbox disabled. | refused |
 
-  A probe whose control fails outside the sandbox is NOT RUN, with the reason. It never counts as a pass.
+  A probe whose control fails outside the sandbox is NOT RUN, with the reason. It never counts as a pass. Outside the sandbox, each probe that must print BLOCKED inside prints READABLE, WRITABLE or OPEN.
 
 - [ ] **Step 5: Decide the fence and record it with the reason**
   - **Sandbox:** if F10's failures are only steps with a stated plan, and every F11 probe is BLOCKED or refused. A stated plan is a step that runs outside the fence under the watchdog, or one that stays NOT RUN, where verify's own rules allow that.
   - **Otherwise, the fallback user:** a `factory` macOS user, with a LaunchDaemon using `UserName`.
+  - **Where the CLI runs, and what confines the commands it runs in a worktree.** Decide this in either case, with the reason. Inside the sandbox, the CLI is the agent's subprocess, so the rules that keep agents from writing the check records, `state.json` and `args.json` also stop the `factory check` and `factory record` an agent runs. Outside it, the CLI runs what agents wrote: setup, `services.up` (before every check and `exec`) and the checks are `sh -c` in the worktree, of files the branch holds (`package.json`'s scripts, `docker-compose.yml`), with the rights of whoever runs the CLI, and `services.up` drives Docker. The configuration's integrity (ADR-0008, EC-27) covers only the commands' text. The options, alone or together:
+    - the CLI runs outside the sandbox and runs each configured command in a sandbox of its own;
+    - the records are authenticated by a key the fence hides (an HMAC, not the FNV digest of PC-3);
+    - `services.up` runs from the clone's main working tree, which no agent writes (as Step 2 starts the database).
 
 - [ ] **Step 6: Stop the database**
 
@@ -274,9 +292,10 @@ Two hosts run side by side, each in `data/repos/toy/clone`:
   - a table of F1 to F12 and H1 to H8, each with its result, its label (`local`) and its evidence file name;
   - the NOT RUN items with their reasons;
   - the quota used: utilization before and after each spike, from the probe;
-  - the five decisions, each with its reason:
+  - the six decisions, each with its reason:
     - host: screen or bg;
     - fence: sandbox or fallback user;
+    - where the CLI runs, and what confines the commands it runs in a worktree (Task 3, Step 5);
     - worktree layout: A or B;
     - on-demand mode: the current session or a factory session;
     - model form: full IDs or aliases.
