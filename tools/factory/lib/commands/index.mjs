@@ -1,4 +1,5 @@
 import { help } from "./help.mjs";
+import { intake, validate as intakeValidate } from "./intake.mjs";
 
 /** Every command, in the order `factory help` lists them. A command group's module adds its commands here. */
-export const COMMANDS = [help];
+export const COMMANDS = [help, intake, intakeValidate];
