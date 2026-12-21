@@ -13,6 +13,7 @@ import { readJson, writeJsonAtomic } from "../lib/store.mjs";
 import { runCli } from "./helpers/cli.mjs";
 import { commitAll, gitEnv, makeRepo } from "./helpers/git.mjs";
 import { FIXED, FIXED_ISO, makeCheckout, registerFixture } from "./helpers/repo.mjs";
+import { writeSpec } from "./helpers/spec.mjs";
 import { tempDir } from "./helpers/tmp.mjs";
 
 const STAGES = ["00-intake", "01-plans", "02-ongoing", "03-finished", "04-archive"].map((stage) => path.join("docs", "factory", stage));
@@ -503,6 +504,77 @@ test("the clone gets the checkout's git identity, as configuration of its own", 
   const globalClone = path.join(home, "repos/via-global/clone");
   assert.equal(git(globalClone, "config", "--local", "--get", "user.name"), "Global Owner");
   assert.equal(git(globalClone, "config", "--local", "--get", "user.email"), "global@example.invalid");
+});
+
+/** Whether the clone's own configuration sets `key`: `git config --get` ends 1 when it does not. */
+const setsLocally = (clone, key) => {
+  const found = runGit(["config", "--local", "--get", key], { cwd: clone, env: gitEnv() });
+  assert.ok(found.status === 0 || found.status === 1, found.stderr);
+  return found.status === 0;
+};
+
+test("factory init gives a registered clone back the identity it lacks, and never overwrites one the clone sets", async (t) => {
+  const { root, checkout } = makeCheckout(t);
+  const home = path.join(root, "factory-home");
+  git(checkout, "config", "user.name", "Owner Name");
+  git(checkout, "config", "user.email", "owner@example.invalid");
+  assert.equal((await init(home, [checkout])).code, 0);
+  const clone = path.join(home, "repos/app/clone");
+  assert.equal(JSON.parse((await init(home, [checkout, "--json"])).stdout).unchanged, true, "a clone that has the identity needs nothing");
+
+  // the clone's email is unset, and its name is one of its own
+  git(clone, "config", "--local", "--unset", "user.email");
+  git(clone, "config", "--local", "user.name", "Clone Name");
+  const copyEmail = "copy the checkout's git identity (user.email) into the clone";
+  const dry = await init(home, [checkout, "--dry-run", "--json"]);
+  assert.equal(dry.code, 0, dry.stderr);
+  assert.deepEqual(JSON.parse(dry.stdout).actions, [copyEmail]);
+  assert.equal(setsLocally(clone, "user.email"), false, "a dry run copies nothing");
+
+  const r = await init(home, [checkout, "--json"]);
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout).actions, [copyEmail]);
+  assert.equal(git(clone, "config", "--local", "--get", "user.email"), "owner@example.invalid", "the identity the clone lacked is back");
+  assert.equal(git(clone, "config", "--local", "--get", "user.name"), "Clone Name", "the name the clone sets is kept");
+  assert.equal(JSON.parse((await init(home, [checkout, "--json"])).stdout).unchanged, true, "the step is done: a second run changes nothing");
+
+  // with the whole identity unset, both keys come back
+  git(clone, "config", "--local", "--unset", "user.name");
+  git(clone, "config", "--local", "--unset", "user.email");
+  const both = await init(home, [checkout, "--json"]);
+  assert.equal(both.code, 0, both.stderr);
+  assert.deepEqual(JSON.parse(both.stdout).actions, ["copy the checkout's git identity (user.name, user.email) into the clone"]);
+  assert.equal(git(clone, "config", "--local", "--get", "user.name"), "Owner Name");
+  assert.equal(git(clone, "config", "--local", "--get", "user.email"), "owner@example.invalid");
+});
+
+test("a clone that a crash left before its identity was copied gets it from the next factory init", async (t) => {
+  const { root, checkout } = makeCheckout(t);
+  const home = path.join(root, "factory-home");
+  const env = gitEnv({ FACTORY_HOME: home });
+  git(checkout, "config", "user.name", "Owner Name");
+  git(checkout, "config", "user.email", "owner@example.invalid");
+  const { clone } = ensureClone({ home, checkout, name: "app", mainBranch: "main", env });
+  assert.equal(setsLocally(clone, "user.name"), false, "the clone step copies no identity: a step of its own does");
+  const r = await init(home, [checkout, "--json"]);
+  assert.equal(r.code, 0, r.stderr);
+  const { actions } = JSON.parse(r.stdout);
+  assert.equal(actions.some((action) => action.startsWith("clone ")), false, "the clone is there already");
+  assert.ok(actions.includes("copy the checkout's git identity (user.name, user.email) into the clone"), actions.join("; "));
+  assert.equal(git(clone, "config", "--local", "--get", "user.name"), "Owner Name");
+  assert.equal(git(clone, "config", "--local", "--get", "user.email"), "owner@example.invalid");
+});
+
+test("a clone that feature create makes on demand gets the checkout's git identity too", async (t) => {
+  const { root, checkout } = makeCheckout(t, { name: "other" });
+  const home = path.join(root, "factory-home");
+  git(checkout, "config", "user.name", "Owner Name");
+  git(checkout, "config", "user.email", "owner@example.invalid");
+  const created = await runCli(["feature", "create", writeSpec(path.join(root, "specs")), "--checkout", checkout], { env: gitEnv({ FACTORY_HOME: home }), cwd: root, now: FIXED });
+  assert.equal(created.code, 0, created.stderr);
+  const clone = repoLayout(home, "other").clone;
+  assert.equal(git(clone, "config", "--local", "--get", "user.name"), "Owner Name");
+  assert.equal(git(clone, "config", "--local", "--get", "user.email"), "owner@example.invalid");
 });
 
 test("a checkout that is not a repository, has no commit, or is missing is an error that writes nothing", async (t) => {

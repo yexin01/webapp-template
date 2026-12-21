@@ -8,7 +8,8 @@
  * refresh it, and the owner's checkout is never touched, so a read there must not be the first write. The functions
  * take `env` in their last argument (the CLI passes its own; the default is the process's), so that a test can run
  * git with its configuration isolated. Every call reads the commits as they are stored, whatever replace refs or
- * grafts the repository has (see AS_STORED).
+ * grafts the repository has (see AS_STORED), and `isDirty` reads with git's change detection pinned (see
+ * PINNED_DETECTION).
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
@@ -128,9 +129,34 @@ export function headOf(dir, { env } = {}) {
   return readOk(["rev-parse", "--verify", "HEAD^{commit}"], { cwd: dir, env }).trim();
 }
 
-/** Whether the working tree of `dir` has a change, staged or not, or a file that is neither tracked nor ignored (whatever status.showUntrackedFiles says). */
-export function isDirty(dir, { env } = {}) {
-  return readOk(["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"], { cwd: dir, env }).trim() !== "";
+/**
+ * The settings of git's change detection that the reads of `isDirty` run with, whatever the repository's configuration
+ * says (R78). Every worktree of the factory's clone shares the clone's configuration and can write it, and these
+ * settings decide whether git looks at a file at all: an fsmonitor hook (a program git runs) says which files changed,
+ * the untracked cache which folders need no new look, and `trustctime`, `checkStat` and `ignoreStat` how much of a
+ * file's stat data is compared. They change only how git reads the working tree, unlike `core.hooksPath` or
+ * `commit.gpgSign`, which decide which hooks run and whether commits sign (the owner's to decide, ADR-0008).
+ */
+const PINNED_DETECTION = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", "core.trustctime=true", "-c", "core.checkStat=default", "-c", "core.ignoreStat=false"];
+
+/**
+ * Whether the index of `dir` has an entry flagged skip-worktree (`git ls-files -v` tags it `S`) or assume-unchanged
+ * (a lowercase tag): git status does not look at the file of such an entry, so its change cannot be seen.
+ */
+function hasFlaggedEntry(dir, env) {
+  const entries = readOk([...PINNED_DETECTION, "ls-files", "-v", "-z"], { cwd: dir, env }).split("\0");
+  return entries.some((entry) => entry !== "" && (entry[0] === "S" || (entry[0] >= "a" && entry[0] <= "z")));
+}
+
+/**
+ * Whether the working tree of `dir` has a change to a tracked file, staged or not, an index entry flagged
+ * skip-worktree or assume-unchanged (dirty even when its file has not changed: whether it has cannot be told, so a
+ * sparse checkout is always dirty), or, unless `untracked` is false, a file that is neither tracked nor ignored
+ * (whatever status.showUntrackedFiles says). Both reads run with git's change detection pinned (PINNED_DETECTION).
+ */
+export function isDirty(dir, { env, untracked = true } = {}) {
+  const status = readOk([...PINNED_DETECTION, "status", "--porcelain", `--untracked-files=${untracked ? "normal" : "no"}`, "--ignore-submodules=none"], { cwd: dir, env });
+  return status.trim() !== "" || hasFlaggedEntry(dir, env);
 }
 
 /**

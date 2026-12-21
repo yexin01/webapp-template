@@ -112,6 +112,65 @@ test("isDirty sees changes, new files and staged files, and not ignored files; i
   assert.deepEqual(readFileSync(path.join(dir, ".git", "index")), before);
 });
 
+test("isDirty counts an index entry flagged skip-worktree or assume-unchanged, and without untracked files sees only tracked ones", (t) => {
+  for (const flag of ["--skip-worktree", "--assume-unchanged"]) {
+    const { dir } = repoIn(t, { "a.txt": "a\n", "b.txt": "b\n" });
+    gitOk(["update-index", flag, "--", "a.txt"], { cwd: dir, env });
+    assert.equal(isDirty(dir, { env }), true, `${flag}, its file unchanged`);
+    write(dir, "a.txt", "changed behind the flag\n");
+    assert.equal(gitOk(["status", "--porcelain"], { cwd: dir, env }), "", `${flag}: git status does not see the change`);
+    assert.equal(isDirty(dir, { env }), true, flag);
+    assert.equal(isDirty(dir, { env, untracked: false }), true, flag);
+  }
+  const { dir } = repoIn(t);
+  write(dir, "untracked.txt");
+  assert.equal(isDirty(dir, { env }), true);
+  assert.equal(isDirty(dir, { env, untracked: false }), false, "a file that is not tracked");
+  write(dir, "a.txt", "changed\n");
+  assert.equal(isDirty(dir, { env, untracked: false }), true, "a changed tracked file");
+});
+
+test("an fsmonitor hook in the repository's configuration neither hides a change from isDirty nor is run by it", (t) => {
+  const { root, dir } = repoIn(t);
+  const calls = path.join(root, "hook-calls");
+  const hook = path.join(root, "fsmonitor-hook");
+  // protocol 2: the hook prints a token, a NUL, and the paths changed since the token it was given: here none, ever
+  writeFileSync(hook, `#!/bin/sh\necho "$*" >> '${calls}'\nprintf 'token-1\\0'\n`, { mode: 0o755 });
+  gitOk(["config", "core.fsmonitor", hook], { cwd: dir, env });
+  // a plain git status, as an agent in a worktree would run it, writes the hook's token into the index
+  gitOk(["status", "--porcelain"], { cwd: dir, env });
+  write(dir, "a.txt", "changed while the hook says nothing changed\n");
+  assert.equal(gitOk(["status", "--porcelain"], { cwd: dir, env }), "", "git as the repository is configured sees no change");
+  const ran = readFileSync(calls, "utf8");
+  assert.notEqual(ran, "", "the hook ran for that git");
+  assert.equal(isDirty(dir, { env }), true);
+  assert.equal(isDirty(dir, { env, untracked: false }), true);
+  assert.equal(readFileSync(calls, "utf8"), ran, "isDirty did not run the hook");
+});
+
+test("a change with the old size and mtime is seen, whatever core.trustctime and core.checkStat say in the repository", async (t) => {
+  const old = new Date("2001-01-01T00:00:00Z");
+  const repos = [
+    ["core.trustctime", "false"],
+    ["core.checkStat", "minimal"],
+  ].map(([key, value]) => {
+    const { dir } = repoIn(t, { "a.txt": "aaaa\n" });
+    gitOk(["config", key, value], { cwd: dir, env });
+    utimesSync(path.join(dir, "a.txt"), old, old);
+    gitOk(["update-index", "-q", "--refresh"], { cwd: dir, env }); // the index now has the old mtime, and the ctime of now
+    return { setting: `${key}=${value}`, dir };
+  });
+  // the change below gets a ctime in a later second than the one the index holds
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  for (const { setting, dir } of repos) {
+    writeFileSync(path.join(dir, "a.txt"), "bbbb\n");
+    utimesSync(path.join(dir, "a.txt"), old, old);
+    assert.equal(gitOk(["status", "--porcelain"], { cwd: dir, env }), "", `${setting}: git as the repository is configured sees no change`);
+    assert.equal(isDirty(dir, { env }), true, setting);
+    assert.equal(isDirty(dir, { env, untracked: false }), true, setting);
+  }
+});
+
 test("defaultBranch is main, else master, else trunk, and a checkout with none of them asks for --main", (t) => {
   const repoOn = (branch) => {
     const dir = path.join(tempDir(t), "r");

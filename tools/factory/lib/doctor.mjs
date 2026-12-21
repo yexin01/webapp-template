@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { FactoryError } from "./cli.mjs";
+import { FactoryError, quoted } from "./cli.mjs";
 import { loadRepoConfig, validateRepoConfig } from "./config.mjs";
 import { gitRead, sameFolder } from "./git.mjs";
 import { assertUsableHome } from "./paths.mjs";
@@ -32,11 +32,6 @@ const NEXT_REF = "refs/heads/factory/next";
 const ok = (id, name) => ({ id, name, status: "ok" });
 const warn = (id, name, fix) => ({ id, name, status: "warn", fix });
 const fail = (id, name, fix) => ({ id, name, status: "fail", fix });
-
-/** `text` as a word of a shell command: as it is when that is safe, else in single quotes. */
-function quoted(text) {
-  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
-}
 
 /** The first `N.N.N` in `text` as three numbers, or null. */
 function versionOf(text) {

@@ -1,7 +1,8 @@
 /**
  * Recorded checks: a command the configuration names (a test run, a full verification) run in a worktree with a
  * timeout, its output kept in a log, and its outcome stored as a record. An approval is gated on these records, so a
- * record says exactly what ran: the commit it ran at, whether the worktree was clean, how it ended.
+ * record says exactly what ran: the commit it ran at, whether the worktree was clean when it started, whether HEAD or
+ * the tracked files had changed when it ended, and how it ended.
  *
  * A check of run `<runDir>` is two files in `<runDir>/checks/`: `<n>-<kind>.log` (the output) and `<n>-<kind>.json`
  * (the record, written after the log is complete and all at once). `n` counts the records of the run.
@@ -121,6 +122,20 @@ async function runShell({ command, cwd, env, fd, timeoutMs, killGraceMs, onSpawn
   return superviseGroup({ child, graceMs: killGraceMs, timeoutMs, onSpawn });
 }
 
+/**
+ * What `cwd` holds once a command has ended: `{headAtEnd, trackedChangedAtEnd}`, the commit it is at and whether a
+ * tracked file differs from that commit or an index entry is flagged (isDirty, files that are not tracked left out).
+ * When git cannot read them (the command removed the repository, or left HEAD at no commit), both are null.
+ */
+function stateAtEnd(cwd, env) {
+  try {
+    return { headAtEnd: headOf(cwd, { env }), trackedChangedAtEnd: isDirty(cwd, { env, untracked: false }) };
+  } catch (error) {
+    if (!(error instanceof FactoryError)) throw error;
+    return { headAtEnd: null, trackedChangedAtEnd: null };
+  }
+}
+
 /** The arguments of `runCheck`, checked: a check that cannot be recorded exactly is not run. */
 function validate({ command, cwd, runDir, kind, timeoutMs, heavy, home }) {
   if (typeof command !== "string" || command.trim() === "") throw new TypeError("runCheck needs a command");
@@ -138,8 +153,12 @@ function validate({ command, cwd, runDir, kind, timeoutMs, heavy, home }) {
  *   id          "<n>-<kind>", the name of its two files
  *   kind        what the check is for: "quick", "full", "setup"
  *   command, cwd
- *   head        the commit `cwd` was at, and `dirty` whether it had uncommitted or untracked files, when the command
- *               started (not when it ended: a check that writes files does not make itself dirty)
+ *   head        the commit `cwd` was at when the command started, and `dirty` whether it then had a change to a
+ *               tracked file (staged or not), an index entry flagged skip-worktree or assume-unchanged, or a file that
+ *               is neither tracked nor ignored (isDirty)
+ *   headAtEnd   the commit `cwd` was at when the command had ended, and `trackedChangedAtEnd` whether a tracked file
+ *               then differed from that commit or an entry was flagged. Files that are not tracked do not count, so a
+ *               check that writes its artifacts does not change itself. Both are null when git could not read them
  *   status      "pass" (exit code 0), "fail" (any other end, a SIGINT, SIGTERM or SIGHUP that this process got
  *               and passed on to the command included), "timeout" (it was stopped)
  *   exitCode    the command's, or null when a signal ended it
@@ -184,6 +203,9 @@ export async function runCheck(opts) {
       throw new FactoryError(`could not run the ${kind} check in ${cwd}: ${error.message}`);
     }
     const durationMs = Math.round(performance.now() - startedClock);
+    const endedAt = now().toISOString();
+    // read when nothing of the command runs any more (superviseGroup): what it changed in the worktree stays changed
+    const { headAtEnd, trackedChangedAtEnd } = stateAtEnd(cwd, env);
     const record = {
       id,
       kind,
@@ -191,11 +213,13 @@ export async function runCheck(opts) {
       cwd: path.resolve(cwd),
       head,
       dirty,
+      headAtEnd,
+      trackedChangedAtEnd,
       status: outcome.timedOut ? "timeout" : outcome.forwarded === null && outcome.exitCode === 0 && outcome.signal === null ? "pass" : "fail",
       exitCode: outcome.exitCode,
       signal: outcome.forwarded ?? outcome.signal ?? (outcome.timedOut ? "SIGTERM" : null),
       startedAt,
-      endedAt: now().toISOString(),
+      endedAt,
       durationMs,
       lockWaitMs: waitedMs,
       logPath: path.resolve(logPath),
@@ -220,13 +244,16 @@ function docsPrefix(docsDir) {
 
 /**
  * The record that shows the work at the commit `head` of the repository `dir` passes: the newest (by `endedAt`; of
- * equal times the later in `records`) with status "pass", not dirty, a kind in `kinds`, and either its `head` that
+ * equal times the later in `records`) with status "pass", not dirty, its HEAD and its tracked files at its end as
+ * at its start (`headAtEnd` its `head`, and `trackedChangedAtEnd` false: a command that committed, checked out or
+ * changed a tracked file ran on something its `head` does not hold), a kind in `kinds`, and either its `head` that
  * commit, or only files under `docsDir` (relative to the top of `dir`, with `/`) changed between its `head` and
  * that commit: documents moved after a check do not make it stale. A record whose `head` git cannot compare with the
- * commit does not count, and neither does one whose `command` is not the command `commands` (the configuration's
- * `checks`, as it is now) gives its kind: a check of another command shows nothing about this one. `null` when none
- * counts. `head` is a full object name, not a ref: the caller reads HEAD once and judges that commit, which HEAD
- * moved meanwhile does not change. `env` is the environment the git commands run with.
+ * commit does not count, nor does one without `headAtEnd` and `trackedChangedAtEnd` (written before the records had
+ * them), and neither does one whose `command` is not the command `commands` (the configuration's `checks`, as it is
+ * now) gives its kind: a check of another command shows nothing about this one. `null` when none counts. `head` is a
+ * full object name, not a ref: the caller reads HEAD once and judges that commit, which HEAD moved meanwhile does not
+ * change. `env` is the environment the git commands run with.
  */
 export function passingCheckFor({ records, kinds, commands, head, dir, docsDir, env }) {
   if (!(typeof head === "string" && OBJECT_ID.test(head))) throw new TypeError(`head must be the full object name of the commit judged, not ${JSON.stringify(head)}`);
@@ -234,9 +261,19 @@ export function passingCheckFor({ records, kinds, commands, head, dir, docsDir, 
   const prefix = docsPrefix(docsDir);
   const time = (record) => (Number.isNaN(Date.parse(record.endedAt)) ? 0 : Date.parse(record.endedAt));
   const ranTheCommand = (record) => Object.hasOwn(commands, record.kind) && typeof commands[record.kind] === "string" && record.command === commands[record.kind];
+  const unchangedWhileItRan = (record) => record.headAtEnd === record.head && record.trackedChangedAtEnd === false;
   const candidates = records
     .map((record, index) => ({ record, index }))
-    .filter(({ record }) => record.status === "pass" && record.dirty === false && kinds.includes(record.kind) && ranTheCommand(record) && typeof record.head === "string" && OBJECT_ID.test(record.head))
+    .filter(
+      ({ record }) =>
+        record.status === "pass" &&
+        record.dirty === false &&
+        unchangedWhileItRan(record) &&
+        kinds.includes(record.kind) &&
+        ranTheCommand(record) &&
+        typeof record.head === "string" &&
+        OBJECT_ID.test(record.head),
+    )
     .sort((a, b) => time(b.record) - time(a.record) || b.index - a.index);
   if (candidates.length === 0) return null;
 

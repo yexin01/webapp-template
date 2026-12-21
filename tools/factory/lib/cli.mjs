@@ -7,8 +7,8 @@
  *   2   a UsageError (the command line is wrong)
  *   70  an unexpected error (a bug); its stack is printed only with FACTORY_DEBUG=1
  *
- * The command modules (lib/commands/) and the library modules import `command`, `emit` and the two error classes
- * from here, so this file must not import them back: `run` loads the registry when it is called.
+ * The command modules (lib/commands/) and the library modules import `command`, `emit`, `quoted` and the two error
+ * classes from here, so this file must not import them back: `run` loads the registry when it is called.
  */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
@@ -29,6 +29,14 @@ export class FactoryError extends Error {
     this.name = new.target.name;
     this.hint = hint;
   }
+}
+
+/**
+ * `text` as a word of a shell command, for a command that a hint or a fix tells a person to run: as it is when that is
+ * safe, else in single quotes.
+ */
+export function quoted(text) {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 }
 
 /** Words of lowercase letters, digits and dashes, separated by one space: "feature create". */

@@ -33,6 +33,8 @@ const CLONE_LOCK_POLL_MS = 50;
 const FACTORY_REMOTE = "factory";
 /** The configuration a repository may commit, from the top of its working tree. */
 const COMMITTED_CONFIG = ".factory/config.json";
+/** The settings of the owner's git identity that the clone's own configuration gets (copyIdentity). */
+const IDENTITY_KEYS = ["user.name", "user.email"];
 
 const isRepoInfo = (value) =>
   value !== null &&
@@ -147,9 +149,9 @@ function inspectClone({ clone, checkout, name, env }) {
  * The factory's clone of `checkout` for the repository `name`: `{clone, created}`. It is a clone of the branch
  * `mainBranch` alone (`--no-local --single-branch`: git sends what that branch's history and the tags in it need, and
  * the other branches, a stash, the commits nothing refers to and the files that were ever staged and never committed
- * stay in the checkout), with the checkout as the remote `owner` and `mainBranch` checked out. It copies the
- * identity (`user.name`, `user.email`) that git gives the checkout into the clone's own configuration. An existing
- * clone is kept as it is (`syncCloneMain` brings it up to date).
+ * stay in the checkout), with the checkout as the remote `owner` and `mainBranch` checked out. An existing clone is
+ * kept as it is (`syncCloneMain` brings it up to date). The owner's git identity is copied by `copyIdentity`, a step
+ * of its own, so that a clone that lacks it gets it whenever that step runs again.
  */
 export function ensureClone({ home, checkout, name, mainBranch, env }) {
   const clone = repoLayout(home, name).clone;
@@ -158,12 +160,37 @@ export function ensureClone({ home, checkout, name, mainBranch, env }) {
   mkdirSync(path.dirname(clone), { recursive: true });
   // the one place that names the branch short: `--branch` takes a branch before a tag of the same name
   gitOk(["--no-optional-locks", "clone", "--no-local", "--single-branch", "--origin", OWNER_REMOTE, "--branch", mainBranch, "--", checkout, clone], { cwd: path.dirname(clone), env });
-  for (const key of ["user.name", "user.email"]) {
+  return { clone, created: true };
+}
+
+/**
+ * What the clone `clone` lacks of the git identity that git gives the checkout (IDENTITY_KEYS): `[[key, value], ...]`,
+ * one for each key the checkout has a value for and the clone's own configuration does not set. A key the clone sets
+ * is left out, whatever its value, so that it is never overwritten; a key the checkout has no value for is left out
+ * too, so that none is invented. A clone not made yet (`clone` null) sets none.
+ */
+function missingIdentity({ checkout, clone, env }) {
+  return IDENTITY_KEYS.flatMap((key) => {
     const found = gitRead(["config", "--get", key], { cwd: checkout, env });
     const value = found.stdout.replace(/\n$/, "");
-    if (found.status === 0 && value !== "") gitOk(["config", "--local", key, value], { cwd: clone, env });
-  }
-  return { clone, created: true };
+    if (found.status !== 0 || value === "") return [];
+    if (clone !== null) {
+      const args = ["config", "--local", "--get", key];
+      const set = gitRead(args, { cwd: clone, env });
+      if (set.status === 0) return [];
+      if (set.status !== 1) throw new GitError(args, set);
+    }
+    return [[key, value]];
+  });
+}
+
+/**
+ * Copies into the clone's own configuration what it lacks of the checkout's git identity (`missingIdentity`): the
+ * factory's commits in the clone and its worktrees are the owner's, made on this machine. It overwrites nothing, so it
+ * can run whenever a clone may lack the identity: after a clone that a crash cut short, or one whose identity was unset.
+ */
+export function copyIdentity({ checkout, clone, env }) {
+  for (const [key, value] of missingIdentity({ checkout, clone, env })) gitOk(["config", "--local", "--", key, value], { cwd: clone, env });
 }
 
 /**
@@ -415,9 +442,10 @@ export async function registerLocked(opts) {
  *
  * It works out everything it will do and refuses before it writes anything (the data directory, the checkout's
  * name, branch and remote, the configuration, the stage folders), then, in this order: clones the checkout (a clone
- * that exists is brought up to the checkout's main with `syncCloneMain`), makes the branch factory/next at the main
- * branch in the clone, adds the remote `factory` to the checkout (with `--no-tags`; a remote that lacks it gets
- * `remote.factory.tagOpt` set), writes the configuration
+ * that exists is brought up to the checkout's main with `syncCloneMain`), copies into the clone's own configuration
+ * what it lacks of the checkout's git identity (`copyIdentity`, which overwrites nothing), makes the branch
+ * factory/next at the main branch in the clone, adds the remote `factory` to the checkout (with `--no-tags`; a remote
+ * that lacks it gets `remote.factory.tagOpt` set), writes the configuration
  * (unless the repository commits one, which governs), writes `repo.json`, and creates the stage folders the
  * checkout lacks. A step that is done already is not done again, so a second call changes nothing and a call after a
  * crash finishes the work. `dryRun` returns the same `actions` and performs none of them.
@@ -435,6 +463,7 @@ export function register({ home, checkout, name, mainBranch, sets = [], dryRun =
 
   const cloneExists = inspectClone({ clone: layout.clone, checkout: top, name: repoName, env });
   const sync = cloneExists ? syncCloneMain({ clone: layout.clone, checkout: top, main, env, dryRun: true }) : { changed: false };
+  const identity = missingIdentity({ checkout: top, clone: cloneExists ? layout.clone : null, env });
   const nextMissing = !cloneExists || !hasRef(layout.clone, `refs/heads/${NEXT_BRANCH}`, { env });
   if (cloneExists && nextMissing && !sync.changed && !hasRef(layout.clone, `refs/remotes/${OWNER_REMOTE}/${main}`, { env })) {
     throw new FactoryError(`the clone ${layout.clone} has no ${OWNER_REMOTE}/${main} to make ${NEXT_BRANCH} from`, { hint: `run git -C ${layout.clone} fetch ${OWNER_REMOTE}` });
@@ -464,6 +493,9 @@ export function register({ home, checkout, name, mainBranch, sets = [], dryRun =
     step(`update the clone's ${main} from ${sync.from.slice(0, 12)} to ${sync.to.slice(0, 12)} (fetch ${OWNER_REMOTE}, merge --ff-only)`, () =>
       syncCloneMain({ clone: layout.clone, checkout: top, main, env }),
     );
+  }
+  if (identity.length > 0) {
+    step(`copy the checkout's git identity (${identity.map(([key]) => key).join(", ")}) into the clone`, () => copyIdentity({ checkout: top, clone: layout.clone, env }));
   }
   if (nextMissing) {
     step(`create branch ${NEXT_BRANCH} at ${main}`, () => gitOk(["branch", "--no-track", NEXT_BRANCH, `refs/remotes/${OWNER_REMOTE}/${main}`], { cwd: layout.clone, env }));

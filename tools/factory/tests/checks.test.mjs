@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { GitError, gitOk, headOf } from "../lib/git.mjs";
+import { GitError, gitOk, headOf, isDirty } from "../lib/git.mjs";
 import { LockBusyError, acquireLock, readLock } from "../lib/locks.mjs";
 import { isHeavy, listChecks, passingCheckFor, runCheck } from "../lib/checks.mjs";
 import { readJson } from "../lib/store.mjs";
@@ -78,6 +79,8 @@ test("runCheck records pass and fail with exit code, head and tail", async (t) =
   assert.equal(pass.signal, null);
   assert.equal(pass.head, headOf(wt, { env }));
   assert.equal(pass.dirty, false);
+  assert.equal(pass.headAtEnd, pass.head);
+  assert.equal(pass.trackedChangedAtEnd, false);
   assert.equal(pass.id, "1-quick");
   assert.equal(pass.kind, "quick");
   assert.equal(pass.command, "echo ok");
@@ -112,7 +115,7 @@ test("the record on disk is the record returned, and listChecks reads the record
   assert.deepEqual(listChecks(runDir), records);
   assert.deepEqual(
     Object.keys(records[0]),
-    ["id", "kind", "command", "cwd", "head", "dirty", "status", "exitCode", "signal", "startedAt", "endedAt", "durationMs", "lockWaitMs", "logPath", "tail"],
+    ["id", "kind", "command", "cwd", "head", "dirty", "headAtEnd", "trackedChangedAtEnd", "status", "exitCode", "signal", "startedAt", "endedAt", "durationMs", "lockWaitMs", "logPath", "tail"],
   );
 });
 
@@ -172,13 +175,105 @@ test("a check started on a dirty worktree is recorded dirty", async (t) => {
   assert.deepEqual(listChecks(runDir).map((r) => r.dirty), [false, true, true]);
 });
 
-test("head and dirty are the state when the check starts, not when it ends", async (t) => {
+test("head and dirty are the state when the check starts; an untracked file it writes changes nothing at its end, and the record counts", async (t) => {
   const { wt, runDir } = fixture(t);
   const before = headOf(wt, { env });
-  const record = await runCheck({ command: "echo changed > made-by-the-check.txt", kind: "quick", cwd: wt, runDir, env });
+  const command = "echo changed > made-by-the-check.txt";
+  const record = await runCheck({ command, kind: "quick", cwd: wt, runDir, env });
   assert.equal(record.head, before);
-  assert.equal(record.dirty, false);
+  assert.equal(record.dirty, false, "a check that writes files does not make itself dirty");
   assert.ok(existsSync(path.join(wt, "made-by-the-check.txt")));
+  assert.equal(isDirty(wt, { env }), true, "the worktree is dirty now, and the record says how the check started");
+  // at its end, HEAD is where it was and no tracked file changed: an artifact the check writes is not a change
+  assert.equal(record.headAtEnd, before);
+  assert.equal(record.trackedChangedAtEnd, false);
+  assert.deepEqual(passingCheckFor({ records: [record], kinds: ["quick"], commands: { quick: command }, head: before, dir: wt, env }), record);
+});
+
+test("an index entry flagged skip-worktree or assume-unchanged makes a check dirty, whether its file changed or not", async (t) => {
+  for (const flag of ["--skip-worktree", "--assume-unchanged"]) {
+    const { wt, runDir } = fixture(t);
+    gitOk(["update-index", flag, "--", "README.md"], { cwd: wt, env });
+    const flagged = await runCheck({ command: "true", kind: "quick", cwd: wt, runDir, env });
+    assert.equal(flagged.dirty, true, `${flag}: whether its file changed cannot be told`);
+    assert.equal(flagged.trackedChangedAtEnd, true, flag);
+
+    write(wt, "README.md", "# changed behind the flag\n");
+    assert.equal(gitOk(["status", "--porcelain", "--untracked-files=normal"], { cwd: wt, env }), "", `${flag}: git status does not see the change`);
+    const changed = await runCheck({ command: "true", kind: "quick", cwd: wt, runDir, env });
+    assert.equal(changed.status, "pass");
+    assert.equal(changed.dirty, true, flag);
+    assert.equal(changed.trackedChangedAtEnd, true, flag);
+    assert.equal(passingCheckFor({ records: [flagged, changed], kinds: ["quick"], commands: { quick: "true" }, head: headOf(wt, { env }), dir: wt, env }), null, flag);
+  }
+});
+
+test("a check whose command commits, changes a tracked file or hides its change behind a flag does not count", async (t) => {
+  const { wt, runDir } = fixture(t);
+  const find = (record) => (head) => passingCheckFor({ records: [record], kinds: [record.kind], commands: { [record.kind]: record.command }, head, dir: wt, env });
+  const start = headOf(wt, { env });
+
+  // HEAD moves while it runs: what it ran on at its end is not its head
+  const committed = await runCheck({ command: 'echo more >> README.md && git commit --quiet --all --message "a commit the check made"', kind: "quick", cwd: wt, runDir, env });
+  const moved = headOf(wt, { env });
+  assert.notEqual(moved, start);
+  assert.equal(committed.status, "pass");
+  assert.deepEqual([committed.head, committed.dirty, committed.headAtEnd, committed.trackedChangedAtEnd], [start, false, moved, false]);
+  for (const head of [start, moved]) assert.equal(find(committed)(head), null, `judged at ${head}`);
+
+  // a tracked file is changed when it ends
+  const edited = await runCheck({ command: "echo edited >> README.md", kind: "full", cwd: wt, runDir, env });
+  assert.equal(edited.status, "pass");
+  assert.deepEqual([edited.head, edited.dirty, edited.headAtEnd, edited.trackedChangedAtEnd], [moved, false, moved, true]);
+  assert.equal(find(edited)(moved), null);
+  gitOk(["checkout", "--quiet", "--", "README.md"], { cwd: wt, env });
+
+  // the change is hidden from git status by a flag the command sets
+  const hidden = await runCheck({ command: "git update-index --assume-unchanged -- README.md && echo hidden >> README.md", kind: "quick", cwd: wt, runDir, env });
+  assert.equal(gitOk(["status", "--porcelain"], { cwd: wt, env }), "", "git status does not see it");
+  assert.deepEqual([hidden.status, hidden.dirty, hidden.headAtEnd, hidden.trackedChangedAtEnd], ["pass", false, moved, true]);
+  assert.equal(find(hidden)(moved), null);
+});
+
+test("a check that leaves its worktree where git cannot read a commit is recorded, with no state at its end, and does not count", async (t) => {
+  const { wt, runDir } = fixture(t);
+  const record = await runCheck({ command: "git checkout --quiet --orphan elsewhere", kind: "quick", cwd: wt, runDir, env });
+  assert.equal(record.status, "pass");
+  assert.deepEqual([record.headAtEnd, record.trackedChangedAtEnd], [null, null]);
+  assert.deepEqual(listChecks(runDir), [record]);
+  assert.equal(passingCheckFor({ records: [record], kinds: ["quick"], commands: { quick: record.command }, head: record.head, dir: wt, env }), null);
+});
+
+test("each read of a check's worktree state, at its start and at its end, pins git's change detection", async (t) => {
+  const { root, wt, runDir } = fixture(t);
+  // a git on PATH that writes down the arguments of each call, then runs the real one
+  const real = execFileSync("sh", ["-c", "command -v git"], { env, encoding: "utf8" }).trim();
+  const bin = path.join(root, "bin");
+  const calls = path.join(root, "git-calls");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "git"), `#!/bin/sh\nprintf '%s\\037' "$@" >> '${calls}'\nprintf '\\n' >> '${calls}'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+  const record = await runCheck({ command: "true", kind: "quick", cwd: wt, runDir, env: { ...env, PATH: `${bin}${path.delimiter}${env.PATH}` } });
+  assert.equal(record.status, "pass");
+
+  const reads = readFileSync(calls, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => line.split("\x1f").slice(0, -1))
+    .filter((args) => args.includes("status") || args.includes("ls-files"));
+  assert.deepEqual(
+    reads.map((args) => args.find((arg) => arg === "status" || arg === "ls-files")),
+    ["status", "ls-files", "status", "ls-files"],
+    "the start's two reads, then the end's",
+  );
+  const pinned = ["core.fsmonitor=false", "core.untrackedCache=false", "core.trustctime=true", "core.checkStat=default", "core.ignoreStat=false"];
+  for (const args of reads) {
+    const command = args.findIndex((arg) => arg === "status" || arg === "ls-files");
+    for (const setting of pinned) {
+      const at = args.indexOf(setting);
+      assert.ok(at > 0 && at < command && args[at - 1] === "-c", `${args.join(" ")}: -c ${setting}`);
+    }
+  }
+  assert.deepEqual(reads.filter((args) => args.includes("status")).map((args) => args.find((arg) => arg.startsWith("--untracked-files="))), ["--untracked-files=normal", "--untracked-files=no"]);
 });
 
 test("a check runs in a worktree whose path holds a space and a non-ASCII letter", async (t) => {
@@ -565,25 +660,30 @@ test("a check whose process is killed goes on running and keeps the heavy lock, 
   }
 });
 
-/** A record as `runCheck` writes it, for the tests of `passingCheckFor`. */
-const recordOf = (overrides) => ({
-  id: "1-quick",
-  kind: "quick",
-  command: "true",
-  cwd: "/wt",
-  head: "0".repeat(40),
-  dirty: false,
-  status: "pass",
-  exitCode: 0,
-  signal: null,
-  startedAt: "2026-12-21T10:00:00.000Z",
-  endedAt: "2026-12-21T10:00:01.000Z",
-  durationMs: 1000,
-  lockWaitMs: 0,
-  logPath: "/wt/log",
-  tail: "",
-  ...overrides,
-});
+/** A record as `runCheck` writes it, for the tests of `passingCheckFor`: HEAD and the tracked files at its end as at its start, unless `overrides` says otherwise. */
+const recordOf = (overrides) => {
+  const head = Object.hasOwn(overrides, "head") ? overrides.head : "0".repeat(40);
+  return {
+    id: "1-quick",
+    kind: "quick",
+    command: "true",
+    cwd: "/wt",
+    head,
+    dirty: false,
+    headAtEnd: head,
+    trackedChangedAtEnd: false,
+    status: "pass",
+    exitCode: 0,
+    signal: null,
+    startedAt: "2026-12-21T10:00:00.000Z",
+    endedAt: "2026-12-21T10:00:01.000Z",
+    durationMs: 1000,
+    lockWaitMs: 0,
+    logPath: "/wt/log",
+    tail: "",
+    ...overrides,
+  };
+};
 /** The commands of the configuration that `recordOf`'s records ran. */
 const COMMANDS = { quick: "true", full: "true" };
 
@@ -689,6 +789,27 @@ test("passingCheckFor judges the commit it is given, wherever HEAD is, and takes
   for (const head of [undefined, null, "", "HEAD", "main", checked.slice(0, 12), checked.toUpperCase(), `${checked}\n`]) {
     assert.throws(() => find(head), TypeError, String(head));
   }
+});
+
+test("passingCheckFor counts a record only when HEAD and the tracked files were at its end as at its start", async (t) => {
+  const { wt } = fixture(t);
+  const head = headOf(wt, { env });
+  const find = (records) => passingCheckFor({ records, kinds: ["quick"], commands: COMMANDS, head, dir: wt, docsDir: "docs/f", env });
+  const unchanged = recordOf({ id: "1-quick", head });
+  assert.equal(find([unchanged]), unchanged);
+  assert.equal(find([recordOf({ head, headAtEnd: "1".repeat(40) })]), null, "HEAD moved while it ran");
+  assert.equal(find([recordOf({ head, trackedChangedAtEnd: true })]), null, "a tracked file changed while it ran");
+  assert.equal(find([recordOf({ head, headAtEnd: null, trackedChangedAtEnd: null })]), null, "git could not read its end");
+  for (const [field, value] of [["headAtEnd", head.toUpperCase()], ["headAtEnd", "HEAD"], ["trackedChangedAtEnd", "false"], ["trackedChangedAtEnd", 0]]) {
+    assert.equal(find([recordOf({ head, [field]: value })]), null, `${field}: ${JSON.stringify(value)}`);
+  }
+  // a record written before the records had these fields shows nothing about its end
+  for (const missing of [["headAtEnd"], ["trackedChangedAtEnd"], ["headAtEnd", "trackedChangedAtEnd"]]) {
+    const old = recordOf({ head });
+    for (const field of missing) delete old[field];
+    assert.equal(find([old]), null, `without ${missing.join(" and ")}`);
+  }
+  assert.equal(find([recordOf({ id: "2-quick", head, trackedChangedAtEnd: true, endedAt: "2026-12-21T11:00:00.000Z" }), unchanged]), unchanged, "a newer record that does not count hides none that does");
 });
 
 test("passingCheckFor counts a record only when it ran the command that `commands` gives its kind", async (t) => {

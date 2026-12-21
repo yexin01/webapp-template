@@ -440,6 +440,30 @@ test("a passing check counts for an approval only when it ran the command the co
   assert.equal((await fx.result(resultOf(build.record))).state, "verifying");
 });
 
+test("a passing check whose command moved HEAD or left a tracked file changed counts for no approval", async (t) => {
+  const fx = await fixture(t);
+  const build = await toBuild(fx);
+  // the quick check commits what it changed: HEAD moved while it ran
+  setCheck(fx, "quick", 'echo more >> README.md && git commit --quiet --all --message "chore: a commit the check made"');
+  const committed = await fx.check("quick");
+  assert.equal(committed.status, "pass", readFileSync(committed.logPath, "utf8"));
+  assert.notEqual(committed.headAtEnd, committed.head);
+  assert.equal(committed.headAtEnd, headOf(fx.worktree, { env: fx.env }));
+  await assert.rejects(fx.result(resultOf(build.record)), /needs a passing quick or full check at [0-9a-f]{40}/);
+  // the full check leaves a tracked file changed
+  setCheck(fx, "full", "echo edited >> README.md");
+  const edited = await fx.check("full");
+  assert.equal(edited.status, "pass");
+  assert.deepEqual([edited.dirty, edited.trackedChangedAtEnd], [false, true]);
+  await assert.rejects(fx.result(resultOf(build.record)), /needs a passing quick or full check at [0-9a-f]{40}/);
+  assert.equal(fx.load().state, "building");
+  // with the change committed, a check that leaves the worktree as it found it counts
+  commitAll(fx.worktree, "chore: the edit");
+  setCheck(fx, "quick", "true");
+  assert.equal((await fx.check("quick")).trackedChangedAtEnd, false);
+  assert.equal((await fx.result(resultOf(build.record))).state, "verifying");
+});
+
 test("the decisions of a result are logged in the feature's events", async (t) => {
   const fx = await fixture(t);
   const { record } = await fx.start("plan");
@@ -1362,6 +1386,38 @@ test("run start brings the clone's main up to the owner's before it reads the co
   assert.equal(gitOk(["-C", args.paths.worktree, "rev-parse", "HEAD~1"], { env: a.env }), topic);
 });
 
+test("a committed configuration with problems is refused with a hint that names factory init, and following the hint unblocks the record", async (t) => {
+  const fx = await fixture(t);
+  const plan = await fx.start("plan");
+  const planning = fx.load().state;
+  // the owner commits a configuration with a problem on main, and a stage start (of another feature) brings the clone's main up to it
+  mkdirSync(path.join(fx.checkout, ".factory"));
+  writeFileSync(path.join(fx.checkout, ".factory", "config.json"), JSON.stringify({ checks: { quick: "", full: "true" } }));
+  commitAll(fx.checkout, "chore: a configuration with a problem");
+  const other = parseSpec(specText({ id: "20261222-login", title: "Login" }), { file: "20261222-login.md" }).spec;
+  await createFeature({ home: fx.home, repo: fx.name, spec: other, now: FIXED, env: fx.env });
+  assert.ok(fx.checkout.includes(" "), "a checkout whose path needs quotes");
+  const hint = `correct .factory/config.json in ${fx.checkout}, commit it on main, then run factory init '${fx.checkout}' to bring the clone up to it`;
+  const refusal = (error) => {
+    assert.ok(error instanceof FactoryError, String(error));
+    assert.match(error.message, /checks\.quick/);
+    assert.equal(error.hint, hint);
+    return true;
+  };
+  await assert.rejects(startStage({ home: fx.home, id: "20261222-login", stage: "plan", now: FIXED, env: fx.env }), refusal);
+  const failed = () => fx.result(resultOf(plan.record, { outcome: "failed", summary: "It broke." }));
+  await assert.rejects(failed(), refusal);
+  assert.equal(fx.load().state, planning, "nothing is recorded");
+
+  // what the hint says: the correction committed on main, which alone does not reach the clone, then factory init
+  writeFileSync(path.join(fx.checkout, ".factory", "config.json"), JSON.stringify({ checks: { quick: "true", full: "true" } }));
+  commitAll(fx.checkout, "chore: the configuration, corrected");
+  await assert.rejects(failed(), refusal);
+  const init = await fx.cli(["init", fx.checkout]);
+  assert.equal(init.code, 0, init.stderr);
+  assert.equal((await failed()).state, "failed");
+});
+
 /**
  * A registered repository whose owner has the branch `topic` (one commit, `topic`) and, on main, a committed
  * configuration (`main`), with the feature SPEC_ID queued on the base owner/topic; and a decoy repository, a clone of
@@ -1401,7 +1457,8 @@ test("run start brings the clone to the commits the owner's checkout has, not to
   assert.equal(args.config.checks.quick, "echo committed", "the configuration read is the owner's");
   assert.equal(record.baseSha, topic, "an owner/<b> base records the owner's commit");
   assert.equal(gitOk(["-C", args.paths.worktree, "rev-parse", "HEAD~1"], { env: a.env }), topic, "and the branch is made there");
-  // the fetches brought the decoy's commits into the remote-tracking refs, which nothing reads back
+  // the fetches brought the decoy's commits into the remote-tracking refs; nothing reads them back, except factory
+  // init when it makes a missing factory/next from refs/remotes/owner/<main> (ADR-0008, follow-up 7)
   assert.equal(inClone("refs/remotes/owner/main"), decoyMain);
   assert.equal(inClone("refs/remotes/owner/topic"), decoyTopic);
 });

@@ -5,7 +5,7 @@ import { FactoryError, UsageError, command, emit } from "../cli.mjs";
 import { assertBase, createFeature, loadFeature, readReadySpec } from "../features.mjs";
 import { defaultBranch, sameFolder, toplevel } from "../git.mjs";
 import { assertUsableHome, factoryHome, repoLayout } from "../paths.mjs";
-import { ensureClone, findRepo, readRepoInfo, withCloneLock } from "../repos.mjs";
+import { copyIdentity, ensureClone, findRepo, readRepoInfo, withCloneLock } from "../repos.mjs";
 import { writeJsonAtomic } from "../store.mjs";
 
 /** The text of the spec file `file`, as it is (a byte-order mark and CRLF included). */
@@ -50,14 +50,16 @@ function planOnDemand(repo, { home, env }) {
 }
 
 /**
- * The factory's clone of a checkout that is used on demand, and its entry (`registered: false`) in the data
- * directory. Nothing is added to the owner's checkout: no remote, no branch. `factory init` registers it later. It
- * runs under the clone's lock, and plans again there: an entry that a registration wrote meanwhile is kept.
+ * The factory's clone of a checkout that is used on demand, with what it lacks of the checkout's git identity
+ * (`copyIdentity`), and its entry (`registered: false`) in the data directory. Nothing is added to the owner's
+ * checkout: no remote, no branch. `factory init` registers it later. It runs under the clone's lock, and plans again
+ * there: an entry that a registration wrote meanwhile is kept.
  */
 async function prepareOnDemand(repo, { home, env, now }) {
   await withCloneLock({ home, name: repo.name, purpose: `feature create: clone ${repo.checkout}`, now }, async () => {
     const { layout, stored, mainBranch } = planOnDemand(repo, { home, env });
-    ensureClone({ home, checkout: repo.checkout, name: repo.name, mainBranch, env });
+    const { clone } = ensureClone({ home, checkout: repo.checkout, name: repo.name, mainBranch, env });
+    copyIdentity({ checkout: repo.checkout, clone, env });
     if (stored === null) {
       writeJsonAtomic(layout.repoJson, { name: repo.name, checkout: repo.checkout, clone: layout.clone, mainBranch, registeredAt: now().toISOString(), registered: false });
     }

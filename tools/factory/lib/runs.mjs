@@ -25,7 +25,7 @@ import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, rmS
 import { constants as osConstants } from "node:os";
 import path from "node:path";
 
-import { FactoryError } from "./cli.mjs";
+import { FactoryError, quoted } from "./cli.mjs";
 import { isHeavy, listChecks, passingCheckFor, runCheck } from "./checks.mjs";
 import { loadGlobalConfig, loadRepoConfig, prepareCommandEnv, validateGlobalConfig, validateRepoConfig } from "./config.mjs";
 import { fnv1a32 } from "./digest.mjs";
@@ -131,13 +131,17 @@ function existingWorktree(home, record) {
   return worktree;
 }
 
-/** The repository's configuration, read from its clone (R31 a); one with problems is a FactoryError that lists them. */
+/**
+ * The repository's configuration, read from its clone (R31 a); one with problems is a FactoryError that lists them.
+ * The clone's working tree holds the configuration that its main had when `factory init` or a stage start last
+ * brought it up to the owner's, so a committed one that the owner corrects counts once `factory init` has run again.
+ */
 function repoConfig({ home, info }) {
   const { config, source } = loadRepoConfig({ home, name: info.name, root: info.clone });
   const problems = validateRepoConfig(config);
   if (problems.length > 0) {
     const hint = {
-      committed: `correct .factory/config.json in ${info.checkout}, and commit it on ${info.mainBranch}`,
+      committed: `correct .factory/config.json in ${info.checkout}, commit it on ${info.mainBranch}, then run factory init ${quoted(info.checkout)} to bring the clone up to it`,
       data: `correct ${repoLayout(home, info.name).config}`,
       defaults: `the proposed configuration is not enough: factory init ${info.checkout} --set <key>=<value> registers the repository with what it lacks`,
     }[source];
