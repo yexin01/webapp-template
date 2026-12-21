@@ -158,26 +158,38 @@ const CONSISTENCY_STEPS = [
 function usage(message) {
   console.error(message);
   console.error(
-    'Usage: pnpm init-template --name "Product Name" --slug product-slug --security-contact <email|https-url> --conduct-contact <email|https-url> --code-owners "<@user|@org/team|email> [...]" [--with <name,...>] [--db-port 54330] [--keep-template-material] [--no-install] [--dry-run]\n       pnpm init-template --list   (the names --with takes)',
+    `Usage: pnpm init-template --name "Product Name" --slug product-slug --security-contact <email|https-url> --conduct-contact <email|https-url> --code-owners "<@user|@org/team|email> [...]" [--with <name,...>] [--db-port 54330] [--keep-template-material] [--no-install] [--dry-run]\n       pnpm init-template --list   (the names --with takes)\n--with is given once, the names separated by commas: --with ${["clerk", ...PUBLIC.slice(0, 2)].join(",")}`,
   );
   process.exit(2);
 }
 
-const { values } = parseArgs({
-  options: {
-    name: { type: "string" },
-    slug: { type: "string" },
-    "db-port": { type: "string" },
-    "security-contact": { type: "string" },
-    "conduct-contact": { type: "string" },
-    "code-owners": { type: "string" },
-    with: { type: "string" },
-    list: { type: "boolean", default: false },
-    "keep-template-material": { type: "boolean", default: false },
-    "no-install": { type: "boolean", default: false },
-    "dry-run": { type: "boolean", default: false },
-  },
-});
+// A wrong command line is a usage error, never a stack trace. --with is taken once: the removal it plans cannot be
+// undone, so a repeated --with is refused rather than read as one of its values.
+let values;
+try {
+  ({ values } = parseArgs({
+    options: {
+      name: { type: "string" },
+      slug: { type: "string" },
+      "db-port": { type: "string" },
+      "security-contact": { type: "string" },
+      "conduct-contact": { type: "string" },
+      "code-owners": { type: "string" },
+      with: { type: "string", multiple: true },
+      list: { type: "boolean", default: false },
+      "keep-template-material": { type: "boolean", default: false },
+      "no-install": { type: "boolean", default: false },
+      "dry-run": { type: "boolean", default: false },
+    },
+  }));
+} catch (error) {
+  const positional = error.code === "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL";
+  usage(`${error.message}${positional ? " (--with takes its names separated by commas, not spaces)" : ""}`);
+}
+if (values.with?.length > 1) {
+  usage(`--with is given ${values.with.length} times: give it once, with the names separated by commas (--with ${values.with.join(",")}).`);
+}
+values.with = values.with?.[0];
 
 // The catalogue needs no other option and no copy to look at.
 if (values.list) {
@@ -486,8 +498,14 @@ if (steps.length && !noInstall) {
   for (const [index, step] of steps.entries()) {
     if (!run(step)) stop(shown(step), steps.slice(index).map(shown));
   }
-  const { lost, breaking } = contractBreaks(before, read(OPENAPI));
-  if (lost.length || breaking.length) raiseApiVersion(lost, breaking);
+  let breaks;
+  try {
+    breaks = contractBreaks(before, read(OPENAPI));
+  } catch (error) {
+    console.error(`init-template: the regenerated API document could not be compared with the template's: ${error.message}. Finish by hand: ${API_RULE}.`);
+    process.exit(1);
+  }
+  if (breaks.lost.length || breaks.breaking.length) raiseApiVersion(breaks.lost, breaks.breaking);
 }
 
 const setup = "continue with docs/setup.md from step 4 (the database). The provider keys for .env come later, in Part 2.";
@@ -584,7 +602,11 @@ function shown({ command, args, cwd }) {
   return cwd ? `(cd ${cwd} && ${line})` : line;
 }
 
-/** Runs a step, its output on stderr (stdout is the summary); whether it succeeded. */
+/**
+ * Runs a step, its output on stderr (stdout is the summary); whether it succeeded. A command that could not be started
+ * (`result.error`: not installed, not on PATH) is named with the reason, so the stop that follows does not read as a
+ * failure of the command itself.
+ */
 function run(step) {
   console.error(`init-template: ${shown(step)}`);
   const result = spawnSync(step.command, step.args, {
@@ -592,6 +614,10 @@ function run(step) {
     stdio: ["inherit", 2, 2],
     shell: process.platform === "win32" && step.command === "pnpm",
   });
+  if (result.error) {
+    console.error(`init-template: ${shown(step)} could not run: ${result.error.message}. Is ${step.command} installed and on PATH?`);
+    return false;
+  }
   return result.status === 0;
 }
 

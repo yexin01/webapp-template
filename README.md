@@ -144,7 +144,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm init-template` | Rename the template, fill in the community contacts and the code owners, create `.env`, and keep only the integrations `--with` names (`--list` prints them; see [docs/setup.md](docs/setup.md#steps)) |
 | `pnpm test:init-template` | Check that `init-template` leaves no original identifiers (runs on temporary copies of the tracked files; `git add` new files to include them) |
 | `pnpm check:packs` | Fail if an integration's code or text appears outside the files and marked regions the manifest gives it (`--pack <name>` for one); a step of `pnpm verify` ([docs/architecture.md](docs/architecture.md#packs)) | <!-- pack:template -->
-| `pnpm test:compose --selection <preset>` | Run every gate on a copy that `init-template --with` trimmed to a selection (`--with <names>` for any other; `--help` lists the presets); CI's compose job runs each preset | <!-- pack:template -->
+| `pnpm test:compose --selection <preset>` | Run every gate on a copy that `init-template --with` trimmed to a selection, as init delivers it, then generate a module and check it (`--with <names>` for any other selection; `--help` lists the presets); CI's compose job runs each preset | <!-- pack:template -->
 | `pnpm test:new-module` | Check that freshly generated modules pass every gate, their own tests included (same copy rule, but it stops at any file git does not track yet: `git add -A` first, as after `pnpm new:module`) |
 | `pnpm check:placeholders` | Fail if `SECURITY.md`, `CODE_OF_CONDUCT.md` or `.github/CODEOWNERS` still has a placeholder after the project was renamed |
 

@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from app.kernel.http.app import build_fastapi
 from app.kernel.jobs import Job
+from tests.api_surface import SURFACE
 from tests.conftest import Harness, make_settings, superuser_query
 from tests.unit.test_platform_config import PRODUCTION, settings
 
@@ -171,7 +172,7 @@ def test_every_route_with_a_trailing_slash_answers_the_404_problem_of_an_unknown
     """No route ends in a slash, and each one with a slash added is an unknown path, never a redirect."""
     probed = trailing_slash_probes(harness)
     assert "GET /api/v1/health/" in probed
-    assert len(probed) >= 20, probed
+    assert len(probed) >= SURFACE["served"] - 5, probed  # 20 in the complete template (tests/api_surface.py)
 
 
 class Exploding:

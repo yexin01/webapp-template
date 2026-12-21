@@ -11,7 +11,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import { compareContracts } from "../check-contract-compat.mjs";
+import { UnsupportedError, compareContracts } from "../check-contract-compat.mjs";
 import { MarkerError, linePacks as linePacksOf, parseMarkers as parseMarkersOf, stripPacks as stripPacksOf, syntaxFor } from "./pack-markers.mjs";
 
 export { MarkerError, syntaxFor };
@@ -715,17 +715,18 @@ export function bumpApiVersion(text) {
   return text.replace(API_VERSION_LINE, (_, open, _major, _minor, _patch, close) => `${open}${raised}${close}`);
 }
 
-/** The operation IDs of an OpenAPI document (none when it is missing or not JSON). */
+/** The operation IDs of an OpenAPI document (none when it has no paths). */
 function operationIds(document) {
   const operations = Object.values(document?.paths ?? {}).flatMap((item) => Object.values(item ?? {}));
   return operations.map((operation) => operation?.operationId).filter((id) => typeof id === "string");
 }
 
-const parsedJson = (text) => {
+/** The API document `text`, parsed; throws, naming `side`, when it is not JSON (a missing file reads as ""). */
+const parsedDocument = (text, side) => {
   try {
     return JSON.parse(text);
-  } catch {
-    return null;
+  } catch (error) {
+    throw new Error(`the API document ${side} is not JSON: ${error.message}`);
   }
 };
 
@@ -733,17 +734,19 @@ const parsedJson = (text) => {
  * What the API document regenerated after a removal (`afterText`) breaks for a client of the template's (`beforeText`),
  * as `pnpm contracts:compat` judges it (API-09): `lost`, the IDs of the operations that went, and `breaking`, the
  * check's BREAKING lines (an operation that went among them; a path parameter that accepts a value fewer is another).
- * Either non-empty means API_VERSION goes up. A side that is not JSON has no operations and leaves `breaking` empty,
- * as does a pair of documents the check cannot judge.
+ * Either non-empty means API_VERSION goes up. A side that is not JSON throws, naming it. A pair of documents the check
+ * has no rule for (`UnsupportedError`) leaves `breaking` empty: `pnpm contracts:compat` refuses it too, naming what it
+ * cannot judge. Any other error of the comparison (`compare`, the check's own unless a test replaces it) is thrown.
  */
-export function contractBreaks(beforeText, afterText) {
-  const [before, after] = [parsedJson(beforeText), parsedJson(afterText)];
+export function contractBreaks(beforeText, afterText, compare = compareContracts) {
+  const before = parsedDocument(beforeText, "before the removal");
+  const after = parsedDocument(afterText, "after the removal");
   const kept = new Set(operationIds(after));
   const lost = operationIds(before).filter((id) => !kept.has(id));
-  if (before === null || after === null) return { lost, breaking: [] };
   try {
-    return { lost, breaking: compareContracts(before, after).breaking };
-  } catch {
+    return { lost, breaking: compare(before, after).breaking };
+  } catch (error) {
+    if (!(error instanceof UnsupportedError)) throw error;
     return { lost, breaking: [] };
   }
 }

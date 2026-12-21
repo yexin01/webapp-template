@@ -58,7 +58,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D12 | Create the webhook endpoints of each deployed environment: Clerk's, and those of the integrations you use | [Preview deployments](deployment.md#preview-deployments) |
 | D13 | Set up the Clerk production instance (domain, DNS, certificates, OAuth, Paths, webhook, live keys) | [Clerk production instance](deployment.md#clerk-production-instance) |
 | D14 | Repeat the Stripe setup in live mode | [Stripe live mode](deployment.md#stripe-live-mode) | <!-- pack:stripe -->
-| D15 | Create the telemetry providers' production projects | [Telemetry production](deployment.md#telemetry-production) |
+| D15 | Create the production projects of the telemetry providers the app includes, if any | [Telemetry production](deployment.md#telemetry-production) |
 | D16 | Put your Clerk user ID in `DIAGNOSTICS_OPERATOR_IDS` | [Verify the first preview](deployment.md#verify-the-first-preview) |
 | D17 | Make the adopter decisions (contacts, data policy, backups, performance targets) | [Before you launch](deployment.md#before-you-launch) |
 | D18 | Verify the production sending domain in Resend and create a production key, or set `EMAIL_MODE=disabled` | [Resend production](deployment.md#resend-production) | <!-- pack:resend -->

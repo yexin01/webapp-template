@@ -216,11 +216,13 @@ def evidence_block(
         for r in results
         if r.outcome is not Outcome.SKIPPED and r.key is not IntegrationKey.DATABASE
     ]
-    events = (
-        f"{_in_words(_TEST_EVENTS)}, for each of them in sandbox mode"
-        if send_test_events
-        else "none (run with --send-test-events to send them)"
-    )
+    # As scripts/lib/verify-sandbox.mjs words it, also when no integration of the app has a test event.
+    if not send_test_events:
+        events = "none (run with --send-test-events to send them)"
+    elif _TEST_EVENTS:
+        events = f"{_in_words(_TEST_EVENTS)}, for each of them in sandbox mode"
+    else:
+        events = "none (no integration has a test event)"
     command = "pnpm check:setup --send-test-events" if send_test_events else "pnpm check:setup"
     lines = [
         f"## Evidence: integration diagnostics ({today})",

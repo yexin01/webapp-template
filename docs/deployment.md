@@ -305,7 +305,7 @@ Go-live is a sequence of steps that need your accounts. Do them in this order; t
 <!-- pack:stripe:end -->
 ### Telemetry production
 
-**[YOU D15]** For each telemetry provider, create its production projects, set their keys in the Production scope with its mode `live`, and apply its IP settings:
+**[YOU D15]** For each telemetry provider listed here, if any: create its production projects, set their keys in the Production scope with its mode `live`, and apply its IP settings.
 
 - PostHog: a production project ([setup.md](setup.md#posthog)). <!-- pack:posthog -->
 - Sentry: projects for production (or Sentry environments) ([setup.md](setup.md#sentry)). Optional source maps: the three Sentry build variables. <!-- pack:sentry -->

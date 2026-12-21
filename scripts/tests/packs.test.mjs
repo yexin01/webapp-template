@@ -7,7 +7,7 @@ import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { judgeVersions } from "../check-contract-compat.mjs";
+import { UnsupportedError, judgeVersions } from "../check-contract-compat.mjs";
 import {
   ALLOW,
   CORE_NAMES,
@@ -1282,8 +1282,34 @@ test("contractBreaks names what a removal breaks for a client of the template's 
   const [route, item] = Object.entries(JSON.parse(text).paths).find(([, operations]) => Object.values(operations).some((op) => op?.operationId));
   const ids = Object.values(item).map((op) => op?.operationId).filter(Boolean);
   assert.deepEqual(contractBreaks(text, changed((document) => delete document.paths[route])).lost, ids);
-  // No document before (or none after): nothing to compare, so nothing is named.
-  assert.deepEqual(contractBreaks("", text), { lost: [], breaking: [] });
+});
+
+test("contractBreaks fails loudly on a document that is not JSON and on a failure of the comparison, and only a document the check cannot judge leaves breaking empty", () => {
+  const text = readFileSync(path.join(repoRoot, "packages/contracts/openapi.json"), "utf8");
+  // A missing document reads as "": not JSON, so the run stops, naming the side, instead of skipping the raise.
+  assert.throws(() => contractBreaks("", text), /^Error: the API document before the removal is not JSON: /);
+  assert.throws(() => contractBreaks(text, "{"), /^Error: the API document after the removal is not JSON: /);
+  // A document the contract check has no rule for (an OpenAPI version it does not read): it throws UnsupportedError,
+  // `pnpm contracts:compat` refuses the same pair, and the operations that went are still named.
+  const document = JSON.parse(text);
+  const [route, item] = Object.entries(document.paths).find(([, operations]) => Object.values(operations).some((op) => op?.operationId));
+  const ids = Object.values(item).map((op) => op?.operationId).filter(Boolean);
+  delete document.paths[route];
+  document.openapi = "4.0.0";
+  assert.deepEqual(contractBreaks(text, JSON.stringify(document)), { lost: ids, breaking: [] });
+  // The comparison's own errors: only UnsupportedError is caught; anything else (a bug) is thrown as it is.
+  const unsupported = () => {
+    throw new UnsupportedError("no rule for this");
+  };
+  assert.deepEqual(contractBreaks(text, text, unsupported), { lost: [], breaking: [] });
+  const bug = new TypeError("a bug in the comparison");
+  assert.throws(
+    () =>
+      contractBreaks(text, text, () => {
+        throw bug;
+      }),
+    (error) => error === bug,
+  );
 });
 
 test("bumpApiVersion refuses a text without an API_VERSION assignment of MAJOR.MINOR.PATCH", () => {

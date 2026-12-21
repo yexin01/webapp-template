@@ -189,6 +189,18 @@ export function recordRegions(text) {
 }
 
 /**
+ * The packs that the first record of `text` (an AGENTS.md) keeps, in lower case as written (`none` keeps none), or null
+ * when the text holds no record (`recordRegions`: a start line without its end line is none).
+ * @returns {string[] | null}
+ */
+export function recordedPacks(text) {
+  const [region] = recordRegions(text);
+  if (!region) return null;
+  const names = RECORD_START.exec(linesOf(text)[region[0]])[1];
+  return names.split(",").map((name) => name.trim().toLowerCase()).filter((name) => name && name !== "none");
+}
+
+/**
  * `text` (an AGENTS.md) with `record` in place, in the file's own line endings: instead of the adopter template's
  * placeholder, else instead of an earlier record (a run that stopped part-way and is repeated), else appended in a
  * section of its own (the template's own AGENTS.md, kept by --keep-template-material).

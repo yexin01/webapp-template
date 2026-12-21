@@ -27,6 +27,7 @@ from app.kernel.infrastructure.observability import JsonFormatter
 from app.kernel.tenancy import Role
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.identity.domain import ExternalMembership
+from tests.api_surface import SURFACE
 from tests.conftest import Harness, superuser_query
 
 pytestmark = pytest.mark.db
@@ -90,7 +91,7 @@ def test_route_manifest_every_route_declares_authentication(harness: Harness) ->
     app = harness.client.app
     discovered = {(method, path) for method, path, _, _ in _api_routes(list(app.routes))}  # type: ignore[attr-defined]
     operations = {(m.upper(), p) for p, ops in app.openapi()["paths"].items() for m in ops}  # type: ignore[attr-defined]
-    assert len(operations) >= 20
+    assert len(operations) >= SURFACE["operations"] - 4  # 20 in the complete template (tests/api_surface.py)
     assert operations <= discovered, "route discovery missed operations of the contract"
     assert discovered >= SECRET_AUTHENTICATED_ROUTES, "route discovery missed routes hidden from the contract"
     assert unprotected_routes(app, harness.container.identity.auth.authenticate) == []
@@ -196,8 +197,9 @@ def test_startup_reads_what_every_route_the_app_serves_declares(harness: Harness
     by_routes = Counter(read)
     by_routes -= Counter(item for item in read if item[0].startswith("agent tool "))  # pack:mcp
     assert by_routes == served
-    assert len({requirement for _, requirement in read if isinstance(requirement, Permission)}) >= 5
-    assert {requirement for _, requirement in read if isinstance(requirement, Permission)} <= registered_permissions()
+    permissions = {requirement for _, requirement in read if isinstance(requirement, Permission)}
+    assert len(permissions) >= SURFACE["permissions"] - 1  # 5 in the complete template (tests/api_surface.py)
+    assert permissions <= registered_permissions()
 
 
 def test_the_route_manifest_reports_a_route_without_a_valid_authorization_declaration(harness: Harness) -> None:
@@ -422,7 +424,7 @@ def test_the_contract_declares_the_validation_problem_the_api_returns(harness: H
         for operation in path_item.values()
         if "422" in operation["responses"]
     ]
-    assert len(declared) >= 10
+    assert len(declared) >= SURFACE["declares_422"]  # 10 in the complete template (tests/api_surface.py)
     assert all(schema == {"$ref": "#/components/schemas/ValidationProblem"} for schema in declared)
     schemas = document["components"]["schemas"]
     assert "HTTPValidationError" not in schemas

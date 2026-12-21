@@ -1,0 +1,42 @@
+"""What the API serves, as the floors of the checks that read its document or its routes count it: the core's share,
+then what each integration pack adds, on lines of its own, so that an app made without a pack counts none of its share.
+
+A floor keeps a check from passing on nothing: "every operation declares ..." also holds for a document that came out
+empty. Each check asks for its count here less the margin its floor had in the complete template, so the complete
+template keeps the floors the checks were written with, and an app made without a pack asks only for what it serves.
+Counted on 2026-12-22 in the complete template and in each selection of ``pnpm test:compose`` as ``pnpm init-template``
+delivers it (no generated module), with the settings the tests run the app with. A pack that adds to none of these
+counts has no lines here. A module made by ``pnpm new:module`` only adds to them.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+
+SURFACE = Counter(
+    operations=14,  # the operations of the document (a method on a path)
+    secured=10,  # the operations that ask for the bearer token
+    declares_401=10,  # the operations that declare a 401
+    pairs=75,  # the (operation, status) pairs the document declares
+    declares_422=7,  # the operations that declare the validation problem
+    permissions=3,  # the distinct permissions that the routes declare, as startup reads them
+    served=15,  # the routes the app serves, one per method
+    organization_routes=3,  # the routes that call for an organization context
+    personal_routes=5,  # the routes that call for a personal context
+)
+# pack:stripe:start
+SURFACE += Counter(
+    operations=9,
+    secured=8,
+    declares_401=8,
+    pairs=47,
+    declares_422=3,
+    permissions=2,
+    served=9,
+    organization_routes=2,
+    personal_routes=5,
+)
+# pack:stripe:end
+# pack:llm:start
+SURFACE += Counter(operations=1, secured=1, declares_401=1, pairs=6, permissions=1, served=1, personal_routes=1)
+# pack:llm:end

@@ -359,10 +359,20 @@ def test_a_sent_test_event_is_never_a_pass() -> None:
     infos = {IntegrationKey.IDENTITY: IntegrationInfo(IntegrationKey.IDENTITY, "Clerk", IntegrationMode.SANDBOX)}
     block = doctor.evidence_block(make_settings(), [result], infos, commit="c", today="d", send_test_events=True)
     assert "| Clerk | sandbox | SENT (unconfirmed) | NOT VERIFIED | Queued. Reference: e1. |" in block
-    assert f"| Test events sent | {doctor._in_words(doctor._TEST_EVENTS)}, for each of them in sandbox mode |" in block
+    sent = f"{doctor._in_words(doctor._TEST_EVENTS)}, for each of them in sandbox mode"
+    if not doctor._TEST_EVENTS:
+        sent = "none (no integration has a test event)"
+    assert f"| Test events sent | {sent} |" in block
     assert "one PostHog event" in doctor._TEST_EVENTS  # pack:posthog
     assert "one Sentry issue" in doctor._TEST_EVENTS  # pack:sentry
     assert "one email to delivered@resend.dev" in doctor._TEST_EVENTS  # pack:resend
+
+
+def test_an_app_without_test_events_records_none_when_asked_to_send_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An app whose integrations have no test event (core) says so, rather than a list with nothing in it."""
+    monkeypatch.setattr(doctor, "_TEST_EVENTS", ())
+    block = doctor.evidence_block(make_settings(), [], {}, commit="c", today="d", send_test_events=True)
+    assert "| Test events sent | none (no integration has a test event) |" in block
 
 
 # pack:sentry:start

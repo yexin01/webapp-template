@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 import tests.conftest as shared
+from tests.api_surface import SURFACE
 from tests.openapi_contract import Contract, Record
 
 API_DIR = Path(__file__).resolve().parents[2]
@@ -99,8 +100,9 @@ def test_an_exemption_without_its_reason_exempts_nothing_and_is_named(reason: st
 
 
 def test_the_committed_document_declares_pairs_for_the_check_to_compare() -> None:
-    """121 pairs when the check was written; a document that declared none would pass it without a test."""
-    assert len(Contract().declared()) >= 100
+    """121 pairs when the check was written; a document that declared none would pass it without a test. The floor is
+    the app's count less the margin it had in the complete template (tests/api_surface.py)."""
+    assert len(Contract().declared()) >= SURFACE["pairs"] - 28  # 100 in the complete template
 
 
 # -- When a run is the full suite ------------------------------------------------------------------------------------

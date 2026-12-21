@@ -4,16 +4,19 @@
  * fresh copy of the tracked files (scripts/lib/copy-run.mjs) is made as a git repository with its files committed;
  * `init-template --with <names> --no-install` trims it, which removes the packs left out and the template's own
  * tooling, and the copy is brought in line as init's next steps say: the lockfiles and the installed dependencies,
- * `pnpm format`, a module made by `pnpm new:module`, the contract and the web types, with API_VERSION raised when the
- * contract broke. Then every gate runs on it, and the run ends with a PASS/FAIL table for each selection and one over
- * all of them.
+ * `pnpm format`, the contract and the web types, with API_VERSION raised when the contract broke. Then every gate runs
+ * on the app exactly as init delivers it. Only after them a module is made by `pnpm new:module`, and the last two
+ * gates check it: the static gates again over the copy with the module, then the module's own tests. The run ends with
+ * a PASS/FAIL table for each selection and one over all of them.
  *
  *   pnpm test:compose                          every preset in turn (SELECTIONS in scripts/lib/packs.mjs)
  *   pnpm test:compose --selection no-stripe    one preset
  *   pnpm test:compose --with stripe,sentry     any selection, as init-template's --with takes it
  *
  * A gate that cannot run is SKIPPED with the reason, never PASS: the footprint check when nothing was removed, and the
- * browser tests without --e2e or without Chromium. The footprint check runs from this repository against the copy,
+ * browser tests without --e2e. With --e2e (as CI's compose job runs it) a missing Chromium FAILS the browser tests,
+ * naming the fix. A test gate passes only when its runner reports more than 0 tests passed, so a run that collected
+ * nothing, or skipped everything, fails. The footprint check runs from this repository against the copy,
  * which no longer has it, and audits only the packs left out, which must be gone: the kept packs are audited in the
  * template by `pnpm check:packs`. Each copy has its own node_modules and virtual environment, the API tests make their
  * own database (apps/api/tests/conftest.py), and the copy is deleted at the end unless --keep. Its node_modules are a
@@ -64,7 +67,7 @@ PASS/FAIL table. Without --selection or --with, every preset runs in turn.
 
   --selection <preset>  one preset (below)
   --with <names>        any selection, as pnpm init-template --with takes it
-  --e2e                 also the account-free browser tests (needs Chromium: ${CHROMIUM_FIX})
+  --e2e                 also the account-free browser tests (needs Chromium: ${CHROMIUM_FIX}; without it they fail)
   --install             lock and install with the network (pnpm install, uv lock), instead of offline from the
                         local caches
   --keep                keep each copy and print where it is (for debugging)
@@ -119,12 +122,45 @@ export function parseArguments(argv) {
 // ------------------------------------------------------------------------------------------------ the gates
 
 export const GATE_IDS = [
-  "api-lint", "api-format", "api-types", "api-imports", "api-migrations", "api-tests", "module-tests",
+  "api-lint", "api-format", "api-types", "api-imports", "api-migrations", "api-tests",
   "web-types", "web-lint", "web-format", "web-tests", "links", "footprint", "build", "e2e",
-  "scripts-tests", "contracts-compat", "placeholders", "init-template",
+  "scripts-tests", "contracts-compat", "placeholders", "init-template", "module", "module-tests",
 ];
+/** The gates that the module gate runs again over the copy with the generated module: the lint, format and type checks. */
+const STATIC_GATES = ["api-lint", "api-format", "api-types", "api-imports", "api-migrations", "web-types", "web-lint", "web-format"];
 
 const summary = (kind, result) => summarizeOutput(kind, result.stdout.split("\n")) ?? "";
+
+/**
+ * How many tests a runner's output reports as passed (`kind` as `summarizeOutput` takes it), or null when the output has
+ * no result line: pytest's "3219 passed, 5 skipped in 44.16s", vitest's "Tests  1528 passed (1528)", Playwright's
+ * "  64 passed (1.2m)", node --test's "ℹ pass 595". A line without a passed count (all skipped) gives 0.
+ */
+export function passedCount(kind, stdout) {
+  const line = summarizeOutput(kind, stdout.split("\n"));
+  if (line === null) return null;
+  const found = (kind === "node-test" ? /(\d+) pass\b/ : /(\d+) passed\b/).exec(line);
+  return found ? Number(found[1]) : 0;
+}
+
+/**
+ * A test gate's floor: its runner exited 0, so it must also report more than 0 passed (pytest that collected nothing, or
+ * Playwright and node --test with every test skipped, exit 0). Adds a message to `failures` when not; returns `result`.
+ */
+function somePassed(label, kind, result, failures, before) {
+  if (failures.length > before) return result; // the run failed: its own message says why
+  const passed = passedCount(kind, result.stdout);
+  if (!(passed > 0)) {
+    failures.push(`${label}: expected more than 0 tests passed, got ${passed === null ? "no result line" : `"${summarizeOutput(kind, result.stdout.split("\n"))}"`}:\n${result.stdout.slice(-800)}`);
+  }
+  return result;
+}
+
+/** The API contract and the web types, generated in the copy `dir` from its API. */
+function exportContract(dir, failures) {
+  runIn(dir, "apps/api", "uv", ["run", "--locked", "python", "-m", "app.cli", "openapi", "--output", `../../${OPENAPI}`], "OpenAPI export", failures);
+  if (!failures.length) runIn(dir, "apps/web", "node_modules/.bin/openapi-typescript", [`../../${OPENAPI}`, "-o", "src/lib/api/schema.d.ts"], "web contract types", failures);
+}
 
 /** The test functions a generated module brings, counted in the generator's templates (as test:new-module counts them). */
 const countIn = (dir, rel, pattern) => (readFileSync(path.join(dir, rel), "utf8").match(pattern) ?? []).length;
@@ -142,14 +178,21 @@ export const footprintArguments = (template, dir, removed) => [
 ];
 
 /**
- * The gates of one trimmed copy, in order: `{ id, label, skip?, run(failures) }`, where `run` adds a message to
- * `failures` for each problem and returns the detail for the table. `template` is this repository, `module` the
- * module the setup generated, `removed` the packs left out, `chromium()` the browser's path (asked only with `e2e`).
+ * The gates of one trimmed copy, in order: `{ id, label, skip?, needs?, run(failures) }`, where `run` adds a message to
+ * `failures` for each problem and returns the detail for the table, and `needs` names a gate that must have passed
+ * first (else this one is NOT RUN). `template` is this repository, `module` the
+ * module that the `module` gate generates once every gate before it has seen the app as init delivered it, `removed`
+ * the packs left out, `chromium()` the browser's path (asked only with `e2e`).
  */
 export function gates({ dir, template, module, removed, e2e, chromium }) {
   const uv = (args, label, failures, extraEnv) => runIn(dir, "apps/api", "uv", ["run", "--locked", ...args], label, failures, extraEnv);
   const web = (bin, args, label, failures, extraEnv) => runIn(dir, "apps/web", `node_modules/.bin/${bin}`, args, label, failures, extraEnv);
   const node = (args, label, failures) => runIn(dir, ".", process.execPath, args, label, failures);
+  // A test gate: the runner, then its floor of more than 0 passed.
+  const tested = (kind, label, failures, start) => {
+    const before = failures.length;
+    return somePassed(label, kind, start(), failures, before);
+  };
   // As pnpm verify lints them.
   const sources = ["app", "tests", "index.py", "../../perf"];
   const pytest = ["pytest", "-q", "-p", "no:cacheprovider", "-rfEs"];
@@ -157,14 +200,16 @@ export function gates({ dir, template, module, removed, e2e, chromium }) {
   const mocked = { STRIPE_SANDBOX_TESTS: "" };
   const feature = module.replaceAll("_", "-");
 
+  // Not asked for: SKIPPED. Asked for (--e2e, as CI runs it) without the browser: the gate FAILS, naming the fix.
   let e2eSkip;
+  let e2eMissing;
   if (!e2e) e2eSkip = "not asked for: add --e2e to run the account-free browser tests";
   else {
     const executable = chromium();
-    if (!executable || !existsSync(executable)) e2eSkip = `Chromium for Playwright is not installed (${CHROMIUM_FIX})`;
+    if (!executable || !existsSync(executable)) e2eMissing = `Chromium for Playwright is not installed, and --e2e asks for the browser tests: ${CHROMIUM_FIX}`;
   }
 
-  return [
+  const list = [
     { id: "api-lint", label: "API: ruff check", run: (f) => void uv(["ruff", "check", ...sources], "ruff check", f) },
     { id: "api-format", label: "API: ruff format --check", run: (f) => void uv(["ruff", "format", "--check", ...sources], "ruff format --check", f) },
     { id: "api-types", label: "API: mypy (strict)", run: (f) => void uv(["mypy"], "mypy", f) },
@@ -179,24 +224,12 @@ export function gates({ dir, template, module, removed, e2e, chromium }) {
       id: "api-tests",
       label: "API: pytest, the whole suite",
       // As pnpm test:api runs it: in parallel, and a database that is down is a failure, not a skip.
-      run: (f) => summary("pytest", uv([...pytest, "-n", "auto", "--maxprocesses", "4", "--require-db"], "API tests", f, mocked)),
-    },
-    {
-      id: "module-tests",
-      label: `The generated module's own tests, alone (${module})`,
-      run: (f) => {
-        const api = uv([...pytest, "--require-db", `tests/integration/test_${module}.py`], `API tests of ${module}`, f, mocked);
-        ownTests(`API tests of ${module}`, "pytest", api, countIn(dir, "scripts/templates/module/test_module.py.tmpl", /^def test_/gm), f);
-        // The trailing slash keeps the folder filter from matching another feature that starts with the same name.
-        const own = web("vitest", ["run", `src/features/${feature}/`], `web tests of ${module}`, f);
-        ownTests(`web tests of ${module}`, "vitest", own, Math.max(1, countIn(dir, "scripts/templates/module/web/panel.test.tsx.tmpl", /^\s*(it|test)\(/gm)), f);
-        return `API: ${summary("pytest", api)}; web: ${summary("vitest", own)}`;
-      },
+      run: (f) => summary("pytest", tested("pytest", "API tests", f, () => uv([...pytest, "-n", "auto", "--maxprocesses", "4", "--require-db"], "API tests", f, mocked))),
     },
     { id: "web-types", label: "Web: tsc", run: (f) => void web("tsc", ["--noEmit"], "tsc", f) },
     { id: "web-lint", label: "Web: eslint", run: (f) => void web("eslint", [".", "--max-warnings=0"], "eslint", f) },
     { id: "web-format", label: "Web: prettier --check", run: (f) => void web("prettier", ["--check", "."], "prettier --check", f) },
-    { id: "web-tests", label: "Web: vitest", run: (f) => summary("vitest", web("vitest", ["run"], "web tests", f)) },
+    { id: "web-tests", label: "Web: vitest", run: (f) => summary("vitest", tested("vitest", "web tests", f, () => web("vitest", ["run"], "web tests", f))) },
     { id: "links", label: "Documentation links resolve", run: (f) => void node(["scripts/check-doc-links.mjs"], "check-doc-links", f) },
     {
       id: "footprint",
@@ -209,10 +242,20 @@ export function gates({ dir, template, module, removed, e2e, chromium }) {
       id: "e2e",
       label: "End-to-end (account-free)",
       skip: e2eSkip,
-      // Whatever the shell exports, this is the account-free tier.
-      run: (f) => summary("playwright", web("playwright", ["test"], "end-to-end tests", f, { E2E_SANDBOX: "" })),
+      run: (f) => {
+        if (e2eMissing) {
+          f.push(`end-to-end tests: ${e2eMissing}`);
+          return undefined;
+        }
+        // Whatever the shell exports, this is the account-free tier.
+        return summary("playwright", tested("playwright", "end-to-end tests", f, () => web("playwright", ["test"], "end-to-end tests", f, { E2E_SANDBOX: "" })));
+      },
     },
-    { id: "scripts-tests", label: "Scripts: node --test (the copy's own)", run: (f) => summary("node-test", node(["--test", "scripts/tests/*.test.mjs"], "script tests", f)) },
+    {
+      id: "scripts-tests",
+      label: "Scripts: node --test (the copy's own)",
+      run: (f) => summary("node-test", tested("node-test", "script tests", f, () => node(["--test", "scripts/tests/*.test.mjs"], "script tests", f))),
+    },
     {
       id: "contracts-compat",
       label: "API contracts: no breaking change without a version bump, against the template's",
@@ -220,7 +263,36 @@ export function gates({ dir, template, module, removed, e2e, chromium }) {
     },
     { id: "placeholders", label: "Adopter placeholders filled", run: (f) => void node(["scripts/check-placeholders.mjs"], "check-placeholders", f) },
     { id: "init-template", label: "init-template re-runs in the initialized copy", run: (f) => void node(["scripts/test-init-template.mjs"], "test-init-template", f) },
+    // After every gate above has seen the app as init delivered it: a module, as an adopter's first `pnpm new:module`
+    // makes it, with the contract and the web types that name its operations (the API tests check each response
+    // against the contract), and the lint, format and type gates again over the copy with the module.
+    {
+      id: "module",
+      label: `pnpm new:module ${module}, the contract again, and the static gates over the copy with it`,
+      run: (f) => {
+        runIn(dir, ".", process.execPath, ["scripts/new-module.mjs", module], "new:module", f, gitEnv(dir));
+        if (!f.length) exportContract(dir, f);
+        if (f.length) return undefined;
+        const again = list.filter((gate) => STATIC_GATES.includes(gate.id));
+        for (const gate of again) gate.run(f);
+        return `${again.map((gate) => gate.id).join(", ")} again`;
+      },
+    },
+    {
+      id: "module-tests",
+      label: `The generated module's own tests, alone (${module})`,
+      needs: "module",
+      run: (f) => {
+        const api = uv([...pytest, "--require-db", `tests/integration/test_${module}.py`], `API tests of ${module}`, f, mocked);
+        ownTests(`API tests of ${module}`, "pytest", api, Math.max(1, countIn(dir, "scripts/templates/module/test_module.py.tmpl", /^def test_/gm)), f);
+        // The trailing slash keeps the folder filter from matching another feature that starts with the same name.
+        const own = web("vitest", ["run", `src/features/${feature}/`], `web tests of ${module}`, f);
+        ownTests(`web tests of ${module}`, "vitest", own, Math.max(1, countIn(dir, "scripts/templates/module/web/panel.test.tsx.tmpl", /^\s*(it|test)\(/gm)), f);
+        return `API: ${summary("pytest", api)}; web: ${summary("vitest", own)}`;
+      },
+    },
   ];
+  return list;
 }
 
 // ------------------------------------------------------------------------------------------------ the setup
@@ -257,7 +329,7 @@ function chromiumIn(dir) {
  * The steps that make the trimmed copy, in order; each must pass before the next runs. `state.dir` is the copy once
  * the first step has made it.
  */
-export function setupSteps({ spec, module, install }, state, log) {
+export function setupSteps({ spec, install }, state, log) {
   const at = (cwd, cmd, args, label, failures, extraEnv) => runIn(state.dir, cwd, cmd, args, label, failures, extraEnv);
   const { keep, remove } = resolveSelection(spec);
   // Without --install the locks and the install read only the local caches; a cache that lacks what they need fails.
@@ -268,10 +340,6 @@ export function setupSteps({ spec, module, install }, state, log) {
     const result = at(cwd, cmd, args, label, failures);
     const why = failures.length > count ? offlineProblem(`${result.stdout}${result.stderr ?? ""}`) : null;
     if (why) failures.splice(count, 0, `${label}: ${why}`);
-  };
-  const exportContract = (failures) => {
-    at("apps/api", "uv", ["run", "--locked", "python", "-m", "app.cli", "openapi", "--output", `../../${OPENAPI}`], "OpenAPI export", failures);
-    at("apps/web", "node_modules/.bin/openapi-typescript", [`../../${OPENAPI}`, "-o", "src/lib/api/schema.d.ts"], "web contract types", failures);
   };
   return [
     {
@@ -308,19 +376,18 @@ export function setupSteps({ spec, module, install }, state, log) {
       },
     },
     { id: "format", label: "pnpm format", run: (f) => void at(".", "pnpm", ["format"], "pnpm format", f) },
-    { id: "module", label: `pnpm new:module ${module}`, run: (f) => void at(".", process.execPath, ["scripts/new-module.mjs", module], "new:module", f, gitEnv(state.dir)) },
     {
       id: "contracts",
       label: "API contract and web types, API_VERSION raised when the contract broke",
       run: (f) => {
         const read = (rel) => readFileSync(path.join(state.dir, rel), "utf8");
         const before = read(OPENAPI);
-        exportContract(f);
+        exportContract(state.dir, f);
         if (f.length) return undefined;
         const { lost, breaking } = contractBreaks(before, read(OPENAPI));
         if (!lost.length && !breaking.length) return "the contract did not break";
         writeFileSync(path.join(state.dir, API_APP), bumpApiVersion(read(API_APP)));
-        exportContract(f);
+        exportContract(state.dir, f);
         const why = lost.length ? `${lost.length} operations went (${lost.join(", ")})` : `${breaking.length} breaking changes (${breaking.join("; ")})`;
         return `API_VERSION is now ${/^API_VERSION = "([^"]+)"/m.exec(read(API_APP))?.[1]}: ${why}`;
       },
@@ -372,7 +439,7 @@ function runSelection({ name, spec }, options, io) {
   const state = { dir: undefined };
   const results = [];
   try {
-    for (const step of setupSteps({ spec, module, install: options.install }, state, (line) => io.log(`${prefix}: ${line}`))) {
+    for (const step of setupSteps({ spec, install: options.install }, state, (line) => io.log(`${prefix}: ${line}`))) {
       if (results.some((result) => result.status === FAIL)) results.push({ id: step.id, label: step.label, status: NOT_RUN, ms: 0, detail: "an earlier step failed" });
       else runStep(step, results, prefix, io);
     }
@@ -387,8 +454,10 @@ function runSelection({ name, spec }, options, io) {
       chromium: () => chromiumIn(state.dir),
     });
     for (const gate of list) {
-      if (ready) runStep(gate, results, prefix, io);
-      else results.push({ id: gate.id, label: gate.label, status: NOT_RUN, ms: 0, detail: "the trimmed copy could not be made" });
+      const needed = gate.needs && results.find((result) => result.id === gate.needs);
+      if (!ready) results.push({ id: gate.id, label: gate.label, status: NOT_RUN, ms: 0, detail: "the trimmed copy could not be made" });
+      else if (needed && needed.status !== PASS) results.push({ id: gate.id, label: gate.label, status: NOT_RUN, ms: 0, detail: `${gate.needs} did not pass` });
+      else runStep(gate, results, prefix, io);
     }
   } finally {
     if (state.dir && options.keep) io.log(`${prefix}: the copy is kept at ${state.dir}`);

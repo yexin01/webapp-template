@@ -906,6 +906,41 @@ test("--absent takes a comma-separated list; an empty list means none", (t) => {
   assert.match(result.stderr, /^src\/app\.ts:2: \[stripe\] a marker of the absent pack is left \(start\)/);
 });
 
+test("a repeated --absent is refused with exit 2, not read as its last value", (t) => {
+  const dir = repo(t, { "src/app.ts": join(["const a = 1;", "// pack:stripe:start", "const x = 2;", "// pack:stripe:end", ""]) });
+  const result = cli(["--root", dir, "--absent", "stripe", "--absent", "posthog"]);
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /^packs: --absent is given 2 times: give it once, with the names separated by commas \(--absent stripe,posthog\)\nUsage: /);
+});
+
+test("the root AGENTS.md's record makes the packs it left out absent; without a complete record none is", (t) => {
+  // A copy that kept the template's material and recorded stripe: posthog, left out, is absent, so its owned path that
+  // is gone is not a problem, and its marker left in the tree is one.
+  const kept = { "AGENTS.md": join(["# Rules", ...RECORD("stripe"), ""]), "src/app.ts": "const a = 1;\n", ...SELF };
+  const packs = [stripe(), posthog({ owns: ["src/analytics/"] }), template({ owns: ["scripts/check-packs.mjs"] })];
+  assert.deepEqual(run(repo(t, kept), packs), []);
+  const leftover = run(repo(t, { ...kept, "src/b.ts": join(["// pack:posthog:start", "const x = 2;", "// pack:posthog:end", ""]) }), packs);
+  assert.deepEqual(where(leftover), [
+    ["src/b.ts", 1, "posthog"],
+    ["src/b.ts", 3, "posthog"],
+  ]);
+  assert.match(leftover[0].message, /^a marker of the absent pack is left/);
+  // `none` leaves every pack out; a record without its end line, or no record, leaves the manifest's packs present.
+  const none = { ...kept, "AGENTS.md": join(["# Rules", "<!-- packs: none -->", "<!-- packs:end -->", ""]) };
+  assert.deepEqual(where(run(repo(t, { ...none, "src/b.ts": "// pack:stripe:start\n// pack:stripe:end\n" }), packs)), [
+    ["src/b.ts", 1, "stripe"],
+    ["src/b.ts", 2, "stripe"],
+  ]);
+  // (The record's first line without its end is plain text that names stripe, rule 4.)
+  for (const [agents, more] of [
+    [join(["# Rules", RECORD("stripe")[0], ""]), [["AGENTS.md", 2, "stripe"]]],
+    ["# Rules\n", []],
+  ]) {
+    assert.deepEqual(where(run(repo(t, { ...kept, "AGENTS.md": agents }), packs)), [...more, [MANIFEST, 1, "posthog"]]);
+  }
+});
+
 test("the command refuses an unknown pack in --pack and in --absent with exit 2, naming the packs it knows", (t) => {
   const dir = repo(t, dirty);
   for (const args of [["--pack", "nobody"], ["--absent", "stripe,nobody"]]) {

@@ -774,6 +774,23 @@ try {
     unknown.status === 2 && unknown.stderr.includes('"auth0"'),
     `--with auth0 was not refused as a usage error naming it (exit ${unknown.status}): ${unknown.stderr.trim()}`,
   );
+  // A repeated --with (read once, never as its last value), names separated by spaces, and an unknown option are usage
+  // errors: exit 2 with the usage, and no stack trace.
+  for (const [label, args] of [
+    ["a repeated --with", ["--with", "clerk", "--with", PUBLIC[0], "--dry-run"]],
+    ["names separated by spaces", ["--with", "clerk", PUBLIC[0], "--dry-run"]],
+    ["an unknown option", ["--with", "clerk", "--no-such-option", "--dry-run"]],
+  ]) {
+    const refused = init(pick, [...IDENTITY, ...args]);
+    check(
+      refused.status === 2 && refused.stderr.includes("Usage: pnpm init-template") && !/\n\s+at /.test(refused.stderr) && refused.stdout === "",
+      `${label} (${args.join(" ")}) was not refused as a usage error without a stack trace (exit ${refused.status}): ${refused.stderr.trim()}`,
+    );
+  }
+  check(
+    init(pick, [...IDENTITY, "--with", "clerk", "--with", PUBLIC[0], "--dry-run"]).stderr.includes("--with is given 2 times"),
+    "a repeated --with is not refused naming the repetition",
+  );
   const preview = init(pick, [...IDENTITY, "--with", "clerk", "--dry-run"]);
   const planned = report(preview)?.packs;
   check(
@@ -786,6 +803,20 @@ try {
     }
   }
   check(sameFiles(snapshot(pick), template) && !existsSync(path.join(pick, ".env")), "--list, a refused --with or a dry run changed files");
+
+  // A consistency step whose command cannot be started (pnpm and uv not on PATH) is named with the reason, and the run
+  // stops with the commands that finish it.
+  const noTools = copyTrackedFiles();
+  dirs.push(noTools);
+  const emptyBin = mkdtempSync(path.join(tmpdir(), "init-template-empty-bin-"));
+  dirs.push(emptyBin);
+  const unstarted = init(noTools, [...IDENTITY, ...WITH], { PATH: emptyBin });
+  check(
+    unstarted.status === 1 &&
+      /init-template: pnpm install --lockfile-only could not run: .*ENOENT.*\. Is pnpm installed and on PATH\?/.test(unstarted.stderr) &&
+      unstarted.stderr.includes("failed. Finish with: pnpm install --lockfile-only"),
+    `a step that could not start was not named with its reason, or the run did not stop (exit ${unstarted.status}):\n${unstarted.stderr.trim()}`,
+  );
 
   // 11b. The first run removes what was left out, with the template's own tooling, and records what was kept.
   const chosen = copyTrackedFiles();
@@ -1029,6 +1060,17 @@ try {
       ownLines.includes(`- Left out: ${PUBLIC.slice(1).map(tool).join("; ")}.`) &&
       ownLines.at(-1) === "<!-- packs:end -->",
     `the record was not appended to the kept AGENTS.md in a section of its own: ${section > 0 ? `\n${ownLines.slice(section).join("\n")}` : "no such section"}`,
+  );
+  // The copy's own footprint check (pnpm check:packs, without --absent) reads the record: what it left out is absent,
+  // so the manifest's entries for those packs, kept with the template's material, are not reported as missing.
+  const keptTracked = mkdtempSync(path.join(tmpdir(), "init-template-"));
+  dirs.push(keptTracked);
+  cpSync(keptOwn, keptTracked, { recursive: true });
+  for (const args of [["init", "-q"], ["add", "-A"]]) execFileSync("git", args, { cwd: keptTracked, env: isolatedGit });
+  const keptFootprint = spawnSync(process.execPath, [path.join(keptTracked, "scripts/check-packs.mjs")], { encoding: "utf8", maxBuffer: 1 << 28 });
+  check(
+    keptFootprint.status === 0 && /^packs: footprint clean \(/m.test(keptFootprint.stdout),
+    `the footprint check of a copy that kept the template's material and recorded ${only} fails (exit ${keptFootprint.status}):\n${keptFootprint.stderr.split("\n").filter(Boolean).slice(0, 10).join("\n")}`,
   );
   const keptOwnState = snapshot(keptOwn);
   const keptAgain = init(keptOwn, keepOne, OFFLINE);

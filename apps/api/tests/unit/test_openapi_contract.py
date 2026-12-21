@@ -13,6 +13,7 @@ from typing import Any
 import anyio
 import pytest
 
+from tests.api_surface import SURFACE
 from tests.openapi_contract import Contract, Record, Recorder, UnsupportedSchemaError, validate
 
 DOCUMENT: dict[str, Any] = {
@@ -398,7 +399,7 @@ def test_the_committed_document_declares_the_header_every_401_and_429_carries() 
             if header.get("required") is not True or header.get("schema") != schema:
                 wrong.append(f"{operation.method} {operation.template} -> {status}: {name} {header}")
     assert wrong == []
-    assert declared["401"] >= 15
+    assert declared["401"] >= SURFACE["declares_401"] - 4  # 15 in the complete template (tests/api_surface.py)
     assert declared["429"] >= 5
 
 

@@ -10,7 +10,7 @@ import test from "node:test";
 
 import { PACKS, SELECTIONS, linePacks, resolveSelection } from "../lib/packs.mjs";
 import { FAIL, NOT_RUN, PASS, SKIPPED } from "../lib/steps.mjs";
-import { GATE_IDS, footprintArguments, gates, offlineProblem, parseArguments, setupSteps, UsageError, verdict } from "../test-compose.mjs";
+import { GATE_IDS, footprintArguments, gates, offlineProblem, parseArguments, passedCount, setupSteps, UsageError, verdict } from "../test-compose.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const script = path.join(repoRoot, "scripts/test-compose.mjs");
@@ -139,10 +139,11 @@ test("--help prints the usage with the presets and exits 0", () => {
 
 // ---------------------------------------------------------------------------------------------------- the setup
 
-const setup = (install) => setupSteps({ spec: "clerk", module: "zz000000_compose_items", install }, {}, () => {});
+const setup = (install) => setupSteps({ spec: "clerk", install }, {}, () => {});
 
-test("the setup locks and installs offline from the local caches, and with the network under --install", () => {
-  assert.deepEqual(setup(false).map((step) => step.id), ["copy", "init", "lock", "install", "format", "module", "contracts", "commit"]);
+test("the setup locks and installs offline from the local caches, and with the network under --install; it makes no module", () => {
+  // The app as init delivers it, brought in line as init's next steps say: no module, which only the gates' last two make.
+  assert.deepEqual(setup(false).map((step) => step.id), ["copy", "init", "lock", "install", "format", "contracts", "commit"]);
   const labels = (install) => Object.fromEntries(setup(install).map((step) => [step.id, step.label]));
   assert.equal(labels(false).lock, "Lockfiles, offline: pnpm install --offline --lockfile-only, uv lock --offline");
   assert.equal(labels(false).install, "Dependencies, offline: pnpm install --offline --frozen-lockfile, uv sync --locked");
@@ -153,7 +154,7 @@ test("the setup locks and installs offline from the local caches, and with the n
 test("a copy gets no link to the working tree's node_modules, and its files are committed", (t) => {
   const state = {};
   const failures = [];
-  const [copy] = setupSteps({ spec: "clerk", module: "zz000000_compose_items", install: false }, state, () => {});
+  const [copy] = setupSteps({ spec: "clerk", install: false }, state, () => {});
   t.after(() => state.dir && rmSync(state.dir, { recursive: true, force: true }));
   copy.run(failures);
   assert.deepEqual(failures, []);
@@ -171,7 +172,7 @@ test("an offline lock that the cache cannot serve FAILS, naming the cause and --
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(path.join(dir, "package.json"), `${JSON.stringify({ name: "offline-probe", private: true, dependencies: { "zz-compose-never-published": "1.0.0" } })}\n`);
   const failures = [];
-  const lock = setupSteps({ spec: "clerk", module: "zz000000_compose_items", install: false }, { dir }, () => {}).find((step) => step.id === "lock");
+  const lock = setupSteps({ spec: "clerk", install: false }, { dir }, () => {}).find((step) => step.id === "lock");
   lock.run(failures);
   assert.equal(failures[0], "pnpm install --offline --lockfile-only: the local cache lacks the package metadata this offline lock needs: run again with --install, which locks with the network");
   assert.match(failures[1], /^pnpm install --offline --lockfile-only failed:\n[\s\S]*ERR_PNPM_NO_OFFLINE_META/, "the output follows");
@@ -193,14 +194,18 @@ test("an offline lock or install that the cache cannot serve names the cause and
 
 const plan = (context) => gates({ dir: "/nowhere", template: "/template", module: "zz000000_compose_items", removed: ["stripe"], e2e: true, chromium: () => process.execPath, ...context });
 
-test("the gates run in the ruled order", () => {
+test("the gates run in the ruled order: every gate sees the app as init delivers it, and only the last two the generated module", () => {
   assert.deepEqual(plan().map((gate) => gate.id), GATE_IDS);
   assert.deepEqual(GATE_IDS, [
-    "api-lint", "api-format", "api-types", "api-imports", "api-migrations", "api-tests", "module-tests",
+    "api-lint", "api-format", "api-types", "api-imports", "api-migrations", "api-tests",
     "web-types", "web-lint", "web-format", "web-tests", "links", "footprint", "build", "e2e",
-    "scripts-tests", "contracts-compat", "placeholders", "init-template",
+    "scripts-tests", "contracts-compat", "placeholders", "init-template", "module", "module-tests",
   ]);
   assert.deepEqual(plan().filter((gate) => gate.skip), [], "a control: with a pack removed and --e2e, every gate runs");
+  // A module that a gate saw before the app's own checks would hide what the app lacks (a floor over its operations).
+  assert.deepEqual(GATE_IDS.slice(-2), ["module", "module-tests"]);
+  assert.equal(plan().find((gate) => gate.id === "module-tests").needs, "module", "the module's tests are NOT RUN when no module was made");
+  assert.deepEqual(plan().filter((gate) => gate.needs).map((gate) => gate.id), ["module-tests"]);
 });
 
 test("the footprint gate audits only the packs left out, and that they are gone: the template audits the kept ones", () => {
@@ -218,14 +223,111 @@ test("with nothing removed the footprint gate is SKIPPED with its reason, never 
   assert.equal(footprint.skip, "nothing removed: the complete app keeps every pack, so no pack must be absent");
 });
 
-test("the end-to-end gate is SKIPPED with its reason without --e2e or without Chromium, and Chromium is looked for only when asked", () => {
+test("the end-to-end gate is SKIPPED with its reason without --e2e; with --e2e and no Chromium it FAILS, naming the fix; Chromium is looked for only when asked", () => {
   let asked = 0;
   const chromium = () => ((asked += 1), null);
   assert.equal(plan({ e2e: false, chromium }).find((gate) => gate.id === "e2e").skip, "not asked for: add --e2e to run the account-free browser tests");
   assert.equal(asked, 0);
-  assert.match(plan({ chromium }).find((gate) => gate.id === "e2e").skip, /^Chromium for Playwright is not installed \(pnpm --filter web exec playwright install chromium\)$/);
+  // Asked for (as CI's compose job asks, --e2e): a missing browser is no reason to skip. The gate fails before it runs anything.
+  for (const missing of [chromium, () => "/no/such/chromium"]) {
+    const gate = plan({ chromium: missing }).find((each) => each.id === "e2e");
+    assert.equal(gate.skip, undefined);
+    const failures = [];
+    gate.run(failures);
+    assert.deepEqual(failures, [
+      "end-to-end tests: Chromium for Playwright is not installed, and --e2e asks for the browser tests: pnpm --filter web exec playwright install chromium",
+    ]);
+  }
   assert.equal(asked, 1);
-  assert.equal(plan({ chromium: () => "/no/such/chromium" }).find((gate) => gate.id === "e2e").skip, "Chromium for Playwright is not installed (pnpm --filter web exec playwright install chromium)");
+});
+
+// ---------------------------------------------------------------------------------------------------- the floor of each test gate
+
+test("passedCount reads the passed tests from each runner's result line: none passed is 0, no result line is null", () => {
+  const out = (...lines) => lines.join("\n");
+  assert.equal(passedCount("pytest", out("....", "=========== 3219 passed, 5 skipped, 5 warnings in 44.16s ===========")), 3219);
+  assert.equal(passedCount("pytest", out("sss", "5 skipped in 0.41s")), 0);
+  assert.equal(passedCount("pytest", out("no tests ran in 0.01s")), null);
+  assert.equal(passedCount("vitest", out(" Test Files  77 passed (77)", "      Tests  2039 passed (2039)")), 2039);
+  assert.equal(passedCount("vitest", out("      Tests  3 skipped (3)")), 0);
+  assert.equal(passedCount("playwright", out("  64 passed (1.2m)", "  14 skipped")), 64);
+  assert.equal(passedCount("playwright", out("  78 skipped")), 0);
+  assert.equal(passedCount("node-test", out("ℹ tests 595", "ℹ suites 0", "ℹ pass 595", "ℹ fail 0")), 595);
+  assert.equal(passedCount("node-test", out("ℹ tests 1", "ℹ pass 0", "ℹ fail 0", "ℹ skipped 1")), 0);
+  assert.equal(passedCount("node-test", ""), null);
+});
+
+/**
+ * A folder with stand-ins for the runners of the test gates, each exiting 0 with a result line of its own: `bin/uv`
+ * (pytest), apps/web's vitest and Playwright, and the copy's own script tests (node --test, for real).
+ */
+function standIns(t, { pytest, vitest, playwright, scriptTest }) {
+  const dir = mkdtempSync(path.join(realpathSync.native(tmpdir()), "compose-gates-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = (rel, line) => {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), `#!/bin/sh\nprintf '%s\\n' ${JSON.stringify(line)}\n`, { mode: 0o755 });
+  };
+  mkdirSync(path.join(dir, "apps/api"), { recursive: true });
+  script("bin/uv", pytest);
+  script("apps/web/node_modules/.bin/vitest", vitest);
+  script("apps/web/node_modules/.bin/playwright", playwright);
+  mkdirSync(path.join(dir, "scripts/tests"), { recursive: true });
+  writeFileSync(path.join(dir, "scripts/tests/only.test.mjs"), scriptTest);
+  // The gates read process.env (copyEnv): the stand-ins first on PATH, and no test-runner context, which would make the
+  // script tests report to this runner instead of printing their result line.
+  const saved = { PATH: process.env.PATH, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT };
+  process.env.PATH = `${path.join(dir, "bin")}${path.delimiter}${saved.PATH}`;
+  delete process.env.NODE_TEST_CONTEXT;
+  t.after(() => {
+    process.env.PATH = saved.PATH;
+    if (saved.NODE_TEST_CONTEXT !== undefined) process.env.NODE_TEST_CONTEXT = saved.NODE_TEST_CONTEXT;
+  });
+  return dir;
+}
+
+const testGates = ["api-tests", "web-tests", "e2e", "scripts-tests"];
+const runGates = (dir) =>
+  Object.fromEntries(
+    plan({ dir, chromium: () => process.execPath })
+      .filter((gate) => testGates.includes(gate.id))
+      .map((gate) => {
+        const failures = [];
+        const detail = gate.run(failures);
+        return [gate.id, { failures, detail }];
+      }),
+  );
+
+test("a test gate whose runner exits 0 with no test passed FAILS, naming what the runner reported", (t) => {
+  const dir = standIns(t, {
+    pytest: "5 skipped in 0.41s",
+    vitest: "      Tests  3 skipped (3)",
+    playwright: "  78 skipped",
+    scriptTest: 'import test from "node:test";\ntest.skip("nothing here", () => {});\n',
+  });
+  const ran = runGates(dir);
+  assert.deepEqual(Object.keys(ran), testGates);
+  for (const [id, { failures }] of Object.entries(ran)) {
+    assert.equal(failures.length, 1, `${id}: ${failures.join("; ")}`);
+    assert.match(failures[0], /^.+: expected more than 0 tests passed, got "/, id);
+  }
+  assert.match(ran["api-tests"].failures[0], /^API tests: expected more than 0 tests passed, got "5 skipped in 0\.41s"/);
+  assert.match(ran["scripts-tests"].failures[0], /^script tests: expected more than 0 tests passed, got "1 tests, 0 pass, 0 fail"/);
+});
+
+test("a test gate with no result line FAILS too, and one that reports a passed test PASSES (the controls)", (t) => {
+  const silent = runGates(standIns(t, { pytest: "", vitest: "", playwright: "", scriptTest: "" }));
+  for (const id of ["api-tests", "web-tests", "e2e"]) assert.match(silent[id].failures[0] ?? "", /expected more than 0 tests passed, got no result line/, id);
+  const passing = runGates(
+    standIns(t, {
+      pytest: "12 passed, 3 skipped in 1.10s",
+      vitest: "      Tests  7 passed (7)",
+      playwright: "  2 passed (3.1s)",
+      scriptTest: 'import test from "node:test";\ntest("one", () => {});\n',
+    }),
+  );
+  for (const [id, { failures }] of Object.entries(passing)) assert.deepEqual(failures, [], id);
+  assert.equal(passing["api-tests"].detail, "12 passed, 3 skipped in 1.10s");
 });
 
 test("a selection passes only when no step failed or did not run; a skip is named, never counted as a pass", () => {

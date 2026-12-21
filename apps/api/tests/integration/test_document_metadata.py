@@ -19,6 +19,7 @@ import pytest
 from fastapi import APIRouter
 
 from app.kernel.http.app import API_VERSION, BEARER_AUTH
+from tests.api_surface import SURFACE
 from tests.conftest import Harness
 from tests.integration.test_platform import _api_routes, _requires_auth
 
@@ -72,7 +73,7 @@ def test_an_operation_asks_for_the_bearer_token_exactly_when_its_route_authentic
     operations = _operations(app.openapi())  # type: ignore[attr-defined]
     secured = {key for key, operation in operations.items() if operation["security"] == [{BEARER_AUTH: []}]}
     unsecured = {key for key, operation in operations.items() if operation["security"] == []}
-    assert len(secured) >= 15
+    assert len(secured) >= SURFACE["secured"] - 4  # 15 in the complete template (tests/api_surface.py)
     assert secured | unsecured == set(operations), "an operation has a security requirement of another kind"
     assert secured == set(operations) & authenticated
     assert unsecured == OPEN_OPERATIONS
@@ -92,7 +93,7 @@ def test_the_bearer_scheme_is_declared_once_and_no_requirement_applies_by_defaul
 
 def test_operation_ids_are_the_handler_names_unique_snake_case_and_led_by_a_verb(harness: Harness) -> None:
     app = harness.client.app
-    assert len(_operations(app.openapi())) >= 20  # type: ignore[attr-defined]
+    assert len(_operations(app.openapi())) >= SURFACE["operations"] - 4  # type: ignore[attr-defined]
     assert operation_id_problems(app) == []
 
 
@@ -146,7 +147,7 @@ def test_the_webhooks_declare_the_signed_json_body_they_read(harness: Harness) -
 
 def test_every_operation_has_a_summary_and_a_description(harness: Harness) -> None:
     operations = _operations(harness.client.app.openapi())  # type: ignore[attr-defined]
-    assert len(operations) >= 20
+    assert len(operations) >= SURFACE["operations"] - 4  # 20 in the complete template (tests/api_surface.py)
     assert [f"{m} {p}" for (m, p), op in sorted(operations.items()) if not op.get("summary", "").strip()] == []
     assert [f"{m} {p}" for (m, p), op in sorted(operations.items()) if not op.get("description", "").strip()] == []
 

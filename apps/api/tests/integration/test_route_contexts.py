@@ -23,6 +23,7 @@ from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.tenancy import ContextKind, Role, TenantContext, VerifiedIdentity
 from app.modules.identity.domain import ExternalMembership
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ
+from tests.api_surface import SURFACE
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_platform import _api_routes, _declarations
 
@@ -416,8 +417,9 @@ def test_every_real_route_depends_on_the_context_its_declaration_and_path_name(h
     app, auth = harness.client.app, harness.container.identity.auth
     assert context_problems(app, auth) == []
     examined = Counter(wanted for _, _, wanted, _ in context_dependencies(app, auth))
-    assert examined["organization"] >= 4
-    assert examined["personal"] >= 8
+    # 4 and 8 in the complete template (tests/api_surface.py).
+    assert examined["organization"] >= SURFACE["organization_routes"] - 1
+    assert examined["personal"] >= SURFACE["personal_routes"] - 3
 
 
 def test_the_context_check_reports_a_route_that_breaks_it(harness: Harness) -> None:

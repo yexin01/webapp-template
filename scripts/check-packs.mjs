@@ -33,10 +33,11 @@
  * `--absent <names>` (a comma-separated list) checks a tree the named packs were removed from: no owned path exists, no
  * marker names them, and their identifiers match nowhere outside ALLOW, markers or not. The record of an initialized
  * copy's selection, the region of the root AGENTS.md from `<!-- packs: <names> -->` to `<!-- packs:end -->`, names the
- * tools kept and left out: identifier matches inside it are no problem for any pack, under rule 4 and --absent. Without
- * scripts/check-packs.mjs in the tree (an initialized copy) the internal `template` pack counts as absent and the
- * ALLOW entries missing from the tree are not problems. Files the template pack owns, and `pack:template` regions,
- * may name every pack: template tooling does by design.
+ * tools kept and left out: identifier matches inside it are no problem for any pack, under rule 4 and --absent, and the
+ * packs it does not keep count as absent, as if --absent named them (a copy made with --keep-template-material keeps
+ * this check, and its `pnpm verify` runs it). Without scripts/check-packs.mjs in the tree (an initialized copy) the
+ * internal `template` pack counts as absent and the ALLOW entries missing from the tree are not problems. Files the
+ * template pack owns, and `pack:template` regions, may name every pack: template tooling does by design.
  *
  * Exit 0: clean. Exit 1: one line per problem, `<file>:<line>: [<pack>] <message>`. Exit 2: wrong usage.
  */
@@ -61,7 +62,7 @@ import {
   syntaxFor,
   trackedFiles,
 } from "./lib/packs.mjs";
-import { recordRegions } from "./lib/template.mjs";
+import { recordRegions, recordedPacks } from "./lib/template.mjs";
 
 const MANIFEST = "scripts/lib/packs.mjs";
 const SELF = "scripts/check-packs.mjs";
@@ -352,6 +353,9 @@ export function footprintReport(root, options = {}) {
   const hasTemplate = existsSync(path.join(root, SELF));
   const absent = new Set(options.absent ?? []);
   if (!hasTemplate && names.has(TEMPLATE)) absent.add(TEMPLATE);
+  // An initialized copy's record names the packs it keeps: the others were removed from it.
+  const kept = fileSet.has(RECORD_FILE) ? recordedPacks(readFileSync(path.join(root, RECORD_FILE), "utf8")) : null;
+  if (kept) for (const name of names) if (name !== TEMPLATE && !kept.includes(name)) absent.add(name);
   const only = options.packs?.length ? new Set(options.packs) : null;
   const audited = manifest.filter((pack) => !only || only.has(pack.name));
   const live = audited.filter((pack) => !absent.has(pack.name));
@@ -492,7 +496,8 @@ const USAGE = `Usage: node scripts/check-packs.mjs [--root <dir>] [--pack <name>
 Names every place where a pack's code or text appears outside the places marked as that pack's.
   --root <dir>      check another tree: a git repository (default: this repository)
   --pack <name>     check rules 3 to 6 for this pack only; repeat for more packs
-  --absent <names>  comma-separated packs that must be gone from the tree
+  --absent <names>  the packs that must be gone from the tree: once, the names separated by commas
+                    (the root AGENTS.md's record of an initialized copy adds the packs it left out)
 
 Exit 0: clean. Exit 1: one line per problem, <file>:<line>: [<pack>] <message>. Exit 2: wrong usage.`;
 
@@ -510,10 +515,15 @@ export function main(argv, io = {}) {
   try {
     ({ values } = parseArgs({
       args: argv,
-      options: { root: { type: "string" }, pack: { type: "string", multiple: true }, absent: { type: "string" }, help: { type: "boolean", short: "h" } },
+      options: { root: { type: "string" }, pack: { type: "string", multiple: true }, absent: { type: "string", multiple: true }, help: { type: "boolean", short: "h" } },
     }));
   } catch (error) {
     report(`packs: ${error.message}\n${USAGE}`);
+    return 2;
+  }
+  // Read once: a repeated --absent is refused rather than read as one of its values.
+  if (values.absent?.length > 1) {
+    report(`packs: --absent is given ${values.absent.length} times: give it once, with the names separated by commas (--absent ${values.absent.join(",")})\n${USAGE}`);
     return 2;
   }
   if (values.help) {
@@ -526,7 +536,7 @@ export function main(argv, io = {}) {
   } catch {
     return fail(`${root} is not a git repository: the check reads the files git tracks`);
   }
-  const absent = (values.absent ?? "").split(",").map((name) => name.trim()).filter(Boolean);
+  const absent = (values.absent?.[0] ?? "").split(",").map((name) => name.trim()).filter(Boolean);
   let result;
   try {
     result = footprintReport(root, { packs: values.pack, absent, manifest });

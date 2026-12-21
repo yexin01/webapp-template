@@ -96,10 +96,10 @@ So a copy with stripe and sentry has 81. `no-sentry` has 80, because the one in 
 | Check | Command | Result | Label |
 |---|---|---|---|
 | Generated modules in a copy without mcp | `pnpm test:new-module` in the copy that `test:compose --selection no-mcp --keep` kept | **PASS** in 2 min 21 s: "new:module check passed: ... the whole API suite (including RLS and the contract sweep) and the web lint, types, format and test suite, and each module's own tests, run alone, all ran." It had not run before in a copy without the MCP pack. The copy was deleted afterwards | `local` |
-| Restore drill | The drill script of `pnpm db:restore-drill`, unchanged except that it reads a database of this run, `t13_drill`, migrated with the 23 migrations and seeded (`seed --yes`), instead of `app` (see [Not run](#not-run)) | **PASS**: `"mismatches": []`, `"rls_flags_match": true`, 14 tables, the seeded rows (users 2, organizations 2, memberships 3, projects 4) restored into a fresh `postgres:17.11-alpine` container with no network. 5 s. The container and the dump were removed, and the database dropped | `local` |
+| Restore drill | A copy of the drill script of `pnpm db:restore-drill`, outside the repository, unchanged except for two constants: `DB`, so that it reads a database of this run, `t13_drill`, migrated with the 23 migrations and seeded (`seed --yes`), instead of `app` (see [Not run](#not-run)), and `root`, the repository's folder, which the script takes from its own location and the copy names by its absolute path | **PASS**: `"mismatches": []`, `"rls_flags_match": true`, 14 tables, the seeded rows (users 2, organizations 2, memberships 3, projects 4) restored into a fresh `postgres:17.11-alpine` container with no network. 5 s. The container and the dump were removed, and the database dropped | `local` |
 | [Schema dump comparison](#the-schema-dump-comparison) | below | **Byte-identical** | `local` |
 | Deployment configuration | `pnpm test:vercel-build` (no token; telemetry off) | ok in 28 s: `vercel build` (CLI 65.9.0) of a copy of the 682 tracked files. 15 output checks passed, among them `web_build_runs_bundle_scan` and `bundle_scan_passed_in_build` (19 values compared). The scan after the build found none of 19 server-only values. The function bundle is 75.3 MiB, with 23 native libraries, all Linux x86-64. Nothing was deployed | `local` |
-| [The DEC-001 proof](#the-dec-001-proof) | `proofs/dec-001/run.sh`, four runs | **FAIL** in each, at step 6 of 7 (three runs) or step 4 (one run). Both are timing-dependent and neither is a regression of this work: below | `local` |
+| [The DEC-001 proof](#the-dec-001-proof) | `proofs/dec-001/run.sh`, four runs | **FAIL** in each, at step 6 of 7 (three runs) or step 4 (one run). Step 6 fails on `main` too, at the job guard's spacing. Step 4 failed in 1 of the 4 runs and passed in 2 of the 3 runs of this branch's code, and no change of this work touches what steps 4 and 6 send or check. So neither failure is traced to this work, though one failure in four runs does not show that step 4's is a flake: below | `local` |
 | Supabase's image | `pnpm test:supabase` | **PASS** in 49 s on `public.ecr.aws/supabase/postgres:17.6.1.106`. All 11 structural checks passed: the first run applied every migration and the second none; the runtime, login and lock owner roles have no unsafe attribute; `lock_my_membership` is owned by `app_membership_lock`. API database tests: 1362 passed, 8 skipped (they need a superuser, which that image's administrator is not), 5 warnings (the Starlette one) | `local` |
 | The minimatch override | A copy trimmed to `no-sentry`, relocked (`pnpm install --lockfile-only`) | `package.json` keeps `minimatch@>=11.0.0 <=11.0.10` ([ADR-0005 §23](../adr/0005-improvement-round-adopted-decisions.md)) in a core file. The lockfile resolves minimatch 3.1.5, 5.1.9, 10.1.1 and 10.2.6, no 11, and no glob 14 and no `@sentry/` package. In the template only glob 14.0.6, a dependency of `@sentry/bundler-plugins`, uses minimatch 11.0.10. So in an app without sentry the override pins nothing | `local` |
 
@@ -120,7 +120,7 @@ Step 7 (the cold starts) ran in none of them: the script stops after a step whos
 
 **The `429` of step 6 is the proof's, in both trees.** Since 2026-10-31 a job started over HTTP runs no sooner than `JOB_MIN_SPACING_SECONDS` (60 s by default) after its previous start, counted in PostgreSQL across instances (`apps/api/app/kernel/application/job_guard.py`, SEC-09). Step 4 and step 6 probe the same database, and both start `prune-expired` with the secret. The packaged function logged `job_refused` with the reason `too_soon` for `prune-expired`, then answered `429`: 40 s after run 2 began, 52 s after run 3 began and 57 s after run 4 began, so less than 60 s after step 4's start of the job. The proof last passed at `966d3b3` (2026-10-14), before the guard existed. Where steps 4 to 6 take longer than 60 s, this check would pass.
 
-**The `500` of step 4 is timing-dependent.** It happened in one of four runs, and the other two runs of the same code passed the check. What was observed: the API's `413` in its own log, the client's `500`, and the reset of the router's next connection. The API answers a declared `Content-Length` above its limit (1,000,000 bytes by default) with `413` before it reads the body (`BodySizeLimitMiddleware`), so it answers while the 1.5 MB may still be on its way. A server that answered without reading the body cannot reuse the connection and closes it. If `vercel dev`'s local router is still writing the body then, it can fail the request with `500` instead of passing the `413` on, and which comes first is a race. The router logged nothing, so this explanation is inferred, not observed.
+**The `500` of step 4 looks timing-dependent.** It happened in one of four runs, and the other two runs of the same code passed the check. What was observed: the API's `413` in its own log, the client's `500`, and the reset of the router's next connection. The API answers a declared `Content-Length` above its limit (1,000,000 bytes by default) with `413` before it reads the body (`BodySizeLimitMiddleware`), so it answers while the 1.5 MB may still be on its way. A server that answered without reading the body cannot reuse the connection and closes it. If `vercel dev`'s local router is still writing the body then, it can fail the request with `500` instead of passing the `413` on, and which comes first is a race. The router logged nothing, so this explanation is inferred, not observed.
 
 #### The schema dump comparison
 
@@ -133,7 +133,7 @@ D-005 moved the billing statements of the core schema into the billing migration
 
 ### Flakes seen during the work
 
-Three tests failed once during the work and passed when run again. None of them failed in these runs, and no failed run was repeated here.
+Three tests failed once during the work and passed when run again. None of them failed in these runs. The one failed run repeated here is the DEC-001 proof's, twice ([above](#the-dec-001-proof)).
 
 - **`test_membership_guards.py::test_a_stalled_older_read_cannot_overwrite_a_newer_one`** failed once under `-n 4` load and passed 3 of 3 alone. It stalls an older read of a user's memberships inside its transaction while a newer one queues behind the user's row lock, so its outcome depends on timing. Here it passed in `pnpm verify`, in the eight copies' API suites, in `test:new-module`, in the `no-mcp` rerun and in `pnpm test:supabase`.
 - **`scripts/tests/compose.test.mjs:168`** failed under `pnpm -s`, because the silent log level reaches a child pnpm. Here `pnpm test:scripts` ran without `-s` (verify's `scripts-tests`, 595 passed). The test belongs to the template's tooling, so a copy does not run it.
@@ -142,7 +142,7 @@ Three tests failed once during the work and passed when run again. None of them 
 ### Runs that the work's earlier steps did not record
 
 - **`pnpm test:init-template`** failed on the work's own trees from the moment the posthog pack owned its files until the documentation step fixed it: the check's fixture had not deleted posthog's owned paths. It passed here, in `pnpm verify`'s `init-template` step and again in [this record's own checks](#this-records-own-checks).
-- **`pnpm test:vercel-build`** and **`proofs/dec-001/run.sh`** had not run since the stripe pack changed `scripts/check_vercel_build.py`, `scripts/test-vercel-build.mjs` and `proofs/dec-001/proof.py`. The first passes. The proof fails in both trees, for reasons that are not this work's ([above](#the-dec-001-proof)).
+- **`pnpm test:vercel-build`** and **`proofs/dec-001/run.sh`** had not run since the stripe pack changed `scripts/check_vercel_build.py`, `scripts/test-vercel-build.mjs` and `proofs/dec-001/proof.py`. The first passes. The proof fails in both trees: three runs at step 6, at the job guard's spacing, and one at step 4, which 2 of the 3 runs of this branch's code passed ([above](#the-dec-001-proof)).
 
 ### Found during the runs
 
@@ -154,7 +154,7 @@ These ran on the staged record and pointers: before the record's first commit, a
 
 | Check | Command | Result | Label |
 |---|---|---|---|
-| Documentation gates | `node scripts/verify.mjs --only links --only placeholders --only packs --only scripts-tests --only init-template` | **PASS**: 5 steps in 45 s. Scripts: 595 passed. Template initialization: an initialized copy keeps its links resolving once the template's records, this one included, are removed | `local` |
+| Documentation gates | `node scripts/verify.mjs --only links --only placeholders --only packs --only scripts-tests --only init-template` | **PASS** both times: 5 steps, in 45.1 s and 44.4 s. Scripts: 595 passed. Template initialization: an initialized copy keeps its links resolving once the template's records, this one included, are removed | `local` |
 | Links and footprint | `pnpm check:links`; `pnpm check:packs` | "Every relative Markdown link and documentation pointer resolves", the anchors this record adds and cites included. "packs: footprint clean (627 files, 1795 markers)" | `local` |
 | Secret scan and personal data | `sh scripts/git-hooks/pre-commit` (the pinned gitleaks image v8.30.1, over the staged change); the added lines searched for home-directory, temporary and scratch paths, the owner's name and user name, e-mail addresses, and invisible or bidirectional characters | No leaks found, and no match | `local` |
 
@@ -173,13 +173,17 @@ These ran on the staged record and pointers: before the record's first commit, a
   - `pnpm check:setup --send-test-events`;
   - anything with `--allow-remote`.
 
-  Plain `pnpm check:setup`, which contacts only the providers whose mode is `sandbox`, was not part of these runs either: NOT RUN.
+  Plain `pnpm check:setup`, which contacts only the providers whose mode is `sandbox`: NOT RUN, because the worktree has no `.env` (these runs neither create nor read one), so it had no configuration of the owner's to check.
 - **Remote CI: NOT RUN**, because nothing was pushed. That includes the new `compose` job, whose matrix is the eight presets above.
 - **`pnpm test:compose` without `--install`: NOT RUN.** Offline, the lock lacks some package metadata, and that step fails and names `--install`.
-- **Other checks: NOT RUN.** `pnpm test:coverage`; the performance harness (PERF-03, PERF-04, PERF-06, k6); Python 3.13 and 3.14, and Node 24, which CI uses.
+- **Other checks: NOT RUN.**
+  - `pnpm test:coverage`: it is neither a step of `pnpm verify` nor a CI job, and these runs were the checks of `pnpm verify`, of the `compose` job and of the jobs above. Its tests ran in them; its coverage figures were not measured.
+  - The performance harness (PERF-03, PERF-04, PERF-06): k6 is not installed on this machine. The harness's own tests (`test_perf_harness.py`) ran in the API suite.
+  - Node 24, which CI uses (`.nvmrc`): this machine has Node 25.8.2, and every run here used it.
+  - Python 3.13 and 3.14, which Vercel lists as supported (specification §3, DEC-001): the API pins 3.12 (`requires-python = ">=3.12,<3.13"`, `apps/api/.python-version`), which CI's `uv` reads too, so it cannot be installed on either without changing the pin.
 - **NOT VERIFIED without a deployment:** everything that [the DEC-001 record](dec-001-vercel-python.md) and the 2026-12-16 record's [Not run](2026-12-16-owner-answers-round.md#not-run) list as needing one. Nothing was deployed.
 
 ## Left for the owner
 
 - The questions that the work leaves open, with the choices adopted by delegation and `OPEN` until confirmed: [ADR-0007, Open for the owner](../adr/0007-composable-integrations.md#open-for-the-owner).
-- The DEC-001 proof fails on `main` and on this branch at step 6, because its two probes start the same job within the job guard's 60 s ([above](#the-dec-001-proof)). It is local evidence only; repairing it is a change to the proof, not an owner decision.
+- The DEC-001 proof fails on `main` and on this branch at step 6, because its two probes start the same job within the job guard's 60 s ([above](#the-dec-001-proof)). In one of the four runs it failed earlier, at step 4 (a `500` where the API logged `413`); 2 of the 3 runs of this branch's code passed that check, and no change of this work touches what it sends or checks, so that failure is not traced to this work, but one run in four does not rule it out. It is local evidence only; repairing it is a change to the proof, not an owner decision.

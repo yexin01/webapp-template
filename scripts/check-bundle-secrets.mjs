@@ -49,15 +49,16 @@ const SERVER_ONLY_NAMES = [
 // SENTRY_DSN is deliberately absent: a DSN is a public client key, and the
 // browser receives the same value as NEXT_PUBLIC_SENTRY_DSN.
 // pack:sentry:end
+// The shapes of providers' secret keys stay in every app, whatever integrations it kept: such a key in a bundle is a
+// leak even of a provider the app does not use, as the secret-scan rules of .gitleaks.toml (which name each provider)
+// catch it in a commit.
 const SECRET_PATTERNS = [
   /\b[sr]k_(?:live|test)_[A-Za-z0-9]{10,}/, // secret and restricted keys in the sk_ / rk_ form, Clerk's among them
   /\bwhsec_[A-Za-z0-9+/=]{10,}/, // webhook signing secrets
-  // pack:llm:start
-  /\bsk-ant-[A-Za-z0-9_-]{20,}/, // Anthropic API keys
-  /\bsk-proj-[A-Za-z0-9_-]{20,}/, // OpenAI project keys
-  // pack:llm:end
-  /\bsntrys_[A-Za-z0-9+/=_-]{20,}/, // Sentry auth tokens // pack:sentry
-  /\bph[xsar]_[A-Za-z0-9]{20,}/, // PostHog personal, secret and OAuth keys (the public project token is phc_) // pack:posthog
+  /\bsk-ant-[A-Za-z0-9_-]{20,}/, // API keys in the sk-ant- form
+  /\bsk-proj-[A-Za-z0-9_-]{20,}/, // project API keys in the sk-proj- form
+  /\bsntrys_[A-Za-z0-9+/=_-]{20,}/, // auth tokens in the sntrys_ form
+  /\bph[xsar]_[A-Za-z0-9]{20,}/, // personal, secret and OAuth keys in the ph[xsar]_ form (a public project token has another)
   /postgres(?:ql)?:\/\/[^\s"']+:[^\s"'@]+@/, // database URLs with a password
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 ];
@@ -252,12 +253,10 @@ function selfTest() {
       "value of DATABASE_URL ": encodedPassword,
       // A bundle holds a PEM on one line with escaped breaks (or on several, in prerendered output).
       "value of CLERK_JWT_KEY": publicKey.join("\n"),
-      // pack:llm:start
       "sk-ant-": `sk-${"ant"}-api03-${token(40)}`,
       "sk-proj-": `sk-${"proj"}-${token(40)}`,
-      // pack:llm:end
-      sntrys_: `${"sntrys"}_${token(40)}`, // pack:sentry
-      "ph[xsar]_": `${"phx"}_${token(40)}`, // pack:posthog
+      sntrys_: `${"sntrys"}_${token(40)}`,
+      "ph[xsar]_": `${"phx"}_${token(40)}`,
       "[sr]k_": `${"sk"}_${"live"}_${token(24)}`,
       whsec_: `${"whsec"}_${token(24)}`,
       "postgres": `postgresql://app:${token(16)}@db.example.internal/app`,
