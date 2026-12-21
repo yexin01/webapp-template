@@ -136,8 +136,8 @@ def authorization_problems(app: Any) -> list[str]:
     """Routes that do not declare, exactly once, what authorizes them (TEN-02).
 
     The declaration is ``requires(...)`` in the route's ``dependencies``: a permission a module
-    registers in its domain (``registered_permissions``, the list startup checks every route and agent
-    tool against), or an ``Access`` kind for a route no permission governs. An access kind must fit the
+    registers in its domain (``registered_permissions``, the list startup checks every declaration
+    against), or an ``Access`` kind for a route no permission governs. An access kind must fit the
     path: ``ANY_MEMBER`` names an organization in it, the others do not.
     """
     registered = registered_permissions()

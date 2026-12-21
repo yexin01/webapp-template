@@ -73,7 +73,7 @@ import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 
 import { judgeVersions } from "./check-contract-compat.mjs";
-import { brokenLinks } from "./lib/doc-links.mjs";
+import { brokenLinks, slugOf } from "./lib/doc-links.mjs";
 import { PACKS, catalogue, ownedBy, resolveSelection, stripPacks } from "./lib/packs.mjs";
 import {
   ORIGINAL_NAME,
@@ -1075,6 +1075,7 @@ try {
   // 11h, continued. A heading in a marked region of an integration left out goes with the region, and a link to it from
   // a history file (an ADR, which stays as it is in every app) becomes its text, as a link to a removed file does. A
   // link to a heading that stays is left alone, and so is one to a heading the file never had (check:links reports it).
+  // Only the removal counts: a heading that only the rename changes keeps its links, so check:links reports them.
   const headings = copyTrackedFiles();
   dirs.push(headings);
   const guideRel = "docs/limitations.md";
@@ -1082,11 +1083,15 @@ try {
   check(Boolean(adrRel) && existsSync(path.join(headings, guideRel)), `no ADR or no ${guideRel} to link from and to`);
   const probeRegion = `\n## Probe heading that stays\n\n<!-- pack:${leftOut}:start -->\n## Probe heading that goes\n\nProbe.\n<!-- pack:${leftOut}:end -->\n`;
   writeFileSync(path.join(headings, guideRel), `${textIn(headings, guideRel)}${probeRegion}`);
+  const renamedHeading = `## Probe heading of ${ORIGINAL_NAME}`;
+  writeFileSync(path.join(headings, "README.md"), `${textIn(headings, "README.md")}\n${renamedHeading}\n`);
   const toGuide = `../../${guideRel}`;
+  const toRenamed = `../../README.md#${slugOf(renamedHeading.slice(3))}`;
   const probeLinks = [
     `See [the heading that goes](${toGuide}#probe-heading-that-goes) and [the one that stays](${toGuide}#probe-heading-that-stays).`,
     `[probe-ref]: ${toGuide}#probe-heading-that-goes`,
     `Also [a heading never there](${toGuide}#probe-heading-never-there).`,
+    `And [a heading the rename changes](${toRenamed}).`,
   ];
   writeFileSync(path.join(headings, adrRel), `${textIn(headings, adrRel)}\n${probeLinks.join("\n")}\n`);
   const headingsRun = init(headings, [...IDENTITY, ...WITH, "--no-install"], OFFLINE);
@@ -1097,13 +1102,14 @@ try {
   check(
     adrAfter.includes(`See the heading that goes and [the one that stays](${toGuide}#probe-heading-that-stays).`) &&
       !adrAfter.some((line) => line.startsWith("[probe-ref]:")) &&
-      adrAfter.includes(probeLinks[2]),
+      adrAfter.includes(probeLinks[2]) &&
+      adrAfter.includes(probeLinks[3]),
     `${adrRel}: a link to the removed heading is not plain text, or another link changed:\n${adrAfter.slice(-4).join("\n")}`,
   );
   const brokenHeadings = brokenLinks(headings).map((b) => `${b.file} -> ${b.target}`);
   check(
-    brokenHeadings.length === 1 && brokenHeadings[0] === `${adrRel} -> ${toGuide}#probe-heading-never-there`,
-    `after the removal, the links that do not resolve are not exactly the one that never did: ${brokenHeadings.join(", ")}`,
+    brokenHeadings.join() === [`${adrRel} -> ${toGuide}#probe-heading-never-there`, `${adrRel} -> ${toRenamed}`].join(),
+    `after the removal, the links that do not resolve are not exactly the one that never did and the one to the renamed heading: ${brokenHeadings.join(", ")}`,
   );
 
   // 11i. A first run that stops part-way through its deletions has written the record already (AGENTS.md is written

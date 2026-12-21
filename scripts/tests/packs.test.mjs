@@ -272,6 +272,10 @@ test("mcp's identifiers match its module, settings, agent-tool machinery and nam
     "class List__Module__Arguments(StrictInput):",
     "def canonical_resource(url: str) -> str:",
     '"""What this module offers to AI agents (DEC-016): the read of its list routes."""',
+    // An agent's token, wherever the pack's text names it in passing.
+    "so a token they still hold gets `401` (an agent's included; a session token for its last minute)",
+    "an agent's access token, personal and organization",
+    "the agents' own authentication",
   ]) {
     assert.match(hit, mcp, hit);
   }
@@ -296,6 +300,7 @@ test("mcp's identifiers match its module, settings, agent-tool machinery and nam
     // PostHog's option, other agents and tokens.
     "capture_webmcp: false,",
     "# Local AI/agent tooling state (personal; not part of the template)",
+    "a coding agent's client configuration and the servers it connects",
     '"User-Agent": USER_AGENT',
     "Sessions started by someone else (Clerk dashboard impersonation, actor tokens, agent tasks)",
     "machine (M2M) tokens and OAuth access tokens",

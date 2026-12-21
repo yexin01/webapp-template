@@ -121,9 +121,9 @@ export const PACKS = [
     // contribute through, the access-token verifier, and the pack's words. Never the MCP that stays in every app: Next.js's
     // own endpoint in `next dev` (NEXT_DEV_MCP_ENABLED, `devMcpServer`, `mcpServer`, `/_next/mcp`, next-devtools-mcp), a
     // coding agent's client configuration and the servers it connects (`.mcp.json`, `claude mcp add`, a provider's MCP
-    // server), PostHog's `capture_webmcp`, and not "agent tooling".
+    // server), PostHog's `capture_webmcp`, and not "agent tooling" or a coding agent's.
     identifiers:
-      /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier)|clerk[_ ]?access[_ ]?token|\bbuild_tools\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
+      /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_tools\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
   }),
   pack({
     name: TEMPLATE,

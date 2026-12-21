@@ -320,11 +320,17 @@ if (adopterPolicy) {
 // renaming below then edits. A file the run deletes (one of the template's records above) is not written back.
 const removedPacks = firstRun ? [...selection.remove, ...(keepTemplateMaterial ? [] : ["template"])] : [];
 let plan = { remove: [], paths: [], rewrites: new Map(), envNames: [], edits: [] };
+/** The texts the removal alone gives, by file: what decides which headings it deleted (see the links below). */
+const afterRemoval = new Map();
 if (removedPacks.length) {
   try {
     const manifest = applicableManifest();
     plan = planRemoval(root, removedPacks, manifest);
-    for (const [rel, text] of removalWrites(root, plan, manifest)) if (!removing(rel) && text !== read(rel)) pending.set(rel, text);
+    for (const [rel, text] of removalWrites(root, plan, manifest)) {
+      if (removing(rel) || text === read(rel)) continue;
+      pending.set(rel, text);
+      afterRemoval.set(rel, text);
+    }
   } catch (error) {
     console.error(`init-template: ${removedPacks.join(", ")} cannot be removed, so nothing was changed: ${error.message}`);
     process.exit(1);
@@ -376,13 +382,24 @@ if (adopterPolicy) {
   rewrite("AGENTS.md", (text) => placeRecord(text, record()));
 }
 // Links to what goes (the template's records, the files of the packs removed, the headings their marked regions and
-// the template-only prose held) become plain text. A heading counts as gone when the file has it on disk and not in the
-// text about to be written, so the prose goes first; the deletions come after every write.
+// the template-only prose held) become plain text. A heading counts as gone when the file has it on disk and not in its
+// text after the removal and the template-only prose alone: a heading the rename or a placeholder changes keeps its
+// links, so check:links still reports them. The deletions come after every write.
 if (adopterPolicy || removals.length) {
   const removedAbsolute = removals.map((rel) => path.join(root, rel));
-  if (adopterPolicy) for (const rel of markdownFiles(root)) rewrite(rel, (text) => text.replace(TEMPLATE_ONLY_BLOCK, ""));
-  const toBeWritten = (file) => pending.get(path.relative(root, file).split(path.sep).join("/"));
-  for (const rel of markdownFiles(root)) rewrite(rel, (text) => unlinkRemoved(text, rel, root, removedAbsolute, toBeWritten));
+  const removedOnly = (file) => {
+    const rel = path.relative(root, file).split(path.sep).join("/");
+    const removed = afterRemoval.get(rel);
+    if (!adopterPolicy) return removed;
+    const base = removed ?? read(rel);
+    const stripped = base.replace(TEMPLATE_ONLY_BLOCK, "");
+    return removed === undefined && stripped === base ? undefined : stripped;
+  };
+  for (const rel of markdownFiles(root)) {
+    rewrite(rel, (text) =>
+      unlinkRemoved(adopterPolicy ? text.replace(TEMPLATE_ONLY_BLOCK, "") : text, rel, root, removedAbsolute, removedOnly),
+    );
+  }
 }
 
 const envFile = path.join(root, ".env");
