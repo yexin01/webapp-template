@@ -59,6 +59,8 @@ export function gitOk(args, opts) {
 export const gitRead = (args, opts) => git(["--no-optional-locks", ...args], opts);
 /** `gitRead`, with a status other than 0 a GitError, and the stdout untrimmed. */
 const readOk = (args, opts) => succeeded(args, gitRead(args, opts));
+/** `gitRead`, with a status other than 0 a GitError, and the stdout trimmed. */
+export const gitReadOk = (args, opts) => readOk(args, opts).trim();
 
 /** Whether `p` is a folder. */
 function isFolder(p) {
@@ -98,18 +100,34 @@ export function toplevel(dir, { env } = {}) {
   return result.status === 0 && top !== "" ? realpathSync(top) : null;
 }
 
+/** The git folder of the repository of `dir`, and the one it shares with its worktrees (the same, unless `dir` is a linked worktree): absolute paths. */
+export function gitDirs(dir, { env } = {}) {
+  const [own, common] = gitReadOk(["rev-parse", "--absolute-git-dir", "--git-common-dir"], { cwd: dir, env }).split("\n");
+  return [own, path.resolve(dir, common)];
+}
+
 /** The commit that HEAD is at in `dir`; a repository with no commit is a GitError. */
 export function headOf(dir, { env } = {}) {
   return readOk(["rev-parse", "--verify", "HEAD^{commit}"], { cwd: dir, env }).trim();
 }
 
-/** Whether the working tree of `dir` has a change, staged or not, or a file that is neither tracked nor ignored. */
+/** Whether the working tree of `dir` has a change, staged or not, or a file that is neither tracked nor ignored (whatever status.showUntrackedFiles says). */
 export function isDirty(dir, { env } = {}) {
-  return readOk(["status", "--porcelain"], { cwd: dir, env }).trim() !== "";
+  return readOk(["status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none"], { cwd: dir, env }).trim() !== "";
 }
 
-/** Whether `ref` (a full ref name, such as `refs/heads/main`) exists in the repository of `dir`. */
+/**
+ * Whether `name` can be the name of a branch that the factory passes to git: git accepts `refs/heads/<name>`, and it
+ * does not start with a dash (a short name in a command could be taken for an option).
+ */
+export function isBranchName(name, { env } = {}) {
+  if (typeof name !== "string" || name === "" || name.startsWith("-") || name.includes("\0")) return false;
+  return git(["check-ref-format", `refs/heads/${name}`], { env }).status === 0;
+}
+
+/** Whether `ref` (a full ref name, such as `refs/heads/main`, or an object name) exists in the repository of `dir`. A name that starts with a dash is a TypeError: it would be an option. */
 export function hasRef(dir, ref, { env } = {}) {
+  if (typeof ref !== "string" || ref.startsWith("-")) throw new TypeError(`${JSON.stringify(ref)} is not a ref`);
   const args = ["rev-parse", "--verify", "--quiet", ref];
   const result = gitRead(args, { cwd: dir, env });
   if (result.status === 0) return true;
@@ -119,12 +137,13 @@ export function hasRef(dir, ref, { env } = {}) {
 
 /**
  * The bytes of `file` (a path from the top of the working tree) as the commit `rev` has it, read with `git show`
- * and not from the working tree; null when `rev` has no file by that name (a missing path, or a folder).
+ * and not from the working tree; null when `rev` has no file by that name (a missing path, or a folder). `rev` is a
+ * full ref (`refs/heads/main`): a short name could be a tag, which git prefers to a branch of the same name.
  */
 export function fileAt({ dir, rev, file, env }) {
   const spec = `${rev}:${file}`;
   if (!hasRef(dir, spec, { env }) || readOk(["cat-file", "-t", spec], { cwd: dir, env }).trim() !== "blob") return null;
-  const args = ["show", spec];
+  const args = ["show", "--no-textconv", spec];
   return succeeded(args, gitRead(args, { cwd: dir, env, raw: true }));
 }
 
@@ -203,7 +222,7 @@ export function trailerCommits({ dir, base, key, env }) {
   if (typeof key !== "string" || !TRAILER_KEY.test(key)) throw new TypeError(`${JSON.stringify(key)} is not a trailer key`);
   // one record per commit: RS, the commit id, NUL, its values for the key, separated by US
   const format = `--format=%x1e%H%x00%(trailers:key=${key},valueonly,unfold,separator=%x1f)`;
-  const log = readOk(["log", format, "--end-of-options", `${base}..HEAD`, "--"], { cwd: dir, env });
+  const log = readOk(["log", "--no-show-signature", "--no-color", "--encoding=UTF-8", format, "--end-of-options", `${base}..HEAD`, "--"], { cwd: dir, env });
   const commits = new Map();
   for (const record of log.split("\x1e").slice(1)) {
     const [sha, values] = record.split("\0");
@@ -220,6 +239,9 @@ export function trailerCommits({ dir, base, key, env }) {
  * change touches sees both ends.
  */
 export function changedFiles({ dir, from, to = "HEAD", env }) {
-  const out = readOk(["diff", "--name-only", "--no-renames", "-z", "--end-of-options", from, to, "--"], { cwd: dir, env });
+  const out = readOk(
+    ["diff", "--name-only", "-z", "--no-renames", "--no-relative", "--no-ext-diff", "--no-color", "--ignore-submodules=none", "--end-of-options", from, to, "--"],
+    { cwd: dir, env },
+  );
   return out.split("\0").filter((file) => file !== "");
 }

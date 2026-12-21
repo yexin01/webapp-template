@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
@@ -14,6 +15,7 @@ import {
   gitOk,
   hasRef,
   headOf,
+  isBranchName,
   isDirty,
   removeWorktree,
   toplevel,
@@ -316,4 +318,95 @@ test("fileAt is the bytes of a file at a revision, and null where the revision h
   assert.equal(fileAt({ dir, rev: "main", file: ".factory/config.json", env }), null);
   assert.equal(fileAt({ dir, rev: "main", file: "docs", env }), null, "a folder is not a file");
   assert.throws(() => fileAt({ dir: path.join(tempDir(t), "x"), rev: "main", file: "a.txt", env }), FactoryError);
+});
+
+test("a branch name is one that git accepts as refs/heads/<name> and that cannot be taken for an option", () => {
+  for (const good of ["main", "master", "trunk", "release/1.0", "feature/x-y", "a.b", "é"]) assert.equal(isBranchName(good, { env }), true, good);
+  for (const bad of ["", "-x", "--force", "a..b", "a b", "a~1", "a^", "a:b", "a?", "a*", "a[", "/a", "a/", "a//b", "a.lock", "a@{b", ".a", "a\\b", "a\nb", "a\0b", 3, null, undefined]) {
+    assert.equal(isBranchName(bad, { env }), false, JSON.stringify(bad));
+  }
+});
+
+test("hasRef refuses a name that starts with a dash: it is not a ref", (t) => {
+  const { dir } = repoIn(t);
+  assert.throws(() => hasRef(dir, "--all", { env }), TypeError);
+});
+
+test("fileAt reads the branch when a tag has the same short name, if it is given the full ref", (t) => {
+  const { dir } = repoIn(t, { "a.txt": "old\n" });
+  gitOk(["tag", "main"], { cwd: dir, env });
+  write(dir, "a.txt", "new, on the branch\n");
+  commitAll(dir, "move the branch on");
+  assert.equal(fileAt({ dir, rev: "main", file: "a.txt", env }).toString(), "old\n", "the short name is the tag, which git prefers");
+  assert.equal(fileAt({ dir, rev: "refs/heads/main", file: "a.txt", env }).toString(), "new, on the branch\n");
+  assert.equal(fileAt({ dir, rev: "refs/tags/main", file: "a.txt", env }).toString(), "old\n");
+});
+
+/** A git configuration that a person might have, and that must not change what the factory reads. */
+function userConfig(t, extra = "") {
+  const file = path.join(tempDir(t), "gitconfig");
+  writeFileSync(
+    file,
+    `[status]\n\tshowUntrackedFiles = no\n\tsubmoduleSummary = true\n[log]\n\tshowSignature = true\n\tdecorate = full\n[diff]\n\trelative = true\n\trenames = copies\n\tignoreSubmodules = all\n\tnoprefix = true\n[color]\n\tui = always\n[i18n]\n\tlogOutputEncoding = ISO-8859-1\n[core]\n\tquotePath = true\n${extra}`,
+  );
+  return gitEnv({ GIT_CONFIG_GLOBAL: file });
+}
+
+/** A key that signs commits as an SSH signature, and the configuration that makes git verify them: `{config, sign}`, or null without ssh-keygen. */
+function signingKey(t) {
+  const dir = tempDir(t);
+  const key = path.join(dir, "key");
+  const made = spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key], { stdio: "ignore" });
+  if (made.error || made.status !== 0) return null;
+  const publicKey = readFileSync(`${key}.pub`, "utf8").split(" ").slice(0, 2).join(" ");
+  writeFileSync(path.join(dir, "allowed"), `factory-test@example.invalid ${publicKey}\n`);
+  return {
+    config: `[gpg]\n\tformat = ssh\n[gpg "ssh"]\n\tallowedSignersFile = ${path.join(dir, "allowed")}\n`,
+    sign: (cwd, message) => {
+      gitOk(["-c", "gpg.format=ssh", "-c", `user.signingkey=${key}`, "commit", "--quiet", "--allow-empty", "--gpg-sign", "--message", message], { cwd, env });
+      return gitOk(["rev-parse", "HEAD"], { cwd, env });
+    },
+  };
+}
+
+test("what isDirty, trailerCommits, changedFiles and removeWorktree read does not depend on the user's git configuration", (t) => {
+  const signer = signingKey(t);
+  if (signer === null) t.diagnostic("ssh-keygen is not available: the signature part of this test did not run (NOT RUN)");
+  const hostile = userConfig(t, signer?.config);
+  const { root, dir } = repoIn(t, { "a.txt": "a\n", "docs/b.txt": "b\n" });
+  const base = headOf(dir, { env });
+  const other = path.join(root, "other repository");
+  mkdirSync(other);
+  makeRepo(other, { files: { "s.txt": "s\n" } });
+  gitOk(["-c", "protocol.file.allow=always", "submodule", "add", "--quiet", "--", other, "sub"], { cwd: dir, env });
+  const withSubmodule = commitAll(dir, "a submodule\n\nFactory-Task: T0");
+  write(dir, "docs/c.txt", "c\n");
+  const plain = commitAll(dir, "plain\n\nFactory-Task: T1");
+  const signed = signer?.sign(dir, "signed\n\nFactory-Task: T2");
+  gitOk(["mv", "a.txt", "renamed.txt"], { cwd: dir, env });
+  const last = commitAll(dir, "moved\n\nFactory-Task: T3 é");
+
+  for (const [what, environment] of [["no configuration", env], ["the user's configuration", hostile]]) {
+    const trailers = trailerCommits({ dir, base, key: "Factory-Task", env: environment });
+    assert.deepEqual([...trailers], [["T3 é", last], ...(signed ? [["T2", signed]] : []), ["T1", plain], ["T0", withSubmodule]], what);
+    assert.deepEqual(changedFiles({ dir: path.join(dir, "docs"), from: base, env: environment }).sort(), [".gitmodules", "a.txt", "docs/c.txt", "renamed.txt", "sub"], what);
+    assert.deepEqual(changedFiles({ dir, from: withSubmodule, to: plain, env: environment }), ["docs/c.txt"], what);
+    assert.equal(isDirty(dir, { env: environment }), false, what);
+  }
+
+  write(dir, "untracked.txt");
+  assert.equal(isDirty(dir, { env }), true);
+  assert.equal(isDirty(dir, { env: hostile }), true, "an untracked file is work, whatever status.showUntrackedFiles says");
+  rmSync(path.join(dir, "untracked.txt"));
+  commitAll(path.join(dir, "sub"), "a commit inside the submodule");
+  assert.equal(isDirty(dir, { env }), true);
+  assert.equal(isDirty(dir, { env: hostile }), true, "a moved submodule is a change, whatever diff.ignoreSubmodules says");
+
+  const wt = path.join(root, "wt", "F-1");
+  addWorktree({ clone: dir, dir: wt, branch: "factory/F-1", base: last, env: hostile });
+  write(wt, "work.txt", "untracked work\n");
+  assert.throws(() => removeWorktree({ clone: dir, dir: wt, env: hostile }), (error) => error instanceof FactoryError && /uncommitted or untracked/.test(error.message));
+  assert.ok(existsSync(path.join(wt, "work.txt")), "the worktree stays");
+  removeWorktree({ clone: dir, dir: wt, force: true, env: hostile });
+  assert.equal(existsSync(wt), false);
 });

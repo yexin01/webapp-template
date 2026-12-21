@@ -302,6 +302,18 @@ test("validation names each problem by its path", () => {
   assert.deepEqual(validateRepoConfig(ok), []);
 });
 
+test("a stage folder may not go through a .git folder, in any letter case, and other names that contain git may", () => {
+  const problems = (plans) => validateRepoConfig({ ...ok, stages: { ...ok.stages, plans } });
+  for (const bad of [".git", ".git/factory-intake", ".GIT/x", ".Git/x", "docs/.git/x", "a/b/.gIt", ".git/index.lock"]) {
+    assert.deepEqual(problems(bad), ["stages.plans: must not go through a .git folder"], bad);
+  }
+  for (const good of [".github/plans", ".gitignore.d/x", "my.git/x", "docs/git/x", ".gitkeep/x", "docs/.git-notes", "git"]) assert.deepEqual(problems(good), [], good);
+  for (const stage of Object.keys(ok.stages)) {
+    assert.deepEqual(validateRepoConfig({ ...ok, stages: { ...ok.stages, [stage]: ".git/x" } }), [`stages.${stage}: must not go through a .git folder`], stage);
+  }
+  assert.deepEqual(problems("../x"), ["stages.plans: must be a relative path inside the repository"], "the older message stays for the older problem");
+});
+
 test("a path must stay inside the repository, a key must be known, a command must be text", () => {
   const problems = (change) => validateRepoConfig({ ...ok, ...change });
   for (const bad of ["/etc", "..", "a/../../b", "", ".", "a\0b", 3, null]) {

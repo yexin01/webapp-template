@@ -17,7 +17,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { FactoryError, UsageError } from "./cli.mjs";
 import { loadRepoConfig, setPath, validateRepoConfig } from "./config.mjs";
-import { GitError, defaultBranch, fileAt, gitOk, gitRead, hasRef, headOf, sameFolder, toplevel } from "./git.mjs";
+import { GitError, defaultBranch, fileAt, gitDirs, gitOk, gitRead, gitReadOk, hasRef, headOf, isBranchName, sameFolder, toplevel } from "./git.mjs";
 import { assertUsableHome, homeLayout, realPathOfNearest, repoLayout, safeName } from "./paths.mjs";
 import { readJson, writeJsonAtomic } from "./store.mjs";
 
@@ -106,8 +106,14 @@ export function findRepo({ home, cwd, name, env }) {
   return storedRepos(home).find((info) => sameFolder(info.checkout, top)) ?? { registered: false, name: safeName(path.basename(top)), checkout: top };
 }
 
-/** A main branch that the checkout does not have is a FactoryError, with a way out. */
+/**
+ * A main branch that is not a usable branch name, or that the checkout does not have, is a FactoryError, with a way
+ * out. The branch is looked up by its full name: a tag of the same name does not stand in for it.
+ */
 function requireBranch(checkout, branch, env) {
+  if (!isBranchName(branch, { env })) {
+    throw new FactoryError(`${JSON.stringify(branch)} is not a usable branch name`, { hint: "pass --main <branch> with a branch name that git accepts and that does not start with a dash" });
+  }
   if (!hasRef(checkout, `refs/heads/${branch}`, { env })) {
     throw new FactoryError(`${checkout} has no branch "${branch}"`, { hint: "pass --main <branch> naming a branch the checkout has" });
   }
@@ -133,23 +139,63 @@ function inspectClone({ clone, checkout, name, env }) {
 }
 
 /**
- * The factory's clone of `checkout` for the repository `name`: `{clone, created}`. It clones the checkout's committed
- * history only (`--no-hardlinks`: the two share no file; nothing uncommitted comes with it, a `.env` included) with
- * the checkout as the remote `owner` and `mainBranch` checked out, and copies the identity (`user.name`,
- * `user.email`) that git gives the checkout into the clone's own configuration. An existing clone is kept as it is.
+ * The factory's clone of `checkout` for the repository `name`: `{clone, created}`. It is a clone of the branch
+ * `mainBranch` alone (`--no-local --single-branch`: git sends what that branch's history and the tags in it need, and
+ * the other branches, a stash, the commits nothing refers to and the files that were ever staged and never committed
+ * stay in the checkout), with the checkout as the remote `owner` and `mainBranch` checked out. It copies the
+ * identity (`user.name`, `user.email`) that git gives the checkout into the clone's own configuration. An existing
+ * clone is kept as it is (`syncCloneMain` brings it up to date).
  */
 export function ensureClone({ home, checkout, name, mainBranch, env }) {
   const clone = repoLayout(home, name).clone;
   if (inspectClone({ clone, checkout, name, env })) return { clone, created: false };
   requireBranch(checkout, mainBranch, env);
   mkdirSync(path.dirname(clone), { recursive: true });
-  gitOk(["clone", "--no-hardlinks", "--origin", OWNER_REMOTE, "--branch", mainBranch, "--", checkout, clone], { cwd: path.dirname(clone), env });
+  // the one place that names the branch short: `--branch` takes a branch before a tag of the same name
+  gitOk(["--no-optional-locks", "clone", "--no-local", "--single-branch", "--origin", OWNER_REMOTE, "--branch", mainBranch, "--", checkout, clone], { cwd: path.dirname(clone), env });
   for (const key of ["user.name", "user.email"]) {
     const found = gitRead(["config", "--get", key], { cwd: checkout, env });
     const value = found.stdout.replace(/\n$/, "");
     if (found.status === 0 && value !== "") gitOk(["config", "--local", key, value], { cwd: clone, env });
   }
   return { clone, created: true };
+}
+
+/**
+ * Brings the main branch of the clone, and the clone's working tree (where no agent works: the conductor reads its
+ * configuration there), up to the checkout's: it fetches `refs/heads/<main>` from `owner` into
+ * `refs/remotes/owner/<main>` without tags and fast-forwards the clone's `<main>` with `merge --ff-only`. Returns
+ * `{changed, from, to}`; `changed` is false when the clone is up to date. A clone main that cannot fast-forward (it has
+ * a commit the checkout lacks, or the checkout's main was rewritten), or a clone that is not on `<main>`, is a
+ * FactoryError, and so is a working tree that the fast-forward would overwrite. With `dryRun` nothing is written, and
+ * the refusals that can be known without fetching are still made: the clone's commit is looked for in the checkout.
+ */
+export function syncCloneMain({ clone, checkout, main, env, dryRun = false }) {
+  const ref = `refs/heads/${main}`;
+  const target = gitReadOk(["rev-parse", "--verify", `${ref}^{commit}`], { cwd: checkout, env });
+  if (!hasRef(clone, ref, { env })) throw new FactoryError(`the clone ${clone} has no branch "${main}"`, { hint: "remove the clone and run factory init again" });
+  const current = gitReadOk(["rev-parse", "--verify", `${ref}^{commit}`], { cwd: clone, env });
+  if (current === target) return { changed: false, from: current, to: target };
+  const known = gitRead(["cat-file", "-e", `${current}^{commit}`], { cwd: checkout, env }).status === 0;
+  if (!known || gitRead(["merge-base", "--is-ancestor", current, target], { cwd: checkout, env }).status !== 0) {
+    throw new FactoryError(`the clone's ${main} (${current.slice(0, 12)}) cannot be fast-forwarded to the checkout's (${target.slice(0, 12)}): it has commits the checkout's lacks, or the checkout's was rewritten`, {
+      hint: `look at git -C ${clone} log ${OWNER_REMOTE}/${main}..${main}; if nothing in the clone is needed, remove ${clone} and run factory init again`,
+    });
+  }
+  const head = gitRead(["symbolic-ref", "--quiet", "HEAD"], { cwd: clone, env }).stdout.trim();
+  if (head !== ref) {
+    throw new FactoryError(`the clone is on ${head === "" ? "a detached HEAD" : head.replace(/^refs\/heads\//, "")}, not on ${main}`, { hint: `git -C ${clone} checkout ${main}` });
+  }
+  if (!dryRun) {
+    gitOk(["fetch", "--no-tags", "--", OWNER_REMOTE, `+${ref}:refs/remotes/${OWNER_REMOTE}/${main}`], { cwd: clone, env });
+    try {
+      gitOk(["merge", "--ff-only", "--quiet", `refs/remotes/${OWNER_REMOTE}/${main}`], { cwd: clone, env });
+    } catch (error) {
+      if (!(error instanceof GitError)) throw error;
+      throw new FactoryError(`the clone's ${main} could not be fast-forwarded: ${error.message}`, { hint: `clear what is in the way in ${clone}, then run factory init again` });
+    }
+  }
+  return { changed: true, from: current, to: target };
 }
 
 /** `["key=value", ...]` as `[[key, value], ...]`; an item without a key and an `=` is a UsageError. */
@@ -163,10 +209,20 @@ function parseSets(sets) {
 
 /**
  * The folder to create for the stage folder `rel` of the checkout `top`, or null when it exists. A path that
- * cannot be a folder (a file in the way), or that would be made outside the checkout through a link, is a FactoryError.
+ * cannot be a folder (a file in the way), that would be made outside the checkout through a link, or that is in one
+ * of the repository's git folders (`gitFolders`) however it is spelled or reached, is a FactoryError.
  */
-function planStageFolder(top, key, rel) {
+function planStageFolder(top, key, rel, gitFolders) {
   const dir = path.join(top, ...rel.split("/"));
+  const real = realPathOfNearest(dir);
+  for (const gitFolder of gitFolders) {
+    for (let ancestor = real; ; ancestor = path.dirname(ancestor)) {
+      if (sameFolder(ancestor, gitFolder)) {
+        throw new FactoryError(`stages.${key} (${rel}) is in the repository's git folder ${gitFolder}`, { hint: "name a folder in the working tree" });
+      }
+      if (path.dirname(ancestor) === ancestor) break;
+    }
+  }
   let stat = null;
   try {
     stat = lstatSync(dir);
@@ -179,7 +235,7 @@ function planStageFolder(top, key, rel) {
     if (!statSync(dir).isDirectory()) throw new FactoryError(`${rel} is not a folder (stages.${key})`);
     return null;
   }
-  const inside = path.relative(top, realPathOfNearest(dir));
+  const inside = path.relative(top, real);
   if (inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) {
     throw new FactoryError(`stages.${key} (${rel}) leaves the checkout: a link on its way points outside it`, { hint: "name a folder inside the checkout" });
   }
@@ -211,7 +267,7 @@ function workingTreeFile(top, file) {
  */
 function requireSameCommittedConfig({ top, main, env }) {
   const onDisk = workingTreeFile(top, COMMITTED_CONFIG);
-  const onMain = fileAt({ dir: top, rev: main, file: COMMITTED_CONFIG, env });
+  const onMain = fileAt({ dir: top, rev: `refs/heads/${main}`, file: COMMITTED_CONFIG, env });
   if (onDisk === null && onMain === null) return;
   const problem =
     onMain === null
@@ -227,13 +283,14 @@ function requireSameCommittedConfig({ top, main, env }) {
 }
 
 /**
- * Whether the checkout lacks the remote `factory`, and a FactoryError when it has one that does not point at `clone`
- * (the remote is the owner's to change: it stays as it is, with the command that would change it in the hint).
+ * The state of the checkout's remote `factory`, as `{missing, tagOpt}`: whether it is absent, and whether its
+ * `tagOpt` is `--no-tags` (the clone's tags are not the owner's to fetch). A remote that does not point at `clone` is a
+ * FactoryError (the remote is the owner's to change: it stays as it is, with the command that would change it in the hint).
  */
-function factoryRemoteMissing({ top, clone, env }) {
+function factoryRemoteState({ top, clone, env }) {
   const args = ["config", "--local", "--get", `remote.${FACTORY_REMOTE}.url`];
   const result = gitRead(args, { cwd: top, env });
-  if (result.status === 1) return true;
+  if (result.status === 1) return { missing: true, tagOpt: false };
   if (result.status !== 0) throw new GitError(args, result);
   const url = result.stdout.replace(/\n$/, "");
   if (!path.isAbsolute(url) || !sameFolder(url, clone)) {
@@ -241,7 +298,8 @@ function factoryRemoteMissing({ top, clone, env }) {
       hint: `if that is a mistake: git -C ${top} remote set-url ${FACTORY_REMOTE} ${clone}`,
     });
   }
-  return false;
+  const tagOpt = gitRead(["config", "--local", "--get", `remote.${FACTORY_REMOTE}.tagOpt`], { cwd: top, env });
+  return { missing: false, tagOpt: tagOpt.status === 0 && tagOpt.stdout.trim() === "--no-tags" };
 }
 
 /**
@@ -311,8 +369,10 @@ function resolveRepository({ home, checkout, name, mainBranch, env }) {
  * `trunk` unless given or already registered). `sets` is a list of `key=value` changes to its configuration.
  *
  * It works out everything it will do and refuses before it writes anything (the data directory, the checkout's
- * name, branch and remote, the configuration), then, in this order: clones the checkout, makes the branch
- * factory/next at the main branch in the clone, adds the remote `factory` to the checkout, writes the configuration
+ * name, branch and remote, the configuration, the stage folders), then, in this order: clones the checkout (a clone
+ * that exists is brought up to the checkout's main with `syncCloneMain`), makes the branch factory/next at the main
+ * branch in the clone, adds the remote `factory` to the checkout (with `--no-tags`; a remote that lacks it gets
+ * `remote.factory.tagOpt` set), writes the configuration
  * (unless the repository commits one, which governs), writes `repo.json`, and creates the stage folders the
  * checkout lacks. A step that is done already is not done again, so a second call changes nothing and a call after a
  * crash finishes the work. `dryRun` returns the same `actions` and performs none of them.
@@ -328,12 +388,13 @@ export function register({ home, checkout, name, mainBranch, sets = [], dryRun =
   requireSameCommittedConfig({ top, main, env });
 
   const cloneExists = inspectClone({ clone: layout.clone, checkout: top, name: repoName, env });
+  const sync = cloneExists ? syncCloneMain({ clone: layout.clone, checkout: top, main, env, dryRun: true }) : { changed: false };
   const nextMissing = !cloneExists || !hasRef(layout.clone, `refs/heads/${NEXT_BRANCH}`, { env });
-  if (cloneExists && nextMissing && !hasRef(layout.clone, `refs/remotes/${OWNER_REMOTE}/${main}`, { env })) {
+  if (cloneExists && nextMissing && !sync.changed && !hasRef(layout.clone, `refs/remotes/${OWNER_REMOTE}/${main}`, { env })) {
     throw new FactoryError(`the clone ${layout.clone} has no ${OWNER_REMOTE}/${main} to make ${NEXT_BRANCH} from`, { hint: `run git -C ${layout.clone} fetch ${OWNER_REMOTE}` });
   }
 
-  const remoteMissing = factoryRemoteMissing({ top, clone: layout.clone, env });
+  const remote = factoryRemoteState({ top, clone: layout.clone, env });
   const { config, write: writeConfig } = planConfig({ home, name: repoName, top, layout, sets: pairs });
 
   const info = {
@@ -344,20 +405,27 @@ export function register({ home, checkout, name, mainBranch, sets = [], dryRun =
     registeredAt: stored?.registered ? stored.registeredAt : now().toISOString(),
     registered: true,
   };
+  const gitFolders = gitDirs(top, { env });
   const stageFolders = [...new Map(Object.entries(config.stages).map(([key, rel]) => [rel, key]))]
-    .map(([rel, key]) => [rel, planStageFolder(top, key, rel)])
+    .map(([rel, key]) => [rel, planStageFolder(top, key, rel, gitFolders)])
     .filter(([, dir]) => dir !== null);
 
   const steps = [];
   const step = (text, run) => steps.push({ text, run });
   if (!cloneExists) {
     step(`clone ${top} into ${layout.clone}`, () => ensureClone({ home, checkout: top, name: repoName, mainBranch: main, env }));
+  } else if (sync.changed) {
+    step(`update the clone's ${main} from ${sync.from.slice(0, 12)} to ${sync.to.slice(0, 12)} (fetch ${OWNER_REMOTE}, merge --ff-only)`, () =>
+      syncCloneMain({ clone: layout.clone, checkout: top, main, env }),
+    );
   }
   if (nextMissing) {
     step(`create branch ${NEXT_BRANCH} at ${main}`, () => gitOk(["branch", "--no-track", NEXT_BRANCH, `refs/remotes/${OWNER_REMOTE}/${main}`], { cwd: layout.clone, env }));
   }
-  if (remoteMissing) {
-    step(`add the remote ${FACTORY_REMOTE} (${layout.clone}) to the checkout`, () => gitOk(["remote", "add", FACTORY_REMOTE, layout.clone], { cwd: top, env }));
+  if (remote.missing) {
+    step(`add the remote ${FACTORY_REMOTE} (${layout.clone}) to the checkout`, () => gitOk(["remote", "add", "--no-tags", "--", FACTORY_REMOTE, layout.clone], { cwd: top, env }));
+  } else if (!remote.tagOpt) {
+    step(`set remote.${FACTORY_REMOTE}.tagOpt to --no-tags in the checkout`, () => gitOk(["config", "--local", "--", `remote.${FACTORY_REMOTE}.tagOpt`, "--no-tags"], { cwd: top, env }));
   }
   if (writeConfig !== null) step(writeConfig, () => writeJsonAtomic(layout.config, config));
   if (!isDeepStrictEqual(stored, info)) step(`write ${layout.repoJson}`, () => writeJsonAtomic(layout.repoJson, info));

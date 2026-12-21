@@ -288,6 +288,17 @@ const positiveNumber = leaf((value) => typeof value === "number" && Number.isFin
 const minutes = leaf(isPositiveInteger, "must be a positive integer (minutes)");
 const ceiling = leaf((value) => typeof value === "number" && value > 0 && value <= 1, "must be above 0 and at most 1");
 const relativePath = leaf(isRelativePathInside, "must be a relative path inside the repository");
+/**
+ * A stage folder is one that `factory init` creates in the owner's checkout, so it may not be in the repository's own
+ * data: no `.git` segment, in any letter case (a case-folding file system reads `.GIT` as `.git`). That a path leads
+ * there through a link is `factory init`'s check.
+ */
+const stagePath = (value, at, problems) => {
+  relativePath(value, at, problems);
+  if (isRelativePathInside(value) && value.split("/").some((segment) => segment.toLowerCase() === ".git")) {
+    problems.push(`${at}: must not go through a .git folder`);
+  }
+};
 const modelName = leaf(isText, "must be a model name");
 const effort = leaf((value) => EFFORTS.includes(value), `must be one of ${EFFORTS.join(", ")}`);
 
@@ -360,7 +371,7 @@ const GLOBAL_SHAPE = {
 
 const REPO_SHAPE = {
   name: leaf((value) => typeof value === "string" && REPO_NAME.test(value), "must be lowercase letters, digits, dots, dashes and underscores"),
-  stages: shaped({ intake: relativePath, plans: relativePath, ongoing: relativePath, finished: relativePath, archive: relativePath }),
+  stages: shaped({ intake: stagePath, plans: stagePath, ongoing: stagePath, finished: stagePath, archive: stagePath }),
   evidence: relativePath,
   rules: listOf(relativePath),
   setup: listOf(command),

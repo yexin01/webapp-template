@@ -6,7 +6,7 @@ import test from "node:test";
 import { FactoryError } from "../lib/cli.mjs";
 import { addWorktree, gitOk, hasRef, headOf } from "../lib/git.mjs";
 import { repoLayout } from "../lib/paths.mjs";
-import { ensureClone, findRepo, listRepos } from "../lib/repos.mjs";
+import { ensureClone, findRepo, listRepos, syncCloneMain } from "../lib/repos.mjs";
 import { readJson, writeJsonAtomic } from "../lib/store.mjs";
 import { commitAll, gitEnv } from "./helpers/git.mjs";
 import { FIXED_ISO, makeCheckout, registerFixture } from "./helpers/repo.mjs";
@@ -121,6 +121,8 @@ test("ensureClone clones the checkout once, with no hard links, on the main bran
   assert.equal(gitOk(["rev-parse", "--abbrev-ref", "HEAD"], { cwd: first.clone, env }), "main");
   assert.equal(existsSync(path.join(first.clone, ".env")), false);
   assert.equal(gitOk(["remote"], { cwd: first.clone, env }), "owner");
+  const refs = gitOk(["for-each-ref", "--format=%(refname)"], { cwd: first.clone, env }).split("\n").filter((ref) => ref !== "refs/remotes/owner/HEAD"); // owner/HEAD depends on the version of git
+  assert.deepEqual(refs.sort(), ["refs/heads/main", "refs/remotes/owner/main"], "the other branch did not come along");
   assert.deepEqual(ensureClone({ home, checkout, name: "app", mainBranch: "main", env }), { clone: first.clone, created: false });
   assert.equal(hasRef(first.clone, "refs/heads/factory/next", { env }), false, "ensureClone does not make factory/next");
   const objects = readdirSync(path.join(first.clone, ".git", "objects"), { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
@@ -147,4 +149,38 @@ test("ensureClone refuses a main branch the checkout does not have, before it cl
   const home = path.join(root, "factory-home");
   assert.throws(() => ensureClone({ home, checkout, name: "app", mainBranch: "nope", env }), (error) => error instanceof FactoryError && /no branch "nope"/.test(error.message));
   assert.equal(existsSync(home), false);
+});
+
+test("syncCloneMain is a no-op for a clone that is up to date, and a dry run says what it would do without doing it", (t) => {
+  const { root, checkout } = makeCheckout(t);
+  const home = path.join(root, "factory-home");
+  const { clone } = ensureClone({ home, checkout, name: "app", mainBranch: "main", env });
+  const first = headOf(checkout, { env });
+  assert.deepEqual(syncCloneMain({ clone, checkout, main: "main", env }), { changed: false, from: first, to: first });
+
+  writeFileSync(path.join(checkout, "later.txt"), "later\n");
+  const second = commitAll(checkout, "add later.txt");
+  const refs = () => gitOk(["for-each-ref", "--format=%(refname) %(objectname)"], { cwd: clone, env });
+  const before = refs();
+  assert.deepEqual(syncCloneMain({ clone, checkout, main: "main", env, dryRun: true }), { changed: true, from: first, to: second });
+  assert.equal(refs(), before, "a dry run fetches nothing");
+  assert.equal(existsSync(path.join(clone, "later.txt")), false);
+
+  assert.deepEqual(syncCloneMain({ clone, checkout, main: "main", env }), { changed: true, from: first, to: second });
+  assert.equal(headOf(clone, { env }), second);
+  assert.equal(gitOk(["rev-parse", "refs/remotes/owner/main"], { cwd: clone, env }), second);
+  assert.equal(existsSync(path.join(clone, "later.txt")), true, "the working tree follows");
+  assert.deepEqual(syncCloneMain({ clone, checkout, main: "main", env }), { changed: false, from: second, to: second });
+});
+
+test("syncCloneMain refuses a clone main with a commit the checkout lacks, in a dry run too", (t) => {
+  const { root, checkout } = makeCheckout(t);
+  const home = path.join(root, "factory-home");
+  const { clone } = ensureClone({ home, checkout, name: "app", mainBranch: "main", env });
+  gitOk(["commit", "--quiet", "--allow-empty", "--message", "made in the clone"], { cwd: clone, env });
+  writeFileSync(path.join(checkout, "later.txt"), "later\n");
+  commitAll(checkout, "add later.txt");
+  for (const dryRun of [true, false]) {
+    assert.throws(() => syncCloneMain({ clone, checkout, main: "main", env, dryRun }), (error) => error instanceof FactoryError && /fast-forward/.test(error.message), `dryRun ${dryRun}`);
+  }
 });
