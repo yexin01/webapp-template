@@ -17,7 +17,7 @@ Each integration has a mode in `.env`:
 |---|---|---|---|
 | `BILLING_MODE` | `mock`, `sandbox` | `mock`, `sandbox` | `live` |
 | `EMAIL_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:resend -->
-| `LLM_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` |
+| `LLM_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:llm -->
 | `ANALYTICS_MODE`, `ERROR_REPORTING_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` |
 
 Preview and production must set each of them explicitly. Clerk has no mode: it is always on outside tests, and the placeholder keys from `.env.example` mean "not configured". Startup validation also pairs keys with modes: live keys outside production, or test keys in production, prevent the API from starting. Results obtained with `mock` never prove connectivity (spec TEST-04).
@@ -40,7 +40,7 @@ Status in this repository on 2026-12-11. Nothing has been run against a real pro
 | Supabase | Migrations and the login role on Supabase's PostgreSQL image (`pnpm test:supabase`, needs Docker). A hosted project (pooler user routing `app_login.<project-ref>`, TLS, hosted extensions) | image: `local`. Hosted: `NOT VERIFIED` | `pnpm db:migrate --allow-remote`, `pnpm db:api-login --allow-remote`, then `pnpm check:setup` against the hosted project |
 | PostHog | Event allowlist, property scrubbing, pending-event buffer, flush after the response, wire contents (`test_posthog_analytics.py`, `test_telemetry_wire.py`, `apps/web/src/lib/analytics*.test.*`). Real delivery | `mocked`. Delivery `NOT RUN` | `pnpm check:setup --send-test-events` |
 | Sentry | Scrubbing, tags, throttle, flush, trace sampling, wire contents (`test_sentry_tracing.py`, `test_telemetry_wire.py`, `apps/web/src/sentry-*.test.ts`). Real delivery and source-map upload | `mocked`. Delivery and upload `NOT RUN` | `pnpm check:setup --send-test-events`; a build with the three Sentry build variables |
-| LLM provider | Adapter and limits against loopback stubs. Real model-metadata call | `mocked`. Call `NOT RUN` | `pnpm check:setup` (read only) |
+| LLM provider | Adapter and limits against loopback stubs. Real model-metadata call | `mocked`. Call `NOT RUN` | `pnpm check:setup` (read only) | <!-- pack:llm -->
 | Resend | Settings, message limits, the sandbox recipient rule, the adapter's requests, retries and refusals against a stub transport, the mock, and the check (`apps/api/tests/unit/test_email.py`, `tests/integration/test_email_check.py`). A real domain read and send | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (reads the domain), then `pnpm check:setup --send-test-events` (one email to `delivered@resend.dev`) | <!-- pack:resend -->
 | Vercel | Packaging and routing of the root `vercel.json` with the pinned CLI, no deployment (`pnpm test:vercel-build`) | `local`. The platform: `NOT VERIFIED` | A preview deployment you authorize ([deployment.md](deployment.md#verify-the-first-preview)) |
 
@@ -67,7 +67,7 @@ After filling in `.env` and running `pnpm dev`, sign in and open `/integrations`
 | Clerk | Checks that the secret key, the publishable key and `CLERK_JWT_KEY` belong to one Clerk instance (their key sets share a key: `GET /v1/jwks` on the Backend API, `<issuer>/.well-known/jwks.json`), failing with `clerk_instances_differ`, `clerk_jwt_key_foreign` or `clerk_keys_missing`, then reads your organization memberships from the Clerk Backend API (your session token was already verified). The key-set comparison is NOT VERIFIED against a Clerk instance | None |
 | Stripe | Retrieves both Pro prices and checks they are active, recurring monthly and yearly, in one currency, in the right mode, and on the product `STRIPE_PRODUCT_PRO` (it names the product of a price that is on another one). Lists one page of subscriptions and fails (`permission_denied`) when the key may not read them: every synchronization would fail. It does not test write access to Subscriptions, which ending a deleted user's subscription needs; its PASS text says so. Reads the Customer Portal configuration and fails (`portal_mismatch`) when it does not match [what the template expects](#stripe) | None |
 | Resend | Reads the account's domains and fails when the domain of `EMAIL_FROM` is missing (`domain_missing`), not verified (`domain_not_verified`), not allowed to send (`sending_disabled`), or `resend.dev` (`testing_domain`). A key with sending access only cannot read them, and the result says so. Then sends one email to `delivered@resend.dev` and shows Resend's ID of it | One email to Resend's test inbox: it reaches no person and counts toward the quota. `pnpm check:setup` sends it only with `--send-test-events` | <!-- pack:resend -->
-| LLM provider | Retrieves the model's metadata (no tokens generated) | None; counts toward the LLM check limits |
+| LLM provider | Retrieves the model's metadata (no tokens generated) | None; counts toward the LLM check limits | <!-- pack:llm -->
 | PostHog | Sends the allowlisted event `integration_test_sent` and flushes it | One event in your project |
 | Sentry | Sends a synthetic `IntegrationTestError` and flushes it | One issue in your project |
 
@@ -83,7 +83,8 @@ Diagnostics are an operator tool:
 - Set `DIAGNOSTICS_OPERATOR_IDS` to your Clerk user IDs. With `APP_ENV=local` and no operators listed, any signed-in user may use them. Everyone else gets "not available".
 - They are off in production unless `DIAGNOSTICS_ENABLED=true`.
 - Checks are rate-limited (`DIAGNOSTICS_RUNS_PER_USER_PER_MINUTE`, `DIAGNOSTICS_RUNS_GLOBAL_PER_DAY`). The shared daily budget answers `429` with code `BUDGET_EXCEEDED`, the per-user limit `429` with `RATE_LIMITED`; both carry `Retry-After`.
-- The header link, the home-page button and the dashboard LLM card show only for a user the API lets use diagnostics. The web app asks `GET /api/v1/diagnostics/access`, which answers any signed-in caller with `{"available": true|false}`, writes no audit entry, and keeps a customer's browser console clean.
+- The header link and the home-page button show only for a user the API lets use diagnostics. The web app asks `GET /api/v1/diagnostics/access`, which answers any signed-in caller with `{"available": true|false}`, writes no audit entry, and keeps a customer's browser console clean.
+  The dashboard's LLM card follows the same rule. <!-- pack:llm -->
 
 ### `pnpm verify:sandbox`
 
@@ -339,6 +340,7 @@ Enable "Prevent storing of IP addresses" in both projects ([data-inventory.md](d
 | No source maps in Sentry | No `SENTRY_AUTH_TOKEN` in the Vercel build environment | Set the three variables there |
 | An error event is missing | The instance was frozen before the flush finished (`telemetry_flush_incomplete` in the logs) | See [operations.md](operations.md#incident-response) |
 
+<!-- pack:llm:start -->
 ## LLM provider
 
 A connectivity check only (`POST /api/v1/llm/check`): API `apps/api/app/modules/llm`, web `apps/web/src/features/llm`. The provider is not prescribed (DEC-006). Steps: [setup.md](setup.md#llm-provider).
@@ -355,6 +357,7 @@ The check retrieves the model's metadata and generates no tokens. With `LLM_MODE
 
 It is an operator tool, like the Integrations page, and for the same reason: every account would spend one daily budget (`LLM_CHECKS_GLOBAL_PER_DAY`). `POST /api/v1/llm/check` follows the [diagnostics policy](#the-integrations-page): a caller who may not use diagnostics gets the `404` the diagnostics routes give, and the refused call uses no limit. That includes every caller in production while `DIAGNOSTICS_ENABLED` is not `true`. The dashboard card appears for the same callers.
 
+<!-- pack:llm:end -->
 <!-- pack:resend:start -->
 ## Resend
 

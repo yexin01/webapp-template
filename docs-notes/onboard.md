@@ -3,7 +3,7 @@
 Branch `arch/onboard`, on top of `apix`, `db` and `stripe`. Scope: what a person who just cloned the template runs first, plus a one-command health check.
 Code: `scripts/` (dev, check-setup, build-check, check-doc-links, init-template, `scripts/lib/*`, `scripts/tests/*`, `scripts/templates/adopter/*`), `apps/api/app/doctor.py` and `cli.py`,
 `.env.example` (two values and a comment), `package.json` (five scripts). Documentation files are yours; this file says what they need. Evidence is `mocked` or `local`; nothing here
-was run against Clerk, Stripe, PostHog, Sentry or an LLM provider.
+was run against Clerk, Stripe, PostHog, Sentry or any other provider.
 
 ## What changed
 
@@ -50,7 +50,8 @@ added: it would have to be kept in step with `SYNC_EVENT_TYPES`).
   and the `DomainError` mapping are the page's own; `Container.probes` exposes the assembled list), and prints `PASS / FAIL / SKIPPED / SENT` per integration with the page's summaries, then an **evidence block** (spec section 20: date,
   commit, `APP_ENV`, command, providers contacted, test events sent, per-integration mode `local / mocked / sandbox / live`, outcome, status `PASS / FAIL / NOT VERIFIED`, limitations), then **"Manual steps still needed"**.
   Refuses `APP_ENV=production` (exit 2). Exit 1 if a check failed. No audit rows or rate limits (like `reconcile` and `job`). Probe-library log records (a failed connection names its host) are not printed.
-- Without `--send-test-events` the container gets `NoopAnalytics` and `NoopErrorReporter`, so even the LLM check's `llm_check_run` event stays local, and PostHog and Sentry are reported as skipped ("Not sent: run ... to send one ...").
+- Without `--send-test-events` the container gets `NoopAnalytics` and `NoopErrorReporter`, so every event stays local, and PostHog and Sentry are reported as skipped ("Not sent: run ... to send one ...").
+  Even the LLM check's `llm_check_run` event. <!-- pack:llm -->
   With it, one PostHog event and one Sentry issue go to the sandbox projects (only for integrations in sandbox mode).
 - **Clerk row**: the command line has no session, so the identity probe (a membership read for a synthetic user) can only show that the secret key was accepted; its PASS text says "no session token was verified" instead of the page's
   "Session token verified". It does **not** detect a publishable/secret key from different instances (a 404 for the synthetic user is read as zero memberships): that is the Clerk key-pair check of the config briefing, not built here.
@@ -58,7 +59,8 @@ added: it would have to be kept in step with `SYNC_EVENT_TYPES`).
   **It is not called `pnpm doctor`**: pnpm 9.15 has a built-in `pnpm doctor` ("Checks for known common issues") that takes precedence over a script of that name. I ran it with a `doctor` script present: it silently ran the built-in
   (`pnpm run doctor` ran the script). A trap, so the name is `check:setup`, like `check:placeholders`.
 - Manual steps are derived from what was skipped or failed and from what no API can check: database not up; Clerk keys (placeholder) or the Clerk dashboard items (Organizations, authorized parties, membership webhook, and the
-  sign-in run of "Run all server checks"); Stripe mock (`pnpm setup:stripe`) or the dashboard-only portal and retry settings and webhook endpoints; LLM mode and spending limit; PostHog and Sentry (optional, and confirm the test events).
+  sign-in run of "Run all server checks"); Stripe mock (`pnpm setup:stripe`) or the dashboard-only portal and retry settings and webhook endpoints; PostHog and Sentry (optional, and confirm the test events).
+  And the LLM mode and spending limit. <!-- pack:llm -->
 
 ### 4. The adopter's repository (`docs-dx-template-material-in-adopter-repo`)
 
@@ -91,9 +93,11 @@ added: it would have to be kept in step with `SYNC_EVENT_TYPES`).
 
 1. Create a free Clerk development instance, enable Organizations, paste the two keys into `.env`. `pnpm dev` stops until you do (it says so); `pnpm check:setup` lists it while the placeholders remain.
 2. For local Stripe webhooks: install the Stripe CLI (https://docs.stripe.com/stripe-cli). No `stripe login` and no secret copying are needed: `pnpm dev` passes the sandbox key to the CLI as `STRIPE_API_KEY`.
-3. Everything else is listed by `pnpm check:setup` itself (Stripe sandbox and dashboard-only settings, LLM key and spending limit, PostHog, Sentry, the Clerk dashboard items).
+3. Everything else is listed by `pnpm check:setup` itself (Stripe sandbox and dashboard-only settings, PostHog, Sentry, the Clerk dashboard items).
+   And the LLM key and spending limit. <!-- pack:llm -->
 4. `pnpm check:setup --send-test-events` creates one PostHog event and one Sentry issue in the sandbox projects; run it only with the owner's go-ahead. Plain `pnpm check:setup` contacts the providers that are in
-   sandbox mode (Clerk membership read, Stripe prices and portal read, LLM model metadata), nothing in mock or disabled mode.
+   sandbox mode (Clerk membership read, Stripe prices and portal read), nothing in mock or disabled mode.
+   With the LLM in sandbox mode, its model metadata too. <!-- pack:llm -->
 
 ## Documentation changes needed
 

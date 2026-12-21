@@ -87,7 +87,7 @@ def _dsn_password(match: re.Match[str]) -> str:
 _PATTERNS: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
     (re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{6,}"), REDACTED),  # Stripe and Clerk keys
     (re.compile(r"\bwhsec_[A-Za-z0-9+/=]{6,}"), REDACTED),  # webhook secrets
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}"), REDACTED),  # common LLM API key shape
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}"), REDACTED),  # the sk- key shape several providers use
     # A JWT ([\w-] is [A-Za-z0-9_-]): tried once per run of token characters, from its first "eyJ".
     (
         re.compile(

@@ -8,8 +8,11 @@ from pathlib import Path
 import pytest
 
 from app.kernel.infrastructure.config import ConfigError, database_url_problem
+from app.kernel.infrastructure.db import REQUEST_THREADS
 from app.modules.identity.settings import clerk_issuer_from_publishable_key
+from app.settings import MIN_WAITER_PLACES
 from tests.conftest import make_settings
+from tests.unit.test_thread_budget import reserved
 
 SECRET_MARKER = "sk_" + "live_SHOULDNEVERAPPEAR123"  # built at runtime to avoid tripping secret scanners
 
@@ -67,7 +70,7 @@ def test_production_rejects_mock_and_sandbox_modes() -> None:
         make_settings(app_env="production", app_base_url="https://app.example.com")
     message = str(excinfo.value)
     assert "BILLING_MODE=mock is not allowed" in message
-    assert "LLM_MODE=mock is not allowed" in message
+    assert "LLM_MODE=mock is not allowed" in message  # pack:llm
 
 
 def test_sandbox_billing_requires_prices_and_webhook_secret() -> None:
@@ -99,10 +102,11 @@ def test_the_request_pool_stays_well_below_the_request_threads() -> None:
     """Admitted scoped requests (one per request connection) plus threads waiting for a connection
     must fit in the request threads, or connection holders could find no thread to finish on. The
     threads that bounded external work may hold count too: with the default bounds and a worker pool
-    of 2, 40 - 15 - (4 + 4 + 8 + 1) leaves the minimum of 8 for connection waiters."""
-    settings = make_settings(database_pool_max_size=15, database_worker_pool_max_size=2)
-    assert settings.database_pool_max_size == 15
-    for size in (16, 28, 31):
+    of 2, the largest request pool leaves the minimum of 8 for connection waiters."""
+    largest = REQUEST_THREADS - MIN_WAITER_PLACES - reserved(2)
+    settings = make_settings(database_pool_max_size=largest, database_worker_pool_max_size=2)
+    assert settings.database_pool_max_size == largest
+    for size in (largest + 1, 28, 31):
         with pytest.raises(ConfigError) as excinfo:
             make_settings(database_pool_max_size=size, database_worker_pool_max_size=2)
         assert "DATABASE_POOL_MAX_SIZE" in str(excinfo.value)
@@ -119,12 +123,14 @@ def test_the_worker_pool_is_capped_below_the_request_threads() -> None:
 
 def test_both_pools_together_leave_request_threads_for_everything_else() -> None:
     """Billing synchronization holds a request thread in all but one worker connection, so a larger
-    worker pool leaves room for a smaller request pool: 40 - 7 - (4 + 4 + 8 + 9) = 8."""
+    worker pool leaves room for a smaller request pool: with a worker pool of 10, the largest leaves 8."""
     defaults = make_settings()
     assert defaults.database_pool_max_size + defaults.database_worker_pool_max_size <= 30
-    assert make_settings(database_pool_max_size=7, database_worker_pool_max_size=10).database_pool_max_size == 7
+    largest = REQUEST_THREADS - MIN_WAITER_PLACES - reserved(10)
+    settings = make_settings(database_pool_max_size=largest, database_worker_pool_max_size=10)
+    assert settings.database_pool_max_size == largest
     with pytest.raises(ConfigError, match="DATABASE_POOL_MAX_SIZE, DATABASE_WORKER_POOL_MAX_SIZE"):
-        make_settings(database_pool_max_size=8, database_worker_pool_max_size=10)
+        make_settings(database_pool_max_size=largest + 1, database_worker_pool_max_size=10)
     with pytest.raises(ConfigError) as excinfo:
         make_settings(database_pool_max_size=21, database_worker_pool_max_size=10)
     message = str(excinfo.value)
@@ -524,10 +530,15 @@ def test_standard_log_levels_are_accepted_in_any_case(level: str) -> None:
 
 
 def test_empty_values_mean_unset() -> None:
-    settings = make_settings(clerk_jwt_key="", clerk_webhook_signing_secret="  ", llm_api_key="", sentry_dsn="")
+    settings = make_settings(
+        clerk_jwt_key="",
+        clerk_webhook_signing_secret="  ",
+        llm_api_key="",  # pack:llm
+        sentry_dsn="",
+    )
     assert settings.clerk_jwt_key is None
     assert settings.clerk_webhook_signing_secret is None
-    assert settings.llm_api_key is None
+    assert settings.llm_api_key is None  # pack:llm
     assert settings.sentry_dsn is None
 
 

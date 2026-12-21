@@ -36,7 +36,7 @@ const PASSTHROUGH = [
   "WEBHOOK_VUS",
   "DUPLICATES",
   "EVENTS_PER_CUSTOMER",
-  "INCLUDE_LLM",
+  "INCLUDE_LLM", // pack:llm
   "LABEL",
 ];
 const USERS_FILE_IN_CONTAINER = "/secrets/perf-users.json";

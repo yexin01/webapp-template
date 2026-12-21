@@ -83,7 +83,9 @@ Sources: vercel.com/docs/services (updated 2026-08-10), /docs/services/config-re
 
 Under B (this baseline), the web service's server processes hold the API's secrets because the platform injects every project
 variable into both services: `DATABASE_URL` (the `app_login` transaction pooler string), `STRIPE_SECRET_KEY`,
-`STRIPE_WEBHOOK_SECRET`, `CLERK_WEBHOOK_SIGNING_SECRET`, `LLM_API_KEY`, `CRON_SECRET`; and the API function gets the web
+`STRIPE_WEBHOOK_SECRET`, `CLERK_WEBHOOK_SIGNING_SECRET`,
+`LLM_API_KEY`, <!-- pack:llm -->
+`CRON_SECRET`; and the API function gets the web
 build's `SENTRY_AUTH_TOKEN`. FE-02 ("the web app holds no server secrets") and ADR-0001 therefore hold **in the code** (the web
 app reads only its own variables; `loadEnvFiles` filters the repository-root `.env`) **but not at the environment level**.
 The comment at `apps/web/next.config.ts:15-17` ("API secrets ... never enter it") is true only for the root `.env` filter; on

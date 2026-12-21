@@ -75,7 +75,7 @@ class DiagnosticsService:
         try:
             self._rate_limiter.hit("diagnostics:global", self._global, _DAY)
         except RateLimitedError as exc:
-            # A budget every account shares, not the caller's own limit: the code says which, as the LLM check's does.
+            # A budget every account shares, not the caller's own limit: the code says which.
             raise BudgetExceededError(exc.retry_after_seconds) from exc
         try:
             result = self._check(ctx, key, probe)

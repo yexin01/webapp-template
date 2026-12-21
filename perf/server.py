@@ -15,8 +15,8 @@ Degradation knobs for PERF-07 (all default off, so other scenarios are unchanged
 
 - ``--db-latency-ms N``: every API-to-PostgreSQL round trip goes through a
   loopback proxy that adds N ms (N/2 each way), like a remote database.
-- ``--provider-latency-ms N``: the mocked identity directory, Stripe API, and
-  LLM provider wait N ms before every call.
+- ``--provider-latency-ms N``: every mocked provider (the identity directory,
+  the Stripe API, and the like) waits N ms before every call.
 - ``--telemetry``: the real PostHog and Sentry SDKs run, pointed at a
   loopback sink on this machine. Nothing leaves the machine.
 
@@ -67,7 +67,7 @@ from app.modules.billing.adapters.fakes import InMemoryBillingProvider  # noqa: 
 from app.modules.billing.domain import PlanKey, SubscriptionSnapshot, SubscriptionStatus  # noqa: E402
 from app.modules.identity.adapters.fakes import StaticMembershipDirectory  # noqa: E402
 from app.modules.identity.domain import ExternalMembership  # noqa: E402
-from app.modules.llm.adapters import MockLLMProvider  # noqa: E402
+from app.modules.llm.adapters import MockLLMProvider  # noqa: E402  # pack:llm
 from app.settings import load_settings  # noqa: E402
 
 ADMIN_URL = os.environ.get("PERF_ADMIN_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54329/app")
@@ -341,13 +341,16 @@ def build_app(
         stripe_price_pro_monthly=PRICE_MONTHLY,
         stripe_price_pro_yearly=PRICE_YEARLY,
         stripe_webhook_secret=WEBHOOK_SECRET,
+        # pack:llm:start
         llm_mode="mock",
-        # Generous limits so the LLM and write classes measure latency, not the rate limiter.
+        # Generous limits so the LLM class measures latency, not the rate limiter.
         llm_checks_per_user_per_minute=600,
         llm_checks_global_per_day=100_000,
         # The LLM check is an operator tool, so the synthetic users are operators: the llm_check class measures
         # the check, not a 404.
         diagnostics_operator_ids=[user_id(i) for i in range(users)],
+        # pack:llm:end
+        # Generous, so the write class measures latency, not the rate limiter.
         writes_per_user_per_minute=600,
         log_level="WARNING",
         **pools,
@@ -377,10 +380,14 @@ def build_app(
         "verifier": TokenTable(users),
         "directory": directory,
         "billing_provider": billing,
-        "llm_provider": MockLLMProvider(),
+        "llm_provider": MockLLMProvider(),  # pack:llm
     }
     if provider_latency_ms > 0:
-        for name in ("directory", "billing_provider", "llm_provider"):
+        for name in (
+            "directory",
+            "billing_provider",
+            "llm_provider",  # pack:llm
+        ):
             overrides[name] = Delayed(overrides[name], provider_latency_ms)
     if telemetry_port is None:
         overrides["analytics"] = NoopAnalytics()

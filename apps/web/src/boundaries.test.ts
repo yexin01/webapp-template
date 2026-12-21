@@ -153,7 +153,7 @@ describe("FE-02, ENV-03, and ENV-07 guards", { timeout: 30_000 }, () => {
     ["dynamic import of stripe", 'export const stripe = import("stripe");\n'],
     ["dynamic import of a scoped package", 'export const stripe = import("@stripe/stripe-js");\n'],
     ["dynamic import of a subpath", 'export const pg = import("pg/lib/client");\n'],
-    ["require of an LLM SDK", 'export const sdk = require("openai");\n'],
+    ["require of an AI SDK", 'export const sdk = require("ai");\n'],
     ["destructuring process itself", "const { env } = process;\nexport const key = env.STRIPE_SECRET_KEY;\n"],
     ["aliasing process", "const p = process;\nexport const key = p.env.STRIPE_SECRET_KEY;\n"],
     ["Reflect.get on process", 'export const key = Reflect.get(process, "env").STRIPE_SECRET_KEY;\n'],

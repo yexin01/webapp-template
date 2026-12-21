@@ -167,7 +167,7 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
 ) -> None:
     h = make_harness({"writes_per_user_per_minute": 1, "diagnostics_operator_ids": "user_a"})
     headers = h.login("user_a")
-    assert h.client.post("/api/v1/llm/check", headers=headers).status_code == 200
+    assert h.client.post("/api/v1/llm/check", headers=headers).status_code == 200  # pack:llm
     assert h.client.post("/api/v1/billing/portal", headers=headers).status_code == 409  # no billing account yet
     assert h.client.post("/api/v1/billing/sync", headers=headers).status_code == 200
     assert h.client.post("/api/v1/diagnostics/integrations/database/check", headers=headers).status_code == 200
@@ -178,7 +178,13 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
         key.split(":")[0]
         for (key,) in superuser_query(h.database_url, "SELECT bucket_key FROM app.rate_limit_counters")
     }
-    assert {"llm", "billing-sync", "diagnostics", "writes"} <= kinds  # the others counted under their own keys
+    # The others counted under their own keys.
+    assert {
+        "llm",  # pack:llm
+        "billing-sync",
+        "diagnostics",
+        "writes",
+    } <= kinds
 
 
 # -- Which routes carry the limit ---------------------------------------------------------------
@@ -188,7 +194,7 @@ NOT_COUNTED = {
     ("POST", "/api/v1/billing/checkout"): "its own limit: CHECKOUTS_PER_USER_PER_HOUR",
     ("POST", "/api/v1/billing/portal"): "its own limit: PORTAL_SESSIONS_PER_USER_PER_HOUR",
     ("POST", "/api/v1/billing/sync"): "its own limit: BILLING_SYNCS_PER_USER_PER_HOUR",
-    ("POST", "/api/v1/llm/check"): "its own limit: LLM_CHECKS_PER_USER_PER_MINUTE",
+    ("POST", "/api/v1/llm/check"): "its own limit: LLM_CHECKS_PER_USER_PER_MINUTE",  # pack:llm
     ("POST", "/api/v1/diagnostics/integrations/{key}/check"): "its own limit: DIAGNOSTICS_RUNS_PER_USER_PER_MINUTE",
     ("POST", "/api/v1/webhooks/stripe"): "signature on the raw body, no user",
     ("POST", "/api/v1/webhooks/clerk"): "signature on the raw body, no user",

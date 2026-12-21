@@ -39,7 +39,7 @@ PREVIEW: dict[str, Any] = {
     "clerk_secret_key": "sk_test_only_abcdefghijklmnop",
     "billing_mode": "mock",
     "email_mode": "mock",  # pack:resend
-    "llm_mode": "mock",
+    "llm_mode": "mock",  # pack:llm
     "analytics_mode": "disabled",
     "error_reporting_mode": "disabled",
 }
@@ -61,9 +61,11 @@ PRODUCTION: dict[str, Any] = {
     "resend_api_key": "re_" + "k" * 30,
     "email_from": "Example <noreply@example.com>",
     # pack:resend:end
+    # pack:llm:start
     "llm_mode": "live",
     "llm_api_key": "llm-" + "k" * 30,
     "llm_model": "test-model",
+    # pack:llm:end
 }
 
 
@@ -274,7 +276,7 @@ def test_live_billing_needs_the_pro_product_as_a_stripe_product_id(product: Any)
     [
         "billing_mode",
         "email_mode",  # pack:resend
-        "llm_mode",
+        "llm_mode",  # pack:llm
         "analytics_mode",
         "error_reporting_mode",
     ],
@@ -292,7 +294,7 @@ def test_local_development_falls_back_to_default_modes() -> None:
         app_env="local",
         billing_mode=...,
         email_mode=...,  # pack:resend
-        llm_mode=...,
+        llm_mode=...,  # pack:llm
         analytics_mode=...,
         error_reporting_mode=...,
     )

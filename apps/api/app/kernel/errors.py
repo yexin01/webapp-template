@@ -90,7 +90,7 @@ class RateLimitedError(DomainError):
 
 
 class BudgetExceededError(RateLimitedError):
-    """A shared spending budget is used up (LLM-02, LLM-06), as opposed to the caller's own limit."""
+    """A budget that every caller shares is used up, as opposed to the caller's own limit."""
 
     code = "BUDGET_EXCEEDED"
     default_message = "The usage budget for this feature is used up. Try again later."

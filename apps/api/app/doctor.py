@@ -54,7 +54,7 @@ from app.modules.diagnostics.service import run_probe
 from app.modules.email.module import describe as describe_email  # pack:resend
 from app.modules.identity.module import clerk_not_configured
 from app.modules.identity.module import describe as describe_identity
-from app.modules.llm.module import describe as describe_llm
+from app.modules.llm.module import describe as describe_llm  # pack:llm
 from app.settings import Settings, load_settings
 
 # One user for every command-line run: no row in the database, no account at any provider.
@@ -120,7 +120,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_identity(settings),
         describe_billing(settings),
         describe_email(settings),  # pack:resend
-        describe_llm(settings),
+        describe_llm(settings),  # pack:llm
         describe_analytics(settings),
         describe_error_reporting(settings),
     ]
@@ -300,6 +300,7 @@ def manual_steps(
             "environment needs the endpoint <your-api-host>/api/v1/webhooks/stripe (payload format Snapshot) and its "
             "own signing secret in STRIPE_WEBHOOK_SECRET."
         )
+    # pack:llm:start
     if mode(IntegrationKey.LLM) is IntegrationMode.MOCK:
         steps.append(
             "LLM provider: set LLM_MODE=sandbox, LLM_PROVIDER, LLM_API_KEY and LLM_MODEL in .env, and set a spending "
@@ -307,6 +308,7 @@ def manual_steps(
         )
     elif mode(IntegrationKey.LLM) is not None:
         steps.append("LLM provider: set a spending limit at the provider (not checkable by API).")
+    # pack:llm:end
     # pack:resend:start
     email_mode = mode(IntegrationKey.EMAIL)
     if email_mode is IntegrationMode.MOCK:
@@ -605,8 +607,8 @@ def diagnose(env_file: str | None, send_test_events: bool, out: TextIO | None = 
     """Load the settings, build the container, and run ``run_diagnose``.
 
     Exit status 0 when no check failed, 1 when one did or the configuration is invalid, 2 when refused.
-    Without ``send_test_events`` the container gets no-op PostHog and Sentry adapters, so even the LLM check's
-    own analytics event stays local.
+    Without ``send_test_events`` the container gets no-op PostHog and Sentry adapters, so no check sends an
+    analytics event or an error report.
     """
     out, err = out or sys.stdout, err or sys.stderr
     try:

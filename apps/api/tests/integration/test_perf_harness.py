@@ -159,6 +159,7 @@ def _deliver_all(perf_server: ModuleType, client: TestClient, customers: list[st
         return Counter(pool.map(deliver, range(EVENTS * COPIES)))
 
 
+# pack:llm:start
 @pytest.mark.db
 def test_the_llm_check_class_of_the_load_test_gets_its_200(
     perf_server: ModuleType, harness: tuple[TestClient, Any]
@@ -169,6 +170,7 @@ def test_the_llm_check_class_of_the_load_test_gets_its_200(
     assert client.post("/api/v1/llm/check", headers={"Authorization": f"Bearer {token}"}).status_code == 200
 
 
+# pack:llm:end
 def test_the_telemetry_variants_settings_load_with_both_sdks_in_sandbox_mode_on_the_sinks_port(
     perf_server: ModuleType,
 ) -> None:

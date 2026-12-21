@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing";
 import { IntegrationsPanel } from "@/features/integrations";
-import { LlmCheck } from "@/features/llm";
+import { LlmCheck } from "@/features/llm"; // pack:llm
 import { ProjectsPanel } from "@/features/projects";
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
@@ -22,7 +22,7 @@ const api = vi.hoisted(() => ({
   listProjects: vi.fn(),
   createProject: vi.fn(),
   deleteProject: vi.fn(),
-  llmCheck: vi.fn(),
+  llmCheck: vi.fn(), // pack:llm
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
   entitlement: vi.fn(),
@@ -109,6 +109,7 @@ const signedOut = new ApiError(401, "UNAUTHENTICATED", "Token expired.", null);
 const forbidden = new ApiError(403, "FORBIDDEN", "You may not do this.", null);
 const needsPro = new ApiError(403, "ENTITLEMENT_REQUIRED", "This feature requires the Pro plan.", null);
 
+// pack:llm:start
 const connected: Schemas["LLMCheck"] = {
   ok: true,
   provider: "mock",
@@ -117,12 +118,13 @@ const connected: Schemas["LLMCheck"] = {
   error_code: null,
 };
 
+// pack:llm:end
 const report: Schemas["IntegrationsReport"] = {
   environment: "local",
   integrations: [
     { key: "database", name: "PostgreSQL", mode: "local", details: ["Local server"] },
     { key: "billing", name: "Stripe", mode: "sandbox", details: ["Pro prices configured: monthly, yearly"] },
-    { key: "llm", name: "LLM provider", mode: "mock", details: ["Mock provider"] },
+    { key: "identity", name: "Clerk", mode: "mock", details: ["Not configured"] },
   ],
 };
 const checkResult = (
@@ -169,7 +171,7 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async (_orgId: string | null, name: string) => project("p9", name));
   api.deleteProject.mockReset().mockResolvedValue(undefined);
-  api.llmCheck.mockReset().mockResolvedValue(connected);
+  api.llmCheck.mockReset().mockResolvedValue(connected); // pack:llm
   api.integrations.mockReset().mockResolvedValue(report);
   api.runIntegrationCheck
     .mockReset()
@@ -466,6 +468,7 @@ describe("projects panel", () => {
   });
 });
 
+// pack:llm:start
 describe("LLM check", () => {
   const ran = async () => {
     const { container } = render(<LlmCheck />);
@@ -539,6 +542,7 @@ describe("LLM check", () => {
   ]);
 });
 
+// pack:llm:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);
@@ -734,6 +738,7 @@ describe("workspace", () => {
         return container;
       },
     ],
+    // pack:llm:start
     [
       "an operator, who also sees the LLM check",
       async () => {
@@ -744,6 +749,7 @@ describe("workspace", () => {
         return container;
       },
     ],
+    // pack:llm:end
     [
       "the plan lookup failed",
       async () => {

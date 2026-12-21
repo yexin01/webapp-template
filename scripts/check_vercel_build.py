@@ -108,7 +108,7 @@ def registered_jobs(api_dir: Path) -> dict[str, str]:
         billing_mode="mock",
         stripe_price_pro_monthly="price_placeholder_monthly",
         stripe_price_pro_yearly="price_placeholder_yearly",
-        llm_mode="mock",
+        llm_mode="mock",  # pack:llm
         email_mode="mock",  # pack:resend
     )
     container = build_container(settings, billing_provider=InMemoryBillingProvider())

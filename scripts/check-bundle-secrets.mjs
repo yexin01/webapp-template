@@ -40,7 +40,7 @@ const SERVER_ONLY_NAMES = [
   "DATABASE_URL",
   "MIGRATION_DATABASE_URL",
   "API_DB_PASSWORD",
-  "LLM_API_KEY",
+  "LLM_API_KEY", // pack:llm
   "RESEND_API_KEY", // pack:resend
   "SENTRY_AUTH_TOKEN",
   "CRON_SECRET",
@@ -50,8 +50,10 @@ const SERVER_ONLY_NAMES = [
 const SECRET_PATTERNS = [
   /\b[sr]k_(?:live|test)_[A-Za-z0-9]{10,}/, // Stripe and Clerk secret / restricted keys
   /\bwhsec_[A-Za-z0-9+/=]{10,}/, // webhook signing secrets
+  // pack:llm:start
   /\bsk-ant-[A-Za-z0-9_-]{20,}/, // Anthropic API keys
   /\bsk-proj-[A-Za-z0-9_-]{20,}/, // OpenAI project keys
+  // pack:llm:end
   /\bsntrys_[A-Za-z0-9+/=_-]{20,}/, // Sentry auth tokens
   /\bph[xsar]_[A-Za-z0-9]{20,}/, // PostHog personal, secret and OAuth keys (the public project token is phc_)
   /postgres(?:ql)?:\/\/[^\s"']+:[^\s"'@]+@/, // database URLs with a password
@@ -223,7 +225,7 @@ function selfTest() {
     mkdirSync(pagesDir, { recursive: true });
     const token = (length) => randomBytes(length).toString("hex").slice(0, length);
     const cronSecret = token(40);
-    const llmKey = `${token(16)} # ${token(16)}`;
+    const dbPassword = `${token(16)} # ${token(16)}`;
     const databaseUrl = token(24);
     const webhookSecret = `${token(16)}#${token(16)}`;
     const migrationPassword = token(24);
@@ -231,13 +233,13 @@ function selfTest() {
     const publicKey = ["-----BEGIN PUBLIC KEY-----", token(64), token(64), token(40), "-----END PUBLIC KEY-----"];
     const envText = [
       `export CRON_SECRET=${cronSecret}   # set by the operator`,
-      `LLM_API_KEY="${llmKey}"`,
+      `API_DB_PASSWORD="${dbPassword}"`,
       `DATABASE_URL=${databaseUrl}   `,
       `CLERK_WEBHOOK_SIGNING_SECRET=${webhookSecret}`,
     ].join("\n");
     const planted = {
       "value of CRON_SECRET": cronSecret,
-      "value of LLM_API_KEY": llmKey,
+      "value of API_DB_PASSWORD": dbPassword,
       "value of DATABASE_URL": databaseUrl,
       // Unquoted with "#": python-dotenv keeps all of it, dotenv and Node only the part before "#".
       "value of CLERK_WEBHOOK_SIGNING_SECRET": webhookSecret,
@@ -248,8 +250,10 @@ function selfTest() {
       "value of DATABASE_URL ": encodedPassword,
       // A bundle holds a PEM on one line with escaped breaks (or on several, in prerendered output).
       "value of CLERK_JWT_KEY": publicKey.join("\n"),
+      // pack:llm:start
       "sk-ant-": `sk-${"ant"}-api03-${token(40)}`,
       "sk-proj-": `sk-${"proj"}-${token(40)}`,
+      // pack:llm:end
       sntrys_: `${"sntrys"}_${token(40)}`,
       "ph[xsar]_": `${"phx"}_${token(40)}`,
       "[sr]k_": `${"sk"}_${"live"}_${token(24)}`,

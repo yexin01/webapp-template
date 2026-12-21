@@ -35,7 +35,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S8 | Optional: create a Supabase project and copy its two pooler strings | A hosted database | [Supabase](#supabase-optional-hosted-database) |
 | S9 | Create a PostHog project; copy the project token; enable "Discard client IP data" | `NEXT_PUBLIC_POSTHOG_KEY` | [PostHog](#posthog) |
 | S10 | Create the Sentry project(s); copy the DSNs; enable "Prevent storing of IP addresses" | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` | [Sentry](#sentry) |
-| S11 | Set `LLM_MODE=disabled`, or create a provider key with a spending limit | `LLM_*` | [LLM provider](#llm-provider) |
+| S11 | Set `LLM_MODE=disabled`, or create a provider key with a spending limit | `LLM_*` | [LLM provider](#llm-provider) | <!-- pack:llm -->
 | S13 | Optional: create a Resend account, verify your sending domain, and create an API key | `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_MODE=sandbox` | [Resend](#resend) | <!-- pack:resend -->
 
 ### Needed to deploy
@@ -324,6 +324,7 @@ Error monitoring, optional.
 
 Source maps upload only from a build with Sentry's build variables, which is a Vercel setting ([deployment.md](deployment.md#variables-which-service-reads-what)).
 
+<!-- pack:llm:start -->
 ### LLM provider
 
 A connectivity check only, optional.
@@ -331,6 +332,7 @@ A connectivity check only, optional.
 1. **[YOU S11]** Choose. With no LLM, set `LLM_MODE=disabled`: it needs no key, is valid in every environment, and the check answers "not configured". Otherwise create an API key at the provider and **set a spending limit there**, then set `LLM_PROVIDER` (`anthropic` or `openai`), `LLM_API_KEY`, `LLM_MODEL` (a model ID your key can use), and `LLM_MODE=sandbox`.
 2. Check: `pnpm check:setup` retrieves the model's metadata and generates no tokens.
 
+<!-- pack:llm:end -->
 <!-- pack:resend:start -->
 ### Resend
 

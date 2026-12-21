@@ -3,12 +3,12 @@
 import { useOrganization } from "@clerk/nextjs";
 
 import { PlanBadge } from "@/features/billing";
-import { LlmCheck } from "@/features/llm";
+import { LlmCheck } from "@/features/llm"; // pack:llm
 import { ProjectsPanel } from "@/features/projects";
 import { useApi } from "@/lib/api/use-api";
 import { useActiveTenant } from "@/lib/use-active-tenant";
 import { useResource } from "@/lib/use-resource";
-import { OperatorOnly } from "@/ui/operator-only";
+import { OperatorOnly } from "@/ui/operator-only"; // pack:llm
 import { ErrorState, LoadingState } from "@/ui/state-views";
 
 /**
@@ -41,9 +41,11 @@ export function Workspace() {
         {plan && <PlanBadge plan={plan} />}
       </div>
       <ProjectsPanel />
+      {/* pack:llm:start */}
       <OperatorOnly>
         <LlmCheck />
       </OperatorOnly>
+      {/* pack:llm:end */}
     </div>
   );
 }

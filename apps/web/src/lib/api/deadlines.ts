@@ -8,7 +8,7 @@ export const REQUEST_TIMEOUT_MS = 30_000;
 
 /**
  * Calls the API answers only after reaching an external provider (Stripe,
- * the LLM, integration checks), each bounded by its own server-side timeout.
+ * integration checks, any other), each bounded by its own server-side timeout.
  */
 export const PROVIDER_TIMEOUT_MS = 90_000;
 

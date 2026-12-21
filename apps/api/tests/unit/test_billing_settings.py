@@ -1,4 +1,4 @@
-"""Billing and LLM configuration: the Pro product and the bounds that protect shared capacity."""
+"""Billing configuration: the Pro product and the bounds that protect shared capacity."""
 
 from __future__ import annotations
 
@@ -37,11 +37,6 @@ def test_the_worker_pool_keeps_a_connection_beside_billing_synchronization() -> 
     with pytest.raises((ConfigError, ValueError)):
         make_settings(database_worker_pool_max_size=1)
     assert make_settings(database_worker_pool_max_size=2).database_worker_pool_max_size == 2
-
-
-def test_llm_concurrency_stays_well_below_the_server_threads() -> None:
-    with pytest.raises((ConfigError, ValueError)):
-        make_settings(llm_max_concurrent_checks=17)
 
 
 @pytest.mark.parametrize("value", [0, 17])

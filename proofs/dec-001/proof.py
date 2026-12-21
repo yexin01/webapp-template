@@ -3,7 +3,7 @@
 ``run.sh`` calls these subcommands in order. Every credential is generated for
 the run and is test-only. Nothing contacts Vercel, Clerk, Stripe, or any other
 provider: the Clerk Backend API URL points at a closed loopback port, and
-billing and LLM are mocked.
+billing and the other integrations are mocked or turned off.
 
     env         write a proof-only .env (RSA key pair, webhook and cron secrets)
     db          create and migrate a dedicated local database
@@ -158,7 +158,7 @@ def cmd_env(args: argparse.Namespace) -> None:
         "CLERK_API_URL": "http://127.0.0.1:9",  # closed port: organization lookups cannot leave the machine
         "BILLING_MODE": "mock",
         "STRIPE_WEBHOOK_SECRET": proof["webhook_secret"],
-        "LLM_MODE": "mock",
+        "LLM_MODE": "mock",  # pack:llm
         "EMAIL_MODE": "mock",  # pack:resend
         "ANALYTICS_MODE": "disabled",
         "ERROR_REPORTING_MODE": "disabled",
@@ -321,7 +321,7 @@ def registered_jobs() -> dict[str, str]:
         billing_mode="mock",
         stripe_price_pro_monthly="price_placeholder_monthly",
         stripe_price_pro_yearly="price_placeholder_yearly",
-        llm_mode="mock",
+        llm_mode="mock",  # pack:llm
         email_mode="mock",  # pack:resend
     )
     container = build_container(settings, billing_provider=InMemoryBillingProvider())

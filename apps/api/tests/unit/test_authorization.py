@@ -25,12 +25,19 @@ from app.kernel.errors import ForbiddenError, NotFoundError
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE
 from app.modules.identity.domain import is_valid_external_org_id, role_from_external
-from app.modules.llm.domain import LLM_CHECK
+from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ
 
 USER = uuid.uuid4()
 ORG = uuid.uuid4()
-ALL = (PROJECT_READ, PROJECT_CREATE, PROJECT_DELETE, BILLING_MANAGE, PRO_FEATURE_USE, LLM_CHECK)
+ALL = (
+    PROJECT_READ,
+    PROJECT_CREATE,
+    PROJECT_DELETE,
+    BILLING_MANAGE,
+    PRO_FEATURE_USE,
+    LLM_CHECK,  # pack:llm
+)
 
 
 def personal() -> TenantContext:

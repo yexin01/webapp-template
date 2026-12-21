@@ -8,7 +8,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 - **Resend** transactional email <!-- pack:resend -->
 - **PostHog** analytics
 - **Sentry** error monitoring
-- a provider-agnostic **LLM** connectivity check
+- a provider-agnostic **LLM** connectivity check <!-- pack:llm -->
 
 It is secure by default: every API operation is authorized on the server, tenants are isolated by the database as well as the application, and Pro access is granted only from verified Stripe data. Subscriptions belong to individuals: a user's Pro plan covers their own actions in every workspace they belong to and is never shared ([ADR-0002](dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)). A minimal UI exercises every integration, including an **Integrations** page (`/integrations`) that shows each service's mode and runs a live check against it.
 
@@ -117,7 +117,8 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 ## Repository map
 
 - `apps/web/`: the Next.js app. Routes in `src/app`, feature UI in `src/features/*`, presentational components in `src/ui`, infrastructure in `src/lib`.
-- `apps/api/`: the FastAPI app. A shared kernel (`app/kernel`) and feature modules (`app/modules/{identity,billing,projects,email,llm,diagnostics,mcp}`), each with domain, ports, service, adapters, routes and wiring. Tests in `tests/`.
+- `apps/api/`: the FastAPI app. A shared kernel (`app/kernel`) and feature modules (`app/modules/{identity,billing,projects,email,diagnostics,mcp}`), each with domain, ports, service, adapters, routes and wiring. Tests in `tests/`.
+  The LLM connectivity check is the module `app/modules/llm`. <!-- pack:llm -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.
 - `scripts/`: the commands behind the `pnpm` scripts.

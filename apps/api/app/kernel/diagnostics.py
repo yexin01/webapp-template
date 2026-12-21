@@ -27,7 +27,7 @@ class IntegrationKey(StrEnum):
     IDENTITY = "identity"
     BILLING = "billing"
     EMAIL = "email"  # pack:resend
-    LLM = "llm"
+    LLM = "llm"  # pack:llm
     ANALYTICS = "analytics"
     ERROR_REPORTING = "error_reporting"
 

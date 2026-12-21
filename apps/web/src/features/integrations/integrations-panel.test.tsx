@@ -46,7 +46,7 @@ const report: Schemas["IntegrationsReport"] = {
   integrations: [
     { key: "database", name: "PostgreSQL", mode: "local", details: ["Local server"] },
     { key: "billing", name: "Stripe", mode: "sandbox", details: ["Pro prices configured: monthly, yearly"] },
-    { key: "llm", name: "LLM provider", mode: "mock", details: ["Mock provider"] },
+    { key: "identity", name: "Clerk", mode: "mock", details: ["Not configured"] },
   ],
 };
 
@@ -107,7 +107,7 @@ describe("integrations panel", () => {
     render(<IntegrationsPanel />);
     expect(await screen.findByRole("heading", { name: "Stripe", level: 3 })).toBeInTheDocument();
     expect(within(card("Stripe")).getByText("Sandbox")).toBeInTheDocument();
-    expect(within(card("LLM provider")).getByText("Mock")).toBeInTheDocument();
+    expect(within(card("Clerk")).getByText("Mock")).toBeInTheDocument();
     expect(within(card("PostgreSQL")).getByText("Local server")).toBeInTheDocument();
     expect(screen.getByText("Environment: local")).toBeInTheDocument();
   });
@@ -123,16 +123,20 @@ describe("integrations panel", () => {
 
   it("labels skipped and unconfirmed outcomes honestly", async () => {
     api.runIntegrationCheck.mockImplementation(async (key) =>
-      key === "llm"
+      key === "identity"
         ? result(key, { mode: "mock", outcome: "skipped", summary: "Mock mode" })
         : result(key, { outcome: "sent", reference: "evt123" }),
     );
     render(<IntegrationsPanel />);
     await userEvent.click(await screen.findByRole("button", { name: "Run all server checks" }));
-    expect(await within(card("LLM provider")).findByText("Skipped")).toBeInTheDocument();
+    expect(await within(card("Clerk")).findByText("Skipped")).toBeInTheDocument();
     expect(within(card("Stripe")).getByText("Sent (unconfirmed)")).toBeInTheDocument();
     expect(within(card("Stripe")).getByText("evt123")).toBeInTheDocument();
-    expect(api.runIntegrationCheck.mock.calls.map(([key]) => key)).toEqual(["database", "billing", "llm"]);
+    expect(api.runIntegrationCheck.mock.calls.map(([key]) => key)).toEqual([
+      "database",
+      "billing",
+      "identity",
+    ]);
   });
 
   it("shows a per-card error without hiding other results", async () => {
@@ -228,7 +232,7 @@ describe("integrations panel running checks", () => {
     render(<IntegrationsPanel />);
     await userEvent.click(await screen.findByRole("button", { name: "Run all server checks" }));
     expect(screen.getByRole("button", { name: "Running checks…" })).toBeDisabled();
-    for (const name of ["PostgreSQL", "Stripe", "LLM provider"]) {
+    for (const name of ["PostgreSQL", "Stripe", "Clerk"]) {
       expect(screen.getByRole("button", { name: `Run check for ${name}` })).toBeDisabled();
     }
     // Sequential: the next check waits for this one.
@@ -236,7 +240,11 @@ describe("integrations panel running checks", () => {
 
     await act(async () => first.resolve(result("database")));
     await waitFor(() => expect(screen.getByRole("button", { name: "Run all server checks" })).toBeEnabled());
-    expect(api.runIntegrationCheck.mock.calls.map(([key]) => key)).toEqual(["database", "billing", "llm"]);
+    expect(api.runIntegrationCheck.mock.calls.map(([key]) => key)).toEqual([
+      "database",
+      "billing",
+      "identity",
+    ]);
   });
 
   it("starts one run for two clicks in one tick, on different buttons too", async () => {
@@ -333,8 +341,12 @@ describe("integrations panel running checks", () => {
       </StrictMode>,
     );
     await userEvent.click(await screen.findByRole("button", { name: "Run all server checks" }));
-    expect(await within(card("LLM provider")).findByText("llm ok")).toBeInTheDocument();
-    expect(api.runIntegrationCheck.mock.calls.map(([key]) => key)).toEqual(["database", "billing", "llm"]);
+    expect(await within(card("Clerk")).findByText("identity ok")).toBeInTheDocument();
+    expect(api.runIntegrationCheck.mock.calls.map(([key]) => key)).toEqual([
+      "database",
+      "billing",
+      "identity",
+    ]);
     expect(within(card("PostgreSQL")).getByText("database ok")).toBeInTheDocument();
     expect(within(card("Stripe")).getByText("billing ok")).toBeInTheDocument();
   });
@@ -375,7 +387,7 @@ describe("integrations panel running checks", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Run all server checks" }));
     expect(await within(card("Stripe")).findByRole("alert")).toHaveTextContent("Stripe is down.");
     expect(within(card("PostgreSQL")).getByText("database ok")).toBeInTheDocument();
-    expect(within(card("LLM provider")).getByText("llm ok")).toBeInTheDocument();
+    expect(within(card("Clerk")).getByText("identity ok")).toBeInTheDocument();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Run all server checks" })).toBeEnabled();
   });

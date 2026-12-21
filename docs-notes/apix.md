@@ -70,8 +70,9 @@ From `app.kernel`: the core only (routes also `app.kernel.http` and `request_con
 - A declared `Permission` must be evaluated (`authorize`/`is_allowed`) while the route runs; a request that completes
   without it answers 500 and rolls back (fail closed). Refusals are unchanged: the use case still decides inside its
   transaction and audits a denial (NT-07).
-- Projects, billing, LLM, diagnostics, `/me`, and the `pnpm new:module` routes template declare their routes. The OpenAPI
-  contract is unchanged (verified: `app.cli openapi` output is identical to `packages/contracts/openapi.json`).
+- Projects, billing, diagnostics, `/me`, and the `pnpm new:module` routes template declare their routes.
+  So do the LLM routes. <!-- pack:llm -->
+  The OpenAPI contract is unchanged (verified: `app.cli openapi` output is identical to `packages/contracts/openapi.json`).
 - Refuted: the claim that the manifest collected zero routes under FastAPI 0.143. It collects 22 routes (the handling of
   included routers is already in `_api_routes`); no manifest fix was needed.
 

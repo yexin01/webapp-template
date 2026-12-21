@@ -78,7 +78,21 @@ export const PACKS = [
     job: "LLM connectivity check",
     provider: "Anthropic or OpenAI",
     keys: "LLM_PROVIDER, LLM_API_KEY",
-    identifiers: /\bllm|anthropic|openai/i,
+    owns: [
+      "apps/api/app/modules/llm/",
+      "apps/api/tests/unit/test_llm_adapters.py",
+      "apps/api/tests/unit/test_llm_service.py",
+      "apps/api/tests/unit/test_llm_settings.py",
+      "apps/api/tests/integration/test_llm_access.py",
+      "apps/api/tests/integration/test_llm_disabled.py",
+      "apps/api/tests/integration/test_llm_limits.py",
+      "apps/web/src/features/llm/",
+    ],
+    // Every case runs with LLM_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["LLM_MODE"] }],
+    // `llm` at the start of a word or after an underscore (`build_llm`, `INCLUDE_LLM`), never inside one
+    // (`fullmatch`, `restoreAllMocks`), and the two providers by name.
+    identifiers: /(?<![a-z0-9])llm|anthropic|openai/i,
   }),
   pack({
     name: "mcp",

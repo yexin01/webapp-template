@@ -27,7 +27,6 @@ flowchart LR
   stripe[Stripe<br/>checkout, portal]
   posthog[PostHog]
   sentry[Sentry]
-  llm[LLM provider]
   cron[Vercel Cron]
 
   user -->|HTTPS| web
@@ -42,13 +41,13 @@ flowchart LR
   api -. allowlisted events .-> posthog
   web -. scrubbed errors .-> sentry
   api -. scrubbed errors .-> sentry
-  api -->|connectivity check| llm
   cron -->|"GET /api/v1/jobs/* + CRON_SECRET"| api
   agent -. OAuth consent .-> clerk
   agent -.->|"POST /api/v1/mcp + OAuth access token<br/>(off by default)"| api
 ```
 
 Email goes out through Resend, which the API calls from outbox handlers ([integrations.md](integrations.md#resend)). <!-- pack:resend -->
+The API calls an LLM provider, Anthropic or OpenAI, for the operators' connectivity check ([integrations.md](integrations.md#llm-provider)). <!-- pack:llm -->
 The browser never talks to the database or to Stripe with secret keys (FE-02, DEC-008). An MCP client (an AI agent) reaches the API only while `MCP_ENABLED=true`, with a Clerk OAuth access token issued for the API's MCP resource, never with a session token ([Adding an agent tool](#adding-an-agent-tool), DEC-016).
 
 ## Containers
@@ -70,7 +69,6 @@ flowchart TB
     identity[identity<br/>Clerk, membership mirror,<br/>tenant context]
     billing[billing<br/>Stripe, entitlements]
     projects[projects<br/>example resource]
-    llm[llm<br/>provider check]
     diagnostics[diagnostics<br/>operator checks]
     mcp[mcp<br/>agent tools, off by default]
   end
@@ -85,20 +83,18 @@ flowchart TB
   modules --> kernel
   identity -. AuthDeps .-> projects
   identity -. AuthDeps .-> billing
-  identity -. AuthDeps .-> llm
   identity -. AuthDeps .-> diagnostics
   billing -. probe .-> diagnostics
-  llm -. probe .-> diagnostics
-  diagnostics -. operator policy .-> llm
   identity -. AgentAuth .-> mcp
   projects -. agent tools .-> mcp
 ```
 
+The `llm` module, the operators' LLM connectivity check, takes `AuthDeps` and the operator policy, and contributes a probe to diagnostics. <!-- pack:llm -->
 Dotted arrows are contracts that the composition root passes in. No module imports another module for them:
 
 - **`AuthDeps`** (kernel contract, implemented by identity): FastAPI dependencies that authenticate the caller and resolve the personal or organization context.
 - **`IntegrationProbe`** (kernel contract): each module that owns an integration contributes a probe, and diagnostics receives the list.
-- **Operator policy:** `DiagnosticsService.may_use`, handed to the `llm` routes as a function. `POST /api/v1/llm/check` answers 404 to every caller it refuses, so the route and the Integrations page apply one policy.
+- **Operator policy:** `DiagnosticsService.may_use`, handed to the `llm` routes as a function. `POST /api/v1/llm/check` answers 404 to every caller it refuses, so the route and the Integrations page apply one policy. <!-- pack:llm -->
 - **Events:** modules publish to the outbox and subscribe to the event types they care about.
 - **`AgentAuth`** (kernel contract in `app/kernel/http/agent_tools.py`, implemented by identity): verifies an MCP client's Clerk OAuth access token and resolves the personal or organization context of an agent's call.
 - **Agent tools:** a module offers read-only operations to AI agents as `AgentTool`s in its `Contribution`, and the `mcp` module serves them ([Adding an agent tool](#adding-an-agent-tool)).
@@ -111,7 +107,7 @@ Dotted arrows are contracts that the composition root passes in. No module impor
 | `billing` | Customers, subscriptions, the entitlement matrix, price catalog, the open Checkout Session per user, Stripe | `/entitlement`, `/billing/*` (status, checkout, portal, sync), `/pro/insight`, `/webhooks/stripe` | `reconcile-billing` | publishes `billing.entitlement_changed`; handles `identity.user_deleted` |
 | `projects` | Example tenant-scoped resource; the generator's reference. Offers agents `list_projects` | `/projects`, `/orgs/{org_id}/projects` | — | publishes `projects.created` |
 | `email` | Sending email through Resend: the sender port, the adapter, the mock, the sandbox recipient rule, and the check. Other modules send through its `api.py` | — | — | — (features send from their own handlers) | <!-- pack:resend -->
-| `llm` | Provider-agnostic connectivity check with cost bounds, for operators | `/llm/check` | — | — |
+| `llm` | Provider-agnostic connectivity check with cost bounds, for operators | `/llm/check` | — | — | <!-- pack:llm -->
 | `diagnostics` | Operator-only integration report and checks, and the answer to "may I use them?" | `/diagnostics/*` (`/diagnostics/access` answers any signed-in caller) | — | — |
 | `mcp` | The MCP endpoint for AI agents (DEC-016): the protocol, the per-user limit, its own `list_organizations`, and the tools the other modules contribute. Built by the composition root after the modules, like diagnostics | `/mcp`, `/mcp/oauth-protected-resource`: mounted only while `MCP_ENABLED=true`, and not in the OpenAPI document | — | — |
 | kernel | Health, readiness, outbox, rate limits, idempotency keys, CSP violation reports | `/health`, `/ready`, `/jobs/{name}`, `/csp-reports` | `drain-outbox`, `prune-expired` | dispatches all |
@@ -225,13 +221,13 @@ A repository scopes every statement with `app/kernel/infrastructure/tenant_sql.p
 - A task or thread that a request started carries the request's context. A database block it runs after the request has ended is no part of the request, and runs as an ordinary transaction.
 - **Admission and threads.** A scoped request holds its connection across several threadpool hops and needs a thread for each. Each process runs blocking work on `REQUEST_THREADS` (40) threads, set explicitly at startup. To keep connection holders from starving behind threads that wait for a connection:
   - at most `DATABASE_POOL_MAX_SIZE` scoped requests are admitted at once (one gate per event loop; an ASGI server runs one per process), and the rest wait asynchronously, holding no thread. The token is verified before admission, so a bad token never takes a place. `release()` gives the place back, so a request waiting on Clerk for memberships never holds up other requests; its next block takes a place again, waiting at most `DATABASE_CONNECT_TIMEOUT_SECONDS` (then `503`);
-  - admission covers scoped requests, and MCP requests, which have a gate of their own of the same size because they hold no request scope. An MCP request keeps its place while the resolver waits on Clerk for memberships, so a slow Clerk delays only other MCP requests. Everything else that uses the API pool (unscoped routes such as checkout, the portal, LLM, and diagnostics) waits for a connection on a pool thread instead. A request that released and waits to be admitted again waits on its thread too, and counts against the same bound. At most `REQUEST_THREADS − DATABASE_POOL_MAX_SIZE` threads may wait at once; past that, the call fails at once with a 503 and holds no thread. So threads waiting for API connections plus admitted scoped requests never exceed `REQUEST_THREADS`, and a scoped holder always finds a thread for its next hop once running work finishes. Running work includes slow external calls, which hold threads too, so those calls must stay bounded by their own timeouts and concurrency limits;
+  - admission covers scoped requests, and MCP requests, which have a gate of their own of the same size because they hold no request scope. An MCP request keeps its place while the resolver waits on Clerk for memberships, so a slow Clerk delays only other MCP requests. Everything else that uses the API pool (unscoped routes such as checkout, the portal, and diagnostics) waits for a connection on a pool thread instead. A request that released and waits to be admitted again waits on its thread too, and counts against the same bound. At most `REQUEST_THREADS − DATABASE_POOL_MAX_SIZE` threads may wait at once; past that, the call fails at once with a 503 and holds no thread. So threads waiting for API connections plus admitted scoped requests never exceed `REQUEST_THREADS`, and a scoped holder always finds a thread for its next hop once running work finishes. Running work includes slow external calls, which hold threads too, so those calls must stay bounded by their own timeouts and concurrency limits;
   - the commit runs on its own thread limiter;
   - nested blocks inside a request transaction are refused.
 
   Under local stress with a 5-connection pool, this took the API from 3% failures and 55 s worst-case latency to no failures and a 1.6 s worst case.
 
-Routes that call external services use explicit short transactions instead: checkout, the portal, LLM, diagnostics, and webhooks.
+Routes that call external services use explicit short transactions instead, for example checkout, the portal, diagnostics, and webhooks.
 
 **Two pools per process.** `DATABASE_POOL_MAX_SIZE` serves `app_api` and `DATABASE_WORKER_POOL_MAX_SIZE` serves `app_worker`. A request holding an API connection that needs worker work (a rate-limit counter, a membership refresh) draws from the other pool, so the pools can never deadlock each other.
 
@@ -360,7 +356,7 @@ flowchart LR
 
 - Logs and error events carry the request ID and the internal user and organization UUIDs, never an identity provider's IDs (except the `actor_session` line, which names the impersonating actor when impersonation is allowed), emails, or names. The Sentry `user` field stays removed. URLs reach Sentry without those IDs too: a path segment shaped like a provider's ID (`user_…`, `org_…`, `cus_…`, `cs_test_…`) becomes `{id}` in a transaction name, span, breadcrumb or request URL, in both apps, and the URL of an API request that matched a route is the route's template. A request no route matched is named `unmatched` and keeps only its origin, in the API and, since 2026-12-16, in the web server (a request Next.js answered with its not-found page). Stack frames are sent relative to the repository, in the API and the web server: a frame's `filename` gets the same rewrite as its `abs_path`, and the deployed API's paths start with `apps/api/` as a checkout's do, so one Sentry code mapping serves both ([operations.md](operations.md#incident-response)). Patterns are redacted (email addresses in any script); free text is not recognized, so keep personal data and provider IDs out of exception messages and log arguments.
 - A request that queued an error or an analytics event hands a flush to a thread after its response, bounded to 2 s (`TELEMETRY_FLUSH_SECONDS`), so an instance that the platform freezes still sends it. It never changes the response and runs outside the request-thread budget. This relies on Fluid compute keeping the instance alive (NOT VERIFIED on Vercel). The sampled transaction of the request is enqueued after the flush and can be lost.
-- The browser sets no trace sampling rate, so the API samples a page's requests at `SENTRY_TRACES_SAMPLE_RATE`. No call to Clerk, Stripe, the LLM provider or PostHog carries a `sentry-trace` or `baggage` header: the API and the web server set an empty trace propagation list (`trace_propagation_targets`, `tracePropagationTargets`), and the browser's default is the page's own origin, so its `/api/v1` requests keep the trace. To trace into a service of your own, list its host.
+- The browser sets no trace sampling rate, so the API samples a page's requests at `SENTRY_TRACES_SAMPLE_RATE`. No call to a provider (Clerk, Stripe, PostHog, any other) carries a `sentry-trace` or `baggage` header: the API and the web server set an empty trace propagation list (`trace_propagation_targets`, `tracePropagationTargets`), and the browser's default is the page's own origin, so its `/api/v1` requests keep the trace. To trace into a service of your own, list its host.
 - The browser's analytics allowlist is enforced in `before_send`, so a direct SDK call cannot send another event or property; `posthog-js` may be imported only from `apps/web/src/lib/analytics.ts`, and only lazily, like the Sentry browser SDK (`lib/error-reporting.ts` loads `lib/sentry-browser.ts`, the SDK functions the browser calls, with `import()`, and starts it once per page): a visitor downloads an SDK only when its mode is enabled, and `src/sdk-loading.test.ts` fails a static import that would ship one to everyone, and an `import()` of a Sentry package, which would bundle all of it. The lint guard for the analytics import is on since 2026-12-16, when the owner had the ESLint wiring applied (`apps/web/eslint.guards.mjs`, loaded by `eslint.config.mjs`). A web error that follows a failed API call carries the request ID as the `request_id` tag, and the error state shows it to the user as `Reference: <request ID>`.
 - The browser reports violations of the web app's CSP, and of its report-only Trusted Types policy, to the API itself (`POST /api/v1/csp-reports`, public, `204`): one sanitized log line per report (the directive, the disposition, the blocked origin or keyword, the document's path), nothing stored, never forwarded to a third party, within a per-instance budget ([operations.md](operations.md#limits), [data-inventory.md](data-inventory.md)).
 - There is no first-party relay for Sentry or PostHog, because the vendors' rewrite recipes would forward the Clerk session cookie ([ADR-0004 §11](../dev-docs/adr/0004-cycle-1-adopted-decisions.md)). `docs/data-inventory.md` lists what is sent.
@@ -406,8 +402,10 @@ How a configuration is validated (ENV-09):
   - `useAction` (`src/ui/use-action.ts`) runs Create. It lives in `src/ui`, not `src/lib`, because it moves focus with `src/ui/use-focus-after-render.ts` and `lib` may not import `ui`.
   - `TextField` (`src/ui/text-field.tsx`) is the form's text input; `inputErrors(error, fields, main)` places a rejected submission's messages: the API's issue for a field next to it, any other issue in `FormError`, an input error without issues next to the main field. When it returns null, the error is shown with `ErrorState`.
 
-  The panel keeps its copy, its columns and its form. The LLM check and the integrations page wrap themselves in `PanelBoundary` too; the integrations page's boundary starts over with the signed-in user.
-- **Operator tools.** The header's Integrations link, the home page's check button, and the dashboard's LLM card render through `OperatorOnly`, which asks `GET /api/v1/diagnostics/access` once per page load for a signed-in user.
+  The panel keeps its copy, its columns and its form. The integrations page wraps itself in `PanelBoundary` too, and its boundary starts over with the signed-in user.
+  The LLM check wraps itself in `PanelBoundary` too. <!-- pack:llm -->
+- **Operator tools.** The header's Integrations link and the home page's check button render through `OperatorOnly`, which asks `GET /api/v1/diagnostics/access` once per page load for a signed-in user.
+  The dashboard's LLM card does too. <!-- pack:llm -->
 - **The server is the authority.** The UI renders the API's decisions (plan, role, entitlement, `can`) and never re-derives them.
 
 ## Adding a feature
@@ -497,7 +495,7 @@ API: keep personal data out of exception messages and log arguments (patterns ar
 - **Stateless API instances.** No module-level mutable state beyond lazily opened, thread-safe pools and SDK clients (ARCH-09). Fluid Compute may serve concurrent requests in one instance.
 - **Connections.** Each instance opens at most `DATABASE_POOL_MAX_SIZE + DATABASE_WORKER_POOL_MAX_SIZE` connections. With Supabase, use the transaction pooler: prepared statements are disabled for it, and client connections multiplex onto few server connections. Size the pools from your instance concurrency and the pooler's limits. `DATABASE_POOL_MAX_SIZE` is capped at 30, well below the 40 request threads, so admitted requests and threads waiting for a connection always fit.
 - **Round trips over raw speed.** Keep setup to one statement, prefer request scope for database-only routes, and stay within the query-count budget. Keyset pagination keeps list cost flat at any depth.
-- **Shared counters** (rate limits, LLM budget) live in PostgreSQL (DEC-011). Move them to a dedicated store only with an ADR, after measurement.
+- **Shared counters** (rate limits and daily budgets) live in PostgreSQL (DEC-011). Move them to a dedicated store only with an ADR, after measurement.
 - **Asynchronous work** goes through the outbox. It scales with `SKIP LOCKED` workers; if volume outgrows PostgreSQL, the dispatcher is the seam where a queue can replace it.
 - **No caching yet.** Adding a cache requires an ADR with its invalidation and consistency rules.
 - **Evidence.** Local PERF-01 to PERF-07 results are in `dev-docs/evidence/`. The run plan and targets worksheet for real environments is `perf/run-plan-template.md`.

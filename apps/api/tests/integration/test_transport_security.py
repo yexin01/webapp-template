@@ -174,20 +174,22 @@ def test_every_route_with_a_trailing_slash_answers_the_404_problem_of_an_unknown
 
 
 class Exploding:
-    """An LLM provider whose check raises what no route handles, so that the platform answers 500."""
+    """A membership directory whose read raises what no route handles, so that the platform answers 500."""
 
-    name = "boom"
-
-    def check(self) -> Any:
+    def list_user_memberships(self, external_user_id: str) -> Any:
         raise RuntimeError("the provider failed")
+
+
+# An organization the membership mirror does not hold: resolving it reads the directory.
+UNREAD_ORGANIZATION_PROJECTS = "/api/v1/orgs/org_unread/projects"
 
 
 @pytest.mark.db
 def test_a_500_for_an_unhandled_exception_carries_the_six_security_headers(
     make_harness: Callable[..., Harness],
 ) -> None:
-    h = make_harness({"diagnostics_operator_ids": OPERATOR}, llm_provider=Exploding())
-    response = h.client.post("/api/v1/llm/check", headers=h.login(OPERATOR))
+    h = make_harness(directory=Exploding())
+    response = h.client.get(UNREAD_ORGANIZATION_PROJECTS, headers=h.login(OPERATOR))
     assert response.status_code == 500, response.text[:200]
     assert response.json()["code"] == "INTERNAL_ERROR"
     assert_security_headers(response)
@@ -203,13 +205,13 @@ def test_a_500_for_an_unhandled_exception_carries_the_cors_headers_a_404_to_the_
 ) -> None:
     """The app's origin may read the 500 as it reads any other error; another origin gets no
     ``Access-Control-Allow-Origin`` (API-04, decided by the owner on 2026-12-16)."""
-    h = make_harness({"diagnostics_operator_ids": OPERATOR}, llm_provider=Exploding())
+    h = make_harness(directory=Exploding())
     app_origin = h.container.settings.app_base_url.rstrip("/")
     sent = {"app": app_origin}.get(origin or "", origin)
     headers = {"Origin": sent} if sent else {}
     another_error = h.client.get("/api/v1/does-not-exist", headers=headers)
     assert another_error.status_code == 404, another_error.text[:200]
-    response = h.client.post("/api/v1/llm/check", headers={**h.login(OPERATOR), **headers})
+    response = h.client.get(UNREAD_ORGANIZATION_PROJECTS, headers={**h.login(OPERATOR), **headers})
     assert response.status_code == 500, response.text[:200]
     assert response.json()["code"] == "INTERNAL_ERROR"
     assert {name: response.headers.get(name) for name in CORS_HEADERS} == {

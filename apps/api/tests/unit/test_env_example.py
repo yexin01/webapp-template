@@ -317,8 +317,8 @@ DRIFT = [
     ),
     (
         "a tag line missing",
-        replaced("# > apps=api kind=config need=mode scopes=all\nLLM_MODEL=", "LLM_MODEL="),
-        "LLM_MODEL: no tag line",
+        replaced(CRON, "CRON_SECRET="),
+        "CRON_SECRET: no tag line",
     ),
     (
         "a variable nothing reads",
@@ -390,9 +390,9 @@ def test_each_kind_of_drift_is_reported_by_name(edit: Callable[[str], str], expe
 
 
 def test_a_secret_the_bundle_scan_does_not_compare_is_reported() -> None:
-    found = problems(TEXT, scanned_names() - {"CRON_SECRET", "LLM_API_KEY"})
+    found = problems(TEXT, scanned_names() - {"CRON_SECRET", "CLERK_SECRET_KEY"})
     assert any("CRON_SECRET: tagged kind=secret. Add it to SERVER_ONLY_NAMES" in line for line in found), found
-    assert any("LLM_API_KEY: a secret setting. Add it to SERVER_ONLY_NAMES" in line for line in found), found
+    assert any("CLERK_SECRET_KEY: a secret setting. Add it to SERVER_ONLY_NAMES" in line for line in found), found
 
 
 def test_a_tag_may_name_the_pack_its_variable_belongs_to() -> None:

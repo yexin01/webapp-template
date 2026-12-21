@@ -61,7 +61,7 @@ const LABELS = {
   clerk: "Clerk",
   billing: "billing",
   email: "email", // pack:resend
-  llm: "LLM",
+  llm: "LLM", // pack:llm
   analytics: "analytics",
   errors: "error reporting",
 };
@@ -78,7 +78,7 @@ export function configuration(env) {
     clerk,
     billing: env.BILLING_MODE?.trim() || "mock",
     email: env.EMAIL_MODE?.trim() || "mock", // pack:resend
-    llm: env.LLM_MODE?.trim() || "mock",
+    llm: env.LLM_MODE?.trim() || "mock", // pack:llm
     analytics: env.ANALYTICS_MODE?.trim() || "disabled",
     errors: env.ERROR_REPORTING_MODE?.trim() || "disabled",
   };

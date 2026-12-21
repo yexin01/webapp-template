@@ -31,7 +31,13 @@ def _module_of(name: str) -> str | None:
 
 
 def test_modules_are_discovered() -> None:
-    assert {"billing", "diagnostics", "identity", "llm", "projects"} <= set(MODULES)
+    assert {
+        "billing",
+        "diagnostics",
+        "identity",
+        "llm",  # pack:llm
+        "projects",
+    } <= set(MODULES)
 
 
 def test_modules_use_each_other_only_through_their_api() -> None:

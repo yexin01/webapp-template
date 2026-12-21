@@ -39,7 +39,7 @@ from app.modules.billing.module import build_billing
 from app.modules.diagnostics.module import DiagnosticsModule
 from app.modules.identity.domain import UserDeleted
 from app.modules.identity.module import build_identity
-from app.modules.llm.domain import LLM_CHECK
+from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ, ProjectCreated
 from app.modules.projects.module import build_projects
 from app.settings import Settings
@@ -119,10 +119,11 @@ def names(handlers: EventHandlers, event_type: str) -> list[str]:
     return [name for name, _ in handlers.for_type(event_type)]
 
 
-class SecondLLMProbe:
-    """A probe for the integration the LLM module already probes: the diagnostics refuse two for one integration."""
+class SecondIdentityProbe:
+    """A probe for the integration the identity module already probes: the diagnostics refuse two for one
+    integration."""
 
-    info = IntegrationInfo(IntegrationKey.LLM, "Second", IntegrationMode.MOCK)
+    info = IntegrationInfo(IntegrationKey.IDENTITY, "Second", IntegrationMode.MOCK)
 
     def check(self, ctx: TenantContext) -> Verdict:  # pragma: no cover - startup stops first
         raise AssertionError("not run")
@@ -276,7 +277,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "billing",
             "email",  # pack:resend
             "projects",
-            "llm",
+            "llm",  # pack:llm
         } <= owners.keys()
         assert owners.keys().isdisjoint({"settings", "kernel", "closers"})
         # Every field holds a module but the platform's own, which the refusal of a field with no module skips.
@@ -358,10 +359,10 @@ def test_a_second_probe_for_one_integration_stops_startup_and_closes_the_contain
 ) -> None:
     """The diagnostics are built at startup so that a duplicate probe fails there (ARCH-18), and then nothing that
     composition opened stays open."""
-    closed = also_contribute(monkeypatch, "build_projects", probes=[SecondLLMProbe()])
+    closed = also_contribute(monkeypatch, "build_projects", probes=[SecondIdentityProbe()])
     note_diagnostics_close(monkeypatch, closed)
     note_database_close(monkeypatch, closed)
-    with pytest.raises(ValueError, match="Duplicate integration probe keys: llm"):
+    with pytest.raises(ValueError, match="Duplicate integration probe keys: identity"):
         build_container(make_settings())
     assert closed == ["build_projects", "database"]
 
@@ -488,7 +489,7 @@ BUILDERS = [
     "build_billing",
     "build_email",  # pack:resend
     "build_projects",
-    "build_llm",
+    "build_llm",  # pack:llm
 ]
 
 
@@ -1012,13 +1013,22 @@ def test_the_refusal_names_each_method_of_a_route_and_only_the_permission_no_mod
     )
 
 
-@pytest.mark.parametrize("requirement", [PROJECT_READ, LLM_CHECK, Access.OWN_ACCOUNT, Access.ANY_MEMBER])
+@pytest.mark.parametrize(
+    "requirement",
+    [
+        PROJECT_READ,
+        LLM_CHECK,  # pack:llm
+        Access.OWN_ACCOUNT,
+        Access.ANY_MEMBER,
+    ],
+)
 def test_a_route_that_declares_a_registered_permission_or_an_access_kind_starts(
     monkeypatch: pytest.MonkeyPatch, requirement: Permission | Access
 ) -> None:
-    """Another module's permission included: registered is registered, whichever module uses it."""
+    """Another module's permission included (the identity module's route declares the projects module's): registered
+    is registered, whichever module uses it."""
     path = "/orgs/{org_id}/declaring-probe" if requirement is Access.ANY_MEMBER else "/declaring-probe"
-    also_contribute(monkeypatch, "build_projects", routers=[router_declaring(requirement, path)])
+    also_contribute(monkeypatch, "build_identity", routers=[router_declaring(requirement, path)])
     build_container(make_settings()).close()
 
 
@@ -1092,7 +1102,14 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
     from tests.architecture.test_modules import _domain_members
 
     registered = registered_permissions()
-    assert {PROJECT_READ, PROJECT_CREATE, PROJECT_DELETE, BILLING_MANAGE, PRO_FEATURE_USE, LLM_CHECK} <= registered
+    assert {
+        PROJECT_READ,
+        PROJECT_CREATE,
+        PROJECT_DELETE,
+        BILLING_MANAGE,
+        PRO_FEATURE_USE,
+        LLM_CHECK,  # pack:llm
+    } <= registered
     assert registered == {value for _, value in _domain_members() if isinstance(value, Permission)}
     assert UNREGISTERED not in registered
     assert REDEFINED not in registered

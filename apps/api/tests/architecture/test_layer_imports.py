@@ -196,7 +196,7 @@ def test_the_check_flags_a_package_or_kernel_module_outside_the_allowance() -> N
         ("app.modules.notes.domain", "pydantic"),
         ("app.modules.notes.probe", "boto3"),
         ("app.modules.notes.routes", "redis"),
-        ("app.kernel.tenancy", "openai"),
+        ("app.kernel.tenancy", "aiohttp"),
         ("app.kernel.application.outbox", "app.kernel.infrastructure.db"),
         ("app.modules.notes.service", "app.kernel.request_context"),
         ("app.modules.notes.service", "app.settings"),
@@ -209,7 +209,7 @@ def test_the_check_flags_a_package_or_kernel_module_outside_the_allowance() -> N
         "app.modules.notes.domain (domain) imports pydantic",
         "app.modules.notes.probe (ports, services and probes) imports boto3",
         "app.modules.notes.routes (routes) imports redis",
-        "app.kernel.tenancy (kernel core) imports openai",
+        "app.kernel.tenancy (kernel core) imports aiohttp",
         "app.kernel.application.outbox (kernel core) imports app.kernel.infrastructure.db",
         "app.modules.notes.service (ports, services and probes) imports app.kernel.request_context",
         "app.modules.notes.service (ports, services and probes) imports app.settings",
@@ -242,7 +242,7 @@ def test_the_check_flags_a_module_file_that_imports_past_the_anatomy() -> None:
     graph = synthetic(
         # Each passed all eight import-linter contracts and the other architecture tests.
         ("app.modules.projects.adapters", "app.modules.projects.service"),
-        ("app.modules.llm.settings", "app.modules.llm.domain"),
+        ("app.modules.identity.settings", "app.modules.identity.domain"),
         ("app.modules.projects.module", "app.settings"),
         # The rest of the same rules.
         ("app.modules.billing.adapters.stripe", "app.modules.billing.routes"),
@@ -259,7 +259,7 @@ def test_the_check_flags_a_module_file_that_imports_past_the_anatomy() -> None:
     flagged = {line.split(": ")[0] for line in part_violations(graph)}
     assert flagged == {
         "app.modules.projects.adapters (adapters) imports app.modules.projects.service",
-        "app.modules.llm.settings (settings) imports app.modules.llm.domain",
+        "app.modules.identity.settings (settings) imports app.modules.identity.domain",
         "app.modules.projects.module (wiring) imports app.settings",
         "app.modules.billing.adapters.stripe (adapters) imports app.modules.billing.routes",
         "app.modules.notes.adapters (adapters) imports app.modules.notes.probe",

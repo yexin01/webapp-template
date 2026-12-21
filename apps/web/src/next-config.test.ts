@@ -196,14 +196,14 @@ describe("the clerk-js the browser loads (SEC-04)", () => {
 /**
  * `next dev` and `next start` serve /api/v1 through a rewrite proxy that gives up after 30 s with a bare 500 unless
  * `experimental.proxyTimeout` says otherwise. The browser waits up to PROVIDER_TIMEOUT_MS for the calls that reach
- * Stripe or the LLM, so the proxy must outlast it (src/lib/api/deadlines.ts; client.test.ts pins the order).
+ * a provider (Stripe, any other), so the proxy must outlast it (src/lib/api/deadlines.ts; client.test.ts pins the order).
  */
 describe("the /api/v1 rewrite proxy of next dev and next start", () => {
   it("is given the timeout that outlasts the client's longest deadline", async () => {
     const config = await configFor(serverEnv);
     expect(
       config.experimental?.proxyTimeout,
-      "experimental.proxyTimeout must be PROXY_TIMEOUT_MS: the proxy's 30 s default answers a slow Stripe or LLM call with a bare 500 while the client still waits",
+      "experimental.proxyTimeout must be PROXY_TIMEOUT_MS: the proxy's 30 s default answers a slow provider call with a bare 500 while the client still waits",
     ).toBe(PROXY_TIMEOUT_MS);
   });
 });

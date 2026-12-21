@@ -78,7 +78,7 @@ test("slugOf follows GitHub's rules", () => {
     "Part 1: Local, no accounts": "part-1-local-no-accounts",
     "Supabase (optional hosted database)": "supabase-optional-hosted-database",
     "3. Runtime database identity: `app_login`": "3-runtime-database-identity-app_login",
-    "`LLM_MODE=disabled` is a supported mode": "llm_modedisabled-is-a-supported-mode",
+    "`APP_ENV=local` is a supported mode": "app_envlocal-is-a-supported-mode",
     "Verify [the first preview](deployment.md#verify) now": "verify-the-first-preview-now",
     "Fast & loose <kbd>Ctrl</kbd>-C": "fast--loose-ctrl-c",
     "A _very_ **bold** heading": "a-very-bold-heading",

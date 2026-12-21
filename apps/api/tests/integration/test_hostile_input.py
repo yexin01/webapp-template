@@ -37,7 +37,7 @@ pytestmark = pytest.mark.db
 CRON_SECRET = "cron-secret-test_only-hostile-input-0123456789abcd"  # test-only value
 ISSUER = "https://example-app.clerk.accounts.dev"
 APP_ORIGIN = "http://localhost:3000"  # APP_BASE_URL of the test settings
-OPERATOR = "user_a"  # the diagnostics and LLM routes are operator tools
+OPERATOR = "user_a"  # the operator tools, the diagnostics routes among them, need one
 
 NOTHING = "00000000-0000-4000-8000-000000000000"  # an ID that names nothing, and parses as a UUID
 # What a path parameter is replaced with. Any other, such as the item_id of a module that pnpm new:module generates,
@@ -46,7 +46,7 @@ PATH_PARAMETERS = {
     "org_id": "org_probe",
     "project_id": NOTHING,
     "name": "prune-expired",  # a job that exists, so that a request with the secret would get as far as running it
-    "key": "llm",  # an integration that is local in the test settings
+    "key": "identity",  # an integration the test settings mock: its check calls no provider
 }
 
 
@@ -207,7 +207,7 @@ def signed_in(make_harness: Callable[..., Harness]) -> Harness:
             "cron_secret": CRON_SECRET,
             "diagnostics_operator_ids": OPERATOR,
             "writes_per_user_per_minute": 600,
-            "llm_checks_per_user_per_minute": 600,
+            "llm_checks_per_user_per_minute": 600,  # pack:llm
         },
         identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET),
     )

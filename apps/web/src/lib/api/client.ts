@@ -253,7 +253,7 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           ? client.GET("/api/v1/orgs/{org_id}/pro/insight", { params: org(orgId), ...readInit(readOptions) })
           : client.GET("/api/v1/pro/insight", readInit(readOptions)),
       ),
-    llmCheck: () => send(client.POST("/api/v1/llm/check", viaProvider)),
+    llmCheck: () => send(client.POST("/api/v1/llm/check", viaProvider)), // pack:llm
     /** Whether the signed-in user may use the operator tools. An answer for every user, never a 404. */
     diagnosticsAccess: (readOptions?: ReadOptions) =>
       send(client.GET("/api/v1/diagnostics/access", readInit(readOptions))),

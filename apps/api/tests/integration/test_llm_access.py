@@ -18,7 +18,7 @@ import pytest
 
 from app.modules.llm.adapters import MockLLMProvider
 from tests.conftest import Harness, superuser_query
-from tests.integration.test_diagnostics import audit_rows
+from tests.integration.test_diagnostics import audit_rows, check
 from tests.integration.test_diagnostics_access import LOCAL, OPERATORS, asked
 
 pytestmark = pytest.mark.db
@@ -178,3 +178,11 @@ def test_a_run_from_the_integrations_page_is_one_diagnostics_entry_and_the_direc
         ("user_ops", None, "diagnostics:run", "integration", "llm", "succeeded", "req-page-0001"),
         ("user_ops", None, "llm:check", "integration", "llm", "succeeded", "req-llm-0002"),
     ]
+
+
+def test_llm_check_reports_provider_failure(make_harness: Callable[..., Harness]) -> None:
+    """The Integrations page reports the provider's refusal as a failed check."""
+    h = make_harness({**OPERATORS, **SANDBOX_LLM}, llm_provider=MockLLMProvider(ok=False, error_code="auth_failed"))
+    body = check(h, "llm", user="user_ops")
+    assert body["outcome"] == "failed"
+    assert body["error_code"] == "auth_failed"

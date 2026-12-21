@@ -203,7 +203,7 @@ class Database:
     - Scoped holders: at most ``api_pool_size`` scoped requests are admitted.
     - Bounded external work: ``reserved_threads``, the threads that calls
       capped by their own concurrency limits may hold until their provider
-      answers: LLM checks, Stripe calls, Clerk membership reads and key-set
+      answers, such as Stripe calls, Clerk membership reads and key-set
       lookups, and webhook synchronization
       (``app.settings.reserved_request_threads``).
     - Connection waiters: at most

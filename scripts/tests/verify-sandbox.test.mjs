@@ -50,7 +50,7 @@ test("the configuration is read from names and modes, with the API's local defau
     clerk: "not set",
     billing: "mock",
     email: "mock", // pack:resend
-    llm: "mock",
+    llm: "mock", // pack:llm
     analytics: "disabled",
     errors: "disabled",
   });
@@ -71,7 +71,14 @@ test("with nothing configured every part is skipped, and each says what is missi
 });
 
 test("a .env that still holds the placeholders and mocks is nothing configured", async (t) => {
-  const placeholders = { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: PLACEHOLDER_PUBLISHABLE_KEY, CLERK_SECRET_KEY: PLACEHOLDER_SECRET_KEY, BILLING_MODE: "mock", LLM_MODE: "mock", ANALYTICS_MODE: "disabled", ERROR_REPORTING_MODE: "disabled" };
+  const placeholders = {
+    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: PLACEHOLDER_PUBLISHABLE_KEY,
+    CLERK_SECRET_KEY: PLACEHOLDER_SECRET_KEY,
+    BILLING_MODE: "mock",
+    LLM_MODE: "mock", // pack:llm
+    ANALYTICS_MODE: "disabled",
+    ERROR_REPORTING_MODE: "disabled",
+  };
   const parts = byId(await plan(t, placeholders));
   assert.match(parts.setup.reason, /^nothing is in sandbox mode yet/);
   assert.equal(parts.e2e.status, SKIPPED);
@@ -82,7 +89,7 @@ test("the setup check runs once anything is in sandbox mode: Clerk keys, or a sa
   const modes = [
     "BILLING_MODE",
     "EMAIL_MODE", // pack:resend
-    "LLM_MODE",
+    "LLM_MODE", // pack:llm
     "ANALYTICS_MODE",
     "ERROR_REPORTING_MODE",
   ];

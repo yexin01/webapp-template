@@ -35,7 +35,7 @@ from app.modules.billing.adapters.fakes import InMemoryBillingProvider
 from app.modules.billing.adapters.stripe import StripeWebhookVerifier
 from app.modules.email.adapters import MockEmailSender  # pack:resend
 from app.modules.identity.adapters.fakes import StaticMembershipDirectory
-from app.modules.llm.adapters import MockLLMProvider
+from app.modules.llm.adapters import MockLLMProvider  # pack:llm
 from app.settings import Settings, load_settings
 from tests.openapi_contract import RECORDS, STATUS_EXEMPTIONS, Contract, Pair, Recorder
 
@@ -52,7 +52,7 @@ _ENV_PREFIXES = (
     "NEXT_PUBLIC_",
     "STRIPE_",
     "BILLING_",
-    "LLM_",
+    "LLM_",  # pack:llm
     "ANALYTICS_",
     "POSTHOG_",
     "ERROR_REPORTING_",
@@ -670,7 +670,7 @@ def make_settings(**overrides: Any) -> Settings:
         "stripe_price_pro_yearly": PRICE_YEARLY,
         "stripe_product_pro": PRODUCT_PRO,
         "stripe_webhook_secret": TEST_STRIPE_WEBHOOK_SECRET,
-        "llm_mode": "mock",
+        "llm_mode": "mock",  # pack:llm
         "email_mode": "mock",  # pack:resend
         "analytics_mode": "disabled",
         "error_reporting_mode": "disabled",
@@ -712,7 +712,7 @@ def make_harness(db: str) -> Iterator[Callable[..., Harness]]:
             "billing_webhook_verifier": StripeWebhookVerifier(TEST_STRIPE_WEBHOOK_SECRET),
             "clock": clock,
             "analytics": analytics,
-            "llm_provider": MockLLMProvider(),
+            "llm_provider": MockLLMProvider(),  # pack:llm
             "email_sender": MockEmailSender(),  # pack:resend
         }
         overrides.update(container_overrides)

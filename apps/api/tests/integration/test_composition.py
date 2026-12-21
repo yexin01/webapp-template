@@ -14,7 +14,7 @@ import pytest
 
 from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode, Verdict
 from app.kernel.tenancy import TenantContext
-from app.modules.llm.module import LLMModule
+from app.modules.identity.module import IdentityModule
 from app.modules.projects.module import ProjectsModule
 from tests.conftest import Harness
 
@@ -24,7 +24,7 @@ BASE = "/api/v1/diagnostics/integrations"
 
 
 class StubProbe:
-    info = IntegrationInfo(IntegrationKey.LLM, "Stub", IntegrationMode.MOCK)
+    info = IntegrationInfo(IntegrationKey.IDENTITY, "Stub", IntegrationMode.MOCK)
 
     def check(self, ctx: TenantContext) -> Verdict:  # pragma: no cover - the page only lists it
         raise AssertionError("not run")
@@ -33,14 +33,15 @@ class StubProbe:
 def test_a_probe_contributed_by_any_module_is_listed(
     make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The LLM module contributes no probe here and the projects module contributes one under the LLM key:
-    the page lists what the projects module contributed, so the list is not written out in the composition root."""
+    """The identity module contributes no probe here and the projects module contributes one under the identity
+    key: the page lists what the projects module contributed, so the list is not written out in the composition
+    root."""
     import app.bootstrap as bootstrap
 
-    build_llm, build_projects = bootstrap.build_llm, bootstrap.build_projects
+    build_identity, build_projects = bootstrap.build_identity, bootstrap.build_projects
 
-    def llm_without_probe(*args: Any, **kwargs: Any) -> LLMModule:
-        module = build_llm(*args, **kwargs)
+    def identity_without_probe(*args: Any, **kwargs: Any) -> IdentityModule:
+        module = build_identity(*args, **kwargs)
         module.contribution.probes.clear()
         return module
 
@@ -49,19 +50,19 @@ def test_a_probe_contributed_by_any_module_is_listed(
         module.contribution.probes.append(StubProbe())
         return module
 
-    monkeypatch.setattr(bootstrap, "build_llm", llm_without_probe)
+    monkeypatch.setattr(bootstrap, "build_identity", identity_without_probe)
     monkeypatch.setattr(bootstrap, "build_projects", projects_with_probe)
     h = make_harness({"diagnostics_operator_ids": "user_ops"})
     response = h.client.get(BASE, headers=h.login("user_ops"))
     assert response.status_code == 200
     listed = {item["key"]: item["name"] for item in response.json()["integrations"]}
-    assert listed["llm"] == "Stub"
+    assert listed["identity"] == "Stub"
     assert set(listed) == {
         "database",
         "identity",
         "billing",
         "email",  # pack:resend
-        "llm",
+        "llm",  # pack:llm
         "analytics",
         "error_reporting",
     }

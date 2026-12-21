@@ -21,7 +21,6 @@ from app.kernel.tenancy import Role
 from app.modules.billing.domain import PortalConfiguration
 from app.modules.billing.ports import PriceDescription
 from app.modules.identity.domain import ExternalMembership
-from app.modules.llm.adapters import MockLLMProvider
 from app.settings import Settings
 from tests.conftest import PRICE_MONTHLY, PRICE_YEARLY, PRODUCT_PRO, Harness, grant_to_administrator, superuser_query
 from tests.integration.test_email_check import FakeEmailSender  # pack:resend
@@ -35,7 +34,7 @@ SECRETS = {
     "clerk_secret_key": "sk_test_" + "c" * 30,
     "clerk_webhook_signing_secret": "whsec_" + "w" * 30,
     "stripe_secret_key": "sk_test_" + "s" * 30,
-    "llm_api_key": "llm-" + "k" * 30,
+    "llm_api_key": "llm-" + "k" * 30,  # pack:llm
     "resend_api_key": "re_" + "r" * 30,  # pack:resend
     "sentry_dsn": "https://" + "d" * 32 + "@o1.ingest.sentry.invalid/2",
 }
@@ -47,8 +46,8 @@ SANDBOX = {
     "billing_mode": "sandbox",
     "email_mode": "sandbox",  # pack:resend
     "email_from": "Example <noreply@example.com>",  # pack:resend
-    "llm_mode": "sandbox",
-    "llm_model": "test-model",
+    "llm_mode": "sandbox",  # pack:llm
+    "llm_model": "test-model",  # pack:llm
     "analytics_mode": "sandbox",
     "posthog_project_api_key": "phc_test_only",
     "error_reporting_mode": "sandbox",
@@ -138,7 +137,7 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
         "identity": "sandbox",
         "billing": "sandbox",
         "email": "sandbox",  # pack:resend
-        "llm": "sandbox",
+        "llm": "sandbox",  # pack:llm
         "analytics": "sandbox",
         "error_reporting": "sandbox",
     }
@@ -166,7 +165,13 @@ def test_non_operators_cannot_see_or_run_diagnostics(make_harness: Callable[...,
 
 def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness: Harness) -> None:
     h = operator_harness
-    for key in ("billing", "llm", "identity", "analytics", "error_reporting"):
+    for key in (
+        "billing",
+        "llm",  # pack:llm
+        "identity",
+        "analytics",
+        "error_reporting",
+    ):
         body = check(h, key)
         assert body["outcome"] == "skipped", key
         assert body["mode"] in ("mock", "disabled")
@@ -452,13 +457,6 @@ def test_billing_check_reports_unknown_price(sandbox: Callable[..., Harness]) ->
     assert body["error_code"] == "invalid_request"
 
 
-def test_llm_check_reports_provider_failure(sandbox: Callable[..., Harness]) -> None:
-    h = sandbox(llm_provider=MockLLMProvider(ok=False, error_code="auth_failed"))
-    body = check(h, "llm")
-    assert body["outcome"] == "failed"
-    assert body["error_code"] == "auth_failed"
-
-
 def test_analytics_check_sends_allowlisted_event_and_detects_export_failure(
     sandbox: Callable[..., Harness],
 ) -> None:
@@ -498,21 +496,20 @@ def audit_rows(h: Harness) -> list[tuple[Any, ...]]:
 
 def test_every_run_and_every_non_operator_attempt_is_audited(sandbox: Callable[..., Harness]) -> None:
     """ADM-01: operator tooling records the actor, action, target, outcome, and request ID of each run."""
-    h = sandbox(
-        {"diagnostics_operator_ids": "user_ops"}, llm_provider=MockLLMProvider(ok=False, error_code="auth_failed")
-    )
+    h = sandbox({"diagnostics_operator_ids": "user_ops"})
+    h.directory.available = False
     operator, outsider = h.login("user_ops"), h.login("user_a")
 
     def run(key: str, headers: dict[str, str], request_id: str) -> int:
         return h.client.post(f"{BASE}/{key}/check", headers={**headers, "X-Request-ID": request_id}).status_code
 
     assert run("database", operator, "req-diag-0001") == 200  # passed
-    assert run("llm", operator, "req-diag-0002") == 200  # the provider rejected the key: failed
+    assert run("identity", operator, "req-diag-0002") == 200  # the directory is unavailable: failed
     assert run("database", outsider, "req-diag-0003") == 404  # still indistinguishable from a missing route
     assert h.client.get(BASE, headers=outsider).status_code == 404  # reading the report runs nothing
     assert audit_rows(h) == [
         ("user_ops", None, "diagnostics:run", "integration", "database", "succeeded", "req-diag-0001"),
-        ("user_ops", None, "diagnostics:run", "integration", "llm", "failed", "req-diag-0002"),
+        ("user_ops", None, "diagnostics:run", "integration", "identity", "failed", "req-diag-0002"),
         ("user_a", None, "diagnostics:run", "integration", "database", "denied", "req-diag-0003"),
     ]
 
@@ -558,8 +555,7 @@ def test_checks_are_rate_limited_per_user(make_harness: Callable[..., Harness]) 
 def test_the_shared_daily_cap_answers_budget_exceeded_apart_from_a_users_own_limit(
     make_harness: Callable[..., Harness],
 ) -> None:
-    """Every account shares the day's runs: a client tells that from its own limit by the code, as it does for the
-    LLM check's budget."""
+    """Every account shares the day's runs: a client tells that from its own limit by the code."""
     h = make_harness({**OPERATORS, "diagnostics_runs_global_per_day": 2})
     first, second = h.login("user_a"), h.login("user_b")
     assert h.client.post(f"{BASE}/database/check", headers=first).status_code == 200

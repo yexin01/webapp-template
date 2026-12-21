@@ -557,8 +557,8 @@ def sentry_options(settings: CoreSettings) -> dict[str, Any]:
         "traces_sampler": None if settings.sentry_traces_sample_rate else _never_sample,
         # Spans then travel only inside transactions, which before_send_transaction scrubs.
         "trace_lifecycle": "static",
-        # No outgoing call (Clerk, Stripe, the LLM provider, PostHog) carries sentry-trace or baggage: they hold the
-        # release, environment, trace ID and route names, and no provider has a use for them.
+        # No outgoing call to a provider (Clerk, Stripe, PostHog, any other) carries sentry-trace or baggage: they hold
+        # the release, environment, trace ID and route names, and no provider has a use for them.
         "trace_propagation_targets": [],
         "before_send": before_send(ErrorThrottle(LOG_EVENT_INTERVAL_SECONDS, _LOG_EVENT_KEYS)),
         "before_send_transaction": scrub_transaction,
@@ -682,7 +682,7 @@ ANALYTICS_ALLOWLIST: Mapping[str, frozenset[str]] = {
     "plan_changed": frozenset({"plan"}),
     "checkout_started": frozenset({"plan"}),
     "billing_portal_opened": frozenset(),
-    "llm_check_run": frozenset({"ok", "provider"}),
+    "llm_check_run": frozenset({"ok", "provider"}),  # pack:llm
     "integration_test_sent": frozenset({"source"}),
 }
 

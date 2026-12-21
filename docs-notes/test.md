@@ -23,7 +23,9 @@ Checked first, all still true on the integrated base except where noted:
 - `playwright.config.ts`: with `E2E_SANDBOX=1` it loads **three** variables from the root `.env` into the runner
   (`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `E2E_CLERK_USER_EMAIL`), through the existing `loadEnvFiles`. The web
   server inherits the runner's environment, so nothing else is loaded (a unit test feeds a `.env` holding `DATABASE_URL`,
-  `STRIPE_SECRET_KEY`, `LLM_API_KEY` and `E2E_SANDBOX` and sees only the three arrive). Then it **refuses to start, before building
+  `STRIPE_SECRET_KEY`,
+  `LLM_API_KEY`, <!-- pack:llm -->
+  and `E2E_SANDBOX` and sees only the three arrive). Then it **refuses to start, before building
   anything**, naming each variable: missing, still the `.env.example` placeholder, a production key (`pk_live_`/`sk_live_`: the run
   creates a user and signs in, so it only runs against a development instance), or a test address that is not a Clerk test address.
   Messages carry names, never values. Sandbox runs use one worker (one shared Clerk user and workspace), 60 s tests and 15 s
@@ -124,10 +126,12 @@ the CLI wrapper is CI-only; CI keeps that step).
 - **The finding was true on today's tree** (run before the fix): `GET /orgs/{org_id}/projects -> 503` undeclared, errors declared as
   `application/json` and sent as `application/problem+json`, `/me` and `/entitlement` with a 200 only.
 - Declarations (API): `401, 403, 503` on every authenticated router; `404` on the two organization routes that lacked it (entitlement and Pro insight); `400` on
-  project list and create, checkout and the portal; `403`/`503` on LLM and diagnostics. `_Application.openapi()` documents problem
+  project list and create, checkout and the portal; `403`/`503` on diagnostics.
+  And on LLM. <!-- pack:llm -->
+  `_Application.openapi()` documents problem
   responses as `application/problem+json`. `test_platform.py`'s 422 test follows. Regenerated contracts are a separate commit
   (`b03d0bf`); `pnpm contracts:check` and the web type check pass with them.
-- **Refuted** (verifier): LLM-09 does not require a 503 from `/llm/check`; the 503 declared there is the database one.
+- **Refuted** (verifier): LLM-09 does not require a 503 from `/llm/check`; the 503 declared there is the database one. <!-- pack:llm -->
 - Commits: `8c9574f`, `b03d0bf`.
 
 ### 4a. The sandbox web server gets the page's origin (integrator request, after `web2`)

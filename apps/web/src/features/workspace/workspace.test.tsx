@@ -41,8 +41,10 @@ vi.mock("@clerk/nextjs", () => ({
   useOrganization: () => ({ isLoaded: auth.isLoaded, ...clerk }),
 }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard" }));
+// pack:llm:start
 const access = vi.hoisted(() => ({ granted: false }));
 vi.mock("@/lib/diagnostics-access", () => ({ useDiagnosticsAccess: () => access.granted }));
+// pack:llm:end
 // The real useApi, over a fake API that answers for whoever's token a request carries.
 vi.mock("@/lib/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api/client")>();
@@ -70,14 +72,14 @@ vi.mock("@/lib/api/client", async (importOriginal) => {
           created_at: "2026-10-01T00:00:00Z",
           organization_scoped: false,
         }),
-        llmCheck: async () => ({}),
+        llmCheck: async () => ({}), // pack:llm
       };
     },
   };
 });
 
 beforeEach(() => {
-  access.granted = false;
+  access.granted = false; // pack:llm
   auth.isLoaded = true;
   auth.userId = "user_a";
   clerk.organization = null;
@@ -103,6 +105,7 @@ beforeEach(() => {
 });
 
 describe("workspace", () => {
+  // pack:llm:start
   it("shows the LLM connectivity check only to a user the API lets use the operator tools", async () => {
     const { unmount } = render(<Workspace />);
     expect(await screen.findByText("A's secret project")).toBeInTheDocument();
@@ -113,6 +116,7 @@ describe("workspace", () => {
     render(<Workspace />);
     expect(await screen.findByRole("heading", { name: "LLM connectivity" })).toBeInTheDocument();
   });
+  // pack:llm:end
 
   it.each([
     ["an administrator the API does not let delete", "org:admin", { create: true, delete: false }, false],

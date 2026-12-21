@@ -2,7 +2,8 @@
 
 Branch `arch/config`, on top of `apix`, `db` and `stripe`. API and web code, tests, `.env.example` and this file only;
 `README.md`, `docs/`, `dev-docs/` and `proofs/dec-001/README.md` are untouched. The documentation changes are listed for
-the integrator. No migration, no OpenAPI change (the LLM check keeps its response schema), no new `package.json` script.
+the integrator. No migration, no OpenAPI change, no new `package.json` script.
+The LLM check keeps its response schema. <!-- pack:llm -->
 
 ## What changed
 
@@ -56,7 +57,8 @@ origin` was accepted; `APP_BASE_URL` need not be in the list.
 - Diagnosability: a validly signed token whose `azp` is not authorized logs `clerk_azp_refused` (warning) with `cause`
   (`azp_not_authorized` or `azp_missing`) and `azp` (the claim's origin, only when it looks like an origin; otherwise
   `null`), at most once a minute per process. The token is never logged.
-- Explicit modes: in `preview` and `production`, every integration mode field (`BILLING_MODE`, `LLM_MODE`, `ANALYTICS_MODE`,
+- Explicit modes: in `preview` and `production`, every integration mode field (`BILLING_MODE`, `ANALYTICS_MODE`,
+  `LLM_MODE`, <!-- pack:llm -->
   `ERROR_REPORTING_MODE`, and any `Mode` field a future module adds, found by type) must be set ("X is required when
   APP_ENV=preview"). The web app requires the two telemetry modes the same way. Local and test keep their defaults.
 - `playwright.config.ts`, sandbox branch: the API process gets `APP_BASE_URL` and `CLERK_AUTHORIZED_PARTIES` set to
@@ -111,6 +113,7 @@ origin` was accepted; `APP_BASE_URL` need not be in the list.
   Checked by running `next build` with a stray `.env.local` and `apps/web/.env`: it fails at config load with the message.
 - API, `scripts/check-bundle-secrets.mjs` and `scripts/dev.mjs` are unchanged: they already read only the root `.env`.
 
+<!-- pack:llm:start -->
 ### LLM is optional (`docs-dx-llm-mandatory-in-production`)
 
 - The claim held: `LLM_MODE=disabled` was refused everywhere, so production needed a live key and model.
@@ -123,12 +126,14 @@ origin` was accepted; `APP_BASE_URL` need not be in the list.
 - The OpenAPI schema is unchanged (`error_code` was already a free string); `pnpm contracts` produced no diff by design.
 - `reserved_request_threads` still counts `LLM_MAX_CONCURRENT_CHECKS` when disabled (conservative; harmless).
 
+<!-- pack:llm:end -->
 ## New and changed environment variables
 
 - `VERCEL_ENV` (API and web), `VERCEL_URL`, `VERCEL_BRANCH_URL` (API): set by Vercel; read, never written. Listed in
   `.env.example` prose only, not as assignments.
 - `SENTRY_PROJECT`, `SENTRY_ORG`: new, build environment only, in `.env.example` after `SENTRY_AUTH_TOKEN` (empty).
-- `LLM_MODE` accepts `disabled`. `APP_BASE_URL`, `CLERK_AUTHORIZED_PARTIES`, `APP_ENV`, the four `*_MODE` variables, and
+- `LLM_MODE` accepts `disabled`. <!-- pack:llm -->
+- `APP_BASE_URL`, `CLERK_AUTHORIZED_PARTIES`, `APP_ENV`, the `*_MODE` variables, and
   `NEXT_PUBLIC_POSTHOG_KEY` have new rules and new `.env.example` comments (values unchanged).
 - `.env.example` header: only the root `.env` is read; restart `pnpm dev` after editing; `vercel env pull .env`.
 
@@ -142,8 +147,9 @@ origin` was accepted; `APP_BASE_URL` need not be in the list.
 3. Optional, dashboard only, plan availability unconfirmed: the team Security policy "Separate Production Secret Values"
    (Require Separate Values), which forces different secret values in Production and Preview.
 4. Each Preview/Production environment sets `APP_BASE_URL` (the web origin; Preview: any origin you own, for example the
-   stable branch URL or a staging domain) and names `BILLING_MODE`, `LLM_MODE`, `ANALYTICS_MODE`, `ERROR_REPORTING_MODE`
-   (`mock`/`disabled` are fine on a preview; production: `disabled` or `live`, with `LLM_MODE=disabled` if no LLM is used).
+   stable branch URL or a staging domain) and names `BILLING_MODE`, `ANALYTICS_MODE`, `ERROR_REPORTING_MODE`
+   (`mock`/`disabled` are fine on a preview; production: `disabled` or `live`).
+   And `LLM_MODE`, with `LLM_MODE=disabled` in production if no LLM is used. <!-- pack:llm -->
    `CLERK_AUTHORIZED_PARTIES` may stay empty. A preview behind a custom domain must list that domain (or make it
    `APP_BASE_URL`); previews on `*.vercel.app` need Clerk development keys (Clerk's documentation).
 5. Sentry source maps (optional): in the web project's build environment set `SENTRY_AUTH_TOKEN` (an organization token,
@@ -159,22 +165,25 @@ origin` was accepted; `APP_BASE_URL` need not be in the list.
     `VERCEL=1`; the web build also needs `CLERK_SECRET_KEY` (this was wrongly attributed to the web as "serving" only).
     Add steps 1 to 3 of the manual steps above. Document `APP_ENV=preview` on the Production scope as the setting for a
     pre-launch or staging project.
-  - Environments table: `LLM` is `disabled` or `live` in production.
+  - Environments table: `LLM` is `disabled` or `live` in production. <!-- pack:llm -->
   - "Before a first deployment": `APP_BASE_URL` and the explicit modes per environment; `CLERK_AUTHORIZED_PARTIES`
     optional with the preview derivation.
 - `docs/integrations.md`: Clerk step 4 and the callback table (origins, default, preview derivation, the 401 diagnosis:
-  look for `clerk_azp_refused` in the API logs); LLM section (`disabled`); PostHog key (project token `phc_...`, never
+  look for `clerk_azp_refused` in the API logs); PostHog key (project token `phc_...`, never
   `phx_`/`phs_`; PostHog's guide names it `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN`); Sentry step 3 (build environment only:
   token, `SENTRY_PROJECT`, `SENTRY_ORG` for personal tokens; `next build` fails if the token is set without them).
+  And the LLM section (`disabled`). <!-- pack:llm -->
 - `README.md`: the troubleshooting row for sign-in/401 on previews (cause and the log line); "Edit `.env`": only the root
-  `.env` is read; line 66 says everything else can stay mock or disabled: this now includes the LLM provider.
+  `.env` is read; line 66 says everything else can stay mock or disabled.
+  This now includes the LLM provider. <!-- pack:llm -->
 - `proofs/dec-001/README.md`, "Probing a preview", step 2: the preview's `APP_BASE_URL` must be set, and
   `CLERK_AUTHORIZED_PARTIES` (the proof's `azp`) must also list the origin of that `APP_BASE_URL`; on a preview of a
   preview application the deployment's own origins are added automatically.
 - `dev-docs/engineering-implementation-plan.md`
   - ENV-01 traceability row (:1364): record the automated guard (stays Operational / NOT VERIFIED until the DEC-001 preview).
-  - §5.2 ENV-02/ENV-03: explicit modes in preview and production; `disabled` valid for the LLM mode; §10 LLM-06 and LLM-09:
-    the LLM check is optional. Credentials table (:320) Sentry row: "CI-only auth token plus org/project slugs for source maps".
+  - §5.2 ENV-02/ENV-03: explicit modes in preview and production. Credentials table (:320) Sentry row: "CI-only auth
+    token plus org/project slugs for source maps".
+  - §5.2: `disabled` valid for the LLM mode; §10 LLM-06 and LLM-09: the LLM check is optional. <!-- pack:llm -->
   - ADR-0004: the preview derivation (gated on `APP_ENV=preview` and `VERCEL_ENV=preview`), the explicit modes.
   - `dev-docs/evidence/`: the mutation runs below.
 
@@ -185,8 +194,8 @@ origin` was accepted; `APP_BASE_URL` need not be in the list.
   `telemetryMode`; the shared cases and tests name the lines.
 - **No `API_ORIGIN` requirement in the web app** (verifier "Do now" 4). Under Vercel Services the router sends `/api/v1/*`
   to the API before Next.js sees it, so the build must not demand a variable the platform never uses. Deferred.
-- **The LLM check while disabled is a 200 with `error_code: "not_configured"`**, not `503 NOT_CONFIGURED`/a problem
-  `LLM_DISABLED`. Alternative: a 503 needs a contract change and would raise a Sentry warning on every click.
+- **The LLM check while disabled is a 200 with `error_code: "not_configured"`**, not `503 NOT_CONFIGURED`/a problem <!-- pack:llm -->
+  `LLM_DISABLED`. Alternative: a 503 needs a contract change and would raise a Sentry warning on every click. <!-- pack:llm -->
 - **The refused-`azp` log line carries the claim's origin** when it parses as an origin (otherwise `null`), because the origin
   is what the operator must list. Alternative: cause only.
 - **`CLERK_AUTHORIZED_PARTIES` is not defaulted under `APP_ENV=test`**, keeping "no Clerk in tests: every token refused".
@@ -226,8 +235,9 @@ Commands run in this worktree, against the shared test PostgreSQL 17 on port 543
 
 Mutation checks: each regression test fails when its fix is reverted (48 reverts: platform rules, derivation, `APP_BASE_URL`
 required and origin, explicit modes, DSN, PostHog key and host, preview derivation and its gates, hostname filter, default
-parties, normalisation, secret-key format, listed `APP_BASE_URL`, the azp log, its throttle and its echo guard, the LLM
-disabled mode in five places and the web card, the web platform rules, derivation, `VERCEL=1` rules, serving, explicit
+parties, normalisation, secret-key format, listed `APP_BASE_URL`, the azp log, its throttle and its echo guard,
+the LLM disabled mode in five places and the web card, <!-- pack:llm -->
+the web platform rules, derivation, `VERCEL=1` rules, serving, explicit
 modes, PostHog key, source-map problems and `silent`, `VERCEL_ENV` as a web variable, `.env` only, the stray-file names,
 the sandbox origin, and the scanner pattern). One revert first survived: the conftest prefix list is not observable
 with a clean environment, so a dedicated test now checks it (and fails when the revert is applied).

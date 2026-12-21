@@ -82,7 +82,7 @@ export default defineConfig({
             DATABASE_URL:
               process.env.E2E_DATABASE_URL ?? "postgresql://postgres:postgres@127.0.0.1:54329/app_e2e_unused",
             BILLING_MODE: "mock",
-            LLM_MODE: "mock",
+            LLM_MODE: "mock", // pack:llm
             EMAIL_MODE: "mock", // pack:resend
             ANALYTICS_MODE: "disabled",
             ERROR_REPORTING_MODE: "disabled",

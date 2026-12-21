@@ -3,7 +3,7 @@
 // otherwise. See perf/README.md for commands.
 //
 //   SCENARIO=baseline|load|stress|spike|soak|webhooks
-//   INCLUDE_LLM=1   adds the mocked LLM check to each iteration (PERF-07)
+//   INCLUDE_LLM=1   adds the mocked LLM check to each iteration (PERF-07) // pack:llm
 //   LABEL=name      tags the results file, e.g. a PERF-07 server configuration
 //   SEED=n          request seed: which synthetic user each iteration uses (default 1)
 //
@@ -29,7 +29,7 @@ import { stageResults } from "./summary.mjs";
 
 const BASE_URL = __ENV.BASE_URL || "http://127.0.0.1:8001";
 const SCENARIO = __ENV.SCENARIO || "baseline";
-const INCLUDE_LLM = __ENV.INCLUDE_LLM === "1";
+const INCLUDE_LLM = __ENV.INCLUDE_LLM === "1"; // pack:llm
 const LABEL = (__ENV.LABEL || "").replace(/[^A-Za-z0-9_-]/g, "");
 
 // Credentials in the URL would be written to the results file and stdout.
@@ -136,7 +136,7 @@ const CLASSES = [
   "billing_status",
   "entitlement_gated",
   "auth_write",
-  ...(INCLUDE_LLM ? ["llm_check"] : []),
+  ...(INCLUDE_LLM ? ["llm_check"] : []), // pack:llm
 ];
 
 // Arrival rates are whole iterations per second (k6 rejects fractions).
@@ -385,10 +385,12 @@ export default function () {
     const id = created.json("id");
     expect(http.del(`${BASE_URL}/api/v1/projects/${id}`, null, tag("auth_write")), 204, "auth_write");
   }
+  // pack:llm:start
 
   if (INCLUDE_LLM) {
     expect(http.post(`${BASE_URL}/api/v1/llm/check`, null, tag("llm_check")), 200, "llm_check");
   }
+  // pack:llm:end
 }
 
 function sign(payload) {
@@ -471,7 +473,7 @@ export function handleSummary(data) {
   const summary = {
     scenario: SCENARIO,
     label: LABEL || null,
-    include_llm: INCLUDE_LLM,
+    include_llm: INCLUDE_LLM, // pack:llm
     base_url: BASE_URL,
     seed: SEED,
     users: USERS,

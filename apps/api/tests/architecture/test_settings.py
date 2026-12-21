@@ -52,7 +52,13 @@ def collisions(composed: type[BaseModel], package: str = "app.") -> dict[str, li
 
 def test_the_application_composes_several_settings_classes() -> None:
     bases = {c.__name__ for c in Settings.__mro__ if c.__module__.startswith("app.")}
-    assert {"CoreSettings", "IdentitySettings", "BillingSettings", "LLMSettings", "DiagnosticsSettings"} <= bases
+    assert {
+        "CoreSettings",
+        "IdentitySettings",
+        "BillingSettings",
+        "LLMSettings",  # pack:llm
+        "DiagnosticsSettings",
+    } <= bases
 
 
 def test_no_two_settings_classes_read_the_same_environment_variable() -> None:
@@ -172,8 +178,8 @@ def test_every_concurrency_bound_is_declared_as_a_reservation() -> None:
 
 
 def test_the_check_finds_a_concurrency_bound_that_no_reservation_names() -> None:
-    fields = ["llm_max_concurrent_checks", "notes_max_concurrent_calls", "database_pool_max_size"]
-    declared = [Reservation("LLM_MAX_CONCURRENT_CHECKS", 4, "LLM checks"), Reservation(None, 5, "key-set lookups")]
+    fields = ["reports_max_concurrent_exports", "notes_max_concurrent_calls", "database_pool_max_size"]
+    declared = [Reservation("REPORTS_MAX_CONCURRENT_EXPORTS", 4, "exports"), Reservation(None, 5, "key-set lookups")]
 
     assert undeclared_bounds(fields, declared) == ["NOTES_MAX_CONCURRENT_CALLS"]
     assert undeclared_bounds(fields, [*declared, Reservation("NOTES_MAX_CONCURRENT_CALLS", 0, "none counted")]) == []

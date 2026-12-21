@@ -41,7 +41,7 @@ Vercel gives a deployment's build and its functions the project's variables for 
 
 **A change to a variable applies only to new deployments: redeploy after every change.** On Vercel a redeploy rebuilds the web app, which also refreshes the values the web build fixes (marked *baked* below). Opening the app at an origin that `APP_BASE_URL` and `CLERK_AUTHORIZED_PARTIES` do not name answers "This address is not set up for sign-in." (outside production it names the origin to add); the API logs `clerk_azp_refused` with the origin to add. The same names are tagged variable by variable in [`.env.example`](../.env.example).
 
-**Shared-environment consequence.** The web service's server processes receive the API's secrets: `DATABASE_URL`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `CLERK_WEBHOOK_SIGNING_SECRET`, `LLM_API_KEY` and `CRON_SECRET`; and the API function receives the web build's `SENTRY_AUTH_TOKEN`. The web app's code reads only its own variables (the local `.env` loader filters the rest), so "the web app holds no server secrets" (FE-02) holds in the code but not at the environment level. Mitigations: keep API-only secrets few; never put `MIGRATION_DATABASE_URL` or `API_DB_PASSWORD` in the Vercel project; and `pnpm test:vercel-build` builds the web service with canary values for every server-only variable and fails if one reaches the browser bundle. Every Vercel build of the web service runs the same scan, with the project's values, after `next build`, and fails on a finding ([What ships](#what-ships); NOT VERIFIED on the platform until the first preview). Accepting this is part of choosing the single-project topology.
+**Shared-environment consequence.** The web service's server processes receive the API's secrets, such as `DATABASE_URL`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `CLERK_WEBHOOK_SIGNING_SECRET` and `CRON_SECRET`; and the API function receives the web build's `SENTRY_AUTH_TOKEN`. The web app's code reads only its own variables (the local `.env` loader filters the rest), so "the web app holds no server secrets" (FE-02) holds in the code but not at the environment level. Mitigations: keep API-only secrets few; never put `MIGRATION_DATABASE_URL` or `API_DB_PASSWORD` in the Vercel project; and `pnpm test:vercel-build` builds the web service with canary values for every server-only variable and fails if one reaches the browser bundle. Every Vercel build of the web service runs the same scan, with the project's values, after `next build`, and fails on a finding ([What ships](#what-ships); NOT VERIFIED on the platform until the first preview). Accepting this is part of choosing the single-project topology.
 
 Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = fixed when the web app is built. *Secret* = store as a secret variable; *public* = shipped in the browser bundle.
 
@@ -90,13 +90,20 @@ Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = f
 | `EMAIL_SANDBOX_RECIPIENTS` | api | config | Optional: addresses or `@domains` that may receive email besides Resend's test addresses | Leave unset (live mode sends to anyone) |
 
 <!-- pack:resend:end -->
-**LLM, analytics, errors**
+<!-- pack:llm:start -->
+**LLM**
 
 | Variable | Read by | Kind | Preview | Production |
 |---|---|---|---|---|
 | `LLM_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
 | `LLM_PROVIDER`, `LLM_MODEL` | api | config | With `sandbox` | With `live` |
 | `LLM_API_KEY` | api | secret | With `sandbox` | With `live` |
+
+<!-- pack:llm:end -->
+**Analytics, errors**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
 | `ANALYTICS_MODE` | web, api; baked | config | `disabled` or `sandbox` | `disabled` or `live` |
 | `NEXT_PUBLIC_POSTHOG_KEY` (API alias `POSTHOG_PROJECT_API_KEY`) | web, api; baked | public | Preview project token | Production project token |
 | `NEXT_PUBLIC_POSTHOG_HOST` (API alias `POSTHOG_HOST`) | web, api; baked | public | Optional | Optional |

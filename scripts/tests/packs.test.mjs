@@ -194,6 +194,49 @@ test("resend's identifiers match its module, settings, names and provider, and n
   }
 });
 
+test("llm's identifiers match its module, settings, names and providers, and never llm inside a word", () => {
+  const llm = PACKS.find((p) => p.name === "llm").identifiers;
+  for (const hit of [
+    "LLM_PROVIDER=anthropic",
+    "LLM_MODE=disabled",
+    "from app.modules.llm.module import LLMModule, build_llm",
+    "from app.modules.llm.module import describe as describe_llm",
+    "apps/api/app/modules/llm/adapters.py",
+    'import { LlmCheck } from "@/features/llm";',
+    "apps/web/src/features/llm/llm-check.tsx",
+    "llmCheck(options?: RequestOptions)",
+    "IntegrationKey.LLM",
+    "class LLMSettings(BaseModel):",
+    "*llm_problems(self, self),",
+    "*llm_reservations(s),",
+    '"llm_provider": MockLLMProvider(),',
+    "AnthropicProvider if settings.llm_provider is LLMProviderName.ANTHROPIC else OpenAIProvider",
+    '"llm_check_run": frozenset({"ok", "provider"}),',
+    "POST /api/v1/llm/check",
+    "(LLM-02, LLM-06)",
+    "INCLUDE_LLM=1",
+    "include_llm: INCLUDE_LLM,",
+    "tests/unit/test_llm_service.py",
+    "def test_llm_per_user_and_global_limits(make_harness: Any) -> None:",
+    "/\\bsk-ant-[A-Za-z0-9_-]{20,}/, // Anthropic API keys",
+    "https://api.openai.com/v1/models/model-x",
+    "--selection no-llm",
+  ]) {
+    assert.match(hit, llm, hit);
+  }
+  for (const miss of [
+    "if not re.fullmatch(r\"[A-Za-z]{3}\", value):",
+    "_NAME.fullmatch(self.name)",
+    "afterEach(() => vi.restoreAllMocks());",
+    "packages/contracts/openapi.json",
+    "pnpm contracts:compat",
+    "claude mcp add --env NEXT_TELEMETRY_DISABLED=1 --transport stdio next-devtools",
+    ".claude/settings.local.json",
+  ]) {
+    assert.doesNotMatch(miss, llm, miss);
+  }
+});
+
 // ---------------------------------------------------------------------------------------------------- selection
 
 test("resolveSelection without a value keeps every public pack", () => {

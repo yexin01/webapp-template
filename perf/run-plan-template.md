@@ -19,7 +19,7 @@ Performance targets are an **adopter decision** (DEC-003, [ADR-0002](../dev-docs
 | Duration cap | Per scenario, and in total |
 | Abort criteria | Error rate above 5% (built in); provider rate-limit warnings; spend above the cost threshold |
 | Cost acknowledgement | Expected platform, database, and provider cost; who accepts it |
-| External providers | Stripe and the LLM stay mocked; webhooks use synthetic events signed with a test-only secret (`PERF_WEBHOOK_SECRET`) |
+| External providers | Every provider stays mocked (Stripe, any other); webhooks use synthetic events signed with a test-only secret (`PERF_WEBHOOK_SECRET`) |
 | Request seed | `SEED` value (default `1`) |
 | Approved by / date | |
 

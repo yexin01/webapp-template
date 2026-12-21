@@ -953,7 +953,7 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"startCheckout">>().toEqualTypeOf<Schemas["Redirect"]>();
     expectTypeOf<Result<"openPortal">>().toEqualTypeOf<Schemas["Redirect"]>();
     expectTypeOf<Result<"proInsight">>().toEqualTypeOf<Schemas["ProInsight"]>();
-    expectTypeOf<Result<"llmCheck">>().toEqualTypeOf<Schemas["LLMCheck"]>();
+    expectTypeOf<Result<"llmCheck">>().toEqualTypeOf<Schemas["LLMCheck"]>(); // pack:llm
     expectTypeOf<Result<"diagnosticsAccess">>().toEqualTypeOf<Schemas["DiagnosticsAccess"]>();
     expectTypeOf<Result<"integrations">>().toEqualTypeOf<Schemas["IntegrationsReport"]>();
     expectTypeOf<Result<"runIntegrationCheck">>().toEqualTypeOf<Schemas["IntegrationCheck"]>();

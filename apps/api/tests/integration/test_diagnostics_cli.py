@@ -55,7 +55,13 @@ def test_the_shipped_defaults_pass_the_database_and_skip_everything_else(
     assert cli.main(["diagnose", "--env-file", local_env(tmp_path, db)]) == 0
     out = capsys.readouterr().out
     assert "PASS     PostgreSQL" in out
-    for name in ("Clerk", "Stripe", "LLM provider", "PostHog", "Sentry"):
+    for name in (
+        "Clerk",
+        "Stripe",
+        "LLM provider",  # pack:llm
+        "PostHog",
+        "Sentry",
+    ):
         assert f"SKIPPED  {name}" in out
     assert "| PostgreSQL | local | PASS | PASS |" in out
     assert "| Stripe | mocked | SKIPPED | NOT VERIFIED |" in out
@@ -93,7 +99,12 @@ def test_sandbox_checks_pass_and_test_events_wait_for_the_flag(sandbox_container
     out = io.StringIO()
     assert doctor.run_diagnose(h.container, send_test_events=False, out=out, **FIXED) == 0
     text = out.getvalue()
-    for line in ("PASS     PostgreSQL", "PASS     Clerk", "PASS     Stripe", "PASS     LLM provider"):
+    for line in (
+        "PASS     PostgreSQL",
+        "PASS     Clerk",
+        "PASS     Stripe",
+        "PASS     LLM provider",  # pack:llm
+    ):
         assert line in text, line
     assert "SKIPPED  PostHog" in text
     assert "SKIPPED  Sentry" in text

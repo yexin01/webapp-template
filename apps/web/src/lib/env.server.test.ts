@@ -280,7 +280,7 @@ describe("web server configuration (ENV-03)", () => {
       "STRIPE_SECRET_KEY",
       "STRIPE_WEBHOOK_SECRET",
       "DATABASE_URL",
-      "LLM_API_KEY",
+      "LLM_API_KEY", // pack:llm
       "CRON_SECRET",
       "CLERK_WEBHOOK_SIGNING_SECRET",
       "SENTRY_DSN",

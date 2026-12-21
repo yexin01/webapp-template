@@ -1,6 +1,6 @@
 """The request-thread budget (ADR-0003): scoped holders + connection waiters + bounded external work
-(LLM checks, Stripe calls, Clerk membership reads and key-set lookups, webhook synchronization) never
-exceed the request threads."""
+(provider calls such as Stripe calls, Clerk membership reads and key-set lookups, and webhook synchronization)
+never exceed the request threads."""
 
 from __future__ import annotations
 
@@ -23,18 +23,34 @@ from tests.conftest import make_settings
 NAMES = (
     "DATABASE_POOL_MAX_SIZE",
     "DATABASE_WORKER_POOL_MAX_SIZE",
-    "LLM_MAX_CONCURRENT_CHECKS",
+    "LLM_MAX_CONCURRENT_CHECKS",  # pack:llm
     "BILLING_MAX_CONCURRENT_STRIPE_CALLS",
     "CLERK_MAX_CONCURRENT_READS",
 )
-SMALLEST_BULKHEADS = {
-    "database_worker_pool_max_size": 2,
-    "llm_max_concurrent_checks": 1,
-    "billing_max_concurrent_stripe_calls": 1,
-    "clerk_max_concurrent_reads": 3,
+# Each bulkhead's default, smallest and largest bound; it reserves a thread for each call it admits. One bulkhead per
+# line: a bulkhead that an integration pack adds goes with the pack.
+BULKHEADS = {
+    "llm_max_concurrent_checks": (4, 1, 16),  # pack:llm
+    "billing_max_concurrent_stripe_calls": (4, 1, 16),
+    "clerk_max_concurrent_reads": (8, 3, 16),
 }
-# The defaults with a larger request pool: 40 - 14 - (4 + 4 + 8 + (3 - 1)) = 8 places for connection waiters.
-AT_THE_LIMIT = {"database_pool_max_size": 14}
+DEFAULT_BULKHEADS = {name: bounds[0] for name, bounds in BULKHEADS.items()}
+SMALLEST_BULKHEADS = {name: bounds[1] for name, bounds in BULKHEADS.items()}
+LARGEST_BULKHEADS = {name: bounds[2] for name, bounds in BULKHEADS.items()}
+# The smallest bulkheads with the smallest worker pool.
+SMALLEST = {**SMALLEST_BULKHEADS, "database_worker_pool_max_size": 2}
+
+
+def reserved(worker_pool: int = 3, **bulkheads: int) -> int:
+    """The threads that the default bulkheads, with ``bulkheads`` changed, and the synchronizations reserve: these
+    hold every worker connection but one (a worker pool of ``worker_pool``)."""
+    return sum({**DEFAULT_BULKHEADS, **bulkheads}.values()) + (worker_pool - 1)
+
+
+DEFAULT_RESERVED = reserved()
+SMALLEST_RESERVED = reserved(2, **SMALLEST_BULKHEADS)
+# The defaults with the largest request pool they allow: exactly MIN_WAITER_PLACES places for connection waiters.
+AT_THE_LIMIT = {"database_pool_max_size": REQUEST_THREADS - MIN_WAITER_PLACES - DEFAULT_RESERVED}
 PUBLISHABLE = "pk_test_" + base64.b64encode(b"example-app.clerk.accounts.dev$").decode()
 # Session tokens verified with keys fetched from Clerk: CLERK_JWT_KEY is empty, as in .env.example.
 KEY_SET = {"clerk_publishable_key": PUBLISHABLE, "clerk_authorized_parties": "http://localhost:3000"}
@@ -48,27 +64,29 @@ def jwt_key() -> str:
     return public.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
 
 
-def test_the_defaults_leave_seventeen_places_for_connection_waiters() -> None:
+def test_the_defaults_leave_the_threads_nothing_holds_to_connection_waiters() -> None:
     settings = make_settings()
-    assert reserved_request_threads(settings) == 4 + 4 + 8 + (3 - 1)
+    assert reserved_request_threads(settings) == DEFAULT_RESERVED
     container = build_container(settings)
     try:
         database = container.kernel.database
-        assert database.waiters_limit == REQUEST_THREADS - 5 - 18 == 17
+        left = REQUEST_THREADS - 5 - DEFAULT_RESERVED
+        assert database.waiters_limit == left
         # Within the budget, each pool still keeps as many places as the other pool has connections.
-        assert database.role_waiters_limits == {API_ROLE: 17 - 3, WORKER_ROLE: 17 - 5}
+        assert database.role_waiters_limits == {API_ROLE: left - 3, WORKER_ROLE: left - 5}
     finally:
         container.close()
 
 
-def test_with_key_set_lookups_the_defaults_leave_twelve_places_for_connection_waiters() -> None:
+def test_with_key_set_lookups_the_defaults_leave_fewer_places_for_connection_waiters() -> None:
     settings = make_settings(**KEY_SET)
-    assert reserved_request_threads(settings) == 4 + 4 + 8 + (3 - 1) + CLERK_KEY_SET_THREADS
+    assert reserved_request_threads(settings) == DEFAULT_RESERVED + CLERK_KEY_SET_THREADS
     container = build_container(settings)
     try:
         database = container.kernel.database
-        assert database.waiters_limit == REQUEST_THREADS - 5 - 23 == 12
-        assert database.role_waiters_limits == {API_ROLE: 12 - 3, WORKER_ROLE: 12 - 5}
+        left = REQUEST_THREADS - 5 - DEFAULT_RESERVED - CLERK_KEY_SET_THREADS
+        assert database.waiters_limit == left
+        assert database.role_waiters_limits == {API_ROLE: left - 3, WORKER_ROLE: left - 5}
     finally:
         container.close()
 
@@ -76,11 +94,12 @@ def test_with_key_set_lookups_the_defaults_leave_twelve_places_for_connection_wa
 @pytest.mark.parametrize(
     ("overrides", "reserved"),
     [
-        ({"clerk_max_concurrent_reads": 16}, 4 + 4 + 16 + (3 - 1)),
-        ({"database_worker_pool_max_size": 10}, 4 + 4 + 8 + (10 - 1)),
-        ({"llm_max_concurrent_checks": 9, "billing_max_concurrent_stripe_calls": 7}, 9 + 7 + 8 + (3 - 1)),
-        ({**SMALLEST_BULKHEADS, "database_pool_max_size": 26}, 1 + 1 + 3 + (2 - 1)),
-        ({**SMALLEST_BULKHEADS, **KEY_SET, "database_pool_max_size": 21}, 1 + 1 + 3 + (2 - 1) + 5),
+        ({"clerk_max_concurrent_reads": 16}, reserved(clerk_max_concurrent_reads=16)),
+        ({"database_worker_pool_max_size": 10}, reserved(10)),
+        ({"billing_max_concurrent_stripe_calls": 7}, reserved(billing_max_concurrent_stripe_calls=7)),
+        ({"llm_max_concurrent_checks": 9}, reserved(llm_max_concurrent_checks=9)),  # pack:llm
+        ({**SMALLEST, "database_pool_max_size": 26}, SMALLEST_RESERVED),
+        ({**SMALLEST, **KEY_SET, "database_pool_max_size": 21}, SMALLEST_RESERVED + CLERK_KEY_SET_THREADS),
     ],
 )
 def test_the_app_database_keeps_the_threads_that_bounded_external_work_may_hold(
@@ -113,7 +132,7 @@ def test_key_set_lookups_are_kept_threads_exactly_when_the_verifier_fetches_keys
     verifier = identity_module._verifier(settings)
     assert (isinstance(verifier, ClerkTokenVerifier) and not verifier._public_key) is fetches_keys
     kept = CLERK_KEY_SET_THREADS if fetches_keys else 0
-    assert reserved_request_threads(settings) == 4 + 4 + 8 + (3 - 1) + kept
+    assert reserved_request_threads(settings) == DEFAULT_RESERVED + kept
 
 
 def test_the_threads_kept_for_key_set_lookups_match_the_identity_module_cap() -> None:
@@ -150,19 +169,19 @@ def test_settings_that_leave_exactly_the_minimum_are_accepted() -> None:
     try:
         database = container.kernel.database
         assert database.waiters_limit == MIN_WAITER_PLACES
-        # The worker pool keeps its 3 places; the request pool (14) keeps half the budget.
+        # The worker pool keeps its 3 places; the request pool, larger, keeps half the budget.
         assert database.role_waiters_limits == {API_ROLE: 8 - 3, WORKER_ROLE: 8 - 8 // 2}
     finally:
         container.close()
-    assert make_settings(**SMALLEST_BULKHEADS, database_pool_max_size=26).database_pool_max_size == 26
+    assert make_settings(**SMALLEST, database_pool_max_size=26).database_pool_max_size == 26
 
 
 @pytest.mark.parametrize(
     "one_more",
     [
-        {"database_pool_max_size": 15},
+        {"database_pool_max_size": AT_THE_LIMIT["database_pool_max_size"] + 1},
         {"database_worker_pool_max_size": 4},
-        {"llm_max_concurrent_checks": 5},
+        {"llm_max_concurrent_checks": 5},  # pack:llm
         {"billing_max_concurrent_stripe_calls": 5},
         {"clerk_max_concurrent_reads": 9},
     ],
@@ -179,28 +198,28 @@ def test_one_more_thread_for_any_of_them_is_refused_by_name(one_more: dict[str, 
 
 
 def test_key_set_lookups_leave_less_room_for_the_other_bounds(jwt_key: str) -> None:
-    """40 - 9 - (4 + 4 + 8 + (3 - 1) + 5) = 8: while keys are fetched from Clerk, the default bulkheads
-    allow a request pool of 9. With CLERK_JWT_KEY set, nothing is fetched, and they allow 14."""
-    assert make_settings(**KEY_SET, database_pool_max_size=9).database_pool_max_size == 9
+    """While keys are fetched from Clerk, the default bulkheads allow a request pool smaller by the threads kept
+    for the lookups. With CLERK_JWT_KEY set, nothing is fetched, and they allow AT_THE_LIMIT's."""
+    largest = AT_THE_LIMIT["database_pool_max_size"] - CLERK_KEY_SET_THREADS
+    assert make_settings(**KEY_SET, database_pool_max_size=largest).database_pool_max_size == largest
     with pytest.raises(ConfigError) as excinfo:
-        make_settings(**KEY_SET, database_pool_max_size=10)
+        make_settings(**KEY_SET, database_pool_max_size=largest + 1)
     message = str(excinfo.value)
     for name in NAMES:
         assert name in message
     assert f"{KEY_SET_LOOKUP_MESSAGE} while CLERK_JWT_KEY is empty" in message
     assert f"leave {MIN_WAITER_PLACES - 1} of the {REQUEST_THREADS} request threads" in message
-    assert make_settings(**KEY_SET, clerk_jwt_key=jwt_key, database_pool_max_size=14).database_pool_max_size == 14
+    with_jwt_key = make_settings(**KEY_SET, clerk_jwt_key=jwt_key, **AT_THE_LIMIT)
+    assert with_jwt_key.database_pool_max_size == AT_THE_LIMIT["database_pool_max_size"]
 
 
 def test_bulkheads_at_their_maximum_cannot_take_every_request_thread() -> None:
-    """External work alone would take more threads than the server has (16 + 16 + 16 + 9 = 57 of 40)."""
+    """External work alone would take more threads than the server has: 16 for each bulkhead, and 9
+    synchronizations."""
+    held = reserved(10, **LARGEST_BULKHEADS)
+    assert held > REQUEST_THREADS
     with pytest.raises(ConfigError) as excinfo:
-        make_settings(
-            llm_max_concurrent_checks=16,
-            billing_max_concurrent_stripe_calls=16,
-            clerk_max_concurrent_reads=16,
-            database_worker_pool_max_size=10,
-        )
+        make_settings(**LARGEST_BULKHEADS, database_worker_pool_max_size=10)
     message = str(excinfo.value)
     assert f"leave 0 of the {REQUEST_THREADS} request threads" in message
-    assert f"lower them by {MIN_WAITER_PLACES + 5 + 57 - REQUEST_THREADS} in total" in message
+    assert f"lower them by {MIN_WAITER_PLACES + 5 + held - REQUEST_THREADS} in total" in message

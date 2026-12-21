@@ -56,7 +56,7 @@ from app.modules.billing.module import BillingModule, build_billing
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
 from app.modules.identity.module import IdentityModule, build_identity
-from app.modules.llm.module import LLMModule, build_llm
+from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp
 from app.modules.mcp.service import ServerInfo
 from app.modules.projects.module import ProjectsModule, build_projects
@@ -79,7 +79,7 @@ class Container:
     billing: BillingModule
     email: EmailModule  # pack:resend
     projects: ProjectsModule
-    llm: LLMModule
+    llm: LLMModule  # pack:llm
     # new:module:fields
     closers: list[Callable[[], None]] = field(default_factory=list)
 
@@ -322,6 +322,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     email = built.add(build_email(settings, overrides))  # pack:resend
     projects = built.add(build_projects(kernel, identity.auth))
     # new:module:build
+    # pack:llm:start
     container: Container  # bound below; the checks run only once requests arrive
     llm = built.add(
         build_llm(
@@ -333,6 +334,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
             may_use_operator_tools=lambda ctx: container.diagnostics.service.may_use(ctx),
         )
     )
+    # pack:llm:end
     container = Container(
         settings=settings,
         kernel=kernel,
@@ -340,7 +342,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         billing=billing,
         email=email,  # pack:resend
         projects=projects,
-        llm=llm,
+        llm=llm,  # pack:llm
         # new:module:container
         closers=closers,
     )

@@ -38,7 +38,8 @@ against Clerk (see "Evidence").
    `script-src` and `frame-src`, `https://*.protect.clerk.com:*` in `connect-src` (Clerk Protect is served on ports other than 443; the
    `:*` is required). `csp.test.ts` pins every Clerk source per directive (table-driven, exact tokens) and fails on drift.
 4. **Operator tools only for operators** (`web-arch-operator-tools-in-customer-shell`): the header's Integrations link, the home page's
-   "Check integrations" button and the dashboard's LLM connectivity card render only when the API says the user may use diagnostics.
+   "Check integrations" button render only when the API says the user may use diagnostics.
+   So does the dashboard's LLM connectivity card. <!-- pack:llm -->
    `DiagnosticsAccessProvider` (`src/lib/diagnostics-access.tsx`, mounted in the root layout) asks the existing
    `GET /api/v1/diagnostics/integrations` once per page load for a signed-in user: success means access, 404 (not an operator,
    diagnostics disabled, an actor session) or any other outcome, and the time before the answer, mean none. The answer is keyed to the
@@ -83,8 +84,9 @@ None. No `.env.example` change. No `package.json` script.
     in `apps/web/src/lib/page-access.ts`" and keep "add an e2e check for the main flow".
   - Frontend section (near line 239): the access gate is `src/proxy.ts` plus `src/lib/page-access.ts` (default deny; presentation only,
     the API authorizes every call, FE-05); `page-access.test.ts` is the fitness test.
-- `docs/integrations.md` "Access" (line 37): the header link, the home button and the dashboard LLM card appear only for a user the API
+- `docs/integrations.md` "Access" (line 37): the header link and the home button appear only for a user the API
   lets use diagnostics (the page asks the API; a customer never sees them). In production, diagnostics also need `DIAGNOSTICS_ENABLED=true`.
+  So does the dashboard LLM card. <!-- pack:llm -->
 - `README.md` line 150 (troubleshooting): in production also set `DIAGNOSTICS_ENABLED=true`.
 - `dev-docs/engineering-implementation-plan.md` §21:
   - FE-05: "proxy default deny (`page-access.test.ts`, `proxy.test.ts`: mocked); account-free e2e 307 and public pages: mocked; the real
@@ -141,7 +143,7 @@ or denied Delete is corrected by the API (403 "Not allowed", or a hidden button)
   `GET /api/v1/diagnostics/integrations` per page load for every signed-in user, answering 404 for customers (no audit entry, no rate-limit
   counter, no secret; a failed request line in the browser console). Alternative: a boolean on `GET /api/v1/me` (needs the identity module
   to learn the operator policy through composition, plus contracts) which has the same one call without the 404.
-  The LLM card stays on the dashboard for operators, instead of the verifier's removal of `features/llm`.
+  The LLM card stays on the dashboard for operators, instead of the verifier's removal of `features/llm`. <!-- pack:llm -->
 - **Keep the 30 s backstop** instead of replacing it: the SDK reports `"error"` itself only for a blocked or refused script (after its 15 s
   script timeout) or a rejected `load()`.
 - **`txt` and `xml` skipped by the matcher** so default deny does not break `robots.txt` and `sitemap.xml`.

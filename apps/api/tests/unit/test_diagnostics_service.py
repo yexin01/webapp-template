@@ -79,7 +79,7 @@ class _ProviderProbe:
         error: Exception | None = None,
         mode: IntegrationMode = IntegrationMode.SANDBOX,
     ) -> None:
-        self.info = IntegrationInfo(IntegrationKey.LLM, "LLM provider", mode)
+        self.info = IntegrationInfo(IntegrationKey.IDENTITY, "Clerk", mode)
         self.seen: list[tuple[int, int]] = []
         self._tx, self._outcome, self._error = tx, outcome, error
 
@@ -232,15 +232,15 @@ def test_a_run_is_audited_once_its_check_is_over(outcome: Outcome, audited_as: s
     """In its own transaction afterwards: none is open while the provider is called."""
     tx = _Transactions(SAFE)
     probe = _ProviderProbe(tx, outcome)
-    assert service(tx=tx, probes=(probe,)).run(PERSONAL, IntegrationKey.LLM, "req-1").outcome is outcome
+    assert service(tx=tx, probes=(probe,)).run(PERSONAL, IntegrationKey.IDENTITY, "req-1").outcome is outcome
     assert probe.seen == [(0, 0)]
-    assert audited(tx) == [(PERSONAL.user_id, None, "diagnostics:run", "integration", "llm", audited_as, "req-1")]
+    assert audited(tx) == [(PERSONAL.user_id, None, "diagnostics:run", "integration", "identity", audited_as, "req-1")]
 
 
 def test_a_skipped_run_is_audited() -> None:
     tx = _Transactions(SAFE)
     probe = _ProviderProbe(tx, mode=IntegrationMode.MOCK)
-    assert service(tx=tx, probes=(probe,)).run(PERSONAL, IntegrationKey.LLM, "req-1").outcome is Outcome.SKIPPED
+    assert service(tx=tx, probes=(probe,)).run(PERSONAL, IntegrationKey.IDENTITY, "req-1").outcome is Outcome.SKIPPED
     assert probe.seen == []
     assert [a.outcome for a in tx.tx.audits] == ["succeeded"]
 
@@ -249,7 +249,7 @@ def test_a_check_that_crashes_is_audited_as_failed() -> None:
     tx = _Transactions(SAFE)
     probe = _ProviderProbe(tx, error=ValueError("unexpected"))
     with pytest.raises(ValueError, match="unexpected"):
-        service(tx=tx, probes=(probe,)).run(PERSONAL, IntegrationKey.LLM, "req-1")
+        service(tx=tx, probes=(probe,)).run(PERSONAL, IntegrationKey.IDENTITY, "req-1")
     assert [a.outcome for a in tx.tx.audits] == ["failed"]
 
 
@@ -257,9 +257,9 @@ def test_a_refused_run_is_audited_as_denied() -> None:
     tx = _Transactions(SAFE)
     probe = _ProviderProbe(tx)
     with pytest.raises(NotFoundError):
-        service(tx=tx, probes=(probe,)).run(OUTSIDER, IntegrationKey.LLM, "req-2")
+        service(tx=tx, probes=(probe,)).run(OUTSIDER, IntegrationKey.IDENTITY, "req-2")
     assert probe.seen == []
-    assert audited(tx) == [(OUTSIDER.user_id, None, "diagnostics:run", "integration", "llm", "denied", "req-2")]
+    assert audited(tx) == [(OUTSIDER.user_id, None, "diagnostics:run", "integration", "identity", "denied", "req-2")]
 
 
 def test_nothing_is_audited_where_diagnostics_do_not_exist() -> None:
@@ -281,18 +281,18 @@ def test_nothing_is_audited_where_diagnostics_do_not_exist() -> None:
 
 
 def test_the_shared_daily_cap_answers_budget_exceeded_apart_from_the_callers_own_limit() -> None:
-    """A client tells "today's allowance is gone" from "wait a minute" by the code, as the LLM check's cap does."""
+    """A client tells "today's allowance is gone" from "wait a minute" by the code."""
     tx = _Transactions(SAFE)
     tx.tx.repo.counts["diagnostics:global"] = 11  # the 11th run of the day, against a cap of 10
     probe = _ProviderProbe(tx)
     with pytest.raises(BudgetExceededError) as refused:
-        service(tx=tx, probes=(probe,)).run(PERSONAL, IntegrationKey.LLM, "req-1")
+        service(tx=tx, probes=(probe,)).run(PERSONAL, IntegrationKey.IDENTITY, "req-1")
     assert (refused.value.code, refused.value.status, refused.value.retry_after_seconds) == (
         "BUDGET_EXCEEDED",
         429,
         86_400,
     )
-    assert isinstance(refused.value.__cause__, RateLimitedError)  # the refused hit, as in the LLM service
+    assert isinstance(refused.value.__cause__, RateLimitedError)  # the refused hit
     # A limit refuses before the audited part: nothing ran, and nothing is written.
     assert probe.seen == []
     assert tx.tx.audits == []
@@ -303,7 +303,7 @@ def test_a_users_own_limit_stays_rate_limited() -> None:
     tx.tx.repo.counts[f"diagnostics:user:{PERSONAL.user_id}"] = 11  # the 11th run this minute, against a cap of 10
     probe = _ProviderProbe(tx)
     with pytest.raises(RateLimitedError) as refused:
-        service(tx=tx, probes=(probe,)).run(PERSONAL, IntegrationKey.LLM, "req-1")
+        service(tx=tx, probes=(probe,)).run(PERSONAL, IntegrationKey.IDENTITY, "req-1")
     assert not isinstance(refused.value, BudgetExceededError)
     assert (refused.value.code, refused.value.status, refused.value.retry_after_seconds) == ("RATE_LIMITED", 429, 60)
     assert probe.seen == []
@@ -313,5 +313,5 @@ def test_a_users_own_limit_stays_rate_limited() -> None:
 def test_two_probes_for_one_integration_are_refused_not_merged() -> None:
     """A dict keyed by integration used to keep the last probe and silently drop the other."""
     tx = _Transactions(SAFE)
-    with pytest.raises(ValueError, match="Duplicate integration probe keys: llm"):
+    with pytest.raises(ValueError, match="Duplicate integration probe keys: identity"):
         service(tx=tx, probes=(_ProviderProbe(tx), _ProviderProbe(tx)))

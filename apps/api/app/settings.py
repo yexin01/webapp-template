@@ -26,7 +26,7 @@ from app.modules.diagnostics.settings import DiagnosticsSettings
 from app.modules.email.settings import EmailSettings, email_problems, email_reservations  # pack:resend
 from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET_THREADS  # re-exported
 from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
-from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations
+from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
 from app.modules.mcp.settings import McpSettings, mcp_problems
 
 # The fewest request threads that must stay free for threads waiting for a database connection.
@@ -38,7 +38,7 @@ class Settings(
     IdentitySettings,
     BillingSettings,
     EmailSettings,  # pack:resend
-    LLMSettings,
+    LLMSettings,  # pack:llm
     DiagnosticsSettings,
     McpSettings,
 ):
@@ -50,7 +50,7 @@ class Settings(
             *identity_problems(self, self),
             *billing_problems(self, self),
             *email_problems(self, self),  # pack:resend
-            *llm_problems(self, self),
+            *llm_problems(self, self),  # pack:llm
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),
             *thread_budget_problems(self),
         ]
@@ -63,11 +63,10 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
     """What the modules declare: the request threads their bounded external work may hold at once.
 
     Add each module's ``<module>_reservations`` call here. The startup refusal names their settings in
-    this order (``thread_budget_message``), as docs/operations.md lists them: LLM checks, Stripe calls,
-    Clerk membership reads.
+    this order (``thread_budget_message``), the order in which docs/operations.md lists them.
     """
     return [
-        *llm_reservations(s),
+        *llm_reservations(s),  # pack:llm
         *billing_reservations(s, s),
         *identity_reservations(s),
         *email_reservations(s),  # pack:resend

@@ -20,7 +20,7 @@ Scripts for the scenarios in spec §15.2 (PERF-01 to PERF-07). Read the safety r
 
 ## How it works
 
-`perf/server.py` runs the real API (routes, services, repositories, PostgreSQL with row-level security) against a dedicated local database, `app_perf`. The database is dropped, re-created, migrated, and seeded on every start, and every external integration is mocked: Stripe, Clerk directory, and LLM. Telemetry is off; with `--telemetry` the real PostHog and Sentry SDKs send to a loopback sink instead.
+`perf/server.py` runs the real API (routes, services, repositories, PostgreSQL with row-level security) against a dedicated local database, `app_perf`. The database is dropped, re-created, migrated, and seeded on every start, and every external integration is mocked: the Clerk directory, Stripe, and any other. Telemetry is off; with `--telemetry` the real PostHog and Sentry SDKs send to a loopback sink instead.
 
 **Authentication (ENV-08).** The launcher lives outside the application package and is never deployed. It composes the app with a token table that maps `perf-token-perf_user_NNNN` to synthetic users, the same technique the test suite uses. The application itself has no test-only authentication path.
 
@@ -53,9 +53,14 @@ This skips `pnpm perf:run`'s target and credential guards, so use it for the loc
 | `billing_status` | `GET /billing/status` |
 | `entitlement_gated` | `GET /pro/insight` (`200` for Pro users, `403` expected for Free users) |
 | `auth_write` | `POST /projects`, then `DELETE` |
-| `llm_check` | `POST /llm/check` (mocked provider). Only with `INCLUDE_LLM=1` |
+| `llm_check` | `POST /llm/check` (mocked provider). Only with `INCLUDE_LLM=1` | <!-- pack:llm -->
 
-**Limits and operators.** `perf/server.py` raises the limits that the `llm_check` and `auth_write` classes would otherwise meet, so that they measure latency, not the rate limiter: 600 checks a minute per user and 100,000 a day for `llm_check`, and 600 writes a minute per user for `auth_write`. It also makes every synthetic user an operator (`diagnostics_operator_ids`), because the LLM check is an operator tool. So `llm_check` measures the check itself, not a `404` (a user who is no operator) or a `429` (a limit), which k6 would report as failures. The check is an operator's run, so each call also writes one audit entry: an `INSERT` in a short transaction of its own, after the mocked provider answers. A deployed target applies its own limits and operator list.
+**Limits.** `perf/server.py` raises the limit that the `auth_write` class would otherwise meet, 600 writes a minute per user, so that it measures latency, not the rate limiter. A deployed target applies its own limits.
+
+<!-- pack:llm:start -->
+**The `llm_check` class.** `perf/server.py` raises its limits too, to 600 checks a minute per user and 100,000 a day, and makes every synthetic user an operator (`diagnostics_operator_ids`), because the LLM check is an operator tool. So `llm_check` measures the check itself, not a `404` (a user who is no operator) or a `429` (a limit), which k6 would report as failures. The check is an operator's run, so each call also writes one audit entry: an `INSERT` in a short transaction of its own, after the mocked provider answers. A deployed target applies its own operator list.
+
+<!-- pack:llm:end -->
 
 ## Commands
 
@@ -73,8 +78,12 @@ SCENARIO=baseline pnpm perf:run       # terminal 2
 | Spike | PERF-04 | `SCENARIO=spike SPIKE_RATE=60 pnpm perf:run` | Idle, then a jump to `SPIKE_RATE` for 30 s |
 | Soak | PERF-05 | `SCENARIO=soak RATE=10 DURATION=30m pnpm perf:run` | Constant moderate load |
 | Webhooks | PERF-06 | `SCENARIO=webhooks WEBHOOK_EVENTS=100 DUPLICATES=3 EVENTS_PER_CUSTOMER=4 pnpm perf:run` | The `DUPLICATES` copies of each signed event arrive at the same time and contend for its ledger row. Each customer gets `EVENTS_PER_CUSTOMER` distinct events at the same time, which contend for the customer lock. 20 VUs (`WEBHOOK_VUS`, at least `DUPLICATES`). Every delivery must come back `processed`. See [PERF-06](#perf-06-webhooks) |
-| Degradation | PERF-07 | Restart the server with a knob below, then `SCENARIO=baseline INCLUDE_LLM=1 LABEL=<knob> pnpm perf:run` | Compare against a control run with no knobs |
+| Degradation | PERF-07 | Restart the server with a knob below, then `SCENARIO=baseline LABEL=<knob> pnpm perf:run` | Compare against a control run with no knobs |
 
+<!-- pack:llm:start -->
+PERF-07 runs with `INCLUDE_LLM=1` too (`SCENARIO=baseline INCLUDE_LLM=1 LABEL=<knob> pnpm perf:run`), so that the measure includes the `llm_check` class and the mocked LLM provider's delay.
+
+<!-- pack:llm:end -->
 `RATE`, `MAX_RATE`, `SPIKE_RATE`, `MAX_VUS`, and `WEBHOOK_VUS` are whole numbers; `DURATION` and `STEP` are durations such as `90s` or `5m`. `MAX_VUS` caps the VUs of every arrival-rate scenario.
 
 **PERF-07 server knobs.** All of them are off by default:
@@ -82,7 +91,7 @@ SCENARIO=baseline pnpm perf:run       # terminal 2
 | Knob | Effect |
 |---|---|
 | `--db-latency-ms 20` | Every API-to-PostgreSQL round trip passes through a loopback proxy that adds 20 ms, like a remote database |
-| `--provider-latency-ms 200` | The mocked identity directory, Stripe API, and LLM provider wait 200 ms per call |
+| `--provider-latency-ms 200` | Every mocked provider (the identity directory, the Stripe API, and the like) waits 200 ms per call |
 | `--telemetry [--traces-sample-rate 0.1]` | The real PostHog and Sentry SDKs run, sending to a loopback sink. Nothing leaves the machine; the sink counts uploads on exit |
 
 Pass server options directly, without `--`: `pnpm perf:server --db-latency-ms 20`. With pnpm 9, `pnpm perf:server -- --db-latency-ms 20` passes the `--` on, and the server rejects it.
