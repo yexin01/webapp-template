@@ -8,14 +8,7 @@ import { gunzipSync } from "node:zlib";
 
 import posthog from "posthog-js";
 
-import {
-  identify,
-  loadAnalytics,
-  resetAnalytics,
-  sendTestEvent,
-  startAnalytics,
-  track, // pack:stripe
-} from "./analytics";
+import { identify, loadAnalytics, resetAnalytics, sendTestEvent, startAnalytics, track } from "./analytics";
 
 const CANARY = "CANARY7f3a9";
 
@@ -99,7 +92,7 @@ beforeEach(() => {
 describe("PostHog transport (real SDK)", () => {
   it("never sends a URL's query string or fragment", async () => {
     identify("internal-user-1");
-    track("upgrade_clicked", { plan: "pro_monthly" }); // pack:stripe
+    track("integration_test_sent", { source: "canary" });
     expect(sendTestEvent()).toBe("sent");
     // A client-side navigation to a URL with its own token.
     window.history.pushState({}, "", `/dashboard?session_id=${CANARY}#${CANARY}`);
@@ -108,14 +101,10 @@ describe("PostHog transport (real SDK)", () => {
     const { text, events } = await transmitted();
     // The test is not vacuous: the SDK sent these events, with their URL properties scrubbed rather than dropped.
     const names = events.map((e) => e.event);
-    expect(names).toEqual(
-      expect.arrayContaining([
-        "$identify",
-        "upgrade_clicked", // pack:stripe
-        "integration_test_sent",
-        "$pageview",
-      ]),
-    );
+    expect(names).toEqual(expect.arrayContaining(["$identify", "integration_test_sent", "$pageview"]));
+    // Both integration_test_sent events went out: track()'s and sendTestEvent()'s.
+    const sources = events.filter((e) => e.event === "integration_test_sent").map((e) => e.properties.source);
+    expect(sources).toEqual(expect.arrayContaining(["canary", "web"]));
     const identifyEvent = events.find((e) => e.event === "$identify");
     expect(identifyEvent?.$set_once?.$initial_current_url).toBe("http://localhost:3000/sign-up");
     expect(identifyEvent?.properties.$session_entry_url).toBe("http://localhost:3000/sign-up");

@@ -19,6 +19,8 @@ describe("provider IDs in paths (OBS-04)", () => {
       "https://api.clerk.com/v1/users/{id}/organization_memberships",
     ],
     ["a Checkout Session, at the end", `/v1/checkout/sessions/${SESSION}`, "/v1/checkout/sessions/{id}"], // pack:stripe
+    ["an ID that names its mode, at the end", "/v1/things/ab_test_CANARYID12345", "/v1/things/{id}"],
+    ["a live-mode ID, in the middle", "/v1/things/ab_live_CANARYID12345/parts", "/v1/things/{id}/parts"],
     ["two IDs of kinds nobody listed", `/a/${USER}/b/${ORG}`, "/a/{id}/b/{id}"],
     [
       "a route template",

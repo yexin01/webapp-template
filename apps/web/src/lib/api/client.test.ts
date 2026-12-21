@@ -397,7 +397,10 @@ describe("api client", () => {
   });
 
   /** A fetch that honours its signal as browsers do: it fails with the abort reason. */
-  function fetchAnswering(stage: "never" | "headers-only" | number) {
+  function fetchAnswering(
+    stage: "never" | "headers-only" | number,
+    answer: unknown = { key: "database", outcome: "passed" },
+  ) {
     return vi.fn((_request: Request, init?: RequestInit) => {
       const signal = init?.signal;
       if (!signal) return Promise.reject(new Error("the client sent no signal"));
@@ -413,7 +416,7 @@ describe("api client", () => {
           });
           resolve(new Response(body, { status: 200, headers: json }));
         } else if (typeof stage === "number") {
-          const body = JSON.stringify({ key: "database", outcome: "passed" });
+          const body = JSON.stringify(answer);
           setTimeout(() => resolve(new Response(body, { status: 200, headers: json })), stage);
         }
       });
@@ -688,6 +691,18 @@ describe("api client", () => {
     });
     await expect(api.me()).rejects.toMatchObject({ code: "TIMEOUT" });
   });
+
+  // pack:stripe:start
+  it("gives Checkout, the portal and the billing re-read, which wait on Stripe, the longer deadline", async () => {
+    const answer = { url: "https://checkout.stripe.com/c/pay/cs_test_1" };
+    vi.stubGlobal("fetch", fetchAnswering(80, answer));
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    await expect(api.startCheckout("pro_monthly", "key-12345678")).resolves.toEqual(answer);
+    await expect(api.openPortal()).resolves.toEqual(answer);
+    await expect(api.syncBilling()).resolves.toEqual(answer);
+    await expect(api.billingStatus()).rejects.toMatchObject({ code: "TIMEOUT" });
+  });
+  // pack:stripe:end
 
   it("combines the caller's signal with the deadline", async () => {
     const caller = new AbortController();

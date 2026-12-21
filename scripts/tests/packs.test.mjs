@@ -515,7 +515,7 @@ test("stripe's identifiers match Stripe, billing, its plans, sessions, records a
     "--selection no-stripe",
     // The pack's name after a letter, as the web's and the tests' camelCase names write it.
     "class InMemoryBillingProvider:",
-    "syncBilling: () => send(client.POST(\"/api/v1/billing/sync\", viaProvider)),",
+    "  syncBilling: vi.fn(),",
     "const fakeStripe = vi.fn();",
     // The web's paywall, plan badge, Pro feature, checkout, portal and upgrade, and its analytics events.
     "export function Paywall({ feature, inOrganization = false }: Props) {",
