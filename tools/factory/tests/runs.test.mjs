@@ -268,8 +268,11 @@ test("build's first start moves the docs folder from plans to ongoing in one com
   mkdirSync(path.join(fx.worktree, "apps"), { recursive: true });
   writeFileSync(path.join(fx.worktree, "apps", "button.tsx"), "export {};\n");
   commitAll(fx.worktree, "feat: the export button\n\nFactory-Task: T1");
+  // the base moved onto the branch (by an agent, say): what is done is read from the record's base commit
+  fx.inWorktree("update-ref", "refs/heads/factory/next", "HEAD");
   await interrupt(fx, LATEST);
   const again = await fx.start("build", { now: LATEST });
+  assert.equal(again.args.git.baseSha, args.git.baseSha);
   assert.deepEqual(again.args.plan.doneTasks, ["T1"]);
   assert.deepEqual(again.args.plan.tasks, TASKS);
   assert.equal(again.args.paths.docsDir, args.paths.docsDir);
@@ -481,13 +484,67 @@ async function factoryChangeInBuild(fx) {
 /** git in `dir` as an agent runs it: with the clone's replace refs and grafts in effect. */
 const plainGit = (dir, env, ...args) => execFileSync("git", args, { cwd: dir, env, encoding: "utf8" }).trim();
 
-test("an approval reads the branch from the base commit its run recorded: moving the base ref hides no change to .factory", async (t) => {
+/** The commit `ref` names in the clone of `fx`. */
+const cloneRef = (fx, ref) => gitOk(["rev-parse", "--verify", `${ref}^{commit}`], { cwd: fx.clone, env: fx.env });
+
+test("the base commit is fixed in the record when the branch is made: moving the base ref during build hides no change to .factory", async (t) => {
   const fx = await fixture(t);
   const { build } = await factoryChangeInBuild(fx);
+  assert.equal(fx.load().baseSha, build.args.git.baseSha);
   // the worktree shares the clone's refs, so an agent can move the base to its own head
   fx.inWorktree("update-ref", "refs/heads/factory/next", "HEAD");
-  assert.equal(gitOk(["rev-parse", "refs/heads/factory/next"], { cwd: fx.clone, env: fx.env }), headOf(fx.worktree, { env: fx.env }));
+  assert.equal(cloneRef(fx, "refs/heads/factory/next"), headOf(fx.worktree, { env: fx.env }));
   await assert.rejects(fx.result(resultOf(build.record)), /\.factory\/x/);
+  assert.equal(fx.load().state, "building");
+});
+
+test("a base ref moved during plan moves no base commit: build's start keeps the record's, and its approval sees plan's change to .factory", async (t) => {
+  const fx = await fixture(t);
+  const plan = await fx.start("plan");
+  const baseSha = cloneRef(fx, "refs/heads/factory/next");
+  assert.equal(plan.args.git.baseSha, baseSha);
+  assert.equal(fx.load().baseSha, baseSha, "the start that made the branch fixed it in the record");
+  // plan commits the plan and a change to .factory (plan's approval does not look), and moves the base onto it
+  writeFileSync(path.join(plan.args.paths.docsDir, "plan.json"), `${JSON.stringify({ tasks: TASKS, depends_on: [], risks: [], questions: [] }, null, 2)}\n`);
+  mkdirSync(path.join(fx.worktree, ".factory"));
+  writeFileSync(path.join(fx.worktree, ".factory", "x"), "x\n");
+  commitAll(fx.worktree, "docs(factory): the plan");
+  fx.inWorktree("update-ref", "refs/heads/factory/next", "HEAD");
+  assert.equal((await fx.result(resultOf(plan.record))).state, "building");
+
+  const build = await fx.start("build", { now: LATER });
+  assert.equal(build.args.git.baseSha, baseSha, "StageArgs give the commit the branch was made from");
+  assert.equal(fx.load().baseSha, baseSha);
+  assert.equal((await fx.check("quick", { now: LATER })).status, "pass");
+  await assert.rejects(fx.result(resultOf(build.record), { now: LATER }), /\.factory\/x/);
+  assert.equal(fx.load().state, "building");
+});
+
+test("an owner/<main> base: neither the owner's main moving on nor its ref being moved after the branch is made changes the base commit", async (t) => {
+  const fx = await fixture(t, { base: "owner/main" });
+  const plan = await fx.start("plan");
+  const baseSha = cloneRef(fx, "refs/remotes/owner/main");
+  assert.equal(fx.load().baseSha, baseSha);
+  assert.equal(fx.inWorktree("rev-parse", "HEAD~1"), baseSha, "the branch was made at it");
+  writeFileSync(path.join(plan.args.paths.docsDir, "plan.json"), `${JSON.stringify({ tasks: TASKS }, null, 2)}\n`);
+  commitAll(fx.worktree, "docs(factory): the plan");
+  await fx.result(resultOf(plan.record));
+
+  // the owner's main moves on, and build's start fetches it
+  writeFileSync(path.join(fx.checkout, "later.txt"), "later\n");
+  const later = commitAll(fx.checkout, "a later commit");
+  const build = await fx.start("build", { now: LATER });
+  assert.equal(cloneRef(fx, "refs/remotes/owner/main"), later);
+  assert.equal(build.args.git.baseSha, baseSha);
+  assert.equal(fx.load().baseSha, baseSha);
+
+  // a change to .factory, and the owner's ref moved onto it
+  mkdirSync(path.join(fx.worktree, ".factory"));
+  writeFileSync(path.join(fx.worktree, ".factory", "x"), "x\n");
+  commitAll(fx.worktree, "chore: x");
+  assert.equal((await fx.check("quick", { now: LATER })).status, "pass");
+  fx.inWorktree("update-ref", "refs/remotes/owner/main", "HEAD");
+  await assert.rejects(fx.result(resultOf(build.record), { now: LATER }), /\.factory\/x/);
   assert.equal(fx.load().state, "building");
 });
 
@@ -502,29 +559,77 @@ test("a replace ref that hides a change to .factory does not hide it from an app
   assert.equal(fx.load().state, "building");
 });
 
-test("an approval whose run has no recorded base commit is refused", async (t) => {
+test("args.json is the stage's copy: what is written into it changes no approval", async (t) => {
   const fx = await fixture(t);
-  const build = await toBuild(fx);
-  assert.equal((await fx.check("quick")).status, "pass");
+  const { build } = await factoryChangeInBuild(fx);
   const file = path.join(build.args.paths.runDir, "args.json");
   const args = readJson(file);
-  // a base commit that is missing, is not a full object name (a ref names whatever it points at now), or is not in the repository
-  for (const baseSha of [undefined, "", "1234", "HEAD", "factory/next", "z".repeat(40), `${args.git.baseSha}\n`, 7, "0".repeat(40)]) {
-    writeJsonAtomic(file, { ...args, git: { ...args.git, baseSha } });
-    await assert.rejects(fx.result(resultOf(build.record)), /base commit/, JSON.stringify(baseSha));
-  }
+  // a branch that changes .factory is refused, whatever args.json says its base commit is
+  writeJsonAtomic(file, { ...args, git: { ...args.git, baseSha: headOf(fx.worktree, { env: fx.env }) } });
+  await assert.rejects(fx.result(resultOf(build.record)), /\.factory\/x/);
+  // and once the branch leaves .factory as it was, the approval needs no args.json at all
+  fx.inWorktree("rm", "--quiet", "-r", "--", ".factory");
+  fx.inWorktree("commit", "--quiet", "--message", "chore: no x");
+  assert.equal((await fx.check("quick")).status, "pass");
   rmSync(file);
-  await assert.rejects(fx.result(resultOf(build.record)), (error) => {
+  assert.equal((await fx.result(resultOf(build.record))).state, "verifying");
+});
+
+test("a branch that is there before the feature's first start gives its tip as the base commit; after a start, a record without one is refused", async (t) => {
+  const fx = await fixture(t);
+  // a branch made by hand, one commit past the base
+  const next = cloneRef(fx, "refs/heads/factory/next");
+  const tip = gitOk(["commit-tree", `${next}^{tree}`, "-p", next, "-m", "chore: by hand"], { cwd: fx.clone, env: fx.env });
+  gitOk(["branch", `factory/feat/${SPEC_ID}`, tip], { cwd: fx.clone, env: fx.env });
+  const plan = await fx.start("plan");
+  assert.equal(fx.load().baseSha, tip, "no run had started: no agent had touched the branch");
+  assert.equal(plan.args.git.baseSha, tip);
+  assert.equal(fx.inWorktree("rev-parse", "HEAD~1"), tip);
+
+  // a record that has had a run and has no base commit (repaired by hand, or older than base commits): refused
+  await interrupt(fx);
+  writeJsonAtomic(fx.layout.state, { ...readJson(fx.layout.state), baseSha: null });
+  const stateText = readFileSync(fx.layout.state, "utf8");
+  const runs = readdirSync(fx.layout.runs);
+  await assert.rejects(fx.start("plan", { now: LATER }), (error) => {
+    assert.ok(error instanceof FactoryError, error.message);
     assert.match(error.message, /base commit/);
-    assert.match(error.hint, /interrupted result/);
+    assert.match(error.message, /not recorded/);
+    assert.match(error.message, /owner/);
+    assert.ok(error.hint?.includes(`factory/feat/${SPEC_ID}`), error.hint);
     return true;
   });
-  assert.equal(fx.load().state, "building");
-  // the way out that the refusal names: the run ends as interrupted, and build starts again, which records its base
-  assert.equal((await fx.result(resultOf(build.record, { outcome: "interrupted" }))).state, "interrupted");
-  const again = await fx.start("build", { now: LATEST });
-  assert.equal(readJson(path.join(again.args.paths.runDir, "args.json")).git.baseSha, args.git.baseSha);
-  assert.equal((await fx.result(resultOf(again.record), { now: LATEST })).state, "verifying");
+  assert.equal(readFileSync(fx.layout.state, "utf8"), stateText, "the record is as it was");
+  assert.deepEqual(readdirSync(fx.layout.runs), runs, "no run folder was made");
+});
+
+test("an approval of a record without its base commit is refused", async (t) => {
+  const fx = await fixture(t);
+  const plan = await fx.start("plan");
+  writeJsonAtomic(fx.layout.state, { ...readJson(fx.layout.state), baseSha: null });
+  await assert.rejects(fx.result(resultOf(plan.record)), (error) => {
+    assert.ok(error instanceof FactoryError, error.message);
+    assert.match(error.message, /base commit/);
+    return true;
+  });
+  assert.equal(fx.load().state, "planning");
+  // a result that approves nothing is recorded
+  assert.equal((await fx.result(resultOf(plan.record, { outcome: "interrupted" }))).state, "interrupted");
+});
+
+test("a branch that is gone is made again at the record's base commit, not where the base is now", async (t) => {
+  const fx = await fixture(t);
+  const baseSha = (await fx.start("plan")).args.git.baseSha;
+  await interrupt(fx);
+  // the worktree and the branch are removed, and the base moves on
+  gitOk(["worktree", "remove", "--force", "--", fx.worktree], { cwd: fx.clone, env: fx.env });
+  gitOk(["branch", "--delete", "--force", `factory/feat/${SPEC_ID}`], { cwd: fx.clone, env: fx.env });
+  const moved = gitOk(["commit-tree", `${baseSha}^{tree}`, "-p", baseSha, "-m", "chore: later"], { cwd: fx.clone, env: fx.env });
+  gitOk(["update-ref", "refs/heads/factory/next", moved], { cwd: fx.clone, env: fx.env });
+  const again = await fx.start("plan", { now: LATER });
+  assert.equal(fx.inWorktree("rev-parse", "HEAD~1"), baseSha);
+  assert.equal(again.args.git.baseSha, baseSha);
+  assert.equal(fx.load().baseSha, baseSha);
 });
 
 // ---------------------------------------------------------------------------------------------------------------

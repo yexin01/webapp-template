@@ -14,9 +14,11 @@
  *    cli: "<absolute path of bin/factory.mjs>",
  *    timestamps: {startedAt}}
  *
- * The feature's documents are in its worktree: `<stages.plans>/<id>` for plan, `<stages.ongoing>/<id>` from build
- * on (build's first start moves them). The lessons are the brief of the repository's store and the global one for
- * the paths the work touches: those the spec names for plan, the files of plan.json's tasks after it.
+ * `git.baseSha` is the commit the feature's branch was made from, as its record keeps it, and `plan.doneTasks` the
+ * tasks that the branch's commits since then name. args.json is the stage's copy: the CLI never reads it back. The
+ * feature's documents are in its worktree: `<stages.plans>/<id>` for plan, `<stages.ongoing>/<id>` from build on
+ * (build's first start moves them). The lessons are the brief of the repository's store and the global one for the
+ * paths the work touches: those the spec names for plan, the files of plan.json's tasks after it.
  */
 import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -118,12 +120,12 @@ function pathsNamedIn(text) {
 }
 
 /**
- * The StageArgs of the active run of `record` (a record that a start has just made): `repo` is the RepoInfo, `spec`
- * the spec as it was queued (parseSpec's), `config` and `global` the configurations (validated), `worktree` the
- * feature's worktree, `baseSha` the commit its base was at when the stage started, and `env` the environment git
- * runs in. Build without a plan is a FactoryError: the plan stage commits plan.json next to the spec.
+ * The StageArgs of the active run of `record` (a record that a start has just made, with its base commit): `repo` is
+ * the RepoInfo, `spec` the spec as it was queued (parseSpec's), `config` and `global` the configurations
+ * (validated), `worktree` the feature's worktree, and `env` the environment git runs in. Build without a plan is a
+ * FactoryError: the plan stage commits plan.json next to the spec.
  */
-export function buildStageArgs({ home, repo, record, spec, config, global, worktree, baseSha, env }) {
+export function buildStageArgs({ home, repo, record, spec, config, global, worktree, env }) {
   const { run } = record;
   const docs = docsFolder(config, run.stage, record.id);
   const plan = readPlan(worktree, docs);
@@ -154,7 +156,7 @@ export function buildStageArgs({ home, repo, record, spec, config, global, workt
       edgeCases: spec.edgeCases,
     },
     paths: stagePaths({ home, name: repo.name, id: record.id, stage: run.stage, runId: run.id, worktree, config }),
-    git: { branch: record.branch, base: record.base, baseSha },
+    git: { branch: record.branch, base: record.base, baseSha: record.baseSha },
     config: {
       checks: config.checks,
       rules: config.rules,
@@ -165,8 +167,8 @@ export function buildStageArgs({ home, repo, record, spec, config, global, workt
     },
     lessons: { ids: selected.map(lessonName), rules: formatBrief(selected, { as: "rules" }), checklist: formatBrief(selected, { as: "checklist" }) },
     answers: answered(featureLayout(home, repo.name, record.id)),
-    // the values of the trailers, oldest first (trailerCommits lists the newest first)
-    plan: run.stage === "build" ? { tasks: plan.tasks, doneTasks: [...trailerCommits({ dir: worktree, base: baseSha, key: TASK_TRAILER, env }).keys()].reverse() } : null,
+    // the values of the trailers since the base commit, oldest first (trailerCommits lists the newest first)
+    plan: run.stage === "build" ? { tasks: plan.tasks, doneTasks: [...trailerCommits({ dir: worktree, base: record.baseSha, key: TASK_TRAILER, env }).keys()].reverse() } : null,
     cli: CLI_PATH,
     timestamps: { startedAt: run.startedAt },
   };

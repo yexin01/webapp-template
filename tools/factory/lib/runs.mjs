@@ -36,7 +36,7 @@ import { OWNER_REMOTE, findRepo, syncCloneMain, withCloneLock } from "./repos.mj
 import { buildStageArgs, docsFolder, pathInWorktree, readAnswers, readQuestions, stagePaths } from "./stage-args.mjs";
 import { STAGE_HOOKS } from "./stage-hooks.mjs";
 import { OUTCOMES, STAGES, transition } from "./state.mjs";
-import { appendEvent, readEvents, readJson, readTextOrNull, writeJsonAtomic, writeTextAtomic } from "./store.mjs";
+import { appendEvent, readEvents, readTextOrNull, writeJsonAtomic, writeTextAtomic } from "./store.mjs";
 
 const MINUTE_MS = 60_000;
 /** The kinds of check that `factory check` runs: the configuration's two commands. */
@@ -49,8 +49,6 @@ const REPOSITORY_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT
 const OWN_CONFIG = ".factory";
 /** The stages whose approval a change to it refuses, for a record of kind feature (a review of the owner's branch may change it). */
 const OWN_CONFIG_STAGES = ["build", "verify", "review", "retro"];
-/** A full object name: SHA-1's 40 hexadecimal digits, or SHA-256's 64. */
-const OBJECT_NAME = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** What approving build and verify needs: a passing check of one of `kinds` that counts at HEAD (see passingCheckFor). */
 const GATES = {
   build: { kinds: ["quick", "full"], wanted: "a passing quick or full check" },
@@ -161,7 +159,7 @@ function baseRefOf(base) {
 }
 
 /**
- * The base `base` in the clone, `{ref, sha}`. An owner's branch is fetched first (the clone holds the owner's main
+ * The commit the base `base` is at in the clone. An owner's branch is fetched first (the clone holds the owner's main
  * alone: R44); a base that is not there is a FactoryError.
  */
 function resolveBase({ clone, base, env }) {
@@ -179,7 +177,23 @@ function resolveBase({ clone, base, env }) {
   if (!hasRef(clone, `${ref}^{commit}`, { env })) {
     throw new FactoryError(`the base ${base} of the feature is not in the clone ${clone}`, { hint: "factory init <checkout> makes factory/next; any other base is a branch of the clone, or owner/<branch>" });
   }
-  return { ref, sha: gitReadOk(["rev-parse", "--verify", `${ref}^{commit}`], { cwd: clone, env }) };
+  return gitReadOk(["rev-parse", "--verify", `${ref}^{commit}`], { cwd: clone, env });
+}
+
+/**
+ * The feature's base commit, the commit its branch is made from (R66): the record's, once a start has fixed it. With
+ * none recorded, a start that makes the branch takes the commit the base is at now; a branch that is there already
+ * gives its tip when no run has ever started (no agent has touched it), and is otherwise a FactoryError: what the
+ * branch changed cannot be told, so the owner checks it.
+ */
+function baseCommit({ clone, record, stateFile, env }) {
+  if (record.baseSha !== null) return record.baseSha;
+  const branchRef = `refs/heads/${record.branch}`;
+  if (!hasRef(clone, branchRef, { env })) return resolveBase({ clone, base: record.base, env });
+  if (Object.keys(record.attempts).length === 0) return gitReadOk(["rev-parse", "--verify", `${branchRef}^{commit}`], { cwd: clone, env });
+  throw new FactoryError(`the base commit of ${record.id} was not recorded when its branch was made, and runs have worked on ${record.branch} since: what the branch changed cannot be told, so no stage starts on it until the owner has checked it`, {
+    hint: `the owner checks ${record.branch} in ${clone}; to go on, either write the commit it was made from into ${stateFile} as "baseSha", or remove the branch and its worktree, and the next start makes the branch again from ${record.base}`,
+  });
 }
 
 /** The spec the feature was queued with, from its folder: `{text, spec}`; one that is not the text that was queued is a FactoryError. */
@@ -269,13 +283,14 @@ function moveDocs({ worktree, from, to, id, env }) {
  *  1. the start is checked against the machine, and the queued spec against its hash: refused, nothing changes
  *  2. under the clone's lock (withCloneLock), which another feature's start, `factory init` and `feature create`
  *     take too: the clone's main is brought up to the owner's (R47), then both configurations are read from the
- *     clone and validated (problems are refused, listed); an owner's branch as the base is fetched, and the
- *     worktree `<wtRoot>/<id>` is made on the feature's branch
+ *     clone and validated (problems are refused, listed); the feature's base commit is found (baseCommit: an
+ *     owner's branch as the base is fetched first), and the worktree `<wtRoot>/<id>` is made on the feature's
+ *     branch, which a start that makes it makes at that commit
  *  3. the run's folder is made, and setup runs in it until it has passed (`setup.json`, R22)
  *  4. plan commits the spec into `<stages.plans>/<id>/`, and build moves that folder to `<stages.ongoing>/<id>`,
  *     whenever HEAD does not have them yet (R23)
- *  5. the start transition, with the worktree's HEAD, and `runs/<runId>/args.json`, whose `git.baseSha` is the
- *     commit that approvals tell the branch's changes from
+ *  5. the start transition, with the worktree's HEAD and the base commit (which the record keeps from the start
+ *     that made the branch on), and `runs/<runId>/args.json`, the stage's copy of its arguments
  *
  * A start that fails in setup keeps its run folder as the evidence and changes nothing else. `env` is the
  * environment the CLI runs with (the commands get `prepareCommandEnv` over it).
@@ -295,14 +310,15 @@ export async function startStage({ home, id, repo, stage, sessionId = null, now 
     const { text, spec } = queuedSpec({ home, info, record: current });
 
     const worktree = worktreeOf(home, current);
-    const { config, global, commandEnv, base, created } = await withCloneLock({ home, name: info.name, purpose: `${id}: start ${stage}`, now }, async () => {
+    const { config, global, commandEnv, baseSha, created } = await withCloneLock({ home, name: info.name, purpose: `${id}: start ${stage}`, now }, async () => {
       syncCloneMain({ clone: info.clone, checkout: info.checkout, main: info.mainBranch, env: gitEnv });
       const config = repoConfig({ home, info });
       const global = globalConfig(home);
       const commandEnv = prepareCommandEnv({ home, name: info.name, config, base: gitEnv });
-      const base = resolveBase({ clone: info.clone, base: current.base, env: gitEnv });
-      const { created } = addWorktree({ clone: info.clone, dir: worktree, branch: current.branch, base: base.ref, env: gitEnv });
-      return { config, global, commandEnv, base, created };
+      const baseSha = baseCommit({ clone: info.clone, record: current, stateFile: layout.state, env: gitEnv });
+      // a branch that is not there is made at that very commit, not at a ref: agents take no lock, and move refs
+      const { created } = addWorktree({ clone: info.clone, dir: worktree, branch: current.branch, base: baseSha, env: gitEnv });
+      return { config, global, commandEnv, baseSha, created };
     });
     const setupFile = path.join(layout.root, SETUP_FILE);
     if (created) rmSync(setupFile, { force: true }); // a new worktree has nothing installed, whatever an old one had
@@ -313,8 +329,8 @@ export async function startStage({ home, id, repo, stage, sessionId = null, now 
     if (stage === "plan") commitSpec({ worktree, folder: docsFolder(config, "plan", id), text, id, env: gitEnv });
     if (stage === "build") moveDocs({ worktree, from: docsFolder(config, "plan", id), to: docsFolder(config, "build", id), id, env: gitEnv });
 
-    const next = transition(current, { type: "start", stage, runId, sessionId, headAtStart: headOf(worktree, { env: gitEnv }) }, at);
-    args = buildStageArgs({ home, repo: info, record: next, spec, config, global, worktree, baseSha: base.sha, env: gitEnv });
+    const next = transition(current, { type: "start", stage, runId, sessionId, headAtStart: headOf(worktree, { env: gitEnv }), baseSha }, at);
+    args = buildStageArgs({ home, repo: info, record: next, spec, config, global, worktree, env: gitEnv });
     writeJsonAtomic(path.join(runDir, "args.json"), args);
     return next;
   });
@@ -494,34 +510,26 @@ function allChecks(runsDir) {
     .flatMap((name) => listChecks(path.join(runsDir, name)));
 }
 
-/**
- * The commit that the active run's start resolved the feature's base to (`git.baseSha` of the run's `args.json`):
- * what the branch changed is told from it, and not from the base's ref, which anything that writes to the clone (an
- * agent in a worktree shares its refs) can move. One that is not recorded as a full object name refuses the
- * approval.
- */
-function recordedBase({ record, runDir }) {
-  const file = path.join(runDir, "args.json");
-  const sha = readJson(file, null)?.git?.baseSha;
-  if (typeof sha === "string" && OBJECT_NAME.test(sha)) return sha;
-  throw new FactoryError(`the base commit of ${record.run.id} is not recorded in ${file}, so what ${record.id}'s branch changed cannot be told, and ${record.run.stage} cannot be approved`, {
-    hint: `end the run with an interrupted result, then start ${record.run.stage} again, which records it: factory run start ${record.id} --stage ${record.run.stage}`,
+/** Refuses the approval of a record that keeps no base commit (R66): what its branch changed cannot be told. */
+function refuseWithoutBase(record) {
+  if (record.baseSha !== null) return;
+  throw new FactoryError(`${record.id} has no base commit recorded, so what its branch changed cannot be told, and ${record.run.stage} cannot be approved`, {
+    hint: `end the run with an interrupted result; the owner checks ${record.branch} before a stage starts on it again`,
   });
 }
 
 /**
  * Refuses the approval of a kind-feature record whose branch changes `.factory` (R31 c): such a stage parks for the
- * owner. What the branch changed is read from where it left the base commit its run recorded (recordedBase).
+ * owner. What the branch changed is read from where it left the record's base commit.
  */
-function refuseOwnConfigChange({ record, worktree, runDir, env }) {
+function refuseOwnConfigChange({ record, worktree, env }) {
   if (record.kind !== "feature" || !OWN_CONFIG_STAGES.includes(record.run.stage)) return;
-  const base = recordedBase({ record, runDir });
   // what the branch changed since it left its base, `.factory` in any case (a disk that ignores case reads .FACTORY as it)
-  const found = gitRead(["merge-base", base, "HEAD"], { cwd: worktree, env });
+  const found = gitRead(["merge-base", record.baseSha, "HEAD"], { cwd: worktree, env });
   if (found.status !== 0) {
     const reason = found.stderr.split("\n").find((line) => line.trim() !== "")?.trim() ?? "it has no commit in common with HEAD";
-    throw new FactoryError(`the base commit ${base} that ${record.run.id} recorded does not lead to ${record.id}'s branch (${reason}), so what the branch changed cannot be told, and ${record.run.stage} cannot be approved`, {
-      hint: `end the run with an interrupted result, then start ${record.run.stage} again, which records the base anew: factory run start ${record.id} --stage ${record.run.stage}`,
+    throw new FactoryError(`the base commit ${record.baseSha} of ${record.id} does not lead to its branch (${reason}), so what the branch changed cannot be told, and ${record.run.stage} cannot be approved`, {
+      hint: `the branch no longer leads back to the commit it was made from: the owner checks ${record.branch}`,
     });
   }
   const fork = found.stdout.trim();
@@ -627,7 +635,8 @@ export async function recordStage({ home, id, repo, payload, now = () => new Dat
     ctx = { home, repo: info, config, record, run: record.run, result, paths, env: gitEnv, now };
 
     if (result.outcome === "approved") {
-      refuseOwnConfigChange({ record, worktree, runDir: paths.runDir, env: gitEnv });
+      refuseWithoutBase(record);
+      refuseOwnConfigChange({ record, worktree, env: gitEnv });
       refuseWithoutCheck({ stage: record.run.stage, id, paths, runsDir: layout.runs, env: gitEnv });
       await hooks.onApproved?.(ctx);
     }

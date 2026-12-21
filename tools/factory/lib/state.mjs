@@ -46,6 +46,9 @@ export const STATE_OF_STAGE = Object.freeze({
 /** What a run can end with, as the result of a stage records it. */
 export const OUTCOMES = Object.freeze(["approved", "parked", "failed", "interrupted", "conflict", "red"]);
 
+/** Whether `value` is a full object name, as a record keeps its base commit: SHA-1's 40 hexadecimal digits, or SHA-256's 64. */
+export const isObjectName = (value) => typeof value === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value);
+
 /** The state that an approved result leads to, from the state of the stage that ran. */
 const APPROVED_NEXT = Object.freeze({
   planning: "building",
@@ -97,12 +100,20 @@ const HANDLERS = {
       refuse(record, event, `${stage} starts in ${stageState}${fromQueued ? " or queued" : ""}, or resumes there after an interruption`, hint);
     }
     if (stage === "merge" && record.hold === true) refuse(record, event, "the feature is held: its merge waits until the owner lifts the hold");
+    // the feature's base commit, the commit its branch was made from: the start that makes the branch gives it, and
+    // no later start changes it
+    const baseSha = record.baseSha ?? null;
+    if (event.baseSha !== undefined && event.baseSha !== null) {
+      if (!isObjectName(event.baseSha)) refuse(record, event, `the base commit ${JSON.stringify(event.baseSha)} is not a full object name`);
+      if (baseSha !== null && event.baseSha !== baseSha) refuse(record, event, `the base commit is fixed (${baseSha}) since the feature's branch was made, and ${event.baseSha} is another`);
+    }
 
     const attempt = (record.attempts[stage] ?? 0) + 1;
     return {
       state: stageState,
       resume: null,
       attempts: { ...record.attempts, [stage]: attempt },
+      baseSha: baseSha ?? event.baseSha ?? null,
       run: { id: runId, stage, attempt, startedAt: at, sessionId: event.sessionId ?? null, headAtStart: event.headAtStart ?? null },
     };
   },
@@ -173,7 +184,8 @@ export const EVENTS = Object.freeze(Object.keys(HANDLERS));
  * record's state. A new object, which shares nothing with `record` (which is left as it was), with `updatedAt` set
  * from `now()`, a function that returns a Date. An event is `{type, ...fields}`:
  *
- *   start {stage, runId, sessionId, headAtStart}  a stage begins: its state, a run, one more attempt
+ *   start {stage, runId, sessionId, headAtStart,  a stage begins: its state, a run, one more attempt; the first
+ *          baseSha}                               base commit it is given is the record's, and another is refused
  *   result {runId, outcome}                       the run ended with one of OUTCOMES
  *   answer / retry                                a parked / failed feature goes back to the state it was in
  *   interrupt {runId}                             the run was cut off (a session ended, a crash)

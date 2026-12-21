@@ -21,6 +21,7 @@ const queued = Object.freeze({
   attempts: {},
   hold: false,
   base: "factory/next",
+  baseSha: null,
   branch: `factory/feat/${ID}`,
   worktree: `/data/repos/app/wt/${ID}`,
   title: "CSV export",
@@ -58,6 +59,7 @@ function assertConsistent(record) {
   for (const [stage, attempts] of Object.entries(record.attempts)) {
     assert.ok(STAGES.includes(stage) && Number.isInteger(attempts) && attempts >= 1, `attempts.${stage} is a positive count`);
   }
+  assert.ok(record.baseSha === null || /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(record.baseSha), `the base commit is null or a full object name, not ${record.baseSha}`);
 }
 
 test("fnv1a32 matches the standard vectors", () => {
@@ -203,6 +205,27 @@ test("every start counts its stage's attempts, and the run keeps what the start 
   // other stages' counts stay
   const built = begin(finish(begin(queued, "plan"), "approved"), "build");
   assert.deepEqual(built.attempts, { plan: 1, build: 1 });
+});
+
+test("the first start given the feature's base commit records it, and no later start changes it", () => {
+  const base = "b".repeat(40);
+  assert.equal(begin(queued, "plan").baseSha, null, "a start that is given none records none");
+  const planning = begin(queued, "plan", { baseSha: base });
+  assert.equal(planning.baseSha, base);
+  assert.deepEqual(Object.keys(planning), Object.keys(queued), "the record keeps its shape");
+  // a later start keeps it, whether it is given again or not
+  const again = begin(finish(planning, "interrupted"), "plan");
+  assert.equal(again.baseSha, base);
+  const approved = finish(again, "approved");
+  assert.equal(approved.baseSha, base, "a result keeps it");
+  assert.equal(begin(approved, "build", { baseSha: base }).baseSha, base);
+  // another commit is refused, and so is anything that is not a full object name
+  refused(() => begin(approved, "build", { baseSha: "c".repeat(40) }), /base commit/, /fixed/);
+  for (const bad of ["", "b".repeat(39), "B".repeat(40), `${base}\n`, "refs/heads/factory/next", "HEAD", 7, {}]) {
+    refused(() => begin(queued, "plan", { baseSha: bad }), /base commit/);
+  }
+  // a SHA-256 repository's names have 64 digits
+  assert.equal(begin(queued, "plan", { baseSha: "d".repeat(64) }).baseSha, "d".repeat(64));
 });
 
 test("parked remembers its stage; an answer returns it, and the next start is attempt 2", () => {
