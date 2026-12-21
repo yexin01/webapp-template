@@ -23,14 +23,14 @@
  *
  * A lesson is `{id, title, what, why, rule, detect, tags, globs, evidence, count, lastSeen, lastRetro, status,
  * check}` (`check` is null when there is none). A store is `{retros, lessons}`. The functions here are pure, apart
- * from the ones that read a file (`readLessons`) or look at the folders (`lessonsLocation`); the commands do the
- * locking and the writing.
+ * from the ones that read a file (`readLessons`, `briefLessons`, `lessonSettings`) or look at the folders
+ * (`lessonsLocation`); the commands do the locking and the writing.
  */
 import { lstatSync } from "node:fs";
 import path from "node:path";
 
 import { FactoryError } from "./cli.mjs";
-import { identityOf, refuseLink } from "./config.mjs";
+import { identityOf, loadGlobalConfig, refuseLink, validateGlobalConfig } from "./config.mjs";
 import { FEATURE_ID } from "./intake.mjs";
 import { homeLayout, realPathOfNearest, repoLayout } from "./paths.mjs";
 import { readTextOrNull } from "./store.mjs";
@@ -234,6 +234,32 @@ export function lessonsLocation({ home, name, root }) {
   }
   if (!stat.isFile()) throw new FactoryError(`${file} is not a file`, { hint: "keep a real file there, or remove it" });
   return { file, committed: true };
+}
+
+/**
+ * The lessons a brief is selected from: those of the repository `name` (its store as `lessonsLocation` finds it,
+ * `root` being its clone when it has one) and the global ones, each with its `scope`, "repo" or "global".
+ */
+export function briefLessons({ home, name, root }) {
+  const stores = [
+    { scope: "repo", ...lessonsLocation({ home, name, root }) },
+    { scope: "global", ...globalLessonsLocation(home) },
+  ];
+  return stores.flatMap((store) => readLessons(store.file).lessons.map((lesson) => ({ ...lesson, scope: store.scope })));
+}
+
+/**
+ * `lessons` of the global configuration: how many a brief holds, when a lesson retires, how many may be active, when a
+ * check is proposed. A configuration that is wrong about them is a FactoryError (one that is wrong about something
+ * else is not the lessons' business).
+ */
+export function lessonSettings(home) {
+  const config = loadGlobalConfig(home);
+  const problems = validateGlobalConfig(config).filter((problem) => /^lessons[.:]/.test(problem));
+  if (problems.length > 0) {
+    throw new FactoryError(`the configuration of the lessons is wrong: ${problems.join("; ")}`, { hint: `correct "lessons" in ${homeLayout(home).config}` });
+  }
+  return config.lessons;
 }
 
 // the candidates
@@ -459,6 +485,14 @@ export function selectBrief({ lessons, paths = [], tags = [], limit = 15 }) {
 }
 
 /**
+ * The name a brief gives a lesson: its id, and " (global)" after the id of one of the global store's. Ids repeat
+ * across the two stores, so this is the name a finding copies from a checklist and a retro compares.
+ */
+export function lessonName(lesson) {
+  return `${lesson.id}${lesson.scope === "global" ? " (global)" : ""}`;
+}
+
+/**
  * A brief as text for an agent. "rules" is for planners and builders: each lesson's rule and why. "checklist" is for
  * reviewers: each lesson's title, what to look for and the rule, as an item to tick. Each lesson is named by its id,
  * and a global one is marked, so that a retro can say which lesson a finding repeats by `matches` and `scope`.
@@ -466,16 +500,15 @@ export function selectBrief({ lessons, paths = [], tags = [], limit = 15 }) {
 export function formatBrief(lessons, { as = "rules" } = {}) {
   if (as !== "rules" && as !== "checklist") throw new TypeError(`a brief is "rules" or "checklist", not ${JSON.stringify(as)}`);
   if (lessons.length === 0) return "No known lessons apply to this work.\n";
-  const name = (lesson) => `${lesson.id}${lesson.scope === "global" ? " (global)" : ""}`;
   const lines =
     as === "rules"
       ? ["Lessons from earlier features. Follow these rules:", ""]
       : ["Known lessons to check this work against. Report each one that is broken, naming its id:", ""];
   for (const lesson of lessons) {
     if (as === "rules") {
-      lines.push(`- ${name(lesson)}: ${lesson.rule}`, `  Why: ${lesson.why}`);
+      lines.push(`- ${lessonName(lesson)}: ${lesson.rule}`, `  Why: ${lesson.why}`);
     } else {
-      lines.push(`- [ ] ${name(lesson)}: ${lesson.title}`);
+      lines.push(`- [ ] ${lessonName(lesson)}: ${lesson.title}`);
       if (lesson.detect !== "") lines.push(`      Look for: ${lesson.detect}`);
       lines.push(`      Rule: ${lesson.rule}`);
     }

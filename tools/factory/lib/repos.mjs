@@ -24,7 +24,7 @@ import { readJson, writeJsonAtomic } from "./store.mjs";
 /** The branch of the clone on which the factory integrates what it has finished. */
 const NEXT_BRANCH = "factory/next";
 /** The remote of the clone that names the owner's checkout, and the remote of the checkout that names the clone. */
-const OWNER_REMOTE = "owner";
+export const OWNER_REMOTE = "owner";
 const FACTORY_REMOTE = "factory";
 /** The configuration a repository may commit, from the top of its working tree. */
 const COMMITTED_CONFIG = ".factory/config.json";

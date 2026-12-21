@@ -2,11 +2,22 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { FactoryError, UsageError, command, emit } from "../cli.mjs";
-import { loadGlobalConfig, validateGlobalConfig } from "../config.mjs";
 import { FEATURE_ID } from "../intake.mjs";
-import { assertValidCandidates, formatBrief, globalLessonsLocation, lessonsLocation, mergeCandidates, readLessons, retireStale, selectBrief, serializeLessons } from "../lessons.mjs";
+import {
+  assertValidCandidates,
+  briefLessons,
+  formatBrief,
+  globalLessonsLocation,
+  lessonSettings,
+  lessonsLocation,
+  mergeCandidates,
+  readLessons,
+  retireStale,
+  selectBrief,
+  serializeLessons,
+} from "../lessons.mjs";
 import { withLock } from "../locks.mjs";
-import { assertUsableHome, factoryHome, homeLayout } from "../paths.mjs";
+import { assertUsableHome, factoryHome } from "../paths.mjs";
 import { findRepo } from "../repos.mjs";
 import { writeTextAtomic } from "../store.mjs";
 
@@ -16,16 +27,6 @@ const LOCK_POLL_MS = 20;
 
 const count = (n, noun, plural = `${noun}s`) => `${n} ${n === 1 ? noun : plural}`;
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-
-/** `lessons` of the global configuration: how many a brief holds, when a lesson retires, how many may be active, when a check is proposed. */
-function lessonSettings(home) {
-  const config = loadGlobalConfig(home);
-  const problems = validateGlobalConfig(config).filter((problem) => /^lessons[.:]/.test(problem));
-  if (problems.length > 0) {
-    throw new FactoryError(`the configuration of the lessons is wrong: ${problems.join("; ")}`, { hint: `correct "lessons" in ${homeLayout(home).config}` });
-  }
-  return config.lessons;
-}
 
 /** The repository's store: the repository is `--repo`, or the one the working folder belongs to. */
 function repoStore({ values, env, cwd }, home) {
@@ -95,15 +96,16 @@ export const brief = command({
 
     const home = factoryHome(env);
     const { brief: limit } = lessonSettings(home);
-    const lessons = [repoStore(ctx, home), globalStore(home)].flatMap((store) => readLessons(store.file).lessons.map((lesson) => ({ ...lesson, scope: store.scope })));
+    const repo = findRepo({ home, cwd: ctx.cwd, name: values.repo, env });
+    const lessons = briefLessons({ home, name: repo.name, root: repo.clone });
     const selected = selectBrief({ lessons, paths: commaList(values.paths), tags: commaList(values.tags ?? ""), limit });
     emit(ctx, { lessons: selected }, () => formatBrief(selected, { as }));
     return 0;
   },
 });
 
-/** The text of the file or of standard input, and what to call it in a message. */
-async function readInputText(ctx, argument) {
+/** The text of the file `argument` (relative to the working folder), or of standard input for `-`, and what to call it in a message. */
+export async function readInputText(ctx, argument) {
   if (argument === "-") {
     const chunks = [];
     for await (const chunk of ctx.io.stdin) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
