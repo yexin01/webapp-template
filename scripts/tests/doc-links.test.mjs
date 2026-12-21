@@ -64,6 +64,49 @@ test("unlinkRemoved turns links to removed paths into their text and leaves ever
   );
 });
 
+test("unlinkRemoved turns links to a heading the removal deleted into their text, judged by the text about to be written", (t) => {
+  // On disk, the text before the removal; `after` gives the text init is about to write (undefined: unchanged).
+  const guide = ["# Guide", "## Kept", "## Gone", "See [here](#gone), [kept](#kept) and [stale](#never-there).", ""].join("\n");
+  const guideAfter = ["# Guide", "## Kept", "See [here](#gone), [kept](#kept) and [stale](#never-there).", ""].join("\n");
+  const record = [
+    "[gone](../../docs/guide.md#gone), [kept](../../docs/guide.md#kept), [broken](../../docs/guide.md#never-there),",
+    "[file](../../docs/guide.md), [unchanged](../../docs/other.md#gone), [titled](../../docs/guide.md#Gone \"t\").",
+    "[ref]: ../../docs/guide.md#gone",
+    "[kept-ref]: ../../docs/guide.md#kept",
+    "```",
+    "[fenced](../../docs/guide.md#gone)",
+    "```",
+  ].join("\n");
+  const root = repo(t, {
+    "docs/guide.md": guide,
+    "docs/other.md": "# Other\n## Gone\n",
+    "dev-docs/adr/0001.md": record,
+  });
+  const after = (file) => (file === path.join(root, "docs/guide.md") ? guideAfter : undefined);
+  assert.equal(
+    unlinkRemoved(record, "dev-docs/adr/0001.md", root, [], after),
+    [
+      // A heading that was there and is gone: plain text. One still there, one never there (check:links reports it),
+      // the file itself, and a file the removal does not change: left alone. The fragment is matched as check:links
+      // matches it, so `#Gone` names no heading either before or after and stays.
+      "gone, [kept](../../docs/guide.md#kept), [broken](../../docs/guide.md#never-there),",
+      "[file](../../docs/guide.md), [unchanged](../../docs/other.md#gone), [titled](../../docs/guide.md#Gone \"t\").",
+      "",
+      "[kept-ref]: ../../docs/guide.md#kept",
+      "```",
+      "[fenced](../../docs/guide.md#gone)",
+      "```",
+    ].join("\n"),
+  );
+  // A link into the same file counts too, judged by that file's own text after the removal.
+  assert.equal(
+    unlinkRemoved(guideAfter, "docs/guide.md", root, [], after),
+    ["# Guide", "## Kept", "See here, [kept](#kept) and [stale](#never-there).", ""].join("\n"),
+  );
+  // Without the text about to be written, no heading is gone: every link to one stays.
+  assert.equal(unlinkRemoved(record, "dev-docs/adr/0001.md", root, []), record);
+});
+
 test("template-only blocks are removed with their markers and the line break after them", () => {
   const text = "before\n<!-- template-only:start -->\nstatus: pre-release\n<!-- template-only:end -->\nafter\n";
   assert.equal(text.replace(TEMPLATE_ONLY_BLOCK, ""), "before\nafter\n");

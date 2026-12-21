@@ -1,6 +1,7 @@
 /**
  * Relative links in the repository's Markdown files: finding the ones that do
- * not resolve, and turning the ones that point at removed files into plain text.
+ * not resolve, and turning the ones that point at removed files, or at headings
+ * a removal deleted, into plain text.
  * A link must name a file or folder that exists and, when it ends in `#fragment`,
  * a heading (by GitHub's slug rules) or an HTML id of that Markdown file. The
  * `docs/x.md#fragment` pointers that code and workflows print or cite are checked
@@ -113,8 +114,8 @@ function mapLinks(text, visit) {
     .join("\n");
 }
 
-/** Why the fragment of a link or citation does not resolve in `markdownFile`, or null when it does (or is not checked). */
-function missingAnchor(fragment, markdownFile, cache) {
+/** The anchor a link's fragment names, as `anchorsOf` spells anchors, or null for a fragment that is not checked. */
+function anchorNamed(fragment) {
   let decoded = fragment;
   try {
     decoded = decodeURIComponent(fragment);
@@ -122,7 +123,13 @@ function missingAnchor(fragment, markdownFile, cache) {
     // Left as written.
   }
   // `#top` scrolls to the top of any page; `#L12` and `#L12-L20` are line anchors of GitHub's file view.
-  if (!decoded || decoded === "top" || /^L\d+(?:-L\d+)?$/.test(decoded)) return null;
+  return !decoded || decoded === "top" || /^L\d+(?:-L\d+)?$/.test(decoded) ? null : decoded;
+}
+
+/** Why the fragment of a link or citation does not resolve in `markdownFile`, or null when it does (or is not checked). */
+function missingAnchor(fragment, markdownFile, cache) {
+  const decoded = anchorNamed(fragment);
+  if (decoded === null) return null;
   if (!cache.has(markdownFile)) cache.set(markdownFile, anchorsOf(readFileSync(markdownFile, "utf8")));
   return cache.get(markdownFile).has(decoded) ? null : `no heading or id "${decoded}" in ${path.basename(markdownFile)}`;
 }
@@ -188,13 +195,33 @@ export function citedAnchors(root, cache = new Map()) {
 
 /**
  * `text` (the contents of `file`) with each link to a path under one of `removed`
- * (absolute paths) replaced by its text; a reference definition is dropped.
+ * (absolute paths) replaced by its text; a reference definition is dropped. So is
+ * a link whose `#fragment` names a heading or id that its Markdown file (`file`
+ * itself for a bare `#fragment`) has on disk and no longer has in `after(path)`,
+ * the text about to be written to that absolute path (undefined: unchanged). A
+ * link that names an anchor the file never had is left for `brokenLinks`.
  */
-export function unlinkRemoved(text, file, root, removed) {
-  const directory = path.dirname(path.join(root, file));
+export function unlinkRemoved(text, file, root, removed, after = () => undefined) {
+  const self = path.join(root, file);
+  const directory = path.dirname(self);
   const gone = (resolved) => resolved && removed.some((prefix) => resolved === prefix || resolved.startsWith(prefix + path.sep));
+  const anchors = new Map(); // by file: the anchors it has on disk and those it keeps
+  const anchorGone = (target, resolved) => {
+    const fragment = target.includes("#") ? anchorNamed(target.slice(target.indexOf("#") + 1).split("?")[0]) : null;
+    const where = resolved ?? self;
+    if (fragment === null || !isMarkdownFile(where)) return false;
+    const kept = after(where);
+    if (kept === undefined) return false;
+    if (!anchors.has(where)) anchors.set(where, [anchorsOf(readFileSync(where, "utf8")), anchorsOf(kept)]);
+    const [before, afterwards] = anchors.get(where);
+    return before.has(fragment) && !afterwards.has(fragment);
+  };
   return mapLinks(text, ({ kind, target, text: label }) => {
-    if (!gone(resolveTarget(target, directory, root))) return undefined;
+    if (!target || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(target) || target.startsWith("//") || target.startsWith("<") || target.startsWith("{{")) {
+      return undefined;
+    }
+    const resolved = resolveTarget(target, directory, root);
+    if (!gone(resolved) && !anchorGone(target, resolved)) return undefined;
     return kind === "definition" ? "" : label;
   });
 }

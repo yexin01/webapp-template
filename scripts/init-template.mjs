@@ -375,14 +375,14 @@ if (adopterPolicy) {
 } else if (firstRun && selection.remove.length) {
   rewrite("AGENTS.md", (text) => placeRecord(text, record()));
 }
-// Links to what goes (the template's records, the files of the packs removed) become plain text.
+// Links to what goes (the template's records, the files of the packs removed, the headings their marked regions and
+// the template-only prose held) become plain text. A heading counts as gone when the file has it on disk and not in the
+// text about to be written, so the prose goes first; the deletions come after every write.
 if (adopterPolicy || removals.length) {
   const removedAbsolute = removals.map((rel) => path.join(root, rel));
-  for (const rel of markdownFiles(root)) {
-    rewrite(rel, (text) =>
-      unlinkRemoved(adopterPolicy ? text.replace(TEMPLATE_ONLY_BLOCK, "") : text, rel, root, removedAbsolute),
-    );
-  }
+  if (adopterPolicy) for (const rel of markdownFiles(root)) rewrite(rel, (text) => text.replace(TEMPLATE_ONLY_BLOCK, ""));
+  const toBeWritten = (file) => pending.get(path.relative(root, file).split(path.sep).join("/"));
+  for (const rel of markdownFiles(root)) rewrite(rel, (text) => unlinkRemoved(text, rel, root, removedAbsolute, toBeWritten));
 }
 
 const envFile = path.join(root, ".env");

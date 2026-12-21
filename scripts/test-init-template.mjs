@@ -1072,6 +1072,40 @@ try {
   const writtenBack = [...(report(recordsRun)?.updated ?? []), ...(report(recordsRun)?.packs.rewrites ?? [])].filter((rel) => /^(?:proofs|docs-notes)\//.test(rel));
   check(writtenBack.length === 0, `the first run lists files of the folders it deletes as rewritten: ${writtenBack.join(", ")}`);
 
+  // 11h, continued. A heading in a marked region of an integration left out goes with the region, and a link to it from
+  // a history file (an ADR, which stays as it is in every app) becomes its text, as a link to a removed file does. A
+  // link to a heading that stays is left alone, and so is one to a heading the file never had (check:links reports it).
+  const headings = copyTrackedFiles();
+  dirs.push(headings);
+  const guideRel = "docs/limitations.md";
+  const [adrRel] = readdirSync(path.join(headings, "dev-docs/adr")).filter((name) => /^\d{4}-.*\.md$/.test(name)).sort().map((name) => `dev-docs/adr/${name}`);
+  check(Boolean(adrRel) && existsSync(path.join(headings, guideRel)), `no ADR or no ${guideRel} to link from and to`);
+  const probeRegion = `\n## Probe heading that stays\n\n<!-- pack:${leftOut}:start -->\n## Probe heading that goes\n\nProbe.\n<!-- pack:${leftOut}:end -->\n`;
+  writeFileSync(path.join(headings, guideRel), `${textIn(headings, guideRel)}${probeRegion}`);
+  const toGuide = `../../${guideRel}`;
+  const probeLinks = [
+    `See [the heading that goes](${toGuide}#probe-heading-that-goes) and [the one that stays](${toGuide}#probe-heading-that-stays).`,
+    `[probe-ref]: ${toGuide}#probe-heading-that-goes`,
+    `Also [a heading never there](${toGuide}#probe-heading-never-there).`,
+  ];
+  writeFileSync(path.join(headings, adrRel), `${textIn(headings, adrRel)}\n${probeLinks.join("\n")}\n`);
+  const headingsRun = init(headings, [...IDENTITY, ...WITH, "--no-install"], OFFLINE);
+  check(headingsRun.status === 0, `${WITH.join(" ")} failed with a heading in a marked region: ${headingsRun.stderr.trim()}`);
+  const guideAfter = textIn(headings, guideRel) ?? "";
+  check(guideAfter.includes("## Probe heading that stays") && !guideAfter.includes("## Probe heading that goes"), `${guideRel} does not keep only the heading outside the marked region`);
+  const adrAfter = (textIn(headings, adrRel) ?? "").split("\n");
+  check(
+    adrAfter.includes(`See the heading that goes and [the one that stays](${toGuide}#probe-heading-that-stays).`) &&
+      !adrAfter.some((line) => line.startsWith("[probe-ref]:")) &&
+      adrAfter.includes(probeLinks[2]),
+    `${adrRel}: a link to the removed heading is not plain text, or another link changed:\n${adrAfter.slice(-4).join("\n")}`,
+  );
+  const brokenHeadings = brokenLinks(headings).map((b) => `${b.file} -> ${b.target}`);
+  check(
+    brokenHeadings.length === 1 && brokenHeadings[0] === `${adrRel} -> ${toGuide}#probe-heading-never-there`,
+    `after the removal, the links that do not resolve are not exactly the one that never did: ${brokenHeadings.join(", ")}`,
+  );
+
   // 11i. A first run that stops part-way through its deletions has written the record already (AGENTS.md is written
   // before anything of an integration is touched, and the deletions come after every other write but package.json):
   // another --with is refused, and the same command finishes the run, leaving the copy as a run that never stopped. The
@@ -1167,5 +1201,5 @@ if (failures.length) {
   process.exit(1);
 }
 console.log(
-  "init-template check passed: renamed, contacts and code owners filled, port moved, adopter policy applied once (template records removed or kept on request, neutral AGENTS.md, inherited-reference banner, template-only prose dropped, links resolve), Compose project named (an existing one kept), .env created from the example, idempotent, different re-runs refused, dry run safe, bad input rejected, punctuated names valid, adopter text kept on later runs, placeholder check enforced, part-way runs resumable, read-only targets refused up front, copies never reach back into the repository, initialized copies checked without false failures, integrations listed and picked once with --with (the template's tooling removed, the selection recorded without the origin's credentials, the same selection a no-op and another refused, part-way runs finished, consistency steps named, run in order with API_VERSION raised when the contract broke, or their failure explained; the record exempt from the footprint check, and written into a kept AGENTS.md when --keep-template-material removes integrations; no file written back into a folder the run deletes, a run stopped part-way through its deletions finished by the same command, and a pack whose files are gone never kept).",
+  "init-template check passed: renamed, contacts and code owners filled, port moved, adopter policy applied once (template records removed or kept on request, neutral AGENTS.md, inherited-reference banner, template-only prose dropped, links resolve), Compose project named (an existing one kept), .env created from the example, idempotent, different re-runs refused, dry run safe, bad input rejected, punctuated names valid, adopter text kept on later runs, placeholder check enforced, part-way runs resumable, read-only targets refused up front, copies never reach back into the repository, initialized copies checked without false failures, integrations listed and picked once with --with (the template's tooling removed, the selection recorded without the origin's credentials, the same selection a no-op and another refused, part-way runs finished, consistency steps named, run in order with API_VERSION raised when the contract broke, or their failure explained; the record exempt from the footprint check, and written into a kept AGENTS.md when --keep-template-material removes integrations; no file written back into a folder the run deletes, a link to a heading the removal deleted made plain text, a run stopped part-way through its deletions finished by the same command, and a pack whose files are gone never kept).",
 );
