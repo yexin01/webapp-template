@@ -239,8 +239,12 @@ export function lessonsLocation({ home, name, root }) {
 // the candidates
 
 const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-/** Whether `value` is text that the file keeps as it is: on one line, and well-formed UTF-16 (a lone surrogate is written as U+FFFD, which is not what was given). */
-const isStorable = (value) => typeof value === "string" && value.isWellFormed() && ONE_LINE.test(value);
+/**
+ * Whether `value` is text that the file keeps as it will be stored, which is trimmed (a line break at either end is
+ * white space): on one line, and well-formed UTF-16 (a lone surrogate is written as U+FFFD, which is not what was given).
+ */
+const isStorable = (value) => typeof value === "string" && value.isWellFormed() && ONE_LINE.test(value.trim());
+/** A `isStorable` value that is not empty once trimmed. */
 const isLine = (value) => isStorable(value) && value.trim() !== "";
 const isListItem = (value) => isLine(value) && !value.includes(",");
 
@@ -248,7 +252,9 @@ const isListItem = (value) => isLine(value) && !value.includes(",");
  * Checks `candidates` (a candidate is `{title, what, why, rule, detect, tags, globs, evidenceKey, matches, scope}`):
  * a value that the file format cannot hold and read back as it is would damage the store for everyone who reads it
  * later, so the first thing that is wrong is a FactoryError naming its place, `candidates[2].rule`, and nothing is
- * merged. The texts are non-empty, on one line (U+2028 and U+2029 end a line as LF and CR do) and well-formed UTF-16
+ * merged. A value is checked as it is stored, trimmed: a line break at either end is trimmed away (a retro's text
+ * often ends in one, and the whole input is refused for one bad value), and one inside is refused (U+2028 and U+2029
+ * end a line as LF and CR do), as is text that is not well-formed UTF-16. The texts are non-empty once trimmed
  * (`detect` may be empty), `tags` and `globs` are lists of items like that with no comma (the file keeps them as a
  * comma list), so is the `evidenceKey` (it joins the evidence list), `matches` is null or an id, and `scope` is
  * "repo" or "global". Whatever this lets through, `parseLessons` reads back as `mergeCandidates` stored it.
@@ -256,7 +262,7 @@ const isListItem = (value) => isLine(value) && !value.includes(",");
 export function assertValidCandidates(candidates) {
   if (!Array.isArray(candidates)) throw new FactoryError("the candidates must be a list");
   candidates.forEach((candidate, index) => {
-    const bad = (field, message) => new FactoryError(`candidates[${index}].${field} ${message}`, { hint: "a lesson's text is one line of well-formed text (U+2028 and U+2029 end a line too), with no comma in a tag, a glob or an evidence key" });
+    const bad = (field, message) => new FactoryError(`candidates[${index}].${field} ${message}`, { hint: "a lesson's text is one line of well-formed text (U+2028 and U+2029 end a line too; one at either end is trimmed), with no comma in a tag, a glob or an evidence key" });
     if (!isPlainObject(candidate)) throw new FactoryError(`candidates[${index}] must be an object`);
     for (const field of ["title", "what", "why", "rule"]) {
       if (!isLine(candidate[field])) throw bad(field, "must be text, not empty, on one line, well-formed");

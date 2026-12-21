@@ -450,10 +450,20 @@ test("every field of a candidate is checked, and a bad one is named by its index
     ["matches", "L-7"], ["matches", "L-00007"], ["matches", "l-0007"], ["matches", undefined], ["matches", 7],
     ["scope", "team"], ["scope", undefined],
   ];
-  // a line break of any kind, and text that is not well-formed (a lone surrogate is written as U+FFFD), in the middle of a value, at its start and at its end
-  for (const mark of ["\n", "\r", "\u2028", "\u2029", "\ud800", "\udbff", "\udc00", "\udfff"]) {
-    for (const text of [`a${mark}b`, `a${mark}`, `${mark}a`, mark]) {
-      for (const field of ["title", "what", "why", "rule", "detect", "evidenceKey"]) bad.push([field, text]);
+  // A value is checked as it is stored, trimmed. A line break of any kind inside it is refused, and so is text that is not well-formed (a lone
+  // surrogate is written as U+FFFD) wherever it is; a line break that is all there is leaves an empty value, which is refused where a value is required.
+  const fields = ["title", "what", "why", "rule", "detect", "evidenceKey"];
+  for (const mark of ["\n", "\r", "\r\n", "\u2028", "\u2029"]) {
+    for (const text of [`a${mark}b`, `a ${mark} b`, `a${mark}${mark}b`]) {
+      for (const field of fields) bad.push([field, text]);
+      bad.push(["tags", ["ok", text]], ["globs", [text]]);
+    }
+    for (const field of fields.filter((name) => name !== "detect")) bad.push([field, mark], [field, ` ${mark} `]);
+    bad.push(["tags", ["ok", mark]], ["globs", [mark]]);
+  }
+  for (const mark of ["\ud800", "\udbff", "\udc00", "\udfff"]) {
+    for (const text of [`a${mark}b`, `a${mark}`, `${mark}a`, mark, ` ${mark} `]) {
+      for (const field of fields) bad.push([field, text]);
       bad.push(["tags", ["ok", text]], ["globs", [text]]);
     }
   }
@@ -512,21 +522,23 @@ test("a value that the check lets through is written and read back as it was mer
   assert.deepEqual(parseLessons(serializeLessons(spaced.store)), spaced.store);
 });
 
-test("whatever the check lets through, for any one UTF-16 code unit in the middle of a value, reads back as it was stored", () => {
-  // The parser and the check must agree on what a line is and on what text is: every code unit is tried, in the texts and in the lists.
+test("whatever the check lets through, for any one UTF-16 code unit in a value, reads back as it was stored", () => {
+  // The parser and the check must agree on what a line is and on what text is: every code unit is tried, in the texts and in the lists,
+  // in the middle of a value (the refusals below are about those) and at its start and its end (where white space is trimmed, and must read back as trimmed).
   const texts = (c) => carrying(c, { tags: [], globs: [], evidenceKey: "k" });
   const lists = (c) => candidate({ tags: [`x${c}y`], globs: [`x${c}y`], evidenceKey: `x${c}y` });
+  const atEnds = (c) => candidate({ title: `${c}t`, what: `w${c}`, why: `${c}y${c}`, rule: `${c}${c}r`, detect: `${c}`, tags: [`${c}g`], globs: [`g${c}`], evidenceKey: `${c}k${c}` });
   const accepted = [];
   const refused = new Set();
   for (let unit = 0; unit <= 0xffff; unit++) {
-    for (const make of [texts, lists]) {
-      const c = String.fromCharCode(unit);
+    const c = String.fromCharCode(unit);
+    for (const make of [texts, lists, atEnds]) {
       try {
         assertValidCandidates([make(c)]);
-        accepted.push({ unit, candidate: make(c) });
+        accepted.push({ unit, candidate: make(c), atEnds: make === atEnds });
       } catch (error) {
         assert.ok(error instanceof FactoryError);
-        refused.add(unit);
+        if (make !== atEnds) refused.add(unit);
       }
     }
   }
@@ -550,7 +562,42 @@ test("whatever the check lets through, for any one UTF-16 code unit in the middl
   assert.equal([...refused].filter((unit) => unit >= 0xd800 && unit <= 0xdfff).length, 2048);
   assert.deepEqual([...refused].filter((unit) => (unit < 0xd800 || unit > 0xdfff) && ![0x0a, 0x0d, 0x2028, 0x2029, 0x2c].includes(unit)), [], "no other code unit is refused: only what cannot be written and read back");
   // each unit was tried as a text and as a list item: all but the four terminators and the surrogates passed both, and the comma failed the list item only
-  assert.equal(accepted.length, 2 * 0x10000 - 2 * (4 + 2048) - 1);
+  assert.equal(accepted.filter((entry) => !entry.atEnds).length, 2 * 0x10000 - 2 * (4 + 2048) - 1);
+  // at the ends of values a unit that is white space, a line terminator included, is trimmed away, and any other is part of the values: only the
+  // lone surrogates and the comma (in a tag) are refused
+  assert.equal(accepted.filter((entry) => entry.atEnds).length, 0x10000 - 2048 - 1);
+});
+
+test("a value with a line break only at its start or its end is stored trimmed, and reads back", () => {
+  const breaks = ["\n", "\r", "\r\n", "\u2028", "\u2029", "\r\n\u2028 \u2029\n", " \t\n"];
+  for (const mark of breaks) {
+    const padded = candidate({
+      title: `${mark}Title`,
+      what: `What${mark}`,
+      why: `${mark}Why${mark}`,
+      rule: `${mark} Rule ${mark}`,
+      detect: `Detect${mark}`,
+      tags: [`${mark}one`, `two${mark}`],
+      globs: [`${mark}apps/**${mark}`],
+      evidenceKey: `${mark}R1:F1${mark}`,
+    });
+    assertValidCandidates([padded]);
+    const r = merge({ candidates: [padded] });
+    assert.deepEqual(r.added, ["L-0009"], JSON.stringify(mark));
+    const stored = byId(r.store, "L-0009");
+    assert.deepEqual(
+      [stored.title, stored.what, stored.why, stored.rule, stored.detect, stored.tags, stored.globs, stored.evidence],
+      ["Title", "What", "Why", "Rule", "Detect", ["one", "two"], ["apps/**"], [`${FEATURE}#R1:F1`]],
+      JSON.stringify(mark),
+    );
+    assert.deepEqual(parseLessons(serializeLessons(r.store)), r.store, JSON.stringify(mark));
+    // the key is the same key without them: the same finding merged again is not counted twice
+    assert.deepEqual(mergeCandidates({ store: r.store, candidates: [candidate({ evidenceKey: "R1:F1" })], featureId: FEATURE, today: TODAY, promoteAt: 3 }).added, []);
+  }
+  // a detect that is only a line break is an empty one, which is allowed
+  const r = merge({ candidates: [candidate({ detect: "\n" })] });
+  assert.equal(byId(r.store, "L-0009").detect, "");
+  assert.deepEqual(parseLessons(serializeLessons(r.store)), r.store);
 });
 
 test("a value that is well-formed but for a pair, and a pair in the middle of text, are text", () => {
@@ -1143,8 +1190,21 @@ test("lessons merge refuses what is wrong with its command line and its input, a
   await refused([...base, "--feature", FEATURE, "-"], JSON.stringify([candidate({ tags: ["a,b"] })]), 1, /candidates\[0\]\.tags/);
   // JSON can carry what a line break is not written as, and text that is not well-formed: the file could not read them back
   await refused([...base, "--feature", FEATURE, "-"], JSON.stringify([candidate({ what: "a\u2028b" })]), 1, /candidates\[0\]\.what/);
-  await refused([...base, "--feature", FEATURE, "-"], JSON.stringify([candidate(), candidate({ scope: "global", title: "x\u2029" })]), 1, /candidates\[1\]\.title/);
+  await refused([...base, "--feature", FEATURE, "-"], JSON.stringify([candidate(), candidate({ scope: "global", title: "x\u2029y" })]), 1, /candidates\[1\]\.title/);
   await refused([...base, "--feature", FEATURE, "-"], '[{"title": "t", "what": "w", "why": "\\ud800", "rule": "r", "detect": "", "tags": [], "globs": [], "evidenceKey": "k", "matches": null, "scope": "repo"}]', 1, /candidates\[0\]\.why/);
+});
+
+test("lessons merge takes a value with a line break at its end, stores it trimmed, and refuses one inside", async (t) => {
+  const fx = registerFixture(t);
+  const input = JSON.stringify([candidate({ title: "Title\n", what: "What\u2028", evidenceKey: "R1:F1\r\n" })]);
+  const r = await cli(fx, [...merging(), "-"], { stdin: input });
+  assert.equal(r.code, 0, r.stderr);
+  const [stored] = read(storesOf(fx).repo).lessons;
+  assert.deepEqual([stored.title, stored.what, stored.evidence], ["Title", "What", [`${FEATURE}#R1:F1`]]);
+  const inside = await cli(fx, [...merging("20261222-y"), "-"], { stdin: JSON.stringify([candidate({ title: "Ti\ntle" })]) });
+  assert.equal(inside.code, 1);
+  assert.match(inside.stderr, /candidates\[0\]\.title/);
+  assert.equal(read(storesOf(fx).repo).lessons.length, 1);
 });
 
 test("lessons merge counts a day in UTC, as every factory timestamp, whatever the machine's time zone", async (t) => {
