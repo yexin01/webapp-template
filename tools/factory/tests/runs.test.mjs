@@ -1534,7 +1534,9 @@ test("a check holds the clone's lock to read the configuration only, not while i
   const fx = await fixture(t);
   const build = await toBuild(fx);
   const go = path.join(tempDir(t), "go");
-  setCheck(fx, "quick", `while [ ! -e '${go}' ]; do sleep 0.05; done`);
+  // a command that waits for the test's word, ten seconds at most (a test that fails leaves nothing running), and
+  // passes only when it got it
+  setCheck(fx, "quick", `i=0; while [ ! -e '${go}' ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done; test -e '${go}'`);
   const running = fx.check("quick");
   await until(() => existsSync(path.join(build.args.paths.runDir, "checks", "1-quick.log")));
   // the command runs, and the lock is free for another reader, a start, an init
