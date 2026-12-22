@@ -31,6 +31,9 @@ pytestmark = pytest.mark.db
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 # (module, verb) -> why a permission one of the module's write routes declares has no Capabilities field.
 EXEMPT: dict[tuple[str, str], str] = {}
+# pack:files:start
+EXEMPT[("files", "read")] = "the download route is a POST because it makes an address: reading is what it takes"
+# pack:files:end
 
 
 def write_verbs(application: Any) -> dict[str, dict[str, list[str]]]:

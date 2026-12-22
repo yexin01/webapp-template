@@ -48,6 +48,10 @@
     {
       "path": "/api/v1/jobs/reconcile-memberships",
       "schedule": "30 3 * * *"
+    },
+    {
+      "path": "/api/v1/jobs/sweep-files",
+      "schedule": "40 3 * * *"
     }
   ]
 }
