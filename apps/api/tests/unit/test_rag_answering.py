@@ -73,6 +73,7 @@ def test_a_citation_written_another_way_is_read_the_same(answer: str, kept: str,
         ("Use ```rows[9]``` [9] [1].", "Use ```rows[9]``` [1]."),
         ("Over ``two\nrows[9]`` lines [1].", "Over ``two\nrows[9]`` lines [1]."),
         ("Try [1]:\n~~~\nrows[9]", "Try [1]:\n~~~\nrows[9]"),
+        ("~~~\r\nrows[9]\r\n~~~\r\n[9][1]", "~~~\r\nrows[9]\r\n~~~\r\n[1]"),
         # A tick that nothing closes in its paragraph is a tick, and what follows it is read.
         ("A ` alone [9].\n\nAnother ` alone [1].", "A ` alone.\n\nAnother ` alone [1]."),
     ],
@@ -121,6 +122,9 @@ def test_the_instructions_say_that_passages_are_data_and_how_to_cite() -> None:
         "` `` " * 60_000,
         "~~~\n" * 80_000,
         "``` " * 80_000,
+        "```" + " " * 30_000 + "`",
+        "~~~" + " " * 30_000 + "\r`",
+        "~~~\n~~~" + " " * 30_000 + "x",
     ],
     ids=[
         "spaces",
@@ -133,6 +137,9 @@ def test_the_instructions_say_that_passages_are_data_and_how_to_cite() -> None:
         "uneven-ticks",
         "fences",
         "fence-words",
+        "fence-and-spaces",
+        "tildes-and-spaces",
+        "closing-fence-and-spaces",
     ],
 )
 def test_reading_the_citations_of_an_answer_takes_no_longer_than_its_length(answer: str) -> None:

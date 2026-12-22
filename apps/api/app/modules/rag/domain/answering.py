@@ -42,9 +42,10 @@ _CITATION = re.compile(
 )
 # With the space before it, taken from where the run of spaces begins, so that a long run is read once.
 _SPACED_CITATION = re.compile(rf"(?<![ \t])([ \t]*){_CITATION.pattern}", re.IGNORECASE)
-# A line that opens or closes a block of code; what follows a fence of backticks holds none, or it is a span.
-_FENCE = re.compile(r"[ ]{0,3}(?:(`{3,})[^`]*|(~{3,}).*)\s*")
-_CLOSING_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})[ \t]*\s?")
+# A line that opens or closes a block of code, matched without its trailing blanks and line end; after a fence of
+# backticks no backtick follows, or the line holds a span.
+_FENCE = re.compile(r"[ ]{0,3}(?:(`{3,})[^`]*|(~{3,}).*)")
+_CLOSING_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})")
 _BLANK_LINE = re.compile(r"(\n[ \t]*\n)")
 _TICKS = re.compile(r"`+")
 # The last six are the Chinese and Japanese full stop, comma, semicolon, colon, exclamation and question mark.
@@ -106,11 +107,11 @@ def _by_code(text: str) -> Iterator[tuple[str, bool]]:
     for line in text.splitlines(keepends=True):
         if fence:
             block.append(line)
-            closing = _CLOSING_FENCE.fullmatch(line)
+            closing = _CLOSING_FENCE.fullmatch(line.rstrip())
             if closing and closing[1].startswith(fence):
                 yield "".join(block), True
                 fence, block = "", []
-        elif opening := _FENCE.fullmatch(line):
+        elif opening := _FENCE.fullmatch(line.rstrip()):
             yield from _by_spans("".join(prose))
             fence, block, prose = opening[1] or opening[2], [line], []
         else:
