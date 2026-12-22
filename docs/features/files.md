@@ -299,6 +299,8 @@ Tests that stay behind, and what to test in their place:
 | `tests/unit/test_files_settings.py` | Builds the template's configuration | Each refusal of the settings row, among them a plain `http` endpoint of another machine |
 | `tests/unit/test_files_notice_words.py` | Reads the words of the page in `apps/web/src/features/files/describe.ts` | The notice says why in the words of your page |
 | `tests/integration/test_files_*.py` | The app harness and the database | The quota and the limit of uploads under way, two declarations at once, a completion twice, an upload address that cannot change a completed file, another owner's file that is not found, and an uploader told once of a file that cannot be read |
+| `tests/integration/test_packs_together.py` | The app harness and five other packs; an app without one of them has no such file | One run through your product, from an upload to what reads the file |
+| `features/files/files-panel.test.tsx`, `features/files/upload.test.ts`, `features/files/upload-queue.test.ts` | The template's web kit and generated types | A few uploads at once, each declared when its turn comes; a create tried again keeps its `Idempotency-Key`; the bytes go to the signed address with the API's headers and nothing else; each file offers only what its state allows |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Two rows are different here: the limit on a request body has one exception, the mock store's upload route; and nothing may log a signed address, which lets its holder use it until it expires.
 

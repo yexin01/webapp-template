@@ -373,6 +373,8 @@ Tests that stay behind, and what to test in their place:
 | `tests/unit/test_llm_adapters.py` | Builds the template's configuration and wiring | A call is tried again within its time limit, the provider's request ID is logged, and the clients are closed at shutdown |
 | `tests/unit/test_llm_settings.py` | Builds the template's configuration | Each refusal of the table's first row, among them a plain `http` address of another machine and the chat key taken to another address |
 | `tests/integration/test_llm_*.py` | The app harness and the database | A user sees their own counts alone, a budget that is used up refuses the next call, and a deleted user's call still counts for the day |
+| `tests/integration/test_packs_together.py` | The app harness and five other packs; an app without one of them has no such file | One run through your product, with the tokens counted to whoever asked |
+| `features/llm/llm-check.test.tsx`, `features/llm/usage-panel.test.tsx` | The template's web kit | A new check hides the earlier answer, two clicks start one check, and the day's count is said in words |
 
 For text generation only, leave out `adapters/embeddings.py`, `adapters/usage.py` and `service/embeddings.py`, their tests (`test_llm_embeddings.py`, `test_llm_usage_meter.py`), and delete their imports and names from `adapters/__init__.py`, `service/__init__.py` and `api.py`. Keep `service/usage.py`: `generation.py` imports it, and a `LanguageModelService` built without a meter counts nothing, so no daily budget holds either.
 

@@ -193,6 +193,7 @@ Write or adapt these:
 | `modules/assistant/adapters.py` with `supabase/migrations/20261222000300_assistant.sql` | psycopg, `keyset_filter` of `kernel/infrastructure/tenant_sql.py`, the template's roles and `app.ctx_*()` functions | `tx.as_tenant(ctx)` giving an object with `repo` (the methods of `ConversationRepository` in `ports.py`), `lock_my_role(org_id)` and `audit(entry)`. Each row's owner is checked in every query and by row-level security |
 | `modules/assistant/settings.py` | `CoreSettings`, `Reservation` | Your configuration with the same `assistant_*` fields |
 | `modules/assistant/tools.py` (the tool that tells the time) | `StrictInput` through `kernel/http/schemas.py` | Copy it, and import `StrictInput` from `app.kernel.strict_input` |
+| `modules/*/tools.py`, of the other modules | Each is over the service of its own module | Nothing, unless you take that module: its guide says what to give. `modules/projects/tools.py` is an example over the template's projects |
 
 The web part, under `apps/web/src/`, apart from the Markdown files of the list:
 
@@ -211,6 +212,10 @@ Tests that stay behind, and what to test in their place:
 | `tests/unit/test_assistant_stream.py` | Imports the routes | The deadline ends a run and counts from its start, a client that goes stops it, a shutdown stops the runs under way, and a run that cannot start gives its place back |
 | `tests/unit/test_assistant_settings.py` | Builds the template's configuration | Each bound, and that a value outside it stops the start |
 | `tests/integration/test_assistant_*.py` | The app harness and the database | Another user's or organization's conversation is not found, one answer runs at a time in a conversation, a repeated message ID is refused, and the events come in their order |
+| `tests/integration/test_*_model_tools.py` | Each tests the tool of another module | With that module: its tool reads what its caller may read, and no more |
+| `tests/unit/test_scrape_model_tools.py` | The same, for the tool that reads web pages | With that module | <!-- pack:scrape -->
+| `tests/integration/test_packs_together.py` | The app harness and five other packs; an app without one of them has no such file | One run through your product: a question answered from a file that the asker uploaded |
+| `features/assistant/assistant-panel.test.tsx`, `features/assistant/sent.test.ts`, `features/assistant/answer-state.test.ts`, `lib/api/assistant-stream.test.ts`, `app/assistant/page.test.tsx` | The template's web kit and generated types | A message that the API may not have is sent again with the same ID; an answer's events are read however the bytes are cut; a lost connection is an interrupted answer; the page shows the day's tokens |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Do not put the run on your request threads or on `OwnThreads`: it has a thread of its own, which `routes.py` starts.
 

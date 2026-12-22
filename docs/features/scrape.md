@@ -211,6 +211,7 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `tests/integration/test_scrape_routes.py` | The app harness and the database | `401` without a session, `422` for a body without an address, `400` for an address of your network, `429` past each limit, `503` when reading is off |
+| `features/scrape/scrape-panel.test.tsx` | The template's web kit | A page's markup is shown as characters; only a web address becomes a link, which says where it goes |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). The row about `httpx` and `httpcore` matters most here: below `WARNING` they write the hosts your users asked for. Nothing is stored, so there is no table.
 
@@ -218,7 +219,7 @@ The web part is under `apps/web/src/`:
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `features/scrape/index.ts`, `features/scrape/scrape-panel.tsx` and its `.test.tsx` | React; `useApi`, `useAction`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `ApiError`, `ErrorState` and the generated types | Your fetch call and your form. Keep the rules: a page's text is text, and only a web address (`http` or `https`) becomes a link |
+| `features/scrape/index.ts`, `features/scrape/scrape-panel.tsx` | React; `useApi`, `useAction`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `ApiError`, `ErrorState` and the generated types | Your fetch call and your form. Keep the rules: a page's text is text, and only a web address (`http` or `https`) becomes a link |
 | `features/scrape/scrape.module.css` | CSS modules and the shared classes (`card`, `stack`, `inline-form`, `notice`) | Your own styles |
 | `app/scrape/page.tsx` | The Next.js App Router | A route that renders the panel |
 | `scrapePage` and `listSitePages` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `POST` to your routes |

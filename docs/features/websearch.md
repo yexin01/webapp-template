@@ -194,6 +194,7 @@ Tests that stay behind, and what to test in their place:
 |---|---|---|
 | `tests/unit/test_websearch_settings.py` | Builds the template's whole configuration | A missing key is refused in `sandbox` and `live`, a key with a space or a line break in every mode, without quoting it; `mock` and `sandbox` are refused in production |
 | `tests/integration/test_websearch_routes.py` | The app harness and the database | `401` without a session, `422` for a bad body, `429` past each limit, and no call to the provider then |
+| `features/websearch/web-search-panel.test.tsx` | The template's web kit | Each result shows its site and date, one search runs at a time, and a query's length is counted as the server counts it |
 | `tests/integration/test_websearch_model_tools.py` | The assistant and the harness | The tool searches with the caller's limits | <!-- pack:assistant -->
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Web search stores nothing, so it needs no table. A query can be personal data: keep request bodies out of your server's logs.

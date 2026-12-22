@@ -234,7 +234,8 @@ Tests that stay behind, and what to test in their place:
 |---|---|---|
 | `tests/unit/test_rag_notice_words.py` | Reads the words of the page in `apps/web/src/features/knowledge/describe.ts` | A notice says why in the words of your page |
 | `tests/integration/test_rag_*.py`, with `tests/rag_helpers.py` | The app harness, the database and `tests/llm_fakes.py` of the pack `llm` | Another owner's documents and passages are never read or cited; the same text or file twice is one document; a file still being read makes its document wait; a step that fails is run again; `reindex` catches up a changed embedding model; whoever asked is told once how a document ended |
-| `features/knowledge/knowledge-panel.test.tsx`, `lib/api/use-processing-refresh.test.tsx` | The template's web kit | Text from outside is shown as text; only a web address (`http` or `https`) becomes a link |
+| `tests/integration/test_packs_together.py` | The app harness and five other packs; an app without one of them has no such file | One run through your product: a file uploaded, added and asked about |
+| `features/knowledge/knowledge-panel.test.tsx`, `lib/api/use-processing-refresh.test.tsx`, `app/knowledge/page.test.tsx` | The template's web kit | Text from outside is shown as text; only a web address (`http` or `https`) becomes a link; the page shows the day's tokens |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). The documents and passages are tenant data: keep the policies of the migration.
 

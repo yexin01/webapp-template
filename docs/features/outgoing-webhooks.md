@@ -342,6 +342,7 @@ Tests that stay behind, and what to test in their place:
 | `tests/unit/test_outgoing_webhooks_composition.py` | Builds the template's app | Startup stops for a name offered twice, and `deliver` runs on workers of its own |
 | `tests/unit/test_outgoing_webhooks_guide.py`, `features/outgoing-webhooks/guide.test.ts` | They run the receivers written in this page | A receiver you publish, against `signed_headers` with the request in `tests/unit/outgoing_webhooks_signed_request.json` |
 | `tests/integration/test_outgoing_webhooks.py`, `test_outgoing_webhooks_rls.py` | The app harness and the database | One delivery for each subscribed endpoint of the owner and none of another's; a retry keeps its `webhook-id`; a hanging endpoint holds up no other; `410` turns it off; a private address is sent nothing; no address or body in a log line; another owner's endpoint is not found |
+| `tests/integration/test_*_webhooks.py`, `tests/integration/test_packs_together.py` | The app harness, the database and the packs whose events are sent; an app without them has no such files | Each event of yours reaches its owner's endpoints and no other, with its ID and no content |
 | `tests/integration/test_outgoing_webhooks_model_tools.py` | The assistant and the harness | The tool gives the host of an address, never its path or query | <!-- pack:assistant -->
 | `features/outgoing-webhooks/webhooks-panel.test.tsx` | The template's web kit | The secret is hidden when the page is left or its tab hidden; a save after someone else's change is refused |
 

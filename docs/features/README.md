@@ -57,19 +57,37 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    Add `--json` to any of them to get data. Together they give the feature's own files (copy them whole), its regions of shared files (merge them), its settings, dependencies, JSON entries and migrations, its entry in the manifest, and the packs it needs, which come first. Then regenerate the lockfiles and the contract (`pnpm install`, `pnpm api:lock`, `pnpm contracts`) and run `pnpm verify`: the tests came along with the feature.
 
-3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import. From a clone of this repository, copy a block's Python files into the folder of your API (the one that holds `app/`):
+3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import. These commands copy a block's files from a clone of this repository:
 
    ```bash
-   awk '/^```take$/{on=1;next} /^```$/{on=0} on && sub(/^  apps\/api\//,"")' <clone>/docs/features/<name>.md |
-     rsync -a --ignore-existing --files-from=- <clone>/apps/api/ <your-api>/
+   take() {  # take <api|web> <your folder>
+     awk -v part="apps/$1/" '/^```take$/{on=1;next} /^```$/{on=0} on && index($0,"  " part)==1 {print substr($0,length(part)+3)}' \
+       "<clone>/docs/features/<name>.md" |
+       while IFS= read -r file; do
+         if [ -e "$2/$file" ]; then
+           cmp -s "<clone>/apps/$1/$file" "$2/$file" || echo "yours is left, compare it: $file"
+         else
+           mkdir -p "$2/$(dirname "$file")" && cp "<clone>/apps/$1/$file" "$2/$file"
+         fi
+       done
+   }
+   take api "<your-api>"   # the folder of your API, which holds app/
+   take web "<your-web>"   # the folder of your web app, which holds src/; copies nothing if the block has no web files
    ```
 
-   For web files, the same with `apps\/web\/` and the folder of your web app. A file you already have at one of these paths is left as it is: compare it with ours, since the copied code imports names from ours. An `__init__.py` of yours stays yours. Where a block says `needs:`, copy that guide's block first. Then install the packages, write what the tables name, and run `pytest tests/unit`. For the routes you write, the ranges of FastAPI and the rest that this repository is tested with are in [apps/api/pyproject.toml](../../apps/api/pyproject.toml).
+   A file you already have at one of these paths is left as it is, and named: compare it with ours, since the copied code imports names from ours. Where a block says `needs:`, do the same with that guide first. Then install the packages, write what the tables name, and run `pytest tests/unit`. For the routes you write, the ranges of FastAPI and the rest that this repository is tested with are in [apps/api/pyproject.toml](../../apps/api/pyproject.toml).
 
    Two things come with the copy:
 
    - **The licence.** The code is under the Apache License 2.0 ([LICENSE](../../LICENSE)). Keep that text with your copy, keep the notices in the files, and say in a file you changed that you changed it.
-   - **The package's name.** Every file imports `app.…`. If your project has a package `app` with a `kernel` or a `modules` of its own, copy into an empty folder instead, give the package another name there, and move it into your project: `mv app toolkit && perl -pi -e 's/\bapp\.(kernel|modules)\b/toolkit.$1/g' $(grep -rlE 'app\.(kernel|modules)' . --include='*.py')`. The database's schema is also called `app`, and keeps its name.
+   - **The package's name.** Every file imports `app.…`. Your project may have an `app` of its own: a package with a `kernel` or a `modules`, or a module `app.py`. Then give `take` an empty folder, rename there, and move the result into your project:
+
+     ```bash
+     cd "<the empty folder>" && mv app toolkit &&
+       perl -pi -e 's/\bapp\.(kernel|modules)\b/toolkit.$1/g' $(grep -rlE 'app\.(kernel|modules)' . --include='*.py')
+     ```
+
+     The database's schema is also called `app`, and keeps its name.
 
 Whichever way you take, keep what makes the feature safe: its limits, its row-level security, its checks of what comes from outside. The guide's *Edge cases handled* lists them, each with its test.
 
@@ -91,9 +109,9 @@ A feature's files rely on a few things that sit around them. An app made from th
 | Slow work runs on threads of each feature's own, and past their number the caller gets `429` | `OwnThreads` (`kernel/http/own_threads.py`) | Copy that file (with `kernel/errors.py`; it needs `anyio`). Without it a slow provider takes every request thread |
 | `httpx` and `httpcore` write warnings only | `configure_logging` (`kernel/infrastructure/observability.py`) | `logging.getLogger(name).setLevel(logging.WARNING)` for both. Below that they write the address or the host of each request, which can be one a person typed |
 | A provider's `mock` and `sandbox` modes are refused in production, and `live` outside it | `mode_problems` (`kernel/infrastructure/config.py`) | Refuse to start. A mock in production answers real people with made-up data |
-| No secret of the server is in the browser's bundle | Only `NEXT_PUBLIC_*` variables are built into it; `scripts/check-bundle-secrets.mjs` searches the bundle for the values of the others | Give no secret a name that starts with `NEXT_PUBLIC_`, and read it in server code only |
+| No secret of the server is in the browser's bundle | Only `NEXT_PUBLIC_*` variables are built into it; `scripts/check-bundle-secrets.mjs` searches the bundle for the values of the secrets it names, so add a new one there, and for the shapes of providers' keys | Give no secret a name that starts with `NEXT_PUBLIC_`, and read it in server code only |
 | A user's writes are bounded per minute | `kernel.limit_writes(auth)` on a router (`WRITES_PER_USER_PER_MINUTE`) | Limit `POST`, `PUT`, `PATCH` and `DELETE` per user |
-| Every query names its owner, and the database enforces that too | A `TenantContext` in every call; row-level security, forced, on every table of a user or an organization | Keep both the owner in the `WHERE` and the policy: the policy is what holds when a query forgets |
+| Every query made for a user names its owner, and the database enforces that too | A `TenantContext` in every such call; row-level security, forced, on every table of a user or an organization | Keep both the owner in the `WHERE` and the policy: the policy is what holds when a query forgets |
 
 The two handlers, for an app that has none:
 

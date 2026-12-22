@@ -15,6 +15,7 @@ import sys
 import tomllib
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
+from fnmatch import fnmatch
 from pathlib import Path
 
 GUIDES = "docs/features"
@@ -41,6 +42,10 @@ FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 
 
 # The marker of a pack at the end of a line (scripts/lib/pack-markers.mjs), in the form a Markdown file takes.
+# A module of the application named in a string (``-m``, ``patch``, an import by name), perhaps with what is in it.
+MODULE_NAME = re.compile(r"app(\.\w+)+")
+# What a list must hold, or its guide name: every Python file of a pack's application and tests, and its web tests.
+TEST_OR_MODULE = re.compile(r"apps/api/(app|tests)/.*\.py|apps/web/.*\.(test|testing)\.tsx?")
 PACK_MARKER = re.compile(r"\s*<!-- pack:[a-z0-9-]+ -->\s*$")
 
 
@@ -93,6 +98,8 @@ def check(root: Path, guide: str, without: dict[str, str]) -> list[str]:
         return [] if guide in without else ["has no take block, and is not listed with a reason"]
     if guide in without:
         return ["is listed as a page without a block, and has one"]
+    if (blocks := len(BLOCK.findall((root / GUIDES / guide).read_text(encoding="utf-8")))) > 1:
+        return [f"has {blocks} take blocks, and only the first would be read"]
     try:
         own = parse(block)
         brought, problems = needed(root, own["needs"], {guide})
@@ -107,6 +114,23 @@ def check(root: Path, guide: str, without: dict[str, str]) -> list[str]:
     listed = {path for heading in FOLDERS for path in own[heading] + brought[heading]}
     problems += python_problems(root, own, brought, listed) + web_problems(root, own, brought, listed)
     return problems + rename_problems(root, listed) + wiring_problems(root, guide, listed)
+
+
+def unlisted(root: Path, guide: str, owned: Iterable[str]) -> list[str]:
+    """The files of the guide's pack that are neither in its list, nor in a list it needs, nor named by file (or by a
+    pattern) under Take it elsewhere, where what stays behind is told."""
+    own = parse(block_of(root, guide) or "")
+    brought, _ = needed(root, own["needs"], {guide})
+    listed = {path for heading in FOLDERS for path in own[heading] + brought[heading]}
+    section = SECTION.search((root / GUIDES / guide).read_text(encoding="utf-8"))
+    spans = CODE_SPAN.findall(FENCE.sub("", section[0])) if section else []
+    named = [span for span in spans if span.endswith((".py", ".ts", ".tsx"))]
+    said = "is of the pack, and the guide neither lists it nor names it under Take it elsewhere"
+    return [
+        f"{path} {said}"
+        for path in sorted(owned)
+        if TEST_OR_MODULE.fullmatch(path) and path not in listed and not any(fnmatch(path, f"*/{n}") for n in named)
+    ]
 
 
 # -- Python ----------------------------------------------------------------------------------------------------------
@@ -156,6 +180,10 @@ def imported(root: Path, path: str, tree: ast.AST) -> set[str]:
             base = package[: len(package) - node.level + 1] if node.level else []
             base += node.module.split(".") if node.module else []
             modules = [base, *([*base, a.name] for a in node.names if module_file(root, [*base, a.name]))]
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and MODULE_NAME.fullmatch(node.value):
+            steps = node.value.split(".")
+            # The longest beginning that is a module; a logger or a table of the database is none.
+            modules = [steps[:end] for end in range(len(steps), 1, -1) if module_file(root, steps[:end])][:1]
         else:
             continue
         for parts in modules:

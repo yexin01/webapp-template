@@ -286,6 +286,7 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `tests/integration/test_notifications*.py` | The app harness and the database | The same key twice, also at once, is one notification; a kind turned off is not stored; a deleted user and a non-member get nothing; nobody reads another's; the count stops at 99; "mark all as read" leaves what arrived after the reader looked |
+| `tests/integration/test_*_notifications.py`, `tests/integration/test_packs_together.py` | The app harness, the database and the packs that send a notice; an app without them has no such files | Whoever a notice is about finds it, and nobody else |
 | The `*.test.tsx` files of the feature | The template's web kit | The bell's count and the list after each change |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Notifications call no provider and hold no secret: what applies is the rows about owners, row-level security, request bodies and writes.
