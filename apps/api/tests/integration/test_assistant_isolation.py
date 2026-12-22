@@ -219,8 +219,8 @@ def test_a_conversation_and_its_messages_go_with_their_user_and_organization(
     # The seeded projects restrict the deletion of their tenants; they are not what is tested here.
     superuser_query(seeded, "DELETE FROM app.projects")
     superuser_query(seeded, "DELETE FROM app.organization_memberships")
-    superuser_query(seeded, f"DELETE FROM app.{parent} WHERE id = %s", (key,))  # noqa: S608 - from the parameters above
+    superuser_query(seeded, f"DELETE FROM app.{parent} WHERE id = %s", (key,))
     for table, column in TABLES.items():
-        left = {str(row) for (row,) in superuser_query(seeded, f"SELECT {column} FROM app.{table}")}  # noqa: S608
+        left = {str(row) for (row,) in superuser_query(seeded, f"SELECT {column} FROM app.{table}")}
         gone = {row for row, (user, org) in ROWS.items() if key in (user, org)}
         assert left == set(ROWS) - gone
