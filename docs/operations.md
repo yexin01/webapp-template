@@ -335,6 +335,11 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
   Checkout, the portal and the billing re-read are among them. <!-- pack:stripe -->
   The webhooks (Clerk's, and those of the integrations) have no user and are authenticated by signature; the platform rule excludes them. CSP reports have no user and write nothing; they have the budget above instead (the per-IP platform rule needs no exclusion for them).
 - **Your own routes.** A router from `pnpm new:module` counts its writes. A write route you add to another router needs the same dependency, or a limit of its own listed in `NOT_COUNTED` in `apps/api/tests/integration/test_write_limit.py`; that test fails for any other.
+<!-- pack:rag:start -->
+<!-- pack:scrape:start -->
+- **Pages added to the knowledge base** are read on threads of their own: `RAG_MAX_CONCURRENT_PAGES` (4, 1 to 16) at once per API instance, past that `429` at once, `Retry-After: 1`. The limits of web page reading count them too.
+<!-- pack:scrape:end -->
+<!-- pack:rag:end -->
 
 ## Connection pools
 
