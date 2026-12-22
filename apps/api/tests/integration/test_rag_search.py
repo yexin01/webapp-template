@@ -11,7 +11,7 @@ import pytest
 
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError
 from app.kernel.tenancy import TenantContext
-from app.modules.llm.domain import ChatRequest, ChatResult, StopReason
+from app.modules.llm.domain import EMBEDDING_DIMENSIONS, ChatRequest, ChatResult, StopReason
 from app.modules.rag.adapters import repository
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import DECLINED, NOTHING_FOUND
@@ -123,10 +123,10 @@ def insert_big_knowledge_base(harness: Harness, ctx: TenantContext, count: int) 
         """
         INSERT INTO app.rag_chunks (document_id, position, label, text, overlap, embedding)
         SELECT %s, n, '', 'filler ' || n, 0,
-               l2_normalize(ARRAY(SELECT random() - 0.5 + n * 0 FROM generate_series(1, 1024))::vector)
+               l2_normalize(ARRAY(SELECT random() - 0.5 + n * 0 FROM generate_series(1, %s))::vector)
         FROM generate_series(1, %s) AS n
         """,
-        (document_id, count),
+        (document_id, EMBEDDING_DIMENSIONS, count),
     )
 
 
@@ -143,10 +143,10 @@ def test_a_tenant_with_three_passages_beside_thousands_gets_all_three(
     # Alice's vectors point away from the query, so the index meets every one of Bob's before them.
     superuser_query(
         harness.database_url,
-        "UPDATE app.rag_chunks SET embedding = ('[-1' || repeat(',0', 1023) || ']')::vector WHERE owner_user_id = %s",
-        (alices.user_id,),
+        "UPDATE app.rag_chunks SET embedding = ('[-1' || repeat(',0', %s) || ']')::vector WHERE owner_user_id = %s",
+        (EMBEDDING_DIMENSIONS - 1, alices.user_id),
     )
-    query = [1.0, *([0.0] * 1023)]
+    query = [1.0, *([0.0] * (EMBEDDING_DIMENSIONS - 1))]
     tx = harness.container.kernel.transactions(PgKnowledgeRepository)
 
     def nearest(ctx: TenantContext, limit: int) -> tuple[list[Any], int, str]:
@@ -198,7 +198,9 @@ def test_words_rank_no_more_matches_than_they_may(harness: Harness, monkeypatch:
 
     def by_words() -> list[Any]:
         with tx.as_tenant(alices) as t:
-            return t.repo.by_words(alices, "zeppelin", [1.0, *([0.0] * 1023)], "mock/mock-embedding", 50)
+            return t.repo.by_words(
+                alices, "zeppelin", [1.0, *([0.0] * (EMBEDDING_DIMENSIONS - 1))], "mock/mock-embedding", 50
+            )
 
     assert len(by_words()) == 5
     # A common word in a large knowledge base matches most of it: only so many matches are ranked, any of them.

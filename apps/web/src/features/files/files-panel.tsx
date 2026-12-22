@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
+import { severalFinished, useProcessingRefresh } from "@/lib/api/use-processing-refresh";
 import { usePagedList } from "@/lib/use-paged-list";
 import { PanelBoundary } from "@/ui/panel-boundary";
 import { EmptyState, ErrorState, LoadingState } from "@/ui/state-views";
@@ -16,8 +17,10 @@ import { FileRow, type FileRowActions } from "./file-list";
 import { FileText } from "./file-text";
 import { UploadArea } from "./upload-area";
 import { useLeaveWarning } from "./use-leave-warning";
-import { useProcessingRefresh } from "./use-processing-refresh";
 import { useUploads } from "./use-uploads";
+
+/** The longest wait between two looks at files being read: reading takes from a second to a minute. */
+const SLOWEST_LOOK_MS = 10_000;
 
 /** A file only moves forward: from being uploaded, to being read, to read or not. */
 const STAGE: Record<Schemas["FileStatus"], number> = {
@@ -97,11 +100,30 @@ function Files({ orgId }: { orgId: string | null }) {
     orgId,
     files.filter((file) => file.status === "processing").map((file) => file.id),
     {
-      changed: (file) => {
+      slowestMs: SLOWEST_LOOK_MS,
+      read: (id, signal) => api.getFile(orgId, id, { signal }),
+      show: (file) => {
         setLooked((previous) => new Map(previous).set(file.id, file));
-        if (file.status !== "processing") panel.announce(`“${file.name}”: ${statusLabel(file)}.`);
+        if (file.status === "processing") return "same";
+        const sentence = `“${file.name}”: ${statusLabel(file)}.`;
+        // A stored file that no text could be read from is not a failed one: it can be downloaded.
+        return { news: { outcome: file.status, sentence } };
       },
-      gone: list.remove,
+      gone: (id) => {
+        list.remove(id);
+        return undefined;
+      },
+      report: (news) => {
+        const count = (outcome: Schemas["FileStatus"]) =>
+          news.filter((each) => each.outcome === outcome).length;
+        const ready = count("ready");
+        const withoutText = count("unsupported");
+        const failed = news.length - ready - withoutText;
+        const [only] = news;
+        panel.announce(
+          news.length === 1 && only ? only.sentence : severalFinished("file", ready, failed, withoutText),
+        );
+      },
     },
   );
 

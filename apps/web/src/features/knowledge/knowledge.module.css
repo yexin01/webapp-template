@@ -1,0 +1,99 @@
+/* Only the knowledge base uses these: the design system's own classes are in app/globals.css. */
+
+.kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 0;
+}
+
+.kinds label {
+  display: inline-flex;
+  gap: 0.35rem;
+  align-items: center;
+  font-weight: 400;
+}
+
+.field {
+  margin-top: 0.75rem;
+}
+
+.textarea,
+.select {
+  display: block;
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.textarea {
+  min-height: 9rem;
+  resize: vertical;
+}
+
+.textarea[aria-invalid="true"],
+.select[aria-invalid="true"] {
+  border-color: var(--danger-text);
+}
+
+/* A title, an address or a passage without spaces wraps instead of widening the page (WCAG 1.4.10). */
+.document,
+.heading {
+  overflow-wrap: anywhere;
+}
+
+.document h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.document p {
+  margin: 0.25rem 0 0;
+}
+
+.failed {
+  color: var(--danger-text);
+}
+
+/* The line breaks a document, a model or a question has are kept, and nothing else of its layout. */
+.answer,
+.passage {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.citation {
+  margin: 0 0.1em;
+  padding: 0 0.3em;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--primary);
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+
+.sources summary {
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.passages h4 {
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+/* A forced colour scheme replaces the surface behind a citation: it keeps an edge. */
+@media (forced-colors: active) {
+  .citation {
+    border-color: ButtonText;
+  }
+}

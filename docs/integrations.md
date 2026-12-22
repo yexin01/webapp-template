@@ -46,6 +46,7 @@ Status in this repository on 2026-12-11. Nothing has been run against a real pro
 | PostHog | Event allowlist, property scrubbing, pending-event buffer, flush after the response, wire contents (`test_posthog_analytics.py`, `test_telemetry_wire.py`, `apps/web/src/lib/analytics*.test.*`). Real delivery | `mocked`. Delivery `NOT RUN` | `pnpm check:setup --send-test-events` | <!-- pack:posthog -->
 | Sentry | Scrubbing, tags, throttle, flush, trace sampling, wire contents (`test_sentry_tracing.py`, `test_sentry_scrubbing.py`, `test_sentry_flush.py`, `test_telemetry_wire.py`, `apps/web/src/sentry-*.test.ts`, `src/lib/sentry-*.test.ts`). Real delivery and source-map upload | `mocked`. Delivery and upload `NOT RUN` | `pnpm check:setup --send-test-events`; a build with the three Sentry build variables | <!-- pack:sentry -->
 | LLM provider | Adapter and limits against loopback stubs. Real model-metadata call | `mocked`. Call `NOT RUN` | `pnpm check:setup` (read only) | <!-- pack:llm -->
+| Knowledge base: the LLM pack's models and pgvector | Adding, processing, search, cited answers and tenant isolation on local PostgreSQL with the mock models (`apps/api/tests/unit/test_rag_*.py`, `tests/integration/test_rag_*.py`); the page with its tests and axe. A real embedding model and a real language model | `mocked` and `local`. Real models `NOT RUN` | `LLM_MODE=sandbox` with an embedding model, then add a text and search on `/knowledge` | <!-- pack:rag -->
 | Web search (Tavily, Brave, Exa) | The adapters' requests, answers and refusals against stubs, the mock, the limits, the cleaning of results and the privacy of the query (`apps/api/tests/unit/test_websearch_adapters.py`, `test_websearch_domain.py`, `tests/integration/test_websearch_routes.py`). A real search | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (one search, with `WEBSEARCH_MODE=sandbox`) | <!-- pack:websearch -->
 | Web page reading: the API's own fetcher, Firecrawl | `PublicHttp` against HTTP and TLS servers on the loopback address; the converter, `robots.txt` and sitemaps; the Firecrawl adapter's requests, retries and refusals against a stub (`apps/api/tests/unit/test_public_http.py`, `test_scrape_*.py`). A real page and a real Firecrawl read | `mocked` and `local`. Real requests `NOT RUN` | `SCRAPE_MODE=sandbox`, then read a page on `/scrape`; with Firecrawl, `pnpm check:setup` checks the key | <!-- pack:scrape -->
 | File store (S3-compatible) | The adapter's signatures and requests against a loopback stub and AWS's published examples, the local store, the three steps of an upload, deletion, and the check (`apps/api/tests/unit/test_files_s3.py`, `test_files_local.py`, `test_files_probe.py`, `tests/integration/test_files_api.py`); the page (`apps/web/src/features/files/*.test.*`). A real store | `mocked` and `local`. Real store `NOT RUN` | `pnpm check:setup` (writes and deletes a small object, with `FILES_MODE=sandbox`) | <!-- pack:files -->
@@ -449,6 +450,22 @@ Before any call the service refuses a message Resend would refuse (1 to 50 recip
 | `INVALID_REQUEST` naming `EMAIL_MODE=sandbox` | A recipient outside the test addresses and `EMAIL_SANDBOX_RECIPIENTS` | Expected in sandbox: list the address, or send to `delivered@resend.dev` |
 
 <!-- pack:resend:end -->
+<!-- pack:rag:start -->
+## Knowledge base
+
+Documents in, passages and cited answers out (`/api/v1/rag/…`): API `apps/api/app/modules/rag`, web `apps/web/src/features/knowledge`, the page `/knowledge`. Its guide, with requests, answers, errors and edge cases: [features/rag.md](features/rag.md). Steps: [setup.md](setup.md#the-knowledge-base). It has no provider and no mode of its own: it uses the models of the [LLM provider](#llm-provider) and PostgreSQL with `vector` 0.8 or later.
+
+**Failure modes**
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| "The knowledge base has no embedding model" (`NOT_CONFIGURED`) | `LLM_MODE=disabled`, or no provider of embeddings | `LLM_MODE=mock` locally; a model that makes embeddings otherwise |
+| "No language model is configured" on Ask, while search works | No language model | Configure one, or use search alone |
+| A document stays "processing" | A step failed and waits for the job `drain-outbox`, which runs once a day as shipped | Run it, or schedule it more often ([operations.md](operations.md#scheduled-jobs)) |
+| A search reports documents waiting for reindexing | The embedding model changed | Run `reindex-knowledge`, then `drain-outbox` |
+| The migration stops and names the extension `vector` | It is installed in another schema than `public` or `extensions` | `ALTER EXTENSION vector SET SCHEMA public`, after checking that nothing names it by its schema |
+
+<!-- pack:rag:end -->
 <!-- pack:websearch:start -->
 ## Web search
 

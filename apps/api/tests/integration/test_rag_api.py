@@ -102,7 +102,7 @@ def test_the_list_says_what_may_be_done_and_pages(harness: Harness) -> None:
     assert r.status_code == 200, r.text
     assert [d["id"] for d in r.json()["items"]] == [second]
     assert r.json()["can"] == {"add": True, "delete": True}
-    assert r.json()["available"] is True
+    assert (r.json()["available"], r.json()["answers"]) == (True, True)
     cursor = r.json()["next_cursor"]
 
     r = harness.client.get(f"{DOCUMENTS}?limit=5&cursor={cursor}", headers=harness.login("user_alice"))
@@ -415,7 +415,8 @@ def test_without_an_embedding_model_it_says_what_to_set(make_harness: Callable[.
     alice = h.login("user_alice")
 
     listed = h.client.get(DOCUMENTS, headers=alice)
-    assert (listed.status_code, listed.json()["available"]) == (200, False)
+    assert listed.status_code == 200
+    assert (listed.json()["available"], listed.json()["answers"]) == (False, False)
     for r in (
         add_text(h, "user_alice", "Handbook", HANDBOOK),
         search(h, "user_alice", "refunds"),
@@ -424,6 +425,16 @@ def test_without_an_embedding_model_it_says_what_to_set(make_harness: Callable[.
     ):
         assert r.status_code == 503, r.text
     assert "LLM_MODE" in add_text(h, "user_alice", "Handbook", HANDBOOK).json()["detail"]
+
+
+def test_without_a_chat_model_the_list_says_that_nothing_is_answered(make_harness: Callable[..., Harness]) -> None:
+    h = make_harness(chat_model=None)  # embeddings only: passages are found, no answer is written
+
+    listed = h.client.get(DOCUMENTS, headers=h.login("user_alice")).json()
+    assert (listed["available"], listed["answers"]) == (True, False)
+    added(add_text(h, "user_alice", "Handbook", HANDBOOK))
+    assert search(h, "user_alice", "refunds").status_code == 200
+    assert ask(h, "user_alice", "refunds?").status_code == 503
 
 
 # -- An organization's routes refuse what the personal ones refuse ----------------------------------------------------

@@ -221,6 +221,8 @@ export const PACKS = [
     provider: "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server",
     keys: "LLM_PROVIDER, LLM_API_KEY",
     owns: [
+      // The packs together: it goes when any pack it needs does.
+      "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/modules/llm/",
       "apps/api/tests/llm_fakes.py",
       "apps/api/tests/llm_stubs.py",
@@ -288,6 +290,8 @@ export const PACKS = [
     // The files module (the store adapters, the extraction, the routes and the tools), its tables, and their tests,
     // with the stub that answers as an S3 store and the documents the tests make; the page and its documents.
     owns: [
+      // The packs together: it goes when any pack it needs does.
+      "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/modules/files/",
       "apps/api/tests/files_documents.py",
       "apps/api/tests/files_s3_stub.py",
@@ -300,6 +304,11 @@ export const PACKS = [
       "apps/api/tests/unit/test_files_settings.py",
       "apps/api/tests/integration/test_files_api.py",
       "apps/api/tests/integration/test_files_model_tools.py",
+      // Its notice of a file that cannot be read; the second needs the notifications pack too, and the events a
+      // customer may subscribe to need outgoing-webhooks.
+      "apps/api/tests/integration/test_files_notices.py",
+      "apps/api/tests/integration/test_files_notifications.py",
+      "apps/api/tests/integration/test_files_webhooks.py",
       "apps/api/tests/integration/test_files_rls.py",
       "supabase/migrations/20261222000200_files.sql",
       "apps/web/src/features/files/",
@@ -316,7 +325,7 @@ export const PACKS = [
     // Its settings (never LOCKFILES or ENV_FILES: the word is everywhere), its module and classes, its integration
     // key, its tables, its events and job, its routes and page, and the one library only it uses. Never "files" alone.
     identifiers:
-      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b|(?:features|app)\/files\b|\bFilesPanel\b|["'`]\/files(?=["'`?#])/i,
+      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileFailed|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_failed|file_deleted|extract|tell_failed|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b|(?:features|app)\/files\b|\bFilesPanel\b|["'`]\/files(?=["'`?#])|["'`]file\.(?:ready|failed|deleted)\b/i,
   }),
   pack({
     name: "rag",
@@ -325,20 +334,26 @@ export const PACKS = [
     provider: "PostgreSQL with pgvector, and the llm pack's models",
     keys: "None of its own (the llm pack's)",
     requires: ["llm", "files"],
-    // The module (with its tool for the assistant), its tables and their tests, with the helpers they share.
+    // The module (with its tool for the assistant), its tables and their tests, with the helpers they share; the page
+    // /knowledge and the feature's page.
     owns: [
+      // The packs together: it goes when any pack it needs does.
+      "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/modules/rag/",
       "apps/api/tests/rag_helpers.py",
       "apps/api/tests/unit/test_rag_*.py",
       "apps/api/tests/integration/test_rag_*.py",
       "supabase/migrations/20261222000400_rag.sql",
+      "apps/web/src/features/knowledge/",
+      "apps/web/src/app/knowledge/",
+      "docs/features/rag.md",
     ],
     // The reindexing job's schedule, as the files pack has its sweep's.
     edits: [{ file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/reindex-knowledge" } }],
-    // Its settings, module and classes, tables, permissions, events, routes, job and tool, and its requirements. Never
-    // "knowledge" alone, which is prose.
+    // Its settings, module and classes, tables, permissions, events, routes, page, client calls, job and tool, and
+    // its requirements. Never "knowledge" alone, which is prose.
     identifiers:
-      /(?<![A-Za-z0-9_])RAG_|(?<![A-Za-z0-9_])rag_(?:documents|chunks|helpers|reservations|searches|max|answer)|modules[./]rag\b|\b(?:KnowledgeService|KnowledgeLimits|RagSettings|RagModule|build_rag)\b|\bKNOWLEDGE_(?:READ|ADD|DELETE)\b|\bknowledge:(?:read|add|delete)\b|\brag\.(?:document_added|passages_stored|cut|embed|file_ready)\b|\/(?:v1|\{org_id\})\/rag\b|\breindex-knowledge\b|\bsearch_knowledge\b|\bRAG-0\d\b/i,
+      /(?<![A-Za-z0-9_])RAG_|(?<![A-Za-z0-9_])rag_(?:documents|chunks|helpers|reservations|searches|max|answer)|modules[./]rag\b|\b(?:KnowledgeService|KnowledgeLimits|RagSettings|RagModule|build_rag)\b|\bKNOWLEDGE_(?:READ|ADD|DELETE)\b|\bknowledge:(?:read|add|delete)\b|\brag\.(?:document_added|document_ready|document_failed|passages_stored|cut|embed|file_ready|tell_ready|tell_failed)\b|\/(?:v1|\{org_id\})\/rag\b|\breindex-knowledge\b|\bsearch_knowledge\b|\bRAG-0\d\b|\bknowledge\.document_(?:ready|failed)\b|\b(?:list|get|create|delete|retry)KnowledgeDocument|\b(?:addKnowledgePage|searchKnowledge|askKnowledge|KnowledgePanel)\b|(?:features|app)\/knowledge\b|["'`]\/knowledge\b/i,
   }),
   pack({
     name: "mcp",
@@ -401,6 +416,8 @@ export const PACKS = [
     // The tools the modules offer to its model (their contract in the kernel, each module's tools.py and their tests,
     // the generator's templates for them), and the module that talks to the model and runs them, with its tables.
     owns: [
+      // The packs together: it goes when any pack it needs does.
+      "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/kernel/model_tools.py",
       "apps/api/app/modules/*/tools.py",
       "apps/api/tests/unit/test_model_tools.py",
@@ -433,7 +450,11 @@ export const PACKS = [
     // web feature with the bell, its page, and its guide. The port itself (app/kernel/notices.py), the adapter that
     // tells nobody and the notices the modules send stay in every app.
     owns: [
+      // The packs together: it goes when any pack it needs does.
+      "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/modules/notifications/",
+      "apps/api/tests/integration/test_files_notifications.py",
+      "apps/api/tests/integration/test_rag_notifications.py",
       "apps/api/tests/integration/test_notifications.py",
       "apps/api/tests/integration/test_notifications_rls.py",
       "supabase/migrations/20261222000500_notifications.sql",
@@ -457,8 +478,13 @@ export const PACKS = [
     // The module, the contract by which a module offers an event (app.kernel.public_events), the two tables, the
     // page /webhooks, their tests and the guide.
     owns: [
+      // The packs together: it goes when any pack it needs does.
+      "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/modules/outgoing_webhooks/",
       "apps/api/app/kernel/public_events.py",
+      // The events the files and rag packs offer; each goes with its pack too.
+      "apps/api/tests/integration/test_files_webhooks.py",
+      "apps/api/tests/integration/test_rag_webhooks.py",
       "apps/api/tests/unit/test_public_events.py",
       "apps/api/tests/unit/outgoing_webhooks_signed_request.json",
       "apps/api/tests/unit/test_outgoing_webhooks_composition.py",

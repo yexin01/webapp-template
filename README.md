@@ -6,6 +6,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 |---|---|---|
 | Sign-in, organizations and roles with **Clerk**; each user's and organization's data kept apart by the database (**Supabase/PostgreSQL**, forced row-level security) | core | [Clerk](docs/integrations.md#clerk), [architecture](docs/architecture.md) |
 | **A chat with an AI assistant**: it calls your app's tools and answers as it writes | `assistant` | [Assistant](docs/features/assistant.md) | <!-- pack:assistant -->
+| **A knowledge base**: documents in, and passages and answers that cite them out | `rag` | [Knowledge base](docs/features/rag.md) | <!-- pack:rag -->
 | **Web search** through Tavily, Brave or Exa | `websearch` | [Web search](docs/features/websearch.md) | <!-- pack:websearch -->
 | **Reading a web page**, or a site's pages, as Markdown, without reaching your own network | `scrape` | [Reading web pages](docs/features/scrape.md) | <!-- pack:scrape -->
 | **Uploads** straight to an S3-compatible store, with each file's text read in the background | `files` | [Files](docs/features/files.md) | <!-- pack:files -->
@@ -181,6 +182,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `diagnostics`: the operators' integration report and checks
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
   - `llm`: language models, embeddings and token budgets <!-- pack:llm -->
+  - `rag`: the knowledge base: documents, search, cited answers <!-- pack:rag -->
   - `assistant`: the chat, its conversations and the tools its model may call <!-- pack:assistant -->
   - `websearch`: web search through Tavily, Brave or Exa <!-- pack:websearch -->
   - `scrape`: a web page a user names, as Markdown <!-- pack:scrape -->

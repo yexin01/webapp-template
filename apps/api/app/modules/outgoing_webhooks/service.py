@@ -341,7 +341,8 @@ class WebhookService:
 
     def _give_up(self, due: DueDelivery) -> None:
         """End a delivery too old to wait any longer (``GIVE_UP_AFTER``) without sending it: it fails with what its
-        last attempt met, or as never sent, and counts against the endpoint like a last attempt (HOOK-06)."""
+        last attempt met, or as never sent. One that was sent counts against the endpoint like a last attempt
+        (HOOK-06). One that never was says nothing about the endpoint, and a working one that is only slow has many."""
         delivery, now = due.delivery, self._clock.now()
         failure = delivery.failure or Failure.PAUSED
         with self._tx.as_system() as t:
@@ -355,7 +356,7 @@ class WebhookService:
                 failure=failure,
                 duration_ms=delivery.duration_ms,
             )
-            if recorded:
+            if recorded and delivery.attempts:  # attempts counts what was really sent: a round put off adds none
                 self._judge(t.repo, due, failure, True, now)
         if recorded:
             self._log(delivery, failure, 0)
@@ -363,8 +364,9 @@ class WebhookService:
     def _judge(
         self, repo: WebhookRepository, due: DueDelivery, failure: Failure | None, last: bool, now: datetime
     ) -> None:
-        """What this attempt says about the endpoint (HOOK-06). It applies only while the endpoint has the address
-        that was sent to."""
+        """What a delivery that was sent says about the endpoint (HOOK-06): ``failure`` is what its last attempt met,
+        and ``last`` that it will not be tried again. It applies only while the endpoint has the address that was sent
+        to."""
         delivery, endpoint = due.delivery, due.endpoint
         if failure is None:
             repo.arrived(endpoint.id, endpoint.url)
