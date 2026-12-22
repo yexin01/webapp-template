@@ -30,7 +30,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from app.kernel.authorization import Access, Permission
-from app.kernel.http.schemas import StrictInput
+from app.kernel.strict_input import StrictInput
 from app.kernel.tenancy import TenantContext
 
 # The strictest of the model providers' rules for a function's name.
