@@ -23,6 +23,7 @@ for (const path of [
   "/pro", // pack:stripe
   "/billing/success", // pack:stripe
   "/notifications", // pack:notifications
+  "/webhooks", // pack:outgoing-webhooks
   "/integrations",
 ]) {
   test(`protected page ${path} redirects signed-out visitors to sign-in`, async ({ request, baseURL }) => {

@@ -26,6 +26,7 @@ from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE  # pack:stripe
 from app.modules.identity.domain import is_valid_external_org_id, role_from_external
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
+from app.modules.outgoing_webhooks.domain import WEBHOOK_MANAGE  # pack:outgoing-webhooks
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ
 from app.modules.scrape.domain import SCRAPE_RUN  # pack:scrape
 
@@ -39,6 +40,7 @@ ALL = (
     PRO_FEATURE_USE,  # pack:stripe
     LLM_CHECK,  # pack:llm
     SCRAPE_RUN,  # pack:scrape
+    WEBHOOK_MANAGE,  # pack:outgoing-webhooks
 )
 
 

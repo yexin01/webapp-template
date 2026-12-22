@@ -44,6 +44,7 @@ PREVIEW: dict[str, Any] = {
     "scrape_mode": "mock",  # pack:scrape
     "analytics_mode": "disabled",  # pack:posthog
     "error_reporting_mode": "disabled",  # pack:sentry
+    "outgoing_webhooks_mode": "mock",  # pack:outgoing-webhooks
 }
 # A valid configuration of a production deployment.
 PRODUCTION: dict[str, Any] = {
@@ -71,6 +72,10 @@ PRODUCTION: dict[str, Any] = {
     "llm_model": "test-model",
     # pack:llm:end
     "scrape_mode": "live",  # pack:scrape
+    # pack:outgoing-webhooks:start
+    "outgoing_webhooks_mode": "live",
+    "outgoing_webhooks_signing_key": "k" * 32,
+    # pack:outgoing-webhooks:end
 }
 
 
@@ -263,6 +268,7 @@ MODES.append("llm_mode")  # pack:llm
 MODES.append("scrape_mode")  # pack:scrape
 MODES.append("analytics_mode")  # pack:posthog
 MODES.append("error_reporting_mode")  # pack:sentry
+MODES.append("outgoing_webhooks_mode")  # pack:outgoing-webhooks
 
 
 def test_the_modes_below_are_every_setting_of_type_mode() -> None:
@@ -288,6 +294,7 @@ def test_local_development_falls_back_to_default_modes() -> None:
         scrape_mode=...,  # pack:scrape
         analytics_mode=...,  # pack:posthog
         error_reporting_mode=...,  # pack:sentry
+        outgoing_webhooks_mode=...,  # pack:outgoing-webhooks
     )
     assert local.app_env is AppEnv.LOCAL
     assert local.billing_mode.value == "mock"  # pack:stripe
