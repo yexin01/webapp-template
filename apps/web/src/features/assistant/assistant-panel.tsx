@@ -14,8 +14,8 @@ import { useListPanel } from "@/ui/use-list-panel";
 import styles from "./assistant.module.css";
 import { Chat } from "./chat";
 
-/** What a conversation is called until its first message has named it. */
-const NO_TITLE = "New conversation";
+/** What a conversation is called until its first message has named it; not the name of the button that makes one. */
+const NO_TITLE = "Untitled conversation";
 
 const named = (conversation: Schemas["Conversation"]) => ({
   ...conversation,
@@ -166,6 +166,7 @@ function Assistant({ orgId }: { orgId: string | null }) {
           key={view.key}
           orgId={orgId}
           loadId={view.loadId}
+          titled={items.some((conversation) => conversation.id === view.id && conversation.title !== "")}
           available={first.data?.available}
           canUse={can?.use}
           onConversation={(conversation) => {

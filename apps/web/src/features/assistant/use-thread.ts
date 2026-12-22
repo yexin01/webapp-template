@@ -6,7 +6,7 @@ import { hasCode } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { useResource } from "@/lib/use-resource";
 
-import { fromStored, merge, pendingId, sentNow, withEarlier, type Message } from "./answer-state";
+import { asked, discarded, fromStored, merge, named, withEarlier, type Message } from "./answer-state";
 
 /** How often the conversation is asked again while an answer that is not streamed here is being written. */
 export const POLL_MS = 2000;
@@ -20,7 +20,8 @@ const EMPTY: State = { messages: [], earlier: null };
  * The messages of a conversation: loaded when the thread mounts (`loadId`, null for one that is new), changed by
  * what is sent from here and by the events of its answer, and asked for again every POLL_MS while an answer is
  * written that this page does not stream (another tab, a page opened again, a stop that the run has not reached
- * yet). A read never retries by itself after a failure: `retry` does.
+ * yet). A read never retries by itself after a failure: `retry` does. Every read after the first tells `onShown`
+ * what the API listed.
  */
 export function useThread(
   orgId: string | null,
@@ -28,9 +29,15 @@ export function useThread(
   conversationId: string | null,
   {
     streaming,
+    onShown,
     onSettled,
     onGone,
-  }: { streaming: boolean; onSettled: (message: Message) => void; onGone: () => void },
+  }: {
+    streaming: boolean;
+    onShown: (ids: string[]) => void;
+    onSettled: (message: Message) => void;
+    onGone: () => void;
+  },
 ) {
   const api = useApi();
   const first = useResource(
@@ -61,6 +68,7 @@ export function useThread(
   /** The newest page of the conversation, merged into the messages; its items are returned. */
   async function refresh(id: string, signal?: AbortSignal) {
     const page = await api.listMessages(orgId, id, null, signal && { signal });
+    onShown(page.items.map((message) => message.id));
     change((messages) => merge(messages, page.items));
     return page.items;
   }
@@ -106,20 +114,13 @@ export function useThread(
     pollError,
     retryPoll: () => setPollError(null),
     refresh,
-    /** Shows the message being sent and the answer awaited, in place of an earlier try of the same one. */
+    /** Shows the message being sent and the answer awaited: see `asked`. */
     ask(id: string, text: string) {
-      change((messages) => [
-        ...messages.filter((message) => message.id !== id && message.answers !== id),
-        ...sentNow(id, text),
-      ]);
+      change((messages) => asked(messages, id, text));
     },
-    /** The API named the answer to the message `id`. */
+    /** The API has the message `id`, and named its answer. */
     named(id: string, answerId: string) {
-      change((messages) =>
-        messages.map((message) =>
-          message.id === pendingId(id) ? { ...message, id: answerId, answers: undefined } : message,
-        ),
-      );
+      change((messages) => named(messages, id, answerId));
     },
     /** Changes one message: what an event of the stream, a stop or a lost connection does to the answer. */
     update(id: string, next: (message: Message) => Message) {
@@ -127,7 +128,7 @@ export function useThread(
     },
     /** Takes a message and its awaited answer off the page: the API did not keep them. */
     discard(id: string) {
-      change((messages) => messages.filter((message) => message.id !== id && message.answers !== id));
+      change((messages) => discarded(messages, id));
     },
     /** Asks the API a little later what it kept, which a stop or a lost connection does not say. */
     recheck: () => setRechecks(RECHECKS),
@@ -145,6 +146,7 @@ export function useThread(
       setEarlierError(null);
       try {
         const page = await api.listMessages(orgId, conversationId, state.earlier);
+        onShown(page.items.map((message) => message.id));
         setState((current) =>
           current
             ? { messages: withEarlier(current.messages, page.items), earlier: page.next_cursor }

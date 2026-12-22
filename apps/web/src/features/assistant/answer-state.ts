@@ -15,6 +15,8 @@ export type Message = Pick<Schemas["Message"], "id" | "role" | "status" | "error
   reason?: string;
   /** Set on an answer whose ID is not known yet: the ID of the message it answers. */
   answers?: string;
+  /** Set on a message sent from here that the API has not shown yet: it may or may not have it. */
+  unconfirmed?: true;
 };
 
 export const fromStored = ({ id, role, status, error_code, parts }: Schemas["Message"]): Message => ({
@@ -37,6 +39,7 @@ export function sentNow(id: string, text: string): [Message, Message] {
     status: "complete",
     error_code: null,
     parts: [{ type: "text", text }],
+    unconfirmed: true,
   };
   const answer: Message = {
     id: pendingId(id),
@@ -50,6 +53,32 @@ export function sentNow(id: string, text: string): [Message, Message] {
 }
 
 export const pendingId = (messageId: string) => `pending:${messageId}`;
+
+/**
+ * `current` with the message being sent and the answer awaited, in place of an earlier try of it that the API is not
+ * known to have. A stored message is never moved: only its answer is awaited anew.
+ */
+export function asked(current: Message[], id: string, text: string): Message[] {
+  const [question, answer] = sentNow(id, text);
+  const rest = current.filter(
+    (message) => message.answers !== id && !(message.id === id && message.unconfirmed),
+  );
+  return rest.some((message) => message.id === id) ? [...rest, answer] : [...rest, question, answer];
+}
+
+/** `current` with the API's name for the answer to the message `id`, which it has, then. */
+export function named(current: Message[], id: string, answerId: string): Message[] {
+  return current.map((message) => {
+    if (message.id === id) return { ...message, unconfirmed: undefined };
+    if (message.id === pendingId(id)) return { ...message, id: answerId, answers: undefined };
+    return message;
+  });
+}
+
+/** `current` without the message `id` and the answer awaited for it: the API did not keep them. */
+export function discarded(current: Message[], id: string): Message[] {
+  return current.filter((message) => message.answers !== id && !(message.id === id && message.unconfirmed));
+}
 
 /** What an event of the stream does to the answer it belongs to. */
 export function applyEvent(answer: Message, event: Exclude<AssistantEvent, { type: "started" }>): Message {
@@ -88,8 +117,8 @@ export function applyEvent(answer: Message, event: Exclude<AssistantEvent, { typ
 
 /**
  * `current` with a page of the newest messages, as the API lists them, newest first: one that is there already is
- * replaced, one that is not is put at the end, and an answer that was awaited goes once the message it answers is
- * stored.
+ * replaced where it is, one that is not goes after the message before it in the conversation (at the end when that
+ * one is not shown), and an answer that was awaited goes once the message it answers is stored.
  */
 export function merge(current: Message[], newest: Schemas["Message"][]): Message[] {
   const stored = new Map(newest.map((message) => [message.id, fromStored(message)]));
@@ -104,7 +133,15 @@ export function merge(current: Message[], newest: Schemas["Message"][]): Message
     else if (message.reason && fresh.status === "failed") next.push({ ...fresh, reason: message.reason });
     else next.push(fresh);
   }
-  return [...next, ...[...stored.values()].reverse()];
+  const inOrder = [...newest].reverse();
+  inOrder.forEach((message, index) => {
+    const fresh = stored.get(message.id);
+    if (!fresh) return;
+    const before = inOrder[index - 1];
+    const at = before ? next.findIndex((shown) => shown.id === before.id) : -1;
+    next.splice(at === -1 ? next.length : at + 1, 0, fresh);
+  });
+  return next;
 }
 
 /** `current` with an earlier page before it, newest first as the API lists it. */

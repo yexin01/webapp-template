@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { AssistantEvent } from "@/lib/api/assistant-stream";
 import { submissionKeys, type Schemas } from "@/lib/api/client";
-import { ApiError, presentError } from "@/lib/api/errors";
+import { ApiError, hasCode, presentError } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { ErrorState, LoadingState } from "@/ui/state-views";
 
@@ -12,6 +12,7 @@ import { applyEvent, pendingId, textOf, type Message } from "./answer-state";
 import styles from "./assistant.module.css";
 import { Composer, MAX_MESSAGE } from "./composer";
 import { plainText } from "./markdown";
+import { answered, idFor, NOTHING_SENT, returned, sentReducer, type Sent, type SentEvent } from "./sent";
 import { Thread } from "./thread";
 import { useThread } from "./use-thread";
 
@@ -30,6 +31,7 @@ const NO_MODEL =
 export function Chat({
   orgId,
   loadId,
+  titled,
   available,
   canUse,
   onConversation,
@@ -38,6 +40,8 @@ export function Chat({
   orgId: string | null;
   /** The conversation that is open, when the Chat began with one that exists; null for a new one. */
   loadId: string | null;
+  /** Whether the open conversation has a name. Without one, it is read again once a message gave it one. */
+  titled: boolean;
   available: boolean | undefined;
   canUse: boolean | undefined;
   /** A conversation made here, or read again for the name its first message gave it. */
@@ -59,14 +63,31 @@ export function Chat({
   const stopButton = useRef<HTMLButtonElement>(null);
   // The answer being read, if one is: a ref as well as `streaming`, so two sends in one tick start one.
   const controller = useRef<AbortController | null>(null);
-  const [messageKeys] = useState(() => submissionKeys());
+  // What is known of the last message sent (sent.ts): read and changed only by what the person or the API does.
+  const known = useRef<Sent>(NOTHING_SENT);
   const [conversationKeys] = useState(() => submissionKeys());
+  const mounted = useRef(true);
+  const chat = useRef<HTMLDivElement>(null);
+  const loadFailure = useRef<HTMLDivElement>(null);
+  // Set by Try again of a conversation that did not load: the button goes, and the box takes nothing yet.
+  const reloading = useRef(false);
 
   // Leaving the conversation or the page closes the stream, which stops the run.
-  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      controller.current?.abort();
+    };
+  }, []);
+
+  const tell = (event: SentEvent) => {
+    known.current = sentReducer(known.current, event);
+  };
 
   const thread = useThread(orgId, loadId, conversationId, {
     streaming,
+    onShown: (ids) => tell({ type: "shown", ids }),
     onSettled: (message) => {
       setFailure(null);
       setAnnouncement(announce(message));
@@ -79,25 +100,49 @@ export function Chat({
   const running = thread.running;
   const usable = available !== false && canUse !== false && thread.messages !== null;
 
+  // The focus Try again had goes to the box once the conversation is there, or to the next Try again (FE-09).
+  useEffect(() => {
+    if (!reloading.current || (thread.messages === null && thread.error === undefined)) return;
+    reloading.current = false;
+    if (document.activeElement !== document.body) return;
+    if (thread.error !== undefined) loadFailure.current?.querySelector("button")?.focus();
+    else if (usable) input.current?.focus();
+    else chat.current?.querySelector<HTMLElement>("[role=region]")?.focus();
+  }, [thread.messages, thread.error, usable]);
+
+  const giveBack = (words: string) => setDraft((current) => returned(current, words));
+
   function gone(id: string, next: string) {
+    // What only this page still held of the conversation goes back into the box.
+    for (const message of thread.messages ?? []) if (message.unconfirmed) giveBack(textOf(message));
     setConversationId(null);
     thread.clear();
     setNotice(`This conversation was deleted. ${next}`);
     onGone(id);
   }
 
-  /** Sends a message and shows its answer as it is read. */
-  async function send(text: string, fromBox: boolean) {
+  /**
+   * Sends a message and shows its answer as it is read. `fromBox`: the words were typed, and leave the box while
+   * they are on their way. `kept`: the API has these words, in an earlier message. `again`: the ID of the
+   * unconfirmed message that is asked once more.
+   */
+  async function send(
+    text: string,
+    { fromBox, kept = false, again }: { fromBox: boolean; kept?: boolean; again?: string },
+  ) {
     if (controller.current) return;
     const abort = new AbortController();
     controller.current = abort;
     setNotice(null);
     setFailure(null);
     setFieldError(undefined);
-    setAnnouncement("");
+    // Said once, when the message goes: the text that arrives is not read out.
+    setAnnouncement("The assistant is answering.");
     setStreaming(true);
-    // The same ID for the same words until the API is known to have them: sending again never asks twice.
-    const messageId = messageKeys.keyFor(text);
+    const messageId = idFor(known.current, text, () => again ?? crypto.randomUUID());
+    // Whether these words went to the API with this ID before, and it is not known whether it took them.
+    const repeated = known.current.state === "unconfirmed" && known.current.id === messageId;
+    tell({ type: "sent", id: messageId, text });
     thread.ask(messageId, text);
     setSent((count) => count + 1);
     if (fromBox) setDraft("");
@@ -111,16 +156,17 @@ export function Chat({
         id = conversation.id;
         setConversationId(id);
         if (abort.signal.aborted) {
-          unsent(messageId, text, fromBox);
+          unsent(messageId, text, kept);
           setAnnouncement("Stopped.");
           return;
         }
       }
-      await read(id, messageId, text, abort.signal);
+      await read(id, messageId, text, abort.signal, fromBox && repeated);
     } catch (error) {
-      if (abort.signal.aborted) return;
-      unsent(messageId, text, fromBox);
-      report(error, id, fromBox);
+      // The API has not got the message, or could not be asked: it leaves the thread, and its words stay here.
+      unsent(messageId, text, kept);
+      setAnnouncement(abort.signal.aborted ? "Stopped." : "");
+      if (!abort.signal.aborted) report(error, id, text, kept);
     } finally {
       controller.current = null;
       // The Stop button is about to leave: the focus it has goes back to the box.
@@ -129,14 +175,17 @@ export function Chat({
     }
   }
 
-  /** The API did not keep the message: it leaves the thread, and its words go back into the box. */
-  function unsent(messageId: string, text: string, fromBox: boolean) {
+  /** The API did not keep the message: it leaves the thread, and its words go back into the box unless it has them. */
+  function unsent(messageId: string, text: string, kept: boolean) {
     thread.discard(messageId);
-    if (fromBox) setDraft((current) => current || text);
+    if (!kept) giveBack(text);
   }
 
-  /** Reads the answer. A refusal that leaves no message behind is thrown. */
-  async function read(id: string, messageId: string, text: string, signal: AbortSignal) {
+  /**
+   * Reads the answer. A refusal that leaves no message behind is thrown. `typedAgain`: the words were typed, and go
+   * with the ID of a message that the API may have had.
+   */
+  async function read(id: string, messageId: string, text: string, signal: AbortSignal, typedAgain: boolean) {
     let answerId = pendingId(messageId);
     let accepted = false;
     const apply = (event: Exclude<AssistantEvent, { type: "started" }>) =>
@@ -162,13 +211,11 @@ export function Chat({
       flush();
       if (event.type !== "started") return apply(event);
       accepted = true;
-      messageKeys.succeeded();
+      tell({ type: "shown", ids: [messageId] });
       thread.named(messageId, event.message_id);
       answerId = event.message_id;
       // The API names a conversation after its first message.
-      if (loadId === null) {
-        api.getConversation(orgId, id, { signal }).then(onConversation, () => undefined);
-      }
+      if (!titled) api.getConversation(orgId, id, { signal }).then(onConversation, () => undefined);
     };
 
     try {
@@ -192,30 +239,40 @@ export function Chat({
         setAnnouncement("Stopped.");
         return;
       }
-      // What the API kept decides whether the message has to be sent again.
-      if (!accepted && !(await stored(id, messageId))) throw error;
-      messageKeys.succeeded();
+      // What the API has decides whether the message has to be sent again.
+      if (!accepted) {
+        const has = await stored(id, messageId);
+        if (has !== true) {
+          if (has === false && answered(error)) tell({ type: "refused" });
+          throw error;
+        }
+        // It took these words the first time, and not now: what was typed now is still to be sent.
+        if (typedAgain && hasCode(error, "CONFLICT")) giveBack(text);
+      }
+      setAnnouncement("");
       setFailure({ error, again: false });
     }
   }
 
-  /** Whether the API has the message; false when it cannot be asked, so that nothing typed is lost. */
-  async function stored(id: string, messageId: string) {
+  /** Whether the API has the message; null when it cannot be asked. */
+  async function stored(id: string, messageId: string): Promise<boolean | null> {
     try {
       return (await thread.refresh(id)).some((message) => message.id === messageId);
     } catch {
-      return false;
+      return null;
     }
   }
 
-  function report(error: unknown, id: string | null, fromBox: boolean) {
+  function report(error: unknown, id: string | null, text: string, kept: boolean) {
     const code = error instanceof ApiError ? error.code : undefined;
     if (code === "NOT_FOUND" && id !== null) {
+      // The conversation's copy of the words went with it.
+      if (kept) giveBack(text);
       gone(id, "Your message is still in the box: send it to start a new one.");
     } else if (code === "VALIDATION_FAILED" || code === "INVALID_REQUEST") {
       setFieldError(presentError(error).message);
     } else {
-      setFailure({ error, again: fromBox });
+      setFailure({ error, again: !kept });
     }
   }
 
@@ -232,14 +289,18 @@ export function Chat({
       return;
     }
     input.current?.focus();
-    void send(text, true);
+    void send(text, { fromBox: true });
   }
 
   /** Asks the last question again: with a new ID once the API has the first one. */
   async function askAgain(question: Message) {
     const text = textOf(question).trim();
-    if (conversationId !== null && (await stored(conversationId, question.id))) messageKeys.succeeded();
-    await send(text, false);
+    const kept =
+      !question.unconfirmed ||
+      (conversationId !== null && (await stored(conversationId, question.id)) === true);
+    // The person may have left while the API was asked.
+    if (!mounted.current) return;
+    await send(text, { fromBox: false, kept, again: kept ? undefined : question.id });
   }
 
   const messages = thread.messages;
@@ -247,19 +308,25 @@ export function Chat({
   const question = messages?.findLast((message) => message.role === "user");
   const retryable =
     usable && !streaming && !running && question !== undefined && last?.role === "assistant"
-      ? () => void askAgain(question)
+      ? () => {
+          // Try again goes with what it asks: the focus it has goes to the box.
+          input.current?.focus();
+          void askAgain(question);
+        }
       : undefined;
 
   return (
-    <div className={`stack ${styles.chat}`}>
+    <div ref={chat} className={`stack ${styles.chat}`}>
       {available === false && <p className="notice notice-warning">{NO_MODEL}</p>}
-      {notice && (
-        <p className="notice" role="status">
-          {notice}
-        </p>
-      )}
       {thread.error ? (
-        <ErrorState error={thread.error} onRetry={thread.reload} />
+        <ErrorState
+          ref={loadFailure}
+          error={thread.error}
+          onRetry={() => {
+            reloading.current = true;
+            thread.reload();
+          }}
+        />
       ) : messages === null ? (
         <LoadingState label="Loading the conversation…" />
       ) : (
@@ -273,11 +340,30 @@ export function Chat({
           onRetry={retryable}
         />
       )}
-      {thread.pollError ? <ErrorState error={thread.pollError} onRetry={thread.retryPoll} /> : null}
+      {/* Each Try again goes with its error: the box takes the focus it has. */}
+      {thread.pollError ? (
+        <ErrorState
+          error={thread.pollError}
+          onRetry={() => {
+            input.current?.focus();
+            thread.retryPoll();
+          }}
+        />
+      ) : null}
       {thread.earlierError ? (
-        <ErrorState error={thread.earlierError} onRetry={() => void thread.loadEarlier()} />
+        <ErrorState
+          error={thread.earlierError}
+          onRetry={() => {
+            input.current?.focus();
+            void thread.loadEarlier();
+          }}
+        />
       ) : null}
       {failure ? <ErrorState error={failure.error} onRetry={failure.again ? sendDraft : undefined} /> : null}
+      {/* By the box it speaks of; there before it says anything, so that what it says is read out. */}
+      <div className={notice ? "notice" : "visually-hidden"} role="status">
+        {notice}
+      </div>
       {/* Said once, when an answer is complete: the text arriving letter by letter is not read out. */}
       <p className="visually-hidden" role="status" aria-label="Latest answer">
         {announcement}

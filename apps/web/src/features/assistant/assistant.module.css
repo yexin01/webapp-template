@@ -86,13 +86,12 @@
 }
 .code {
   max-width: 100%;
-  overflow-x: auto;
   padding: 0.6rem 0.8rem;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg);
-  white-space: pre;
-  overflow-wrap: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 /* The address a link leads to, beside a text that does not show it. */
 .address {

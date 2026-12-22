@@ -1,8 +1,9 @@
 "use client";
 
-import { memo, useLayoutEffect, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useRef } from "react";
 
 import { EmptyState } from "@/ui/state-views";
+import { focusIn } from "@/ui/use-focus-after-render";
 
 import { textOf, whyNotWhole, type Message, type ToolPart } from "./answer-state";
 import styles from "./assistant.module.css";
@@ -14,7 +15,8 @@ const NEAR_END = 48;
 /**
  * The messages, oldest first, in a box of their own that scrolls. The view follows an answer while it is written
  * only while the reader is at the end: who scrolled up to read stays where they are, and who sends a message
- * (`sent` counts them) goes to it. Earlier messages loaded above do not move what is being read.
+ * (`sent` counts them) goes to it. Earlier messages loaded above do not move what is being read, unless the
+ * keyboard asked for them: then it goes to the first of them (FE-09).
  */
 export function Thread({
   messages,
@@ -37,10 +39,12 @@ export function Thread({
   onRetry: (() => void) | undefined;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const showEarlier = useRef<HTMLButtonElement>(null);
   const atEnd = useRef(true);
   const lastSent = useRef(sent);
-  // Where the reader was when earlier messages were asked for, from the end, and the first message then shown.
-  const kept = useRef<{ fromEnd: number; first: string | undefined } | null>(null);
+  // Where the reader was when earlier messages were asked for, from the end, the first message then shown, and the
+  // focus that Show earlier messages had.
+  const kept = useRef<{ fromEnd: number; first: string | undefined; focus: Element | null } | null>(null);
 
   useLayoutEffect(() => {
     const view = box.current;
@@ -51,15 +55,30 @@ export function Thread({
     }
     if (kept.current && messages[0]?.id !== kept.current.first) {
       view.scrollTop = view.scrollHeight - kept.current.fromEnd;
+      const { focus } = kept.current;
+      // Only where it was left: never away from where the reader has moved it meanwhile.
+      if (focus && (document.activeElement === focus || document.activeElement === document.body)) {
+        view.querySelector("li")?.focus();
+      }
       kept.current = null;
     } else if (atEnd.current) {
       view.scrollTop = view.scrollHeight;
     }
   }, [messages, sent]);
 
+  // Nothing came: the button was disabled while it loaded, which takes the focus off it, so it goes back.
+  useEffect(() => {
+    if (loadingEarlier || !kept.current?.focus) return;
+    if (document.activeElement === document.body) (showEarlier.current ?? box.current)?.focus();
+    kept.current.focus = null;
+  }, [loadingEarlier]);
+
   function loadEarlier() {
     const view = box.current;
-    if (view) kept.current = { fromEnd: view.scrollHeight - view.scrollTop, first: messages[0]?.id };
+    if (view) {
+      const fromEnd = view.scrollHeight - view.scrollTop;
+      kept.current = { fromEnd, first: messages[0]?.id, focus: focusIn(showEarlier.current) };
+    }
     onEarlier();
   }
 
@@ -76,7 +95,13 @@ export function Thread({
       }}
     >
       {earlier && (
-        <button type="button" className="button button-small" onClick={loadEarlier} disabled={loadingEarlier}>
+        <button
+          ref={showEarlier}
+          type="button"
+          className="button button-small"
+          onClick={loadEarlier}
+          disabled={loadingEarlier}
+        >
           {loadingEarlier ? "Loading…" : "Show earlier messages"}
         </button>
       )}
@@ -110,7 +135,7 @@ const MessageView = memo(function MessageView({
 }) {
   if (message.role === "user") {
     return (
-      <li className={styles.question}>
+      <li className={styles.question} tabIndex={-1}>
         <p className={styles.who}>You</p>
         {/* As typed: what the user wrote is not read as Markdown. */}
         <p className={styles.text}>{textOf(message)}</p>
@@ -119,7 +144,7 @@ const MessageView = memo(function MessageView({
   }
   const running = message.status === "running";
   return (
-    <li className={styles.answer}>
+    <li className={styles.answer} tabIndex={-1}>
       <p className={styles.who}>Assistant</p>
       {message.parts.map((part, index) =>
         part.type === "text" ? (

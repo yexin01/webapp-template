@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -254,8 +257,8 @@ describe("a message and its answer", () => {
     await run.emit(started(run), textEvent("Good "), textEvent("morning"));
     expect(await within(thread()).findByText("Good morning")).toBeInTheDocument();
     expect(within(thread()).getByText("Writing…")).toBeInTheDocument();
-    // Not read out letter by letter.
-    expect(announced()).toBe("");
+    // Not read out letter by letter: what a screen reader was told is that an answer is coming.
+    expect(announced()).toBe("The assistant is answering.");
     expect(await screen.findByRole("button", { name: "Hello there" })).toHaveAttribute(
       "aria-current",
       "true",
@@ -647,5 +650,377 @@ describe("earlier messages", () => {
     expect(shown[0]).toContain("Older");
     expect(shown[1]).toContain("Newer");
     expect(screen.queryByRole("button", { name: "Show earlier messages" })).toBeNull();
+  });
+});
+
+/** A promise a test settles when it chooses. */
+function later<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((keep, refuse) => {
+    resolve = keep;
+    reject = refuse;
+  });
+  return { promise, resolve, reject };
+}
+
+const items = () => within(thread()).queryAllByRole("listitem");
+const sendButton = () => screen.getByRole("button", { name: "Send" });
+const tryAgain = () => screen.getByRole("button", { name: "Try again" });
+const refusal = () => new ApiError(429, "RATE_LIMITED", "Too many messages. Wait a moment.", null);
+
+describe("a message the API may or may not have", () => {
+  const open = () => api.listConversations.mockResolvedValue(conversations([conversation("c1", "Titled")]));
+
+  it("leaves the composer free when the conversation cannot be made after a Stop", async () => {
+    const made = later<Schemas["Conversation"]>();
+    api.createConversation.mockReturnValueOnce(made.promise);
+    const user = userEvent.setup();
+    await renderPanel();
+    await user.type(box(), "Hello{Enter}");
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await act(async () => made.reject(ApiError.timeout()));
+
+    expect(items()).toHaveLength(0);
+    expect(box()).toHaveValue("Hello");
+    expect(sendButton()).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(announced()).toBe("Stopped.");
+  });
+
+  it("keeps the words and stops asking when a Stop comes while a refused message is looked up", async () => {
+    const user = fakeTimers();
+    open();
+    await renderPanel();
+    const run = await ask("Too many", user);
+    const look = later<Schemas["MessagePage"]>();
+    api.listMessages.mockReturnValueOnce(look.promise);
+    await run.refuse(refusal());
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await act(async () => look.resolve(messages([])));
+
+    expect(items()).toHaveLength(0);
+    expect(box()).toHaveValue("Too many");
+    expect(sendButton()).toBeEnabled();
+    const reads = api.listMessages.mock.calls.length;
+    await poll();
+    await poll();
+    await poll();
+    expect(api.listMessages).toHaveBeenCalledTimes(reads);
+  });
+
+  it("is sent anew once a read has shown that the API kept it", async () => {
+    const user = fakeTimers();
+    open();
+    await renderPanel();
+    const run = await ask("continue", user);
+    api.listMessages.mockResolvedValue(
+      messages([
+        said("a1", "assistant", "", { status: "cancelled" }),
+        said(run.message.id, "user", "continue"),
+      ]),
+    );
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await poll();
+    await poll();
+
+    const again = await ask("continue", user);
+    expect(again.message.id).not.toBe(run.message.id);
+    // The first stays where it was, with its answer; the second is below it.
+    expect(items().map((item) => item.textContent)).toEqual([
+      expect.stringContaining("continue"),
+      expect.stringContaining("Stopped."),
+      expect.stringContaining("continue"),
+      expect.stringContaining("Working…"),
+    ]);
+  });
+
+  it("gives the words back when the API says it has them already, and moves nothing", async () => {
+    const user = fakeTimers();
+    open();
+    await renderPanel();
+    const run = await ask("continue", user);
+    api.listMessages.mockResolvedValue(
+      messages([
+        said("a1", "assistant", "", { status: "cancelled" }),
+        said(run.message.id, "user", "continue"),
+      ]),
+    );
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+
+    // Before any read: nothing says yet that the API kept the first one, so the same ID goes.
+    const again = await ask("continue", user);
+    expect(again.message.id).toBe(run.message.id);
+    await again.refuse(new ApiError(409, "CONFLICT", "This message was already sent.", null));
+
+    expect(box()).toHaveValue("continue");
+    expect(screen.getByRole("alert")).toHaveTextContent("already sent");
+    expect(items().map((item) => item.textContent)).toEqual([
+      expect.stringContaining("continue"),
+      expect.stringContaining("Stopped."),
+    ]);
+    await user.click(box());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(runs).toHaveLength(3));
+    const third = runs[2]!;
+    expect(third.message.id).not.toBe(run.message.id);
+    expect(third.message.text).toBe("continue");
+  });
+
+  it("keeps the words of a message asked again that the API never got", async () => {
+    open();
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("A long careful question", user);
+    await run.cut();
+    await user.click(tryAgain());
+    await waitFor(() => expect(runs).toHaveLength(2));
+    expect(runs[1]!.message.id).toBe(run.message.id);
+    await runs[1]!.refuse(ApiError.network());
+
+    await waitFor(() => expect(box()).toHaveValue("A long careful question"));
+    expect(items()).toHaveLength(0);
+  });
+
+  it("keeps the words of a message stopped before the API got it, when it is asked again and refused", async () => {
+    open();
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("Another long question", user);
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(run.signal.aborted).toBe(true);
+    await user.click(tryAgain());
+    await waitFor(() => expect(runs).toHaveLength(2));
+    await runs[1]!.refuse(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", null));
+
+    await waitFor(() => expect(box()).toHaveValue("Another long question"));
+    expect(items()).toHaveLength(0);
+  });
+
+  it("keeps both when something was typed while a refused message was on its way", async () => {
+    open();
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("First", user);
+    await user.type(box(), "Second");
+    await run.refuse(refusal());
+
+    await waitFor(() => expect(box()).toHaveValue("First\n\nSecond"));
+  });
+
+  it("gives the words back when the conversation of a message asked again has been deleted", async () => {
+    open();
+    api.listMessages.mockResolvedValueOnce(
+      messages([said("a1", "assistant", "", { status: "failed" }), said("u1", "user", "Again please")]),
+    );
+    const user = userEvent.setup();
+    await renderPanel();
+    await screen.findByText("Again please");
+    api.listMessages.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found.", null));
+    await user.click(tryAgain());
+    await waitFor(() => expect(runs).toHaveLength(1));
+    await runs[0]!.refuse(new ApiError(404, "NOT_FOUND", "Not found.", null));
+
+    expect(await screen.findByText(/This conversation was deleted/)).toBeInTheDocument();
+    expect(box()).toHaveValue("Again please");
+  });
+
+  it("is not sent once the conversation has been left while the API was asked about it", async () => {
+    const user = fakeTimers();
+    api.listConversations.mockResolvedValue(
+      conversations([conversation("c1", "One"), conversation("c2", "Two")]),
+    );
+    await renderPanel();
+    await ask("Only once", user);
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    const look = later<Schemas["MessagePage"]>();
+    api.listMessages.mockReturnValueOnce(look.promise);
+    await user.click(tryAgain());
+    await user.click(screen.getByRole("button", { name: "Two" }));
+    await act(async () => look.resolve(messages([])));
+
+    expect(runs).toHaveLength(1);
+  });
+});
+
+describe("the name of a conversation", () => {
+  it("is read again after its first message, when it had none", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("Name me", user);
+    await run.emit(started(run));
+    expect(api.getConversation).toHaveBeenCalledWith(null, "c1", expect.anything());
+    expect(await screen.findByRole("button", { name: "Hello there" })).toBeInTheDocument();
+  });
+
+  it("is not read again when it has one", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Titled")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("More", user);
+    await run.emit(started(run));
+    expect(api.getConversation).not.toHaveBeenCalled();
+  });
+
+  it("is not that of the button that makes a new one", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "")]));
+    await renderPanel();
+    expect(screen.getByRole("button", { name: "Untitled conversation" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New conversation" })).toBeInTheDocument();
+  });
+});
+
+describe("where the keyboard is after a control has gone", () => {
+  const failed = () =>
+    messages([said("a1", "assistant", "", { status: "failed" }), said("u1", "user", "Q")], "older");
+
+  beforeEach(() => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "One")]));
+  });
+
+  it("goes to the first message that came after Show earlier messages", async () => {
+    api.listMessages
+      .mockResolvedValueOnce(messages([said("u2", "user", "Newer")], "older"))
+      .mockResolvedValueOnce(messages([said("u1", "user", "Older")], "older still"));
+    const user = userEvent.setup();
+    await renderPanel();
+    const earlier = await screen.findByRole("button", { name: "Show earlier messages" });
+    earlier.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByText("Older");
+
+    expect(items()[0]).toHaveTextContent("Older");
+    expect(items()[0]).toHaveFocus();
+  });
+
+  it("goes back to Show earlier messages when they cannot be read", async () => {
+    const page = later<Schemas["MessagePage"]>();
+    api.listMessages.mockResolvedValueOnce(failed()).mockReturnValueOnce(page.promise);
+    const user = userEvent.setup();
+    await renderPanel();
+    const earlier = await screen.findByRole("button", { name: "Show earlier messages" });
+    earlier.focus();
+    await user.keyboard("{Enter}");
+    // A browser takes the focus off a button that is disabled; jsdom does not, so this does.
+    act(() => {
+      const elsewhere = document.body.appendChild(document.createElement("button"));
+      elsewhere.focus();
+      elsewhere.remove();
+    });
+    expect(document.body).toHaveFocus();
+    await act(async () => page.reject(ApiError.network()));
+
+    expect(earlier).toHaveFocus();
+  });
+
+  it("goes to the message box after Try again of the earlier messages", async () => {
+    api.listMessages
+      .mockResolvedValueOnce(failed())
+      .mockRejectedValueOnce(ApiError.network())
+      .mockResolvedValueOnce(messages([said("u0", "user", "Old")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Show earlier messages" }));
+    const alert = await screen.findByRole("alert");
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+    await screen.findByText("Old");
+
+    expect(box()).toHaveFocus();
+  });
+
+  it("goes to the message box after Try again under an answer", async () => {
+    api.listMessages.mockResolvedValueOnce(failed());
+    const user = userEvent.setup();
+    await renderPanel();
+    await screen.findByText("Q");
+    tryAgain().focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(runs).toHaveLength(1));
+
+    expect(box()).toHaveFocus();
+  });
+
+  it("goes to the message box after Try again of an answer written elsewhere", async () => {
+    const user = fakeTimers();
+    api.listMessages
+      .mockResolvedValueOnce(
+        messages([said("a1", "assistant", "", { status: "running" }), said("u1", "user", "Q")]),
+      )
+      .mockRejectedValueOnce(ApiError.network())
+      .mockResolvedValue(messages([said("a1", "assistant", "Done."), said("u1", "user", "Q")]));
+    await renderPanel();
+    await screen.findByText(/An answer is being written/);
+    await poll();
+    await user.click(tryAgain());
+
+    expect(box()).toHaveFocus();
+  });
+
+  it("goes to the message box once a conversation that did not load has loaded", async () => {
+    api.listMessages
+      .mockRejectedValueOnce(ApiError.network())
+      .mockResolvedValueOnce(messages([said("u1", "user", "Q")]));
+    const user = userEvent.setup();
+    render(<AssistantPanel />);
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    await screen.findByText("Q");
+
+    expect(box()).toHaveFocus();
+  });
+
+  it("goes to the new Try again when the conversation does not load again", async () => {
+    api.listMessages.mockRejectedValue(ApiError.network());
+    const user = userEvent.setup();
+    render(<AssistantPanel />);
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(api.listMessages).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(tryAgain()).toHaveFocus());
+  });
+});
+
+describe("what a screen reader is told", () => {
+  it("says that an answer is coming, once, and then the answer", async () => {
+    await renderPanel();
+    const run = await ask("Hello");
+    expect(announced()).toBe("The assistant is answering.");
+    await run.emit(started(run), textEvent("Hi"));
+    await within(thread()).findByText("Hi");
+    expect(announced()).toBe("The assistant is answering.");
+    await run.emit(completed("a1", "Hi there"));
+    expect(announced()).toBe("The assistant answered: Hi there");
+  });
+
+  it("does not go on saying so about a message that was refused", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "One")]));
+    await renderPanel();
+    const run = await ask("Hello");
+    await run.refuse(refusal());
+    await screen.findByRole("alert");
+    expect(announced()).toBe("");
+  });
+
+  it("says that a conversation was deleted in a region that was there before", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("gone", "Old one")]));
+    api.listMessages.mockResolvedValueOnce(messages([said("u0", "user", "Before")]));
+    await renderPanel();
+    await screen.findByText("Before");
+    const before = screen.getAllByRole("status");
+    const run = await ask("Still here?");
+    api.listMessages.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found.", null));
+    await run.refuse(new ApiError(404, "NOT_FOUND", "Not found.", null));
+
+    const note = (await screen.findByText(/This conversation was deleted/)).closest('[role="status"]');
+    expect(before).toContain(note);
+  });
+});
+
+describe("a code block", () => {
+  it("wraps, so that it never scrolls sideways and needs no tab stop", () => {
+    const css = readFileSync(path.join(import.meta.dirname, "assistant.module.css"), "utf8");
+    const rule = /\.code\s*\{([^}]*)\}/.exec(css)![1];
+    expect(rule).toMatch(/white-space:\s*pre-wrap;/);
+    expect(rule).toMatch(/overflow-wrap:\s*anywhere;/);
   });
 });
