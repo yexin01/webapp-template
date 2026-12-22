@@ -1,29 +1,81 @@
-"""Diagnostics probe for the file store (``sandbox`` and ``live``): write, read and delete one small object, and see
-that a copy conditional on an ETag is refused when the object is another one (FILE-03)."""
+"""Diagnostics probe for files (``sandbox`` and ``live``): write, read and delete one small object, see that a copy
+conditional on an ETag is refused when the object is another one (FILE-03), and read one small text in the process
+that reads files (FILE-06), so that a deployment that cannot do either is told before a user's file is."""
 
 from __future__ import annotations
 
 import secrets
 
 from app.kernel.diagnostics import IntegrationInfo, Outcome, Verdict
+from app.kernel.errors import ProviderRejectedError
 from app.kernel.tenancy import TenantContext
-from app.modules.files.ports import FileStore, ObjectChangedError, ObjectMissingError
+from app.modules.files.domain import FileStatus
+from app.modules.files.ports import (
+    ExtractionError,
+    Extractor,
+    FileStore,
+    ObjectChangedError,
+    ObjectMissingError,
+)
 
 _CONTENT = b"A file written by the /integrations check.\n"
+_LIST_BUCKET = (
+    "The store refused to say whether a deleted object is there. On AWS, give the key s3:ListBucket on the bucket: "
+    "without it a missing object answers 403 instead of 404, and an upload that has not arrived cannot be told from a "
+    "refused key."
+)
+_NO_TEXT_READ = "No text can be read from files: the process that reads them did not start or did not answer."
 
 
 class FilesProbe:
-    def __init__(self, info: IntegrationInfo, store: FileStore) -> None:
+    def __init__(self, info: IntegrationInfo, store: FileStore, extractor: Extractor) -> None:
         self._info = info
         self._store = store
+        self._extractor = extractor
 
     @property
     def info(self) -> IntegrationInfo:
         return self._info
 
     def check(self, ctx: TenantContext) -> Verdict:
+        stored = self._check_store()
+        if self._reads_text():
+            return stored
+        if stored.outcome is Outcome.PASSED:
+            return Verdict(Outcome.FAILED, _NO_TEXT_READ, "extraction_unavailable")
+        return Verdict(stored.outcome, f"{stored.summary} {_NO_TEXT_READ}", stored.error_code)
+
+    def _reads_text(self) -> bool:
+        try:
+            read = self._extractor.extract(_CONTENT, "text/plain")
+        except ExtractionError:
+            return False
+        return read.status is FileStatus.READY
+
+    def _check_store(self) -> Verdict:
         key = f"probe/{secrets.token_hex(16)}"
         copy = f"{key}-copy"
+        deleted = True
+        try:
+            wrong = self._round_trip(key, copy)
+        finally:
+            for written in (copy, key):  # each on its own: one that fails leaves the other to be deleted
+                try:
+                    self._store.delete(written)
+                except Exception:  # noqa: BLE001 - whatever the store raised, the first failure is what is reported
+                    deleted = False
+        if wrong is not None:
+            return wrong
+        try:
+            gone = deleted and self._store.stat(key) is None
+        except ProviderRejectedError:
+            return Verdict(Outcome.FAILED, _LIST_BUCKET, "missing_object_refused")
+        if not gone:
+            return Verdict(Outcome.FAILED, "The store kept an object the check had deleted.", "not_deleted")
+        return Verdict(Outcome.PASSED, "The store wrote, copied, read and deleted a small object in the bucket.")
+
+    def _round_trip(self, key: str, copy: str) -> Verdict | None:
+        """What is wrong with writing, reading and copying, or None."""
         try:
             self._store.write(key, _CONTENT, media_type="text/plain")
             info = self._store.stat(key)
@@ -43,9 +95,4 @@ class FilesProbe:
             self._store.copy(key, copy, etag=info.etag, media_type="text/plain")
         except ObjectMissingError:
             return Verdict(Outcome.FAILED, "An object the check had just written was gone.", "object_missing")
-        finally:
-            self._store.delete(copy)
-            self._store.delete(key)
-        if self._store.stat(key) is not None:
-            return Verdict(Outcome.FAILED, "The store kept an object after it was deleted.", "not_deleted")
-        return Verdict(Outcome.PASSED, "The store wrote, copied, read and deleted a small object in the bucket.")
+        return None

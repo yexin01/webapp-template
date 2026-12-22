@@ -48,6 +48,9 @@ class Fault:
     delay: float = 0.0
     times: int = 1
     body_in_200: bool = False  # CopyObject's error inside a 200 answer
+    body: bytes | None = None  # answered with ``status`` and ``headers`` as it is, instead of an XML error
+    headers: dict[str, str] | None = None
+    drip: float = 0.0  # seconds between the bytes of ``body``
 
 
 @dataclass
@@ -154,6 +157,22 @@ def s3_stub() -> Iterator[S3Stub]:
             if self.command != "HEAD":
                 self.wfile.write(body)
 
+        def _as_given(self, fault: Fault) -> None:
+            body = fault.body or b""
+            self.send_response(fault.status)
+            for name, value in (fault.headers or {}).items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if not fault.drip:
+                self.wfile.write(body)
+                return
+            with contextlib.suppress(OSError):  # the client gives up and closes
+                for byte in body:
+                    time.sleep(fault.drip)
+                    self.wfile.write(bytes([byte]))
+                    self.wfile.flush()
+
         def _error(self, status: int, code: str) -> None:
             xml = f'<?xml version="1.0"?><Error><Code>{code}</Code><Message>stub</Message></Error>'.encode()
             self._answer(status, xml, {"Content-Type": "application/xml"})
@@ -169,6 +188,9 @@ def s3_stub() -> Iterator[S3Stub]:
                 time.sleep(fault.delay)
                 if fault.body_in_200:
                     self._error(200, fault.code or "InternalError")
+                    return
+                if fault.body is not None:
+                    self._as_given(fault)
                     return
                 if fault.status:
                     if fault.code is None:
@@ -207,7 +229,9 @@ def s3_stub() -> Iterator[S3Stub]:
                     xml = f"<CopyObjectResult><ETag>{original.etag}</ETag></CopyObjectResult>".encode()
                     self._answer(200, xml, {"Content-Type": "application/xml"})
             elif self.command == "PUT":
-                stored = StoredObject(body, headers.get("content-type", "application/octet-stream"), headers.get("content-encoding"))
+                stored = StoredObject(
+                    body, headers.get("content-type", "application/octet-stream"), headers.get("content-encoding")
+                )
                 stub.objects[key] = stored
                 self._answer(200, headers={"ETag": stored.etag})
             elif self.command == "DELETE":

@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import io
 import time
+import tracemalloc
 import zipfile
+from collections.abc import Callable
 
 import pytest
 from pypdf import PdfWriter
 
-from app.modules.files.adapters.extraction import extract, office
+from app.modules.files.adapters.extraction import common, extract, office
 from app.modules.files.adapters.extraction.common import Parts, UnreadableError, feed, xml_parser
 from app.modules.files.domain import DOCX, PPTX, XLSX, Extraction, FileCode, FileStatus
 from tests.files_documents import (
@@ -21,6 +23,7 @@ from tests.files_documents import (
     paragraph,
     pdf,
     pptx,
+    raw_pdf,
     shared_cell,
     table,
     text_box,
@@ -166,6 +169,15 @@ def test_a_far_column_does_not_pad_without_end() -> None:
     assert len(text) < 100
 
 
+def test_a_cell_counts_when_it_is_read_whether_or_not_its_row_closes() -> None:
+    """FILE-06, T-31: a row that opens drops the cells before it. They were read, and each looked at its shared
+    string, so they count: else a few kilobytes of cells and rows cost as much work as they like."""
+    cells = f"{shared_cell('A1', 0)}<row/>" * 8_000
+    started = time.thread_time()
+    refused(extract(xlsx([("S", cells)], strings=["x\t" * 15_000]), XLSX), FileCode.TOO_LARGE)
+    assert time.thread_time() - started < 5
+
+
 def test_the_tabs_between_far_apart_cells_count_against_the_bound_as_the_rows_are_built() -> None:
     """A row of two cells far apart is mostly tabs: counted with its values, so the sheet stops at the bound."""
     row = f'<row r="1">{number_cell("A1", "1")}{number_cell("AZ1", "2")}</row>'
@@ -176,6 +188,37 @@ def test_the_tabs_between_far_apart_cells_count_against_the_bound_as_the_rows_ar
     with pytest.raises(UnreadableError):
         feed(parser, iter([f"<sheetData>{row * 100}</sheetData>".encode()]))
     assert sum(len(line) for line in reader.lines) <= 200 + 60  # the row that passed the bound is the last
+
+
+# -- The work grows with the file, not faster -----------------------------------------------------------------------
+
+
+def test_a_table_row_of_a_hundred_thousand_cells_is_read_once() -> None:
+    """FILE-06, T-31: a row of an HTML table is not joined again at every cell (over 30 s of work when it was)."""
+    page = b"<!doctype html><table><tr>" + b"<td>x</td>" * 100_000
+    started = time.thread_time()
+    result = extract(page, "text/html")
+    assert time.thread_time() - started < 10
+    assert (result.status, "".join(text for _, text in result.parts).count("x")) == (FileStatus.READY, 100_000)
+
+
+def test_a_namespace_of_thousands_of_characters_is_refused() -> None:
+    """FILE-06, T-31: every element of a namespace carries its whole address, so a long one, a few bytes compressed,
+    multiplies the work of reading. No document needs more than a line."""
+    w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    body = f'<w:document xmlns:w="{w}" xmlns="{"u" * 10_000}"><w:body><w:p><w:r><w:t>x</w:t></w:r></w:p></w:body>' + (
+        "<a/></w:document>"
+    )
+    refused(extract(archive({"word/document.xml": body}), DOCX), FileCode.DAMAGED)
+
+
+def test_a_shared_string_inside_another_is_counted_once() -> None:
+    """FILE-06: what the shared strings hold is kept once however their tags nest, so the bound on their characters
+    bounds their memory, and no string is joined again at every closing tag."""
+    nested = "<sst><si><si><t>Budget</t></si></si></sst>"
+    rows = f"<row>{shared_cell('A1', 0)}{shared_cell('B1', 1)}</row>"
+    result = extract(xlsx([("S", rows)], extra={"xl/sharedStrings.xml": nested}), XLSX)
+    assert result.parts == (("Sheet S", "Budget"),)
 
 
 # -- Text and HTML ---------------------------------------------------------------------------------------------------
@@ -347,6 +390,27 @@ def test_a_zip_bomb_stops_at_the_decompression_bound() -> None:
     assert time.monotonic() - started < 20
 
 
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA], ids=["bzip2", "lzma"])
+def test_an_entry_compressed_another_way_is_refused_before_it_is_opened(
+    method: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FILE-06, T-31: Python inflates a bzip2 or LZMA entry without a limit of its own, so the running total would
+    be checked after the memory is taken. Office writes stored and deflated entries only."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", method) as zipped:
+        zipped.writestr("word/document.xml", b" " * 50_000_000)
+    data = out.getvalue()
+    monkeypatch.setattr(common, "MAX_DECOMPRESSED_BYTES", 1_000_000)
+    tracemalloc.start()
+    try:
+        result = extract(data, DOCX)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    refused(result, FileCode.UNSUPPORTED_TYPE)
+    assert peak < 10_000_000
+
+
 def test_an_archive_with_too_many_entries_fails() -> None:
     entries: dict[str, str | bytes] = {f"word/media/{i}": b"" for i in range(10_000)}
     refused(extract(docx(paragraph("x"), extra=entries), DOCX), FileCode.TOO_LARGE)
@@ -403,3 +467,92 @@ def test_nothing_of_a_files_content_is_logged(caplog: pytest.LogCaptureFixture) 
     extract(broken, "application/pdf")
     assert "SECRET" not in caplog.text
     assert not [r for r in caplog.records if r.name.startswith("pypdf")]
+
+
+# -- The largest inputs each reader takes ------------------------------------------------------------------------------
+
+ACUTE = "\u0301"  # a combining mark
+PDF = "application/pdf"
+# What ends nowhere in the first of these: the reader meets the mark again and again, or looks for its end to the last
+# byte.
+_OPEN_PART = "<?xml version='1.0'?><!--" + "a" * 20_000_000
+
+
+def _docx_of(text: str) -> bytes:
+    return docx(paragraph(text))
+
+
+def _docx_part(part: str) -> bytes:
+    return archive({"word/document.xml": part})
+
+
+def _pptx_of(text: str) -> bytes:
+    return pptx([(drawing_paragraph(text), None)])
+
+
+def _xlsx_of(text: str) -> bytes:
+    return xlsx([("S", f"<row><c t='str'><v>{text}</v></c></row>")])
+
+
+LARGEST: list[tuple[str, Callable[[], bytes], str, FileCode | None]] = [
+    ("text, one character", lambda: b"a" * 5_000_000, "text/plain", None),
+    ("text, a mark that never ends", lambda: b"<!--" * 1_250_000, "text/plain", None),
+    ("text, combining marks", lambda: ("a" + ACUTE * 4_999_999).encode(), "text/plain", None),
+    ("html, one character", lambda: b"<!doctype html>" + b"<" * 1_000_000, "text/html", None),
+    ("html, comments that never end", lambda: b"<!doctype html>" + b"<!--" * 500_000, "text/html", FileCode.NO_TEXT),
+    (
+        "html, a quote that never ends",
+        lambda: b"<!doctype html><a b='" + b"a" * 2_000_000,
+        "text/html",
+        FileCode.NO_TEXT,
+    ),
+    ("html, combining marks", lambda: ("<!doctype html>a" + ACUTE * 2_000_000).encode(), "text/html", None),
+    ("word, one character", lambda: _docx_of("a" * 4_900_000), DOCX, None),
+    ("word, a comment that never ends", lambda: _docx_part(_OPEN_PART), DOCX, FileCode.DAMAGED),
+    ("word, combining marks", lambda: _docx_of("a" + ACUTE * 4_900_000), DOCX, None),
+    ("powerpoint, one character", lambda: _pptx_of("a" * 4_900_000), PPTX, None),
+    (
+        "powerpoint, a section that never ends",
+        lambda: archive({"ppt/presentation.xml": "<p><![CDATA[" + "a" * 20_000_000}),
+        PPTX,
+        FileCode.DAMAGED,
+    ),
+    ("powerpoint, combining marks", lambda: _pptx_of("a" + ACUTE * 4_900_000), PPTX, None),
+    ("excel, one character", lambda: _xlsx_of("a" * 4_900_000), XLSX, None),
+    (
+        "excel, a value that never ends",
+        lambda: xlsx([("S", "<row><c><v>" + "a" * 20_000_000)]),
+        XLSX,
+        FileCode.TOO_LARGE,
+    ),
+    ("excel, combining marks", lambda: _xlsx_of("a" + ACUTE * 4_900_000), XLSX, None),
+    ("pdf, one character", lambda: raw_pdf(b"BT /F1 12 Tf (" + b"a" * 1_000_000 + b") Tj ET"), PDF, None),
+    ("pdf, strings that never end", lambda: raw_pdf(b"BT " + b"(" * 1_000_000), PDF, FileCode.DAMAGED),
+    (
+        "pdf, combining marks",
+        lambda: raw_pdf(
+            b"BT /F1 12 Tf (" + b"a" * 500_000 + b") Tj ET",
+            encoding="/Encoding << /Type /Encoding /Differences [97 /acutecomb] >> ",
+        ),
+        PDF,
+        None,
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("build", "declared", "code"), [case[1:] for case in LARGEST], ids=[case[0] for case in LARGEST]
+)
+def test_the_largest_input_of_each_reader_takes_seconds(
+    build: Callable[[], bytes], declared: str, code: FileCode | None
+) -> None:
+    """FILE-06, T-31: no deadline is checked inside one search or one slice, so each reader's work has to grow with
+    its input: one character repeated, a mark that never ends, combining marks. A reader that grew with the square of
+    these sizes would take minutes."""
+    data = build()
+    started = time.thread_time()
+    result = extract(data, declared)
+    assert time.thread_time() - started < 15
+    assert result.code is code, result.code
+    if code is None:
+        assert result.characters >= 100_000

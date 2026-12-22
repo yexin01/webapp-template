@@ -139,6 +139,7 @@ class _Html(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.lines: list[str] = []
         self._line: list[str] = []
+        self._has_text = False  # of the line: asked at every cell, so never by joining the line
         self._skipped = 0
         self._preformatted = 0
 
@@ -146,7 +147,7 @@ class _Html(HTMLParser):
         if tag in _SKIPPED:
             self._skipped += 1
         elif tag in ("td", "th"):
-            if "".join(self._line).strip():
+            if self._has_text:
                 self._line.append("\t")
         elif tag in _BLOCKS:
             self._flush()
@@ -166,22 +167,26 @@ class _Html(HTMLParser):
             return
         if self._preformatted:
             first, *rest = data.split("\n")
-            self._line.append(first)
+            self._append(first)
             for segment in rest:
                 self._flush()
-                self._line.append(segment)
+                self._append(segment)
             return
         collapsed = re.sub(r"\s+", " ", data)
         if collapsed.strip() or self._line:
-            self._line.append(collapsed)
+            self._append(collapsed)
 
     def close(self) -> None:
         super().close()
         self._flush()
+
+    def _append(self, piece: str) -> None:
+        self._line.append(piece)
+        self._has_text = self._has_text or bool(piece.strip())
 
     def _flush(self) -> None:
         line = "".join(self._line)
         line = line.rstrip() if self._preformatted else line.strip(" ")
         if line.strip():
             self.lines.append(line)
-        self._line = []
+        self._line, self._has_text = [], False

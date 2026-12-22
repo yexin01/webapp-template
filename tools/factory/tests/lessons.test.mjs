@@ -11,7 +11,6 @@ import {
   formatBrief,
   globalLessonsLocation,
   lessonsLocation,
-  matchGlob,
   mergeCandidates,
   parseLessons,
   readLessons,
@@ -19,6 +18,7 @@ import {
   selectBrief,
   serializeLessons,
 } from "../lib/lessons.mjs";
+import { matchGlob } from "../lib/glob.mjs";
 import { homeLayout, repoLayout } from "../lib/paths.mjs";
 import { writeTextAtomic } from "../lib/store.mjs";
 import { runCli } from "./helpers/cli.mjs";

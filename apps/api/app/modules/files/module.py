@@ -77,7 +77,7 @@ def build_files(
         upload_limits[LOCAL_STORE_PATH] = settings.files_max_bytes
     contribution = Contribution(
         routers=routers,
-        probes=[FilesProbe(describe(settings), store)],
+        probes=[FilesProbe(describe(settings), store, extractor)],
         closers=[store.close] if isinstance(store, S3FileStore) else [],
         jobs=[
             Job(

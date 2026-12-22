@@ -115,7 +115,7 @@ test("the record on disk is the record returned, and listChecks reads the record
   assert.deepEqual(listChecks(runDir), records);
   assert.deepEqual(
     Object.keys(records[0]),
-    ["id", "kind", "command", "cwd", "head", "dirty", "headAtEnd", "trackedChangedAtEnd", "status", "exitCode", "signal", "startedAt", "endedAt", "durationMs", "lockWaitMs", "logPath", "tail"],
+    ["id", "kind", "command", "cwd", "fenced", "head", "dirty", "headAtEnd", "trackedChangedAtEnd", "status", "exitCode", "signal", "startedAt", "endedAt", "durationMs", "lockWaitMs", "logPath", "tail"],
   );
 });
 
@@ -488,13 +488,14 @@ test("a signal this process gets while a check runs is passed on to the check, w
 test("a check that exits normally after the signal is still a failure, and one that ignores it is killed after the grace period", async (t) => {
   const { wt, runDir } = fixture(t);
   const root = path.join(wt, "..");
-  // each command says it is ready only after the shell has set its trap, so that the signal is sent to a shell that has it
-  for (const [name, setup, expectExit] of [
-    ["answers", (started) => `trap 'exit 0' HUP; echo started > "${started}"; sleep 30 & wait`, 0],
-    ["ignores", (started) => `trap '' HUP; ( while true; do printf x >> "${path.join(root, "beat")}"; sleep 0.02; done ) & echo started > "${started}"; wait`, null],
+  // each command says it is ready only after the shell has set its trap, so that the signal is sent to a shell that has it;
+  // the one that answers ends as soon as it can, however busy the machine is, and only the other is there to be killed
+  for (const [name, setup, expectExit, killGraceMs] of [
+    ["answers", (started) => `trap 'exit 0' HUP; echo started > "${started}"; sleep 30 & wait`, 0, 20_000],
+    ["ignores", (started) => `trap '' HUP; ( while true; do printf x >> "${path.join(root, "beat")}"; sleep 0.02; done ) & echo started > "${started}"; wait`, null, 300],
   ]) {
     const started = path.join(root, `started-${name}`);
-    const running = runCheck({ command: setup(started), kind: "quick", cwd: wt, runDir, env, killGraceMs: 300 });
+    const running = runCheck({ command: setup(started), kind: "quick", cwd: wt, runDir, env, killGraceMs });
     await until(() => existsSync(started));
     process.emit("SIGHUP", "SIGHUP");
     const record = await running;
@@ -562,21 +563,24 @@ test("a heavy check keeps the heavy lock until what it left running is gone", as
     heavy: true,
     home,
     purpose: "20261221-x:verify",
-    killGraceMs: 1200,
+    killGraceMs: 3000,
   }).then((record) => (recorded = record));
-  await until(() => existsSync(started));
-  await sleep(500);
-  assert.equal(recorded, null, "the record waits for the job");
-  assert.equal(readLock({ home, name: "heavy" })?.purpose, "20261221-x:verify", "the lock is still held");
-  await assert.rejects(acquireLock({ home, name: "heavy", purpose: "the next heavy check" }), LockBusyError);
-  const during = statSync(beat).size;
-  await sleep(100);
-  assert.ok(statSync(beat).size > during, "the job is still running");
-
-  await running;
+  try {
+    await until(() => existsSync(started));
+    await sleep(500);
+    assert.equal(recorded, null, "the record waits for the job");
+    assert.equal(readLock({ home, name: "heavy" })?.purpose, "20261221-x:verify", "the lock is still held");
+    await assert.rejects(acquireLock({ home, name: "heavy", purpose: "the next heavy check" }), LockBusyError);
+    // the job is still running: it writes again, however long a busy machine takes to let it
+    const during = statSync(beat).size;
+    await until(() => statSync(beat).size > during);
+    assert.equal(recorded, null, "and the record still waits for it");
+  } finally {
+    await running; // also when an assertion failed: the next test counts the signal handlers of this process
+  }
   assert.equal(recorded.status, "pass");
   assert.equal(recorded.tail, "done");
-  assert.ok(recorded.durationMs >= 1000, `the grace period was waited for: ${recorded.durationMs} ms`);
+  assert.ok(recorded.durationMs >= 2800, `the grace period was waited for: ${recorded.durationMs} ms`);
   const size = statSync(beat).size;
   await sleep(300);
   assert.equal(statSync(beat).size, size, "no process of the check outlives its record");

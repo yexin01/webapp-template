@@ -22,6 +22,9 @@ MAX_PARTS = 10_000
 MAX_LABEL_CHARACTERS = 200
 # A document nests a handful of levels; past this a file is built to exhaust the reader.
 MAX_XML_DEPTH = 500
+# Every name in a namespace carries the namespace's whole address, so a long one multiplies the work of a small file.
+# The addresses of Office documents are under a hundred characters.
+MAX_NAMESPACE_CHARACTERS = 256
 MAX_XML_ELEMENTS = 2_000_000  # of a part that is read into a tree
 
 
@@ -81,9 +84,16 @@ def _refuse(*_: object) -> None:
     raise UnreadableError(FileCode.UNSAFE_XML)
 
 
+def _bounded_namespace(_prefix: str | None, address: str | None) -> None:
+    if address is not None and len(address) > MAX_NAMESPACE_CHARACTERS:
+        raise UnreadableError(FileCode.DAMAGED)
+
+
 def xml_parser() -> expat.XMLParserType:
-    """An expat parser that refuses a document type and every entity before anything is made of them."""
+    """An expat parser that refuses a document type, every entity and a namespace with a very long address before
+    anything is made of them."""
     parser = expat.ParserCreate(namespace_separator="}")
+    parser.StartNamespaceDeclHandler = _bounded_namespace
     parser.StartDoctypeDeclHandler = _refuse
     parser.EntityDeclHandler = _refuse
     parser.UnparsedEntityDeclHandler = _refuse
@@ -141,6 +151,11 @@ def parse_xml(chunks: Iterator[bytes]) -> Element:
 # -- ZIP ---------------------------------------------------------------------------------------------------------------
 
 
+# The two methods an Office document uses. Python inflates the others (bzip2, LZMA) without a limit of its own, so a
+# few hundred bytes could take gigabytes before the running total is looked at.
+_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+
+
 class Archive:
     """A ZIP file whose entries are counted and whose decompressed bytes are counted as they are read, whatever their
     headers declare. Nothing is ever written to disk."""
@@ -161,6 +176,8 @@ class Archive:
         info = self._zip.getinfo(name)
         if info.flag_bits & 0x1:
             raise UnreadableError(FileCode.ENCRYPTED)
+        if info.compress_type not in _METHODS:  # before it is opened: opening is what picks the decompressor
+            raise UnreadableError(FileCode.UNSUPPORTED_TYPE)
         try:
             with self._zip.open(info) as entry:
                 while chunk := entry.read(65_536):

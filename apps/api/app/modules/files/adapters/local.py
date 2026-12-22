@@ -19,6 +19,7 @@ import re
 import secrets
 import stat
 import tempfile
+from collections.abc import Mapping
 from datetime import timedelta
 from pathlib import Path
 
@@ -54,7 +55,7 @@ class LocalFileStore:
         return self._signed("GET", grant, expires_in, headers=())
 
     def _signed(
-        self, method: str, grant: dict[str, object], expires_in: int, *, headers: tuple[tuple[str, str], ...]
+        self, method: str, grant: Mapping[str, object], expires_in: int, *, headers: tuple[tuple[str, str], ...]
     ) -> SignedRequest:
         expires_at = self._clock.now().replace(microsecond=0) + timedelta(seconds=expires_in)
         payload = _encode(json.dumps({**grant, "e": int(expires_at.timestamp())}).encode())
