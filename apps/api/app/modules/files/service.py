@@ -24,8 +24,9 @@ from app.kernel.errors import (
     ForbiddenError,
     NotConfiguredError,
     NotFoundError,
+    ProviderRejectedError,
 )
-from app.kernel.events import Delivered
+from app.kernel.events import Delivered, RetryLaterError
 from app.kernel.jobs import TIME_BUDGET_SECONDS
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import AuditEntry, Clock, Transactions
@@ -275,8 +276,8 @@ class FileService:
 
     def extract(self, delivered: Delivered[FileUploaded]) -> None:
         """Outbox handler: read the file's text (FILE-06). Delivered again, or late, it changes nothing: only a file
-        that is being processed is finished. A store or a child process that fails is retried by the outbox; on its
-        last attempt the file is marked ``processing_failed``."""
+        that is being processed is finished. A store that is down or slow (``RetryLaterError``) or a child process
+        that fails is retried by the outbox; on its last attempt the file is marked ``processing_failed``."""
         file_id = delivered.event.file_id
         with self._tx.as_system() as t:
             if not t.repo.begin_processing(file_id):
@@ -295,6 +296,8 @@ class FileService:
             result = unreadable(FileCode.TOO_LARGE, None)
         except Exception as error:
             if delivered.attempts < self._limits.outbox_max_attempts:
+                if isinstance(error, DependencyUnavailableError):
+                    raise RetryLaterError("the file store did not answer") from None
                 raise
             logger.error(
                 "files_extraction_gave_up", extra={"file_id": str(file_id), "error_type": type(error).__name__}
@@ -349,8 +352,10 @@ class FileService:
 
     def delete_objects(self, delivered: Delivered[FileDeleted]) -> None:
         """Outbox handler: delete a deleted file's objects at once, after the response. The queue says what goes, so
-        an event names nothing that was not queued by a row's deletion."""
-        self._delete_due(delivered.event.file_id)
+        an event names nothing that was not queued by a row's deletion. A store that is down or slow has the event
+        retried (``RetryLaterError``), one that refuses is an error, and one that is turned off leaves the objects
+        queued."""
+        self._delete_due(delivered.event.file_id, for_event=True)
 
     def sweep(self) -> dict[str, int]:
         """The daily job: uploads never completed, processing that died, and every queued object that is due."""
@@ -371,8 +376,11 @@ class FileService:
             "objects_failed": failed,
         }
 
-    def _delete_due(self, file_id: UUID | None, deadline: float | None = None) -> tuple[int, int]:
-        """Delete queued objects that are due; (deleted, kept for later). One that fails is tried again later."""
+    def _delete_due(
+        self, file_id: UUID | None, deadline: float | None = None, *, for_event: bool = False
+    ) -> tuple[int, int]:
+        """Delete queued objects that are due; (deleted, kept for later). One that fails is tried again later: by the
+        next run of the job, or, for an event and a store that did not answer, by the outbox."""
         with self._tx.as_system() as t:
             due = t.repo.due_deletions(_DELETIONS_PER_BATCH, file_id)
         deleted = kept = 0
@@ -381,12 +389,23 @@ class FileService:
                 break
             try:
                 self._store.delete(key)
-            except (DependencyUnavailableError, NotConfiguredError):  # a store that is off, or refuses the key
-                with self._tx.as_system() as t:
-                    t.repo.postpone_deletion(entry_id, _RETRY_DELETION_AFTER)
+            except DependencyUnavailableError:
+                if for_event:  # still due, so that the retry finds it
+                    raise RetryLaterError("the file store did not delete an object") from None
+                self._postpone(entry_id)
+                kept += 1
+                continue
+            except NotConfiguredError as error:  # a store that is turned off, or refuses
+                self._postpone(entry_id)
+                if for_event and isinstance(error, ProviderRejectedError):
+                    raise
                 kept += 1
                 continue
             with self._tx.as_system() as t:
                 t.repo.forget_deletion(entry_id)
             deleted += 1
         return deleted, kept
+
+    def _postpone(self, entry_id: UUID) -> None:
+        with self._tx.as_system() as t:
+            t.repo.postpone_deletion(entry_id, _RETRY_DELETION_AFTER)

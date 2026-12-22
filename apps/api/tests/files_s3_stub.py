@@ -207,7 +207,9 @@ def s3_stub() -> Iterator[S3Stub]:
                     xml = f"<CopyObjectResult><ETag>{original.etag}</ETag></CopyObjectResult>".encode()
                     self._answer(200, xml, {"Content-Type": "application/xml"})
             elif self.command == "PUT":
-                stored = StoredObject(body, headers.get("content-type", "application/octet-stream"), headers.get("content-encoding"))
+                stored = StoredObject(
+                    body, headers.get("content-type", "application/octet-stream"), headers.get("content-encoding")
+                )
                 stub.objects[key] = stored
                 self._answer(200, headers={"ETag": stored.etag})
             elif self.command == "DELETE":

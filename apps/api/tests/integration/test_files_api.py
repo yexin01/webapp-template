@@ -146,6 +146,10 @@ def events(h: Harness, event_type: str) -> list[dict[str, Any]]:
     return [row[0] for row in rows]
 
 
+def logged(caplog: pytest.LogCaptureFixture) -> set[str]:
+    return {record.getMessage() for record in caplog.records}
+
+
 def count(h: Harness, table: str) -> int:
     return int(superuser_query(h.database_url, f"SELECT count(*) FROM app.{table}")[0][0])
 
@@ -550,9 +554,10 @@ def test_an_object_that_is_gone_when_it_is_read_fails_the_file(
 
 
 def test_an_extraction_that_keeps_failing_is_retried_and_then_marked_failed(
-    new_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+    new_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """FILE-06: a store that fails is retried by the outbox; on the last attempt the file says processing_failed."""
+    """FILE-06: a store that fails is retried by the outbox, with a warning rather than an error of this application;
+    on the last attempt the file says processing_failed."""
     h = new_harness(settings_overrides={"outbox_max_attempts": 2})
     alice = h.login("user_alice")
 
@@ -562,6 +567,8 @@ def test_an_extraction_that_keeps_failing_is_retried_and_then_marked_failed(
     monkeypatch.setattr(LocalFileStore, "read", down)
     file = put_file(h, alice)
     assert status_of(h, alice, file["id"]) == ("processing", None)
+    assert logged(caplog) >= {"outbox_handler_retry"}
+    assert "outbox_handler_failed" not in logged(caplog)
     h.clock.advance(seconds=3_600)
     run_job(h, "drain-outbox")
     assert status_of(h, alice, file["id"]) == ("failed", "processing_failed")
@@ -704,7 +711,8 @@ def test_a_completion_counts_as_a_write_of_the_user(new_harness: Callable[..., H
     file = f"{FILES}/{declare(h, alice)['file']['id']}"  # the first write
     assert h.client.post(f"{file}/complete", headers=alice).status_code == 409  # the second: nothing has arrived
     refused = h.client.post(f"{file}/complete", headers=alice)
-    assert refused.status_code == 429 and refused.headers["retry-after"]
+    assert refused.status_code == 429
+    assert refused.headers["retry-after"]
 
 
 def test_a_repeated_declaration_with_one_idempotency_key_is_one_file(h: Harness, alice: dict[str, str]) -> None:
@@ -916,9 +924,14 @@ def test_an_upload_never_completed_goes_after_a_day(h: Harness, alice: dict[str,
 
 
 def test_an_object_that_cannot_be_deleted_is_tried_again_later(
-    h: Harness, alice: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    h: Harness,
+    alice: dict[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """FILE-08: a store that fails keeps the deletion queued."""
+    """FILE-08: a store that refuses keeps the deletion queued, and its refusal stays an error: an operator has to
+    act."""
     file = put_file(h, alice)
     remove = LocalFileStore.delete
 
@@ -930,6 +943,7 @@ def test_an_object_that_cannot_be_deleted_is_tried_again_later(
     assert h.client.delete(f"{FILES}/{file['id']}", headers=alice).status_code == 204
     assert stored(tmp_path) == [final]
     assert final in queued(h)
+    assert "outbox_handler_failed" in logged(caplog)
     summary = sweep_everything_queued(h)
     assert (summary["objects_deleted"], summary["objects_failed"]) == (0, len(queued(h)))
     monkeypatch.setattr(LocalFileStore, "delete", remove)
@@ -937,6 +951,36 @@ def test_an_object_that_cannot_be_deleted_is_tried_again_later(
     assert sweep_everything_queued(h)["objects_failed"] == 0
     assert stored(tmp_path) == []
     assert queued(h) == []
+
+
+def test_a_deletion_while_the_store_is_down_is_retried_soon(
+    h: Harness,
+    alice: dict[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """FILE-08: a store that is down or slow has the deletion tried again by the outbox, with a warning, and the
+    object goes as soon as it answers, without waiting for the daily job."""
+    file = put_file(h, alice)
+    final = key_of(h, file["id"])
+    remove = LocalFileStore.delete
+
+    def down(store: LocalFileStore, key: str) -> None:
+        raise DependencyUnavailableError("down")
+
+    monkeypatch.setattr(LocalFileStore, "delete", down)
+    assert h.client.delete(f"{FILES}/{file['id']}", headers=alice).status_code == 204
+    assert stored(tmp_path) == [final]
+    assert outbox_of(h, "files.file_deleted") == [{"status": "pending", "attempts": 1}]
+    assert logged(caplog) >= {"outbox_handler_retry"}
+    assert "outbox_handler_failed" not in logged(caplog)
+
+    monkeypatch.setattr(LocalFileStore, "delete", remove)
+    h.clock.advance(seconds=3_600)
+    run_job(h, "drain-outbox")
+    assert stored(tmp_path) == []
+    assert final not in queued(h)
 
 
 def test_reading_for_another_module_gives_parts_owner_and_hash(h: Harness, alice: dict[str, str]) -> None:
