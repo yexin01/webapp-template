@@ -12,7 +12,8 @@ If you were asked to build a feature with this repository as the reference, read
 ## Features
 
 - [Every feature, with how to take one](docs/features/README.md): the index; start here
-- [Recipes](docs/features/recipes.md): features combined, such as a chat with your documents, and a worked example
+- [Recipes](docs/features/recipes.md): features combined, such as a chat with your documents
+- [Worked example](docs/features/worked-example.md): all the code of one feature of your own, with a job, outbox handlers and a notice
 - [The integrations and their settings](docs/integrations.md): Clerk, Stripe, Supabase, PostHog, Sentry, language models, Resend, file storage, web search, MCP
 - [Assistant](docs/features/assistant.md): a chat whose model uses tools that only read, the answer shown as it is written <!-- pack:assistant -->
 - [A knowledge base](docs/features/rag.md): documents in, passages and cited answers out, on PostgreSQL with pgvector <!-- pack:rag -->

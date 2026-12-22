@@ -532,6 +532,7 @@ export const PACKS = [
       "apps/api/tests/unit/test_feature_guide_code.py",
       "llms.txt",
       "docs/features/recipes.md",
+      "docs/features/worked-example.md",
       "dev-docs/00-brainstorming/",
       "dev-docs/01-plans/",
     ],

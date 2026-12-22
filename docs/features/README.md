@@ -30,7 +30,7 @@ A **core** feature is in every app. A **pack** can be left out, and its lines in
 <!-- pack:template:start -->
 ## Combine features
 
-Asked for a product that needs more than one of them, such as a chat with your documents? [The recipes](recipes.md) say which to keep, what already works together, what is left to write and how to test it, with one worked example in full.
+Asked for a product that needs more than one of them, such as a chat with your documents? [The recipes](recipes.md) say which to keep, what already works together, what is left to write and how to test it; [one worked example](worked-example.md) has all its code.
 <!-- pack:template:end -->
 
 <!-- pack:template:start -->

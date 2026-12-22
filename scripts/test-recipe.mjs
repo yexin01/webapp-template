@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * The worked example of docs/features/recipes.md, replayed (pnpm test:recipe; the template's own tooling). Copies the
- * tracked files (scripts/lib/copy-run.mjs), runs the guide's `pnpm new:module`, puts every fenced block of the section
+ * The worked example, docs/features/worked-example.md, replayed (pnpm test:recipe; the template's own tooling). Copies the
+ * tracked files (scripts/lib/copy-run.mjs), runs the guide's `pnpm new:module`, puts every fenced block of the page
  * where the guide says, then regenerates the contract and runs the guide's tests, the tests that list what an app has,
  * types, lint and format: on the complete template, so that what an app with every pack asks of a new module is asked
- * here. Fails, naming the block and the file, when a place the guide names is not found, when a block of the section
+ * here. Fails, naming the block and the file, when a place the guide names is not found, when a block of the page
  * is used nowhere, and when a check fails. Needs `pnpm bootstrap` and PostgreSQL (`pnpm db:up`). `--keep` keeps the
  * copy and prints where it is.
  */
@@ -15,8 +15,7 @@ import path from "node:path";
 import { copyRepo, gitEnv, runIn } from "./lib/copy-run.mjs";
 import { requireGitRepository, untrackedFilesProblem } from "./lib/tracked-copy.mjs";
 
-export const GUIDE = "docs/features/recipes.md";
-const SECTION = "## Tell me when this page changes";
+export const GUIDE = "docs/features/worked-example.md";
 /** The blocks the replay reads: fenced by three backticks, unindented, with at most a language's name after them. */
 const FENCED = /^```\w*\n([\s\S]*?)^```$/gm;
 /** Any other fence, with what it holds: indented, of tildes, or with more after it. */
@@ -52,22 +51,21 @@ const whole = { anchor: "", put: (_text, code) => code };
 /**
  * The files of the copy as the guide leaves them, computed without writing: `files` (path, text) to write before the
  * guide's `perl` command, `late` after it, `commands` the guide's `perl` and test blocks, and `problems`, empty when
- * every place was found and every block of the section read and used.
+ * every place was found and every block of the page read and used.
  */
 export function applyRecipe(dir, guide) {
-  const section = guide.split(`\n${SECTION}\n`)[1]?.split(/^## /m)[0] ?? "";
-  const blocks = [...section.matchAll(FENCED)].map((match) => ({ text: match[1], used: false }));
+  const blocks = [...guide.matchAll(FENCED)].map((match) => ({ text: match[1], used: false }));
   const files = new Map();
   const late = new Map();
   const problems = [];
-  for (const [block] of section.replace(FENCED, "").matchAll(UNREAD)) {
-    problems.push(`${GUIDE}: a block of "${SECTION.slice(3)}" is not read, for how it is fenced: "${firstLine(block)}"`);
+  for (const [block] of guide.replace(FENCED, "").matchAll(UNREAD)) {
+    problems.push(`${GUIDE}: a block is not read, for how it is fenced: "${firstLine(block)}"`);
   }
   const read = (file) => files.get(file) ?? readFileSync(path.join(dir, file), "utf8");
   const take = (starts) => {
     const matching = blocks.filter((block) => !block.used && block.text.startsWith(starts));
     if (matching.length !== 1) {
-      problems.push(`${GUIDE}: ${matching.length || "no"} blocks of "${SECTION.slice(3)}" start "${starts.trim()}"`);
+      problems.push(`${GUIDE}: ${matching.length || "no"} blocks start "${starts.trim()}"`);
       return "";
     }
     matching[0].used = true;
@@ -179,7 +177,7 @@ export function applyRecipe(dir, guide) {
 
   const commands = { newModule, perl: take("perl -pi"), run: take("pnpm contracts") };
   for (const block of blocks.filter((block) => !block.used)) {
-    problems.push(`${GUIDE}: a block of "${SECTION.slice(3)}" is used nowhere: "${firstLine(block.text)}"`);
+    problems.push(`${GUIDE}: a block is used nowhere: "${firstLine(block.text)}"`);
   }
   return { files, late, commands, problems };
 }
