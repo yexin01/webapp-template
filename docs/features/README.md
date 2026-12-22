@@ -6,7 +6,7 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 |---|---|---|---|---|
 | Sign-in, organizations and roles, with Clerk | core | `/sign-in`, `/sign-up`, the header | `AuthDeps` and `TenantContext` in a route, `authorize()` in a use case | [Clerk](../integrations.md#clerk), [Request lifecycle](../architecture.md#request-lifecycle) |
 | Data that belongs to a user or an organization, isolated by the database too | core | `/dashboard`: projects, the example | `pnpm new:module <name>` generates the API, the migration, the page and their tests | [Adding a feature](../architecture.md#adding-a-feature) |
-| Work after a request, retried until it succeeds | core | | `tx.record(event)` and a `Subscription` in the module's `Contribution` | [Domain events and the outbox](../architecture.md#domain-events-and-the-outbox) |
+| Work after a request, retried until it succeeds | core | | `tx.record(event)` and a `Subscription` in the module's `Contribution` (`slow=True` for one that waits for someone else or works for seconds) | [Domain events and the outbox](../architecture.md#domain-events-and-the-outbox) |
 | Scheduled jobs | core | | a `Job` in the module's `Contribution` | [Jobs](../architecture.md#jobs) |
 | Rate limits, daily budgets, creates that can be repeated safely | core | | `kernel.rate_limiter.hit(...)`, `kernel.limit_writes(auth)`, `kernel.idempotent_creates` | [API conventions](../architecture.md#api-conventions) |
 | A page that shows every integration's state and tests it live | core | `/integrations` | an `IntegrationProbe` in the module's `Contribution` | [Checking an integration](../integrations.md#checking-an-integration) |

@@ -156,7 +156,7 @@ def request_transaction(database: Database) -> Callable[[], AsyncIterator[None]]
     return dependency
 
 
-class Pass:
+class _Pass:
     """One pass after a response (ARCH-15), as the steps of its two parts.
 
     The first part, ``own`` and then ``left``, never starts a slow event. The second, ``slow``, handles the slow ones.
@@ -221,7 +221,7 @@ def run_pass(
 
     Every event of ``recorded`` is handed to both parts; each takes only its kind.
     """
-    work = Pass(
+    work = _Pass(
         dispatcher,
         recorded,
         recorded,
@@ -290,7 +290,7 @@ class _Places:
 
 class AfterResponseDispatch:
     """Pure ASGI middleware: dispatch the events a request recorded once its response is sent, and what comes with
-    them (``Pass``).
+    them (``_Pass``).
 
     It runs when the application returns, so the response has been sent,
     whether it reports a success or an error (a domain error commits the
@@ -340,7 +340,7 @@ class AfterResponseDispatch:
         own, own_slow = [], []
         for event in recorded:
             (own_slow if self._dispatcher.is_slow(event.event_type) else own).append(event.id)
-        work = Pass(
+        work = _Pass(
             self._dispatcher,
             own,
             own_slow,
@@ -358,7 +358,7 @@ class AfterResponseDispatch:
         if placed:
             await self._second_part(work)  # what the first part recorded after the second had ended
 
-    async def _first_part(self, work: Pass, own_done: anyio.Event) -> None:
+    async def _first_part(self, work: _Pass, own_done: anyio.Event) -> None:
         def on_thread() -> None:
             try:
                 work.own()
@@ -371,7 +371,7 @@ class AfterResponseDispatch:
         finally:
             own_done.set()  # also when no place came free
 
-    async def _second_part(self, work: Pass) -> bool:
+    async def _second_part(self, work: _Pass) -> bool:
         """Run the second part if a slow event waits and time is left; False if it found no place."""
         if not work.slow_waiting or time.monotonic() >= work.deadline:
             return True

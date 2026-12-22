@@ -245,7 +245,7 @@ Routes that call external services use explicit short transactions instead, for 
 flowchart LR
   uc[Use case] -->|"tx.record(event)"| ob[(app.outbox)]
   uc -->|same transaction| data[(module tables)]
-  ob -->|after the response:<br/>this request's events<br/>and what follows from them| d[OutboxDispatcher]
+  ob -->|after the response:<br/>this request's events<br/>and what follows from them,<br/>slow ones on places of their own| d[OutboxDispatcher]
   ob -->|drain-outbox job:<br/>leftovers and retries| d
   d --> h1[handler: analytics]
   d --> h2[handler: your code]
@@ -255,6 +255,22 @@ flowchart LR
 - **At-least-once handling.** Handlers run after commit, and a retry re-runs every handler for that event. Make handlers idempotent: key side effects by `event.id`, or make them naturally idempotent.
 - **Chains.** A handler can record an event of its own, for the next part of the work (`with store.as_system() as t: t.record(...)`), and no schedule stands between the two: the pass after a response handles the request's events, then what their handlers recorded, step after step. Their log lines carry the ID of the request that began it.
 - **What others left.** The pass then takes the due events that no worker has tried although their request has had time to: those of a request that found no free slot for its own pass, and those recorded outside a request. Their log lines carry no request, user or organization. It stops 60 s after it began, and leaves the retries to `drain-outbox`, so an event that kills its worker does not take down one instance after another. How soon a failure is tried again is therefore up to the job's schedule.
+- **Slow work has places of its own.** A handler that waits for someone else's server (a provider, a customer's endpoint), or works for seconds (reading a file, embedding it), is subscribed with `slow=True`. Its event type is then slow as a whole, because an event is claimed as a whole, and a slow event never holds back one that is not ([which events wait for which](operations.md#outbox)).
+  - The pass after a response has two parts, on places and threads of their own, with one deadline 60 s after it began. The first runs on `DATABASE_WORKER_POOL_MAX_SIZE - 1` places per instance (2 by default): the request's own events that are not slow, whatever time they take, then what follows from them, then what others left. It never starts a slow event. The second runs on `SLOW_PLACES` = 4 places per instance: the request's slow events and those the first part's handlers recorded, what follows from them (slow or not: a chain goes on where it is), then the slow events others left. It starts none after the deadline, not even the request's own. It starts once the first part is through with the request's own events, beside what others left.
+  - A request without events of one kind takes no place for that part, so it does not take what others left of that kind either. A part that finds no free place within the connect timeout is left (`after_response_dispatch_deferred`), and does not stop the other.
+  - `drain-outbox` takes a slow event only when no other is due.
+  - The threads of both parts together hold at most `DATABASE_WORKER_POOL_MAX_SIZE - 1` worker connections at once, so one stays free for readiness and rate limits.
+
+  ```python
+  subscriptions=[
+      Subscription(FileUploaded, "files.read", service.read, slow=True),
+  ]
+  ```
+
+  A slow handler may count on a lease that outlasts the function (`OUTBOX_LEASE_SECONDS`), and on a retry like any failed handler. It must:
+  - hold no database connection while it waits: read what it needs, close the transaction, wait, then record the outcome in another. A transaction held across a wait takes one of the two connections the dispatch threads have between them, and the other events then wait for it;
+  - end well within the time the platform gives a function (300 s on Vercel), and bound its own waits: the pass starts it up to 60 s after the response;
+  - be idempotent, as every handler is.
 - **Concurrency.** Events are leased with `FOR UPDATE SKIP LOCKED`, so after-response dispatch in many instances and the job can drain together. Each event is leased just before its handlers run, one at a time, so a lease covers exactly one event; its outcome is committed as soon as its handlers finish. A lease (`OUTBOX_LEASE_SECONDS`, default 900 s) lasts longer than a function the root `vercel.json` configures may run (Vercel's default is 300 s and its generally available maximum 800 s; the 1800 s beta is per function and not used here: [operations.md](operations.md#outbox)), so it expires only when its worker is gone: the process died, or the platform stopped the function. Completion is fenced to the lease: a worker whose lease expired records nothing, and is counted as `superseded`.
 - **Failures.** A retry is due 30 s after the first failed attempt, twice as long after each later one, and at most an hour later (from the 8th failed attempt on; [operations.md](operations.md#outbox)). A handler that raises `RetryLaterError` (`app.kernel.events`) says that another system did not do its part, such as a provider that is down: the event is retried the same way, and the log line is a warning that error monitoring does not report. After `OUTBOX_MAX_ATTEMPTS` the event is marked `dead` and kept for inspection. Every drain, after-response dispatch included, first records each expired lease the same way, as a failed attempt: a retry after backoff, or `dead` after the last attempt. Only pending events with attempts left are leased, so no event runs more than `OUTBOX_MAX_ATTEMPTS` times, and a drain claims the events no worker has tried yet before the retries, each kind in the order it fell due, so an event that keeps crashing its worker never holds back a first attempt. It still holds back the retries due after it, one drain per attempt, and under a backlog of first attempts the retries wait for it to clear. If `OUTBOX_MAX_ATTEMPTS` is lowered, the `drain-outbox` job marks pending events that already used up the new limit as `dead`.
 - **Retention.** `prune-expired` deletes processed events after `OUTBOX_RETENTION_DAYS` (default 7), because payloads hold internal user IDs.
@@ -273,7 +289,7 @@ Contribution(
 )
 ```
 
-`build_container` subscribes it when the application is composed. Subscriptions are registered after the kernel's own jobs, in the order of the contributions, which is also the order in which the handlers of one event run.
+`build_container` subscribes it when the application is composed. Subscriptions are registered after the kernel's own jobs, in the order of the contributions, which is also the order in which the handlers of one event run. `slow=True` in the subscription says that the handler waits for someone else or works for seconds (above).
 
 The handler takes a `Delivered[ProjectCreated]`. That is the stored event (`id`, `payload`, ...), and its `.event` reads the payload back as a `ProjectCreated`, so `delivered.event.project_id` is a `UUID`. A handler that takes a `StoredEvent` and reads `payload` itself still works.
 
