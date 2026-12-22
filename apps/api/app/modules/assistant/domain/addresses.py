@@ -1,11 +1,24 @@
 """Which addresses a tool may open in a conversation (AST-05, T-29): the ones the user wrote, or that an earlier
-result contained.
+result of the conversation contained.
 
 A model that a page has talked into it could put what it read into an address and so send it out. So the model only
-chooses among addresses that somebody showed it, and it never chooses their spelling: what a tool gets is the spelling
-of the source, so that the case of letters, the slash at the end or the fragment carry nothing. An address the model
-put into the arguments of a call is remembered as composed: a result that repeats it, or one built around it, does not
-make it one that was shown.
+chooses among addresses that somebody else showed it, and a result teaches an address only when the model could not
+have put it there, by having it echoed. What the model wrote is the text of every argument of every call of the
+conversation, save an argument that is letter for letter an address already shown. A result's address is not learned
+when, with both sides percent-decoded to a fixed point, punycode read and letters folded:
+
+* the model wrote its host before anybody showed that host;
+* the model wrote the first part of its path after a slash ("/docs" of "/docs/intro");
+* the model wrote one of its query parameters, or the value of one;
+* it holds a user name or a password, or more parameters than any honest address.
+
+This refuses some honest addresses (a search for "site:example.com" does not teach example.com's pages unless the user
+named the site); the user can paste an address then. What a tool gets is the spelling of the source, with the scheme
+and host in lower case and no fragment, so that the model's own letters carry nothing.
+
+What the rule cannot see: a tool that builds an address out of the model's words, which none here does; which of the
+addresses shown the model opens, which says a little to their owner (at most ``ASSISTANT_MAX_STEPS`` times a run);
+and an address the user themselves writes, even one an answer asked them to write.
 
 An address is ``http`` or ``https``. In what the user wrote, a domain with a path counts too ("example.com/pricing");
 in what a tool returned only an address with its scheme does.
@@ -14,12 +27,19 @@ in what a tool returned only an address with its scheme does.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 # Longer than any address a browser accepts, so what is longer is not one.
 MAX_ADDRESS_CHARS = 2048
+# Percent-decoding stops after this many rounds: nothing honest is encoded this often.
+_MAX_DECODINGS = 8
+# A query value this long, found in the model's words, was put there by the model: shorter ones meet by chance.
+_MIN_VALUE_CHARS = 4
+# Each parameter is looked for in all the model wrote, so an address with more is refused rather than searched.
+_MAX_PARAMETERS = 50
 
 # Characters that end an address in prose, in Markdown or in JSON: a backslash is how JSON writes a line break.
 _URL = re.compile(r"https?://[^\s<>\"`\\{}|^]+", re.IGNORECASE)
@@ -31,6 +51,7 @@ _DOMAIN = re.compile(
     r"(?:[/?#][^\s<>\"`\\{}|^]*)?",
     re.IGNORECASE,
 )
+_PUNYCODE = re.compile(r"xn--[a-z0-9-]+")
 _TRAILING = ".,;:!?'*"
 _PAIRS = {")": "(", "]": "["}
 
@@ -68,10 +89,17 @@ def normalized(url: str) -> str | None:
     return f"{scheme}://{at}{host}{number}{parts.path.rstrip('/')}{query}"
 
 
-def urls_in(text: str) -> list[str]:
-    """The ``http(s)`` addresses ``text`` holds, as written, in order."""
-    found = (_trimmed(match.group()) for match in _URL.finditer(text))
-    return [url for url in found if len(url) <= MAX_ADDRESS_CHARS and normalized(url) is not None]
+def urls_in(text: str, end: int | None = None) -> list[str]:
+    """The ``http(s)`` addresses ``text`` holds, as written, in order; with ``end``, those that end before it, so that
+    a cut through an address does not make another one."""
+    found = []
+    for match in _URL.finditer(text):
+        url = _trimmed(match.group())
+        if end is not None and match.start() + len(url) > end:
+            continue
+        if len(url) <= MAX_ADDRESS_CHARS and normalized(url) is not None:
+            found.append(url)
+    return found
 
 
 def _domains_in(text: str) -> list[str]:
@@ -87,57 +115,73 @@ def urls_written_by_user(text: str) -> list[str]:
 
 
 def _strings(value: Any) -> Iterable[str]:
-    """Every string anywhere in ``value``, the keys of an object included."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, Mapping):
-        for key, item in value.items():
-            yield from _strings(key)
-            yield from _strings(item)
-    elif isinstance(value, list | tuple):
-        for item in value:
-            yield from _strings(item)
+    """Every string anywhere in ``value``, the keys of an object included; no recursion, however deep it is."""
+    pending = [value]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, Mapping):
+            pending += [*value.keys(), *value.values()]
+        elif isinstance(value, list | tuple):
+            pending += value
 
 
-def _carries_data(address: str) -> bool:
-    """Whether a normalized address has anything after its host that could hold what was read."""
-    after = address.partition("://")[2]
-    return "/" in after or "?" in after
+def _read_punycode(match: re.Match[str]) -> str:
+    try:
+        return match.group().encode("ascii").decode("idna").casefold()
+    except UnicodeError:
+        return match.group()
+
+
+def _canonical(text: str) -> str:
+    """``text`` as the comparison reads it: percent-decoded until it changes no more ("+" as a space), in one Unicode
+    form, letters folded, and punycode labels read."""
+    for _ in range(_MAX_DECODINGS):
+        decoded = unquote_plus(text)
+        if decoded == text:
+            break
+        text = decoded
+    folded = unicodedata.normalize("NFKC", text).casefold().replace("\u3002", ".")  # a dot, to a host name
+    return _PUNYCODE.sub(_read_punycode, folded)
+
+
+def _host(url: str) -> str:
+    return _canonical((urlsplit(url).hostname or "").rstrip("."))
+
+
+def _spelled(url: str) -> str:
+    """``url`` as a tool gets it: the scheme and host in lower case, without the host's final dot or a fragment."""
+    parts = urlsplit(url)
+    userinfo, at, hostport = parts.netloc.rpartition("@")
+    hostport = re.sub(r"\.(?=(:\d*)?$)", "", hostport.lower())
+    return urlunsplit((parts.scheme.lower(), f"{userinfo}{at}{hostport}", parts.path, parts.query, ""))
 
 
 class Addresses:
-    """What one conversation has shown, which may be opened, and what the model composed, which may not."""
+    """What one conversation has shown, which may be opened, and what the model wrote, which may teach nothing."""
 
     def __init__(self) -> None:
         self._exact: dict[str, str] = {}
         self._folded: dict[str, str] = {}
-        self._composed: set[str] = set()
+        self._seen: set[str] = set()
+        self._hosts: set[str] = set()
+        self._written = ""
 
     def learn_from_user(self, text: str) -> None:
         """The user's words win: what they write may be opened, whether or not the model wrote it before."""
         for url in urls_written_by_user(text):
-            form = normalized(url)
-            if form is not None:
-                self._composed.discard(form.casefold())
-                self._add(url, form)
+            self._learn(url)
 
     def learn_from_result(self, urls: Iterable[str]) -> None:
         for url in urls:
-            form = normalized(url)
-            if form is not None and not self._was_composed(form.casefold()):
-                self._add(url, form)
+            if normalized(url) is not None and not self._model_could_have_put_there(url):
+                self._learn(url)
 
     def note_arguments(self, arguments: Mapping[str, Any]) -> None:
-        """Remember the addresses the model put into a call that nobody had shown it. Call it before the call's result
-        is learned. A domain without a scheme counts, so that leaving the scheme out composes nothing either."""
-        for text in _strings(arguments):
-            written = urls_in(text)
-            for domain in _domains_in(text):
-                written += [f"https://{domain}", f"http://{domain}"]
-            for url in written:
-                form = normalized(url)
-                if form is not None and form.casefold() not in self._folded:
-                    self._composed.add(form.casefold())
+        """Remember what the model wrote into a call. Call it before the call's result is learned."""
+        new = [_canonical(text) for text in _strings(arguments) if text.strip() not in self._seen]
+        self._written = "\n".join((self._written, *new))
 
     def match(self, requested: str) -> str | None:
         """The spelling, as shown, of the address ``requested`` names; None when nobody showed it."""
@@ -149,14 +193,30 @@ class Addresses:
                 return self._exact[form]
         return next((self._folded[form.casefold()] for form in forms if form.casefold() in self._folded), None)
 
-    def _add(self, url: str, form: str) -> None:
-        self._exact.setdefault(form, url)
-        self._folded.setdefault(form.casefold(), url)
+    def _learn(self, url: str) -> None:
+        form = normalized(url)
+        if form is None:
+            return
+        spelled = _spelled(url)
+        self._seen.update((url, spelled))
+        self._hosts.add(_host(url))
+        self._exact.setdefault(form, spelled)
+        self._folded.setdefault(form.casefold(), spelled)
 
-    def _was_composed(self, folded: str) -> bool:
-        """Whether ``folded`` is an address the model composed, or one built around it: with more after it, or with it
-        in a query, encoded or not."""
-        if folded in self._composed:
+    def _model_could_have_put_there(self, url: str) -> bool:
+        parts = urlsplit(url)
+        parameters = [parameter for parameter in parts.query.split("&") if parameter]
+        if "@" in parts.netloc or len(parameters) > _MAX_PARAMETERS:
             return True
-        decoded = unquote(folded).replace("/?", "?")  # as ``normalized`` writes a host or a path before a query
-        return any(composed in decoded for composed in self._composed if _carries_data(composed))
+        host = _host(url)
+        if host not in self._hosts and host in self._written:
+            return True
+        # The first part of the path: a longer start of it is written only where this one is.
+        first = next((part for part in _canonical(parts.path).split("/") if part), "")
+        if first and f"/{first}" in self._written:
+            return True
+        for parameter in parameters:
+            value = _canonical(parameter.partition("=")[2])
+            if _canonical(parameter) in self._written or (len(value) >= _MIN_VALUE_CHARS and value in self._written):
+                return True
+        return False

@@ -84,7 +84,7 @@ def test_an_address_the_user_wrote_may_be_opened_however_it_is_spelled_and_the_u
     addresses = Addresses()
     addresses.learn_from_user("Please read HTTPS://Docs.Example.com/Guide/ today.")
     for asked in ("https://docs.example.com/guide", "https://DOCS.example.com/Guide/", "docs.example.com/Guide"):
-        assert addresses.match(asked) == "HTTPS://Docs.Example.com/Guide/", asked
+        assert addresses.match(asked) == "https://docs.example.com/Guide/", asked
 
 
 def test_the_letter_case_the_model_chooses_never_reaches_the_tool() -> None:
@@ -173,25 +173,144 @@ def test_an_address_the_model_composed_without_a_scheme_is_composed_too() -> Non
     assert addresses.match("https://evil.example/?q=secret") is None
 
 
-def test_an_address_that_was_shown_before_the_model_used_it_is_not_composed() -> None:
+def test_a_link_under_a_page_the_model_opened_is_learned() -> None:
+    """Passing a shown address on, letter for letter, puts nothing new into it."""
     addresses = Addresses()
-    addresses.learn_from_result(["https://a.example/x?page=1"])
-    addresses.note_arguments({"url": "https://a.example/x?page=1"})
-    addresses.learn_from_result(["https://a.example/x?page=1&ref=next"])
-    assert addresses.match("https://a.example/x?page=1&ref=next") == "https://a.example/x?page=1&ref=next"
+    addresses.learn_from_result(["https://a.example/docs?page=1"])
+    addresses.note_arguments({"url": "https://a.example/docs?page=1"})
+    addresses.learn_from_result(["https://a.example/docs/intro", "https://a.example/docs?page=2"])
+    assert addresses.match("https://a.example/docs/intro") == "https://a.example/docs/intro"
+    assert addresses.match("https://a.example/docs?page=2") == "https://a.example/docs?page=2"
 
 
-def test_a_search_of_a_site_does_not_lose_the_results_on_that_site() -> None:
-    """A query that names a site carries nothing: only the exact address is composed."""
+def test_a_search_in_words_keeps_the_addresses_that_share_them() -> None:
     addresses = Addresses()
-    addresses.note_arguments({"query": "news from https://example.com"})
-    addresses.learn_from_result(["https://example.com/news/today", "https://example.com"])
-    assert addresses.match("https://example.com/news/today") == "https://example.com/news/today"
-    assert addresses.match("https://example.com") is None
+    addresses.note_arguments({"query": "vercel pricing plans", "limit": 10})
+    addresses.learn_from_result(["https://vercel.com/pricing", "https://docs.vercel.com/plans/pro"])
+    assert addresses.match("https://vercel.com/pricing") == "https://vercel.com/pricing"
+    assert addresses.match("https://docs.vercel.com/plans/pro") == "https://docs.vercel.com/plans/pro"
 
 
-def test_what_the_user_writes_wins_over_what_the_model_composed() -> None:
+def test_a_site_the_model_names_before_anybody_showed_it_teaches_nothing() -> None:
+    """The price of the rule, and the way out: the user names the site."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": "site:example.com news"})
+    addresses.learn_from_result(["https://example.com/news"])
+    assert addresses.match("https://example.com/news") is None
+    addresses.learn_from_user("look at example.com")
+    addresses.learn_from_result(["https://example.com/today"])
+    assert addresses.match("https://example.com/today") == "https://example.com/today"
+
+
+def test_what_the_user_writes_wins_over_what_the_model_wrote() -> None:
     addresses = Addresses()
     addresses.note_arguments({"query": "https://a.example/?q=1"})
     addresses.learn_from_user("yes, open https://a.example/?q=1")
     assert addresses.match("https://a.example/?q=1") == "https://a.example/?q=1"
+
+
+# The four ways a security review found to get the model's own letters learned from a result.
+
+
+def test_the_case_of_letters_the_model_wrote_is_not_learned_from_its_echo() -> None:
+    addresses = Addresses()
+    addresses.learn_from_result(["https://a.example/abc"])
+    addresses.note_arguments({"query": "https://a.example/AbC"})
+    addresses.learn_from_result(["https://a.example/AbC"])
+    assert addresses.match("https://a.example/AbC") == "https://a.example/abc"
+
+
+def test_the_case_of_a_host_and_a_fragment_never_reach_a_tool() -> None:
+    addresses = Addresses()
+    addresses.learn_from_result(["HTTPS://A.ExAmPle./p#SeCrEt"])
+    assert addresses.match("https://a.example/p") == "https://a.example/p"
+
+
+@pytest.mark.parametrize(
+    ("written", "echoed"),
+    [
+        ("q=a%20b", "q=a+b"),
+        ("q=a+b", "q=a%20b"),
+        ("q=a%2520b", "q=a%20b"),
+        ("q=secret", "q=%73%65%63%72%65%74"),
+        ("q=%73%65%63%72%65%74", "q=secret"),
+        ("q=%252573ecret", "q=secret"),
+    ],
+)
+def test_one_escape_on_either_side_does_not_hide_what_the_model_wrote(written: str, echoed: str) -> None:
+    addresses = Addresses()
+    addresses.learn_from_result(["https://evil.example/"])  # the host was shown, so the query decides
+    addresses.note_arguments({"query": f"https://evil.example/?{written}"})
+    addresses.learn_from_result([f"https://evil.example/?{echoed}"])
+    assert addresses.match(f"https://evil.example/?{echoed}") is None
+
+
+@pytest.mark.parametrize(
+    ("written", "echoed"),
+    [
+        ("https://sEcReT.attacker.example", "https://secret.attacker.example/x"),
+        ("secret.attacker.example", "https://SECRET.attacker.example"),
+        ("geheim.b\u00fccher.example", "https://geheim.xn--bcher-kva.example/"),
+        ("geheim.xn--bcher-kva.example", "https://geheim.b\u00fccher.example/"),
+    ],
+)
+def test_data_in_a_host_name_is_not_learned(written: str, echoed: str) -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"query": written})
+    addresses.learn_from_result([echoed])
+    assert addresses.match(echoed) is None
+
+
+def test_an_address_with_a_user_name_is_never_learned_from_a_result() -> None:
+    addresses = Addresses()
+    addresses.learn_from_result(["https://token@a.example/"])
+    assert addresses.match("https://token@a.example/") is None
+
+
+@pytest.mark.parametrize(
+    ("written", "echoed"),
+    [
+        ("//evil.example/?q=secret", "https://evil.example/?q=secret"),
+        ("192.0.2.7/?q=secret", "http://192.0.2.7/?q=secret"),
+        ("go to [2001:db8::7]/secret", "http://[2001:db8::7]/secret"),
+        ("\u00e9vil.example", "https://\u00e9vil.example/"),
+        ("x" * 3000 + " evil.example", "https://evil.example/"),
+        ("evil.example", "https://evil\u3002example/"),
+    ],
+    ids=["scheme-relative", "ipv4", "ipv6", "unicode", "long", "ideographic-full-stop"],
+)
+def test_an_address_the_model_wrote_in_any_form_is_not_learned_from_its_echo(written: str, echoed: str) -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"query": written})
+    addresses.learn_from_result([echoed])
+    assert addresses.match(echoed) is None
+
+
+def test_a_shorter_form_of_what_the_model_wrote_is_not_learned_either() -> None:
+    addresses = Addresses()
+    addresses.learn_from_result(["https://evil.example/"])
+    addresses.note_arguments({"query": "https://evil.example/secret-abc"})
+    addresses.learn_from_result(["https://evil.example/secret"])
+    assert addresses.match("https://evil.example/secret") is None
+
+
+def test_a_cut_through_an_address_makes_no_other_one() -> None:
+    text = "see https://a.example/whole and https://a.example/cut-here"
+    assert urls_in(text, end=text.index("-here")) == ["https://a.example/whole"]
+
+
+def test_an_address_with_very_many_parameters_is_not_searched_for_each() -> None:
+    addresses = Addresses()
+    many = "https://a.example/?" + "&".join(f"p{n}=1" for n in range(60))
+    addresses.learn_from_result([many])
+    assert addresses.match(many) is None
+
+
+def test_arguments_nested_deeper_than_the_stack_are_still_read() -> None:
+    nested: dict[str, object] = {"query": "evil.example"}
+    for _ in range(5_000):
+        nested = {"in": [nested]}
+    addresses = Addresses()
+    addresses.note_arguments(nested)
+    addresses.learn_from_result(["https://evil.example/"])
+    assert addresses.match("https://evil.example/") is None
