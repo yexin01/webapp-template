@@ -3,6 +3,8 @@ never called). An address is handed to it only after the checks of ``PublicHttp`
 
 from __future__ import annotations
 
+import gzip
+import json
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -325,6 +327,48 @@ def test_an_answer_larger_than_the_limit_is_not_read_into_memory() -> None:
 
     with pytest.raises(DependencyUnavailableError):
         read((200, big))
+
+
+@contextmanager
+def answering(raw: bytes) -> Iterator[FirecrawlReader]:
+    """A reader whose Firecrawl sends exactly ``raw``, headers and all."""
+    rules = reply(404)
+    with web_server(lambda _seen: raw) as api, web_server(lambda _seen: rules) as site:
+        http = client(Names(dict(NAMES)), http=site)
+        reader = FirecrawlReader(
+            api_key=KEY,
+            http=http,
+            robots=Robots(http, "TestReader"),
+            timeout_seconds=5,
+            base_url=f"http://127.0.0.1:{api.port}",
+        )
+        try:
+            yield reader
+        finally:
+            reader.close()
+
+
+def compressed(data: dict[str, Any]) -> bytes:
+    return reply(
+        body=gzip.compress(json.dumps(data).encode()),
+        content_type="application/json",
+        headers=[("Content-Encoding", "gzip")],
+    )
+
+
+def test_a_compressed_answer_is_not_unpacked() -> None:
+    """Asked for none, Firecrawl has no reason to send one, and a small one can unpack without end (SCR-02)."""
+    with answering(compressed(scraped())) as reader, pytest.raises(DependencyUnavailableError):
+        reader.read("http://site.test/page")
+
+
+def test_the_account_check_reads_a_bounded_answer_and_unpacks_none() -> None:
+    credits_left = {"success": True, "data": {"remainingCredits": 5}}
+    large = reply(body=b" " * (MAX_ANSWER_BYTES + 1), content_type="application/json")
+
+    for raw in (compressed(credits_left), large):
+        with answering(raw) as reader, pytest.raises(DependencyUnavailableError):
+            reader.remaining_credits()
 
 
 def test_one_deadline_covers_the_checks_and_the_call() -> None:

@@ -104,14 +104,14 @@ class FirecrawlReader:
     def remaining_credits(self) -> int | None:
         """The account's credits, or ``None`` if Firecrawl does not say (``GET /v2/team/credit-usage``)."""
         try:
-            response = self._client.get("/v2/team/credit-usage", timeout=self._timeout)
+            status, _retry_after, body = self._call("GET", "/v2/team/credit-usage", time.monotonic() + self._timeout)
         except httpx.HTTPError as error:
             logger.warning("firecrawl_request_failed", extra={"error_type": type(error).__name__})
             raise DependencyUnavailableError(_UNAVAILABLE) from None
-        if response.status_code != 200:
-            logger.warning("firecrawl_request_failed", extra={"http_status": response.status_code})
-            raise _refusal(response.status_code, response.content)
-        data = _json(response.content).get("data")
+        if status != 200:
+            logger.warning("firecrawl_request_failed", extra={"http_status": status})
+            raise _refusal(status, body)
+        data = _json(body).get("data")
         remaining = data.get("remainingCredits") if isinstance(data, dict) else None
         return remaining if isinstance(remaining, int) else None
 
@@ -180,9 +180,6 @@ class FirecrawlReader:
         raise DependencyUnavailableError(_UNAVAILABLE)
 
     def _post(self, url: str, deadline: float) -> tuple[int, str, bytes]:
-        left = deadline - time.monotonic()
-        if left <= 0:
-            raise DependencyUnavailableError(_UNAVAILABLE)
         request = {
             "url": url,
             "formats": ["html", "links"],
@@ -190,11 +187,23 @@ class FirecrawlReader:
             "maxAge": 0,
             "storeInCache": False,
             "parsers": [{"type": "pdf", "maxPages": 1}],
-            "timeout": max(1_000, int(left * 1000)),
+            "timeout": max(1_000, int((deadline - time.monotonic()) * 1000)),
         }
-        with self._client.stream("POST", "/v2/scrape", json=request, timeout=left) as response:
+        return self._call("POST", "/v2/scrape", deadline, json=request)
+
+    def _call(self, method: str, path: str, deadline: float, **request: Any) -> tuple[int, str, bytes]:
+        """One call: the status, ``Retry-After`` and the body, read as it arrives and no further than a bound.
+
+        An encoded body is refused: none was asked for, and a small one can unpack without end (SCR-02).
+        """
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise DependencyUnavailableError(_UNAVAILABLE)
+        with self._client.stream(method, path, timeout=left, **request) as response:
+            if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
+                raise DependencyUnavailableError(_UNAVAILABLE)
             body = bytearray()
-            for piece in response.iter_bytes():
+            for piece in response.iter_raw():
                 body += piece
                 if len(body) > MAX_ANSWER_BYTES or time.monotonic() > deadline:
                     raise DependencyUnavailableError(_UNAVAILABLE)
