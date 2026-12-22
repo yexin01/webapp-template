@@ -1,11 +1,12 @@
 """The rules of the assistant: who may use it, what a conversation holds, what a run sends and reports, and how long
-each may be (design §9, AST-01 to AST-09)."""
+each may be (design §9, AST-01 to AST-10)."""
 
 from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
+import unicodedata
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -26,6 +27,10 @@ MAX_TITLE_CHARS = 100
 MAX_SHOWN_ARGUMENTS = 200
 MAX_SOURCES = 20
 MAX_STORED_LINKS = 200
+# The title of a document that a result came from, as the user is shown it; ``MAX_SOURCES`` of them at most (AST-10).
+MAX_DOCUMENT_TITLE_CHARS = 200
+# How far back the cut of a title goes so as not to part a character from the marks written after it.
+_MARKS_AT_A_CUT = 32
 # The history a model is sent: about 25,000 tokens of English. The latest messages only are read from the database.
 HISTORY_CHARS = 100_000
 HISTORY_MESSAGES = 200
@@ -90,7 +95,9 @@ class Call:
 @dataclass(frozen=True, slots=True)
 class Result:
     """What the call ``call_id`` returned, cut to ``STORED_RESULT_CHARS`` in storage. ``links`` are the addresses the
-    whole result held, so that they stay openable after the cut; ``untrusted`` marks text someone else wrote."""
+    whole result held, so that they stay openable after the cut; ``untrusted`` marks text someone else wrote.
+    ``documents`` are the titles of the documents it came from (``document_titles``): for the user, not for the
+    model."""
 
     call_id: str
     name: str
@@ -98,6 +105,7 @@ class Result:
     is_error: bool = False
     untrusted: bool = False
     links: tuple[str, ...] = ()
+    documents: tuple[str, ...] = ()
 
 
 Part = Text | Call | Result
@@ -192,6 +200,7 @@ class RunToolFinished:
     call_id: str
     ok: bool
     sources: tuple[str, ...]
+    documents: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,6 +266,31 @@ def short_arguments(arguments: Mapping[str, Any]) -> str:
     """A call's arguments in one line, short enough to show while it runs."""
     shown = json.dumps(dict(arguments), ensure_ascii=False, sort_keys=True, default=str)
     return shown if len(shown) <= MAX_SHOWN_ARGUMENTS else shown[: MAX_SHOWN_ARGUMENTS - 1] + "…"
+
+
+def document_titles(titles: Iterable[str]) -> tuple[str, ...]:
+    """The titles of the documents a result came from, as the user is shown them (AST-10): each on one line with nothing
+    hidden in it, no blank one, the first of equal ones, ``MAX_SOURCES`` of them and ``MAX_DOCUMENT_TITLE_CHARS``
+    characters each at most."""
+    shown: dict[str, None] = {}
+    for title in titles:
+        if line := " ".join(visible(title).split()):
+            shown.setdefault(_cut_title(line))
+            if len(shown) == MAX_SOURCES:
+                break
+    return tuple(shown)
+
+
+def _cut_title(line: str) -> str:
+    """``line``, or its beginning and an ellipsis, cut before a character and what belongs to it: a mark, a joiner, or
+    what a joiner joins."""
+    if len(line) <= MAX_DOCUMENT_TITLE_CHARS:
+        return line
+    end = MAX_DOCUMENT_TITLE_CHARS - 1
+    furthest = end - _MARKS_AT_A_CUT
+    while end > furthest and (unicodedata.category(line[end]).startswith("M") or "\u200d" in line[end - 1 : end + 1]):
+        end -= 1
+    return line[:end].rstrip() + "…"
 
 
 def title_from(text: str) -> str:

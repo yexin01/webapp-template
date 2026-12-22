@@ -241,6 +241,7 @@ const tool: Schemas["ToolPart"] = {
   arguments: '{"query":"trains"}',
   ok: true,
   sources: ["https://example.com/trains"],
+  documents: [],
 };
 /** Two questions, newest first: one answered with a tool, a list, code and a link, one that failed. */
 const exchange = () => [
@@ -868,6 +869,23 @@ describe("assistant", () => {
       "a tool line opened",
       async () => {
         const container = await opened();
+        await user().click(screen.getByText("Search the web"));
+        return container;
+      },
+    ],
+    [
+      "a tool line that names its documents, opened",
+      async () => {
+        const documents = ["holiday-policy.txt", "דוח שנתי.pdf", "handbook.pdf", "notes.md", "plan.txt"];
+        const answer = message("a1", "assistant", [
+          { ...tool, sources: [], documents },
+          words("Twenty eight days."),
+        ]);
+        api.listMessages.mockResolvedValue(
+          messages([answer, message("u1", "user", [words("How much leave?")])]),
+        );
+        const { container } = render(<AssistantPanel />);
+        await screen.findByText("Twenty eight days.");
         await user().click(screen.getByText("Search the web"));
         return container;
       },

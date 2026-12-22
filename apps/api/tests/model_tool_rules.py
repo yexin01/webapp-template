@@ -2,7 +2,7 @@
 
 What it returns, the message of an error included, repeats none of its arguments (AST-05). The assistant may let the
 model open an address that a result contains, so an argument that came back would teach it an address the model
-composed.
+composed. Nor do the titles of its documents, which the user is shown with the answer (AST-10).
 
 What it returns, given the most its module can hold, is no longer than the assistant keeps of a result: the assistant
 cuts a longer one, and what stands past the cut is lost, without the model being able to ask for it.
@@ -62,6 +62,8 @@ def assert_never_repeats_arguments(
     try:
         value = tool.run(ctx, tool.input.model_validate(given))
         returned = value.model_dump_json() if isinstance(value, BaseModel) else str(value)
+        if tool.documents is not None:
+            returned += "\n" + "\n".join(tool.documents(value))
     except DomainError as error:
         returned = error.public_message
     assert MARKER not in unquote(returned).casefold(), f"{tool.name} repeats an argument: {returned[:500]}"

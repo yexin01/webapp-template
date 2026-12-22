@@ -2433,6 +2433,11 @@ export interface components {
         ToolFinishedEvent: {
             /** Call Id */
             call_id: string;
+            /**
+             * Documents
+             * @description Titles of the documents the tool's result came from.
+             */
+            documents: string[];
             /** Ok */
             ok: boolean;
             /** Sources */
@@ -2455,6 +2460,11 @@ export interface components {
             arguments: string;
             /** Call Id */
             call_id: string;
+            /**
+             * Documents
+             * @description Titles of the documents the tool's result came from.
+             */
+            documents: string[];
             /** Label */
             label: string;
             /** Name */

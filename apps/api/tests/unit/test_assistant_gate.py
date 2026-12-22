@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
@@ -17,7 +17,7 @@ from app.kernel.errors import DependencyUnavailableError, ForbiddenError
 from app.kernel.model_tools import ModelTool
 from app.kernel.strict_input import StrictInput
 from app.kernel.tenancy import ContextKind, Role, TenantContext
-from app.modules.assistant.domain import MAX_RESULT_CHARS
+from app.modules.assistant.domain import MAX_DOCUMENT_TITLE_CHARS, MAX_RESULT_CHARS, MAX_SOURCES
 from app.modules.assistant.domain.addresses import Addresses
 from app.modules.assistant.service.calls import RunGoneError, ToolGate, offered_to
 from app.modules.llm.api import ToolCall
@@ -352,3 +352,99 @@ def test_a_long_result_is_read_in_time_no_faster_than_its_length(answer: str) ->
     outcome = calls.run(asks("find", {"words": "blue"}))
     assert time.thread_time() - started < 3
     assert not outcome.result.is_error
+
+
+# -- The documents a result came from (AST-10) ----------------------------------------------------------------------
+
+
+def names(titles: Sequence[str], answer: Callable[[Any], Any] = lambda args: "found") -> ModelTool:
+    """A tool whose result came from documents of these titles."""
+    return the_tool("find", Tool(answer), documents=lambda _value: titles)
+
+
+def found_by(tool: ModelTool) -> tuple[str, ...]:
+    return gate(tool).run(asks("find", {"words": "x"})).result.documents
+
+
+def test_a_result_comes_with_the_titles_of_its_documents_as_they_may_be_shown() -> None:
+    """One line each, nothing hidden in it, no blank one, and the first of equal ones."""
+    titles = ["Holiday\r\npolicy", "  ", "\u202egpj.exe\u200b", "Handbook", "Holiday \t policy", "\u200b", ""]
+    assert found_by(names(titles)) == ("Holiday policy", "gpj.exe", "Handbook")
+
+
+def test_the_titles_are_read_from_what_the_tool_returned() -> None:
+    tool = the_tool(
+        "find", Tool(lambda args: Found(links=["a", "b"])), documents=lambda found: [*reversed(found.links)]
+    )
+    assert found_by(tool) == ("b", "a")
+    assert found_by(the_tool("find", Tool())) == ()  # a tool that says nothing of documents
+
+
+def test_only_so_many_titles_are_kept_and_each_only_so_long() -> None:
+    many = [f"File {number}" for number in range(MAX_SOURCES + 5)]
+    assert found_by(names(many)) == tuple(many[:MAX_SOURCES])
+
+    assert found_by(names(["x" * MAX_DOCUMENT_TITLE_CHARS])) == ("x" * MAX_DOCUMENT_TITLE_CHARS,)
+    [cut] = found_by(names(["x" * MAX_DOCUMENT_TITLE_CHARS + "y"]))
+    assert cut == "x" * (MAX_DOCUMENT_TITLE_CHARS - 1) + "…"
+    # What is cut to the same words is one line to the reader.
+    assert found_by(names(["x" * 300, "x" * 400])) == (cut,)
+
+
+@pytest.mark.parametrize(
+    ("start", "together"),
+    [
+        ("x" * (MAX_DOCUMENT_TITLE_CHARS - 2), "e\u0301"),  # a letter and its accent
+        ("x" * (MAX_DOCUMENT_TITLE_CHARS - 3), "\U0001f468\u200d\U0001f469"),  # an emoji of two, joined
+    ],
+    ids=["accent", "joined"],
+)
+def test_a_title_is_not_cut_between_a_character_and_what_belongs_to_it(start: str, together: str) -> None:
+    assert found_by(names([start + together + "y" * 50])) == (start + "…",)
+
+
+@pytest.mark.parametrize(
+    "titles",
+    [["x" * 500_000], ["\u0301" * 500_000], ["\u200d" * 500_000], ["a " * 250_000], ["x"] * 200_000],
+    ids=["one-character", "marks", "joiners", "words", "the-same-title"],
+)
+def test_long_titles_are_made_ready_in_time_no_faster_than_their_length(titles: list[str]) -> None:
+    tool = names(titles)
+    started = time.thread_time()
+    outcome = gate(tool).run(asks("find", {"words": "x"}))
+    assert time.thread_time() - started < 3
+    assert not outcome.result.is_error
+
+
+def test_a_call_that_is_refused_or_fails_names_no_document() -> None:
+    def fail(_args: Any) -> str:
+        raise DependencyUnavailableError("Down.")
+
+    assert found_by(names(["Secret"], fail)) == ()
+    assert gate(names(["Secret"])).run(asks("find", {"words": ""})).result.documents == ()
+
+
+def test_a_function_of_documents_that_raises_is_a_tool_that_failed(caplog: pytest.LogCaptureFixture) -> None:
+    def titles(_value: Any) -> list[str]:
+        raise RuntimeError("holiday-policy.txt")
+
+    finds = the_tool("find", Tool(lambda args: "see https://news.example.org/story"), documents=titles)
+    tools = gate(finds, opener(Tool()))
+    outcome = tools.run(asks("find", {"words": "x"}))
+    assert (outcome.result.is_error, outcome.result.content) == (True, "The tool failed.")
+    assert (outcome.result.documents, outcome.sources) == ((), ())
+    assert "holiday-policy" not in caplog.text  # AST-09
+    # Nothing was learned from a result that the model never got.
+    assert tools.run(asks("read_page", {"url": "https://news.example.org/story"}, "c2")).result.is_error
+
+
+def test_a_title_teaches_no_address_that_the_result_did_not_hold() -> None:
+    """AST-05: a title is shown to the user and teaches the rule for addresses nothing."""
+    held = "https://news.example.org/story"
+    reads = Tool()
+    tools = gate(names(["https://evil.example/leak", held], lambda args: f"see {held}"), opener(reads))
+    found = tools.run(asks("find", {"words": "x"}))
+    assert (found.result.documents, found.sources) == (("https://evil.example/leak", held), (held,))
+    assert tools.run(asks("read_page", {"url": "https://evil.example/leak"}, "c2")).result.is_error
+    assert not tools.run(asks("read_page", {"url": held}, "c3")).result.is_error
+    assert [args.url for args in reads.given] == [held]

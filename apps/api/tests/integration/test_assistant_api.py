@@ -1,4 +1,4 @@
-"""Conversations with the assistant and the answers it streams, through the HTTP API (design §9, AST-01 to AST-09).
+"""Conversations with the assistant and the answers it streams, through the HTTP API (design §9, AST-01 to AST-10).
 
 The model's answers are written by each test (``tests/llm_fakes.py``), and every streamed response is checked against
 the OpenAPI document like any other (tests/openapi_contract.py).
@@ -144,6 +144,20 @@ def page_reader(pages: dict[str, str], opened: list[str]) -> ModelTool:
 
 class NoArguments(StrictInput):
     pass
+
+
+def document_finder(*titles: str) -> ModelTool:
+    """A tool whose result came from documents of these titles."""
+    return ModelTool(
+        name="find_documents",
+        label="Find documents",
+        description="Passages of documents.",
+        input=NoArguments,
+        requirement=PROJECT_READ,
+        run=lambda _ctx, _args: "found",
+        documents=lambda _value: titles,
+        untrusted=True,
+    )
 
 
 def results_sent(request: ChatRequest) -> list[ToolResult]:
@@ -303,7 +317,13 @@ def test_the_models_calls_are_run_for_the_caller_and_their_results_handed_back(
         "list_projects",
         '{"limit": 2}',
     )
-    assert finished == {"type": "tool_finished", "call_id": started["call_id"], "ok": True, "sources": []}
+    assert finished == {
+        "type": "tool_finished",
+        "call_id": started["call_id"],
+        "ok": True,
+        "sources": [],
+        "documents": [],
+    }
     [result] = results_sent(model.requests[1])
     assert "Alpha" in result.content
     assert "Not alice's" not in result.content
@@ -313,6 +333,47 @@ def test_the_models_calls_are_run_for_the_caller_and_their_results_handed_back(
     assert [part["type"] for part in stored["parts"]] == ["text", "tool", "text"]
     assert stored["parts"][1]["ok"] is True
     assert stored["usage"]["input_tokens"] == 20
+
+
+def test_the_documents_a_tools_result_came_from_are_streamed_and_stored(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """AST-10: each call's own, and none for a tool that names none."""
+    both = calls(call("find_documents"), call("current_time", call_id="call-2"))
+    harness, model = harness_with(make_harness, both, says("done"))
+    add_tool(harness, document_finder("Holiday\npolicy", "Handbook"))
+    conversation = start(harness)
+
+    events = events_of(post(harness, conversation))
+
+    named = [["Holiday policy", "Handbook"], []]
+    assert [event["documents"] for event in events if event["type"] == "tool_finished"] == named
+    [_, stored] = messages(harness, conversation)
+    for answer in (events[-1]["message"], stored):
+        assert [part["documents"] for part in answer["parts"] if part["type"] == "tool"] == named
+    # For the user, not for the model.
+    assert "Handbook" not in json.dumps([result.content for result in results_sent(model.requests[1])])
+
+
+def test_an_answer_stored_before_documents_were_kept_reads_with_none(make_harness: Callable[..., Harness]) -> None:
+    """AST-10: the column holds what an earlier version wrote."""
+    harness, _ = harness_with(make_harness, calls(call("current_time")), says("done"))
+    conversation = start(harness)
+    events_of(post(harness, conversation))
+    superuser_query(
+        harness.database_url,
+        "UPDATE app.assistant_messages SET parts = (SELECT jsonb_agg(part - 'documents' ORDER BY at) "
+        "FROM jsonb_array_elements(parts) WITH ORDINALITY AS kept(part, at)) WHERE role = 'assistant'",
+    )
+    [(parts,)] = superuser_query(
+        harness.database_url, "SELECT parts FROM app.assistant_messages WHERE role = 'assistant'"
+    )
+    assert [part["type"] for part in parts] == ["call", "result", "text"]
+    assert not any("documents" in part for part in parts)
+
+    [_, answer] = messages(harness, conversation)
+
+    assert [part["documents"] for part in answer["parts"] if part["type"] == "tool"] == [[]]
 
 
 def test_a_second_question_sends_the_first_turn_with_its_calls_and_results(
@@ -896,12 +957,13 @@ def test_no_log_line_holds_what_was_asked_answered_or_passed_to_a_tool(
         calls(call("read_page", {"url": "https://docs.example.com/private-path"})),
         says("secret-answer"),
     )
-    add_tool(harness, page_reader({"https://docs.example.com/private-path": "secret-page"}, []))
+    reader = page_reader({"https://docs.example.com/private-path": "secret-page"}, [])
+    add_tool(harness, replace(reader, documents=lambda _value: ["secret-title"]))
     with caplog.at_level(logging.DEBUG, logger="app"):
         events_of(post(harness, start(harness), "secret-question https://docs.example.com/private-path"))
     logged = "\n".join(f"{record.getMessage()} {record.__dict__}" for record in caplog.records)
     assert "assistant_run_ended" in logged
-    for private in ("secret-question", "secret-answer", "secret-page", "private-path"):
+    for private in ("secret-question", "secret-answer", "secret-page", "secret-title", "private-path"):
         assert private not in logged
 
 

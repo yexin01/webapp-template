@@ -15,6 +15,12 @@ Two declarations keep text from outside from steering what the assistant does:
 
 Tools only read. One that changes something needs the user's confirmation, which the assistant does not have.
 
+A tool whose result comes from documents says which, with ``documents``: from what ``run`` returned, their titles, best
+first, so that the user sees them with the answer (AST-10). They are plain text that someone else may have written, so
+whoever shows one shows it as text; the assistant cleans each and keeps only so many. They are not sent to the model
+again. A tool whose result has no document leaves ``documents`` out, and so does one that returns a list to choose from:
+a list is not where an answer came from.
+
 A tool's result never repeats an argument, in the message of an error either: "Nothing was found.", never "Nothing was
 found for <query>.". What a result contains, the assistant may let the model open, so an argument that came back would
 teach it an address the model composed (AST-05, T-29). ``tests/model_tool_rules.py`` checks a tool for it.
@@ -55,6 +61,7 @@ class ModelTool:
     run: Callable[[TenantContext, Any], BaseModel | str]
     untrusted: bool = False
     opens: str | None = None
+    documents: Callable[[Any], Sequence[str]] | None = None
 
 
 def model_tool_problems(tools: Sequence[ModelTool]) -> list[str]:
@@ -79,6 +86,8 @@ def model_tool_problems(tools: Sequence[ModelTool]) -> list[str]:
             field = tool.input.model_fields.get(tool.opens)
             if field is None or field.annotation is not str:
                 problems.append(f"{where}: opens names {tool.opens!r}, which is not a string argument of its input")
+        if tool.documents is not None and not callable(tool.documents):
+            problems.append(f"{where}: documents is a function of the result, not {tool.documents!r}")
         if tool.requirement is Access.OPERATOR:
             problems.append(f"{where}: operator operations are not offered to the assistant")
         elif not isinstance(tool.requirement, Permission | Access):

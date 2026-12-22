@@ -119,6 +119,12 @@
 .tool summary {
   cursor: pointer;
 }
+/* The documents a tool's result came from, under its line. A long title wraps (WCAG 1.4.10). */
+.documents {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
 .arguments {
   margin: 0.5rem 0;
 }
