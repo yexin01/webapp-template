@@ -411,6 +411,9 @@ def _within(deadline: float, look_up: Callable[[], list[str]]) -> list[str]:
         raise _OutOfTimeError from None
 
 
+_PIECE = 2_048  # bytes, which a socket that is ready takes at once on Linux and on macOS
+
+
 class _BoundedStream(httpcore.NetworkStream):
     """A connection on which no operation can outlast the deadline, however often a few bytes arrive (SCR-02)."""
 
@@ -422,7 +425,10 @@ class _BoundedStream(httpcore.NetworkStream):
         return self._stream.read(max_bytes, _left(self._deadline))
 
     def write(self, buffer: bytes, timeout: float | None = None) -> None:
-        self._stream.write(buffer, _left(self._deadline))
+        # In pieces: httpcore gives every part that a socket takes the whole timeout again, so a site that takes a
+        # large body a little at a time would hold it past the deadline.
+        for start in range(0, len(buffer), _PIECE):
+            self._stream.write(buffer[start : start + _PIECE], _left(self._deadline))
 
     def close(self) -> None:
         self._stream.close()
