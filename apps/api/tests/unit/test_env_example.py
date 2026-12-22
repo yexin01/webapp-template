@@ -41,6 +41,7 @@ PACKS = (
     "posthog",  # pack:posthog
     "resend",  # pack:resend
     "llm",  # pack:llm
+    "websearch",  # pack:websearch
     "mcp",  # pack:mcp
     "assistant",  # pack:assistant
 )

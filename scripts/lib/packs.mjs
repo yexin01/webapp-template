@@ -222,8 +222,16 @@ export const PACKS = [
     owns: [
       "apps/api/app/modules/llm/",
       "apps/api/tests/llm_fakes.py",
+      "apps/api/tests/llm_stubs.py",
+      "apps/api/tests/unit/test_chat_model_contract.py",
       "apps/api/tests/unit/test_language_model.py",
       "apps/api/tests/unit/test_llm_adapters.py",
+      "apps/api/tests/unit/test_llm_anthropic.py",
+      "apps/api/tests/unit/test_llm_gemini.py",
+      "apps/api/tests/unit/test_llm_http.py",
+      "apps/api/tests/unit/test_llm_mistral.py",
+      "apps/api/tests/unit/test_llm_openai.py",
+      "apps/api/tests/unit/test_llm_openai_compatible.py",
       "apps/api/tests/unit/test_llm_service.py",
       "apps/api/tests/unit/test_llm_settings.py",
       "apps/api/tests/integration/test_llm_access.py",
@@ -269,6 +277,26 @@ export const PACKS = [
     // server), PostHog's `capture_webmcp`, and not "agent tooling" or a coding agent's.
     identifiers:
       /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_tools\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
+  }),
+  pack({
+    name: "websearch",
+    aliases: ["search", "web-search"],
+    job: "Search the web",
+    provider: "Tavily, Brave or Exa",
+    keys: "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
+    owns: [
+      "apps/api/app/modules/websearch/",
+      "apps/api/tests/*/test_websearch_*.py",
+      "apps/web/src/features/websearch/",
+      "apps/web/src/app/web-search/",
+      "docs/features/websearch.md",
+    ],
+    // Every case runs with WEBSEARCH_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["WEBSEARCH_MODE"] }],
+    // The pack's own names, in any spelling, and its providers by name. Never "search" or "search the web" alone, which
+    // other features and the specification's prose use.
+    // "exa" but not the first half of a broken "exa mple", which tests of addresses write.
+    identifiers: /web[ _-]?search|tavily|\bbrave(?:search)?\b|\bexa(?:search)?\b(?![\s\\]t?mple)|\bMockSearch\b/i,
   }),
   pack({
     name: "assistant",

@@ -10,6 +10,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 - **Sentry** error monitoring <!-- pack:sentry -->
 - a provider-agnostic **LLM** connectivity check <!-- pack:llm -->
 - an **assistant**: a chat that answers from what you may read, with read-only tools <!-- pack:assistant -->
+- **Web search** through Tavily, Brave or Exa <!-- pack:websearch -->
 - **in-app notifications**: a bell, a list and the user's own switches <!-- pack:notifications -->
 
 It is secure by default: every API operation is authorized on the server, and tenants are isolated by the database as well as the application.
@@ -58,6 +59,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `resend` | `email` | Transactional email | Resend | - | The email module: its port, the Resend adapter, the mock and the check | `RESEND_API_KEY`, `EMAIL_FROM` |
 | `llm` | | LLM connectivity check | Anthropic or OpenAI | - | The llm module and its dashboard card | `LLM_PROVIDER`, `LLM_API_KEY` |
 | `mcp` | `agents` | Read-only access for AI agents | MCP with Clerk OAuth | - | The mcp module, Clerk access-token verification, and the agent tools of the modules and of the module generator | `MCP_ENABLED` (Clerk OAuth, no new account) |
+| `websearch` | `search`, `web-search` | Search the web | Tavily, Brave or Exa | - | The websearch module (its port, the three adapters and the mock), the `/web-search` page, the `web_search` tool and the check | `WEBSEARCH_PROVIDER`, `WEBSEARCH_API_KEY` |
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
 | `notifications` | `inbox` | Notifications inside the app: a bell, a list, preferences | None: the app's own database | - | The notifications module and its `prune-notifications` job; the header bell and `/notifications`; the tables; the adapter of the kernel's `Notifier` port ([guide](docs/features/notifications.md)) | None |
 
@@ -167,6 +169,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
   - `llm`: the LLM connectivity check <!-- pack:llm -->
   - `assistant`: the chat, its conversations and the tools its model may call <!-- pack:assistant -->
+  - `websearch`: web search through Tavily, Brave or Exa <!-- pack:websearch -->
   - `notifications`: what a module tells a user inside the app <!-- pack:notifications -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.

@@ -52,6 +52,7 @@ from app.modules.email.module import describe as describe_email  # pack:resend
 from app.modules.identity.module import clerk_not_configured
 from app.modules.identity.module import describe as describe_identity
 from app.modules.llm.module import describe as describe_llm  # pack:llm
+from app.modules.websearch.module import describe as describe_websearch  # pack:websearch
 from app.settings import Settings, load_settings
 
 # One user for every command-line run: no row in the database, no account at any provider.
@@ -129,6 +130,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_billing(settings),  # pack:stripe
         describe_email(settings),  # pack:resend
         describe_llm(settings),  # pack:llm
+        describe_websearch(settings),  # pack:websearch
         describe_analytics(settings),  # pack:posthog
         describe_error_reporting(settings),  # pack:sentry
     ]
@@ -322,6 +324,16 @@ def manual_steps(
     elif mode(IntegrationKey.LLM) is not None:
         steps.append("LLM provider: set a spending limit at the provider (not checkable by API).")
     # pack:llm:end
+    # pack:websearch:start
+    if mode(IntegrationKey.WEB_SEARCH) is IntegrationMode.MOCK:
+        steps.append(
+            "Web search (optional): get an API key from Tavily (https://tavily.com), Brave "
+            "(https://api-dashboard.search.brave.com) or Exa (https://exa.ai), then set WEBSEARCH_MODE=sandbox, "
+            "WEBSEARCH_PROVIDER and WEBSEARCH_API_KEY in .env (docs/features/websearch.md)."
+        )
+    elif mode(IntegrationKey.WEB_SEARCH) in (IntegrationMode.SANDBOX, IntegrationMode.LIVE):
+        steps.append("Web search: set a usage limit at the provider (not checkable by API).")
+    # pack:websearch:end
     # pack:resend:start
     email_mode = mode(IntegrationKey.EMAIL)
     if email_mode is IntegrationMode.MOCK:

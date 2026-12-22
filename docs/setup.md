@@ -39,6 +39,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S10 | Create the Sentry project(s); copy the DSNs; enable "Prevent storing of IP addresses" | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` | [Sentry](#sentry) | <!-- pack:sentry -->
 | S11 | Set `LLM_MODE=disabled`, or create a provider key with a spending limit | `LLM_*` | [LLM provider](#llm-provider) | <!-- pack:llm -->
 | S13 | Optional: create a Resend account, verify your sending domain, and create an API key | `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_MODE=sandbox` | [Resend](#resend) | <!-- pack:resend -->
+| S14 | Optional: create a search provider key (Tavily, Brave or Exa) with a spending limit | `WEBSEARCH_API_KEY`, `WEBSEARCH_PROVIDER`, `WEBSEARCH_MODE=sandbox` | [Web search](#web-search) | <!-- pack:websearch -->
 
 ### Needed to deploy
 
@@ -371,6 +372,15 @@ Transactional email, optional. The template sends no product email of its own: t
 3. Check: `pnpm check:setup` reads the domain and sends nothing; the Resend row is Passed when the domain is verified for sending. **(A3)** `pnpm check:setup --send-test-events` also sends one email to `delivered@resend.dev`, which reaches no person, and so does the Resend check on `/integrations`. The reference it shows is Resend's ID of the email, which is listed under **Emails** in the Resend dashboard.
 
 <!-- pack:resend:end -->
+<!-- pack:websearch:start -->
+### Web search
+
+Optional: without it, `WEBSEARCH_MODE=mock` answers with made-up results.
+
+1. **[YOU S14]** Create an account and an API key at one of [Tavily](https://docs.tavily.com), [Brave](https://api-dashboard.search.brave.com) or [Exa](https://exa.ai/docs), and **set a spending limit there**. Then set `WEBSEARCH_PROVIDER` (`tavily`, `brave` or `exa`), `WEBSEARCH_API_KEY` and `WEBSEARCH_MODE=sandbox` in `.env`.
+2. Check: `pnpm check:setup` searches for the word `example` once, which costs one search. Then search on `/web-search`. The provider receives every query ([features/websearch.md](features/websearch.md)).
+
+<!-- pack:websearch:end -->
 ### You are done with Part 2 when
 
 **(A3)** this command

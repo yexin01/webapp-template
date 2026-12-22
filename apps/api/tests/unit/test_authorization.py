@@ -27,6 +27,7 @@ from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE  # pack:s
 from app.modules.identity.domain import is_valid_external_org_id, role_from_external
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ
+from app.modules.websearch.domain import WEB_SEARCH_RUN  # pack:websearch
 
 USER = uuid.uuid4()
 ORG = uuid.uuid4()
@@ -37,6 +38,7 @@ ALL = (
     BILLING_MANAGE,  # pack:stripe
     PRO_FEATURE_USE,  # pack:stripe
     LLM_CHECK,  # pack:llm
+    WEB_SEARCH_RUN,  # pack:websearch
 )
 
 

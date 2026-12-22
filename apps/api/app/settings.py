@@ -31,6 +31,11 @@ from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET
 from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
 from app.modules.mcp.settings import McpSettings, mcp_problems  # pack:mcp
+from app.modules.websearch.settings import (  # pack:websearch
+    WebSearchSettings,  # pack:websearch
+    websearch_problems,  # pack:websearch
+    websearch_reservations,  # pack:websearch
+)  # pack:websearch
 
 # The fewest request threads that must stay free for threads waiting for a database connection.
 MIN_WAITER_PLACES = 8
@@ -44,6 +49,7 @@ class Settings(
     BillingSettings,  # pack:stripe
     EmailSettings,  # pack:resend
     LLMSettings,  # pack:llm
+    WebSearchSettings,  # pack:websearch
     AssistantSettings,  # pack:assistant
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
@@ -59,6 +65,7 @@ class Settings(
             *billing_problems(self, self),  # pack:stripe
             *email_problems(self, self),  # pack:resend
             *llm_problems(self, self),  # pack:llm
+            *websearch_problems(self, self),  # pack:websearch
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
             *thread_budget_problems(self),
         ]
@@ -78,6 +85,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *billing_reservations(s, s),  # pack:stripe
         *identity_reservations(s),
         *email_reservations(s),  # pack:resend
+        *websearch_reservations(s),  # pack:websearch
         *assistant_reservations(s),  # pack:assistant
     ]
 

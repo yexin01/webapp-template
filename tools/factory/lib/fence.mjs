@@ -42,6 +42,8 @@ const TEMPORARY = "/private/tmp";
 const HIDDEN = ["/Users", "/Volumes", "/private/tmp", "/private/var/tmp", "/private/var/folders", "/private/var/mail", "/private/var/spool", "/Library/Keychains", "/opt/homebrew/var", "/usr/local/var"];
 /** The programs that a configured command is expected to need; one that is installed in a hidden folder is made readable with the folder it is installed in. */
 const TOOLS = ["node", "npm", "npx", "corepack", "pnpm", "yarn", "bun", "deno", "uv", "uvx", "python3", "git", "make", "cargo", "rustc", "go", "gitleaks"];
+/** The folders of a home in which many programs keep their files, sign-ins among them: a tool installed around one does not make it readable. */
+const SHARED_IN_HOME = [[".local", "share"], [".config"], ["Library", "Application Support"]];
 /** The variables of the CLI's own environment that a command in the fence gets: how text and terminals are, and who and where it runs. */
 const PASSED = ["LANG", "LANGUAGE", "TERM", "COLORTERM", "NO_COLOR", "FORCE_COLOR", "TZ", "USER", "LOGNAME", "CI"];
 /**
@@ -183,9 +185,15 @@ function onPath(name, searchPath) {
  * The PATH a command in the fence gets, and what it must read for it: `{path, read}`. The folders of `searchPath` that
  * are not hidden stay. Of those that are (a version manager's, in the owner's home), one stays when it is where a
  * tool of TOOLS is found, and the tool is made readable: the link there, and the folder it is installed in (the one
- * that has its `bin`), unless that folder holds the owner's home or the data directory.
+ * that has its `bin`), such as a version manager's folder for one version. That folder is not when others keep files
+ * in it too: when it holds the owner's home or the data directory, stands directly in the home (`~/.local`, where an
+ * installer puts `bin/uv` beside `share/`, or `~/.cargo`, which has a sign-in), or holds a folder of SHARED_IN_HOME.
+ * Then only the program itself is readable; a tool that needs more there names it in the configuration's `fence.read`.
  */
-function toolchain({ searchPath, hidden, keepOut }) {
+function toolchain({ searchPath, hidden, keepOut, ownerHome }) {
+  const owners = typeof ownerHome === "string" && path.isAbsolute(ownerHome) ? realPathOfNearest(ownerHome) : null;
+  const others = [...keepOut, ...(owners === null ? [] : SHARED_IN_HOME.map((parts) => path.join(owners, ...parts)))];
+  const isShared = (folder) => path.dirname(folder) === owners || others.some((other) => within(other, folder));
   const dirs = [...new Set((searchPath ?? "").split(path.delimiter).filter((dir) => path.isAbsolute(dir) && existsSync(dir)))];
   const isHidden = (target) => hidden.some((folder) => within(target, folder));
   const read = [];
@@ -198,7 +206,7 @@ function toolchain({ searchPath, hidden, keepOut }) {
     kept.add(path.dirname(link));
     const folder = path.dirname(real);
     const installed = path.basename(folder) === "bin" ? path.dirname(folder) : folder;
-    read.push(link, path.join(realpathSync(path.dirname(link)), tool), keepOut.some((folder_) => within(folder_, installed)) ? real : installed);
+    read.push(link, path.join(realpathSync(path.dirname(link)), tool), isShared(installed) ? real : installed);
   }
   return { path: dirs.filter((dir) => kept.has(dir)).join(path.delimiter), read };
 }
@@ -270,7 +278,7 @@ export async function openFence({ home, name, config, worktree, commandEnv, env 
   const write = [worktree, layout.agents, ownHome].map(realFolder);
 
   const hidden = alsoHidden({ home, env });
-  const tools = toolchain({ searchPath: env.PATH, hidden: [...HIDDEN, ...hidden], keepOut: hidden });
+  const tools = toolchain({ searchPath: env.PATH, hidden: [...HIDDEN, ...hidden], keepOut: hidden, ownerHome: env.HOME });
   const downloads = SHARED_DOWNLOADS.map(([variable, parts]) => [variable, path.join(env.HOME ?? "/nonexistent", ...parts)]).filter(([, dir]) => existsSync(dir));
   const read = [...tools.read, ...downloads.map(([, dir]) => realpathSync(dir)), ...config.fence.read.map(realPathOfNearest)];
 
@@ -331,7 +339,7 @@ export function agentsGitEnv({ home, name, config, worktree, env }) {
   const inPlace = lstatSync(worktree, { throwIfNoEntry: false }) !== undefined;
   const write = [realFolder(layout.agents), inPlace ? realFolder(worktree) : path.join(realpathSync(path.dirname(worktree)), path.basename(worktree))];
   const hidden = alsoHidden({ home, env });
-  const tools = toolchain({ searchPath: env.PATH, hidden: [...HIDDEN, ...hidden], keepOut: hidden });
+  const tools = toolchain({ searchPath: env.PATH, hidden: [...HIDDEN, ...hidden], keepOut: hidden, ownerHome: env.HOME });
   const passed = Object.fromEntries(Object.entries(env).filter(([key]) => PASSED_TO_GIT.includes(key) || key.startsWith("LC_")));
   const own = { ...passed, PATH: tools.path, HOME: "/var/empty", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
   return confined(own, inSandbox(fenceProfile({ write, read: [...tools.read, realpathSync(layout.clone)], hidden })));
