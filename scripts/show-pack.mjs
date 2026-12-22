@@ -418,13 +418,18 @@ const dependencyLines = (npm, python) => [
   ...python.map((dependency) => `  ${dependency.file}: ${dependency.requirement ?? dependency.name}`),
 ];
 
-/** What the pack's files import and the project has already, without the pack's doing. */
-const importedLines = (core) => {
+/**
+ * What the pack's files import and the project has already, without the pack's doing. That is not all a copy into
+ * another codebase needs: the core files it takes import packages of their own, which the feature page lists.
+ */
+const importedLines = (core, page) => {
   const from = (dependency) => `  from ${dependency.pack ? `the pack ${dependency.pack}` : "the core"}:`;
-  return [
+  const lines = [
     ...core.npm.map((dependency) => `${from(dependency)} ${dependency.name}@${dependency.version}`),
     ...core.python.map((dependency) => `${from(dependency)} ${dependency.requirement ?? `${dependency.name} (no range of its own: it comes with another package)`}`),
   ];
+  const note = `  (by what the pack's own files import: a copy into another codebase needs all that the take block of ${page} lists)`;
+  return page && lines.length ? [...lines, note] : lines;
 };
 
 const jsonLines = (edits) => edits.map((edit) => `  ${edit.file}, at ${edit.at.join(".") || "the top"}:\n${indent(JSON.stringify(edit.entries, null, 2), "    ")}`);
@@ -444,7 +449,7 @@ export function renderText(info) {
     `Merge: the pack's parts of files that others share (${listed(info.merge)})`,
     ...section(`Regions of shared files (${info.regions.length}), without their marker lines`, info.regions.flatMap(regionLines)),
     ...section(`Settings (${ENV_FILE}; a region above may hold them too)`, info.env.flatMap(withComment)),
-    ...section("Dependencies", [...dependencyLines(info.npm, info.python), ...importedLines(info.core)]),
+    ...section("Dependencies", [...dependencyLines(info.npm, info.python), ...importedLines(info.core, info.docs)]),
     ...section("JSON entries", jsonLines(info.json)),
     ...section("Manifest entry", [`  ${info.manifest.note}`, indent(entryText(info.manifest.entry), "    ")]),
   ].join("\n");
@@ -458,7 +463,7 @@ export function renderSummary(info) {
     ...header(info),
     ...copied(info),
     ...section(`Settings (${ENV_FILE})`, short.env.map(settingLine)),
-    ...section("Dependencies", [...dependencyLines(info.npm, info.python), ...importedLines(info.core)]),
+    ...section("Dependencies", [...dependencyLines(info.npm, info.python), ...importedLines(info.core, info.docs)]),
     "",
     `Manifest entry: "${info.name}" in ${info.manifest.file}`,
     `  ${info.manifest.note}`,

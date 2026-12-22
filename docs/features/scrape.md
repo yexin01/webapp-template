@@ -123,11 +123,12 @@ The call blocks while the site answers. In a route, run it on threads of its own
 
 ## Take it elsewhere
 
-**In a new app**, keep it when you create the app: `pnpm init-template --with scrape`.
+**In a new app**, keep it when you create the app: `pnpm init-template --with scrape`. <!-- pack:template -->
 
-**In an app made from this template**, run `pnpm --silent pack:show scrape --summary` in a clone of this repository: it lists the files to copy and the lines of shared files to merge. An app made before the pack existed also needs the core's part, which the list leaves out because every app has it: `apps/api/app/kernel/infrastructure/public_http.py`, `app/kernel/web_address.py`, `app/kernel/text.py` (with `httpcore` and `idna`) and `tests/architecture/test_http_clients.py`.
+**In an app made from this template**, run `pnpm --silent pack:show scrape --summary` in a clone of this repository: it lists the files to copy and the lines of shared files to merge. An app made before the pack existed also needs the core's part, which the list leaves out because every app has it: `apps/api/app/kernel/infrastructure/public_http.py`, `app/kernel/web_address.py`, `app/kernel/text.py` (with `httpcore` and `idna`) and `tests/architecture/test_http_clients.py`. <!-- pack:template -->
 
-**In another codebase**, copy the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+**In another codebase**, copy the files of this list as they are, then write what the tables below name.
+[The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
 files:
@@ -196,11 +197,12 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/scrape/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key where Firecrawl needs one |
+| `modules/scrape/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key where Firecrawl needs one. Refuse a `SCRAPE_USER_AGENT` that is not printable ASCII beginning with a name of letters, `-` or `_`: that name is what a site's `robots.txt` is matched against |
 | `modules/scrape/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `http = PublicHttp(user_agent)`, `direct = DirectReader(http, Robots(http, product_token), max_bytes=…, timeout_seconds=…)` (or `FirecrawlReader(api_key=…, http=http, robots=…, timeout_seconds=…)` to read), `SiteReader(direct)` to list a site, then `ScrapeService(reader, lister, limiter, clock, pages_per_user_per_minute=…, pages_global_per_day=…, max_concurrent_pages=…)`. `MockReader(http)` is both in `mock`, `None` in `disabled`. Call `reader.close()` at shutdown |
-| `modules/scrape/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving a `TenantContext`, request models that inherit `StrictInput`, and `await OwnThreads(places).run(lambda: …)` around the call of the service |
-| The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
-| `tests/architecture/test_http_clients.py` (optional) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else, which is how every request to a named address stays behind `public_http.py`. Put your source folders and your files in the lists at its top |
+| `modules/scrape/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving a `TenantContext`, request models that inherit `StrictInput`, and `await OwnThreads(places).run(lambda: …)` around `service.read(ctx, url)` and `service.list_pages(ctx, url)` |
+| Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
+| The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
+| `tests/architecture/test_http_clients.py`, with an empty `tests/architecture/__init__.py` (optional; without that file: `No module named 'app'`) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else, which is how every request to a named address stays behind `public_http.py`. Put your source folders and your files in the lists at its top |
 | `modules/scrape/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
 | `modules/scrape/tools.py` (test: `tests/unit/test_scrape_model_tools.py`) | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete both if no model calls tools | <!-- pack:assistant -->
 
@@ -209,6 +211,7 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `tests/integration/test_scrape_routes.py` | The app harness and the database | `401` without a session, `422` for a body without an address, `400` for an address of your network, `429` past each limit, `503` when reading is off |
+| `features/scrape/scrape-panel.test.tsx` | The template's web kit | A page's markup is shown as characters; only a web address becomes a link, which says where it goes |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). The row about `httpx` and `httpcore` matters most here: below `WARNING` they write the hosts your users asked for. Nothing is stored, so there is no table.
 
@@ -216,7 +219,7 @@ The web part is under `apps/web/src/`:
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `features/scrape/index.ts`, `features/scrape/scrape-panel.tsx` and its `.test.tsx` | React; `useApi`, `useAction`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `ApiError`, `ErrorState` and the generated types | Your fetch call and your form. Keep the rules: a page's text is text, and only an `http(s)` address becomes a link |
+| `features/scrape/index.ts`, `features/scrape/scrape-panel.tsx` | React; `useApi`, `useAction`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `ApiError`, `ErrorState` and the generated types | Your fetch call and your form. Keep the rules: a page's text is text, and only a web address (`http` or `https`) becomes a link |
 | `features/scrape/scrape.module.css` | CSS modules and the shared classes (`card`, `stack`, `inline-form`, `notice`) | Your own styles |
 | `app/scrape/page.tsx` | The Next.js App Router | A route that renders the panel |
 | `scrapePage` and `listSitePages` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `POST` to your routes |

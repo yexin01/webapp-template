@@ -367,7 +367,9 @@ def test_the_stores_errors_become_the_kernels_without_keys_or_addresses(
     stub.faults.append(fault)
     with caplog.at_level(logging.DEBUG), pytest.raises(error) as raised:
         store(stub).read(KEY, limit=100)
-    logged = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records if r.name.startswith("app."))
+    # By the adapter's own name, which a copy that renames the package keeps right.
+    logged = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records if r.name == S3FileStore.__module__)
+    assert logged, "the refusal is logged: without a record the lines below would hold of anything"
     for secret in (KEY, stub.url, "secret content", SECRET_KEY, "X-Amz-Signature"):
         assert secret not in logged
         assert secret not in str(raised.value)
@@ -418,3 +420,10 @@ def test_an_endpoint_with_a_path_keeps_it_in_the_signed_path(stub: S3Stub) -> No
     files = store(stub, endpoint=f"{stub.url}/storage/v1/s3")
     signed = files.upload_url(SOURCE, media_type="text/plain", size=1, expires_in=60)
     assert urlsplit(signed.url).path == f"/storage/v1/s3/{BUCKET}/{SOURCE}"
+
+
+@pytest.mark.parametrize("endpoint", ["http://files.example.com", "http://10.0.0.2:9000"])
+def test_the_store_sends_nothing_in_the_clear_to_another_machine(stub: S3Stub, endpoint: str) -> None:
+    """The settings of an application refuse such an endpoint; the adapter refuses it too, for one that has its own."""
+    with pytest.raises(ValueError, match="https"):
+        store(stub, endpoint=endpoint)

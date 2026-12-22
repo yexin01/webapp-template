@@ -1,0 +1,191 @@
+"""The Python a feature guide shows is run as it stands: a name, an argument or a method that the code does not have
+fails here, and so does a bound that is shown and not applied.
+
+A block is fenced ```` ```python <label> ````. Only this repository runs them, as it runs the lists of
+``test_feature_guides.py``."""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import BaseModel
+
+from app.kernel.errors import BudgetExceededError, NotFoundError, RateLimitedError
+from app.modules.llm.api import Caller, ChatRequest, ContextTooLongError, Message
+from tests.frozen_clock import FrozenClock
+from tests.llm_stubs import KEY, MODEL, Answer, AnthropicDialect, Reply, provider_stub
+
+DOCS = Path(__file__).resolve().parents[4] / "docs" / "features"
+
+
+def shown(document: str, label: str) -> dict[str, Any]:
+    """What the one block ```` ```python <label> ```` of the guide defines, run as it stands."""
+    found = re.findall(rf"^```python {label}\n(.*?)^```$", (DOCS / document).read_text(), re.M | re.S)
+    assert len(found) == 1, f"{document} has {len(found)} blocks ```python {label}"
+    namespace: dict[str, Any] = {"__name__": f"{label}_of_the_guide"}
+    exec(compile(found[0], f"docs/features/{document}", "exec"), namespace)  # noqa: S102 - our own document
+    return namespace
+
+
+# --------------------------------------------------------------------------------------------- llm.md, the wiring
+
+
+class _Counts:
+    """What ``PgUsageRepository`` is asked, kept in memory. ``used`` is the caller's tokens of today and everyone's."""
+
+    def __init__(self) -> None:
+        self.added: list[tuple[str, str]] = []
+        self.used = (0, 0)
+
+    def add(self, day: date, caller: Caller, provider: str, model: str, usage: object) -> None:
+        self.added.append((provider, model))
+
+    def tokens(self, day: date, user_id: uuid.UUID) -> tuple[int, int]:
+        return self.used
+
+    def prune(self, before: date, limit: int) -> int:
+        return 0
+
+
+class _Transactions:
+    def __init__(self, repo: _Counts) -> None:
+        self.repo = repo
+
+    @contextmanager
+    def as_system(self) -> Iterator[_Transactions]:
+        yield self
+
+
+class _Limiter:
+    def __init__(self) -> None:
+        self.hits: list[tuple[str, int, int]] = []
+        self.full = False
+
+    def hit(self, bucket: str, limit: int, window_seconds: int) -> None:
+        self.hits.append((bucket, limit, window_seconds))
+        if self.full:
+            raise RateLimitedError(retry_after_seconds=1)
+
+
+def _asking(characters: int) -> ChatRequest:
+    return ChatRequest((Message.user("x" * characters),))
+
+
+def test_the_wiring_that_llm_md_shows_bounds_what_a_call_costs() -> None:
+    build = shown("llm.md", "wiring")["build_llm"]
+    counts, limiter, dialect = _Counts(), _Limiter(), AnthropicDialect()
+    caller = Caller(uuid.uuid4(), None, "test")
+    vectors = Reply(body={"data": [{"index": 0, "embedding": [1.0]}], "usage": {"prompt_tokens": 7}})
+    answered = dialect.reply(Answer("Hello"), stream=False)
+    streamed = dialect.reply(Answer("Hello"), stream=True)
+
+    with provider_stub(answered, streamed) as chat, provider_stub(vectors) as embedded:
+        language_model, embeddings, meter, close = build(
+            _Transactions(counts),
+            FrozenClock(),
+            limiter,
+            api_key=KEY,
+            model=MODEL,
+            embedding_key="another-key",
+            embedding_model=MODEL,
+            base_url=chat.url,
+            embedding_base_url=embedded.url,
+        )
+
+        assert language_model.generate(caller, _asking(10)).text == "Hello"
+        assert chat.requests[0].json()["max_tokens"] == 8192
+        assert limiter.hits == [(f"llm:calls:{caller.user_id}", 60, 60)]
+        assert len(embeddings.embed_documents(caller, ["a"])) == 1
+        assert embedded.requests[0].headers["authorization"] == "Bearer another-key"
+        assert [model for _, model in counts.added] == [MODEL, MODEL]
+
+        # What is too long never leaves.
+        with pytest.raises(ContextTooLongError):
+            language_model.generate(caller, _asking(400_001))
+        with pytest.raises(ContextTooLongError):
+            embeddings.embed_documents(caller, ["x" * 400_001])
+
+        # Neither does a call past a person's day, everybody's day, or the calls of a minute.
+        for used in ((500_000, 0), (0, 5_000_000)):
+            counts.used = used
+            with pytest.raises(BudgetExceededError):
+                language_model.generate(caller, _asking(10))
+            with pytest.raises(BudgetExceededError):
+                embeddings.embed_documents(caller, ["a"])
+        counts.used = (499_999, 4_999_999)
+        limiter.full = True
+        with pytest.raises(RateLimitedError):
+            language_model.generate(caller, _asking(10))
+        limiter.full = False
+        assert (len(chat.requests), len(embedded.requests)) == (1, 1)
+
+        # Eight calls in flight, answers and batches of embeddings together.
+        counts.used = (0, 0)
+        open_streams = [language_model.stream(caller, _asking(10)) for _ in range(8)]
+        with pytest.raises(RateLimitedError):
+            language_model.generate(caller, _asking(10))
+        with pytest.raises(RateLimitedError):
+            embeddings.embed_documents(caller, ["a"])
+        for stream in open_streams:
+            stream.close()
+        assert len(embeddings.embed_documents(caller, ["a"])) == 1
+
+        assert meter.prune(60) == 0  # once a day
+        close()
+
+
+# --------------------------------------------------------------------------------------- README.md, the error handlers
+
+
+class _Body(BaseModel):
+    count: int
+
+
+def test_the_handlers_that_the_index_shows_answer_refusals_and_repeat_nothing_sent() -> None:
+    answer_errors = shown("README.md", "errors")["answer_errors"]
+    app = FastAPI()
+    answer_errors(app)
+
+    @app.get("/missing")
+    def missing() -> None:
+        raise NotFoundError()
+
+    @app.get("/busy")
+    def busy() -> None:
+        raise RateLimitedError(retry_after_seconds=7)
+
+    @app.post("/body")
+    def body(sent: _Body) -> None:
+        return None
+
+    client = TestClient(app)
+    refused = client.get("/missing")
+    assert (refused.status_code, refused.json()) == (
+        404,
+        {"code": "NOT_FOUND", "detail": "The requested resource was not found."},
+    )
+    assert "retry-after" not in refused.headers
+    waiting = client.get("/busy")
+    assert (waiting.status_code, waiting.json()["code"], waiting.headers["retry-after"]) == (429, "RATE_LIMITED", "7")
+    invalid = client.post("/body", json={"count": "a secret that was typed"})
+    assert invalid.status_code == 422
+    assert invalid.json() == {
+        "code": "VALIDATION_FAILED",
+        "errors": [
+            {
+                "loc": ["body", "count"],
+                "msg": "Input should be a valid integer, unable to parse string as an integer",
+                "type": "int_parsing",
+            }
+        ],
+    }
+    assert "secret" not in invalid.text
