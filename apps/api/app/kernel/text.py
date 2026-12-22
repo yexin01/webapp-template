@@ -4,8 +4,8 @@ file, a name somebody typed.
 Some characters show nothing, or reorder what stands around them. With them, a text holds more than the person who
 checks it sees: instructions for the model that reads it next, or data on its way out. ``visible`` takes them out.
 
-It does not make a text safe to follow. Instructions in plain words are still there: what a tool returns is data to
-the model, never an order, and what the model may do with it is limited elsewhere (``app.kernel.model_tools``).
+It does not make a text safe to follow. Instructions in plain words are still there: such a text is data to the model
+that reads it, never an order, and what the model may do is limited where it is called.
 """
 
 from __future__ import annotations
