@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
@@ -10,7 +11,6 @@ from pydantic import BaseModel, Field, SecretStr
 
 from app.kernel.infrastructure.config import AppEnv, CoreSettings, Mode, mode_problems, secret
 from app.kernel.infrastructure.reservations import Reservation
-from app.modules.llm.domain import is_loopback
 
 
 class LLMProviderName(StrEnum):
@@ -186,7 +186,16 @@ def _is_provider_address(url: str, app_env: AppEnv) -> bool:
         return False
     if parts.scheme == "https":
         return True
-    return parts.scheme == "http" and app_env in (AppEnv.LOCAL, AppEnv.TEST) and is_loopback(host)
+    return parts.scheme == "http" and app_env in (AppEnv.LOCAL, AppEnv.TEST) and _is_loopback(host)
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:  # a name: what it resolves to is not asked
+        return False
 
 
 def llm_reservations(s: LLMSettings) -> list[Reservation]:

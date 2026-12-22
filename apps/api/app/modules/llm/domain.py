@@ -6,7 +6,6 @@ works with any provider and changes provider by a setting.
 
 from __future__ import annotations
 
-import ipaddress
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -26,16 +25,6 @@ NOT_CONFIGURED = "not_configured"
 # Every vector the application keeps has this many numbers and length 1 (LLM-14), whatever model made it: the column
 # that holds it has one size, and the model named beside it says which vectors may be compared.
 EMBEDDING_DIMENSIONS = 1024
-
-
-def is_loopback(host: str) -> bool:
-    """Whether ``host`` is this machine: the only one a key or a user's words may be sent to without TLS."""
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:  # a name: what it resolves to is not asked
-        return False
 
 
 @dataclass(frozen=True, slots=True)
