@@ -223,7 +223,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        selection: [core, no-stripe, no-sentry, no-posthog, no-resend, no-llm, no-files, no-rag, no-mcp, no-assistant, readme-example]
+        selection: [core, no-stripe, no-sentry, no-posthog, no-resend, no-llm, no-files, no-scrape, no-rag, no-mcp, no-assistant, readme-example]
     services:
       postgres:
         # As the api job's: keep in step with docker-compose.yml.

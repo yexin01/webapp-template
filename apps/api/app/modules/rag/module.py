@@ -65,7 +65,7 @@ def build_rag(
         ),
     ]
     # pack:scrape:start
-    routers.append(build_page_router(service, auth, write_limit, OwnThreads(settings.rag_max_concurrent_pages)))
+    routers.append(build_page_router(service, auth, OwnThreads(settings.rag_max_concurrent_pages)))
     # pack:scrape:end
     contribution = Contribution(
         routers=routers,

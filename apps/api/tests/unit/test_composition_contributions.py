@@ -46,6 +46,7 @@ from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ, ProjectCreated
 from app.modules.projects.module import build_projects
 from app.modules.rag.domain import KNOWLEDGE_ADD, KNOWLEDGE_DELETE, KNOWLEDGE_READ  # pack:rag
+from app.modules.scrape.domain import SCRAPE_RUN  # pack:scrape
 from app.settings import Settings
 from tests.conftest import make_settings
 
@@ -303,6 +304,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "projects",
             "llm",  # pack:llm
             "rag",  # pack:rag
+            "scrape",  # pack:scrape
         } <= owners.keys()
         assert owners.keys().isdisjoint({"settings", "kernel", "closers"})
         # Every field holds a module but the platform's own, which the refusal of a field with no module skips.
@@ -526,6 +528,7 @@ BUILDERS = [
     "build_email",  # pack:resend
     "build_files",  # pack:files
     "build_projects",
+    "build_scrape",  # pack:scrape
     "build_llm",  # pack:llm
     "build_rag",  # pack:rag
 ]
@@ -1201,6 +1204,7 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         FILE_CREATE,
         FILE_DELETE,
         # pack:files:end
+        SCRAPE_RUN,  # pack:scrape
         # pack:rag:start
         KNOWLEDGE_READ,
         KNOWLEDGE_ADD,

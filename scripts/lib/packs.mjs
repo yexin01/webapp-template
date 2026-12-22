@@ -276,6 +276,28 @@ export const PACKS = [
       /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b/i,
   }),
   pack({
+    name: "scrape",
+    aliases: ["scraping", "web-scraping"],
+    job: "Read a web page as Markdown",
+    provider: "The API's own fetcher, or Firecrawl",
+    keys: "SCRAPE_API_KEY (Firecrawl only)",
+    // The module and its adapters, the page /scrape, their tests and the feature's page. `public_http`, the one way to
+    // request an address somebody else named, and its tests are the kernel's: every app keeps them.
+    owns: [
+      "apps/api/app/modules/scrape/",
+      "apps/api/tests/unit/test_scrape_*.py",
+      "apps/api/tests/integration/test_scrape_routes.py",
+      "apps/web/src/features/scrape/",
+      "apps/web/src/app/scrape/",
+      "docs/features/scrape.md",
+    ],
+    // Every case runs with SCRAPE_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["SCRAPE_MODE"] }],
+    // Scraping by name, in any form of the word and in any name that starts with it (SCRAPE_MODE, ScrapeService,
+    // scrapePage), and the provider. Never a word that only ends like it (`skyscraper`) or plain `scrap`.
+    identifiers: /(?<![a-z])scrap(?:e|ing)|firecrawl/i,
+  }),
+  pack({
     name: "mcp",
     aliases: ["agents"],
     job: "Read-only access for AI agents",

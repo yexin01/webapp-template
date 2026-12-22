@@ -83,8 +83,8 @@ def parse_robots(content: bytes, product: str, *, truncated: bool = False) -> Ru
     everyones: list[_Rule] = []
     sitemaps: list[str] = []
     named = False  # some group names the product, even if it has no rule
-    agents: list[str] = []
-    in_rules = False
+    # Whom the group being read is for: one look for each name, however many a group has.
+    group_is_ours = group_is_everyones = in_rules = False
     for line in content.decode("utf-8", errors="replace").removeprefix("\ufeff").splitlines():
         key, colon, value = line.split("#", 1)[0].partition(":")
         if not colon:
@@ -92,18 +92,19 @@ def parse_robots(content: bytes, product: str, *, truncated: bool = False) -> Ru
         key, value = key.strip().lower(), value.strip()
         if key == "user-agent":
             if in_rules:
-                agents, in_rules = [], False
-            token = "*" if value.split()[:1] == ["*"] else _product_token(value)
-            agents.append(token)
-            named = named or token == product
+                group_is_ours = group_is_everyones = in_rules = False
+            name = "*" if value.split()[:1] == ["*"] else _product_token(value)
+            group_is_ours = group_is_ours or name == product
+            group_is_everyones = group_is_everyones or name == "*"
+            named = named or name == product
         elif key in ("allow", "disallow"):
             in_rules = True
             rule = _rule(key == "allow", value)
             if rule is None:
                 continue
-            if product in agents:
+            if group_is_ours:
                 ours.append(rule)
-            if "*" in agents:
+            if group_is_everyones:
                 everyones.append(rule)
         elif key == "sitemap" and value:
             sitemaps.append(value)  # any other record neither ends a group nor belongs to one

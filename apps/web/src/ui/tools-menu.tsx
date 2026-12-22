@@ -15,7 +15,10 @@ export type Tool = {
  * The tools of this app that have a page of their own: one line per integration pack, which carries the pack's
  * marker, so that it goes with the pack.
  */
-export const TOOLS: readonly Tool[] = [];
+export const TOOLS: readonly Tool[] = [
+  // In the order the menu shows them.
+  { href: "/scrape", label: "Read a web page" }, // pack:scrape
+];
 
 /**
  * The header's menu of the app's tools; nothing while the app has none. A disclosure, not an ARIA menu: a button

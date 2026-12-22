@@ -53,6 +53,19 @@ SURFACE += Counter(
 # pack:llm:start
 SURFACE += Counter(operations=1, secured=1, declares_401=1, pairs=6, permissions=1, served=1, personal_routes=1)
 # pack:llm:end
+# pack:scrape:start
+SURFACE += Counter(
+    operations=4,
+    secured=4,
+    declares_401=4,
+    pairs=30,
+    declares_422=4,
+    permissions=1,
+    served=4,
+    organization_routes=2,
+    personal_routes=2,
+)
+# pack:scrape:end
 # pack:rag:start
 SURFACE += Counter(
     operations=14,

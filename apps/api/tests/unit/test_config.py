@@ -62,6 +62,7 @@ def test_production_rejects_mock_and_sandbox_modes() -> None:
     refused.append("EMAIL_MODE")  # pack:resend
     refused.append("FILES_MODE")  # pack:files
     refused.append("LLM_MODE")  # pack:llm
+    refused.append("SCRAPE_MODE")  # pack:scrape
     assert [name for name in refused if f"{name}=mock is not allowed" in message] == refused
     assert message.count("=mock is not allowed") == len(refused)
 
