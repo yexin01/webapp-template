@@ -73,7 +73,8 @@ class WebhookRepository(Protocol):
         ...
 
     def subscribed(self, owner: EventOwner, event_name: str) -> list[UUID]:
-        """The endpoints of ``owner`` that are on and subscribe to ``event_name``."""
+        """The endpoints of ``owner`` that are on and subscribe to ``event_name``, and none for an organization marked
+        as deleted."""
         ...
 
     def due(self, delivery_id: UUID) -> DueDelivery | None: ...

@@ -25,6 +25,7 @@ import pytest
 
 from app.kernel.infrastructure.public_http import PublicHttp
 from app.kernel.tenancy import Role, VerifiedIdentity
+from app.modules.identity.adapters.repository import PgIdentityRepository
 from app.modules.identity.api import UserDeleted
 from app.modules.identity.domain import ExternalMembership
 from app.modules.outgoing_webhooks import domain as webhooks_domain
@@ -430,6 +431,38 @@ def test_a_delivery_waiting_when_its_endpoint_is_turned_off_is_not_sent(harness:
         1,
         1,
     )
+
+
+def test_a_delivery_waiting_when_its_organization_is_marked_deleted_is_not_sent(
+    harness: Harness, receiver: Receiver
+) -> None:
+    """HOOK-02: nobody can act for it any more. What was asked for by hand does not go out either, what is given up
+    is not held against the endpoint, and a person's own endpoint is as before."""
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url, path=IN_ACME)["id"]
+    register(harness, alice, receiver.url.replace("/in", "/own"))
+    receiver.statuses = [500, 500]
+    make_project(harness, alice, path="/api/v1/orgs/org_acme/projects")
+    assert harness.client.post(f"{IN_ACME}/{endpoint}/test", headers=alice).status_code == 200
+    assert [seen.target for seen in receiver.requests] == ["/in", "/in"]
+
+    with harness.container.kernel.transactions(PgIdentityRepository).as_system() as t:
+        t.repo.mark_org_deleted("org_acme")
+    drain(harness)
+
+    assert len(receiver.requests) == 2
+    assert superuser_query(harness.database_url, "SELECT status, failure, attempts FROM app.webhook_deliveries") == [
+        ("failed", "endpoint_off", 1),
+        ("failed", "endpoint_off", 1),
+    ]
+    assert superuser_query(
+        harness.database_url,
+        "SELECT consecutive_failures, disabled_reason FROM app.webhook_endpoints WHERE id = %s",
+        (endpoint,),
+    ) == [(0, None)]
+
+    make_project(harness, alice, "mine")
+    assert [seen.target for seen in receiver.requests] == ["/in", "/in", "/own"]
 
 
 def test_an_event_handled_twice_makes_one_delivery(harness: Harness, receiver: Receiver) -> None:

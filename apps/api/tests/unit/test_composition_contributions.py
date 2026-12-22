@@ -87,6 +87,7 @@ HANDLERS = {
     "rag.document_ready": ["rag.tell_ready"],  # pack:rag
     "rag.passages_stored": ["rag.embed"],  # pack:rag
 }
+HANDLERS["files.file_failed"].append("rag.file_failed")  # pack:rag
 # pack:outgoing-webhooks:start
 HANDLERS["projects.created"].append("outgoing_webhooks.fan_out")
 HANDLERS["files.file_deleted"].append("outgoing_webhooks.fan_out")  # pack:files

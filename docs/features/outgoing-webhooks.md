@@ -122,7 +122,7 @@ Any `2xx` means received. Anything else, a redirect included, is a failure, and 
 
 ### The events
 
-An event of an organization goes to that organization's endpoints, a user's own to the user's.
+An event of an organization goes to that organization's endpoints, a user's own to the user's. Nothing is sent for an organization that is marked deleted, as one Clerk has deleted is: nobody can act for it any more.
 
 | Event | Sent when | `data` |
 |---|---|---|
@@ -133,6 +133,9 @@ An event of an organization goes to that organization's endpoints, a user's own 
 | `file.deleted` | A request deleted a file | `file_id` | <!-- pack:files -->
 | `knowledge.document_ready` | A document of the knowledge base can be searched | `document_id` | <!-- pack:rag -->
 | `knowledge.document_failed` | A document could not be added | `document_id`, `code` | <!-- pack:rag -->
+
+- `code` of `file.failed`: `no_text`, `unsupported_type`, `encrypted`, `macros`, `damaged`, `too_large`, `too_slow`, `unsafe_xml`, `object_missing` or `processing_failed`. <!-- pack:files -->
+- `code` of `knowledge.document_failed`: `no_text`, `too_large`, `duplicate`, `budget_exceeded`, `not_configured`, `embedding_failed`, `file_unreadable` or `processing_failed`. <!-- pack:rag -->
 
 A file that goes with its user's account or with its organization sends no `file.deleted`. <!-- pack:files -->
 Embedding a ready document again, for another embedding model, sends no `knowledge.document_ready`; if it fails, `knowledge.document_failed` is sent. <!-- pack:rag -->
@@ -397,6 +400,7 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 | Too many endpoints | `409` at 10, each owner counted alone | `test_endpoints_per_owner_are_bounded` |
 | Add pressed twice | One endpoint | `test_a_create_sent_twice_with_one_key_makes_one_endpoint` |
 | A deleted user | Their own endpoints go; an organization's stay | `test_a_deleted_users_own_endpoints_go_and_an_organizations_stay` |
+| An organization marked deleted | No delivery is made for it, and one that waits ends as `endpoint_off`: not sent, no attempt, nothing counted against the endpoint | `test_a_delivery_waiting_when_its_organization_is_marked_deleted_is_not_sent` |
 | The address or the body in a log line | Never | `test_log_lines_hold_no_address_and_no_body` |
 | A broken event offer | Startup stops | `unit/test_public_events.py`: `test_a_broken_offer_is_refused`, `test_two_offers_cannot_share_a_name`; `unit/test_outgoing_webhooks_composition.py` |
 | The signature | The specification project's test vector | `unit/test_outgoing_webhooks_domain.py`: `test_the_specifications_test_vector`; `unit/test_outgoing_webhooks_guide.py` |

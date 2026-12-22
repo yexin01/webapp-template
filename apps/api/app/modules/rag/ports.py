@@ -78,7 +78,9 @@ class KnowledgeRepository(Protocol):
         """The document, locked until the transaction ends, and the text it still holds."""
         ...
 
-    def waiting_for_file(self, file_id: UUID) -> builtins.list[Document]: ...
+    def waiting_for_file(self, file_id: UUID) -> builtins.list[Document]:
+        """The documents that wait for this file, locked: what another transaction is ending is not among them."""
+        ...
 
     def store_passages(self, document_id: UUID, chunks: Sequence[Chunk], *, content_hash: bytes, model: str) -> bool:
         """Store the passages, without vectors, and the text they came from no longer; False, changing nothing, when

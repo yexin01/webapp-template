@@ -7,7 +7,8 @@ Every handler may run twice and late. A document's ``step`` says which event of 
 one finds is left alone, and so is a document that has been deleted.
 
 A document that ends, ready or failed, records an event of its own in that transaction (NTF-02), which its notice is
-sent from. A round that is put off ends nothing, and records none."""
+sent from. A round that is put off ends nothing, and records none. A document waiting for a file that cannot be read
+ends as soon as that is known."""
 
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from uuid import UUID
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, NotConfiguredError, RateLimitedError
 from app.kernel.events import Delivered, PutOffError, RetryLaterError
 from app.kernel.ports import Clock, Transactions, Tx
-from app.modules.files.api import FileReady, FileService
+from app.modules.files.api import FileFailed, FileReady, FileService
 from app.modules.llm.api import Caller, ContextTooLongError, EmbeddingService
 from app.modules.rag.domain import (
     MAX_CHUNKS,
@@ -97,7 +98,11 @@ class Ingestion:
         if document.source is DocumentSource.FILE and document.file_id is not None:
             text = self._files.read_text(document.file_id)
             if text is None:
-                return  # still being read: FileReady brings this back, and the job gives up after days
+                # Still being read: FileReady brings this back or FileFailed ends it, and the job gives up after days. A
+                # file that failed before this document existed has had its event: nothing else would end the document.
+                if self._files.will_never_be_read(document.file_id):
+                    self._fail(document.id, document.step, DocumentCode.FILE_UNREADABLE)
+                return
             if (text.org_id, text.owner_user_id) != (document.org_id, document.owner_user_id):
                 logger.error("rag_file_of_another_owner", extra={"document_id": str(document.id)})
                 self._fail(document.id, document.step, DocumentCode.PROCESSING_FAILED)
@@ -203,6 +208,12 @@ class Ingestion:
         with self._tx.as_system() as t:
             for document in t.repo.waiting_for_file(delivered.event.file_id):
                 t.record(DocumentAdded(document_id=document.id, step=document.step))
+
+    def file_failed(self, delivered: Delivered[FileFailed]) -> None:
+        """Outbox handler: nothing will read a file, so the document waiting for its text ends (RAG-03)."""
+        with self._tx.as_system() as t:
+            for document in t.repo.waiting_for_file(delivered.event.file_id):
+                self._failed(t, document, DocumentCode.FILE_UNREADABLE)
 
     # -- The job -------------------------------------------------------------------------------------------------
 
