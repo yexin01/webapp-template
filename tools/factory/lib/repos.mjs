@@ -4,6 +4,15 @@
  * *registered* by `factory init` (a clone, the branch factory/next, the remote `factory` in the owner's checkout,
  * a configuration); a checkout used on demand has a `repo.json` with `registered: false` and none of the rest.
  *
+ * A repository has two repositories of the factory's:
+ *
+ *   clone/       the factory's own: only the CLI writes it. Its main is the owner's, its factory/next is what the
+ *                factory has integrated, its configuration is the one read, and every decision about a commit is made
+ *                in it (a merge base, what a branch changed, whether a worktree is what its commit says).
+ *   agents.git/  the agents' (bare): the worktrees belong to it, so whoever works in one can write its configuration,
+ *                its hooks and every ref in it. The CLI gives it the clone's main and factory/next (`syncAgents`),
+ *                and takes nothing from it but a commit, which git checks (`takeCommit` in git.mjs).
+ *
  * The owner's checkout is never touched here beyond two things: `register` adds the remote `factory` to it and
  * creates its missing stage folders. Every git read in it runs with `--no-optional-locks`, and nothing else
  * (no status, no fetch, no gc) runs there.
@@ -11,12 +20,12 @@
  * RepoInfo: `{name, checkout, clone, mainBranch, registeredAt, registered}`. `checkout` is the real path of the top
  * of the owner's working tree.
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import { FactoryError, UsageError } from "./cli.mjs";
-import { loadRepoConfig, setPath, validateRepoConfig } from "./config.mjs";
+import { loadRepoConfig, missingSafety, proposeRepoConfig, setPath, validateRepoConfig } from "./config.mjs";
 import { GitError, defaultBranch, fileAt, gitDirs, gitOk, gitRead, gitReadOk, hasRef, headOf, isBranchName, sameFolder, toplevel } from "./git.mjs";
 import { withLock } from "./locks.mjs";
 import { assertUsableHome, homeLayout, realPathOfNearest, repoLayout, safeName } from "./paths.mjs";
@@ -169,14 +178,14 @@ export function ensureClone({ home, checkout, name, mainBranch, env }) {
  * is left out, whatever its value, so that it is never overwritten; a key the checkout has no value for is left out
  * too, so that none is invented. A clone not made yet (`clone` null) sets none.
  */
-function missingIdentity({ checkout, clone, env }) {
+function missingIdentity({ checkout, clone, env, cloneEnv = env }) {
   return IDENTITY_KEYS.flatMap((key) => {
     const found = gitRead(["config", "--get", key], { cwd: checkout, env });
     const value = found.stdout.replace(/\n$/, "");
     if (found.status !== 0 || value === "") return [];
     if (clone !== null) {
       const args = ["config", "--local", "--get", key];
-      const set = gitRead(args, { cwd: clone, env });
+      const set = gitRead(args, { cwd: clone, env: cloneEnv });
       if (set.status === 0) return [];
       if (set.status !== 1) throw new GitError(args, set);
     }
@@ -188,15 +197,58 @@ function missingIdentity({ checkout, clone, env }) {
  * Copies into the clone's own configuration what it lacks of the checkout's git identity (`missingIdentity`): the
  * factory's commits in the clone and its worktrees are the owner's, made on this machine. It overwrites nothing, so it
  * can run whenever a clone may lack the identity: after a clone that a crash cut short, or one whose identity was unset.
+ * `clone` may be the agents' repository, whose git runs with `cloneEnv` (git.mjs, `confined`).
  */
-export function copyIdentity({ checkout, clone, env }) {
-  for (const [key, value] of missingIdentity({ checkout, clone, env })) gitOk(["config", "--local", "--", key, value], { cwd: clone, env });
+export function copyIdentity({ checkout, clone, env, cloneEnv = env }) {
+  for (const [key, value] of missingIdentity({ checkout, clone, env, cloneEnv })) gitOk(["config", "--local", "--", key, value], { cwd: clone, env: cloneEnv });
+}
+
+/** Whether the agents' repository `agents` is there; something else in its place is a FactoryError. It looks at files alone: git is not run in it. */
+export function hasAgents(agents) {
+  if (!existsSync(agents)) return false;
+  if (existsSync(path.join(agents, "HEAD")) && existsSync(path.join(agents, "objects"))) return true;
+  throw new FactoryError(`${agents} exists and is not a git repository`, { hint: "look at what it holds, and move it away: the factory makes the repository again from its clone" });
+}
+
+/**
+ * The agents' repository of `name` (`agents.git`, bare), made when it is not there, with the owner's git identity in
+ * its own configuration: agents commit there. Returns whether it made it. It holds nothing until `syncAgents`.
+ */
+export function ensureAgents({ home, name, checkout, main, env }) {
+  const { agents } = repoLayout(home, name);
+  if (hasAgents(agents)) return false;
+  // made under another name and moved into place, so that a crash leaves no half of one
+  const making = `${agents}.new`;
+  rmSync(making, { recursive: true, force: true });
+  gitOk(["init", "--quiet", "--bare", `--initial-branch=${main}`, "--", making], { cwd: path.dirname(agents), env });
+  mkdirSync(path.join(making, "worktrees"), { recursive: true });
+  copyIdentity({ checkout, clone: making, env });
+  renameSync(making, agents);
+  return true;
+}
+
+/**
+ * Gives the agents' repository the clone's `main` and, when the clone has it, factory/next, with the refs or commits
+ * `also` (refspecs, or full object names, of what the clone has). It overwrites those two branches there, whatever an
+ * agent made of them: they are the clone's. Git runs with `agentsEnv` (git.mjs, `confined`), because the repository it
+ * runs in is the agents'.
+ */
+export function syncAgents({ clone, agents, main, also = [], env, agentsEnv }) {
+  const branches = [main, NEXT_BRANCH].filter((branch) => hasRef(clone, `refs/heads/${branch}`, { env })).map((branch) => `+refs/heads/${branch}:refs/heads/${branch}`);
+  try {
+    gitOk(["-c", "protocol.version=2", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--update-head-ok", "--upload-pack=git-upload-pack", "--", clone, ...branches, ...also], { cwd: agents, env: agentsEnv });
+  } catch (error) {
+    if (!(error instanceof GitError)) throw error;
+    throw new FactoryError(`the agents' repository ${agents} could not be brought up to the clone: ${error.message}`, {
+      hint: `the owner looks at it (agents write it); with no worktree in use it can be removed, and the next start makes it again`,
+    });
+  }
 }
 
 /**
  * Refuses a clone that lacks `commit`, the commit the owner's checkout `checkout` has on `branch`, after a fetch
- * from the clone's `owner` remote (R68): the commit is read from the checkout, which is outside every agent's
- * fence, and the fetch only brings it. A clone without it has a remote that does not lead to the owner's checkout.
+ * from the clone's `owner` remote (R68): the commit is read from the checkout, and the fetch only brings it. A clone
+ * without it has a remote that does not lead to the owner's checkout.
  */
 export function requireOwnerCommit({ clone, checkout, branch, commit, env }) {
   if (gitRead(["cat-file", "-e", `${commit}^{commit}`], { cwd: clone, env }).status === 0) return;
@@ -206,9 +258,9 @@ export function requireOwnerCommit({ clone, checkout, branch, commit, env }) {
 }
 
 /**
- * Brings the main branch of the clone, and the clone's working tree (where no agent works: the conductor reads its
- * configuration there), up to the checkout's: to the commit the checkout's `<main>` is at (R68: read there, and
- * never back from a ref of the clone, which any worktree can write). It fetches `refs/heads/<main>` from `owner`
+ * Brings the main branch of the clone, and the clone's working tree (where no agent works: the CLI reads the
+ * configuration and starts the services there), up to the checkout's: to the commit the checkout's `<main>` is at
+ * (R68: read there, and never back from a ref of the clone). It fetches `refs/heads/<main>` from `owner`
  * into `refs/remotes/owner/<main>` without tags, checks that the clone has that commit (requireOwnerCommit), and
  * fast-forwards the clone's `<main>` to it with `merge --ff-only <commit>`. Returns `{changed, from, to}`; `changed`
  * is false when the clone is up to date. A clone main that cannot fast-forward (it has a commit the checkout lacks,
@@ -353,14 +405,18 @@ function factoryRemoteState({ top, clone, env }) {
  * The configuration the repository will have, and what writing it to the data directory's file would be called
  * (null when there is nothing to write): `{config, write}`. `sets` are laid over what is there (the committed file, the data directory's file, or the
  * proposal made from the checkout's files) and the result must be valid. A committed file governs: no copy of it is
- * written, and a `--set` has nothing to change.
+ * written, and a `--set` has nothing to change. A file that was written before the configuration had the settings of
+ * the fence and of the protected paths gets those of the proposal: the defaults protect nothing.
  */
 function planConfig({ home, name, top, layout, sets }) {
   const { config: loaded, source } = loadRepoConfig({ home, name, root: top });
   if (source === "committed" && sets.length > 0) {
     throw new FactoryError("--set cannot change a configuration that is committed in the repository", { hint: "edit .factory/config.json in the checkout instead" });
   }
-  const config = sets.reduce((current, [key, raw]) => setPath(current, key, raw), loaded);
+  const lacking = source === "data" ? missingSafety(layout.config) : [];
+  const proposed = lacking.length === 0 ? {} : proposeRepoConfig(top, { name });
+  const complete = { ...loaded, ...Object.fromEntries(lacking.map((key) => [key, proposed[key]])) };
+  const config = sets.reduce((current, [key, raw]) => setPath(current, key, raw), complete);
   const problems = validateRepoConfig(config);
   if (problems.length > 0) {
     throw new FactoryError(`the configuration of ${name} has problems: ${problems.join("; ")}`, { hint: FIX_FOR[source](layout.config) });
@@ -368,8 +424,8 @@ function planConfig({ home, name, top, layout, sets }) {
   const write =
     source === "defaults"
       ? `write the configuration ${layout.config} (proposed from the checkout's files)`
-      : source === "data" && sets.length > 0 && !isDeepStrictEqual(config, loaded)
-        ? `update the configuration ${layout.config}`
+      : source === "data" && (lacking.length > 0 || (sets.length > 0 && !isDeepStrictEqual(config, loaded)))
+        ? `update the configuration ${layout.config}${lacking.length === 0 ? "" : ` (it lacked ${lacking.join(" and ")}: proposed from the checkout's files)`}`
         : null;
   return { config, write };
 }
@@ -444,7 +500,8 @@ export async function registerLocked(opts) {
  * name, branch and remote, the configuration, the stage folders), then, in this order: clones the checkout (a clone
  * that exists is brought up to the checkout's main with `syncCloneMain`), copies into the clone's own configuration
  * what it lacks of the checkout's git identity (`copyIdentity`, which overwrites nothing), makes the branch
- * factory/next at the main branch in the clone, adds the remote `factory` to the checkout (with `--no-tags`; a remote
+ * factory/next in the clone at the commit of the checkout's main, makes the agents' repository (`ensureAgents`), adds
+ * the remote `factory` to the checkout (with `--no-tags`; a remote
  * that lacks it gets `remote.factory.tagOpt` set), writes the configuration
  * (unless the repository commits one, which governs), writes `repo.json`, and creates the stage folders the
  * checkout lacks. A step that is done already is not done again, so a second call changes nothing and a call after a
@@ -464,10 +521,8 @@ export function register({ home, checkout, name, mainBranch, sets = [], dryRun =
   const cloneExists = inspectClone({ clone: layout.clone, checkout: top, name: repoName, env });
   const sync = cloneExists ? syncCloneMain({ clone: layout.clone, checkout: top, main, env, dryRun: true }) : { changed: false };
   const identity = missingIdentity({ checkout: top, clone: cloneExists ? layout.clone : null, env });
+  const agentsMissing = !hasAgents(layout.agents);
   const nextMissing = !cloneExists || !hasRef(layout.clone, `refs/heads/${NEXT_BRANCH}`, { env });
-  if (cloneExists && nextMissing && !sync.changed && !hasRef(layout.clone, `refs/remotes/${OWNER_REMOTE}/${main}`, { env })) {
-    throw new FactoryError(`the clone ${layout.clone} has no ${OWNER_REMOTE}/${main} to make ${NEXT_BRANCH} from`, { hint: `run git -C ${layout.clone} fetch ${OWNER_REMOTE}` });
-  }
 
   const remote = factoryRemoteState({ top, clone: layout.clone, env });
   const { config, write: writeConfig } = planConfig({ home, name: repoName, top, layout, sets: pairs });
@@ -498,7 +553,18 @@ export function register({ home, checkout, name, mainBranch, sets = [], dryRun =
     step(`copy the checkout's git identity (${identity.map(([key]) => key).join(", ")}) into the clone`, () => copyIdentity({ checkout: top, clone: layout.clone, env }));
   }
   if (nextMissing) {
-    step(`create branch ${NEXT_BRANCH} at ${main}`, () => gitOk(["branch", "--no-track", NEXT_BRANCH, `refs/remotes/${OWNER_REMOTE}/${main}`], { cwd: layout.clone, env }));
+    // at the commit that the owner's checkout has on main, never at what a ref of the clone says of it
+    step(`create branch ${NEXT_BRANCH} at ${main}`, () => {
+      const commit = gitReadOk(["rev-parse", "--verify", `refs/heads/${main}^{commit}`], { cwd: top, env });
+      requireOwnerCommit({ clone: layout.clone, checkout: top, branch: main, commit, env });
+      gitOk(["branch", "--no-track", NEXT_BRANCH, commit], { cwd: layout.clone, env });
+    });
+  }
+  if (agentsMissing) {
+    step(`create ${layout.agents}, the repository of the agents' worktrees`, () => {
+      ensureAgents({ home, name: repoName, checkout: top, main, env });
+      syncAgents({ clone: layout.clone, agents: layout.agents, main, env, agentsEnv: env }); // new, so nothing of an agent's is in it yet
+    });
   }
   if (remote.missing) {
     step(`add the remote ${FACTORY_REMOTE} (${layout.clone}) to the checkout`, () => gitOk(["remote", "add", "--no-tags", "--", FACTORY_REMOTE, layout.clone], { cwd: top, env }));

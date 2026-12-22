@@ -21,6 +21,8 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node
 import path from "node:path";
 
 import { FactoryError, UsageError } from "./cli.mjs";
+import { FENCE_MODES } from "./fence.mjs";
+import { matchGlob } from "./glob.mjs";
 import { homeLayout, realPathOfNearest, repoLayout } from "./paths.mjs";
 import { readJson, writeTextAtomic } from "./store.mjs";
 
@@ -44,8 +46,8 @@ export const DEFAULT_PARK = Object.freeze([
 /** The parked changes that no repository's configuration may drop (decision D8); it may add to the list. These are also in DEFAULT_PARK. */
 const PARK_FLOOR = Object.freeze(["change to existing schema or data", "change to sign-in, roles or tenancy", "change to how billing behaves"]);
 
-const SONNET = "claude-sonnet-5-5";
-const OPUS = "claude-opus-5-5";
+const SONNET = "claude-sonnet-5-6";
+const OPUS = "claude-opus-5-6";
 const HAIKU = "claude-haiku-5-5";
 
 /** The global configuration before the data directory's config.json is laid over it. */
@@ -83,6 +85,8 @@ export const DEFAULT_REPO = {
   composeOverride: null,
   checks: { quick: null, full: null },
   heavy: [],
+  fence: { mode: "on", hosts: [], ports: [], read: [] },
+  protected: [],
   park: DEFAULT_PARK,
   plugins: [],
   limits: { features: 2 },
@@ -193,6 +197,12 @@ export function loadRepoConfig({ home, name, root }) {
   return { config: proposeRepoConfig(real, { name }), source: "defaults" };
 }
 
+/** The settings that bound what a branch can do, which a configuration file `file` written before they existed lacks. Their defaults protect no path and name no host. */
+export function missingSafety(file) {
+  const content = readJson(file, {});
+  return ["fence", "protected"].filter((key) => !Object.hasOwn(content, key));
+}
+
 /** Keys that would change the prototype of the object they are set on, or of every object. */
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -272,6 +282,9 @@ const listOf = (check) => (value, at, problems) => {
   }
   value.forEach((item, index) => check(item, `${at}[${index}]`, problems));
 };
+
+/** A host's name as the fence compares it (lower case, no port), or `*.` and one, for every name below it. */
+const HOST = /^(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const isPositiveInteger = (value) => Number.isInteger(value) && value > 0;
@@ -380,6 +393,13 @@ const REPO_SHAPE = {
   composeOverride: leaf((value) => value === null || typeof value === "string", "must be text or null"),
   checks: shaped({ quick: command, full: command }),
   heavy: listOf(command),
+  fence: shaped({
+    mode: leaf((value) => FENCE_MODES.includes(value), `must be one of ${FENCE_MODES.join(", ")}`),
+    hosts: listOf(leaf((value) => typeof value === "string" && HOST.test(value), "must be a host's name in lower case, such as registry.npmjs.org or *.example.com")),
+    ports: listOf(leaf((value) => Number.isInteger(value) && value > 0 && value <= 65_535, "must be a port")),
+    read: listOf(leaf((value) => typeof value === "string" && path.isAbsolute(value) && !/[\0\n\r]/.test(value), "must be an absolute path")),
+  }),
+  protected: listOf(relativePath),
   park: listOf(text),
   plugins: listOf(text),
   limits: shaped({ features: positiveInteger }),
@@ -522,6 +542,69 @@ function ownDatabase(root, name) {
   return { env, composeOverride };
 }
 
+/** The hosts that a repository's package managers fetch from, told from the files they keep at its root or one or two folders down. */
+function registryHosts(root, pm) {
+  const hosts = [];
+  if (pm !== null) hosts.push("registry.npmjs.org");
+  if (pm === "yarn") hosts.push("registry.yarnpkg.com");
+  const pythonFiles = ["uv.lock", "pyproject.toml", "requirements.txt", "poetry.lock"];
+  if ([".", ...foldersBelow(root, 2)].some((dir) => pythonFiles.some((file) => existsSync(path.join(root, dir, file))))) hosts.push("pypi.org", "files.pythonhosted.org");
+  return hosts;
+}
+
+/** The folders below `root`, `depth` levels down, as relative paths: not dot-folders, and not node_modules. */
+function foldersBelow(root, depth, rel = "") {
+  if (depth === 0) return [];
+  let entries;
+  try {
+    entries = readdirSync(path.join(root, rel), { withFileTypes: true });
+  } catch (error) {
+    if (ABSENT.has(error.code)) return [];
+    throw error;
+  }
+  return entries
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "node_modules")
+    .flatMap((entry) => [path.posix.join(rel, entry.name), ...foldersBelow(root, depth - 1, path.posix.join(rel, entry.name))]);
+}
+
+/** Where a repository may keep its code owners, in the order GitHub looks. */
+const CODE_OWNERS = [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"];
+/** The files that say what a repository's commands run, with which packages, and what its linters, formatters and test runners look at: globs for a file's name. */
+const CHECK_FILES = [
+  "package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", "yarn.lock", ".yarnrc*", "bun.lock*", "Makefile",
+  "pyproject.toml", "uv.lock", "poetry.lock", "setup.cfg", "tox.ini", "pytest.ini", ".pytest.ini", "mypy.ini", ".mypy.ini", "ruff.toml", ".ruff.toml", ".coveragerc",
+  "tsconfig*.json", "eslint.config.*", ".eslintrc*", ".eslintignore", "prettier.config.*", ".prettierrc*", ".prettierignore", "biome.json*",
+  "vite.config.*", "vitest.config.*", "vitest.workspace.*", "jest.config.*", "playwright.config.*",
+];
+
+/**
+ * The paths that decide what the repository's own checks run and catch, as globs from its root: those of CHECK_FILES,
+ * wherever they are and whether it has them or not (a branch that adds the first `pytest.ini` changes the tests as
+ * much as one that edits it), its CI, and what its code owners file names. A branch that changes one could pass
+ * a check it weakened, so its approval waits for the owner (runs.mjs); a new dependency and a change to a linter's
+ * configuration park by default anyway (DEFAULT_PARK). Rules for database migrations are left out: a new, additive
+ * one is decided without the owner (D8), and a change to an existing one parks for what it is. A rule that is not a
+ * plain path or a glob (`!`, `[`) is left out too.
+ */
+function protectedPaths(root) {
+  const found = CHECK_FILES.map((glob) => `**/${glob}`);
+  if (existsSync(path.join(root, ".github", "workflows"))) found.push(".github/**");
+  const file = CODE_OWNERS.map((rel) => readText(path.join(root, rel))).find((content) => content !== null);
+  for (const line of (file ?? "").split(/\r?\n/)) {
+    const pattern = line.trim().split(/\s+/)[0];
+    if (pattern === "" || pattern === "*" || /^[#!]|[[\]\\]/.test(pattern) || /migrations?(?:\/|$)/i.test(pattern)) continue;
+    const anchored = pattern.startsWith("/") || pattern.slice(0, -1).includes("/");
+    const rel = pattern.replace(/^\//, "");
+    const glob = `${anchored ? "" : "**/"}${rel.endsWith("/") ? `${rel}**` : rel}`;
+    // a rule without a slash at its end is for a file or for a folder with all that is in it
+    const isFile = rel.endsWith("/") || rel.split("/").at(-1).includes("*") || statSync(path.join(root, rel), { throwIfNoEntry: false })?.isFile();
+    for (const each of isFile ? [glob] : [glob, `${glob}/**`]) {
+      if (isRelativePathInside(each) && !found.some((known) => matchGlob(known, each))) found.push(each);
+    }
+  }
+  return [...new Set(found)];
+}
+
 /**
  * The configuration for the repository `name` at `root`, from what the repository holds (see the design,
  * "Distribution and setup"). It only reads. What it cannot know stays at the defaults: `plugins` is empty, and a
@@ -571,6 +654,8 @@ export function proposeRepoConfig(root, { name }) {
     composeOverride: database?.composeOverride ?? null,
     checks,
     heavy: heavy.filter((entry) => entry !== null),
+    fence: { ...defaults.fence, hosts: registryHosts(root, pm) },
+    protected: protectedPaths(root),
   };
 }
 

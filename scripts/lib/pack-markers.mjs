@@ -9,6 +9,7 @@
  *            block: `// pack:<name>:start` ... `// pack:<name>:end`, or the same inside JSX braces (a block comment in braces)
  *            line:  `// pack:<name>`, or `pack:<name>` as a block comment in JSX braces
  *   sql    block: `-- pack:<name>:start` ... `-- pack:<name>:end`    (no line form)
+ *   css    (.css) block: `pack:<name>:start` ... `pack:<name>:end`, each as a block comment    (no line form)
  *   html   (.md .html) block: `<!-- pack:<name>:start -->` ... `<!-- pack:<name>:end -->`    line: `<!-- pack:<name> -->`
  *   json   none: a JSON file changes through the manifest's `edits`
  * A block marker has its line to itself. In `.env.example` a tag line (`# > ...`) holding `pack=<name>` goes with
@@ -37,6 +38,7 @@ const SYNTAX_BY_EXTENSION = new Map(
     hash: [".py", ".toml", ".yml", ".yaml", ".sh", ".cfg"],
     slash: [".ts", ".tsx", ".js", ".mjs", ".cjs", ".mts", ".cts"],
     sql: [".sql"],
+    css: [".css"],
     html: [".md", ".html"],
     json: [".json"],
   }).flatMap(([syntax, extensions]) => extensions.map((extension) => [extension, syntax])),
@@ -56,8 +58,11 @@ const FORMS = {
   hash: [form("#")],
   slash: [form("//"), form("\\{/\\*", "\\*/\\}")],
   sql: [form("--")],
+  css: [form("/\\*", "\\*/")],
   html: [form("<!--", "-->")],
 };
+/** The syntaxes without a line form, by the name a refusal gives them. */
+const BLOCKS_ONLY = { sql: "SQL", css: "CSS" };
 const ANY_MARKER_IN_JSON = /(?:#|\/\/|--|\/\*|<!--)\s*pack:[a-z]/;
 const ENV_TAG = /^\s*#\s*>(?:.*\s)?pack=([a-z][a-z0-9-]*)(?=\s|$)/;
 const ENV_VARIABLE = /^\s*(?:#\s*)?[A-Za-z_][A-Za-z0-9_]*=/;
@@ -87,7 +92,7 @@ function analyze(text, rel, names) {
       const kind = block ?? "line";
       known(pack, line);
       if (kind !== "line" && content.slice(0, found.index).trim() !== "") throw new MarkerError(rel, line, "a block marker takes a line of its own");
-      if (kind === "line" && syntax === "sql") throw new MarkerError(rel, line, "SQL takes block markers only: a line form is not allowed");
+      if (kind === "line" && Object.hasOwn(BLOCKS_ONLY, syntax)) throw new MarkerError(rel, line, `${BLOCKS_ONLY[syntax]} takes block markers only: a line form is not allowed`);
       markers.push({ pack, kind, line });
       if (kind === "start") open.push({ pack, line });
       for (const entry of open) sets[index].add(entry.pack);
