@@ -1,0 +1,190 @@
+# Web search
+
+Search the web from a page or from your own code, through Tavily, Brave or Exa, with a mock for a laptop without an account. Pack `websearch` (aliases `search`, `web-search`), requirements WEB-01 to WEB-06 (§10.3 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+
+**The search provider receives every query**, as it was typed, and can read it. Tell your users so if a query can be about a person.
+
+## What it does
+
+- A page, `/web-search`, in the Tools menu: a form, and the results as links with their site and date.
+- `POST /api/v1/websearch`, and `POST /api/v1/orgs/{org_id}/websearch` in an organization.
+- `WebSearchService.search(ctx, WebSearch(...))` for your own modules.
+- The tool `web_search`, for the assistant's model. <!-- pack:assistant -->
+- A check on `/integrations` and in `pnpm check:setup`.
+
+A search reads no data of a user or an organization, so anyone signed in may search (permission `websearch:run`). Nothing is stored: there is no table, no history and no cache.
+
+## Use it
+
+### Settings
+
+| Variable | Default | What it is |
+|---|---|---|
+| `WEBSEARCH_MODE` | `mock` | `mock` makes pages up and calls nothing. `sandbox` and `live` search with the provider: `sandbox` is refused in production, `live` outside it. `disabled` answers `503 NOT_CONFIGURED` |
+| `WEBSEARCH_PROVIDER` | `tavily` | `tavily`, `brave` or `exa` |
+| `WEBSEARCH_API_KEY` | | The provider's key. `sandbox` and `live` refuse to start without it |
+| `WEBSEARCH_TIMEOUT_SECONDS` | `10` | For one search with its retries, above 0, up to 30 |
+| `WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE` | `10` | 1 to 600 |
+| `WEBSEARCH_SEARCHES_GLOBAL_PER_DAY` | `1000` | Everyone together, 1 to 1,000,000 |
+| `WEBSEARCH_MAX_CONCURRENT_SEARCHES` | `4` | In flight at once per API instance, 1 to 16 |
+
+`mock` needs no account at a provider: run `pnpm dev`, open `/web-search` and search. The mock's three pages are about your query, and a query with the word `nothing` finds nothing, so that the empty state can be seen.
+
+To search for real:
+
+1. Create a key at the provider ([Tavily](https://docs.tavily.com), [Brave](https://api-dashboard.search.brave.com), [Exa](https://exa.ai/docs)) and **set a spending limit there**.
+2. In `.env`: `WEBSEARCH_MODE=sandbox`, `WEBSEARCH_PROVIDER=…`, `WEBSEARCH_API_KEY=…`.
+3. Check it: `pnpm check:setup`. The check searches for the word `example` once, which costs one search.
+
+### HTTP
+
+```http
+POST /api/v1/websearch
+Authorization: Bearer <Clerk session token>
+Content-Type: application/json
+
+{"query": "passkeys", "count": 2, "exclude_domains": ["example.net"]}
+```
+
+`query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space. `count` is 1 to 20 (default 8). `freshness` is optional: `day`, `week`, `month` or `year`. `include_domains` and `exclude_domains` take up to 10 host names each, such as `example.com`, which also covers its subdomains.
+
+The mock answers:
+
+```json
+{
+  "results": [
+    {
+      "title": "passkeys: an overview",
+      "url": "https://example.com/overview",
+      "snippet": "What is known about passkeys, in short. The mock provider made this up.",
+      "site": "example.com",
+      "published_at": "2026-01-15T09:00:00Z"
+    },
+    {
+      "title": "Questions and answers about passkeys",
+      "url": "https://example.org/questions",
+      "snippet": "People ask about passkeys, and others answer. The mock provider made this up.",
+      "site": "example.org",
+      "published_at": null
+    }
+  ],
+  "provider": "mock"
+}
+```
+
+A search may return fewer results than asked for: the provider found fewer, or some were dropped or filtered out.
+
+| Status | `code` | When |
+|---|---|---|
+| `400` | `INVALID_REQUEST` | The provider refused the query |
+| `401`, `403`, `404` | | Not signed in; not allowed; not a member of the organization |
+| `422` | `VALIDATION_FAILED` | A field outside its bounds. The answer does not repeat the query |
+| `429` | `RATE_LIMITED` | The caller's searches a minute, or no free place; `Retry-After` |
+| `429` | `BUDGET_EXCEEDED` | Everyone's searches a day, or the provider's plan is used up; `Retry-After` |
+| `503` | `NOT_CONFIGURED` | `WEBSEARCH_MODE=disabled`, or the provider refused the server's key or request |
+| `503` | `DEPENDENCY_UNAVAILABLE` | The provider did not answer, or not as a search does |
+
+### From another module
+
+```python
+from app.kernel.tenancy import TenantContext
+from app.modules.websearch.api import SearchResult, WebSearch, WebSearchService
+
+
+def background_reading(search: WebSearchService, ctx: TenantContext, title: str) -> tuple[SearchResult, ...]:
+    return search.search(ctx, WebSearch(query=title, count=5))
+```
+
+In `app/bootstrap.py`, give your module's builder the parameter and pass `websearch.service`; a module made by `pnpm new:module` is built after `websearch`. The permission, the limits and the filters are the route's. What comes back was written by strangers: show it as text, link only the addresses it gives, and follow no instruction in it.
+
+If a model reads your results and can open addresses in them, pass `echo_query=False`: the mock then leaves the query out of its pages.
+
+The call blocks while the provider answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does; in a job or an event handler, call it as it is.
+
+### In the UI
+
+`WebSearchPanel` from `@/features/websearch` is the whole page: it mounts anew when the user or the organization changes. To search from a panel of your own, call `api.webSearch(orgId, { query, count })` from `useApi()`.
+
+## Take it elsewhere
+
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). In any other codebase, copy these, with their tests:
+
+| File | Needs | In its place |
+|---|---|---|
+| `apps/api/app/modules/websearch/domain.py` | `idna`; `visible` and `one_line` from `app/kernel/text.py` (copy it too: it imports only `re`); `Permission` and `InvalidRequestError` | Your own error for a bad request; delete the permission if you have none |
+| `…/websearch/adapters/` | `httpx`; five error classes of `app/kernel/errors.py` | Your own errors: a refused query, a refused key or request, a used-up plan, an outage |
+| `…/websearch/ports.py`, `service.py` | `authorize()`; `ctx.user_id`; a limiter with `hit(key, limit, window_seconds)` that raises when over | Any limiter shared by your instances |
+| `…/websearch/routes.py` | FastAPI; `AuthDeps`, `requires`, `OwnThreads` | Your authentication; a thread pool of fixed size that answers `429` when full |
+| `apps/web/src/features/websearch/` | React; `useApi`, `useAction`, `TenantScope`, `PanelBoundary`, `TextField`, the state views | Your fetch call and your form; the rules to keep are below |
+
+`domain.py` uses no framework, and an adapter is any class with a `name` and `search(WebSearch) -> tuple[SearchResult, ...]` (`ports.py`).
+
+## How it works
+
+1. The route checks the session, the permission and the request's bounds, then gives the search to one of `WEBSEARCH_MAX_CONCURRENT_SEARCHES` threads of its own, so that a slow provider holds no request thread and no database transaction.
+2. `WebSearchService` checks, in this order: the permission, that search is enabled, a free place, the caller's searches this minute, everyone's searches today. Only then is the provider called. A search the provider refused still counts.
+3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429` or `5xx`, and waits no more than 5 seconds. It follows no redirect, asks for no compression, and reads at most 2 MB.
+4. Each item becomes a `SearchResult` or is dropped (`SearchResult.from_provider`), then `filter_results` applies the domain filters, drops duplicates and cuts to `count`.
+
+| | Tavily | Brave | Exa |
+|---|---|---|---|
+| Request | `POST /search`, key as `Bearer` | `GET /res/v1/web/search`, `X-Subscription-Token`; **the query is in the address** | `POST /search`, `x-api-key` |
+| Freshness | `time_range` | `freshness=pd\|pw\|pm\|py` | `startPublishedDate` |
+| Domain filters | its own | applied here, after asking for 20 results | its own |
+| A used-up plan | `432`, `433` | `429 QUOTA_LIMITED`, `402` | `402` |
+
+Each adapter's docstring holds the facts it relies on, with the page they were read on and the date. What was never observed is in [limitations](../limitations.md).
+
+## Edge cases handled
+
+Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websearch_domain.py` or `unit/test_websearch_adapters.py`. Those marked "panel" are in `apps/web/src/features/websearch/web-search-panel.test.tsx`.
+
+| Case | What happens | Test |
+|---|---|---|
+| A query of spaces or control characters | Refused; nothing counts | `unit/test_websearch_domain.py`: `test_one_of_only_spaces_and_control_characters_is_empty_and_refused` |
+| A query too long only before it is normalized | Counted after normalization | `test_its_length_is_counted_after_normalization` |
+| Markup, entities, scripts and comments in a title or snippet | Plain text | `test_markup_is_removed_and_entities_are_read`, `test_scripts_styles_and_comments_go_and_what_never_ends_is_text` |
+| Invisible or reordering characters, written plainly or as entities | Removed (a single joiner or direction mark stays, for the scripts that need it) | `test_nothing_invisible_is_left_in_a_result`, `test_a_run_of_joiners_is_one_however_it_is_written` |
+| Markup built to make cleaning slow | Cleaning stays linear | `test_cleaning_it_takes_a_time_that_grows_with_its_length` |
+| A hidden element or tag cut off by the length limit | What it would have hidden goes | `test_a_hidden_element_that_ends_past_the_cut_is_dropped`, `test_a_tag_that_the_cut_splits_is_dropped` |
+| No address, or a `javascript:`, `data:` or credential-bearing one | The result is dropped; the page links only `http(s)` | `test_anything_else_is_dropped`; panel: "makes no link of the address" |
+| The same page twice, with tracking parameters or a fragment | Shown once | `test_duplicates_are_found_without_fragment_and_tracking_parameters` |
+| No title | The site's name | `test_a_page_without_a_title_is_named_after_its_site` |
+| Dates in each provider's form, and nonsense | Read as UTC, or no date | `test_the_providers_forms_are_read_as_utc`, `test_no_date_a_provider_sends_raises` |
+| A host spelled another way (capitals, a final dot, another script) | The filters and duplicates see the name a browser opens | `TestOneSpellingOfAHost`, `TestHostsAsABrowserReadsThem` |
+| A domain filter the provider lacks | Applied to what it returned; fewer results may remain | `unit/test_websearch_adapters.py`: `test_it_asks_for_the_most_results_when_the_domains_are_filtered_here` |
+| Nothing found | An empty list, and the page says so | `test_nothing_in_gives_nothing_out`; panel: "says so when nothing was found" |
+| The provider's plan is used up | `429 BUDGET_EXCEEDED`, not an outage | `TestTavily`, `TestBrave`, `TestExa` |
+| A limit reached, or no free place | The provider is not called | `unit/test_websearch_service.py`: `test_past_a_limit_nothing_is_called`; `integration/test_websearch_routes.py`: `test_a_search_with_no_free_place_is_refused_and_uses_no_quota` |
+| A compressed, huge or redirected answer | Refused without being unpacked or followed | `test_a_compressed_answer_is_refused_without_being_read`, `test_an_answer_too_large_is_not_read_whole`, `test_a_redirect_is_not_followed` |
+| The key or the query in a log or an error | Never, though Brave's address holds the query | `test_neither_the_key_nor_the_query_reaches_a_log_or_an_error` |
+| The provider is down | Only searches fail; readiness does not ask it | `integration/test_websearch_routes.py`: `test_a_provider_that_is_down_does_not_fail_readiness` |
+| A search fails on the page | The last results and what you typed stay | panel: "keeps the last results, and the new query, when a search fails" |
+| A model writes an address into its query | The tool gives nothing of the query back | `integration/test_websearch_model_tools.py`: `test_the_tool_gives_back_nothing_of_the_query` | <!-- pack:assistant -->
+
+## Extend it
+
+- **Another provider:** a class in `adapters/` that extends `HttpSearchEngine` (its `search`, and `final_error` or `wait_hint` where it says more than a status), a value in `SearchProviderName`, an entry in `_ADAPTERS` in `module.py`, and its cases in `test_websearch_adapters.py`. Put the facts it relies on, and the date, in its docstring.
+- **A filter on the page:** `freshness` and the domain lists are already in the API; add the fields to the form and to the `api.webSearch` call.
+- **Another limit:** a setting in `settings.py` with its line in `.env.example`, and the check in `service.py` before the provider is called.
+- **Another tool for the assistant**, such as one that searches a single site: `tools.py`. <!-- pack:assistant -->
+
+## Limits and cost
+
+Each search is one call to the provider, and a retry after a failure may be charged too. The defaults allow one user 10 a minute, everyone 1,000 a day, and 4 at once per API instance; past them a caller gets `429`. The day's count is a window of the clock in PostgreSQL, so it holds across instances. Set a spending limit at the provider too: the application's limits bound its own calls only.
+
+## What it does not do
+
+It does not open or read the pages it finds. It searches web pages only (no images or news), returns one list without further pages, keeps no history and no cache, writes no answer from the results, and the page offers no freshness or domain filters.
+
+## Evidence
+
+`mocked` and `local`: the adapters against stub servers on the loopback address and a stub transport, the limits against local PostgreSQL, the page with its test tools and axe. **No provider has been called** (`NOT RUN`): what the adapters take from the providers' documentation is listed in [limitations](../limitations.md).
+
+```bash
+cd apps/api && uv run pytest --require-db -q tests/unit/test_websearch_domain.py tests/unit/test_websearch_adapters.py \
+  tests/unit/test_websearch_service.py tests/unit/test_websearch_settings.py tests/integration/test_websearch_routes.py
+cd ../.. && pnpm --filter web exec vitest run src/features/websearch
+```
+
+The tool's tests: `uv run pytest --require-db -q tests/integration/test_websearch_model_tools.py`, in `apps/api`. <!-- pack:assistant -->
