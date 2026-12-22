@@ -64,6 +64,62 @@ def test_a_citation_written_another_way_is_read_the_same(answer: str, kept: str,
 
 
 @pytest.mark.parametrize(
+    "line",
+    [
+        "\u30101\u3011\u7533\u8fbc\u65b9\u6cd5",
+        "\u30103\u3011\u6599\u91d1",  # more than there are passages
+        "\uff3b1\uff3d\u7533\u8fbc",
+        "  \u30101\u3011\u7533\u8fbc",
+        "\u3000\u30102\u3011\u7a93\u53e3",  # after an ideographic space
+        "- \u30102\u3011\u7a93\u53e3",
+        "  * \u30103\u3011\u6599\u91d1",
+        "12. \u30101\u3011\u7533\u8fbc",
+        "1) \u30101\u3011\u7533\u8fbc",
+        "## \u30103\u3011\u6599\u91d1",
+        "- ### \u30101\u3011\u7533\u8fbc",
+    ],
+    ids=[
+        "lenticular",
+        "no such passage",
+        "full-width square",
+        "spaces",
+        "ideographic space",
+        "bullet",
+        "nested bullet",
+        "numbered",
+        "numbered by a bracket",
+        "heading",
+        "heading in a list",
+    ],
+)
+def test_a_full_width_number_that_begins_a_line_numbers_a_section_there(line: str) -> None:
+    """Chinese and Japanese text numbers its sections so. A citation comes after what it proves."""
+    answer = f"Intro [1].\n\n```\ncode\n```\n{line}\n{line}"
+    assert keep_citations(answer, 2) == (answer, (1,))
+    assert keep_citations(line.lstrip(), 2) == (line.lstrip(), ())
+
+
+@pytest.mark.parametrize(
+    ("answer", "kept", "cited"),
+    [
+        ("\u8a73\u3057\u304f\u306f\u30101\u3011\u3092", "\u8a73\u3057\u304f\u306f[1]\u3092", (1,)),
+        (
+            "\u6599\u91d1\u3067\u3059\u30102\u3011\u3002\n\u7a93\u53e3\u30109\u3011\u3002",
+            "\u6599\u91d1\u3067\u3059[2]\u3002\n\u7a93\u53e3\u3002",
+            (2,),
+        ),
+        ("\u30101\u3011\u7533\u8fbc\u30102\u3011", "\u30101\u3011\u7533\u8fbc[2]", (2,)),
+        ("Run `make`\u30101\u3011.", "Run `make`[1].", (1,)),
+        ("-\u30101\u3011.", "-[1].", (1,)),  # no mark of a list without a space after it
+        ("> a\n[1] b\n[3] c", "> a\n[1] b\n c", (1,)),  # the square form keeps its rule wherever it stands
+    ],
+    ids=["within a line", "more than there are", "after a section number", "after code", "after a dash", "square"],
+)
+def test_elsewhere_a_full_width_number_is_a_citation(answer: str, kept: str, cited: tuple[int, ...]) -> None:
+    assert keep_citations(answer, 2) == (kept, cited)
+
+
+@pytest.mark.parametrize(
     ("answer", "kept"),
     [
         ("~~~\nrows[9]\n~~~\n\nDone [9] [1].", "~~~\nrows[9]\n~~~\n\nDone [1]."),
@@ -125,6 +181,12 @@ def test_the_instructions_say_that_passages_are_data_and_how_to_cite() -> None:
         "```" + " " * 30_000 + "`",
         "~~~" + " " * 30_000 + "\r`",
         "~~~\n~~~" + " " * 30_000 + "x",
+        "- " * 150_000 + "x",
+        "#" * 300_000,
+        "1. " * 100_000 + "\u3010",
+        "\n" + " " * 300_000 + "\u30101\u3011",
+        "\n\u30101\u3011" * 60_000,
+        "a\u30101\u3011" * 60_000,
     ],
     ids=[
         "spaces",
@@ -140,6 +202,12 @@ def test_the_instructions_say_that_passages_are_data_and_how_to_cite() -> None:
         "fence-and-spaces",
         "tildes-and-spaces",
         "closing-fence-and-spaces",
+        "list-marks",
+        "hashes",
+        "number-marks",
+        "indented-section",
+        "sections",
+        "full-width-citations",
     ],
 )
 def test_reading_the_citations_of_an_answer_takes_no_longer_than_its_length(answer: str) -> None:
