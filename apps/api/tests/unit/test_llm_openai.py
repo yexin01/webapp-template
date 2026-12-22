@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 import pytest
+from pydantic import BaseModel, Field
 
 from app.kernel.errors import DependencyUnavailableError
 from app.modules.llm.adapters.translate import strict_schema
@@ -118,16 +119,39 @@ class TestStructuredOutput:
             {"type": "object", "properties": {"a": {"type": "string"}}},  # not every property is required
             {"type": "object", "properties": {"a": {"type": "string", "default": "b"}}, "required": ["a"]},
             {"type": "object", "additionalProperties": {"type": "string"}},
+            {"type": "object", "properties": {"m": {"type": "object"}}, "required": ["m"]},
+            {"type": "object", "properties": {"m": {"type": ["object", "null"]}}, "required": ["m"]},
             {"type": "array", "items": {"type": "string"}},
             {"anyOf": [CITY]},
         ],
-        ids=["optional", "a default", "a map", "not an object", "anyOf at the root"],
+        ids=["optional", "a default", "a map", "any object", "or nothing", "not an object", "anyOf at the root"],
     )
     def test_another_is_sent_as_it_is_and_not_strict(self, schema: dict[str, Any]) -> None:
         assert strict_schema(schema) is None
         _result, [sent] = answered(ChatRequest(ASK.messages, output_schema=schema))
         format_ = sent.json()["text"]["format"]
         assert (format_["strict"], format_["schema"]) == (False, schema)
+
+    def test_a_reference_stands_alone(self) -> None:
+        """Strict mode takes nothing beside a ``$ref``, and pydantic writes a described nested model with both."""
+
+        class City(BaseModel):
+            name: str
+
+        class Trip(BaseModel):
+            start: City = Field(description="Where from.")
+            end: City | None = Field(description="Where to, if anywhere.")
+
+        schema = Trip.model_json_schema()
+        assert schema["properties"]["start"] == {"$ref": "#/$defs/City", "description": "Where from."}
+        _result, [sent] = answered(ChatRequest(ASK.messages, output_schema=schema))
+        format_ = sent.json()["text"]["format"]
+        assert format_["strict"] is True
+        assert format_["schema"]["properties"]["start"] == {"$ref": "#/$defs/City"}
+        assert format_["schema"]["properties"]["end"] == {
+            "anyOf": [{"$ref": "#/$defs/City"}, {"type": "null"}],
+            "description": "Where to, if anywhere.",
+        }
 
     def test_nested_objects_are_closed_too(self) -> None:
         schema = {

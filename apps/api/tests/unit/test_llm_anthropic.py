@@ -162,6 +162,8 @@ class TestStructuredOutput:
                 "n": {"type": "integer", "minimum": 1, "maximum": 9, "description": "How many."},
                 "tags": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 4},
                 "one": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/City"}]},
+                "code": {"type": "string", "minLength": 2, "maxLength": 3},
+                "none": {"type": "object", "properties": {}},
             },
             "required": ["n"],
             "$defs": {"City": {"type": "object", "properties": {"name": {"type": "string", "x-extra": 1}}}},
@@ -180,6 +182,8 @@ class TestStructuredOutput:
                             "description": "(maxItems: 4, minItems: 2)",
                         },
                         "one": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/City"}]},
+                        "code": {"type": "string", "description": "(minLength: 2, maxLength: 3)"},
+                        "none": {"type": "object", "properties": {}, "additionalProperties": False},
                     },
                     "required": ["n"],
                     "$defs": {
@@ -200,11 +204,25 @@ class TestStructuredOutput:
         [
             {"type": "object", "properties": {"m": {"type": "object", "additionalProperties": {"type": "string"}}}},
             {"type": "object", "not": {"required": ["a"]}},
+            {"type": "object", "properties": {"m": {"type": "object", "additionalProperties": True}}},
+            {"type": "object", "properties": {"m": {"type": "object"}}},
+            {"type": "object", "properties": {"m": {"type": ["object", "null"]}}},
+            {"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": True},
             {"type": "object", "properties": {"next": {"$ref": "#"}}},
             {"$ref": "#/$defs/Node", "$defs": {"Node": {"properties": {"next": {"$ref": "#/$defs/Node"}}}}},
             {"type": "object", "properties": {"n": {"$ref": "https://example.com/schema"}}},
         ],
-        ids=["a map", "not", "itself", "a recursive definition", "a reference elsewhere"],
+        ids=[
+            "a map",
+            "not",
+            "any object",
+            "an object of nothing",
+            "or nothing",
+            "extra fields",
+            "itself",
+            "a recursive definition",
+            "a reference elsewhere",
+        ],
     )
     def test_a_schema_the_api_cannot_say_is_asked_for_in_words(self, schema: dict[str, Any]) -> None:
         assert anthropic_schema(schema) is None

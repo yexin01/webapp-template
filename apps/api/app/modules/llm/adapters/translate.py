@@ -133,16 +133,32 @@ _NAMED = ("properties", "$defs", "definitions")
 _LISTED = ("anyOf", "allOf", "oneOf", "prefixItems")
 
 
+def _is_object(node: Mapping[str, Any]) -> bool:
+    kind = node.get("type")
+    return kind == "object" or (isinstance(kind, list) and "object" in kind) or "properties" in node
+
+
+def _holds_anything(node: Mapping[str, Any]) -> bool:
+    """A map, or an object whose fields nothing names (pydantic's ``dict[str, Any]``): closed, as the providers'
+    strict modes take objects, the model could only answer ``{}``."""
+    if node.get("additionalProperties", False) is not False:
+        return True
+    return not any(key in node for key in ("properties", "$ref", "anyOf", "oneOf", "allOf"))
+
+
 def strict_schema(schema: Mapping[str, Any]) -> dict[str, Any] | None:
     """``schema`` closed with ``additionalProperties: false``, if OpenAI's strict mode accepts it: an object at the
-    root, every property required, and no keyword outside its subset. None if it does not, and then it is sent as it
+    root, every property required, no map or free-form object, and no keyword outside its subset. A ``$ref`` is left
+    by itself: strict mode takes nothing beside it. None if it does not accept the schema, and then it is sent as it
     is, for the model to follow as well as it can (the answer is validated here either way)."""
-    if schema.get("type") != "object" or "anyOf" in schema:
+    if schema.get("type") != "object" or "anyOf" in schema or "$ref" in schema:
         return None
 
     def closed(node: Any) -> Any:
         if not isinstance(node, dict):
             return node
+        if "$ref" in node:
+            return {"$ref": node["$ref"]}
         if _NOT_STRICT & node.keys():
             raise LookupError
         out = dict(node)
@@ -153,8 +169,8 @@ def strict_schema(schema: Mapping[str, Any]) -> dict[str, Any] | None:
             if key in out:
                 child = out[key]
                 out[key] = [closed(item) for item in child] if isinstance(child, list) else closed(child)
-        if out.get("type") == "object" or "properties" in out:
-            if out.get("additionalProperties", False) is not False:
+        if _is_object(out):
+            if _holds_anything(out):
                 raise LookupError
             if set(as_dict(out.get("properties"))) - set(as_list(out.get("required"))):
                 raise LookupError
@@ -179,13 +195,15 @@ _ANTHROPIC_LIMITS = (
     "uniqueItems",
     "minProperties",
     "maxProperties",
+    "minLength",
+    "maxLength",
 )
 
 
 def anthropic_schema(schema: Mapping[str, Any]) -> dict[str, Any] | None:
     """``schema`` as Anthropic's structured output takes it: objects closed, limits it cannot enforce moved into the
-    description, ``oneOf`` as ``anyOf``. None for what it cannot express at all (maps of any key, ``not``, a schema
-    that contains itself), which is then asked for in words."""
+    description, ``oneOf`` as ``anyOf``. None for what it cannot express at all (maps and free-form objects, ``not``, a
+    schema that contains itself), which is then asked for in words."""
 
     def adapted(node: Any, seen: frozenset[str]) -> Any:
         if not isinstance(node, dict):
@@ -217,9 +235,9 @@ def anthropic_schema(schema: Mapping[str, Any]) -> dict[str, Any] | None:
         for key in _LISTED:
             if key in out:
                 out[key] = [adapted(child, seen) for child in as_list(out[key])]
-        if out.get("type") == "object" or "properties" in out:
-            if isinstance(out.get("additionalProperties"), dict):
-                raise LookupError  # a map of any key: a closed object would allow none
+        if _is_object(out):
+            if _holds_anything(out):
+                raise LookupError
             out["additionalProperties"] = False
         return out
 
