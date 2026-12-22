@@ -30,7 +30,7 @@ LLM_MODEL=a-model-your-key-can-use
 
 `mock` and `sandbox` are refused in production, which takes `live` or `disabled`. `disabled` needs no key: a call raises `NotConfiguredError` and the app runs without it. **Set a spending limit at the provider**: the budgets below count tokens, not money.
 
-The mock's plain answer repeats what you wrote (of a text over 300 characters, its last paragraph), and ends with `[1]` where the system prompt shows a citation as `[1]`, so that a page of citations can be tried without a key.
+The mock's plain answer repeats what you wrote (of a text of several paragraphs, the last one, and at most 300 characters of it), and ends with `[1]` where the system prompt shows a citation as `[1]`, so that a page of citations can be tried without a key.
 
 | Provider (`LLM_PROVIDER`) | Text, streaming, tools | Structured output | Embeddings (model if none is named) |
 |---|---|---|---|

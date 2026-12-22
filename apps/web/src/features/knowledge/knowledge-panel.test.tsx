@@ -806,7 +806,7 @@ describe("documents being worked on", () => {
 });
 
 describe("asking the mock model (LLM_MODE=mock)", () => {
-  // A short prompt comes back whole, marks and all, and a prompt that shows a citation is answered with [1].
+  // An answer may hold anything: here the marks of a prompt and Markdown's, with the one citation the mock model adds.
   const text =
     "This is the mock model: LLM_MODE is mock, so no provider was called. You wrote: <<passage 1 ab12>>\n" +
     "From: Release plan (Dates)\n\n# Release\n\nThe release goes out on Friday.\n<<end of passage 1 ab12>>\n\n" +

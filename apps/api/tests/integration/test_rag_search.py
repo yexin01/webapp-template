@@ -211,6 +211,15 @@ def test_words_rank_no_more_matches_than_they_may(harness: Harness, monkeypatch:
 # -- Answers --------------------------------------------------------------------------------------------------------
 
 
+def test_the_mock_models_answer_holds_none_of_the_marks_the_prompt_puts_around_passages(h: Harness) -> None:
+    """What someone with no key sees first, with a document of one line: the question back, and one citation."""
+    r = ask(h, "user_alice", "when are refunds paid?")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["text"].endswith("You wrote: Question: when are refunds paid? [1]")
+    assert "<<" not in r.json()["text"]
+
+
 def asked_of(model: ScriptedChatModel) -> str:
     [request] = model.requests
     [message] = request.messages

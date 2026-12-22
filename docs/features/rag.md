@@ -26,7 +26,7 @@ The knowledge base has no mode of its own. It adds and searches when an embeddin
 
 | You want | Set |
 |---|---|
-| To try it with no account | `LLM_MODE=mock`, the default: vectors and answers come from the application itself. The mock puts texts that share words near each other. Its answer repeats the question (the passages too, when they are short) and cites `[1]`: it has read nothing |
+| To try it with no account | `LLM_MODE=mock`, the default: vectors and answers come from the application itself. The mock puts texts that share words near each other. Its answer repeats the question and cites `[1]`: it has read nothing |
 | Real search | `LLM_MODE=sandbox` or `live`, the chat model's settings of the row below (the app does not start in either mode without them), and an embedding model: `LLM_EMBEDDING_PROVIDER` (`openai`, `gemini`, `mistral` or `openai_compatible`; empty means the chat provider, where it has embeddings; Anthropic has none), `LLM_EMBEDDING_MODEL`, `LLM_EMBEDDING_API_KEY`, `LLM_EMBEDDING_BASE_URL` |
 | Real answers | `LLM_MODE=sandbox` or `live` with `LLM_PROVIDER`, `LLM_API_KEY` and `LLM_MODEL` |
 
