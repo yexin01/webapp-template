@@ -89,7 +89,7 @@ class Message:
 
     ``raw`` is bound to the system text, the tools and every earlier message as they were sent: a provider may refuse an
     answer's reasoning replayed after a different one (Anthropic does). Whoever changes an earlier message, or the
-    system text or the tools, sends each assistant message after the change without ``raw``, and keeps it out from then
+    system text or the tools, sends the model's messages after the change without ``raw``, and keeps it out from then
     on."""
 
     role: Role

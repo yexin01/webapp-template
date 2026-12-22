@@ -88,7 +88,7 @@ class AnthropicProvider(HttpChatModel):
         """``anthropic-version: 2023-06-01``. The API's current version is ``2026-10-21`` (since that date, its name;
         Anthropic's versioning page, read 2026-12-22), under which any ``temperature``, ``top_p`` or ``top_k`` is a
         ``400`` on every model. The older one still works and is kept, so that ``temperature`` reaches the models that
-        take it. Moving means sending Anthropic no ``temperature``, and no ``document`` block in an assistant's turn or
+        take it. Moving means sending Anthropic no ``temperature``, and no ``document`` block in the model's turn or
         citation in a user's text (this adapter sends neither)."""
         return {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
 
