@@ -20,6 +20,7 @@ import pytest
 import app
 
 APP = Path(app.__file__).parent
+PUBLIC = "PublicHttp"
 
 # A file below app/ that builds a client, and the fixed host it talks to. One line each.
 CLIENTS: dict[str, str] = {
@@ -86,16 +87,21 @@ def _opens(library: str, name: str) -> bool:
     return name in OPENERS.get(library, frozenset())
 
 
-def client_uses(source: str) -> list[str]:
-    """What in a source file builds an HTTP client. A type annotation builds nothing."""
-    tree = ast.parse(source)
-    annotated: set[int] = set()
+def _annotations(tree: ast.AST) -> set[int]:
+    """The nodes of a file's annotations, by identity: a name in one builds nothing."""
+    found: set[int] = set()
     for node in ast.walk(tree):
         for name in ("annotation", "returns"):
             value = getattr(node, name, None)
             if isinstance(value, ast.AST):
-                annotated.update(id(inner) for inner in ast.walk(value))
+                found.update(id(inner) for inner in ast.walk(value))
+    return found
 
+
+def client_uses(source: str) -> list[str]:
+    """What in a source file builds an HTTP client. A type annotation builds nothing."""
+    tree = ast.parse(source)
+    annotated = _annotations(tree)
     modules: dict[str, str] = {}  # the name a file knows a library by
     names: dict[str, str] = {}  # the name a file knows one of its builders by
     found: list[str] = []
@@ -149,17 +155,73 @@ def test_no_line_of_the_list_is_left_over() -> None:
     assert {path for path in CLIENTS if path not in files or not client_uses(files[path])} == set()
 
 
+def public_client_uses(source: str) -> tuple[int, list[str]]:
+    """How often a file builds ``PublicHttp``, and what is wrong with how it handles the class. Its check, resolver,
+    ports and certificates are parameters for tests, so the class is called by its name with the user agent alone:
+    under another name, or handed on as a value, it could be built with anything."""
+    tree = ast.parse(source)
+    annotated, built, wrong = _annotations(tree), 0, []
+    called: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            wrong += [f"imported as {alias.asname}" for alias in node.names if alias.name == PUBLIC and alias.asname]
+        elif isinstance(node, ast.Call) and _name_of(node.func) == PUBLIC:
+            built += 1
+            called.add(id(node.func))
+            keywords = [keyword.arg for keyword in node.keywords]
+            starred = any(isinstance(argument, ast.Starred) for argument in node.args)
+            if starred or len(node.args) + len(keywords) != 1 or keywords not in ([], ["user_agent"]):
+                wrong.append(f"built as {ast.unparse(node)}")
+    wrong += [
+        f"handed on at line {node.lineno}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name | ast.Attribute)
+        and _name_of(node) == PUBLIC
+        and id(node) not in annotated | called
+    ]
+    return built, wrong
+
+
+def _name_of(node: ast.AST) -> str:
+    return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
+
+
 def test_the_product_builds_the_public_client_with_nothing_but_its_user_agent() -> None:
-    """SCR-01: its check, resolver, ports and certificates are parameters for tests only."""
-    built = []
-    for path, text in sources().items():
-        for node in ast.walk(ast.parse(text)):
-            if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "PublicHttp":
-                keywords = [keyword.arg for keyword in node.keywords]
-                built.append(path)
-                assert len(node.args) + len(keywords) == 1, f"{path}: PublicHttp takes only the user agent here"
-                assert keywords in ([], ["user_agent"]), f"{path}: {keywords} is for tests"
-                assert not any(isinstance(argument, ast.Starred) for argument in node.args), path
+    """SCR-01."""
+    uses = {path: public_client_uses(text) for path, text in sources().items()}
+
+    assert {path: wrong for path, (_, wrong) in uses.items() if wrong} == {}
+    assert uses["modules/scrape/module.py"][0] == 1  # pack:scrape
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from x import PublicHttp as Web\nWeb('agent', check=allow)",
+        "from x import PublicHttp\npartial(PublicHttp, check=allow)",
+        "from x import PublicHttp\nfactory = PublicHttp",
+        "from x import PublicHttp\nclass Mine(PublicHttp): pass",
+        "from x import PublicHttp\nPublicHttp('agent', check=allow)",
+        "from x import PublicHttp\nPublicHttp(**options)",
+        "from x import PublicHttp\nPublicHttp(*options)",
+        "import x\nx.PublicHttp('agent', resolver=names)",
+        "import x\nfactory = x.PublicHttp",
+    ],
+)
+def test_the_scan_sees_a_public_client_built_in_another_way(source: str) -> None:
+    assert public_client_uses(source)[1] != []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from x import PublicHttp\nhttp: PublicHttp = PublicHttp(settings.user_agent)",
+        "from x import PublicHttp\ndef f(http: PublicHttp) -> PublicHttp:\n    return http",
+        "from x import PublicHttp\nlambda: PublicHttp(user_agent='agent')",
+    ],
+)
+def test_the_scan_allows_the_public_client_as_the_product_builds_it(source: str) -> None:
+    assert public_client_uses(source)[1] == []
 
 
 @pytest.mark.parametrize(
