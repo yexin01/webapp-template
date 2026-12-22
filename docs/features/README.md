@@ -47,7 +47,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    The command removes every trace of the rest. The full command, and what comes after it: [README.md](../../README.md#quick-start).
 
-2. **An app that was made from this template.** The app has the template's code as it was then, and a newer feature may need what the core has gained since: copied file by file, it does not even import. Bring the template's newer state in with one merge instead, which keeps what the app did since.
+2. **An app that was made from this template.** The app has the template's code as it was then, and a newer feature may need what the core has gained since: copied file by file, it may not even import. Bring the template's newer state in with one merge instead, which keeps what the app did since.
 
    Work in the app's folder, with everything committed. `../template` is an up-to-date clone of this repository (`git clone <repository-url> ../template`), and `../update` a second one that you delete afterwards. You need what the [quick start](../../README.md#quick-start) needs.
 
@@ -59,7 +59,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    git log -1 --grep='^The template at ' --format=%h
    ```
 
-   An `AGENTS.md` without that section belongs to an app older than the choice of integrations: these steps do not cover it, so ask your owner. If the last command prints a commit, you have done this before, and that is `<first>`. If it prints nothing, `<first>` is the commit that holds the app as `init-template` left it:
+   An `AGENTS.md` without that section belongs to an app older than the choice of integrations: these steps do not cover it, so ask your owner. If the last command prints a commit, you have done this before, and that is `<first>`: the second parent of your last such merge. If it prints nothing, `<first>` is the commit that holds the app as `init-template` left it:
 
    ```bash
    git log -G'^<!-- packs: ' --reverse --format=%h -- AGENTS.md | head -1
