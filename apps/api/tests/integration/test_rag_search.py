@@ -12,7 +12,14 @@ import pytest
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError
 from app.kernel.tenancy import TenantContext
 from app.modules.files.domain import DOCX
-from app.modules.llm.domain import EMBEDDING_DIMENSIONS, ChatRequest, ChatResult, StopReason
+from app.modules.llm.adapters.errors import UNAVAILABLE_WORDS
+from app.modules.llm.domain import (
+    EMBEDDING_DIMENSIONS,
+    ChatRequest,
+    ChatResult,
+    StopReason,
+    UnansweredError,
+)
 from app.modules.rag.adapters import repository
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import DECLINED, NOTHING_FOUND
@@ -531,6 +538,30 @@ def test_with_no_time_left_after_the_search_no_model_is_asked(make_harness: Call
 
     assert r.status_code == 503, r.text
     assert model.requests == []
+
+
+@pytest.mark.parametrize(
+    ("taken", "told"),
+    [(80, "The answer took too long to write. A narrower question may fit."), (20, UNAVAILABLE_WORDS)],
+    ids=["no time left", "time to spare"],
+)
+def test_a_model_that_fails_once_the_time_is_over_was_too_slow(
+    make_harness: Callable[..., Harness], taken: int, told: str
+) -> None:
+    model = ScriptedChatModel()
+    h = make_harness(chat_model=model)
+    added(add_text(h, "user_alice", "Money", REFUNDS))
+
+    def fails(request: ChatRequest) -> ChatResult:
+        h.clock.advance(seconds=taken)
+        raise UnansweredError(UNAVAILABLE_WORDS)  # what an adapter raises for a read that times out
+
+    model.steps.append(fails)
+
+    r = ask(h, "user_alice", "when are refunds paid?")
+
+    assert r.status_code == 503, r.text
+    assert (r.json()["code"], r.json()["detail"]) == ("DEPENDENCY_UNAVAILABLE", told)
 
 
 @pytest.mark.parametrize(
