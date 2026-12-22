@@ -377,7 +377,7 @@ Go-live is a sequence of steps that need your accounts. Do them in this order; t
 <!-- pack:outgoing-webhooks:start -->
 ### Webhooks production
 
-**[YOU D19]** If the app sends webhooks, set `OUTGOING_WEBHOOKS_MODE=live` and `OUTGOING_WEBHOOKS_SIGNING_KEY` in the Production scope. Keep the key: a new one changes every endpoint's secret. A failed delivery is tried again only by `drain-outbox`, which the shipped `vercel.json` runs once a day, and one not arrived in 72 hours is given up: run it every minute if your plan allows ([operations.md](operations.md#scheduled-jobs)). If the app sends none, set `OUTGOING_WEBHOOKS_MODE=disabled`.
+**[YOU D19]** If the app sends webhooks, set `OUTGOING_WEBHOOKS_MODE=live` and `OUTGOING_WEBHOOKS_SIGNING_KEY` in the Production scope. Keep the key: a new one changes every endpoint's secret. A failed delivery is tried again only by `drain-outbox`, which the shipped `vercel.json` runs once a day, and one not arrived in 72 hours is given up: run it every minute if your plan allows ([operations.md](operations.md#scheduled-jobs)). That matters for a receiver that never fails, too: one that needs more than a second to answer loses most of a burst at the daily drain, given up unsent. If the app sends none, set `OUTGOING_WEBHOOKS_MODE=disabled`.
 
 <!-- pack:outgoing-webhooks:end -->
 ### Live verification
