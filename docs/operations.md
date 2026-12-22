@@ -323,15 +323,15 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
 | Requests per IP | Not set by the application | The platform rule, step D7 of [deployment.md](deployment.md#set-up-vercel) | `429` from the platform |
 
 - **Windows.** A window is a fixed minute, hour or day of the clock, so a burst across a boundary can use up to twice the limit. A refused request counts too. Counters older than two days are deleted by `prune-expired`.
-- **What counts as a write.** A request on any route that changes something and has no limit of its own: creating and deleting projects, and the records of your own modules,
-  starting an upload, completing it and deleting a file, <!-- pack:files -->
+- **What counts as a write.** A `POST`, `PUT`, `PATCH` or `DELETE` on any route with no limit of its own, whether or not it changes anything: creating and deleting projects, and the records of your own modules,
+  starting an upload, completing it, asking for a file's download address and deleting a file, <!-- pack:files -->
   adding a knowledge document, trying it again and deleting it, <!-- pack:rag -->
   creating and deleting a conversation with the assistant (a message has a limit of its own), <!-- pack:assistant -->
   marking notifications as read and changing their preferences, <!-- pack:notifications -->
   adding, changing and deleting a webhook endpoint, showing or rotating its secret, and a test or a redelivery (which have a second limit of their own), <!-- pack:outgoing-webhooks -->
   and whatever a route you add with the same dependency does.
 - **Whose counter.** A write is counted for the signed-in user (by Clerk user ID), whatever its outcome. A new account has an allowance of its own, so the per-IP rule, not this limit, is what holds back a crowd of accounts.
-- **Not counted.** Reads. Diagnostics and the other routes with a limit of their own have the limits above instead, so they are not counted twice, unless their row says so.
+- **Not counted.** `GET` requests. Diagnostics and the other routes with a limit of their own have the limits above instead, so they are not counted twice, unless their row says so.
   Checkout, the portal and the billing re-read are among them. <!-- pack:stripe -->
   The webhooks (Clerk's, and those of the integrations) have no user and are authenticated by signature; the platform rule excludes them. CSP reports have no user and write nothing; they have the budget above instead (the per-IP platform rule needs no exclusion for them).
 - **Your own routes.** A router from `pnpm new:module` counts its writes. A write route you add to another router needs the same dependency, or a limit of its own listed in `NOT_COUNTED` in `apps/api/tests/integration/test_write_limit.py`; that test fails for any other.
