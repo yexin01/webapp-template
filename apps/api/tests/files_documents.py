@@ -120,6 +120,23 @@ def number_cell(ref: str, value: str) -> str:
     return f'<c r="{ref}"><v>{value}</v></c>'
 
 
+def styled_cell(ref: str, value: str, style: int | str) -> str:
+    return f'<c r="{ref}" s="{style}"><v>{value}</v></c>'
+
+
+def cell_styles(number_formats: Sequence[int], own: dict[int, str] | None = None) -> str:
+    """``xl/styles.xml`` with a cell style for each number format, in order, and the workbook's own formats. A date
+    format stands where no cell's style leads, among the named styles and the conditional ones."""
+    codes = "".join(
+        f'<numFmt numFmtId="{i}" formatCode="{escape(code, {chr(34): "&quot;"})}"/>' for i, code in (own or {}).items()
+    )
+    styles = "".join(f'<xf numFmtId="{i}"/>' for i in number_formats)
+    return (
+        f'<styleSheet xmlns="{S}"><numFmts>{codes}</numFmts><cellStyleXfs><xf numFmtId="14"/></cellStyleXfs>'
+        f'<cellXfs>{styles}</cellXfs><dxfs><dxf><numFmt numFmtId="0" formatCode="yyyy"/></dxf></dxfs></styleSheet>'
+    )
+
+
 def xlsx(
     sheets: Sequence[tuple[str, str]], *, strings: Sequence[str] = (), extra: dict[str, str | bytes] | None = None
 ) -> bytes:
