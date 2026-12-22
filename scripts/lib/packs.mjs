@@ -242,6 +242,7 @@ export const PACKS = [
       "apps/api/tests/integration/test_llm_usage.py",
       "apps/web/src/features/llm/",
       "supabase/migrations/20261222000100_llm_usage.sql",
+      "docs/features/llm.md",
     ],
     // Every case runs with LLM_MODE set: a deployment must name each mode, and the API refuses one it lacks.
     edits: [

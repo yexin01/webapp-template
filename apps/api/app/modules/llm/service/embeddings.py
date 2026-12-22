@@ -29,7 +29,8 @@ class EmbeddingService:
 
     Every vector has ``EMBEDDING_DIMENSIONS`` numbers and length 1: a shorter one is filled with zeros, which changes
     no similarity, and a longer one is a ``ProviderRejectedError`` that names the model. ``ContextTooLongError`` for
-    a text of more than ``max_input_characters``, before any call, and for one the model cannot read. The texts go to
+    a text of more than ``max_input_characters``, before any call, and for one the provider refuses as too long; Ollama,
+    and perhaps Gemini, cut such a text without a word, so keep a text under about 8,000 characters. The texts go to
     the provider in batches; before each, ``BudgetExceededError`` when the day's tokens are used up, and after it its
     tokens are counted (``usage``, LLM-15), so a list that fails halfway has its earlier batches counted.
 
