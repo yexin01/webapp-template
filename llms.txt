@@ -5,7 +5,7 @@
 If you were asked to build a feature with this repository as the reference, read docs/features/README.md first: it lists every feature and the three ways to take one. Then read only the guide of the feature you need.
 
 - `pnpm init-template --list` prints the optional features (packs), and `pnpm init-template --with <names>` makes an app that has only those.
-- `pnpm --silent pack:show <name> --json` prints everything one feature consists of: its files, its regions of shared files, its settings, dependencies and migrations.
+- `pnpm --silent pack:show <name> --summary` lists what one feature consists of: the files to copy, its settings and dependencies, and the lines of shared files to merge. Then `pnpm --silent pack:show <name> <path>` gives one shared file's regions with their text. `--json` gives data; without `--summary` or a path it prints everything, which for a large feature is thousands of lines.
 
 ## Features
 
