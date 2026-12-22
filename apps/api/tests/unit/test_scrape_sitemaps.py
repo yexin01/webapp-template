@@ -11,8 +11,7 @@ import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
 from app.kernel.infrastructure.public_http import Page
-from app.modules.scrape.adapters import markdown as converter
-from app.modules.scrape.adapters import sitemaps
+from app.modules.scrape.adapters import page_tree, sitemaps
 from app.modules.scrape.adapters.direct import DirectReader
 from app.modules.scrape.adapters.robots import Robots, Rules
 from app.modules.scrape.adapters.sitemaps import MAX_SITEMAPS, SiteReader, _locations
@@ -245,7 +244,7 @@ def test_one_deadline_covers_the_whole_listing() -> None:
 def test_the_deadline_holds_for_the_reading_of_the_start_page_and_the_list_says_it_is_not_whole(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(converter, "monotonic", lambda: float("inf"))  # past every deadline
+    monkeypatch.setattr(page_tree, "monotonic", lambda: float("inf"))  # past every deadline
 
     found = listed({})
 

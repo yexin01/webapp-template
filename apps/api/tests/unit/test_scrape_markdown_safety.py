@@ -17,7 +17,7 @@ from itertools import count
 import pytest
 
 from app.kernel.web_address import web_address
-from app.modules.scrape.adapters import markdown as converter
+from app.modules.scrape.adapters import page_tree
 from app.modules.scrape.adapters.markdown import read_html
 from app.modules.scrape.domain import cut_markdown
 
@@ -321,7 +321,7 @@ def test_deeply_nested_pages_are_read_in_time_that_grows_with_their_size(page: s
 def _ticking(monkeypatch: pytest.MonkeyPatch) -> None:
     """A clock that moves one second each time the converter looks at it."""
     ticks = count()
-    monkeypatch.setattr(converter, "monotonic", lambda: float(next(ticks)))
+    monkeypatch.setattr(page_tree, "monotonic", lambda: float(next(ticks)))
 
 
 @pytest.mark.parametrize(
@@ -360,6 +360,6 @@ def test_past_the_deadline_what_was_written_is_returned_as_cut(
 
 
 def test_without_a_deadline_the_clock_is_not_looked_at(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(converter, "monotonic", lambda: pytest.fail("no deadline, no clock"))
+    monkeypatch.setattr(page_tree, "monotonic", lambda: pytest.fail("no deadline, no clock"))
 
     assert read_html("<p>a</p>", URL).markdown == "a"

@@ -9,7 +9,7 @@ import time
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
-from app.modules.scrape.adapters import markdown as converter
+from app.modules.scrape.adapters import page_tree
 from app.modules.scrape.adapters.direct import DirectReader
 from app.modules.scrape.adapters.robots import Robots
 from tests.public_web import Names, client, drip, redirect, reply, web_server
@@ -230,7 +230,7 @@ def test_a_page_that_drips_is_cut_off_by_the_deadline() -> None:
 
 def test_the_deadline_of_a_read_holds_for_the_reading_of_what_came_too(monkeypatch: pytest.MonkeyPatch) -> None:
     """SCR-02: the converter is given the deadline of the request."""
-    monkeypatch.setattr(converter, "monotonic", lambda: float("inf"))  # past every deadline
+    monkeypatch.setattr(page_tree, "monotonic", lambda: float("inf"))  # past every deadline
 
     page = read(reply(body=b"<p>Words.</p>"))
 
