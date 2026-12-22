@@ -225,13 +225,19 @@ class PgBillingRepository:
         )
         return [_subscription(r) for r in rows]
 
-    def upsert_subscription(self, user_id: UUID, sub: SubscriptionSnapshot) -> None:
+    def last_synced_at(self, stripe_customer_id: str) -> datetime | None:
+        row = self._one(
+            "SELECT max(synced_at) AS at FROM app.subscriptions WHERE stripe_customer_id = %s", (stripe_customer_id,)
+        )
+        return row["at"] if row else None
+
+    def upsert_subscription(self, user_id: UUID, sub: SubscriptionSnapshot, synced_at: datetime) -> None:
         self._exec(
             """
             INSERT INTO app.subscriptions (
               stripe_subscription_id, user_id, stripe_customer_id, status, plan_key, price_id,
               current_period_end, cancel_at_period_end, cancel_at, ended_at, synced_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (stripe_subscription_id) DO UPDATE SET
               status = EXCLUDED.status,
               plan_key = EXCLUDED.plan_key,
@@ -240,7 +246,7 @@ class PgBillingRepository:
               cancel_at_period_end = EXCLUDED.cancel_at_period_end,
               cancel_at = EXCLUDED.cancel_at,
               ended_at = EXCLUDED.ended_at,
-              synced_at = now()
+              synced_at = EXCLUDED.synced_at
             WHERE app.subscriptions.user_id = EXCLUDED.user_id
             """,
             (
@@ -254,6 +260,7 @@ class PgBillingRepository:
                 sub.cancel_at_period_end,
                 sub.cancel_at,
                 sub.ended_at,
+                synced_at,
             ),
         )
 

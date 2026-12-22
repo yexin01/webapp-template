@@ -5,6 +5,7 @@ import { AssistantPanel } from "@/features/assistant"; // pack:assistant
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
 import { IntegrationsPanel } from "@/features/integrations";
 import { LlmCheck } from "@/features/llm"; // pack:llm
+import { NotificationBell, NotificationsPanel } from "@/features/notifications"; // pack:notifications
 import { ProjectsPanel } from "@/features/projects";
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
@@ -32,6 +33,14 @@ const api = vi.hoisted(() => ({
   listMessages: vi.fn(),
   sendMessage: vi.fn(),
   // pack:assistant:end
+  // pack:notifications:start
+  listNotifications: vi.fn(),
+  unreadNotifications: vi.fn(),
+  markNotificationRead: vi.fn(),
+  markAllNotificationsRead: vi.fn(),
+  notificationPreferences: vi.fn(),
+  setNotificationPreference: vi.fn(),
+  // pack:notifications:end
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
   // pack:stripe:start
@@ -188,6 +197,34 @@ const messages = (items: Schemas["Message"][], next: string | null = null): Sche
   can: { use: true },
 });
 // pack:assistant:end
+// pack:notifications:start
+const notice = (id: string, patch: Partial<Schemas["Notification"]> = {}): Schemas["Notification"] => ({
+  id,
+  kind: "tests.happened",
+  title: `Notice ${id}`,
+  body: "What happened.",
+  link: "/dashboard",
+  org_id: null,
+  created_at: "2026-12-01T10:00:00Z",
+  read_at: null,
+  ...patch,
+});
+const notices: Schemas["NotificationPage"] = {
+  items: [notice("n2"), notice("n1", { link: null, read_at: "2026-12-01T11:00:00Z" })],
+  unread: 1,
+  more_unread: false,
+  next_cursor: "c2",
+};
+const noNotices: Schemas["NotificationPage"] = {
+  items: [],
+  unread: 0,
+  more_unread: false,
+  next_cursor: null,
+};
+const nothingUnread: Schemas["UnreadCount"] = { unread: 0, more_unread: false };
+const choice = { kind: "tests.happened", label: "Something happened", enabled: true };
+
+// pack:notifications:end
 const report: Schemas["IntegrationsReport"] = {
   environment: "local",
   integrations: [
@@ -251,6 +288,14 @@ beforeEach(() => {
   api.listMessages.mockReset().mockResolvedValue(messages(exchange(), "m2"));
   api.sendMessage.mockReset().mockReturnValue(never());
   // pack:assistant:end
+  // pack:notifications:start
+  api.listNotifications.mockReset().mockResolvedValue(notices);
+  api.unreadNotifications.mockReset().mockResolvedValue(notices);
+  api.markNotificationRead.mockReset().mockResolvedValue(nothingUnread);
+  api.markAllNotificationsRead.mockReset().mockResolvedValue(nothingUnread);
+  api.notificationPreferences.mockReset().mockResolvedValue({ items: [choice] });
+  api.setNotificationPreference.mockReset().mockResolvedValue({ ...choice, enabled: false });
+  // pack:notifications:end
   api.integrations.mockReset().mockResolvedValue(report);
   api.runIntegrationCheck
     .mockReset()
@@ -722,6 +767,116 @@ describe("LLM check", () => {
 });
 
 // pack:llm:end
+// pack:notifications:start
+describe("notification bell", () => {
+  const rang = async (name: string) => {
+    const { container } = render(<NotificationBell />);
+    await screen.findByRole("link", { name });
+    return container;
+  };
+
+  scanned([
+    [
+      "nothing unread",
+      async () => {
+        api.unreadNotifications.mockResolvedValue(noNotices);
+        const container = await rang("Notifications");
+        await vi.waitFor(() => expect(api.unreadNotifications).toHaveBeenCalled());
+        return container;
+      },
+    ],
+    [
+      "more unread than it counts",
+      async () => {
+        api.unreadNotifications.mockResolvedValue({ ...notices, unread: 99, more_unread: true });
+        return rang("Notifications, more than 99 unread");
+      },
+    ],
+  ]);
+});
+
+describe("notifications panel", () => {
+  const listed = async () => {
+    const { container } = render(<NotificationsPanel />);
+    await screen.findByText("Notice n2");
+    await screen.findByRole("checkbox", { name: "Something happened" });
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listNotifications.mockReturnValue(never());
+        api.notificationPreferences.mockReturnValue(never());
+        const { container } = render(<NotificationsPanel />);
+        await screen.findByText("Loading notifications…");
+        return container;
+      },
+    ],
+    [
+      "none yet, and no kind that could send one",
+      async () => {
+        api.listNotifications.mockResolvedValue(noNotices);
+        api.notificationPreferences.mockResolvedValue({ items: [] });
+        const { container } = render(<NotificationsPanel />);
+        await screen.findByText("No notifications yet");
+        await screen.findByText("Nothing in this app sends notifications yet.");
+        return container;
+      },
+    ],
+    ["a list with unread and read ones, and more to load", listed],
+    [
+      "neither the list nor the preferences could be loaded",
+      async () => {
+        api.listNotifications.mockRejectedValue(serverError);
+        api.notificationPreferences.mockRejectedValue(unavailable);
+        const { container } = render(<NotificationsPanel />);
+        await vi.waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+        return container;
+      },
+    ],
+    [
+      "all marked as read",
+      async () => {
+        const container = await listed();
+        await user().click(screen.getByRole("button", { name: "Mark all as read" }));
+        await screen.findByText("All notifications are marked as read.");
+        return container;
+      },
+    ],
+    [
+      "a mark that failed",
+      async () => {
+        api.markNotificationRead.mockRejectedValue(serverError);
+        const container = await listed();
+        await user().click(screen.getByRole("button", { name: "Mark as read Notice n2" }));
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+    [
+      "a preference turned off",
+      async () => {
+        const container = await listed();
+        await user().click(screen.getByRole("checkbox", { name: "Something happened" }));
+        await screen.findByText("Turned off: Something happened.");
+        return container;
+      },
+    ],
+    [
+      "a preference that could not be saved",
+      async () => {
+        api.setNotificationPreference.mockRejectedValue(unavailable);
+        const container = await listed();
+        await user().click(screen.getByRole("checkbox", { name: "Something happened" }));
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+  ]);
+});
+// pack:notifications:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);

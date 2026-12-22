@@ -226,6 +226,7 @@ The template creates customers, Checkout sessions and portal sessions. It never 
 
 - Checkout and portal sessions are created by the API.
 - Pro is granted only from Stripe's data, read by the API: after a signature-verified webhook, by reconciliation, or by a re-read the signed-in user's own request triggers (`POST /api/v1/billing/sync`: the success page asks once after 3 s, the billing page after returning from the portal, and after a refused checkout). Duplicate, delayed and out-of-order events converge on the same state.
+- **A change of plan** is recorded as `billing.entitlement_changed` when a synchronization leaves another plan than the one the rows gave when they were last stored (`app.subscriptions.synced_at`). Nothing happens at the date a cancellation is scheduled for, so that change is recorded at the first synchronization after it, once: Stripe's `customer.subscription.deleted` in the usual case. Its subscribers are the analytics event `plan_changed` and, where the app keeps them, the user's notice in the app, which is not sent when the plan has changed again before delivery.
 - The redirect alone never grants Pro.
 - If a webhook was missed, run `pnpm billing:reconcile` (dry run), then `pnpm billing:reconcile --apply` ([operations.md](operations.md#reading-a-reconciliation-report)).
 

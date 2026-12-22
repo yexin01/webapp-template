@@ -30,6 +30,7 @@ import pytest
 from svix.webhooks import Webhook
 
 from app.kernel.errors import DependencyUnavailableError
+from app.kernel.notices import Notice, NoticeKind  # pack:notifications
 from app.kernel.tenancy import Role, VerifiedIdentity
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.identity.domain import ExternalMembership
@@ -122,6 +123,19 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
 
     # pack:stripe:end
     sweep("POST", f"{api}/llm/check", 200, headers=a)  # pack:llm
+    # pack:notifications:start
+    h.container.kernel.notice_kinds.register([NoticeKind("tests.happened", "Something happened")])
+    reader = h.context("user_a").user_id
+    h.container.kernel.notifier.notify(Notice(user_id=reader, kind="tests.happened", title="t", key="tests.happened:1"))
+    notice = sweep("GET", f"{api}/notifications", 200, headers=a).json()["items"][0]["id"]
+    sweep("POST", f"{api}/notifications/{notice}/read", 200, headers=a)
+    sweep("POST", f"{api}/notifications/read-all", 200, json={"up_to": notice}, headers=a)
+    sweep("GET", f"{api}/notifications/preferences", 200, headers=a)
+    sweep("PUT", f"{api}/notifications/preferences/tests.happened", 200, json={"enabled": False}, headers=a)
+    sweep("POST", f"{api}/notifications/{UNKNOWN}/read", 404, headers=a)
+    sweep("POST", f"{api}/notifications/read-all", 404, json={"up_to": UNKNOWN}, headers=a)
+    sweep("PUT", f"{api}/notifications/preferences/tests.nobody", 404, json={"enabled": True}, headers=a)
+    # pack:notifications:end
     sweep("GET", f"{api}/diagnostics/access", 200, headers=a)
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 200, headers=a)

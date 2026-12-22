@@ -18,6 +18,7 @@ export type Tool = {
 export const TOOLS: readonly Tool[] = [
   // In the order the menu shows them.
   { href: "/assistant", label: "Assistant" }, // pack:assistant
+  { href: "/notifications", label: "Notifications" }, // pack:notifications
 ];
 
 /**

@@ -2087,7 +2087,8 @@ def test_a_stored_subscription_is_never_taken_over_by_another_user(harness: Harn
     owner = user_id_of(harness, harness.login("user_a"))
     other = user_id_of(harness, harness.login("user_b"))
     with harness.container.kernel.transactions(PgBillingRepository).as_system() as t:
-        t.repo.upsert_subscription(other, snapshot(customer, SubscriptionStatus.CANCELED))  # the same subscription ID
+        row = snapshot(customer, SubscriptionStatus.CANCELED)  # the same subscription ID
+        t.repo.upsert_subscription(other, row, harness.clock.now())
     rows = superuser_query(harness.database_url, "SELECT user_id, status FROM app.subscriptions")
     assert rows == [(owner, "active")], "a write for another user changed the subscription"
 
