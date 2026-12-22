@@ -765,6 +765,25 @@ describe("earlier messages", () => {
   });
 });
 
+describe("a part of an answer this build does not know", () => {
+  it("is skipped, and the rest of the message shows", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Newer API")]));
+    const parts = [
+      { type: "text", text: "Before." },
+      { type: "chart", rows: [] },
+      { type: "text", text: "After." },
+    ];
+    api.listMessages.mockResolvedValue(
+      messages([said("a1", "assistant", "", { parts: parts as unknown as Schemas["Message"]["parts"] })]),
+    );
+    await renderPanel();
+    expect(await within(thread()).findByText("Before.")).toBeInTheDocument();
+    expect(within(thread()).getByText("After.")).toBeInTheDocument();
+    expect(within(thread()).queryByText("Addresses it returned")).toBeNull();
+    expect(thread().querySelector("details")).toBeNull();
+  });
+});
+
 /** A promise a test settles when it chooses. */
 function later<T>() {
   let resolve!: (value: T) => void;

@@ -163,12 +163,13 @@ const MessageView = memo(function MessageView({
   return (
     <li className={styles.answer} tabIndex={-1}>
       <p className={styles.who}>Assistant</p>
+      {/* A part of a kind this build does not know, from a newer API, is skipped. */}
       {message.parts.map((part, index) =>
         part.type === "text" ? (
           <Markdown key={index} text={part.text} />
-        ) : (
+        ) : part.type === "tool" ? (
           <Tool key={index} part={part} running={running} />
-        ),
+        ) : null,
       )}
       {running && (
         <p className={styles.working}>

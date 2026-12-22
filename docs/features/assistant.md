@@ -279,6 +279,7 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | The conversation left while the API is asked about a message | Nothing is sent | panel: "is not sent once the conversation has been left" |
 | A `401` before the stream | Sent once more with a new token, for the same session only | client: "sends the message once more with a new token after a 401" |
 | An event type this build does not know | Ignored | client: "skip a type this build does not know" |
+| A stored part of a message of a kind this build does not know | Skipped; the rest of the message shows | panel: "is skipped, and the rest of the message shows" |
 | A very long answer | Parsed in time that grows with its length; the view moves only while the reader is at its end | Markdown: "work that grows no faster than the text"; panel: "shows a very long answer whole" |
 | HTML, images, `javascript:`, user names in an address | Stay text | Markdown: "makes no link of"; panel: "keeps a javascript: link of an answer as text" |
 | A link whose text hides where it leads, a long or look-alike host | The real address beside it, the host never cut, in punycode | Markdown: "is never cut inside its origin", "shows a look-alike host"; panel: "shows the whole host" |
