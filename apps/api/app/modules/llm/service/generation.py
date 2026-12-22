@@ -64,7 +64,7 @@ class LanguageModelService:
     def generate(self, caller: Caller, request: ChatRequest) -> ChatResult:
         """The whole answer."""
         model = self._configured()
-        request = self._limits.bounded(request)
+        request = self._limits.bounded(request, model.provider, model.model)
         release = self._limits.enter(caller)
         try:
             return model.complete(request)
@@ -76,7 +76,7 @@ class LanguageModelService:
         later is raised by the iterator. The call holds its place until the iterator is read to its end or closed:
         close it to stop early."""
         model = self._configured()
-        request = self._limits.bounded(request)
+        request = self._limits.bounded(request, model.provider, model.model)
         release = self._limits.enter(caller)
         try:
             events = model.stream(request)

@@ -3,6 +3,7 @@ LLM-13, LLM-16). ``test_llm_http.py`` holds what every adapter shares."""
 
 from __future__ import annotations
 
+import re
 from typing import Any, ClassVar
 
 import pytest
@@ -186,6 +187,21 @@ def test_a_schema_the_api_refuses_is_said_the_same_way() -> None:
         {"role": "user", "content": [{"type": "text", "text": "x"}, {"type": "text", "text": json_words(schema)}]}
     ]
     assert result.message.raw is None
+
+
+@pytest.mark.parametrize("foreign", ["call:1", "fc.2", "functions.weather:0"])
+def test_an_id_the_api_does_not_take_is_mapped(foreign: str) -> None:
+    history = (
+        Message.user("x"),
+        Message(Role.ASSISTANT, (ToolCall(foreign, "weather", {}), ToolCall("toolu_ok-1", "weather", {}))),
+        Message(Role.USER, (ToolResult(foreign, "weather", "a"), ToolResult("toolu_ok-1", "weather", "b"))),
+    )
+    _result, [sent] = answered(ChatRequest(history, tools=TOOLS))
+    calls = ANTHROPIC.calls_sent(sent.json())
+    results = ANTHROPIC.results_sent(sent.json())
+    mapped = calls[0][0]
+    assert re.fullmatch(r"[a-zA-Z0-9_-]+", mapped)
+    assert [calls[1][0], results[0][0], results[1][0]] == ["toolu_ok-1", mapped, "toolu_ok-1"]
 
 
 class TestStructuredOutput:

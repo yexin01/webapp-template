@@ -73,7 +73,10 @@ def test_the_request() -> None:
             {"type": "function_call_output", "call_id": "call_1", "output": "Error: no clock"},
             {"type": "message", "role": "user", "content": "Again?"},
         ],
-        "tools": [{"type": "function", "name": "weather", "description": "The weather.", "parameters": CITY}],
+        # Left out, OpenAI turns strict mode on by itself, and an optional parameter comes back as null.
+        "tools": [
+            {"type": "function", "name": "weather", "description": "The weather.", "parameters": CITY, "strict": False}
+        ],
         "tool_choice": "auto",
     }
 
@@ -92,6 +95,12 @@ def test_a_forced_tool_a_model_refuses_is_asked_for_in_words() -> None:
     assert first.json()["tool_choice"] == "required"
     assert again.json()["tool_choice"] == "auto"
     assert again.json()["instructions"] == "Be brief.\n\nAnswer by calling one of the tools."
+
+
+@pytest.mark.parametrize(("asked", "sent_as"), [(1, 16), (16, 16), (200, 200)])
+def test_no_fewer_tokens_are_asked_for_than_the_api_takes(asked: int, sent_as: int) -> None:
+    _result, [sent] = answered(ChatRequest(ASK.messages, max_output_tokens=asked))
+    assert sent.json()["max_output_tokens"] == sent_as
 
 
 def test_a_stream_is_asked_for() -> None:
@@ -191,6 +200,27 @@ class TestWhatComesBack:
             self.CALL,
             {"type": "function_call_output", "call_id": "call_1", "output": "rain"},
         ]
+
+    def test_the_items_of_a_stream_go_back_as_they_came(self) -> None:
+        """Each item is taken whole from the event that ends it, not from the answer's last event."""
+        said = {"type": "output_text", "text": "Looking.", "annotations": []}
+        message = {"type": "message", "id": "msg_1", "role": "assistant", "phase": "commentary", "content": [said]}
+
+        def event(kind: str, **data: Any) -> bytes:
+            return sse({"type": kind, **data}, kind)
+
+        chunks = [
+            event("response.output_item.added", output_index=0, item={"type": "reasoning", "id": "rs_1"}),
+            event("response.output_item.done", output_index=0, item=self.REASONING),
+            event("response.output_text.delta", output_index=1, delta="Looking."),
+            event("response.output_item.done", output_index=1, item=message),
+            event("response.output_item.done", output_index=2, item=self.CALL),
+            event("response.completed", response=response([])),
+        ]
+        first, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+        history = (*ASK.messages, first.message, Message(Role.USER, (ToolResult("call_1", "weather", "rain"),)))
+        _result, [sent] = answered(ChatRequest(history, tools=TOOLS))
+        assert sent.json()["input"][1:4] == [self.REASONING, message, self.CALL]
 
     def test_arguments_that_are_no_object_go_back_as_one(self) -> None:
         broken = {**self.CALL, "arguments": "[1]"}

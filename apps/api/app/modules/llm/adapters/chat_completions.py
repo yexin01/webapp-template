@@ -185,10 +185,14 @@ class ChatCompletionsModel(HttpChatModel):
         reason = StopReason.REFUSAL if refused else _STOPS.get(finish, StopReason.OTHER)
         calls: list[ToolCall] = []
         raw_calls: list[dict[str, Any]] = []
+        taken: set[str] = set()
         for call in map(as_dict, as_list(message.get("tool_calls"))):
             function = as_dict(call.get("function"))
             arguments, malformed = tool_arguments(function.get("arguments"), cut=reason is StopReason.MAX_TOKENS)
-            call_id = as_str(call.get("id")) or self.new_call_id()
+            call_id = as_str(call.get("id"))
+            while not call_id or call_id in taken:  # a result names one call
+                call_id = self.new_call_id()
+            taken.add(call_id)
             calls.append(ToolCall(call_id, as_str(function.get("name")), arguments, malformed))
             sent = function.get("arguments")
             if malformed or not sent:
@@ -277,12 +281,11 @@ def _merge(chunks: list[dict[str, Any]], chunk: dict[str, Any]) -> None:
 
 
 def _add_call(calls: dict[int, dict[str, Any]], piece: dict[str, Any]) -> None:
-    """One piece of a tool call: its ``index`` says which; without one, a new ``id`` starts the next."""
+    """One piece of a tool call: its ``index`` says which call it belongs to; without one, ``_starts_a_call`` does."""
     index = piece.get("index")
     if not isinstance(index, int):
         last = max(calls, default=-1)
-        new = piece.get("id") and (last < 0 or calls[last].get("id") != piece.get("id"))
-        index = last + 1 if new else max(last, 0)
+        index = last + 1 if last < 0 or _starts_a_call(calls[last], piece) else last
     call = calls.setdefault(index, {"type": "function", "function": {"name": "", "arguments": ""}})
     call.update({k: v for k, v in piece.items() if k not in ("index", "function") and v})
     function = as_dict(piece.get("function"))
@@ -293,6 +296,27 @@ def _add_call(calls: dict[int, dict[str, Any]], piece: dict[str, Any]) -> None:
         call["function"]["arguments"] = arguments
     elif isinstance(arguments, str) and isinstance(call["function"]["arguments"], str):
         call["function"]["arguments"] += arguments
+
+
+def _starts_a_call(call: dict[str, Any], piece: dict[str, Any]) -> bool:
+    """Whether ``piece``, which has no ``index``, begins the call after ``call``: it brings another ID; or it names a
+    tool again, and either another one, or with arguments after those of ``call`` are a whole object."""
+    if piece.get("id") and piece.get("id") != call.get("id"):
+        return True
+    function = as_dict(piece.get("function"))
+    name, before = as_str(function.get("name")), call["function"]["name"]
+    if not name or not before:
+        return False
+    return name != before or (bool(function.get("arguments")) and _whole(call["function"]["arguments"]))
+
+
+def _whole(arguments: Any) -> bool:
+    if isinstance(arguments, dict):
+        return True
+    try:
+        return isinstance(json.loads(arguments), dict)
+    except (ValueError, RecursionError):
+        return False
 
 
 def _usage(usage: dict[str, Any]) -> Usage:

@@ -11,6 +11,8 @@ limit is a ``400`` whose message says the usage limit was reached, a plan's is `
 
 from __future__ import annotations
 
+import hashlib
+import re
 from collections.abc import Iterator, Sequence
 from typing import Any
 
@@ -56,6 +58,7 @@ from app.modules.llm.domain import (
 
 # Only for a request that names no limit, which the service never sends: the API requires one.
 _DEFAULT_MAX_TOKENS = 8_192
+_CALL_ID = re.compile(r"[a-zA-Z0-9_\-]+")
 _CHOICES = {ToolChoice.AUTO: "auto", ToolChoice.NONE: "none", ToolChoice.REQUIRED: "any"}
 _STOPS = {
     "end_turn": StopReason.END,
@@ -227,6 +230,14 @@ class AnthropicProvider(HttpChatModel):
         return super()._verdict(error)
 
 
+def _call_id(call_id: str) -> str:
+    """An ID of a call as Anthropic takes it (``^[a-zA-Z0-9_-]+$``). One another provider made is mapped, the same way
+    every time, so that a call and its result still meet."""
+    if _CALL_ID.fullmatch(call_id):
+        return call_id
+    return f"toolu_{hashlib.sha256(call_id.encode('utf-8', 'surrogatepass')).hexdigest()[:24]}"
+
+
 def _blocks(message: Message) -> list[dict[str, Any]]:
     """A message rebuilt from its parts: tool results first, then what was written and asked for, in that order."""
     results: list[dict[str, Any]] = []
@@ -234,12 +245,14 @@ def _blocks(message: Message) -> list[dict[str, Any]]:
     for part in message.parts:
         if isinstance(part, ToolResult):
             failed = {"is_error": True} if part.is_error else {}
-            results.append({"type": "tool_result", "tool_use_id": part.call_id, "content": part.content, **failed})
+            call_id = _call_id(part.call_id)
+            results.append({"type": "tool_result", "tool_use_id": call_id, "content": part.content, **failed})
         elif isinstance(part, TextPart):
             if part.text:
                 rest.append({"type": "text", "text": part.text})
         else:
-            rest.append({"type": "tool_use", "id": part.id, "name": part.name, "input": dict(part.arguments)})
+            call = {"id": _call_id(part.id), "name": part.name, "input": dict(part.arguments)}
+            rest.append({"type": "tool_use", **call})
     return results + rest
 
 

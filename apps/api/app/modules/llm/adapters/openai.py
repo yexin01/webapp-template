@@ -53,6 +53,7 @@ from app.modules.llm.domain import (
     Usage,
 )
 
+_MIN_OUTPUT_TOKENS = 16  # fewer is refused
 _INCOMPLETE = {"max_output_tokens": StopReason.MAX_TOKENS, "content_filter": StopReason.REFUSAL}
 
 
@@ -69,10 +70,12 @@ class OpenAIProvider(HttpChatModel):
         words: list[str] = []
         body: dict[str, Any] = {"model": self._model, "input": self._input(request.messages), "store": False}
         if request.max_output_tokens is not None:
-            body["max_output_tokens"] = request.max_output_tokens
+            body["max_output_tokens"] = max(request.max_output_tokens, _MIN_OUTPUT_TOKENS)
         if request.tools:
+            # Left out, OpenAI turns strict mode on by itself and then sends ``null`` for an optional parameter.
             body["tools"] = [
                 {"type": "function", "name": t.name, "description": t.description, "parameters": dict(t.input_schema)}
+                | {"strict": False}
                 for t in request.tools
             ]
             choice, carried, said = forced_tool(request.tool_choice, without)

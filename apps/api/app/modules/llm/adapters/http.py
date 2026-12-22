@@ -390,6 +390,10 @@ class HttpChatModel(HttpModelCheck):
 
     # ------------------------------------------------------------------------------------------- shared by adapters
 
+    def _kept(self, content: Any) -> Any:
+        """What of an answer's content is kept with its ``Message``, to be sent back."""
+        return content
+
     def _own_content(self, message: Message) -> Any:
         """What this provider and model returned with the answer ``message``, to send back as it is (LLM-16)."""
         raw = message.raw
@@ -414,7 +418,7 @@ class HttpChatModel(HttpModelCheck):
         elif not calls and reason is StopReason.TOOL_USE:
             reason = StopReason.OTHER
         parts = ((TextPart(text),) if text else ()) + tuple(calls)
-        raw = ProviderContent(self.name, self._model, cleaned(content)) if content and parts else None
+        raw = ProviderContent(self.name, self._model, self._kept(cleaned(content))) if content and parts else None
         return ChatResult(Message(Role.ASSISTANT, parts, raw), reason, usage, self.name, self._model)
 
 

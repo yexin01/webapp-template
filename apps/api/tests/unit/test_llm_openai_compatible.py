@@ -96,17 +96,34 @@ def test_usage_a_server_does_not_send_is_none_counted() -> None:
     assert result.usage == Usage()
 
 
+REASONED = [
+    chunk({"reasoning_content": "Hmm, "}),
+    chunk({"reasoning_content": "rain."}),
+    chunk({"content": "Rain."}, "stop"),
+    sse("[DONE]"),
+]
+
+
 def test_reasoning_a_server_sends_beside_the_answer_goes_back_with_it() -> None:
-    chunks = [
-        chunk({"reasoning_content": "Hmm, "}),
-        chunk({"reasoning_content": "rain."}),
-        chunk({"content": "Rain."}, "stop"),
-        sse("[DONE]"),
-    ]
-    first, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+    with provider_stub(Reply(chunks=REASONED), COMPATIBLE.reply(Answer(text="Hi."), stream=False)) as stub:
+        *_, completed = COMPATIBLE.model(f"{stub.url}/v1").stream(ASK)
+        first = completed.result
+        # the same server, however its URL is written
+        again = ChatRequest((*ASK.messages, first.message, Message.user("y")))
+        COMPATIBLE.model(f"{stub.url}/v1/").complete(again)
     assert first.text == "Rain."
-    _result, [sent] = answered(ChatRequest((*ASK.messages, first.message, Message.user("y"))))
-    assert sent.json()["messages"][1] == {"role": "assistant", "content": "Rain.", "reasoning_content": "Hmm, rain."}
+    turn = stub.bodies[1]["messages"][1]
+    assert turn == {"role": "assistant", "content": "Rain.", "reasoning_content": "Hmm, rain."}
+
+
+def test_what_one_server_returned_is_not_sent_to_another() -> None:
+    """LLM-16: after ``LLM_BASE_URL`` changed, the parts say what was answered, and nothing else is sent."""
+    with provider_stub(Reply(chunks=REASONED)) as one, provider_stub(Reply(body=choice({"content": "Hi."}))) as other:
+        *_, completed = COMPATIBLE.model(f"{one.url}/v1").stream(ASK)
+        history = ChatRequest((*ASK.messages, completed.result.message, Message.user("y")))
+        COMPATIBLE.model(f"{other.url}/v1").complete(history)
+    assert other.bodies[0]["messages"][1] == {"role": "assistant", "content": "Rain."}
+    assert one.url not in repr(completed.result.message.raw)  # the URL is not kept with the answer, a digest of it is
 
 
 class TestToolCalls:
@@ -142,6 +159,46 @@ class TestToolCalls:
         result, _ = answered(ASK, Reply(chunks=chunks), stream=True)
         assert [(c.id, dict(c.arguments)) for c in result.tool_calls] == [("a", {"city": "Turin"}), ("b", {})]
 
+    def test_two_calls_with_one_id_and_no_index_stay_two(self) -> None:
+        def piece(**call: Any) -> bytes:
+            return chunk({"tool_calls": [call]})
+
+        chunks = [
+            piece(id="a", function={"name": "weather", "arguments": '{"city": "Turin"}'}),
+            piece(id="a", function={"name": "weather", "arguments": '{"city": "Rome"}'}),
+            piece(id="a", function={"name": "time", "arguments": ""}),
+            chunk({}, "tool_calls"),
+            sse("[DONE]"),
+        ]
+        result, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+        assert [(c.name, dict(c.arguments)) for c in result.tool_calls] == [
+            ("weather", {"city": "Turin"}),
+            ("weather", {"city": "Rome"}),
+            ("time", {}),
+        ]
+        assert len({c.id for c in result.tool_calls}) == 3
+
+    def test_a_server_that_names_the_tool_with_every_piece_makes_one_call(self) -> None:
+        def piece(**call: Any) -> bytes:
+            return chunk({"tool_calls": [call]})
+
+        chunks = [
+            piece(id="a", function={"name": "weather", "arguments": '{"city": '}),
+            piece(id="a", function={"name": "weather", "arguments": '"Turin"}'}),
+            piece(id="a", function={"name": "weather", "arguments": ""}),
+            chunk({}, "tool_calls"),
+            sse("[DONE]"),
+        ]
+        result, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+        assert [(c.id, dict(c.arguments)) for c in result.tool_calls] == [("a", {"city": "Turin"})]
+
+    def test_ids_that_repeat_in_an_answer_are_made_unique(self) -> None:
+        calls = [{"id": "a", "function": {"name": "weather", "arguments": f'{{"n": {n}}}'}} for n in (1, 2)]
+        first, _ = answered(ASK, Reply(body=choice({"tool_calls": calls}, "tool_calls")))
+        one, two = (c.id for c in first.tool_calls)
+        assert one == "a" != two
+        assert [c["id"] for c in first.message.raw.content["content"]["tool_calls"]] == [one, two]
+
     def test_a_call_without_an_id_gets_one_that_its_result_names(self) -> None:
         message = {"tool_calls": [{"function": {"name": "weather", "arguments": "{}"}}]}
         first, _ = answered(ASK, Reply(body=choice(message, "tool_calls")))
@@ -158,7 +215,7 @@ class TestToolCalls:
         result, _ = answered(ASK, Reply(body=choice(message, finish)))
         [call] = result.tool_calls
         assert (dict(call.arguments), call.malformed) == ({}, malformed)
-        assert result.message.raw.content["tool_calls"][0]["function"]["arguments"] == "{}"  # it can go back
+        assert result.message.raw.content["content"]["tool_calls"][0]["function"]["arguments"] == "{}"  # it can go back
 
     def test_a_call_that_stopped_is_a_call_asked_for(self) -> None:
         """Some servers say ``stop`` of an answer that asks for a tool."""
