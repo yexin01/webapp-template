@@ -55,6 +55,7 @@ _ENV_PREFIXES = (
     "STRIPE_",  # pack:stripe
     "BILLING_",  # pack:stripe
     "LLM_",  # pack:llm
+    "ASSISTANT_",  # pack:assistant
     "ANALYTICS_",  # pack:posthog
     "POSTHOG_",  # pack:posthog
     "ERROR_REPORTING_",  # pack:sentry

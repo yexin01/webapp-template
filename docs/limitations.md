@@ -91,6 +91,17 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - The check that a declared permission was granted (TEN-02) catches mistakes, not deliberate code: a `TenantContext` built by hand in the organization the request resolved, with an elevated role or another user's ID, still satisfies it. Evaluate permissions in the context `AuthDeps` returns.
 - HSTS is kept per host. The web app sends `Strict-Transport-Security: max-age=63072000` for its own host, with no `includeSubDomains`, so a sibling subdomain that is still plain HTTP keeps working and is not covered. The API sets no HSTS header ([deployment.md](deployment.md#preview-details), [ADR-0004 §24](../dev-docs/adr/0004-cycle-1-adopted-decisions.md)).
 
+<!-- pack:notifications:start -->
+**Notifications**
+
+- Whether a user belongs to an organization is the database's mirror of Clerk's memberships. Unlike a request in an organization's context, the notifications are read in the personal one and do not re-read a membership that has grown old: a member removed in Clerk keeps seeing that organization's notifications, and can still be sent new ones, until Clerk's webhook says they left. If the webhook was lost, the daily `reconcile-memberships` job finds it, but it checks only a batch of users a run (`MEMBERSHIP_RECONCILE_BATCH_SIZE`, 50), the longest unchecked first: with many members that can take days ([operations.md](operations.md#scheduled-jobs)).
+- A deleted user's notifications are not deleted with the account (the user row is kept): no request can read them, and `prune-notifications` removes them within a year.
+- The count and the list are of one user across every organization; there is no list per organization.
+- What was read elsewhere stops showing as unread on an open page only among its newest 20, until nothing is unread or the page is loaded again.
+- A module can send a user any number of notifications: nothing limits them.
+- The bell and the page were checked with component tests and a rendering of their states in a browser, not signed in against Clerk (NOT RUN).
+
+<!-- pack:notifications:end -->
 <!-- pack:mcp:start -->
 **Agent access (MCP)**
 

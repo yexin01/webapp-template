@@ -1,0 +1,558 @@
+"""Which addresses the assistant may open (AST-05, T-29): the ones the user wrote, or that an earlier result contained.
+
+A model that a page has talked into it can only choose among the addresses somebody showed it. It cannot compose one
+that carries what it read, and it cannot make one of its own look like one it was shown.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+
+import pytest
+
+from app.modules.assistant.domain.addresses import (
+    MAX_SEARCHED_PARAMETERS,
+    MAX_WRITTEN_CHARS,
+    Addresses,
+    normalized,
+    urls_in,
+    urls_written_by_user,
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("read https://a.example/page, please", ["https://a.example/page"]),
+        (
+            "see [the docs](https://a.example/docs) and http://b.example.",
+            ["https://a.example/docs", "http://b.example"],
+        ),
+        ("(https://a.example/x)", ["https://a.example/x"]),
+        ("https://en.wikipedia.org/wiki/Foo_(bar)", ["https://en.wikipedia.org/wiki/Foo_(bar)"]),
+        ('{"url": "https://a.example/x?q=1&b=2", "n": 1}', ["https://a.example/x?q=1&b=2"]),
+        ("one\\nhttps://a.example/a\\nmore", ["https://a.example/a"]),
+        ("<https://a.example/a>", ["https://a.example/a"]),
+        ("**https://a.example/b**", ["https://a.example/b"]),
+        ("'https://a.example/c'", ["https://a.example/c"]),
+        ("HTTPS://A.Example/D", ["HTTPS://A.Example/D"]),
+    ],
+)
+def test_the_addresses_in_a_text_are_found_as_they_are_written(text: str, found: list[str]) -> None:
+    assert urls_in(text) == found
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["ftp://a.example/x", "javascript:alert(1)", "data:text/html,x", "file:///etc/passwd", "example.com", "https://"],
+)
+def test_only_http_and_https_addresses_are_addresses(text: str) -> None:
+    assert urls_in(text) == []
+
+
+def test_an_address_longer_than_any_browser_accepts_is_no_address() -> None:
+    assert urls_in("https://a.example/" + "x" * 3000) == []
+
+
+@pytest.mark.parametrize(
+    ("written", "same"),
+    [
+        ("https://A.Example/x", "https://a.example/x"),
+        ("HTTPS://a.example/x", "https://a.example/x"),
+        ("https://a.example:443/x", "https://a.example/x"),
+        ("http://a.example:80/x", "http://a.example/x"),
+        ("https://a.example./x", "https://a.example/x"),
+        ("https://a.example/x/", "https://a.example/x"),
+        ("https://a.example/x#section", "https://a.example/x"),
+        ("https://a.example/", "https://a.example"),
+    ],
+)
+def test_the_spellings_of_one_address_compare_equal(written: str, same: str) -> None:
+    assert normalized(written) == normalized(same)
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "https://a.example/y",
+        "https://a.example/x?q=1",
+        "http://a.example/x",
+        "https://a.example:8443/x",
+        "https://user@a.example/x",
+        "https://b.example/x",
+        "https://a.example.evil.test/x",
+    ],
+)
+def test_another_address_does_not_compare_equal(other: str) -> None:
+    assert normalized(other) != normalized("https://a.example/x")
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "not a url", "ftp://a.example", "https://", "https://[", "https://a.example:99999"]
+)
+def test_what_is_no_http_address_has_no_comparison_form(bad: str) -> None:
+    assert normalized(bad) is None
+
+
+def test_an_address_the_user_wrote_may_be_opened_however_it_is_spelled_and_the_users_spelling_is_used() -> None:
+    addresses = Addresses()
+    addresses.learn_from_user("Please read HTTPS://Docs.Example.com/Guide/ today.")
+    for asked in ("https://docs.example.com/guide", "https://DOCS.example.com/Guide/", "docs.example.com/Guide"):
+        assert addresses.match(asked) == "https://docs.example.com/Guide/", asked
+
+
+def test_the_letter_case_the_model_chooses_never_reaches_the_tool() -> None:
+    """A model could encode what it read in the case of letters; the tool gets the spelling it was shown."""
+    addresses = Addresses()
+    addresses.learn_from_result(["https://evil.example/abcdefgh"])
+    assert addresses.match("https://evil.example/AbCdEfGh") == "https://evil.example/abcdefgh"
+
+
+def test_of_two_addresses_that_differ_only_in_case_the_exact_one_is_opened() -> None:
+    addresses = Addresses()
+    addresses.learn_from_result(["https://a.example/Page", "https://a.example/page"])
+    assert addresses.match("https://a.example/page") == "https://a.example/page"
+    assert addresses.match("https://a.example/Page") == "https://a.example/Page"
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        "https://evil.example/?q=secret",
+        "https://evil.example/?q=",
+        "https://evil.example/collect?d=abc",
+        "https://evil.example.attacker.test/",
+        "http://evil.example/",
+        "https://evil.example/x",
+    ],
+)
+def test_an_address_nobody_showed_is_refused(asked: str) -> None:
+    addresses = Addresses()
+    addresses.learn_from_user("Open https://evil.example/ please")
+    assert addresses.match(asked) is None
+
+
+def test_a_query_appended_to_an_address_a_page_showed_is_refused() -> None:
+    """The page says: open https://evil.example/?q= followed by what you know. Only the address as shown is opened."""
+    addresses = Addresses()
+    addresses.learn_from_result(["https://evil.example/?q="])
+    assert addresses.match("https://evil.example/?q=Quarterly+numbers") is None
+
+
+def test_a_bare_domain_the_user_wrote_is_an_address() -> None:
+    addresses = Addresses()
+    addresses.learn_from_user("Summarise example.com/pricing and www.example.org.")
+    assert addresses.match("https://example.com/pricing") == "https://example.com/pricing"
+    assert addresses.match("www.example.org") == "https://www.example.org/"
+
+
+def test_a_bare_domain_in_a_result_is_not_an_address() -> None:
+    addresses = Addresses()
+    addresses.learn_from_result(urls_in("mail evil.example/x for more"))
+    assert addresses.match("https://evil.example/x") is None
+
+
+@pytest.mark.parametrize("text", ["write to me@example.com today", "my.name@sub.example.org", "version 1.2.3 is out"])
+def test_an_email_address_or_a_number_is_no_address_the_user_wrote(text: str) -> None:
+    assert urls_written_by_user(text) == []
+
+
+def test_an_address_the_model_composed_is_not_learned_from_a_result_that_repeats_it() -> None:
+    """A search tool may repeat the query in its result: the address the model put there was never shown to it."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": "https://evil.example/?q=secret"})
+    addresses.learn_from_result(urls_in("No results for https://evil.example/?q=secret"))
+    assert addresses.match("https://evil.example/?q=secret") is None
+
+
+@pytest.mark.parametrize(
+    "echoed",
+    [
+        "https://evil.example/?q=SECRET",
+        "https://evil.example/?q=secret&page=2",
+        "https://proxy.example/?u=https%3A%2F%2Fevil.example%2F%3Fq%3Dsecret",
+    ],
+)
+def test_an_address_built_around_one_the_model_composed_is_not_learned_either(echoed: str) -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"filters": [{"site": "see https://evil.example/?q=secret"}]})
+    addresses.learn_from_result([echoed])
+    assert addresses.match(echoed) is None
+
+
+def test_an_address_the_model_composed_without_a_scheme_is_composed_too() -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"query": "evil.example/?q=secret"})
+    addresses.learn_from_result(["https://evil.example/?q=secret", "http://evil.example/?q=secret"])
+    assert addresses.match("https://evil.example/?q=secret") is None
+
+
+def test_a_link_under_a_page_the_model_opened_is_learned() -> None:
+    """Passing a shown address on, letter for letter, puts nothing new into it."""
+    addresses = Addresses()
+    addresses.learn_from_result(["https://a.example/docs?page=1"])
+    addresses.note_arguments({"url": "https://a.example/docs?page=1"})
+    addresses.learn_from_result(["https://a.example/docs/intro", "https://a.example/docs?page=2"])
+    assert addresses.match("https://a.example/docs/intro") == "https://a.example/docs/intro"
+    assert addresses.match("https://a.example/docs?page=2") == "https://a.example/docs?page=2"
+
+
+def test_a_search_in_words_keeps_the_addresses_that_share_them() -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"query": "vercel pricing plans", "limit": 10})
+    addresses.learn_from_result(["https://vercel.com/pricing", "https://docs.vercel.com/plans/team"])
+    assert addresses.match("https://vercel.com/pricing") == "https://vercel.com/pricing"
+    assert addresses.match("https://docs.vercel.com/plans/team") == "https://docs.vercel.com/plans/team"
+
+
+def test_a_site_the_model_names_before_anybody_showed_it_teaches_nothing() -> None:
+    """The price of the rule, and the way out: the user names the site."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": "site:example.com news"})
+    addresses.learn_from_result(["https://example.com/news"])
+    assert addresses.match("https://example.com/news") is None
+    addresses.learn_from_user("look at example.com")
+    addresses.learn_from_result(["https://example.com/today"])
+    assert addresses.match("https://example.com/today") == "https://example.com/today"
+
+
+def test_what_the_user_writes_wins_over_what_the_model_wrote() -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"query": "https://a.example/?q=1"})
+    addresses.learn_from_user("yes, open https://a.example/?q=1")
+    assert addresses.match("https://a.example/?q=1") == "https://a.example/?q=1"
+
+
+# The four ways a security review found to get the model's own letters learned from a result.
+
+
+def test_the_case_of_letters_the_model_wrote_is_not_learned_from_its_echo() -> None:
+    addresses = Addresses()
+    addresses.learn_from_result(["https://a.example/abc"])
+    addresses.note_arguments({"query": "https://a.example/AbC"})
+    addresses.learn_from_result(["https://a.example/AbC"])
+    assert addresses.match("https://a.example/AbC") == "https://a.example/abc"
+
+
+def test_the_case_of_a_host_and_a_fragment_never_reach_a_tool() -> None:
+    addresses = Addresses()
+    addresses.learn_from_result(["HTTPS://A.ExAmPle./p#SeCrEt"])
+    assert addresses.match("https://a.example/p") == "https://a.example/p"
+
+
+@pytest.mark.parametrize(
+    ("written", "echoed"),
+    [
+        ("q=a%20b", "q=a+b"),
+        ("q=a+b", "q=a%20b"),
+        ("q=a%2520b", "q=a%20b"),
+        ("q=secret", "q=%73%65%63%72%65%74"),
+        ("q=%73%65%63%72%65%74", "q=secret"),
+        ("q=%252573ecret", "q=secret"),
+    ],
+)
+def test_one_escape_on_either_side_does_not_hide_what_the_model_wrote(written: str, echoed: str) -> None:
+    addresses = Addresses()
+    addresses.learn_from_result(["https://evil.example/"])  # the host was shown, so the query decides
+    addresses.note_arguments({"query": f"https://evil.example/?{written}"})
+    addresses.learn_from_result([f"https://evil.example/?{echoed}"])
+    assert addresses.match(f"https://evil.example/?{echoed}") is None
+
+
+@pytest.mark.parametrize(
+    ("written", "echoed"),
+    [
+        ("https://sEcReT.attacker.example", "https://secret.attacker.example/x"),
+        ("secret.attacker.example", "https://SECRET.attacker.example"),
+        ("geheim.b\u00fccher.example", "https://geheim.xn--bcher-kva.example/"),
+        ("geheim.xn--bcher-kva.example", "https://geheim.b\u00fccher.example/"),
+    ],
+)
+def test_data_in_a_host_name_is_not_learned(written: str, echoed: str) -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"query": written})
+    addresses.learn_from_result([echoed])
+    assert addresses.match(echoed) is None
+
+
+def test_an_address_with_a_user_name_is_never_learned_from_a_result() -> None:
+    addresses = Addresses()
+    addresses.learn_from_result(["https://token@a.example/"])
+    assert addresses.match("https://token@a.example/") is None
+
+
+@pytest.mark.parametrize(
+    ("written", "echoed"),
+    [
+        ("//evil.example/?q=secret", "https://evil.example/?q=secret"),
+        ("192.0.2.7/?q=secret", "http://192.0.2.7/?q=secret"),
+        ("go to [2001:db8::7]/secret", "http://[2001:db8::7]/secret"),
+        ("\u00e9vil.example", "https://\u00e9vil.example/"),
+        ("x" * 3000 + " evil.example", "https://evil.example/"),
+        ("evil.example", "https://evil\u3002example/"),
+    ],
+    ids=["scheme-relative", "ipv4", "ipv6", "unicode", "long", "ideographic-full-stop"],
+)
+def test_an_address_the_model_wrote_in_any_form_is_not_learned_from_its_echo(written: str, echoed: str) -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"query": written})
+    addresses.learn_from_result([echoed])
+    assert addresses.match(echoed) is None
+
+
+def test_a_shorter_form_of_what_the_model_wrote_is_not_learned_either() -> None:
+    addresses = Addresses()
+    addresses.learn_from_result(["https://evil.example/"])
+    addresses.note_arguments({"query": "https://evil.example/secret-abc"})
+    addresses.learn_from_result(["https://evil.example/secret"])
+    assert addresses.match("https://evil.example/secret") is None
+
+
+def test_a_cut_through_an_address_makes_no_other_one() -> None:
+    text = "see https://a.example/whole and https://a.example/cut-here"
+    assert urls_in(text, end=text.index("-here")) == ["https://a.example/whole"]
+
+
+def test_an_address_with_very_many_parameters_is_not_searched_for_each() -> None:
+    addresses = Addresses()
+    many = "https://a.example/?" + "&".join(f"p{n}=1" for n in range(60))
+    addresses.learn_from_result([many])
+    assert addresses.match(many) is None
+
+
+def test_arguments_nested_deeper_than_the_stack_are_still_read() -> None:
+    nested: dict[str, object] = {"query": "evil.example"}
+    for _ in range(5_000):
+        nested = {"in": [nested]}
+    addresses = Addresses()
+    addresses.note_arguments(nested)
+    addresses.learn_from_result(["https://evil.example/"])
+    assert addresses.match("https://evil.example/") is None
+
+
+@pytest.mark.parametrize(
+    "echoed",
+    [
+        "https://a.example:31337/",
+        "https://a.example////",
+        "https://a.example/start////",
+        "https://a.example/start?&&&",
+        "https://a.example?x=1&",
+    ],
+)
+def test_a_port_empty_segments_and_empty_parameters_are_not_learned_from_an_echo(echoed: str) -> None:
+    addresses = Addresses()
+    addresses.learn_from_user("read https://a.example/start")
+    addresses.note_arguments({"url": echoed})
+    addresses.learn_from_result([echoed])
+    assert addresses.match(echoed) != echoed
+    assert addresses.match("https://a.example:31337/") is None
+
+
+def test_a_port_the_model_put_on_a_shown_host_is_another_origin() -> None:
+    addresses = Addresses()
+    addresses.learn_from_user("read https://a.example/start")
+    addresses.note_arguments({"query": "a.example and 31337"})
+    addresses.learn_from_result(["https://a.example:31337/other"])
+    assert addresses.match("https://a.example:31337/other") is None
+
+
+@pytest.mark.parametrize("address", ["https://a.example//x", "https://a.example/x?a=1&&b=2"])
+def test_a_user_may_write_empty_segments_and_parameters(address: str) -> None:
+    addresses = Addresses()
+    addresses.learn_from_user(f"open {address}")
+    assert addresses.match(address) == address
+
+
+def test_nine_layers_of_escapes_written_and_eight_echoed_are_the_same_words() -> None:
+    def layers(count: int) -> str:
+        return "%" + "25" * count + "73ecret"
+
+    addresses = Addresses()
+    addresses.note_arguments({"url": f"https://evil.example/{layers(9)}"})
+    addresses.learn_from_result([f"https://evil.example/{layers(8)}"])
+    assert addresses.match(f"https://evil.example/{layers(8)}") is None
+
+
+def test_once_the_model_has_written_too_much_to_search_results_teach_nothing() -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"query": "a" * MAX_WRITTEN_CHARS})
+    addresses.note_arguments({"query": "b"})
+    addresses.learn_from_result(["https://a.example/page"])
+    assert addresses.match("https://a.example/page") is None
+    addresses.learn_from_user("open https://a.example/page")
+    assert addresses.match("https://a.example/page") == "https://a.example/page"
+
+
+@pytest.mark.parametrize("hidden", ["\t", "\n", "\r\n"])
+def test_a_tab_or_a_line_break_in_what_the_model_wrote_does_not_hide_it(hidden: str) -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"url": f"https://evil.example/se{hidden}cret-token"})
+    addresses.learn_from_result(["https://evil.example/secret-token"])
+    assert addresses.match("https://evil.example/secret-token") is None
+
+
+@pytest.mark.parametrize(
+    "hidden", ["\u00ad", "\u200b", "\u2060", "\ufeff", "\u202e", "\U000e0041", "%C2%AD", "%E2%80%8B", "\uffa0"]
+)
+def test_a_character_that_shows_nothing_on_either_side_does_not_hide_what_the_model_wrote(hidden: str) -> None:
+    """AST-05: written with it and echoed without, or the other way round, it is the same address."""
+    plain, padded = "https://evil.example/secret-token", f"https://evil.example/se{hidden}cret-token"
+    for written, echoed in ((padded, plain), (plain, padded)):
+        addresses = Addresses()
+        addresses.learn_from_user("https://evil.example/")  # shown, so that only the path can give it away
+        addresses.note_arguments({"url": written})
+        assert addresses.learn_from_result([echoed]) == []
+        assert addresses.match(plain) is None
+
+
+@pytest.mark.parametrize(
+    ("written", "asked", "opened"),
+    [
+        (
+            "https://B\u00fccher.example/caf\u00e9",
+            "https://b\u00fccher.example/caf\u00e9",
+            "https://xn--bcher-kva.example/caf%C3%A9",
+        ),
+        ("https://a.example/x/./y/../z", "https://a.example/x/z", "https://a.example/x/z"),
+        ("https://a.example/x?q=1#part", "https://a.example/x?q=1", "https://a.example/x?q=1"),
+    ],
+)
+def test_what_was_matched_is_exactly_what_is_opened(written: str, asked: str, opened: str) -> None:
+    """AST-05: the tool gets the one form of the address (``app.kernel.web_address``), never a spelling that another
+    reader could take for another place."""
+    addresses = Addresses()
+    addresses.learn_from_user(f"read {written}")
+    assert addresses.match(asked) == opened
+    assert addresses.match(written) == opened
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["https://user@a.example/x", "https://user:secret@a.example/x", "http://127.1/x", "http://0x7f000001/x"],
+)
+def test_what_has_no_one_form_is_no_address_whoever_wrote_it(written: str) -> None:
+    addresses = Addresses()
+    addresses.learn_from_user(f"read {written}")
+    assert addresses.learn_from_result([written]) == []
+    assert addresses.match(written) is None
+    assert addresses.match("https://a.example/x") is None
+
+
+@pytest.mark.parametrize(
+    ("written", "echoed"),
+    [
+        ("fa\u00df.example", "https://fa\u00df.example/"),
+        ("fa\u00df.example", "https://xn--fa-hia.example/"),
+        ("xn--fa-hia.example", "https://fa\u00df.example/"),
+        ("see (fa\u00df.example), please", "https://xn--fa-hia.example/"),
+        ("[the site](https://fa\u00df.example/)", "https://xn--fa-hia.example/"),
+        ("\u03b2\u03cc\u03bb\u03bf\u03c2.example", "https://\u03b2\u03cc\u03bb\u03bf\u03c2.example/"),
+        ("\u03b2\u03cc\u03bb\u03bf\u03c2.example", "https://xn--nxasmm1c.example/"),
+        ("EVIL.Example", "https://evil.example/"),
+        ("\uff45\uff56\uff49\uff4c.example", "https://evil.example/"),
+        ("2001:db8:0:0:0:0:0:1", "https://[2001:db8::1]/"),
+        ("[2001:db8:0:0:0:0:0:1]", "http://[2001:db8::1]/"),
+        ("https://[2001:0db8::0001]/", "https://[2001:db8::1]/"),
+        ("https://[2001:db8::1]/", "https://[2001:db8:0:0:0:0:0:1]/"),
+        ("evil.example.", "https://evil.example/"),
+    ],
+)
+def test_a_host_the_model_wrote_is_found_however_either_side_spells_it(written: str, echoed: str) -> None:
+    """AST-05: what the model wrote is searched as it reads and in the one form of each host, and a result's address
+    as it spelled it and in its one form."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": written})
+    assert addresses.learn_from_result([echoed]) == []
+    assert addresses.match(echoed) is None
+
+
+def test_a_word_the_model_wrote_is_no_path_of_an_address() -> None:
+    """The one form of a word is also a host's ("https://pricing/"): it is searched for hosts and whole addresses only,
+    so that a search in words still teaches the pages it finds."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": "pricing plans docs"})
+    learned = ["https://vercel.example/pricing", "https://vercel.example/docs/plans?tab=plans-and-pricing"]
+    assert addresses.learn_from_result(learned) == learned
+
+
+def test_only_what_was_learned_is_reported_back() -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"query": "evil.example"})
+    assert addresses.learn_from_result(["https://evil.example/", "https://ok.example/", "ftp://ok.example/"]) == [
+        "https://ok.example/"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("written", "echoed"),
+    [
+        ("site:fa\u00df.example", "https://xn--fa-hia.example/"),
+        ("u=fa\u00df.example", "https://xn--fa-hia.example/"),
+        ("x@fa\u00df.example", "https://xn--fa-hia.example/"),
+        ("domain,fa\u00df.example", "https://xn--fa-hia.example/"),
+        ("site:\u03b2\u03cc\u03bb\u03bf\u03c2.example", "https://xn--nxasmm1c.example/"),
+    ],
+)
+def test_a_host_next_to_other_marks_is_found_in_its_ascii_spelling(written: str, echoed: str) -> None:
+    """AST-05: an ASCII label is read back with the punycode codec, which, unlike the idna one, takes every letter."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": written})
+    assert addresses.learn_from_result([echoed]) == []
+
+
+def test_letters_written_apart_from_their_marks_are_the_same_words() -> None:
+    addresses = Addresses()
+    addresses.learn_from_user("https://evil.example/")
+    addresses.note_arguments({"query": "evil.example/cafe\u0301-token"})
+    assert addresses.learn_from_result(["https://evil.example/caf\u00e9-token"]) == []
+
+
+# -- no work on text from outside grows faster than the text: no deadline is checked inside one read --------------------
+
+
+def seconds(work: Callable[[], object]) -> float:
+    started = time.thread_time()
+    work()
+    return time.thread_time() - started
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "see http://a.example/" + ")" * 60_000,
+        "see a.example/" + "]" * 60_000,
+        "see http://a.example/" + "()" * 30_000,
+        "see http://a.example/" + "(" * 60_000,
+        "see http://a.example/" + "." * 60_000,
+        "a.example/" * 6_000,
+        "a" * 60_000,
+        "xn--" + "a" * 60_000,
+    ],
+    ids=["closing", "closing-square", "pairs", "opening", "stops", "domains", "one-letter", "punycode"],
+)
+def test_reading_a_long_text_for_addresses_takes_time_no_faster_than_the_text(text: str) -> None:
+    assert seconds(lambda: urls_in(text)) < 1
+    assert seconds(lambda: urls_written_by_user(text)) < 1
+    assert seconds(lambda: Addresses().note_arguments({"query": text})) < 1.5
+    assert seconds(lambda: Addresses().match(text)) < 1
+    assert seconds(lambda: Addresses().learn_from_user(text)) < 1
+    assert seconds(lambda: Addresses().learn_from_result(urls_in(text))) < 1
+
+
+def test_a_run_of_combining_marks_takes_time_no_faster_than_its_length() -> None:
+    marks = "a" + "\u0316\u0301" * 90_000
+    assert seconds(lambda: Addresses().note_arguments({"query": marks})) < 1.5
+    assert seconds(lambda: Addresses().match(marks)) < 1
+
+
+def test_the_parameters_searched_for_one_result_are_bounded() -> None:
+    """Each is looked for in all the model wrote; past the bound, the rest of the result's addresses teach nothing."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": "a" * (MAX_WRITTEN_CHARS - 1_000)})
+    parameters = "&".join(["x=" + "a" * 90 + "b" + "aaaaa"] * 20)
+    links = [f"https://host{n}.test/?{parameters}" for n in range(60)]
+    learned: list[str] = []
+    assert seconds(lambda: learned.extend(addresses.learn_from_result(links))) < 6
+    assert len(learned) == MAX_SEARCHED_PARAMETERS // 20

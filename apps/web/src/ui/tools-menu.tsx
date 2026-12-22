@@ -17,6 +17,7 @@ export type Tool = {
  */
 export const TOOLS: readonly Tool[] = [
   { href: "/files", label: "Files" }, // pack:files
+  { href: "/notifications", label: "Notifications" }, // pack:notifications
 ];
 
 /**

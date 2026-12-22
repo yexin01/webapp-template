@@ -33,6 +33,7 @@ DEFAULT_RESERVATIONS = {
     "EMAIL_MAX_CONCURRENT_SENDS": 0,  # pack:resend
     "FILES_MAX_CONCURRENT_STORE_CALLS": 0,  # pack:files
     "LLM_MAX_CONCURRENT_CHECKS": 4,  # pack:llm
+    "ASSISTANT_MAX_CONCURRENT_RUNS": 0,  # pack:assistant
 }
 
 

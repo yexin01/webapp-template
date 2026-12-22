@@ -13,4 +13,5 @@ export const PACKS: readonly string[] = [
   "files", // pack:files
   "mcp", // pack:mcp
   "assistant", // pack:assistant
+  "notifications", // pack:notifications
 ];

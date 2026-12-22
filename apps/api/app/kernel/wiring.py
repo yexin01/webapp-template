@@ -26,6 +26,7 @@ from app.kernel.infrastructure.db import Database, PgTransactions
 from app.kernel.infrastructure.observability import AnalyticsEvents
 from app.kernel.jobs import Job, JobRegistry
 from app.kernel.model_tools import ModelTool  # pack:assistant
+from app.kernel.notices import NoticeKind, NoticeKinds, Notifier
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 
 R = TypeVar("R")
@@ -40,6 +41,9 @@ class Kernel:
     analytics: Analytics
     analytics_events: AnalyticsEvents
     error_reporter: ErrorReporter
+    # Telling a user that something happened (NTF-02): the kinds the modules declare, and where their notices go.
+    notice_kinds: NoticeKinds
+    notifier: Notifier
     rate_limiter: RateLimiter
     store: PgTransactions[KernelStore]
     handlers: EventHandlers
@@ -95,6 +99,9 @@ class Contribution:
     # that is taken, or an outbox handler name already subscribed to its event, stops startup.
     jobs: list[Job] = field(default_factory=list)
     subscriptions: list[Subscription[Any]] = field(default_factory=list)
+    # The kinds of the notices the module sends through ``Kernel.notifier``, so that a user can turn each off
+    # (NTF-03). A kind that two declare stops startup.
+    notice_kinds: list[NoticeKind] = field(default_factory=list)
     # pack:mcp:start
     # Read-only operations offered to AI agents (DEC-016). The MCP module checks them at startup even while
     # MCP_ENABLED is false, and serves them only while it is true.

@@ -195,8 +195,15 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
 
 # -- Which routes carry the limit ---------------------------------------------------------------
 
+# pack:assistant:start
+_ANSWERS = "its own limit: ASSISTANT_RUNS_PER_USER_PER_MINUTE"
+# pack:assistant:end
 # Write routes that do not use the router dependency, and why. A new write route is limited unless it is listed here.
 NOT_COUNTED = {
+    # pack:assistant:start
+    ("POST", "/api/v1/assistant/conversations/{conversation_id}/messages"): _ANSWERS,
+    ("POST", "/api/v1/orgs/{org_id}/assistant/conversations/{conversation_id}/messages"): _ANSWERS,
+    # pack:assistant:end
     ("POST", "/api/v1/billing/checkout"): "its own limit: CHECKOUTS_PER_USER_PER_HOUR",  # pack:stripe
     ("POST", "/api/v1/billing/portal"): "its own limit: PORTAL_SESSIONS_PER_USER_PER_HOUR",  # pack:stripe
     ("POST", "/api/v1/billing/sync"): "its own limit: BILLING_SYNCS_PER_USER_PER_HOUR",  # pack:stripe

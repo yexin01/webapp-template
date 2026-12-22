@@ -23,6 +23,7 @@ from app.kernel.infrastructure.db import REQUEST_THREADS
 from app.kernel.infrastructure.posthog import PostHogSettings, posthog_problems  # pack:posthog
 from app.kernel.infrastructure.reservations import Reservation
 from app.kernel.infrastructure.sentry import SentrySettings, sentry_problems  # pack:sentry
+from app.modules.assistant.settings import AssistantSettings, assistant_reservations  # pack:assistant
 from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations  # pack:stripe
 from app.modules.diagnostics.settings import DiagnosticsSettings
 from app.modules.email.settings import EmailSettings, email_problems, email_reservations  # pack:resend
@@ -45,6 +46,7 @@ class Settings(
     EmailSettings,  # pack:resend
     FilesSettings,  # pack:files
     LLMSettings,  # pack:llm
+    AssistantSettings,  # pack:assistant
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
 ):
@@ -80,6 +82,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *identity_reservations(s),
         *email_reservations(s),  # pack:resend
         *files_reservations(s),  # pack:files
+        *assistant_reservations(s),  # pack:assistant
     ]
 
 
