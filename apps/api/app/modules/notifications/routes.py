@@ -106,7 +106,7 @@ def build_router(service: NotificationService, auth: AuthDeps, request_transacti
             more_unread=page.unread.more,
         )
 
-    @router.post("/read-all", dependencies=[own], responses=errors(401, 403, 404, 429, 503))
+    @router.post("/read-all", dependencies=[own], responses=errors(400, 401, 403, 404, 429, 503))
     def mark_all_notifications_read(ctx: Personal, body: ReadUpTo) -> UnreadCount:
         """Mark as read the newest notification you saw and every older one; what arrived since stays unread."""
         return UnreadCount.from_record(service.mark_read_up_to(ctx, body.up_to))
@@ -121,7 +121,7 @@ def build_router(service: NotificationService, auth: AuthDeps, request_transacti
         """The kinds of notification this application sends, and which of them you want."""
         return NotificationPreferences(items=[NotificationPreference.from_record(p) for p in service.preferences(ctx)])
 
-    @router.put("/preferences/{kind}", dependencies=[own], responses=errors(401, 403, 404, 429, 503))
+    @router.put("/preferences/{kind}", dependencies=[own], responses=errors(400, 401, 403, 404, 429, 503))
     def set_notification_preference(ctx: Personal, kind: KindName, change: PreferenceChange) -> NotificationPreference:
         """Turn one kind of notification on or off. While it is off, nothing of that kind is stored for you."""
         return NotificationPreference.from_record(service.set_preference(ctx, kind, change.enabled))
