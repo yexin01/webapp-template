@@ -181,31 +181,43 @@ class FirecrawlReader:
 
     def _scrape(self, url: str, deadline: float) -> tuple[dict[str, Any], int]:
         for attempt in range(_MAX_RETRIES + 1):
-            delay: float | None
             try:
-                status, retry_after, body = self._post(url, deadline)
-            except _TooLargeError:
-                raise NoPageError(_TOO_LARGE, None) from None  # trying again would cost a credit and change nothing
-            except (httpx.ConnectError, httpx.ConnectTimeout) as error:
-                logger.warning("firecrawl_request_failed", extra={"error_type": type(error).__name__})
-                delay = self._backoff(attempt)  # nothing was sent
-            except httpx.HTTPError as error:
-                logger.warning("firecrawl_request_failed", extra={"error_type": type(error).__name__})
-                # It may have been accepted, so it is not sent again. A read that timed out is our time running out
-                # while Firecrawl worked on the page.
-                kind = DependencyUnavailableError if isinstance(error, httpx.ReadTimeout) else ProviderUnavailableError
-                raise kind(_UNAVAILABLE) from None
-            else:
-                if status == 200:
-                    return _data(body), len(body)
-                logger.warning("firecrawl_request_failed", extra={"http_status": status})
-                delay = self._guidance(retry_after, attempt) if status in (429, 503) else None
-                if delay is None:
-                    raise _refusal(status, body)
+                answer, delay = self._attempt(url, deadline, attempt)
+            except DependencyUnavailableError as error:
+                # A plain one says that our time for the page ran out. After an attempt that was refused or did not
+                # connect, that is what took the time, not the page.
+                if attempt and type(error) is DependencyUnavailableError:
+                    raise ProviderUnavailableError(_UNAVAILABLE) from None
+                raise
+            if answer is not None:
+                return answer
             if attempt == _MAX_RETRIES or time.monotonic() + delay >= deadline:
                 break
             self._sleep(delay)
         raise ProviderUnavailableError(_UNAVAILABLE)
+
+    def _attempt(self, url: str, deadline: float, attempt: int) -> tuple[tuple[dict[str, Any], int] | None, float]:
+        """One request for the page: its data and size, or else how long to wait before another."""
+        try:
+            status, retry_after, body = self._post(url, deadline)
+        except _TooLargeError:
+            raise NoPageError(_TOO_LARGE, None) from None  # trying again would cost a credit and change nothing
+        except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+            logger.warning("firecrawl_request_failed", extra={"error_type": type(error).__name__})
+            return None, self._backoff(attempt)  # nothing was sent
+        except httpx.HTTPError as error:
+            logger.warning("firecrawl_request_failed", extra={"error_type": type(error).__name__})
+            # It may have been accepted, so it is not sent again. A read that timed out is our time running out
+            # while Firecrawl worked on the page.
+            kind = DependencyUnavailableError if isinstance(error, httpx.ReadTimeout) else ProviderUnavailableError
+            raise kind(_UNAVAILABLE) from None
+        if status == 200:
+            return (_data(body), len(body)), 0.0
+        logger.warning("firecrawl_request_failed", extra={"http_status": status})
+        delay = self._guidance(retry_after, attempt) if status in (429, 503) else None
+        if delay is None:
+            raise _refusal(status, body)
+        return None, delay
 
     def _post(self, url: str, deadline: float) -> tuple[int, str, bytes]:
         request = {

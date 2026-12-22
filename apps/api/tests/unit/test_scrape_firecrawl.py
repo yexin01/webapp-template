@@ -425,6 +425,38 @@ def test_an_answer_still_arriving_when_our_time_is_up_is_the_page_s_failure() ->
     assert type(caught.value) is DependencyUnavailableError
 
 
+@pytest.mark.parametrize("later", ["no answer in time", (408, "SCRAPE_TIMEOUT"), (200, "SCRAPE_TIMEOUT")])
+def test_time_that_runs_out_after_a_refused_attempt_is_the_provider_s_failure(later: str | tuple[int, str]) -> None:
+    """A page that reads well on its own: after a refused attempt, too little of its time may be left, and that says
+    nothing about the page."""
+    requests: list[object] = []
+
+    def respond(request: object) -> tuple[int, Any]:
+        requests.append(request)
+        if len(requests) == 1:
+            return 429, {"success": False}
+        if isinstance(later, str):
+            time.sleep(1.0)
+            return 200, scraped()
+        return later[0], {"success": False, "code": later[1]}
+
+    with stub_server(respond) as stub, web_server(lambda _seen: reply(404)) as site:
+        http = client(Names(dict(NAMES)), http=site)
+        reader = FirecrawlReader(
+            api_key=KEY,
+            http=http,
+            robots=Robots(http, "TestReader"),
+            timeout_seconds=0.6,
+            base_url=stub.url,
+            sleep=lambda _seconds: None,
+        )
+        with pytest.raises(ProviderUnavailableError):
+            reader.read("http://site.test/page")
+        reader.close()
+
+    assert len(requests) == 2
+
+
 def test_a_connection_firecrawl_drops_without_an_answer_is_the_provider_s_failure() -> None:
     with answering(b"") as reader, pytest.raises(ProviderUnavailableError):
         reader.read("http://site.test/page")
