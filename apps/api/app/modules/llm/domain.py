@@ -166,6 +166,11 @@ class Caller:
     org_id: UUID | None
     feature: str
 
+    def __post_init__(self) -> None:
+        # Without a name the count could not be stored, and no budget would ever see the call's tokens.
+        if not self.feature:
+            raise ValueError("A caller names its feature.")
+
     @classmethod
     def of(cls, ctx: TenantContext, feature: str) -> Self:
         return cls(ctx.user_id, ctx.org_id, feature)

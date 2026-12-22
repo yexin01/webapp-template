@@ -234,6 +234,12 @@ class TestStreams:
         assert [row[0] for row in store.added] == [date(2026, 6, 2)]
 
 
+def test_a_caller_names_its_feature() -> None:
+    """The count of a call without a feature could not be stored, and no budget would ever see its tokens."""
+    with pytest.raises(ValueError, match="feature"):
+        Caller(uuid4(), None, "")
+
+
 class Stopwatch:
     """``time.monotonic`` as a test sets it."""
 
