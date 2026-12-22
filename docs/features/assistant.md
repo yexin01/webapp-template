@@ -216,7 +216,7 @@ Around the files, do what the index lists under [What the template does around e
 
 1. A send is refused, in order, for the permission, an empty text, no model, an unknown conversation, a repeated ID or a running answer, no free place, the user's rate. Then the question and an answer marked `running` are stored.
 2. The run is on a thread of its own, which feeds a queue that the response reads, so a slow model holds no request thread and no database transaction.
-3. Each step sends the model the instructions and the newest turns that fit in about 100,000 characters (tool results cut to 2,000 characters in storage), with the tools this user is offered. The model answers in words, or asks for tools.
+3. Each step sends the model the instructions (among them what the chat shows, and that of this user and their data it says only what the conversation and the tools hold, while a general question it may answer from what it knows) and the newest turns that fit in about 100,000 characters (tool results cut to 2,000 characters in storage), with the tools this user is offered. The model answers in words, or asks for tools.
 4. Each call goes through one gate (`service/calls.py`): the tool is offered to this user, the arguments validate, the permission still holds, and an address it opens was shown before. The tool runs the module's own use case with the user's context. Its result is cut at 20,000 characters (the tools of the packs keep theirs under that, so that nothing is lost there: a long file is given a portion at a time) and, when someone else wrote it (`untrusted`), handed to the model between marks with a boundary chosen for the run.
 5. The run ends in one of: an answer, a failure with its code, `cancelled` for a caller who left, or nothing when the server died, which a later read shows as `interrupted`. What was said is written, and the run's place given back, before the last event. Each call of the model gets only the time the run has left, and one cut off by it ends the run `time_up`; a last step that writes nothing ends it `empty_answer`.
 
@@ -294,7 +294,7 @@ One answer is up to `ASSISTANT_MAX_STEPS` calls of the model, each with the hist
 
 ## What it does not do
 
-It changes nothing, renames no conversation, searches none, and takes no files or images. A run is not resumed after the server dies. The page renders no headings, tables or images, and follows no link by itself. Leaving the page stops the answer being written.
+It changes nothing, renames no conversation, searches none, and takes no files or images. A run is not resumed after the server dies. The page renders no headings, tables, images or italics (the model is told to write none), and follows no link by itself. Leaving the page stops the answer being written.
 
 ## Evidence
 
