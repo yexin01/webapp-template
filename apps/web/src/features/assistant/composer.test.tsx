@@ -71,3 +71,40 @@ describe("a double click on Send", () => {
     expect(onStop).toHaveBeenCalledTimes(2);
   });
 });
+
+/** A composer with a draft typed while an answer is read: Stop ends it, and Send takes Stop's place. */
+function Stopping({ onSend }: { onSend: () => void }) {
+  const [streaming, setStreaming] = useState(true);
+  return (
+    <Composer
+      value="a follow up, not sent yet"
+      onChange={() => undefined}
+      onSend={onSend}
+      onStop={() => setStreaming(false)}
+      streaming={streaming}
+      waiting={false}
+      disabled={false}
+      error={undefined}
+      inputRef={null}
+      stopRef={null}
+    />
+  );
+}
+
+describe("a double click on Stop", () => {
+  // Send stands where Stop stood by the second click, which a browser counts as such (`detail`).
+  it("does not send the draft: Send takes only a click of its own, or a key", () => {
+    const onSend = vi.fn();
+    render(<Stopping onSend={onSend} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }), { detail: 1 });
+    const send = screen.getByRole("button", { name: "Send" });
+    fireEvent.click(send, { detail: 2 });
+    fireEvent.click(send, { detail: 3 });
+    expect(onSend).not.toHaveBeenCalled();
+
+    fireEvent.click(send, { detail: 1 }); // one click of a pointer
+    fireEvent.click(send, { detail: 0 }); // Enter or Space
+    expect(onSend).toHaveBeenCalledTimes(2);
+  });
+});

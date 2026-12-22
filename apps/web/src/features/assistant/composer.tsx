@@ -94,7 +94,17 @@ export function Composer({
             Stop
           </button>
         ) : (
-          <button key="send" type="submit" className="button button-primary" disabled={disabled || waiting}>
+          // The same the other way round: a double click on Stop leaves its second click on Send, and would send
+          // the draft.
+          <button
+            key="send"
+            type="submit"
+            className="button button-primary"
+            disabled={disabled || waiting}
+            onClick={(event) => {
+              if (event.detail > 1) event.preventDefault();
+            }}
+          >
             Send
           </button>
         )}
