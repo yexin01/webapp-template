@@ -1,6 +1,7 @@
 """Diagnostics probe for files (``sandbox`` and ``live``): write, read and delete one small object, see that a copy
-conditional on an ETag is refused when the object is another one (FILE-03), and read one small text in the process
-that reads files (FILE-06), so that a deployment that cannot do either is told before a user's file is."""
+conditional on an ETag is refused when the object is another one (FILE-03), follow a download address of the copy as
+a user would and see that it is an attachment (FILE-07), and read one small text in the process that reads files
+(FILE-06), so that a deployment that cannot do one of these is told before a user's file is."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import secrets
 from app.kernel.diagnostics import IntegrationInfo, Outcome, Verdict
 from app.kernel.errors import ProviderRejectedError
 from app.kernel.tenancy import TenantContext
-from app.modules.files.domain import FileStatus
+from app.modules.files.domain import DOWNLOAD_TYPE, FileStatus, safe_disposition
 from app.modules.files.ports import (
     ExtractionError,
     Extractor,
@@ -23,6 +24,11 @@ _LIST_BUCKET = (
     "The store refused to say whether a deleted object is there. On AWS, give the key s3:ListBucket on the bucket: "
     "without it a missing object answers 403 instead of 404, and an upload that has not arrived cannot be told from a "
     "refused key."
+)
+_NOT_ATTACHMENT = (
+    "A download address was answered without Content-Disposition: attachment, so a browser could show a file instead "
+    "of saving it. Use a store that follows response-content-disposition in a signed address, or that answers the "
+    "disposition stored with an object."
 )
 _NO_TEXT_READ = "No text can be read from files: the process that reads them did not start or did not answer."
 
@@ -92,7 +98,10 @@ class FilesProbe:
                     "uploads rely on.",
                     "conditional_copy",
                 )
-            self._store.copy(key, copy, etag=info.etag, media_type="text/plain")
+            self._store.copy(key, copy, etag=info.etag, media_type=DOWNLOAD_TYPE)  # as a file is kept
+            address = self._store.download_url(copy, disposition=safe_disposition("check.txt"), expires_in=60)
+            if not (self._store.served_disposition(address) or "").lower().startswith("attachment"):
+                return Verdict(Outcome.FAILED, _NOT_ATTACHMENT, "download_not_attachment")
         except ObjectMissingError:
             return Verdict(Outcome.FAILED, "An object the check had just written was gone.", "object_missing")
         return None

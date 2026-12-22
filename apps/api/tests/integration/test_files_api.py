@@ -487,11 +487,27 @@ def test_in_sandbox_the_browser_talks_to_the_store_and_the_api_sees_no_file(
     assert got.headers["content-type"] == "application/octet-stream"
     assert got.headers["content-disposition"].startswith("attachment;")
     assert list(stub.objects) == [key_of(h, file_id)]
+    kept = stub.objects[key_of(h, file_id)]  # as stored, for a store that answers what it stored
+    assert (kept.media_type, kept.content_disposition) == ("application/octet-stream", "attachment")
     assert h.client.put("/api/v1/file-store?token=x", content=TEXT).status_code == 404
 
     assert h.client.delete(f"{FILES}/{file_id}", headers=alice).status_code == 204
     assert stub.objects == {}
     assert [k for k in queued(h) if k.startswith("files/")] == []  # the staging key waits for its address to expire
+
+
+def test_a_key_without_list_bucket_is_named_and_nothing_is_taken_for_gone(
+    new_harness: Callable[..., Harness], stub: S3Stub
+) -> None:
+    """FILE-03 (mocked): on AWS such a key gets 403 for bytes that have not arrived. The upload stays as it is."""
+    stub.list_bucket = False
+    h = sandbox(new_harness, stub)
+    alice = h.login("user_alice")
+    file_id = declare(h, alice)["file"]["id"]
+    refused = h.client.post(f"{FILES}/{file_id}/complete", headers=alice)
+    assert refused.status_code == 503
+    assert "s3:ListBucket" in refused.json()["detail"]
+    assert status_of(h, alice, file_id) == ("pending", None)
 
 
 @pytest.mark.parametrize(

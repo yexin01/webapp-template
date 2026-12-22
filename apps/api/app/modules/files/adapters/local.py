@@ -22,6 +22,7 @@ import tempfile
 from collections.abc import Mapping
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from app.kernel.ports import Clock
 from app.modules.files.domain import ObjectInfo, SignedRequest
@@ -53,6 +54,10 @@ class LocalFileStore:
     def download_url(self, key: str, *, disposition: str, expires_in: int) -> SignedRequest:
         grant = {"m": "GET", "k": self._checked(key), "d": disposition}
         return self._signed("GET", grant, expires_in, headers=())
+
+    def served_disposition(self, address: SignedRequest) -> str | None:
+        grant = self.granted("GET", parse_qs(urlsplit(address.url).query)["token"][0])
+        return grant.disposition if grant else None  # the route answers the disposition that was signed
 
     def _signed(
         self, method: str, grant: Mapping[str, object], expires_in: int, *, headers: tuple[tuple[str, str], ...]

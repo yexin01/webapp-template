@@ -9,12 +9,14 @@ from pydantic import BaseModel, Field, SecretStr
 
 from app.kernel.infrastructure.config import CoreSettings, Mode, mode_problems, secret
 from app.kernel.infrastructure.reservations import Reservation
-from app.modules.files.domain import LARGEST_FILE_BYTES
 
 _BUCKET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 _REGION = re.compile(r"[a-z0-9-]{1,40}")
 _ACCESS_KEY = re.compile(r"[^\s/]{3,256}")  # it is one segment of a signature's credential
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+LARGEST_FILE_BYTES = 100_000_000  # the most FILES_MAX_BYTES can be set to
 
 
 class FilesSettings(BaseModel):

@@ -58,12 +58,17 @@ class FileStore(Protocol):
         """An address that answers the object as a download, ``application/octet-stream``, until it expires."""
         ...
 
+    def served_disposition(self, address: SignedRequest) -> str | None:
+        """The ``Content-Disposition`` a download address is answered with, followed as a browser follows it."""
+        ...
+
     def stat(self, key: str) -> ObjectInfo | None: ...
 
     def copy(self, source: str, target: str, *, etag: str, media_type: str) -> None:
         """Copy the object under ``source`` to ``target`` only while its ETag is ``etag``; ``ObjectChangedError``
-        when it is not, ``ObjectMissingError`` when it is gone. The copy's only header of its own is ``media_type``:
-        an upload's address signs no more than the type and the size, and a store keeps whatever else was sent."""
+        when it is not, ``ObjectMissingError`` when it is gone. The copy's headers of its own are ``media_type`` and
+        ``Content-Disposition: attachment``, and nothing of the upload's: an upload's address signs no more than the
+        type and the size, and a store keeps whatever else was sent."""
         ...
 
     def read(self, key: str, *, limit: int) -> bytes:
