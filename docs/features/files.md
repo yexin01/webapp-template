@@ -188,10 +188,10 @@ In an app made from this template, the pack's files and lines come together: see
 | `apps/api/app/modules/files/adapters/s3.py`, `adapters/sigv4.py` | `httpx`; a clock with `now()`; three error classes of `app/kernel/errors.py` | Your own errors. Signature Version 4 uses the standard library |
 | `adapters/extraction/`, `adapters/child.py`, `adapters/extractor.py` | `pypdf`; `visible` from `app/kernel/text.py` | The child process is `python -m app.modules.files.adapters.child`: change the module path |
 | `domain.py`, `service.py`, `ports.py` | `authorize()`, a `TenantContext`, a rate limiter, a transaction with the repository, the outbox | Your authorization and a queue that retries |
-| `adapters/repository.py` and the migration `db/migrations/*_files.sql` | PostgreSQL, row-level security, the roles the migration names | Your own tables, with the same rule: the owner filters every query |
+| `adapters/repository.py` and the migration `supabase/migrations/*_files.sql` | PostgreSQL, row-level security, the roles the migration names | Your own tables, with the same rule: the owner filters every query |
 | `routes.py`, `module.py`, `probe.py`, `settings.py` | FastAPI and the kernel's wiring, configuration and diagnostics types | Your router, your configuration and your check |
 | `tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
-| `apps/web/src/features/files/` and `app/files/page.tsx` | React; `useApi`, the list and state helpers, `TenantScope`; `upload.ts` uses `XMLHttpRequest` alone, for progress | Your own list and calls; `upload-queue.ts` needs only the five calls of its port |
+| `apps/web/src/features/files/` and `apps/web/src/app/files/page.tsx` | React; `useApi`, the list and state helpers, `TenantScope`; `upload.ts` uses `XMLHttpRequest` alone, for progress | Your own list and calls; `upload-queue.ts` needs only the five calls of its port |
 | The `Files` line in `ui/tools-menu.tsx`, `filesOrigin` in `lib/csp.ts`, `lib/env.server.ts` and `next.config.ts` | The tools menu, the Content Security Policy | A link to the page, and the store's origin in `connect-src` |
 
 ## How it works
@@ -200,7 +200,7 @@ In an app made from this template, the pack's files and lines come together: see
 2. The browser sends the bytes to the store. They never pass through the API: the platform limits a request body to 4.5 MB.
 3. `POST /files/{id}/complete` compares what arrived with what was declared and copies exactly that object, conditional on its ETag, to a new final key that no signed address can write. An address still valid cannot change the file, and two completions make one file.
 4. The completion records `files.uploaded`; its handler reads the file in a child process (no settings or secrets in its environment, killed after `FILES_EXTRACT_SECONDS`, memory-limited where the system can) and stores the text in parts. The type comes from the bytes. Where no child can be started the file is retried and ends as `processing_failed`: it stays stored and can be downloaded.
-5. Deleting a row, by a cascade too, queues the object's deletion in the same transaction. A handler deletes it at once and the daily job `sweep-files` deletes what is left, and the uploads nobody completed.
+5. Deleting a row, by a cascade too, queues the object's deletion in the same transaction. A handler deletes it at once; reading an upload clears a few deletions that are due; and the daily job `sweep-files` deletes what is left, batch after batch, with the uploads nobody completed.
 
 The page: a queue (`upload-queue.ts`, no React) declares, sends and completes each file, three at once at most, and knows what a failure leaves behind: a lost connection keeps the row and its address for a retry, an expired address is replaced, a lost completion answer only completes again. The list polls the files still being read, not while the tab is hidden.
 
@@ -213,8 +213,9 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | Case | What happens | Test |
 |---|---|---|
 | Too large a file | Refused at declaration, before a byte is sent | panel: "refuses a file that is too large before anything of it is sent"; `unit/test_files_domain.py`: `test_an_empty_or_too_large_file_is_refused` |
-| The quota or the 50 uploads under way | The page shows the API's message for that file, and goes on with the rest | panel: "says for each file what the API refused it for"; `integration/test_files_api.py`: `test_an_owner_over_the_quota_is_refused` |
-| Two declarations at once taking the last of the quota | Only one gets it | `integration/test_files_api.py`: `test_two_declarations_at_once_cannot_both_take_the_last_of_the_quota` |
+| The quota, or the 50 uploads under way | The page shows the API's message for that file, and goes on with the rest | panel: "says for each file what the API refused it for"; `integration/test_files_api.py`: `test_an_owner_over_the_quota_is_refused`, `test_a_user_has_at_most_fifty_uploads_under_way` |
+| A key on AWS without `s3:ListBucket` | The check of the store says which permission is missing | `unit/test_files_probe.py`: `test_a_key_without_list_bucket_is_told_so` |
+| Two declarations at once taking the last of the quota | Only one gets it | `integration/test_files_api.py`: `test_two_declarations_at_once_cannot_both_take_the_last_of_it` |
 | The same file twice | Not added while it is uploading; added again once it failed or is done | queue: "does not add the same file twice, and adds it again once it has failed or is done"; panel: "does not take the same file twice" |
 | An empty file | Not added | queue: "does not add a file that is empty" |
 | A drop of a folder, or of text | Said; the files beside a folder are taken | panel: "takes the files of a drop, and says that a folder in it cannot be uploaded" |
@@ -252,6 +253,7 @@ The defaults bound one file to 20 MB, one owner to 1 GB and 50 uploads under way
 
 - It does not scan files for malware.
 - The child process that reads a file bounds time and memory and gets no secret in its environment, but it is **not a sandbox**: it runs as the same user as the API.
+- A `POST /files` answered again from the idempotency store does not sign a new address: it can have expired, and the client then asks for a new upload, as the page does.
 - Deleting an account in Clerk only marks the user deleted, as for projects (DEC-004): their files, texts and objects stay until an operator erases the row.
 - It does not preview files (no images, no PDF viewer) and does not read the text of scans.
 - It does not resume an upload after the page is closed, and does not split a large file into parts.
