@@ -193,8 +193,7 @@ class TestStreams:
             pass
         assert store.usages == [Usage(10, 5)]
 
-    @pytest.mark.parametrize("ends", ["closed", "dropped"])
-    def test_stopped_early_it_counts_the_characters_seen(self, ends: str) -> None:
+    def test_stopped_early_it_counts_the_characters_seen(self) -> None:
         store = MemoryStore()
         model = ScriptedChatModel(says("otters " * 12), says("Hi."))
         service = LanguageModelService(model, usage=meter(store), places=Places(1), monotonic=still)
@@ -202,14 +201,41 @@ class TestStreams:
         seen = next(stream)
         assert isinstance(seen, TextDelta)
         assert store.added == []
-        if ends == "closed":
-            stream.close()  # type: ignore[attr-defined]
-            stream.close()  # type: ignore[attr-defined]
-        else:
-            del stream
-            gc.collect()
+        stream.close()  # type: ignore[attr-defined]
+        stream.close()  # type: ignore[attr-defined]
         assert store.usages == [Usage(estimated_tokens(30), estimated_tokens(len(seen.text)))]
         service.generate(CALLER, HELLO)  # and its place is free again
+
+    def test_one_that_is_only_dropped_gives_its_place_back_and_asks_the_database_nothing(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A garbage collector runs on whatever thread allocates, the event loop's included, and at times when the
+        pools are closed: the finalizer writes a log line and no more."""
+        store = MemoryStore()
+        model = ScriptedChatModel(says("otters " * 12), says("Hi."))
+        service = LanguageModelService(model, usage=meter(store), places=Places(1))
+        stream = service.stream(CALLER, HELLO)
+        next(stream)
+        assert stream._dropped.atexit is False  # type: ignore[attr-defined]
+        del stream
+        gc.collect()
+        assert store.added == []
+        [line] = [record for record in caplog.records if record.message == "llm_stream_dropped"]
+        assert (line.levelname, line.provider, line.model) == ("WARNING", model.provider, model.model)
+        service.generate(CALLER, HELLO)
+
+    def test_one_read_to_its_last_event_owes_nothing_more(self, caplog: pytest.LogCaptureFixture) -> None:
+        """A caller may stop at ``Completed``: the answer is whole and counted, and no place is kept."""
+        store = MemoryStore()
+        model = ScriptedChatModel(says("Hi."), says("Hi."))
+        service = LanguageModelService(model, usage=meter(store), places=Places(1))
+        stream = service.stream(CALLER, HELLO)
+        next(event for event in stream if isinstance(event, Completed))
+        service.generate(CALLER, HELLO)  # the place is free although the iterator is still held
+        del stream
+        gc.collect()
+        assert len(store.usages) == 2
+        assert "llm_stream_dropped" not in caplog.messages
 
     def test_closed_before_anything_was_read_it_counts_what_was_sent(self) -> None:
         store = MemoryStore()
@@ -505,16 +531,11 @@ class TestACallThatEndsWithoutItsUsage:
             self.service(ScriptedChatModel(lost_after(watch, 7)), store, watch).stream(CALLER, HELLO)
         assert store.usages == [Usage(10, 700)]
 
-    @pytest.mark.parametrize("ends", ["closed", "dropped"])
-    def test_a_stream_stopped_before_its_first_word(self, ends: str) -> None:
+    def test_a_stream_stopped_before_its_first_word(self) -> None:
         store, watch = MemoryStore(), Stopwatch()
         stream = self.service(ScriptedChatModel(says("Hi.")), store, watch).stream(CALLER, HELLO)
         watch.seconds += 5
-        if ends == "closed":
-            stream.close()  # type: ignore[attr-defined]
-        else:
-            del stream
-            gc.collect()
+        stream.close()  # type: ignore[attr-defined]
         assert store.usages == [Usage(10, 500)]
 
     def test_what_was_written_counts_when_it_is_more(self) -> None:

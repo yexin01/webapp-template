@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 import weakref
 from collections.abc import Callable, Iterator
@@ -18,6 +19,7 @@ from app.modules.llm.domain import (
     ChatEvent,
     ChatRequest,
     ChatResult,
+    Completed,
     Counted,
     Message,
     ModelEvent,
@@ -29,6 +31,8 @@ from app.modules.llm.domain import (
 from app.modules.llm.ports import ChatModel
 from app.modules.llm.service.limits import CallLimits, Places, sent_characters
 from app.modules.llm.service.usage import UsageMeter, charged, unfinished
+
+logger = logging.getLogger(__name__)
 
 _REPAIR = (
     "Your answer does not fit the required JSON schema. The problems are:\n{problems}\n"
@@ -114,8 +118,13 @@ class LanguageModelService:
 
     def stream(self, caller: Caller, request: ChatRequest) -> Iterator[ChatEvent]:
         """The answer as it is written. What refuses the call is raised here, before the first event; what goes wrong
-        later is raised by the iterator. The call holds its place until the iterator is read to its end or closed:
-        close it to stop early."""
+        later is raised by the iterator. The call holds its place until its ``Completed`` event, its failure or
+        ``close()``.
+
+        Read the iterator to its end or close it (``contextlib.closing``): ``close()`` is what counts a stream that
+        stops early. One that is only dropped gives its place back when it is collected, logs ``llm_stream_dropped``
+        and is **not counted**: a garbage collector runs on whatever thread allocates, the event loop's included, so
+        nothing is asked of the database there."""
         model = self._configured()
         request = self._limits.bounded(request, model.provider, model.model)
         release = self._limits.enter(caller)
@@ -129,7 +138,7 @@ class LanguageModelService:
         except BaseException:
             release()
             raise
-        return _Holding(events, release, count)
+        return _Holding(events, release, count, provider=model.provider, model=model.model)
 
     def generate_object[T: BaseModel](self, caller: Caller, request: ChatRequest, schema: type[T]) -> T:
         """An answer that is a ``schema``: validated here, and asked for once more, with what was wrong, when it does
@@ -188,7 +197,7 @@ _Count = Callable[[ChatResult | None, int, Usage], None]
 
 
 class _Answer:
-    """What a stream has said so far, counted once: at its last event, or when it is closed, fails or is dropped."""
+    """What a stream has said so far, counted once: at its last event, or when it fails or is closed."""
 
     def __init__(self, count: _Count) -> None:
         self._count: _Count | None = count
@@ -210,14 +219,24 @@ class _Answer:
 
 
 class _Holding(Iterator[ChatEvent]):
-    """A stream and the place it holds, given back when it ends, fails, is closed or is dropped; what it said is
-    counted then, or at its last event."""
+    """A stream and the place it holds, given back at its last event, or when it fails or is closed, and what it said
+    is counted then. One that is only dropped gives its place back when it is collected, and is not counted."""
 
-    def __init__(self, events: Iterator[ModelEvent], release: Callable[[], None], count: _Count) -> None:
+    def __init__(
+        self,
+        events: Iterator[ModelEvent],
+        release: Callable[[], None],
+        count: _Count,
+        *,
+        provider: str,
+        model: str,
+    ) -> None:
         self._events = events
         self._answer = _Answer(count)
+        self._release = release
         # Holds nothing of the stream itself, or it could never be collected.
-        self._release = weakref.finalize(self, _finish, self._answer, release)
+        self._dropped = weakref.finalize(self, _give_back_dropped, release, provider, model)
+        self._dropped.atexit = False  # one still open as the process ends was not dropped
 
     def __next__(self) -> ChatEvent:
         while True:
@@ -226,7 +245,9 @@ class _Holding(Iterator[ChatEvent]):
             except BaseException:  # its end included
                 self.close()
                 raise
-            self._answer.heard(event)
+            self._answer.heard(event)  # counts it, at its last event
+            if isinstance(event, Completed):
+                self._give_back()  # the answer is whole: a caller may stop here and owes nothing
             if not isinstance(event, Counted):
                 return event
 
@@ -236,14 +257,20 @@ class _Holding(Iterator[ChatEvent]):
             if closing is not None:
                 closing()
         finally:
-            self._release()
+            try:
+                self._answer.counted()
+            finally:
+                self._give_back()
+
+    def _give_back(self) -> None:
+        self._dropped.detach()
+        self._release()
 
 
-def _finish(answer: _Answer, release: Callable[[], None]) -> None:
-    try:
-        answer.counted()
-    finally:
-        release()
+def _give_back_dropped(release: Callable[[], None], provider: str, model: str) -> None:
+    """For the garbage collector: no database, and nothing that can wait."""
+    release()
+    logger.warning("llm_stream_dropped", extra={"provider": provider, "model": model})
 
 
 def _characters(result: ChatResult) -> int:

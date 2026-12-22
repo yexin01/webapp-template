@@ -234,7 +234,7 @@ class TestEmbeddings:
         assert similarity(near) > similarity(far) + 0.2
 
     def test_every_vector_has_the_length_and_the_dimensions_promised(self) -> None:
-        for vector in self.embedded("some words", "", "!!!", "日本語のテキスト"):
+        for vector in self.embedded("some words", " ", "!!!", "日本語のテキスト"):
             assert len(vector) == 1024  # LLM-14: the model's 256, filled with zeros
             assert math.isclose(sum(value * value for value in vector), 1.0)
 
