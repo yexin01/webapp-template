@@ -298,6 +298,28 @@ export const PACKS = [
     identifiers: /(?<![a-z])scrap(?:e|ing)|firecrawl/i,
   }),
   pack({
+    name: "rag",
+    aliases: ["knowledge", "knowledge-base"],
+    job: "A knowledge base: documents in, passages and cited answers out",
+    provider: "PostgreSQL with pgvector, and the llm pack's models",
+    keys: "None of its own (the llm pack's)",
+    requires: ["llm", "files"],
+    // The module (with its tool for the assistant), its tables and their tests, with the helpers they share.
+    owns: [
+      "apps/api/app/modules/rag/",
+      "apps/api/tests/rag_helpers.py",
+      "apps/api/tests/unit/test_rag_*.py",
+      "apps/api/tests/integration/test_rag_*.py",
+      "supabase/migrations/20261222000400_rag.sql",
+    ],
+    // The reindexing job's schedule, as the files pack has its sweep's.
+    edits: [{ file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/reindex-knowledge" } }],
+    // Its settings, module and classes, tables, permissions, events, routes, job and tool, and its requirements. Never
+    // "knowledge" alone, which is prose.
+    identifiers:
+      /(?<![A-Za-z0-9_])RAG_|(?<![A-Za-z0-9_])rag_(?:documents|chunks|helpers|reservations|searches|max|answer)|modules[./]rag\b|\b(?:KnowledgeService|KnowledgeLimits|RagSettings|RagModule|build_rag)\b|\bKNOWLEDGE_(?:READ|ADD|DELETE)\b|\bknowledge:(?:read|add|delete)\b|\brag\.(?:document_added|passages_stored|cut|embed|file_ready)\b|\/(?:v1|\{org_id\})\/rag\b|\breindex-knowledge\b|\bsearch_knowledge\b|\bRAG-0\d\b/i,
+  }),
+  pack({
     name: "mcp",
     aliases: ["agents"],
     job: "Read-only access for AI agents",
