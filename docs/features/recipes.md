@@ -2,6 +2,13 @@
 
 How to combine features, for a coding agent that has never seen this repository. A recipe says what the user gets, which features to keep, what already works together, what is left to write and how to test it. What each feature does is in its guide, which the recipe links; [the index](README.md) lists them all.
 
+- [Chat with your documents](#chat-with-your-documents): `--with assistant,rag`
+- [An assistant that searches the web and reads pages](#an-assistant-that-searches-the-web-and-reads-pages): `--with assistant,websearch,scrape`
+- [Web pages in a knowledge base](#web-pages-in-a-knowledge-base): `--with rag,scrape`
+- [Tell me when this page changes](#tell-me-when-this-page-changes): `--with scrape,notifications`
+
+Each recipe can be read alone, together with [Before a recipe](#before-a-recipe).
+
 ## Before a recipe
 
 - **Keep the features** when you create an app: add `--with <names>` to `init-template`, run as in the [quick start](../../README.md#quick-start). What a feature needs comes with it. An app made earlier takes a feature with all that the template did since ([Take a feature](README.md#take-a-feature)); `pnpm --silent pack:show <name> --summary`, in a clone of this repository, lists what a feature is made of.
