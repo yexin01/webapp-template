@@ -126,6 +126,14 @@ def test_control_characters_are_removed_and_a_long_page_is_cut() -> None:
     assert (len(page.markdown), page.truncated) == (100_000, True)
 
 
+def test_titles_are_one_clean_line_and_a_language_is_only_a_tag() -> None:
+    page, _stub = read((200, scraped(title="A\u202e\nvery\u200b " + "long " * 100, language='en"><script>')))
+
+    assert page.title.startswith("A very long")
+    assert len(page.title) <= 300
+    assert page.language == ""
+
+
 def test_a_page_firecrawl_could_only_partly_read_says_so() -> None:
     assert read((200, scraped(partial=True)))[0].truncated is True
 

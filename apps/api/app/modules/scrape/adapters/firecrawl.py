@@ -32,8 +32,9 @@ from app.kernel.errors import (
     ProviderRejectedError,
 )
 from app.kernel.infrastructure.public_http import PublicHttp
+from app.kernel.text import one_line
 from app.modules.scrape.adapters.direct import is_text_type, require_success
-from app.modules.scrape.adapters.markdown import http_link, plain_text
+from app.modules.scrape.adapters.markdown import http_link, language_tag, plain_text
 from app.modules.scrape.adapters.robots import Robots
 from app.modules.scrape.domain import MAX_LINKS, Link, NoPageError, PageContent
 
@@ -118,9 +119,9 @@ class FirecrawlReader:
         text, cut = plain_text(markdown)
         return PageContent(
             final_url=final_url,
-            title=_first(metadata.get("title"))[:300],
-            description=_first(metadata.get("description"))[:1_000],
-            language=_first(metadata.get("language"))[:35],
+            title=one_line(_first(metadata.get("title")), 300),
+            description=one_line(_first(metadata.get("description")), 1_000),
+            language=language_tag(_first(metadata.get("language"))),
             markdown=text,
             links=_links(data.get("links"), final_url),
             truncated=cut or metadata.get("partial") is True,
@@ -221,10 +222,10 @@ def _refusal(status: int, body: bytes) -> Exception:
 
 
 def _first(value: object) -> str:
-    """A metadata value as one line of text: Firecrawl gives a list where a page says a thing twice."""
+    """A metadata value: Firecrawl gives a list where a page says a thing twice."""
     if isinstance(value, list):
         value = next((item for item in value if isinstance(item, str)), "")
-    return " ".join(plain_text(value)[0].split()) if isinstance(value, str) else ""
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _links(value: object, base: str) -> tuple[Link, ...]:

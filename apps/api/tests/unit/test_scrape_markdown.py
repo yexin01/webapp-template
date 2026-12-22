@@ -255,6 +255,37 @@ def test_control_characters_are_not_kept() -> None:
     assert markdown("<p>a\x00b\x1bc\x7fd\u202ee</p>") == "abcde"
 
 
+def test_nothing_that_hides_or_reorders_text_is_kept_and_an_emoji_is() -> None:
+    hidden = "\u200b\u00ad\u2066\U000e0041\U000e0020"
+    family = "\U0001f468\u200d\U0001f469"
+    body = f"<p>pro{hidden}ject {family} a\u200c\u200d\u200c\u200db <a href=x>li{hidden}nk</a> <code>co{hidden}de</code></p>"
+
+    assert markdown(body) == f"project {family} a\u200cb [link](https://site.test/docs/x) `code`"
+
+
+def test_the_limit_counts_what_is_left_of_the_text() -> None:
+    body = "<p>" + ("\u200b" * 1_000 + "x" * 999 + " ") * 99
+
+    document = read_html(body, URL)
+
+    assert (document.truncated, len(document.markdown)) == (False, 99 * 1_000 - 1)
+
+
+def test_titles_descriptions_and_link_texts_are_one_clean_line() -> None:
+    page = (
+        "<title>A\u202e\n title\u200b</title><meta name=description content='Two&#10;lines\U000e0041'>"
+        f"<a href=/l>{'long ' * 100}</a>"
+    )
+
+    document = read_html(page, URL)
+
+    assert (document.title, document.description) == ("A title", "Two lines")
+    [link] = document.links
+    assert len(link.text) <= 300
+    assert link.text.startswith("long long")
+    assert link.text.endswith("\u2026")
+
+
 # ---------------------------------------------------------------------------------------------- what else is answered
 
 

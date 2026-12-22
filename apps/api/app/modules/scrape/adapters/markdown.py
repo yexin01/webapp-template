@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import quote, urldefrag, urljoin, urlsplit, urlunsplit
 
+from app.kernel.text import one_line, visible
 from app.modules.scrape.domain import MAX_LINKS, MAX_MARKDOWN, Link
 
 MAX_NODES = 100_000  # elements and runs of text
@@ -64,16 +65,14 @@ _KEPT_ATTRIBUTES = _names(
     "alt aria-hidden charset class content hidden href lang name open property role start style type"
 )
 _DATA_SCRIPTS = frozenset({"application/json", "application/ld+json", "speculationrules"})
-# Control characters, and the characters that reorder the text around them.
-_UNSEEN = re.compile("[\x00-\x08\x0b\x0e-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _SPACE = re.compile(r"[ \t\n\r\f\v]+")
 _LANGUAGE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}")
 _CODE_LANGUAGE = re.compile(r"(?:^|\s)(?:language|lang)-([A-Za-z0-9+#.-]{1,30})(?:\s|$)")
 # What at the start of a line would make Markdown read the page's words as a heading, a list, a rule or a fence.
 _LINE_START = re.compile(r"(?m)^(?=#{1,6}(?: |$)|>|[-+*](?: |$)|=+ *$|-{3}|={3}|`{3}|~{3}|\|)")
 _NUMBERED = re.compile(r"(?m)^(\d{1,9})([.)])(?= |$)")
-# Marks where a link begins, so that a "!" of the page's text before it cannot turn it into an image. Control
-# characters are removed from all of the page's text, so the page cannot write this mark itself.
+# Marks where a link begins, so that a "!" of the page's text before it cannot turn it into an image. ``visible``
+# takes control characters out of all of the page's text, so the page cannot write this mark itself.
 _LINK_MARK = "\x00"
 
 
@@ -89,8 +88,8 @@ class Document:
 
 
 def plain_text(text: str) -> tuple[str, bool]:
-    """A text file as it is, without control characters; and whether it was cut."""
-    cleaned = _UNSEEN.sub("", text.replace("\r\n", "\n").replace("\r", "\n")).strip("\n")
+    """A text file as it is, but for what hides or reorders text; and whether it was cut."""
+    cleaned = visible(text).strip("\n")
     return cleaned[:MAX_MARKDOWN], len(cleaned) > MAX_MARKDOWN
 
 
@@ -176,7 +175,7 @@ class _Tree(HTMLParser):
         if tag in _OPAQUE:
             self._opaque, self._opaque_depth = tag, 1
             return
-        kept = {name: _UNSEEN.sub("", value or "") for name, value in attrs if name in _KEPT_ATTRIBUTES}
+        kept = {name: visible(value or "") for name, value in attrs if name in _KEPT_ATTRIBUTES}
         if tag == "body":
             del self._stack[1:]
         if tag in _ENDS_PARAGRAPH:
@@ -214,7 +213,7 @@ class _Tree(HTMLParser):
                 return
 
     def handle_data(self, data: str) -> None:
-        if self._opaque is None and (cleaned := _UNSEEN.sub("", data)):
+        if self._opaque is None and (cleaned := visible(data)):
             self._add(cleaned)
 
 
@@ -225,10 +224,11 @@ def read_html(html: str, url: str) -> Document:
     meta = _metadata(tree)
     writer = _Writer(_base(tree, url))
     body = next((node for node in _walk(tree.root) if node.tag == "body"), tree.root)
-    visible = _plain(body)
+    text = _plain(body)
     links = writer.links(tree.root)
-    needs_javascript = tree.has_script and len(_SPACE.sub("", visible)) < _ALMOST_NO_TEXT
-    markdown = "" if needs_javascript else writer.page(body)
+    needs_javascript = tree.has_script and len(_SPACE.sub("", text)) < _ALMOST_NO_TEXT
+    # Once more over the whole text: what hides in two pieces of it shows nothing wrong in either (app.kernel.text).
+    markdown = "" if needs_javascript else visible(writer.page(body))
     truncated = tree.truncated or len(markdown) > MAX_MARKDOWN
     return Document(*meta, markdown[:MAX_MARKDOWN], links, truncated, needs_javascript)
 
@@ -237,20 +237,25 @@ def _metadata(tree: _Tree) -> tuple[str, str, str]:
     title, description, language, og_title, og_description = "", "", "", "", ""
     for node in tree.metadata:
         if node.tag == "title":
-            title = title or _one_line("".join(child for child in node.children if isinstance(child, str)))
+            title = title or one_line("".join(child for child in node.children if isinstance(child, str)), _MAX_TITLE)
         elif node.tag == "html":
             declared = node.attrs.get("lang", "").strip()
-            language = language or (declared if _LANGUAGE.fullmatch(declared) else "")
+            language = language or language_tag(declared)
         elif node.tag == "meta":
             key = (node.attrs.get("property") or node.attrs.get("name") or "").lower()
-            value = _one_line(node.attrs.get("content", ""))
+            content = node.attrs.get("content", "")
             if key == "description":
-                description = description or value
+                description = description or one_line(content, _MAX_DESCRIPTION)
             elif key == "og:title":
-                og_title = og_title or value
+                og_title = og_title or one_line(content, _MAX_TITLE)
             elif key == "og:description":
-                og_description = og_description or value
-    return (title or og_title)[:_MAX_TITLE], (description or og_description)[:_MAX_DESCRIPTION], language
+                og_description = og_description or one_line(content, _MAX_DESCRIPTION)
+    return title or og_title, description or og_description, language
+
+
+def language_tag(declared: str) -> str:
+    """A declared language as it is, if it looks like one (``en``, ``pt-BR``); else nothing."""
+    return declared if _LANGUAGE.fullmatch(declared) else ""
 
 
 def _base(tree: _Tree, url: str) -> str:
@@ -581,7 +586,7 @@ class _Writer:
             if node.tag == "a" and "href" in node.attrs and (url := http_link(self._base, node.attrs["href"])):
                 url = urldefrag(url).url
                 if url not in found:
-                    found[url] = _one_line(_plain(node))[:_MAX_LINK_TEXT]
+                    found[url] = one_line(_plain(node), _MAX_LINK_TEXT)
         return tuple(Link(url, text) for url, text in found.items())
 
 
