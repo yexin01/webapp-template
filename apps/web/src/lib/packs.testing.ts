@@ -12,4 +12,5 @@ export const PACKS: readonly string[] = [
   "llm", // pack:llm
   "mcp", // pack:mcp
   "assistant", // pack:assistant
+  "outgoing-webhooks", // pack:outgoing-webhooks
 ];
