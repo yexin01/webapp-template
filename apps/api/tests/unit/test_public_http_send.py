@@ -139,6 +139,18 @@ def test_a_server_that_does_not_take_the_connection_is_unreachable() -> None:
 
 
 @pytest.mark.parametrize(
+    "headers",
+    [{"x-id": "a\r\nX-Injected: 1"}, {"x-id": "a\nb"}, {"x-id": " a "}, {"x-id": "é"}, {"x id": "a"}, {"": "a"}],
+    ids=["a line break and a header", "a line feed", "outer blanks", "not ascii", "a blank in the name", "no name"],
+)
+def test_what_is_no_header_is_refused_before_anything_is_connected(headers: dict[str, str]) -> None:
+    with web_server(lambda _seen: OK) as site, pytest.raises(ValueError, match="not a header") as raised:
+        send(known(site), f"http://site.test:{site.port}/", headers=headers)
+    assert (site.connections, site.requests) == (0, [])
+    assert "Injected" not in str(raised.value)  # a value may be a secret: only the name is told
+
+
+@pytest.mark.parametrize(
     "name", ["Host", "user-agent", "Content-Length", "Transfer-Encoding", "Connection", "Accept-Encoding"]
 )
 def test_a_header_that_the_client_writes_may_not_be_given(name: str) -> None:

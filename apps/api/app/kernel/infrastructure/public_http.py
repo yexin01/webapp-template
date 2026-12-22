@@ -47,6 +47,10 @@ _BAD_CERTIFICATE = "The site's certificate does not prove that it is that site."
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 # The headers ``PublicHttp`` writes on every request, which a caller of ``send`` may not add to.
 _OWN_HEADERS = frozenset({"host", "user-agent", "content-length", "transfer-encoding", "connection", "accept-encoding"})
+# A header a caller of ``send`` may give (RFC 9110, section 5): a name that is a token, and a value of visible ASCII,
+# with blanks only inside it. Nothing else, a line break above all, gets as far as a connection.
+_HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+_HEADER_VALUE = re.compile(r"(?:[!-~]+(?:[ \t]+[!-~]+)*)?")
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 # The last label of a host that a resolver reads as an IPv4 address.
 _NUMBER = re.compile(r"[0-9]+|0x[0-9a-f]*")
@@ -266,6 +270,9 @@ class PublicHttp:
         """
         if taken := sorted(name for name in headers if name.lower() in _OWN_HEADERS):
             raise ValueError(f"PublicHttp writes {', '.join(taken)} itself")
+        unfit = [n for n, v in headers.items() if not (_HEADER_NAME.fullmatch(n) and _HEADER_VALUE.fullmatch(v))]
+        if unfit:  # the names alone: a value may be a secret
+            raise ValueError(f"not a header that can be sent: {', '.join(map(repr, unfit))}")
         deadline = time.monotonic() + deadline_seconds
         target = self.normalize_url(url)
         given = [(name.encode("ascii"), value.encode("ascii")) for name, value in headers.items()]
