@@ -53,6 +53,12 @@ _CLASS_VARIABLE = re.compile(r"\s*(?:\w+\s*\.\s*)?ClassVar\b")
 JsonValue = str | int | float | bool | None
 
 
+class RetryLaterError(Exception):
+    """A handler raises it when another system, which it does not control, did not do its part: the event is a failed
+    attempt, retried like any other, and reported as a warning without a traceback (``outbox_handler_retry``) rather
+    than as an error of this application. Its message is never logged."""
+
+
 class EventPayloadError(ValueError):
     """A stored payload cannot be read as its event class.
 

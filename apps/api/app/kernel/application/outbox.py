@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from app.kernel.events import EventHandlers, StoredEvent
+from app.kernel.events import EventHandlers, RetryLaterError, StoredEvent
 from app.kernel.ports import Clock, KernelStore, Transactions
 
 logger = logging.getLogger(__name__)
@@ -254,19 +254,19 @@ class OutboxDispatcher:
             started = time.monotonic()
             try:
                 handler(event)
-            except Exception:
-                # Never log the payload; the event ID is enough to inspect the row.
-                logger.exception(
-                    "outbox_handler_failed",
-                    extra={
-                        "event_id": str(event.id),
-                        "event_type": event.event_type,
-                        "handler": name,
-                        "attempt": event.attempts,
-                        "duration_ms": int((time.monotonic() - started) * 1000),
-                    },
-                )
+            except Exception as exc:
                 failed.append(name)
+                extra = {
+                    "event_id": str(event.id),  # enough to inspect the row; the payload is never logged
+                    "event_type": event.event_type,
+                    "handler": name,
+                    "attempt": event.attempts,
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                }
+                if isinstance(exc, RetryLaterError):
+                    logger.warning("outbox_handler_retry", extra=extra)
+                else:
+                    logger.exception("outbox_handler_failed", extra=extra)
         return failed
 
     def _record_outcome(self, store: KernelStore, event: StoredEvent, failed: list[str], report: DrainReport) -> None:
