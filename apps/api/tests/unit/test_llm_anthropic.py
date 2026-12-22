@@ -1,0 +1,298 @@
+"""What Anthropic's adapter does of its own, against a stub that answers as its API reference shows (LLM-11, LLM-12,
+LLM-13, LLM-16). ``test_llm_http.py`` holds what every adapter shares."""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+import pytest
+
+from app.kernel.errors import BudgetExceededError, DomainError, ProviderRejectedError
+from app.modules.llm.adapters.translate import CALL_A_TOOL, anthropic_schema, json_words
+from app.modules.llm.domain import (
+    ChatRequest,
+    Message,
+    Role,
+    StopReason,
+    TextPart,
+    ToolCall,
+    ToolChoice,
+    ToolResult,
+    ToolSpec,
+    Usage,
+)
+from tests.llm_stubs import KEY, Answer, AnthropicDialect, Reply, provider_stub, sse
+
+ANTHROPIC = AnthropicDialect()
+CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+CONVERSATION = (
+    Message.user("Weather in Turin?"),
+    Message(
+        Role.ASSISTANT,
+        (TextPart("Looking."), ToolCall("toolu_1", "weather", {"city": "Turin"}), ToolCall("toolu_2", "time", {})),
+    ),
+    Message(
+        Role.USER,
+        (
+            ToolResult("toolu_1", "weather", "rain"),
+            ToolResult("toolu_2", "time", "no clock", is_error=True),
+            TextPart("And tomorrow?"),
+        ),
+    ),
+)
+TOOLS = (ToolSpec("weather", "The weather.", CITY), ToolSpec("time", "The time.", {"type": "object"}))
+
+
+def answered(request: ChatRequest, *replies: Reply, stream: bool = False) -> tuple[Any, list[Any]]:
+    """The result of ``request``, and the requests the provider received."""
+    with provider_stub(*(replies or (ANTHROPIC.reply(Answer(text="Hi."), stream=stream),))) as stub:
+        model = ANTHROPIC.model(stub.url)
+        if stream:
+            *_, completed = model.stream(request)
+            return completed.result, stub.requests
+        return model.complete(request), stub.requests
+
+
+def answer_with(content: list[dict[str, Any]], stop: str = "end_turn", usage: dict[str, int] | None = None) -> Reply:
+    body = {"type": "message", "role": "assistant", "content": content, "stop_reason": stop}
+    return Reply(body={**body, "usage": usage or {"input_tokens": 1, "output_tokens": 1}})
+
+
+def test_the_request() -> None:
+    request = ChatRequest(CONVERSATION, system="Be brief.", tools=TOOLS, max_output_tokens=200, temperature=0.1)
+    _result, [sent] = answered(request)
+    assert (sent.method, sent.path) == ("POST", "/v1/messages")
+    assert (sent.headers["x-api-key"], sent.headers["anthropic-version"]) == (KEY, "2023-06-01")
+    assert sent.headers["content-type"] == "application/json"
+    assert "authorization" not in sent.headers
+    assert sent.json() == {
+        "model": "model-x",
+        "max_tokens": 200,
+        "system": "Be brief.",
+        "temperature": 0.1,
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "Weather in Turin?"}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "Looking."},
+                    {"type": "tool_use", "id": "toolu_1", "name": "weather", "input": {"city": "Turin"}},
+                    {"type": "tool_use", "id": "toolu_2", "name": "time", "input": {}},
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_1", "content": "rain"},
+                    {"type": "tool_result", "tool_use_id": "toolu_2", "content": "no clock", "is_error": True},
+                    {"type": "text", "text": "And tomorrow?"},
+                ],
+            },
+        ],
+        "tools": [
+            {"name": "weather", "description": "The weather.", "input_schema": CITY},
+            {"name": "time", "description": "The time.", "input_schema": {"type": "object"}},
+        ],
+        "tool_choice": {"type": "auto"},
+    }
+
+
+@pytest.mark.parametrize(("choice", "sent_as"), [(ToolChoice.NONE, "none"), (ToolChoice.REQUIRED, "any")])
+def test_the_tool_choice(choice: ToolChoice, sent_as: str) -> None:
+    _result, [sent] = answered(ChatRequest((Message.user("x"),), tools=TOOLS, tool_choice=choice))
+    assert sent.json()["tool_choice"] == {"type": sent_as}
+
+
+def test_a_stream_is_asked_for() -> None:
+    _result, [sent] = answered(ChatRequest((Message.user("x"),)), stream=True)
+    assert sent.json()["stream"] is True
+
+
+def test_the_api_requires_a_token_limit() -> None:
+    _result, [sent] = answered(ChatRequest((Message.user("x"),)))
+    assert sent.json()["max_tokens"] == 8192
+
+
+def test_an_empty_turn_is_left_out_and_turns_of_one_role_are_one() -> None:
+    history = (Message.user("one"), Message(Role.ASSISTANT, ()), Message.user("two"))
+    _result, [sent] = answered(ChatRequest(history))
+    assert sent.json()["messages"] == [
+        {"role": "user", "content": [{"type": "text", "text": "one"}, {"type": "text", "text": "two"}]}
+    ]
+
+
+def test_a_forced_tool_the_model_refuses_becomes_words() -> None:
+    refused = Reply(
+        status=400,
+        body={"type": "error", "error": {"type": "invalid_request_error", "message": "tool_choice forces tool use"}},
+    )
+    request = ChatRequest((Message.user("x"),), system="S.", tools=TOOLS, tool_choice=ToolChoice.REQUIRED)
+    with provider_stub(refused, ANTHROPIC.reply(Answer(text="Hi."), stream=False)) as stub:
+        model = ANTHROPIC.model(stub.url)
+        model.complete(request)
+        model.complete(request)
+    first, second, third = stub.bodies
+    assert first["tool_choice"] == {"type": "any"}
+    assert (second["tool_choice"], second["system"]) == ({"type": "auto"}, f"S.\n\n{CALL_A_TOOL}")
+    assert third == second  # remembered
+
+
+class TestStructuredOutput:
+    """LLM-12: the schema in the form the API takes; what it cannot say is moved where the model reads it."""
+
+    def test_objects_are_closed_and_limits_become_words(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "n": {"type": "integer", "minimum": 1, "maximum": 9, "description": "How many."},
+                "tags": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 4},
+                "one": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/City"}]},
+            },
+            "required": ["n"],
+            "$defs": {"City": {"type": "object", "properties": {"name": {"type": "string", "x-extra": 1}}}},
+        }
+        _result, [sent] = answered(ChatRequest((Message.user("x"),), output_schema=schema))
+        assert sent.json()["output_config"] == {
+            "format": {
+                "type": "json_schema",
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "n": {"type": "integer", "description": "How many. (minimum: 1, maximum: 9)"},
+                        "tags": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "(maxItems: 4, minItems: 2)",
+                        },
+                        "one": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/City"}]},
+                    },
+                    "required": ["n"],
+                    "$defs": {
+                        "City": {
+                            "type": "object",
+                            "properties": {"name": {"type": "string"}},
+                            "additionalProperties": False,
+                        }
+                    },
+                    "additionalProperties": False,
+                },
+            }
+        }
+        assert "system" not in sent.json()
+
+    @pytest.mark.parametrize(
+        "schema",
+        [
+            {"type": "object", "properties": {"m": {"type": "object", "additionalProperties": {"type": "string"}}}},
+            {"type": "object", "not": {"required": ["a"]}},
+            {"type": "object", "properties": {"next": {"$ref": "#"}}},
+            {"$ref": "#/$defs/Node", "$defs": {"Node": {"properties": {"next": {"$ref": "#/$defs/Node"}}}}},
+            {"type": "object", "properties": {"n": {"$ref": "https://example.com/schema"}}},
+        ],
+        ids=["a map", "not", "itself", "a recursive definition", "a reference elsewhere"],
+    )
+    def test_a_schema_the_api_cannot_say_is_asked_for_in_words(self, schema: dict[str, Any]) -> None:
+        assert anthropic_schema(schema) is None
+        _result, [sent] = answered(ChatRequest((Message.user("x"),), output_schema=schema))
+        assert "output_config" not in sent.json()
+        assert sent.json()["system"] == json_words(schema)
+
+    def test_an_answer_the_api_could_not_hold_to_the_schema_runs_no_tool(self) -> None:
+        content = [{"type": "tool_use", "id": "toolu_1", "name": "weather", "input": {"city": "T"}}]
+        result, _ = answered(
+            ChatRequest((Message.user("x"),), tools=TOOLS), answer_with(content, "schema_enforcement_failed")
+        )
+        assert (result.stop_reason, result.tool_calls, result.message.raw) == (StopReason.OTHER, (), None)
+
+
+class TestWhatComesBack:
+    THINKING: ClassVar[dict[str, Any]] = {"type": "thinking", "thinking": "", "signature": "c2lnbmF0dXJl"}
+    CALL: ClassVar[dict[str, Any]] = {
+        "type": "tool_use",
+        "id": "toolu_1",
+        "name": "weather",
+        "input": {"city": "Turin"},
+    }
+
+    def test_thinking_goes_back_as_it_came(self) -> None:
+        """LLM-16: a thinking block and its signature are sent back unchanged while a tool loop goes on."""
+        first, _ = answered(
+            ChatRequest((Message.user("x"),), tools=TOOLS), answer_with([self.THINKING, self.CALL], "tool_use")
+        )
+        assert first.message.raw.content == [self.THINKING, self.CALL]
+        history = (
+            Message.user("x"),
+            first.message,
+            Message(Role.USER, (ToolResult("toolu_1", "weather", "rain"),)),
+        )
+        _result, [sent] = answered(ChatRequest(history, tools=TOOLS))
+        assert sent.json()["messages"][1] == {"role": "assistant", "content": [self.THINKING, self.CALL]}
+
+    def test_streamed_thinking_is_put_together(self) -> None:
+        def event(kind: str, **data: Any) -> bytes:
+            return sse({"type": kind, **data}, kind)
+
+        def delta(index: int, kind: str, **data: str) -> bytes:
+            return event("content_block_delta", index=index, delta={"type": kind, **data})
+
+        chunks = [
+            event("message_start", message={"usage": {"input_tokens": 5, "output_tokens": 1}}),
+            event("content_block_start", index=0, content_block={"type": "thinking", "thinking": "", "signature": ""}),
+            delta(0, "thinking_delta", thinking="Let me "),
+            delta(0, "thinking_delta", thinking="see."),
+            delta(0, "signature_delta", signature="c2ln"),
+            event("content_block_stop", index=0),
+            event("content_block_start", index=1, content_block={**self.CALL, "input": {}}),
+            delta(1, "input_json_delta", partial_json='{"city": '),
+            delta(1, "input_json_delta", partial_json='"Turin"}'),
+            event("content_block_stop", index=1),
+            event("something_new", index=1),
+            event("message_delta", delta={"stop_reason": "tool_use"}, usage={"output_tokens": 30}),
+            event("message_stop"),
+        ]
+        result, _ = answered(ChatRequest((Message.user("x"),), tools=TOOLS), Reply(chunks=chunks), stream=True)
+        assert result.message.raw.content == [
+            {"type": "thinking", "thinking": "Let me see.", "signature": "c2ln"},
+            self.CALL,
+        ]
+        assert (result.text, result.usage) == ("", Usage(5, 30))
+
+    def test_what_the_cache_read_and_wrote_is_part_of_the_input(self) -> None:
+        usage = {"input_tokens": 5, "cache_creation_input_tokens": 7, "cache_read_input_tokens": 11, "output_tokens": 3}
+        result, _ = answered(
+            ChatRequest((Message.user("x"),)), answer_with([{"type": "text", "text": "a"}], "end_turn", usage)
+        )
+        assert result.usage == Usage(23, 3, 11)
+
+    @pytest.mark.parametrize(
+        ("stop", "reason"),
+        [
+            ("end_turn", StopReason.END),
+            ("stop_sequence", StopReason.END),
+            ("max_tokens", StopReason.MAX_TOKENS),
+            ("model_context_window_exceeded", StopReason.MAX_TOKENS),
+            ("refusal", StopReason.REFUSAL),
+            ("pause_turn", StopReason.OTHER),
+            ("something_new", StopReason.OTHER),
+        ],
+    )
+    def test_every_stop_reason(self, stop: str, reason: StopReason) -> None:
+        result, _ = answered(ChatRequest((Message.user("x"),)), answer_with([{"type": "text", "text": "a"}], stop))
+        assert result.stop_reason is reason
+
+
+@pytest.mark.parametrize(
+    ("status", "error", "expected"),
+    [
+        (400, {"message": "You have reached your specified API usage limits."}, BudgetExceededError),
+        (400, {"message": "You have reached your specified workspace API usage limits."}, BudgetExceededError),
+        (429, {"message": "No.", "details": {"error_code": "enforced_spend_limit_reached"}}, BudgetExceededError),
+        (429, {"message": "No.", "details": {"error_code": "contract_spend_limit_reached"}}, BudgetExceededError),
+        (400, {"message": "temperature: may not be set"}, ProviderRejectedError),  # the request carried none
+    ],
+)
+def test_a_spend_limit_is_a_used_up_budget(status: int, error: dict[str, Any], expected: type[DomainError]) -> None:
+    body = {"type": "error", "error": {"type": "invalid_request_error", **error}}
+    with provider_stub(Reply(status=status, body=body)) as stub, pytest.raises(expected):
+        ANTHROPIC.model(stub.url).complete(ChatRequest((Message.user("x"),)))
+    assert len(stub.requests) == 1

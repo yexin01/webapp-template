@@ -1,0 +1,229 @@
+"""What the adapter for any server of OpenAI's chat completions does of its own, against a stub (LLM-05, LLM-11,
+LLM-13, LLM-16). ``test_llm_http.py`` holds what every adapter shares."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from app.kernel.errors import DependencyUnavailableError
+from app.modules.llm.domain import (
+    ChatRequest,
+    Message,
+    Role,
+    StopReason,
+    TextPart,
+    ToolCall,
+    ToolChoice,
+    ToolResult,
+    ToolSpec,
+    Usage,
+)
+from tests.llm_stubs import KEY, Answer, CompatibleDialect, Reply, provider_stub, sse
+
+COMPATIBLE = CompatibleDialect()
+CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+TOOLS = (ToolSpec("weather", "The weather.", CITY),)
+ASK = ChatRequest((Message.user("x"),))
+
+
+def answered(request: ChatRequest, *replies: Reply, stream: bool = False, **options: Any) -> tuple[Any, list[Any]]:
+    """The result of ``request``, and the requests the server received; ``url`` ends in ``/v1`` as it is configured."""
+    with provider_stub(*(replies or (COMPATIBLE.reply(Answer(text="Hi."), stream=stream),))) as stub:
+        model = COMPATIBLE.model(f"{stub.url}/v1", **options)
+        if stream:
+            *_, completed = model.stream(request)
+            return completed.result, stub.requests
+        return model.complete(request), stub.requests
+
+
+def choice(message: dict[str, Any], finish: str = "stop") -> dict[str, Any]:
+    return {"choices": [{"index": 0, "message": {"role": "assistant", **message}, "finish_reason": finish}]}
+
+
+def chunk(delta: dict[str, Any], finish: str | None = None) -> bytes:
+    return sse({"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+
+
+def test_the_request_is_added_to_the_base_url() -> None:
+    conversation = (
+        Message.user("Weather?"),
+        Message(Role.ASSISTANT, (TextPart("Looking."), ToolCall("call_1", "weather", {}))),
+        Message(Role.USER, (ToolResult("call_1", "weather", "rain"),)),
+    )
+    request = ChatRequest(conversation, system="S.", tools=TOOLS, tool_choice=ToolChoice.REQUIRED)
+    _result, [sent] = answered(request)
+    assert (sent.method, sent.path) == ("POST", "/v1/chat/completions")
+    assert sent.headers["authorization"] == f"Bearer {KEY}"
+    assert sent.json() == {
+        "model": "model-x",
+        "messages": [
+            {"role": "system", "content": "S."},
+            {"role": "user", "content": "Weather?"},
+            {
+                "role": "assistant",
+                "content": "Looking.",
+                "tool_calls": [
+                    {"id": "call_1", "type": "function", "function": {"name": "weather", "arguments": "{}"}}
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "content": "rain"},
+        ],
+        "tools": [
+            {"type": "function", "function": {"name": "weather", "description": "The weather.", "parameters": CITY}}
+        ],
+        "tool_choice": "required",
+    }
+
+
+def test_a_server_without_a_key_gets_none() -> None:
+    _result, [sent] = answered(ASK, api_key=None)
+    assert "authorization" not in sent.headers
+
+
+def test_a_stream_asks_for_its_usage() -> None:
+    result, [sent] = answered(ASK, stream=True)
+    assert sent.json()["stream_options"] == {"include_usage": True}
+    assert result.usage == Usage(11, 7, 3)
+
+
+def test_usage_a_server_does_not_send_is_none_counted() -> None:
+    chunks = [chunk({"content": "Hi."}, "stop"), sse("[DONE]")]
+    result, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+    assert (result.text, result.usage) == ("Hi.", Usage())
+    result, _ = answered(ASK, Reply(body=choice({"content": "Hi."})))
+    assert result.usage == Usage()
+
+
+def test_reasoning_a_server_sends_beside_the_answer_goes_back_with_it() -> None:
+    chunks = [
+        chunk({"reasoning_content": "Hmm, "}),
+        chunk({"reasoning_content": "rain."}),
+        chunk({"content": "Rain."}, "stop"),
+        sse("[DONE]"),
+    ]
+    first, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+    assert first.text == "Rain."
+    _result, [sent] = answered(ChatRequest((*ASK.messages, first.message, Message.user("y"))))
+    assert sent.json()["messages"][1] == {"role": "assistant", "content": "Rain.", "reasoning_content": "Hmm, rain."}
+
+
+class TestToolCalls:
+    def test_pieces_of_parallel_calls_are_put_together_by_index(self) -> None:
+        def piece(index: int, **function: str) -> bytes:
+            return chunk({"tool_calls": [{"index": index, "function": function}]})
+
+        chunks = [
+            chunk({"tool_calls": [{"index": 0, "id": "a", "function": {"name": "weather", "arguments": ""}}]}),
+            chunk({"tool_calls": [{"index": 1, "id": "b", "function": {"name": "weather", "arguments": '{"ci'}}]}),
+            piece(0, arguments='{"city": "Turin"}'),
+            piece(1, arguments='ty": "Rome"}'),
+            chunk({}, "tool_calls"),
+            sse("[DONE]"),
+        ]
+        result, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+        assert [(c.id, dict(c.arguments)) for c in result.tool_calls] == [
+            ("a", {"city": "Turin"}),
+            ("b", {"city": "Rome"}),
+        ]
+
+    def test_a_server_that_gives_no_index_starts_a_call_with_each_new_id(self) -> None:
+        def piece(**call: Any) -> bytes:
+            return chunk({"tool_calls": [call]})
+
+        chunks = [
+            piece(id="a", function={"name": "weather", "arguments": '{"city": '}),
+            piece(function={"arguments": '"Turin"}'}),
+            piece(id="b", function={"name": "weather", "arguments": "{}"}),
+            chunk({}, "tool_calls"),
+            sse("[DONE]"),
+        ]
+        result, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+        assert [(c.id, dict(c.arguments)) for c in result.tool_calls] == [("a", {"city": "Turin"}), ("b", {})]
+
+    def test_a_call_without_an_id_gets_one_that_its_result_names(self) -> None:
+        message = {"tool_calls": [{"function": {"name": "weather", "arguments": "{}"}}]}
+        first, _ = answered(ASK, Reply(body=choice(message, "tool_calls")))
+        [call] = first.tool_calls
+        assert call.id.startswith("call_")
+        history = (*ASK.messages, first.message, Message(Role.USER, (ToolResult(call.id, "weather", "rain"),)))
+        _result, [sent] = answered(ChatRequest(history, tools=TOOLS))
+        _asked, turn, tool = sent.json()["messages"]
+        assert (turn["tool_calls"][0]["id"], tool["tool_call_id"]) == (call.id, call.id)
+
+    def test_a_call_that_stopped_is_a_call_asked_for(self) -> None:
+        """Some servers say ``stop`` of an answer that asks for a tool."""
+        message = {"tool_calls": [{"id": "a", "function": {"name": "weather", "arguments": "{}"}}]}
+        result, _ = answered(ASK, Reply(body=choice(message, "stop")))
+        assert result.stop_reason is StopReason.TOOL_USE
+
+
+class TestEnds:
+    @pytest.mark.parametrize(
+        "chunks",
+        [
+            [chunk({"content": "Ra"}, "stop")],  # no [DONE]
+            [chunk({"content": "Ra"}), sse("[DONE]")],  # no finish reason
+            [chunk({"content": "Ra"})],
+            [chunk({"content": "Ra"}), b'data: {"choices": [{"del'],
+        ],
+        ids=["no end marker", "no finish reason", "neither", "cut in an event"],
+    )
+    def test_a_stream_without_its_end_is_an_error(self, chunks: list[bytes]) -> None:
+        with provider_stub(Reply(chunks=chunks)) as stub, pytest.raises(DependencyUnavailableError):
+            list(COMPATIBLE.model(stub.url).stream(ASK))
+
+    def test_a_refusal_as_a_field(self) -> None:
+        result, _ = answered(ASK, Reply(body=choice({"content": None, "refusal": "No."})))
+        assert (result.stop_reason, result.text) == (StopReason.REFUSAL, "No.")
+
+    def test_a_streamed_refusal(self) -> None:
+        chunks = [chunk({"refusal": "N"}), chunk({"refusal": "o."}), chunk({}, "stop"), sse("[DONE]")]
+        result, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+        assert (result.stop_reason, result.text) == (StopReason.REFUSAL, "No.")
+
+    @pytest.mark.parametrize("body", [{}, {"choices": []}, {"choices": [{"message": {"content": "a"}}]}])
+    def test_a_200_without_an_answer_is_an_error(self, body: dict[str, Any]) -> None:
+        with provider_stub(Reply(body=body)) as stub, pytest.raises(DependencyUnavailableError):
+            COMPATIBLE.model(stub.url).complete(ASK)
+
+
+class TestTheCheck:
+    """LLM-05: the model's metadata where the server has that route, else the list of its models."""
+
+    def check(self, *replies: Reply, model: str = "model-x") -> tuple[Any, list[str]]:
+        with provider_stub(*replies) as stub:
+            result = COMPATIBLE.model(f"{stub.url}/v1", model=model).check()
+            return result, [request.path for request in stub.requests]
+
+    def test_the_models_own_route(self) -> None:
+        result, paths = self.check(Reply(body={"id": "model-x"}))
+        assert (result.ok, paths) == (True, ["/v1/models/model-x"])
+
+    @pytest.mark.parametrize(
+        ("listed", "asked"), [("model-x", "model-x"), ("llama3:latest", "llama3"), ("org/name", "org/name")]
+    )
+    def test_the_list_of_models(self, listed: str, asked: str) -> None:
+        replies = (Reply(status=404, body={}), Reply(body={"object": "list", "data": [{"id": listed}]}))
+        result, paths = self.check(*replies, model=asked)
+        assert result.ok
+        assert paths[1] == "/v1/models"
+
+    @pytest.mark.parametrize(
+        "listed",
+        [
+            Reply(body={"data": [{"id": "another"}]}),
+            Reply(body={"data": "nonsense"}),
+            Reply(status=404, body={}),
+            Reply(text="<html>"),
+        ],
+        ids=["not listed", "not a list", "no list either", "not JSON"],
+    )
+    def test_a_model_that_is_not_there(self, listed: Reply) -> None:
+        result, paths = self.check(Reply(status=404, body={}), listed)
+        assert (result.ok, result.error_code, len(paths)) == (False, "invalid_request", 2)
+
+    def test_a_key_that_is_refused_is_not_asked_twice(self) -> None:
+        result, paths = self.check(Reply(status=401, body={}))
+        assert (result.ok, result.error_code, len(paths)) == (False, "auth_failed", 1)

@@ -1,0 +1,226 @@
+"""What OpenAI's adapter does of its own, against a stub that answers as its API reference shows (LLM-11, LLM-12,
+LLM-13, LLM-16). ``test_llm_http.py`` holds what every adapter shares."""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+import pytest
+
+from app.kernel.errors import DependencyUnavailableError
+from app.modules.llm.adapters.translate import strict_schema
+from app.modules.llm.domain import (
+    ChatRequest,
+    Message,
+    Role,
+    StopReason,
+    TextPart,
+    ToolCall,
+    ToolChoice,
+    ToolResult,
+    ToolSpec,
+    Usage,
+)
+from tests.llm_stubs import KEY, Answer, OpenAIDialect, Reply, provider_stub, sse
+
+OPENAI = OpenAIDialect()
+CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
+TOOLS = (ToolSpec("weather", "The weather.", CITY),)
+ASK = ChatRequest((Message.user("x"),))
+
+
+def answered(request: ChatRequest, *replies: Reply, stream: bool = False) -> tuple[Any, list[Any]]:
+    """The result of ``request``, and the requests the provider received."""
+    with provider_stub(*(replies or (OPENAI.reply(Answer(text="Hi."), stream=stream),))) as stub:
+        model = OPENAI.model(stub.url)
+        if stream:
+            *_, completed = model.stream(request)
+            return completed.result, stub.requests
+        return model.complete(request), stub.requests
+
+
+def response(output: list[dict[str, Any]], status: str = "completed", **more: Any) -> dict[str, Any]:
+    return {
+        "id": "resp_1",
+        "status": status,
+        "output": output,
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+        **more,
+    }
+
+
+def test_the_request() -> None:
+    conversation = (
+        Message.user("Weather in Turin?"),
+        Message(Role.ASSISTANT, (TextPart("Looking."), ToolCall("call_1", "weather", {"city": "Turin"}))),
+        Message(Role.USER, (ToolResult("call_1", "weather", "no clock", is_error=True), TextPart("Again?"))),
+    )
+    request = ChatRequest(conversation, system="Be brief.", tools=TOOLS, max_output_tokens=200, temperature=0.1)
+    _result, [sent] = answered(request)
+    assert (sent.method, sent.path) == ("POST", "/v1/responses")
+    assert sent.headers["authorization"] == f"Bearer {KEY}"
+    assert sent.json() == {
+        "model": "model-x",
+        "store": False,  # nothing is kept on their side
+        "instructions": "Be brief.",
+        "max_output_tokens": 200,
+        "temperature": 0.1,
+        "input": [
+            {"type": "message", "role": "user", "content": "Weather in Turin?"},
+            {"type": "message", "role": "assistant", "content": "Looking."},
+            {"type": "function_call", "call_id": "call_1", "name": "weather", "arguments": '{"city": "Turin"}'},
+            {"type": "function_call_output", "call_id": "call_1", "output": "Error: no clock"},
+            {"type": "message", "role": "user", "content": "Again?"},
+        ],
+        "tools": [{"type": "function", "name": "weather", "description": "The weather.", "parameters": CITY}],
+        "tool_choice": "auto",
+    }
+
+
+@pytest.mark.parametrize("choice", [ToolChoice.NONE, ToolChoice.REQUIRED])
+def test_the_tool_choice(choice: ToolChoice) -> None:
+    _result, [sent] = answered(ChatRequest(ASK.messages, tools=TOOLS, tool_choice=choice))
+    assert sent.json()["tool_choice"] == choice.value
+
+
+def test_a_stream_is_asked_for() -> None:
+    _result, [sent] = answered(ASK, stream=True)
+    assert (sent.json()["stream"], sent.path) == (True, "/v1/responses")
+
+
+class TestStructuredOutput:
+    """LLM-12: strict where OpenAI's subset takes the schema, and as it is where it does not."""
+
+    def test_a_schema_of_the_subset_is_sent_closed_and_strict(self) -> None:
+        _result, [sent] = answered(ChatRequest(ASK.messages, output_schema=CITY))
+        assert sent.json()["text"] == {
+            "format": {
+                "type": "json_schema",
+                "name": "answer",
+                "strict": True,
+                "schema": {**CITY, "additionalProperties": False},
+            }
+        }
+
+    @pytest.mark.parametrize(
+        "schema",
+        [
+            {"type": "object", "properties": {"a": {"type": "string"}}},  # not every property is required
+            {"type": "object", "properties": {"a": {"type": "string", "default": "b"}}, "required": ["a"]},
+            {"type": "object", "additionalProperties": {"type": "string"}},
+            {"type": "array", "items": {"type": "string"}},
+            {"anyOf": [CITY]},
+        ],
+        ids=["optional", "a default", "a map", "not an object", "anyOf at the root"],
+    )
+    def test_another_is_sent_as_it_is_and_not_strict(self, schema: dict[str, Any]) -> None:
+        assert strict_schema(schema) is None
+        _result, [sent] = answered(ChatRequest(ASK.messages, output_schema=schema))
+        format_ = sent.json()["text"]["format"]
+        assert (format_["strict"], format_["schema"]) == (False, schema)
+
+    def test_nested_objects_are_closed_too(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"all": {"type": "array", "items": {"$ref": "#/$defs/City"}}},
+            "required": ["all"],
+            "$defs": {"City": CITY},
+        }
+        strict = strict_schema(schema)
+        assert strict is not None
+        assert strict["$defs"]["City"]["additionalProperties"] is False
+
+
+class TestWhatComesBack:
+    REASONING: ClassVar[dict[str, Any]] = {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [],
+        "encrypted_content": "gAAAAAB-opaque",
+    }
+    CALL: ClassVar[dict[str, Any]] = {
+        "type": "function_call",
+        "id": "fc_1",
+        "call_id": "call_1",
+        "name": "weather",
+        "arguments": '{"city": "Turin"}',
+        "status": "completed",
+    }
+
+    def test_the_output_items_go_back_as_they_came(self) -> None:
+        """LLM-16: with ``store: false`` the reasoning comes encrypted, and goes back with the call it led to."""
+        first, _ = answered(ASK, Reply(body=response([self.REASONING, self.CALL])))
+        history = (*ASK.messages, first.message, Message(Role.USER, (ToolResult("call_1", "weather", "rain"),)))
+        _result, [sent] = answered(ChatRequest(history, tools=TOOLS))
+        assert sent.json()["input"][1:] == [
+            self.REASONING,
+            self.CALL,
+            {"type": "function_call_output", "call_id": "call_1", "output": "rain"},
+        ]
+
+    def test_arguments_that_are_no_object_go_back_as_one(self) -> None:
+        broken = {**self.CALL, "arguments": "[1]"}
+        first, _ = answered(ASK, Reply(body=response([broken])))
+        assert (first.tool_calls[0].malformed, dict(first.tool_calls[0].arguments)) == (True, {})
+        history = (*ASK.messages, first.message, Message(Role.USER, (ToolResult("call_1", "weather", "?"),)))
+        _result, [sent] = answered(ChatRequest(history, tools=TOOLS))
+        assert sent.json()["input"][1]["arguments"] == "{}"
+
+    def test_cached_tokens_are_among_the_input(self) -> None:
+        usage = {"input_tokens": 9, "input_tokens_details": {"cached_tokens": 4}, "output_tokens": 2}
+        result, _ = answered(ASK, Reply(body=response([], usage=usage)))
+        assert result.usage == Usage(9, 2, 4)
+
+    def test_an_empty_answer(self) -> None:
+        result, _ = answered(ASK, Reply(body=response([])))
+        assert (result.message.parts, result.message.raw, result.stop_reason) == ((), None, StopReason.END)
+
+    @pytest.mark.parametrize(
+        ("why", "reason"),
+        [
+            ("max_output_tokens", StopReason.MAX_TOKENS),
+            ("content_filter", StopReason.REFUSAL),
+            ("max_messages", StopReason.OTHER),
+        ],
+    )
+    def test_why_an_answer_is_incomplete(self, why: str, reason: StopReason) -> None:
+        body = response([], "incomplete", incomplete_details={"reason": why})
+        result, _ = answered(ASK, Reply(body=body))
+        assert result.stop_reason is reason
+
+    @pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+    def test_a_flagged_prompt_is_a_refusal(self, stream: bool) -> None:
+        said = "Invalid prompt: your prompt was flagged as potentially violating our usage policy."
+        body = {"error": {"type": "invalid_request_error", "code": "invalid_prompt", "message": said}}
+        result, _ = answered(ASK, Reply(status=400, body=body), stream=stream)
+        assert result.stop_reason is StopReason.REFUSAL
+
+
+class TestFailures:
+    FAILED: ClassVar[dict[str, Any]] = {"code": "server_error", "message": "The server had an error."}
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            Reply(body=response([], "failed", error=FAILED)),
+            Reply(body=response([], "in_progress")),
+        ],
+        ids=["failed", "not finished"],
+    )
+    def test_a_whole_answer_that_is_none(self, reply: Reply) -> None:
+        with provider_stub(reply) as stub, pytest.raises(DependencyUnavailableError):
+            OPENAI.model(stub.url).complete(ASK)
+
+    @pytest.mark.parametrize(
+        "last",
+        [
+            {"type": "response.failed", "response": {"status": "failed", "error": FAILED}},
+            {"type": "error", "code": "server_error", "message": "The server had an error."},
+            {"type": "error", "error": FAILED},
+        ],
+        ids=["response.failed", "an error event", "an error event with an error"],
+    )
+    def test_a_stream_that_reports_a_failure(self, last: dict[str, Any]) -> None:
+        chunks = [*OPENAI.events(Answer(text="Hello"))[:4], sse(last, last["type"])]
+        with provider_stub(Reply(chunks=chunks)) as stub, pytest.raises(DependencyUnavailableError):
+            list(OPENAI.model(stub.url).stream(ASK))
