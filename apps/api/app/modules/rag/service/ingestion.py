@@ -17,7 +17,7 @@ from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, N
 from app.kernel.events import Delivered, RetryLaterError
 from app.kernel.ports import Clock, Transactions, Tx
 from app.modules.files.api import FileReady, FileService
-from app.modules.llm.api import Caller, EmbeddingService
+from app.modules.llm.api import Caller, ContextTooLongError, EmbeddingService
 from app.modules.rag.domain import (
     MAX_CHUNKS,
     Document,
@@ -253,8 +253,9 @@ class Ingestion:
         """Run one step of the chain. What another system did not do (the provider is down, a budget is used up) is
         retried with the outbox's backoff and reported as a warning; a missing model or a refused key ends the chain at
         once, and any other failure is an error that the outbox retries. The last attempt ends the chain, and the
-        document says why and can be tried again. A provider with no place free, or one that limits its rate, only
-        makes the document wait: after the last attempt the chain goes on in a new event."""
+        document says why and can be tried again. No place free among the calls of the models only makes the document
+        wait: after the last attempt the chain goes on in a new event. A text the model will not take ends the chain
+        at once, since it would be refused again."""
         last = delivered.attempts >= self._max_attempts
         try:
             work()
@@ -274,6 +275,11 @@ class Ingestion:
                 self._fail(document_id, step, DocumentCode.EMBEDDING_FAILED)
                 return
             raise RetryLaterError("the embedding provider did not answer") from error
+        except ContextTooLongError as error:  # over LLM_MAX_INPUT_CHARACTERS, or the provider's own limit
+            logger.warning(
+                "rag_text_refused", extra={"document_id": str(document_id), "error_type": type(error).__name__}
+            )
+            self._fail(document_id, step, broken)
         except NotConfiguredError as error:  # a refused key too (ProviderRejectedError)
             logger.error(
                 "rag_ingestion_not_configured",
