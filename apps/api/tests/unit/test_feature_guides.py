@@ -12,6 +12,8 @@ and an entry is indented by two spaces below it::
     web tests       their tests
     web packages    name@version, as apps/web/package.json has it
 
+An entry that another pack brings ends with that pack's marker (``<!-- pack:name -->``), so that it goes with the pack.
+
 The check reads Python with ``ast`` and TypeScript by its import lines, and executes nothing. It fails when a listed
 file is missing or imports something the list does not bring, when a package is named that no listed file imports or at
 another range than the project's, and when a test needs what stays behind: a fixture of a conftest.py, the database, or
@@ -35,7 +37,6 @@ GUIDES = REPO / "docs" / "features"
 WITHOUT_BLOCK = {
     "README.md": "the index of the features, not one of them",
     "recipes.md": "combines features: each recipe names the guides, whose blocks say what to take",
-    "rag.md": "comes after its branch is merged",
 }
 
 
@@ -228,6 +229,19 @@ def test_what_another_guide_brings_first(tmp_path: Path) -> None:
         "docs/features/base.md": f"```take\n{base}```\n",
         "apps/api/app/a.py": "import httpx\n\nfrom app import b\n",
         "apps/api/app/b.py": "import httpx\n",
+    }
+
+    assert check(tree(tmp_path, block, files), "pack.md", {}) == []
+
+
+def test_a_line_that_a_pack_marks_is_read_without_its_marker(tmp_path: Path) -> None:
+    """A list may name what another pack brings. The line carries that pack's marker, so that it goes with the pack."""
+    block = listed("needs", "base.md <!-- pack:base -->") + listed("files", "apps/api/app/a.py")
+    base = listed("files", "apps/api/app/__init__.py", "apps/api/app/b.py")
+    files = {
+        "docs/features/base.md": f"```take\n{base}```\n",
+        "apps/api/app/a.py": "from app import b\n",
+        "apps/api/app/b.py": "",
     }
 
     assert check(tree(tmp_path, block, files), "pack.md", {}) == []

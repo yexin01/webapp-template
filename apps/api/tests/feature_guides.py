@@ -38,6 +38,10 @@ Entries = dict[str, list[str]]
 FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 
 
+# The marker of a pack at the end of a line (scripts/lib/pack-markers.mjs), in the form a Markdown file takes.
+PACK_MARKER = re.compile(r"\s*<!-- pack:[a-z0-9-]+ -->\s*$")
+
+
 def parse(block: str) -> Entries:
     """The entries of a block under their headings. Raises ValueError at the first line that is neither."""
     entries: Entries = {heading: [] for heading in HEADINGS}
@@ -48,7 +52,7 @@ def parse(block: str) -> Entries:
         if line.endswith(":") and line[:-1] in HEADINGS:
             current = entries[line[:-1]]
         elif current is not None and line.startswith("  ") and line[2:3].strip():
-            current.append(line[2:].rstrip())
+            current.append(PACK_MARKER.sub("", line[2:]).rstrip())
         else:
             raise ValueError(f"neither a heading nor an entry under one: {line!r}")
     return entries
