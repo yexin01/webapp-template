@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import time
 import weakref
 from collections.abc import Callable, Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 
 from pydantic import BaseModel, ValidationError
@@ -17,8 +18,9 @@ from app.modules.llm.domain import (
     ChatEvent,
     ChatRequest,
     ChatResult,
-    Completed,
+    Counted,
     Message,
+    ModelEvent,
     StopReason,
     TextDelta,
     UnansweredError,
@@ -26,13 +28,24 @@ from app.modules.llm.domain import (
 )
 from app.modules.llm.ports import ChatModel
 from app.modules.llm.service.limits import CallLimits, sent_characters
-from app.modules.llm.service.usage import UsageMeter, charged
+from app.modules.llm.service.usage import UsageMeter, charged, unfinished
 
 _REPAIR = (
     "Your answer does not fit the required JSON schema. The problems are:\n{problems}\n"
     "Answer again with only the corrected JSON object."
 )
 _UNUSABLE = "The model did not give a usable answer. Try again."
+
+
+@dataclass(frozen=True)
+class _Sent:
+    """A call on its way to the provider, as much of it as counting it needs."""
+
+    caller: Caller
+    model: ChatModel
+    characters: int
+    most: int | None  # the output tokens it may write
+    at: float  # when it left, on the service's monotonic clock
 
 
 class LanguageModelService:
@@ -42,7 +55,8 @@ class LanguageModelService:
     Before the model is called (LLM-17): ``ContextTooLongError`` for more than ``max_input_characters``, then
     ``RateLimitedError`` while ``max_concurrent_calls`` are in flight or past the caller's calls of the minute, then
     ``BudgetExceededError`` when the day's tokens are used up. A call that asks for no ``max_output_tokens``, or for
-    more than the limit, gets the limit. Every call that reached the provider is counted (``usage``, LLM-15)."""
+    more than the limit, gets the limit. Every call that reached the provider is counted (``usage``, LLM-15): by what
+    the provider said it used, and one that ends without saying by the time it ran too (``service.usage``)."""
 
     def __init__(
         self,
@@ -54,9 +68,11 @@ class LanguageModelService:
         max_input_characters: int | None = None,
         max_output_tokens: int | None = None,
         usage: UsageMeter | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self._model = model
         self._usage = usage
+        self._monotonic = monotonic
         self._limits = CallLimits(
             rate_limiter=rate_limiter,
             calls_per_user_per_minute=calls_per_user_per_minute,
@@ -85,13 +101,13 @@ class LanguageModelService:
         request = self._limits.bounded(request)
         release = self._limits.enter(caller)
         try:
-            count = partial(self._count, caller, model, sent_characters(request))
+            count = partial(self._count, self._sending(caller, model, request))
             try:
                 result = model.complete(request)
             except UnansweredError:
-                count(None, 0)
+                count(None, 0, Usage())
                 raise
-            count(result, 0)
+            count(result, 0, Usage())
             return result
         finally:
             release()
@@ -104,11 +120,11 @@ class LanguageModelService:
         request = self._limits.bounded(request)
         release = self._limits.enter(caller)
         try:
-            count = partial(self._count, caller, model, sent_characters(request))
+            count = partial(self._count, self._sending(caller, model, request))
             try:
                 events = model.stream(request)
             except UnansweredError:
-                count(None, 0)
+                count(None, 0, Usage())
                 raise
         except BaseException:
             release()
@@ -136,18 +152,23 @@ class LanguageModelService:
         except ValidationError as error:
             raise DependencyUnavailableError(_UNUSABLE) from error
 
-    def _count(self, caller: Caller, model: ChatModel, sent: int, result: ChatResult | None, written: int) -> None:
-        """One call that reached the provider. ``result`` is None for one that was lost or stopped early, and
-        ``written`` the characters of the answer that a stream had passed on."""
+    def _sending(self, caller: Caller, model: ChatModel, request: ChatRequest) -> _Sent:
+        return _Sent(caller, model, sent_characters(request), request.max_output_tokens, self._monotonic())
+
+    def _count(self, sent: _Sent, result: ChatResult | None, written: int, reported: Usage) -> None:
+        """One call that reached the provider. ``result`` is None for one that was lost or stopped early, ``written``
+        the characters of the answer that a stream had passed on, and ``reported`` what the provider had said it used
+        by then."""
         if self._usage is None:
             return
-        used, refused = Usage(), False
-        if result is not None:
-            used, refused = result.usage, result.stop_reason is StopReason.REFUSAL
+        if result is None:
+            seconds = self._monotonic() - sent.at
+            used = unfinished(reported, sent=sent.characters, written=written, seconds=seconds, most=sent.most)
+        else:
             written = max(written, _characters(result))
-        self._usage.record(
-            caller, model.provider, model.model, charged(used, sent=sent, written=written, refused=refused)
-        )
+            refused = result.stop_reason is StopReason.REFUSAL
+            used = charged(result.usage, sent=sent.characters, written=written, refused=refused)
+        self._usage.record(sent.caller, sent.model.provider, sent.model.model, used)
 
     def _configured(self) -> ChatModel:
         if self._model is None:
@@ -155,48 +176,51 @@ class LanguageModelService:
         return self._model
 
 
+_Count = Callable[[ChatResult | None, int, Usage], None]
+
+
 class _Answer:
     """What a stream has said so far, counted once: at its last event, or when it is closed, fails or is dropped."""
 
-    def __init__(self, count: Callable[[ChatResult | None, int], None]) -> None:
-        self._count: Callable[[ChatResult | None, int], None] | None = count
+    def __init__(self, count: _Count) -> None:
+        self._count: _Count | None = count
         self._written = 0
+        self._reported = Usage()
 
-    def heard(self, event: ChatEvent) -> None:
+    def heard(self, event: ModelEvent) -> None:
         if isinstance(event, TextDelta):
             self._written += len(event.text)
-        elif isinstance(event, Completed):
+        elif isinstance(event, Counted):  # each says all of it so far
+            self._reported = event.usage
+        else:
             self.counted(event.result)
 
     def counted(self, result: ChatResult | None = None) -> None:
         count, self._count = self._count, None
         if count is not None:
-            count(result, self._written)
+            count(result, self._written, self._reported)
 
 
 class _Holding(Iterator[ChatEvent]):
     """A stream and the place it holds, given back when it ends, fails, is closed or is dropped; what it said is
     counted then, or at its last event."""
 
-    def __init__(
-        self,
-        events: Iterator[ChatEvent],
-        release: Callable[[], None],
-        count: Callable[[ChatResult | None, int], None],
-    ) -> None:
+    def __init__(self, events: Iterator[ModelEvent], release: Callable[[], None], count: _Count) -> None:
         self._events = events
         self._answer = _Answer(count)
         # Holds nothing of the stream itself, or it could never be collected.
         self._release = weakref.finalize(self, _finish, self._answer, release)
 
     def __next__(self) -> ChatEvent:
-        try:
-            event = next(self._events)
-        except BaseException:  # its end included
-            self.close()
-            raise
-        self._answer.heard(event)
-        return event
+        while True:
+            try:
+                event = next(self._events)
+            except BaseException:  # its end included
+                self.close()
+                raise
+            self._answer.heard(event)
+            if not isinstance(event, Counted):
+                return event
 
     def close(self) -> None:
         closing = getattr(self._events, "close", None)

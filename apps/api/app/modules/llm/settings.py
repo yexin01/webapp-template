@@ -73,8 +73,9 @@ class EmbeddingSettings:
 
 def embedding_settings(s: LLMSettings) -> EmbeddingSettings | None:
     """Which model makes vectors; None when none does. It is ``LLM_EMBEDDING_PROVIDER``'s, else the chat
-    provider's where that offers embeddings. The chat provider's key and address are taken only for itself: they are
-    never sent to, or borrowed by, another one."""
+    provider's where that offers embeddings. The chat provider's address is taken only for itself, and its key only for
+    that address: never for another provider, nor for another address that ``LLM_EMBEDDING_BASE_URL`` names. An
+    embedding key without an address of its own goes to the chat's address of the same provider."""
     provider = s.llm_embedding_provider
     if provider is None:
         unnamed = s.llm_provider is LLMProviderName.OPENAI_COMPATIBLE and not s.llm_embedding_model
@@ -85,9 +86,15 @@ def embedding_settings(s: LLMSettings) -> EmbeddingSettings | None:
     return EmbeddingSettings(
         provider,
         s.llm_embedding_model or _EMBEDDING_MODELS.get(provider),
-        s.llm_embedding_api_key or (s.llm_api_key if same else None),
+        s.llm_embedding_api_key or (s.llm_api_key if same and not _names_another_address(s) else None),
         s.llm_embedding_base_url or (s.llm_base_url if same else None),
     )
+
+
+def _names_another_address(s: LLMSettings) -> bool:
+    """Whether vectors are asked for at an address that is not the chat's."""
+    own, chats = s.llm_embedding_base_url, s.llm_base_url
+    return own is not None and own.rstrip("/") != (chats or "").rstrip("/")
 
 
 def llm_problems(s: LLMSettings, core: CoreSettings) -> list[str]:
@@ -133,6 +140,11 @@ def _embedding_problems(s: LLMSettings, core: CoreSettings) -> list[str]:
         own_provider = chosen.provider is not s.llm_provider
         if chosen.api_key is None and own_provider and not compatible:
             problems.append("LLM_EMBEDDING_API_KEY is required when LLM_EMBEDDING_PROVIDER is not LLM_PROVIDER")
+        elif chosen.api_key is None and _names_another_address(s) and not compatible:
+            problems.append(
+                "LLM_EMBEDDING_API_KEY is required when LLM_EMBEDDING_BASE_URL is not LLM_BASE_URL: LLM_API_KEY is "
+                "sent to the chat's address only"
+            )
         if chosen.base_url is None and own_provider and compatible:
             problems.append("LLM_EMBEDDING_BASE_URL is required when LLM_EMBEDDING_PROVIDER is openai_compatible")
         if not chosen.model:

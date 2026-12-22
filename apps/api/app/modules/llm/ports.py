@@ -15,13 +15,13 @@ from uuid import UUID
 
 from app.modules.llm.domain import (
     Caller,
-    ChatEvent,
     ChatRequest,
     ChatResult,
     EmbeddingPurpose,
     Embeddings,
     FeatureUsage,
     LLMCheckResult,
+    ModelEvent,
     Usage,
 )
 
@@ -42,9 +42,10 @@ class ChatModel(Protocol):
 
     def complete(self, request: ChatRequest) -> ChatResult: ...
 
-    def stream(self, request: ChatRequest) -> Iterator[ChatEvent]:
-        """The answer as it is written: any number of ``TextDelta``, then one ``Completed``. A stream that ends
-        without its last event raises. Closing the iterator closes the connection."""
+    def stream(self, request: ChatRequest) -> Iterator[ModelEvent]:
+        """The answer as it is written: any number of ``TextDelta``, then one ``Completed``, and among them
+        ``Counted`` whenever the provider says what it has used by then. A stream that ends without its last event
+        raises. Closing the iterator closes the connection."""
         ...
 
 

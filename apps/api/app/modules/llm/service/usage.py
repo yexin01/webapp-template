@@ -2,7 +2,9 @@
 
 A day is a day in UTC. A call is counted when it ends, on the day it ends, in a transaction of its own as the worker:
 it stays counted when the caller fails afterwards, and no connection is held while the provider works. A count lost in
-a crash between the two is lost: the budgets guard the bill, they do not reconcile it."""
+a crash between the two is lost, and an embedding call sent again after its answer was lost is counted once, though the
+provider may bill it up to three times (at the lowest price there is): the budgets guard the bill, they do not reconcile
+it."""
 
 from __future__ import annotations
 
@@ -21,14 +23,33 @@ from app.modules.llm.ports import UsageStore
 logger = logging.getLogger(__name__)
 
 RETENTION = timedelta(days=400)  # a year and its comparison
+# About what a hosted model writes, or thinks, in a second. A call that ends without its usage counts at least this
+# much output for as long as it ran: a model that thinks says nothing for a while and is billed for it all the same, so
+# whoever stopped before the first word would otherwise spend tokens that nobody counted, again and again.
+TOKENS_A_SECOND = 100
 _PRUNE_BATCH = 1_000
 _MODEL_CHARACTERS = 200  # as many as the column takes
 
 
+def unfinished(reported: Usage, *, sent: int, written: int, seconds: float, most: int | None) -> Usage:
+    """What a call that reached the provider and ended without its answer is counted as (lost, failed, stopped or
+    dropped). Its input is what the provider had reported, or the estimate of the ``sent`` characters when that is
+    more; its output the most of what had been reported, the estimate of the ``written`` characters, and what
+    ``seconds`` allow, at most ``most``, the request's ``max_output_tokens``."""
+    allowed = int(seconds * TOKENS_A_SECOND)
+    if most is not None:
+        allowed = min(allowed, most)
+    return Usage(
+        max(reported.input_tokens, estimated_tokens(sent)),
+        max(reported.output_tokens, estimated_tokens(written), allowed),
+        reported.cached_input_tokens,
+    )
+
+
 def charged(usage: Usage, *, sent: int, written: int, refused: bool = False) -> Usage:
-    """What a call is counted as: what the provider said, and where it said nothing, an estimate from the characters
-    ``sent`` and ``written``. A request that a filter turned away before it ran (``refused``, with nothing written
-    and nothing counted) costs nothing."""
+    """What an answered call is counted as: what the provider said, and where it said nothing, an estimate from the
+    characters ``sent`` and ``written``. A request that a filter turned away before it ran (``refused``, with nothing
+    written and nothing counted) costs nothing."""
     if refused and not written and not usage.total_tokens:
         return usage
     return Usage(

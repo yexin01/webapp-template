@@ -214,6 +214,55 @@ def test_settings_of_its_own_come_before_the_chat_providers() -> None:
     assert chosen.base_url == "https://vectors.example.com/v1"
 
 
+ELSEWHERE = "https://vectors.example.com/v1"
+
+
+def test_the_chat_key_is_not_sent_to_another_address() -> None:
+    """Another address is another party until an embedding key says otherwise."""
+    said = refused(**sandbox(llm_provider="openai", llm_base_url=URL, llm_embedding_base_url=ELSEWHERE))
+    assert "LLM_EMBEDDING_API_KEY is required" in said
+    assert "LLM_BASE_URL" in said
+    assert KEY not in said
+    said = refused(**sandbox(llm_provider="openai", llm_embedding_base_url=ELSEWHERE))  # the provider's own
+    assert "LLM_EMBEDDING_API_KEY is required" in said
+    mock = make_settings(**sandbox(llm_mode="mock", llm_provider="openai", llm_embedding_base_url=ELSEWHERE))
+    chosen = embedding_settings(mock)
+    assert chosen is not None
+    assert (chosen.api_key, chosen.base_url) == (None, ELSEWHERE)
+
+
+def test_a_compatible_server_at_another_address_is_called_without_the_chat_key() -> None:
+    settings = make_settings(
+        **sandbox(
+            llm_provider="openai_compatible",
+            llm_base_url=URL,
+            llm_embedding_model="bge",
+            llm_embedding_base_url=ELSEWHERE,
+        )
+    )
+    chosen = embedding_settings(settings)
+    assert chosen is not None
+    assert (chosen.api_key, chosen.base_url) == (None, ELSEWHERE)
+
+
+@pytest.mark.parametrize("address", [URL, URL + "/"])
+def test_the_chat_key_serves_the_chats_own_address_named_again(address: str) -> None:
+    settings = make_settings(**sandbox(llm_provider="openai", llm_base_url=URL, llm_embedding_base_url=address))
+    chosen = embedding_settings(settings)
+    assert chosen is not None
+    assert chosen.api_key is not None
+    assert chosen.api_key.get_secret_value() == KEY
+
+
+def test_an_embedding_key_without_an_address_of_its_own_goes_to_the_chats() -> None:
+    other = "embedding-key-not-real-" + "e" * 12
+    settings = make_settings(**sandbox(llm_provider="openai", llm_base_url=URL, llm_embedding_api_key=other))
+    chosen = embedding_settings(settings)
+    assert chosen is not None
+    assert chosen.api_key is not None
+    assert (chosen.api_key.get_secret_value(), chosen.base_url) == (other, URL)
+
+
 @pytest.mark.parametrize("mode", ["mock", "sandbox"])
 def test_anthropic_offers_no_embeddings(mode: str) -> None:
     said = refused(**sandbox(llm_mode=mode, llm_embedding_provider="anthropic"))

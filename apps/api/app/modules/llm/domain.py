@@ -228,6 +228,14 @@ class TextDelta:
 
 
 @dataclass(frozen=True, slots=True)
+class Counted:
+    """What a provider says a stream has used so far. Only a ``ChatModel`` yields it, and the service keeps it: it is
+    what a stream that does not reach its end is counted by, and no other module sees it."""
+
+    usage: Usage
+
+
+@dataclass(frozen=True, slots=True)
 class Completed:
     """The last event of a stream: the whole answer, as ``generate`` would have returned it."""
 
@@ -235,6 +243,7 @@ class Completed:
 
 
 ChatEvent = TextDelta | Completed
+ModelEvent = ChatEvent | Counted  # what a ChatModel's stream yields
 
 
 class EmbeddingPurpose(StrEnum):

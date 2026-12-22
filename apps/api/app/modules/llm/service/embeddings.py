@@ -31,7 +31,10 @@ class EmbeddingService:
     no similarity, and a longer one is a ``ProviderRejectedError`` that names the model. ``ContextTooLongError`` for
     a text of more than ``max_input_characters``, before any call, and for one the model cannot read. The texts go to
     the provider in batches; before each, ``BudgetExceededError`` when the day's tokens are used up, and after it its
-    tokens are counted (``usage``, LLM-15), so a list that fails halfway has its earlier batches counted."""
+    tokens are counted (``usage``, LLM-15), so a list that fails halfway has its earlier batches counted.
+
+    It has no rate limit of its own: the feature that calls it brings its limits first (a permission, a place, the
+    user's rate). The day's budget is asked before each batch, so what can pass it is the batches under way."""
 
     def __init__(
         self,

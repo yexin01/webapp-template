@@ -8,6 +8,7 @@ import logging
 import math
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -35,19 +36,27 @@ from app.modules.llm.api import (
     Usage,
 )
 from app.modules.llm.domain import (
+    ChatResult,
+    Counted,
     EmbeddingPurpose,
     Embeddings,
     FeatureUsage,
+    ModelEvent,
     UnansweredError,
     estimated_tokens,
 )
 from app.modules.llm.service.usage import UsageMeter
 from tests.conftest import FrozenClock
-from tests.llm_fakes import ScriptedChatModel, call, calls, says
+from tests.llm_fakes import ScriptedChatModel, Step, call, calls, says
 
 NOW = datetime(2026, 6, 1, 23, 59, tzinfo=UTC)
 CALLER = Caller(uuid4(), None, "test")
 HELLO = ChatRequest((Message.user("x" * 30),))  # 10 tokens by the estimate
+
+
+def still() -> float:
+    """A clock for counts that must not depend on how long the test ran."""
+    return 0.0
 
 
 class MemoryStore:
@@ -133,7 +142,7 @@ class TestWhatIsCounted:
 
     def test_a_call_that_ran_and_was_lost_counts_what_was_sent(self) -> None:
         store = MemoryStore()
-        service = LanguageModelService(ScriptedChatModel(UnansweredError()), usage=meter(store))
+        service = LanguageModelService(ScriptedChatModel(UnansweredError()), usage=meter(store), monotonic=still)
         with pytest.raises(UnansweredError):
             service.generate(CALLER, HELLO)
         assert store.usages == [Usage(estimated_tokens(30))]
@@ -177,7 +186,7 @@ class TestStreams:
     def test_stopped_early_it_counts_the_characters_seen(self, ends: str) -> None:
         store = MemoryStore()
         model = ScriptedChatModel(says("otters " * 12), says("Hi."))
-        service = LanguageModelService(model, usage=meter(store), max_concurrent_calls=1)
+        service = LanguageModelService(model, usage=meter(store), max_concurrent_calls=1, monotonic=still)
         stream = service.stream(CALLER, HELLO)
         seen = next(stream)
         assert isinstance(seen, TextDelta)
@@ -193,7 +202,8 @@ class TestStreams:
 
     def test_closed_before_anything_was_read_it_counts_what_was_sent(self) -> None:
         store = MemoryStore()
-        stream = LanguageModelService(ScriptedChatModel(says("Hi.")), usage=meter(store)).stream(CALLER, HELLO)
+        service = LanguageModelService(ScriptedChatModel(says("Hi.")), usage=meter(store), monotonic=still)
+        stream = service.stream(CALLER, HELLO)
         stream.close()  # type: ignore[attr-defined]
         assert store.usages == [Usage(estimated_tokens(30))]
 
@@ -209,7 +219,7 @@ class TestStreams:
 
     def test_a_stream_the_provider_never_answered_counts_what_was_sent(self) -> None:
         store = MemoryStore()
-        service = LanguageModelService(ScriptedChatModel(UnansweredError()), usage=meter(store))
+        service = LanguageModelService(ScriptedChatModel(UnansweredError()), usage=meter(store), monotonic=still)
         with pytest.raises(UnansweredError):
             service.stream(CALLER, HELLO)
         assert store.usages == [Usage(estimated_tokens(30))]
@@ -222,6 +232,115 @@ class TestStreams:
         clock.advance(minutes=2)
         list(stream)
         assert [row[0] for row in store.added] == [date(2026, 6, 2)]
+
+
+class Stopwatch:
+    """``time.monotonic`` as a test sets it."""
+
+    def __init__(self) -> None:
+        self.seconds = 100.0
+
+    def __call__(self) -> float:
+        return self.seconds
+
+
+class Reporting(ScriptedChatModel):
+    """A stream in which the provider says what it has used before it is done."""
+
+    def __init__(self, reported: Usage) -> None:
+        super().__init__(says("otters " * 12))
+        self._reported = reported
+
+    def stream(self, request: ChatRequest) -> Iterator[ModelEvent]:
+        pieces = super().stream(request)
+        yield Counted(self._reported)
+        yield from pieces
+
+
+def lost_after(watch: Stopwatch, seconds: float) -> Step:
+    def step(request: ChatRequest) -> ChatResult:
+        watch.seconds += seconds
+        raise UnansweredError
+
+    return step
+
+
+class TestACallThatEndsWithoutItsUsage:
+    """A model that thinks says nothing for a while and is billed all the same: such a call counts at least 100 tokens
+    of output a second, up to what it was allowed to write."""
+
+    def service(
+        self, model: ScriptedChatModel, store: MemoryStore, watch: Stopwatch, most: int = 8192
+    ) -> LanguageModelService:
+        return LanguageModelService(model, usage=meter(store), monotonic=watch, max_output_tokens=most)
+
+    @pytest.mark.parametrize(("seconds", "output"), [(30, 3000), (200, 8192)])
+    def test_a_lost_answer(self, seconds: int, output: int) -> None:
+        store, watch = MemoryStore(), Stopwatch()
+        with pytest.raises(UnansweredError):
+            self.service(ScriptedChatModel(lost_after(watch, seconds)), store, watch).generate(CALLER, HELLO)
+        assert store.usages == [Usage(10, output)]
+
+    def test_no_more_than_the_request_allowed(self) -> None:
+        store, watch = MemoryStore(), Stopwatch()
+        service = self.service(ScriptedChatModel(lost_after(watch, 30)), store, watch)
+        with pytest.raises(UnansweredError):
+            service.generate(CALLER, replace(HELLO, max_output_tokens=500))
+        assert store.usages == [Usage(10, 500)]
+
+    def test_a_stream_that_was_never_answered(self) -> None:
+        store, watch = MemoryStore(), Stopwatch()
+        with pytest.raises(UnansweredError):
+            self.service(ScriptedChatModel(lost_after(watch, 7)), store, watch).stream(CALLER, HELLO)
+        assert store.usages == [Usage(10, 700)]
+
+    @pytest.mark.parametrize("ends", ["closed", "dropped"])
+    def test_a_stream_stopped_before_its_first_word(self, ends: str) -> None:
+        store, watch = MemoryStore(), Stopwatch()
+        stream = self.service(ScriptedChatModel(says("Hi.")), store, watch).stream(CALLER, HELLO)
+        watch.seconds += 5
+        if ends == "closed":
+            stream.close()  # type: ignore[attr-defined]
+        else:
+            del stream
+            gc.collect()
+        assert store.usages == [Usage(10, 500)]
+
+    def test_what_was_written_counts_when_it_is_more(self) -> None:
+        store, watch = MemoryStore(), Stopwatch()
+        model = ScriptedChatModel(says("otters " * 100), break_after=60)
+        stream = self.service(model, store, watch).stream(CALLER, HELLO)
+
+        def read() -> None:
+            for _ in stream:
+                watch.seconds += 0.001
+
+        with pytest.raises(ConnectionError):
+            read()
+        [counted] = store.usages
+        assert counted.output_tokens == estimated_tokens(len("otters " * 60) - 1)
+
+    @pytest.mark.parametrize(
+        ("reported", "counted"),
+        [(Usage(25, 900, 5), Usage(25, 900, 5)), (Usage(4, 1), Usage(10, 500))],
+    )
+    def test_what_the_provider_had_reported_counts_when_it_is_more(self, reported: Usage, counted: Usage) -> None:
+        store, watch = MemoryStore(), Stopwatch()
+        stream = self.service(Reporting(reported), store, watch).stream(CALLER, HELLO)
+        assert isinstance(next(stream), TextDelta)  # the report is the service's, and is not passed on
+        watch.seconds += 5
+        stream.close()  # type: ignore[attr-defined]
+        assert store.usages == [counted]
+
+    def test_an_answered_call_counts_what_the_provider_said_however_long_it_took(self) -> None:
+        store, watch = MemoryStore(), Stopwatch()
+        stream = self.service(Reporting(Usage(12, 2)), store, watch).stream(CALLER, HELLO)
+        events = []
+        for event in stream:
+            watch.seconds += 60
+            events.append(event)
+        assert all(isinstance(event, TextDelta | Completed) for event in events)
+        assert store.usages == [Usage(10, 5)]
 
 
 class TestBudgets:
