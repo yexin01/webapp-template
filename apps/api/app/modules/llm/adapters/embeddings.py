@@ -29,6 +29,7 @@ From the providers' documentation (read 2026-12-22; not exercised against any ac
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -61,6 +62,8 @@ from app.modules.llm.domain import (
     Usage,
 )
 
+logger = logging.getLogger(__name__)
+
 _UNAVAILABLE = "The embedding model is temporarily unavailable. Try again."
 _FILTERED = "The provider refused to embed this text."
 # Ways of saying that a text, or a request, is too long, besides those the chat calls know.
@@ -81,8 +84,9 @@ class HttpEmbeddings(HttpChatModel):
         deadline = time.monotonic() + self._answer_timeout
         attempt = 0
         lost = False  # whether an attempt was sent and its answer lost: it may have run, whatever a later one says
+        without = self._refused  # what this model is known to refuse, and then what it refuses now
         while True:
-            call = self._embed_call(texts, purpose, without=self._refused)
+            call = self._embed_call(texts, purpose, without=without)
             response: httpx.Response | None = None
             status: int | None = None
             delay: float | None = None
@@ -91,6 +95,7 @@ class HttpEmbeddings(HttpChatModel):
                 response = self._send(call, min(deadline, time.monotonic() + self._timeout))
                 status = response.status_code
                 if status == 200:
+                    self._refused |= without  # the request without them was answered
                     data = _json_of(b"".join(read_bounded(response, deadline, MAX_ANSWER_BYTES)))
                     usage = self._usage(data)
                     try:
@@ -102,7 +107,9 @@ class HttpEmbeddings(HttpChatModel):
                 error = error_of_response(response, deadline)
                 verdict = self._verdict(error)
                 if "dimensions" in call.carries and _refuses_the_size(status, error, verdict):
-                    self._refused |= {"dimensions"}
+                    without |= {"dimensions"}
+                    extra = {"provider": self.name, "model": self.model, "parameter": "dimensions"}
+                    logger.warning("llm_parameter_dropped", extra=extra)
                     continue
                 if verdict in (Verdict.BUSY, Verdict.OVERLOADED):
                     delay = self._retry_delay(response, error, attempt)

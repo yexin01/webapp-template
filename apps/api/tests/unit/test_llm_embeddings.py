@@ -305,6 +305,21 @@ class TestRefusals:
             model.embed(["b"], DOCUMENT)
         assert ["dimensions" in body for body in stub.bodies] == [True, False, False]
 
+    def test_the_size_stays_asked_until_a_request_without_it_was_answered(self) -> None:
+        """A message that speaks of dimensions may be about something else: what shows that the size was the
+        trouble is that the request without it works."""
+        replies = [
+            Reply(status=400, body={"error": {"message": "Wrong dimensions of something."}}),
+            Reply(status=500, body={"error": {"message": "boom"}}),
+            Reply(body=openai_answer((1.0,))),
+        ]
+        with provider_stub(*replies) as stub:
+            model = built(OpenAIEmbeddings, stub.url)
+            with pytest.raises(DependencyUnavailableError):
+                model.embed(["a"], DOCUMENT)
+            model.embed(["b"], DOCUMENT)
+        assert ["dimensions" in body for body in stub.bodies] == [True, False, True]
+
 
 class TestBatchSizes:
     def test_each_provider_says_how_much_goes_in_one_request(self) -> None:
