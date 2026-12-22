@@ -1136,7 +1136,7 @@ Generation and embeddings (DEC-017). LLM-02, LLM-03, LLM-07, LLM-08 and LLM-09 h
 - **FILE-06** Text is extracted in an outbox handler, in a process of its own and never in the API's (where none can be started the handler is retried, and then the file is `failed`), bounded in time, memory, pages, archive entries, decompressed size and characters. The type comes from the bytes, not from the name or the declared type. XML with a document type or entities is refused. A file ends as `ready`, `unsupported` or `failed` with a code, and a handler that runs twice changes nothing.
 - **FILE-07** A file is given back only as a download: a signed address that expires, `Content-Disposition: attachment`, a safe name and a neutral media type, so that a script inside a file never runs in the application's origin.
 - **FILE-08** Nothing is left behind. A row that goes, by a cascade too, queues the deletion of its object in the same transaction; a daily job deletes what is queued and the uploads that were never completed.
-- **FILE-09** Names, signed addresses and contents of files are in no log line or error. Other modules read files through `FileService` and the events `files.file_ready` and `files.file_deleted`, and the assistant through the tools `list_files` and `read_file`, declared `untrusted` (AST-04).
+- **FILE-09** Names, signed addresses and contents of files are in no log line or error. Other modules read files through `FileService` and the events `files.file_ready`, `files.file_failed` and `files.file_deleted`, and the assistant through the tools `list_files` and `read_file`, declared `untrusted` (AST-04).
 
 ### 10.6 Knowledge base (the `rag` pack, DEC-017)
 
