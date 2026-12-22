@@ -30,6 +30,9 @@ _COLUMNS = (
 # How far a filtered HNSW scan may look, and how many it keeps at once: pgvector's iterative scans, which read on until
 # enough rows pass the filter, in exact order of distance.
 _EF_SEARCH = 100
+# Of the passages that hold the words of a query, at most this many are ranked, whichever the database meets first: a
+# common word is in most of a large knowledge base, and ranking every match took seconds.
+_RANKED_MATCHES = 5_000
 _MAX_SCAN_TUPLES = 40_000
 _VECTOR_SETTINGS = f"""
     SELECT set_config('search_path', 'pg_catalog, public, extensions', true),
@@ -202,26 +205,31 @@ class PgKnowledgeRepository:
     ) -> list[Candidate]:
         tenant_sql, params = tenant_filter(ctx)
         self._conn.execute(_VECTOR_SETTINGS)
-        # The similarity is worked out for the passages kept only: a vector is read from storage for each, and words
-        # may match most of a large knowledge base.
+        # The text and the similarity are read for the passages kept only: a vector is read from storage for each, and
+        # words may match most of a large knowledge base.
         rows = self._rows(
             f"""
-            SELECT best.*, -(c.embedding <#> %s::vector) AS similarity
+            SELECT best.document_id, best.position, best.title, c.label, c.text, c.overlap, c.starts_run,
+                   -(c.embedding <#> %s::vector) AS similarity
             FROM (
-              SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap, c.starts_run,
-                     ts_rank_cd(c.search, words) AS rank
-              FROM websearch_to_tsquery('simple', %s) AS words,
-                   app.rag_chunks c JOIN {_SEARCHED}
-              WHERE {tenant_sql} AND d.status = 'ready' AND d.embedding_model = %s AND c.search @@ words
-                -- A query of nothing but exclusions ("-draft") asks for every passage without them: not a search.
-                AND querytree(words) NOT IN ('', 'T')
-              ORDER BY rank DESC, c.document_id, c.position
+              SELECT matched.document_id, matched.position, matched.title,
+                     ts_rank_cd(matched.search, matched.words) AS rank
+              FROM (
+                SELECT c.document_id, c.position, d.title, c.search, words
+                FROM websearch_to_tsquery('simple', %s) AS words,
+                     app.rag_chunks c JOIN {_SEARCHED}
+                WHERE {tenant_sql} AND d.status = 'ready' AND d.embedding_model = %s AND c.search @@ words
+                  -- A query of nothing but exclusions ("-draft") asks for every passage without them: not a search.
+                  AND querytree(words) NOT IN ('', 'T')
+                LIMIT %s
+              ) AS matched
+              ORDER BY rank DESC, matched.document_id, matched.position
               LIMIT %s
             ) AS best
             JOIN app.rag_chunks c USING (document_id, position)
             ORDER BY best.rank DESC, best.document_id, best.position
             """,  # noqa: S608
-            (_vector(vector), words, *params, model, limit),
+            (_vector(vector), words, *params, model, _RANKED_MATCHES, limit),
         )
         return [_candidate(row) for row in rows]
 

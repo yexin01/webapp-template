@@ -18,8 +18,10 @@ class Embedder:
     """The mock's vectors, with what a test asks of a provider: every batch is kept, a call can fail with an error the
     test wrote, and a function can run while a call is under way (a delete during ingestion)."""
 
-    def __init__(self, model: str = "mock-embedding") -> None:
+    def __init__(self, model: str = "mock-embedding", *, max_batch_texts: int | None = None) -> None:
         self.provider = "mock"
+        if max_batch_texts is not None:  # as a provider's adapter says how much one request takes
+            self.max_batch_texts = max_batch_texts
         self.model = model
         self._mock = MockEmbeddingModel()
         self.dimensions = self._mock.dimensions

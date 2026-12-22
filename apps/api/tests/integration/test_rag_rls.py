@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
+from urllib.parse import urlparse, urlunparse
 from uuid import uuid4
 
 import psycopg
@@ -233,3 +234,26 @@ def test_a_request_records_only_that_a_document_was_added(seeded: str, event_typ
 def test_a_documents_reason_goes_with_its_status(seeded: str, columns: str, values: tuple[str, str | None]) -> None:
     with pytest.raises(psycopg.errors.CheckViolation):
         superuser_query(seeded, f"UPDATE app.rag_documents SET ({columns}) = (%s, %s) WHERE id = %s", (*values, ALICES))
+
+
+@pytest.fixture(name="misplaced")
+def misplaced_fixture(db: str) -> Iterator[str]:
+    """An empty database where the extension vector is installed already, in a schema the knowledge base cannot use."""
+    name = f"app_rag_vector_{uuid4().hex[:10]}"
+    superuser_query(db, f'CREATE DATABASE "{name}"')
+    url = urlunparse(urlparse(db)._replace(path=f"/{name}"))
+    superuser_query(url, "CREATE SCHEMA elsewhere")
+    superuser_query(url, "CREATE EXTENSION vector WITH SCHEMA elsewhere")
+    yield url
+    superuser_query(db, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+
+def test_vector_in_another_schema_stops_the_migration_with_what_to_do(misplaced: str) -> None:
+    with pytest.raises(psycopg.errors.RaiseException) as raised:
+        migrations.migrate(misplaced)
+
+    message = str(raised.value)
+    assert 'installed in the schema "elsewhere"' in message
+    assert "ALTER EXTENSION vector SET SCHEMA public" in message
+    # Nothing of the knowledge base was made: the migration is one transaction.
+    assert superuser_query(misplaced, "SELECT to_regclass('app.rag_documents')") == [(None,)]

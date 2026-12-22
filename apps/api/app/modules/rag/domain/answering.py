@@ -8,7 +8,8 @@ given are kept. None of this makes a model follow the rules: it narrows what a p
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections import deque
+from collections.abc import Iterator, Sequence
 
 from app.kernel.text import one_line, visible
 from app.modules.rag.domain.ranking import Passage
@@ -30,11 +31,23 @@ brackets, like [1]. Cite only passages you were given.
 - If the passages do not hold the answer, say so plainly. Do not fill gaps from what you know.
 - Answer in the language of the question, and briefly."""
 
-# A citation: [1], [1, 2], [2-4]. Four digits and more are a year or a number, not a passage.
-_CITATION = re.compile(r"\[\s*(\d{1,3}(?:\s*[-\u2013,;]\s*\d{1,3})*)\s*\]")
+# A citation: [1], [1, 2], [2-4], and the other ways a model writes one: in the brackets of Chinese and Japanese text
+# (U+3010 U+3011, U+FF3B U+FF3D), as a footnote [^1], or as [passage 1]. Four digits and more are a year or a number,
+# not a passage.
+_CITATION = re.compile(
+    r"[\[\u3010\uff3b]\s*(?:(?:\^|passages?\s)\s*)?"
+    r"(\d{1,3}(?:\s*[-\u2013,;\u3001\uff0c\uff1b]\s*\d{1,3})*)"
+    r"\s*[\]\u3011\uff3d]",
+    re.IGNORECASE,
+)
 # With the space before it, taken from where the run of spaces begins, so that a long run is read once.
-_SPACED_CITATION = re.compile(rf"(?<![ \t])([ \t]*){_CITATION.pattern}")
-_CODE = re.compile(r"(```.*?(?:```|\Z)|`[^`\n]*`)", re.DOTALL)
+_SPACED_CITATION = re.compile(rf"(?<![ \t])([ \t]*){_CITATION.pattern}", re.IGNORECASE)
+# A line that opens or closes a block of code, matched without its trailing blanks and line end; after a fence of
+# backticks no backtick follows, or the line holds a span.
+_FENCE = re.compile(r"[ ]{0,3}(?:(`{3,})[^`]*|(~{3,}).*)")
+_CLOSING_FENCE = re.compile(r"[ ]{0,3}(`{3,}|~{3,})")
+_BLANK_LINE = re.compile(r"(\n[ \t]*\n)")
+_TICKS = re.compile(r"`+")
 # The last six are the Chinese and Japanese full stop, comma, semicolon, colon, exclamation and question mark.
 _AFTER_REMOVAL = " \t\n.,;:!?)\u3002\uff0c\uff1b\uff1a\uff01\uff1f"
 
@@ -82,16 +95,58 @@ def keep_citations(answer: str, count: int) -> tuple[str, tuple[int, ...]]:
         after = match.string[match.end() : match.end() + 1]
         return "" if not after or after in _AFTER_REMOVAL else lead
 
-    pieces = _CODE.split(answer)
-    for index in range(0, len(pieces), 2):  # the odd ones are code
-        pieces[index] = _SPACED_CITATION.sub(keep, pieces[index])
+    pieces = [piece if code else _SPACED_CITATION.sub(keep, piece) for piece, code in _by_code(answer)]
     return "".join(pieces).strip(), tuple(sorted(cited))
+
+
+def _by_code(text: str) -> Iterator[tuple[str, bool]]:
+    """``text`` cut into what is code and what is not, in order: blocks between fences of backticks or tildes (closed
+    by a fence of the same character at least as long, or by the end), and spans between two runs of backticks of the
+    same length in one paragraph. Each line is read once."""
+    fence, block, prose = "", [], []
+    for line in text.splitlines(keepends=True):
+        if fence:
+            block.append(line)
+            closing = _CLOSING_FENCE.fullmatch(line.rstrip())
+            if closing and closing[1].startswith(fence):
+                yield "".join(block), True
+                fence, block = "", []
+        elif opening := _FENCE.fullmatch(line.rstrip()):
+            yield from _by_spans("".join(prose))
+            fence, block, prose = opening[1] or opening[2], [line], []
+        else:
+            prose.append(line)
+    if block:
+        yield "".join(block), True
+    yield from _by_spans("".join(prose))
+
+
+def _by_spans(text: str) -> Iterator[tuple[str, bool]]:
+    """Text outside blocks of code, cut at its spans of code."""
+    for paragraph in _BLANK_LINE.split(text):
+        runs = [match.span() for match in _TICKS.finditer(paragraph)]
+        closers: dict[int, deque[int]] = {}  # the runs of each length, in order
+        for number, (start, end) in enumerate(runs):
+            closers.setdefault(end - start, deque()).append(number)
+        done, number = 0, 0
+        while number < len(runs):
+            start, end = runs[number]
+            same = closers[end - start]
+            while same and same[0] <= number:
+                same.popleft()
+            if same:
+                number = same.popleft()
+                yield paragraph[done:start], False
+                done = runs[number][1]
+                yield paragraph[start:done], True
+            number += 1
+        yield paragraph[done:], False
 
 
 def _numbers(written: str, count: int) -> list[int]:
     """The passages a citation names, in the order written, each once; ranges are expanded."""
     numbers: dict[int, None] = {}
-    for item in re.split(r"[,;]", "".join(written.split())):
+    for item in re.split(r"[,;\u3001\uff0c\uff1b]", "".join(written.split())):
         ends = [int(end) for end in re.split(r"[-\u2013]", item)]
         if len(ends) == 2 and ends[0] <= ends[1]:
             numbers.update(dict.fromkeys(range(max(ends[0], 1), min(ends[1], count) + 1)))

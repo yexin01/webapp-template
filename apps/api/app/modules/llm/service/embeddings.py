@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 
 from app.kernel.errors import NotConfiguredError
 from app.modules.llm.domain import Caller, EmbeddingPurpose
@@ -33,6 +33,17 @@ class EmbeddingService:
     def embed_documents(self, caller: Caller, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
         """One vector per text, in their order: of texts that will be searched."""
         return self._configured().embed(texts, EmbeddingPurpose.DOCUMENT).vectors if texts else ()
+
+    def embed_in_batches(self, caller: Caller, texts: Sequence[str]) -> Iterator[tuple[tuple[float, ...], ...]]:
+        """The vectors of ``texts`` in their order, one request to the provider at a time: whoever stores each part
+        before asking for the next keeps what was paid for when a later request fails, and pays for nothing more once
+        it stops asking."""
+        if not texts:
+            return
+        model = self._configured()
+        size = getattr(model, "max_batch_texts", None) or len(texts)
+        for start in range(0, len(texts), size):
+            yield model.embed(texts[start : start + size], EmbeddingPurpose.DOCUMENT).vectors
 
     def embed_query(self, caller: Caller, text: str) -> tuple[float, ...]:
         """The vector of a question, to compare with those of ``embed_documents``."""

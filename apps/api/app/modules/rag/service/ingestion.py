@@ -9,12 +9,13 @@ one finds is left alone, and so is a document that has been deleted."""
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from datetime import timedelta
 from uuid import UUID
 
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, NotConfiguredError, RateLimitedError
 from app.kernel.events import Delivered, RetryLaterError
-from app.kernel.ports import Transactions, Tx
+from app.kernel.ports import Clock, Transactions, Tx
 from app.modules.files.api import FileReady, FileService
 from app.modules.llm.api import Caller, EmbeddingService
 from app.modules.rag.domain import (
@@ -35,6 +36,8 @@ logger = logging.getLogger(__name__)
 FEATURE = "rag"  # what the calls of the models are counted under (LLM-15)
 EMBED_BATCH = 64  # passages per call of the embedding model
 BATCHES_PER_STEP = 4  # per event, so that no handler runs for long
+# No request is made after this long: a provider can be slow, and the pass that runs the handler has a minute.
+_RUN_TIME = timedelta(seconds=40)
 _GIVE_UP_AFTER_HOURS = 72  # the files module fails a stalled extraction after two days
 _PER_RUN = 100
 _CUTTABLE = frozenset({DocumentStatus.WAITING, DocumentStatus.PROCESSING})
@@ -48,11 +51,13 @@ class Ingestion:
         files: FileService,
         embeddings: EmbeddingService,
         *,
+        clock: Clock,
         outbox_max_attempts: int,
     ) -> None:
         self._tx = tx
         self._files = files
         self._embeddings = embeddings
+        self._clock = clock
         self._max_attempts = outbox_max_attempts
 
     # -- Cutting -------------------------------------------------------------------------------------------------
@@ -123,6 +128,7 @@ class Ingestion:
         )
 
     def _embed(self, document_id: UUID, step: int) -> None:
+        started = self._clock.now()
         model = self._embeddings.model
         if model is None:
             raise NotConfiguredError("No embedding model is configured.")
@@ -139,24 +145,43 @@ class Ingestion:
         if batch and user_id is None:
             self._fail(document_id, step, DocumentCode.PROCESSING_FAILED)  # nobody to count it to: try it again
             return
-        for done in range(1, BATCHES_PER_STEP + 1):
-            vectors: tuple[tuple[float, ...], ...] = ()
-            if batch and user_id is not None:  # the provider is called outside any transaction
-                caller = Caller(user_id, document.org_id, FEATURE)
-                vectors = self._embeddings.embed_documents(caller, [text for _, text in batch])
+        parts = () if user_id is None else self._vectors(Caller(user_id, document.org_id, FEATURE), document_id, batch)
+        for part in parts:
             with self._tx.as_system() as t:
                 if self._current(t, document_id, step, _EMBEDDABLE) is None:
-                    return  # deleted, failed or tried again while the provider was called
-                if vectors:
-                    t.repo.write_vectors(
-                        document_id, [(position, vector) for (position, _), vector in zip(batch, vectors, strict=True)]
-                    )
-                batch = t.repo.pending(document_id, EMBED_BATCH)
-                if not batch:
+                    return  # deleted, failed or tried again while the provider was called: ask it for nothing more
+                t.repo.write_vectors(document_id, part)
+                if not t.repo.pending(document_id, 1):
                     t.repo.finish(document_id)
                     return
-                if done == BATCHES_PER_STEP:
+                if self._clock.now() - started >= _RUN_TIME:  # the rest is the next event's
                     t.record(PassagesStored(document_id=document_id, step=t.repo.advance(document_id)))
+                    return
+        with self._tx.as_system() as t:
+            if self._current(t, document_id, step, _EMBEDDABLE) is None:
+                return
+            if t.repo.pending(document_id, 1):
+                t.record(PassagesStored(document_id=document_id, step=t.repo.advance(document_id)))
+            else:
+                t.repo.finish(document_id)
+
+    def _vectors(
+        self, caller: Caller, document_id: UUID, batch: list[tuple[int, str]]
+    ) -> Iterator[list[tuple[int, tuple[float, ...]]]]:
+        """The vectors of passages that have none, with their positions, one request to the provider at a time: for
+        ``batch`` and as many batches after it as a run takes. The provider is called outside any transaction, and only
+        when the next part is asked for."""
+        for number in range(1, BATCHES_PER_STEP + 1):
+            done = 0
+            for vectors in self._embeddings.embed_in_batches(caller, [text for _, text in batch]):
+                here = batch[done : done + len(vectors)]
+                done += len(vectors)
+                yield [(position, vector) for (position, _), vector in zip(here, vectors, strict=True)]
+            if number < BATCHES_PER_STEP:
+                with self._tx.as_system() as t:
+                    batch = t.repo.pending(document_id, EMBED_BATCH)
+                if not batch:
+                    return
 
     # -- Files ---------------------------------------------------------------------------------------------------
 

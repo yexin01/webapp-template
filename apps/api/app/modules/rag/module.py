@@ -56,7 +56,7 @@ def build_rag(
         ),
         scrape=scrape,  # pack:scrape
     )
-    ingestion = Ingestion(tx, files, embeddings, outbox_max_attempts=core.outbox_max_attempts)
+    ingestion = Ingestion(tx, files, embeddings, clock=kernel.clock, outbox_max_attempts=core.outbox_max_attempts)
     write_limit = kernel.limit_writes(auth)
     routers = [
         build_router(service, auth, kernel.request_transaction, write_limit, kernel.idempotent_creates),

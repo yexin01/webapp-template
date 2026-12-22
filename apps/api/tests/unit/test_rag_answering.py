@@ -48,6 +48,40 @@ def test_brackets_in_code_are_not_citations() -> None:
     assert keep_citations(answer, 2) == ("Use `items[0]` [1].\n\n```\nrows[9] = x\n```\n\nDone.", (1,))
 
 
+@pytest.mark.parametrize(
+    ("answer", "kept", "cited"),
+    [
+        ("Paid \u30101\u3011.", "Paid [1].", (1,)),
+        ("Paid \uff3b2\uff3d\u3002", "Paid [2]\u3002", (2,)),
+        ("Paid [^1], [passage 2] and [Passages 1, 3].", "Paid [1], [2] and [1][3].", (1, 2, 3)),
+        ("Both \u30101\u30012\u3011.", "Both [1][2].", (1, 2)),
+        ("None \u30109\u3011, [^9] or [passage 9].", "None, or.", ()),
+        ("See [^note] and [passage two].", "See [^note] and [passage two].", ()),
+    ],
+)
+def test_a_citation_written_another_way_is_read_the_same(answer: str, kept: str, cited: tuple[int, ...]) -> None:
+    assert keep_citations(answer, 3) == (kept, cited)
+
+
+@pytest.mark.parametrize(
+    ("answer", "kept"),
+    [
+        ("~~~\nrows[9]\n~~~\n\nDone [9] [1].", "~~~\nrows[9]\n~~~\n\nDone [1]."),
+        ("  ~~~python\nrows[9]\n  ~~~~\n[9][1]", "~~~python\nrows[9]\n  ~~~~\n[1]"),
+        ("````\n```\nrows[9]\n```\n````\n[9][1]", "````\n```\nrows[9]\n```\n````\n[1]"),
+        ("Use ``rows[9] ` x`` [9] [1].", "Use ``rows[9] ` x`` [1]."),
+        ("Use ```rows[9]``` [9] [1].", "Use ```rows[9]``` [1]."),
+        ("Over ``two\nrows[9]`` lines [1].", "Over ``two\nrows[9]`` lines [1]."),
+        ("Try [1]:\n~~~\nrows[9]", "Try [1]:\n~~~\nrows[9]"),
+        ("~~~\r\nrows[9]\r\n~~~\r\n[9][1]", "~~~\r\nrows[9]\r\n~~~\r\n[1]"),
+        # A tick that nothing closes in its paragraph is a tick, and what follows it is read.
+        ("A ` alone [9].\n\nAnother ` alone [1].", "A ` alone.\n\nAnother ` alone [1]."),
+    ],
+)
+def test_brackets_in_code_of_any_kind_are_left_as_they_are(answer: str, kept: str) -> None:
+    assert keep_citations(answer, 1)[0] == kept
+
+
 def test_passages_are_numbered_and_wrapped_and_the_question_follows_them() -> None:
     message = asked("How long do refunds take?", [passage("14 days."), passage("Or less.", title="FAQ")], "b0")
     assert message == (
@@ -77,8 +111,36 @@ def test_the_instructions_say_that_passages_are_data_and_how_to_cite() -> None:
 
 @pytest.mark.parametrize(
     "answer",
-    [" " * 300_000 + "x", "[1" + " " * 300_000 + "- 2]", "[1" + ", 1" * 100_000, "[" * 300_000, "`" * 300_001],
-    ids=["spaces", "spaced-range", "unclosed-list", "brackets", "ticks"],
+    [
+        " " * 300_000 + "x",
+        "[1" + " " * 300_000 + "- 2]",
+        "[1" + ", 1" * 100_000,
+        "[" * 300_000,
+        "[" + " " * 300_000 + "x",
+        "[passage " * 40_000,
+        "`" * 300_001,
+        "` `` " * 60_000,
+        "~~~\n" * 80_000,
+        "``` " * 80_000,
+        "```" + " " * 30_000 + "`",
+        "~~~" + " " * 30_000 + "\r`",
+        "~~~\n~~~" + " " * 30_000 + "x",
+    ],
+    ids=[
+        "spaces",
+        "spaced-range",
+        "unclosed-list",
+        "brackets",
+        "open-and-spaces",
+        "passage-words",
+        "ticks",
+        "uneven-ticks",
+        "fences",
+        "fence-words",
+        "fence-and-spaces",
+        "tildes-and-spaces",
+        "closing-fence-and-spaces",
+    ],
 )
 def test_reading_the_citations_of_an_answer_takes_no_longer_than_its_length(answer: str) -> None:
     started = time.thread_time()
