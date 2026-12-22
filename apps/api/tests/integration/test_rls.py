@@ -646,10 +646,21 @@ def tenant_tables(url: str) -> list[str]:
     return [str(table) for (table,) in rows]
 
 
+# The tenant tables system work needs, with exactly the privileges it holds on each (the module template's migration
+# says to grant the worker only what system work needs). Every other tenant table gives the worker nothing.
+WORKER_REACHES: dict[str, set[str]] = {}
+# pack:files:start
+# The extraction handler, the sweep job and FileService.read_text (migration 20261222000200): test_files_rls.py pins
+# the columns.
+WORKER_REACHES |= {"files": {"SELECT", "UPDATE", "DELETE"}, "file_parts": {"SELECT", "INSERT", "DELETE"}}
+# pack:files:end
+
+
 def test_the_worker_role_reaches_no_tenant_resource(db: str) -> None:
     tables = tenant_tables(db)
     assert "projects" in tables  # the example module's table: the test cannot pass by finding nothing
-    assert {table: held(db, "app_worker", table) for table in tables} == {table: set() for table in tables}
+    reached = {table: WORKER_REACHES.get(table, set()) for table in tables}
+    assert {table: held(db, "app_worker", table) for table in tables} == reached
     policies = superuser_query(
         db,
         """
@@ -659,7 +670,7 @@ def test_the_worker_role_reaches_no_tenant_resource(db: str) -> None:
         """,
         (tables,),
     )
-    assert policies == []
+    assert {table for table, _ in policies} == set(WORKER_REACHES)
 
 
 def test_the_worker_role_cannot_read_a_tenants_projects(seeded: str) -> None:

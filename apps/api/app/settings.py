@@ -26,6 +26,7 @@ from app.kernel.infrastructure.sentry import SentrySettings, sentry_problems  # 
 from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations  # pack:stripe
 from app.modules.diagnostics.settings import DiagnosticsSettings
 from app.modules.email.settings import EmailSettings, email_problems, email_reservations  # pack:resend
+from app.modules.files.settings import FilesSettings, files_problems, files_reservations  # pack:files
 from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET_THREADS  # re-exported
 from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
@@ -42,6 +43,7 @@ class Settings(
     IdentitySettings,
     BillingSettings,  # pack:stripe
     EmailSettings,  # pack:resend
+    FilesSettings,  # pack:files
     LLMSettings,  # pack:llm
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
@@ -56,6 +58,7 @@ class Settings(
             *identity_problems(self, self),
             *billing_problems(self, self),  # pack:stripe
             *email_problems(self, self),  # pack:resend
+            *files_problems(self, self),  # pack:files
             *llm_problems(self, self),  # pack:llm
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
             *thread_budget_problems(self),
@@ -76,6 +79,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *billing_reservations(s, s),  # pack:stripe
         *identity_reservations(s),
         *email_reservations(s),  # pack:resend
+        *files_reservations(s),  # pack:files
     ]
 
 

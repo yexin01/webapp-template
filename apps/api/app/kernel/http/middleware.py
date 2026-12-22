@@ -187,19 +187,33 @@ class BodySizeLimitMiddleware:
     before the app is called; a count that passes the limit raises ``PayloadTooLargeError`` into the app, whose
     handler sends it. The factory puts CORS around this middleware, so either way it carries the CORS headers."""
 
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_bytes: int,
+        # pack:files:start
+        uploads: dict[str, int] | None = None,  # paths whose PUT may take more, and how much
+        # pack:files:end
+    ) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.uploads = dict(uploads or {})  # pack:files
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
+        max_bytes = self.max_bytes
+        # pack:files:start
+        if scope["method"] == "PUT":  # exactly the upload route's path: every other request keeps the small limit
+            max_bytes = max(max_bytes, self.uploads.get(scope["path"], 0))
+        # pack:files:end
+
         declared = dict(scope.get("headers") or []).get(b"content-length")
         if declared is not None:
             try:
-                too_large = int(declared) > self.max_bytes
+                too_large = int(declared) > max_bytes
             except ValueError:
                 too_large = True
             if too_large:
@@ -213,7 +227,7 @@ class BodySizeLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
+                if received > max_bytes:
                     raise PayloadTooLargeError()
             return message
 

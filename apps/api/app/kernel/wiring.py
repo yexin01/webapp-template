@@ -105,6 +105,11 @@ class Contribution:
     # (``app.kernel.model_tools``).
     model_tools: list[ModelTool] = field(default_factory=list)
     # pack:assistant:end
+    # pack:files:start
+    # Routes, without the API's prefix, whose PUT takes a body larger than MAX_REQUEST_BODY_BYTES, and the most
+    # each takes: the signed upload route of the local file store, which exists in mock mode only.
+    upload_limits: dict[str, int] = field(default_factory=dict)
+    # pack:files:end
 
 
 class Overrides(Mapping[str, Any]):
