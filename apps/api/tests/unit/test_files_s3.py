@@ -276,12 +276,17 @@ def test_an_answer_that_trickles_is_given_up_on_at_the_deadline(stub: S3Stub, me
     answer = b"<CopyObjectResult></CopyObjectResult>"
     stub.faults.append(Fault(method, status=status, body=answer, drip=0.1, times=9))
     files = store(stub, timeout_seconds=0.5, read_timeout_seconds=0.5)
-    started = time.monotonic()
-    with pytest.raises(DependencyUnavailableError):
+    etag = stub.objects[SOURCE].etag
+
+    def call() -> None:
         if method == "DELETE":
             files.delete(SOURCE)
         else:
-            files.copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="text/plain")
+            files.copy(SOURCE, KEY, etag=etag, media_type="text/plain")
+
+    started = time.monotonic()
+    with pytest.raises(DependencyUnavailableError):
+        call()
     assert time.monotonic() - started < 2.5
 
 

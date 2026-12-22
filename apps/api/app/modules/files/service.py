@@ -13,6 +13,7 @@ import contextlib
 import hashlib
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from uuid import UUID, uuid4
 
@@ -36,6 +37,7 @@ from app.modules.files.domain import (
     FILE_CREATE,
     FILE_DELETE,
     FILE_READ,
+    MAX_PENDING_UPLOADS,
     Capabilities,
     Extraction,
     File,
@@ -83,6 +85,9 @@ _INTENT_DELAY = 60 * 60
 _RETRY_DELETION_AFTER = 60 * 60
 _DELETIONS_PER_BATCH = 100
 _SWEEP_BATCH = 500
+# What reading one upload also clears of the queue of deletions, and the time it gives to it.
+_CLEARED_PER_UPLOAD = 10
+_CLEARING_SECONDS = 5.0
 
 _NOT_ARRIVED = "The file's bytes have not arrived. Upload them to the address you were given, then complete."
 _ADDRESS_EXPIRED = "The upload address expired before the bytes arrived. Delete this file and upload it again."
@@ -175,8 +180,9 @@ class FileService:
     # -- Uploading -----------------------------------------------------------------------------------------------
 
     def create(self, ctx: TenantContext, name: str, media_type: str, size_bytes: int) -> tuple[File, SignedRequest]:
-        """Register an upload: the checks of the declared name, type and size, the uploader's rate limit and the
-        owner's quota (FILE-05), and the address that takes exactly the declared bytes (FILE-02)."""
+        """Register an upload: the checks of the declared name, type and size, the uploader's rate limit, their
+        uploads under way and the owner's quota (FILE-05), and the address that takes exactly the declared bytes
+        (FILE-02)."""
         authorize(ctx, FILE_CREATE)
         name = clean_name(name)
         media_type = declared_media_type(media_type)
@@ -189,6 +195,10 @@ class FileService:
         with self._tx.as_tenant(ctx) as t:
             require_member(t, ctx, FILE_CREATE)
             t.repo.lock_quota(ctx)  # two creates at once cannot both take the last of it
+            if t.repo.pending_uploads(ctx) >= MAX_PENDING_UPLOADS:
+                raise ConflictError(
+                    f"You have {MAX_PENDING_UPLOADS} uploads under way, the most at once. Finish or delete one first."
+                )
             if t.repo.used_bytes(ctx) + size > self._limits.max_total_bytes_per_owner:
                 raise ConflictError(
                     f"Not enough space: files are limited to {self._limits.max_total_bytes_per_owner:,} bytes in "
@@ -279,7 +289,12 @@ class FileService:
     # -- Extraction ----------------------------------------------------------------------------------------------
 
     def extract(self, delivered: Delivered[FileUploaded]) -> None:
-        """Outbox handler: read the file's text (FILE-06). Delivered again, or late, it changes nothing: only a file
+        """Outbox handler: read the file's text, then clear a few of the deletions that are due."""
+        self._read_upload(delivered)
+        self._clear_some_deletions()
+
+    def _read_upload(self, delivered: Delivered[FileUploaded]) -> None:
+        """Read the file's text (FILE-06). Delivered again, or late, it changes nothing: only a file
         that is being processed is finished. A store that is down or slow, a child process that cannot be started or
         is stopped (``RetryLaterError``), or one that fails is retried by the outbox; on its last attempt the file is
         marked ``processing_failed``."""
@@ -365,11 +380,11 @@ class FileService:
         self._delete_due(delivered.event.file_id, for_event=True)
 
     def sweep(self) -> dict[str, int]:
-        """The daily job: uploads never completed, processing that died, and every queued object that is due."""
+        """The job: uploads never completed, processing that died, and every queued object that is due, batch after
+        batch until the run's time is up. It may run as often as daily or hourly."""
         deadline = time.monotonic() + TIME_BUDGET_SECONDS
-        with self._tx.as_system() as t:
-            abandoned = t.repo.delete_unfinished_uploads(_ABANDONED_AFTER, _SWEEP_BATCH)
-            stalled = t.repo.fail_stalled(_STALLED_AFTER, _SWEEP_BATCH)
+        abandoned = self._batches(lambda repo: repo.delete_unfinished_uploads(_ABANDONED_AFTER, _SWEEP_BATCH), deadline)
+        stalled = self._batches(lambda repo: repo.fail_stalled(_STALLED_AFTER, _SWEEP_BATCH), deadline)
         deleted = failed = 0
         while time.monotonic() < deadline:
             done, kept = self._delete_due(None, deadline)
@@ -383,13 +398,36 @@ class FileService:
             "objects_failed": failed,
         }
 
+    def _batches(self, one_batch: Callable[[FileRepository], int], deadline: float) -> int:
+        """Run ``one_batch``, each in a transaction of its own, until it finds less than a batch or time is up."""
+        total = 0
+        while True:
+            with self._tx.as_system() as t:
+                found = one_batch(t.repo)
+            total += found
+            if found < _SWEEP_BATCH or time.monotonic() >= deadline:
+                return total
+
+    def _clear_some_deletions(self) -> None:
+        """A few queued deletions that are due, after the work of an upload, so that the queue does not grow with the
+        uploads and the job has only the tail (FILE-08). The upload is read by now: nothing here fails its handler."""
+        try:
+            self._delete_due(None, time.monotonic() + _CLEARING_SECONDS, limit=_CLEARED_PER_UPLOAD)
+        except Exception as error:  # noqa: BLE001 - whatever it is, the entries stay queued
+            logger.warning("files_deletions_not_cleared", extra={"error_type": type(error).__name__})
+
     def _delete_due(
-        self, file_id: UUID | None, deadline: float | None = None, *, for_event: bool = False
+        self,
+        file_id: UUID | None,
+        deadline: float | None = None,
+        *,
+        for_event: bool = False,
+        limit: int = _DELETIONS_PER_BATCH,
     ) -> tuple[int, int]:
         """Delete queued objects that are due; (deleted, kept for later). One that fails is tried again later: by the
         next run of the job, or, for an event and a store that did not answer, by the outbox."""
         with self._tx.as_system() as t:
-            due = t.repo.due_deletions(_DELETIONS_PER_BATCH, file_id)
+            due = t.repo.due_deletions(limit, file_id)
         deleted = kept = 0
         for entry_id, key in due:
             if deadline is not None and time.monotonic() >= deadline:

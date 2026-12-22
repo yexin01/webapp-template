@@ -114,6 +114,10 @@ class FileRepository(Protocol):
         """Until the transaction ends, no other create of the same owner reads or adds to their total."""
         ...
 
+    def pending_uploads(self, ctx: TenantContext) -> int:
+        """The caller's own uploads that are declared and not completed."""
+        ...
+
     def used_bytes(self, ctx: TenantContext) -> int:
         """What the owner's files declare, in every status."""
         ...
