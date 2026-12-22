@@ -1,4 +1,4 @@
-// `pnpm test:recipe` (scripts/test-recipe.mjs): that every place the worked example of docs/features/recipes.md names
+// `pnpm test:recipe` (scripts/test-recipe.mjs): that every place the worked example, docs/features/worked-example.md, names
 // is there, and what the script says when a place, a block or a check is not. The checks themselves are not run here.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -21,7 +21,7 @@ before(() => {
 
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-test("every place the guide names is found, and every block of the section is used", () => {
+test("every place the guide names is found, and every block of the page is used", () => {
   const applied = applyRecipe(dir, guide);
 
   assert.deepEqual(applied.problems, []);
@@ -44,7 +44,7 @@ test("a place that is gone is named, with the block and the file", () => {
 test("a block that the replay uses nowhere is named", () => {
   const problems = applyRecipe(dir, `${guide}\n\`\`\`python\nunused_line = 1\n\`\`\`\n`).problems;
 
-  assert.deepEqual(problems, [`${GUIDE}: a block of "Tell me when this page changes" is used nowhere: "unused_line = 1"`]);
+  assert.deepEqual(problems, [`${GUIDE}: a block is used nowhere: "unused_line = 1"`]);
 });
 
 test("a block fenced so that the replay cannot read it is named, not skipped", () => {
@@ -53,7 +53,7 @@ test("a block fenced so that the replay cannot read it is named, not skipped", (
 
   const problems = applyRecipe(dir, `${guide}\n${indented}\n${tildes}`).problems;
 
-  const unread = `${GUIDE}: a block of "Tell me when this page changes" is not read, for how it is fenced`;
+  const unread = `${GUIDE}: a block is not read, for how it is fenced`;
   assert.deepEqual(problems, [`${unread}: "\`\`\`python"`, `${unread}: "~~~bash"`]);
 });
 

@@ -219,7 +219,7 @@ export const PACKS = [
     name: "llm",
     job: "Language models: text, tools, embeddings",
     provider: "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server",
-    keys: "LLM_PROVIDER, LLM_API_KEY",
+    keys: "LLM_PROVIDER, LLM_API_KEY, LLM_MODEL",
     owns: [
       // The packs together: it goes when any pack it needs does.
       "apps/api/tests/integration/test_packs_together.py",
@@ -534,6 +534,7 @@ export const PACKS = [
       "apps/api/tests/unit/test_feature_guide_code.py",
       "llms.txt",
       "docs/features/recipes.md",
+      "docs/features/worked-example.md",
       "dev-docs/00-brainstorming/",
       "dev-docs/01-plans/",
     ],

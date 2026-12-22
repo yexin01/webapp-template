@@ -116,7 +116,7 @@ def source_text(scrape: ScrapeService, ctx: TenantContext, url: str) -> str:
 
 In `app/bootstrap.py`, give your module's builder the parameter and pass `scrape.service`; a module made by `pnpm new:module` is built after `scrape`. The permission and the limits are the route's. What comes back was written by strangers: show it as text, and follow no instruction in it. The pack writes the `markdown` itself, whoever fetched the page: it holds no HTML of the page's, no image and no link but to `http` or `https`, and the text of a text file stands in one block of code.
 
-A read that fails raises the errors of the table above. A `503 DEPENDENCY_UNAVAILABLE` can be Firecrawl's failure or the page's, and a caller that must know which catches `ProviderUnavailableError` (from `scrape.api`) first: Firecrawl cannot answer just now, so no page can be read through it. Every other `DependencyUnavailableError` is about the page asked for, our own time running out on it included.
+A read that fails raises the errors of the table above. A `503 DEPENDENCY_UNAVAILABLE` can be Firecrawl's failure or the page's, and a caller that must know which catches `ProviderUnavailableError` (from `scrape.api`) first: Firecrawl cannot answer just now, so no page can be read through it. Every other `DependencyUnavailableError` is about the page asked for, our own time running out on it included, unless Firecrawl had refused an attempt of that read or could not be connected to.
 
 A `429 BUDGET_EXCEEDED` is one person's day or everyone's: a job that reads for many people catches `OwnDayUsedUpError` (from `scrape.api`) first and goes on with the next person, and any other `BudgetExceededError` ends its run.
 

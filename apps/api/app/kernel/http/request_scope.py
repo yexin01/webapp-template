@@ -194,7 +194,7 @@ class _Pass:
         self._ring = ring
         self.own_events = own
         self.deadline = deadline
-        self.a_run_failed = False  # set by the run that fails, on its thread, before any event goes back
+        self.a_run_failed = False  # set on its thread by a run that fails, before it puts its own event back
         # The slow events to handle: those of the request and of its chain, and those of other requests' chains, apart
         # so that the second are logged under nobody's ID.
         self._slow_of_the_request: deque[UUID] = deque(own_slow)

@@ -115,7 +115,9 @@ def build_jobs_router(registry: JobRegistry, cron_secret: str | None, guard: Job
         job = registry.get(name)
         if job is None:
             raise NotFoundError()
-        with guard.exclusive(name):
+        # The thread budget leaves this thread out (``Database``), so what the job writes, and the release of its claim,
+        # wait for a connection and are not refused in a crowd.
+        with off_the_request_threads(), guard.exclusive(name):
             started = time.monotonic()
             summary = dict(job.run())
             duration_ms = int((time.monotonic() - started) * 1000)

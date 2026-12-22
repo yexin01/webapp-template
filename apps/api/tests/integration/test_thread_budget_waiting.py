@@ -12,22 +12,34 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, ClassVar
 
 import pytest
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 
 from app.kernel.errors import DependencyUnavailableError
+from app.kernel.events import Delivered, DomainEvent
 from app.kernel.http.own_threads import OwnThreads
 from app.kernel.infrastructure import db as db_module
-from app.kernel.infrastructure.db import WORKER_ROLE, Database
+from app.kernel.infrastructure.db import API_ROLE, WORKER_ROLE, Database
 from tests.conftest import Harness, superuser_query
+from tests.outbox_harness import rows, seeded_event
 from tests.waiter_places import Crowd, select_one, waiting_for_a_connection
 from tests.waiting import wait_until
 
 pytestmark = pytest.mark.db
 
 WAIT_SECONDS = 10
+CRON_SECRET = "cron-secret-test_only-0123456789abcdef0123"  # test-only value
+
+# What a module's own threads and the pass do with tenant data goes through the other pool, with places of its own.
+both_roles = pytest.mark.parametrize("role", [API_ROLE, WORKER_ROLE])
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Noted(DomainEvent):
+    event_type: ClassVar[str] = "budget.noted"
 
 
 def one_waiter_place(url: str, *, connect_timeout: float = 30) -> Database:
@@ -70,24 +82,80 @@ class Thread(threading.Thread):
             self.outcome.set_exception(error)
 
 
-def of_the_pass(database: Database, *, slow: bool = False) -> int:
-    with database.keeping_a_worker_connection_free(slow=slow):
-        return select_one(database)
+def of_the_pass(database: Database, role: str = WORKER_ROLE) -> int:
+    with database.keeping_a_worker_connection_free():
+        return select_one(database, role)
 
 
-def test_a_thread_of_a_modules_own_waits_where_a_request_thread_is_refused(db: str) -> None:
+@both_roles
+def test_a_thread_of_a_modules_own_waits_where_a_request_thread_is_refused(db: str, role: str) -> None:
     database = one_waiter_place(db)
     try:
-        with portal() as loop, Crowd(database) as crowd:
+        with portal() as loop, Crowd(database, role) as crowd:
             with pytest.raises(DependencyUnavailableError):
-                select_one(database)  # a request thread: no place, so refused at once
-            own = on_a_thread_of_its_own(loop, lambda: select_one(database))
+                select_one(database, role)  # a request thread: no place, so refused at once
+            own = on_a_thread_of_its_own(loop, lambda: select_one(database, role))
             with pytest.raises(TimeoutError):
                 own.result(0.5)  # it waits
             crowd.disperse()
             assert own.result(WAIT_SECONDS) == 1
         assert crowd.refused == []
     finally:
+        database.close()
+
+
+@both_roles
+def test_a_thread_of_the_pass_waits_where_a_request_thread_is_refused(db: str, role: str) -> None:
+    database = one_waiter_place(db)
+    try:
+        with Crowd(database, role) as crowd:
+            passing = Thread(lambda: of_the_pass(database, role))
+            with pytest.raises(TimeoutError):
+                passing.outcome.result(0.5)  # it waits
+            crowd.disperse()
+            assert passing.outcome.result(WAIT_SECONDS) == 1
+    finally:
+        database.close()
+
+
+@both_roles
+def test_a_thread_of_the_pass_waits_longer_than_the_connect_timeout(db: str, role: str) -> None:
+    database = one_waiter_place(db, connect_timeout=1)
+    pool = database._pool(role)
+    held = pool.getconn()
+    try:
+        passing = Thread(lambda: of_the_pass(database, role))
+        with pytest.raises(TimeoutError):
+            passing.outcome.result(2)  # twice the connect timeout, and it still waits
+        pool.putconn(held)
+        held = None
+        assert passing.outcome.result(WAIT_SECONDS) == 1
+    finally:
+        if held is not None:
+            pool.putconn(held)
+        database.close()
+
+
+def test_a_transaction_inside_another_waits_no_longer_than_the_connect_timeout(
+    db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The thread holds a connection meanwhile, so even a thread of the pass does not wait its long wait for a second
+    one."""
+    monkeypatch.setattr(db_module, "PASS_CONNECTION_WAIT_SECONDS", 30.0)
+    database = one_waiter_place(db, connect_timeout=1)
+    pool = database._pool(API_ROLE)
+    held = pool.getconn()
+
+    def inside_a_system_transaction() -> int:
+        with database.keeping_a_worker_connection_free(), database.transaction(WORKER_ROLE, {}):
+            return select_one(database, API_ROLE)
+
+    try:
+        inner = Thread(inside_a_system_transaction)
+        with pytest.raises(DependencyUnavailableError):
+            inner.outcome.result(WAIT_SECONDS)  # after the connect timeout of 1 s, not the 30 s of the pass
+    finally:
+        pool.putconn(held)
         database.close()
 
 
@@ -125,6 +193,37 @@ def test_readiness_waits_for_a_connection_while_requests_take_every_waiter_place
             answer.outcome.result(0.5)
         crowd.disperse()
         assert answer.outcome.result(WAIT_SECONDS) == 200
+
+
+def test_a_job_over_http_is_not_refused_while_requests_take_every_waiter_place(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """A job runs once at a time, so the budget leaves its thread out: what it writes, and the release of its claim,
+    wait for a connection. Refused, a handler that had run would run again and the job would stay claimed."""
+    h = make_harness({"cron_secret": CRON_SECRET, "job_min_spacing_seconds": 0})
+    crowd, gathered = Crowd(h.container.kernel.database), threading.Event()
+
+    def while_the_crowd_gathers(event: Delivered[Noted]) -> None:
+        crowd.gather()
+        gathered.set()
+
+    h.container.kernel.handlers.subscribe(Noted, "test.noted", while_the_crowd_gathers)
+    event_id = seeded_event(h, Noted.event_type)
+
+    def drain() -> int:
+        headers = {"Authorization": f"Bearer {CRON_SECRET}"}
+        return h.client.get("/api/v1/jobs/drain-outbox", headers=headers).status_code
+
+    answer = Thread(drain)
+    try:
+        assert gathered.wait(WAIT_SECONDS)
+        with pytest.raises(TimeoutError):
+            answer.outcome.result(0.5)  # it waits
+    finally:
+        crowd.disperse()
+    assert answer.outcome.result(WAIT_SECONDS) == 200
+    assert rows(h) == {event_id: ("processed", 1)}
+    assert drain() == 200  # the job's claim was released
 
 
 class Watch:

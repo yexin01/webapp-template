@@ -13,6 +13,8 @@ A chat inside the app: a language model answers from what the signed-in user may
   - `web_search`, in an app that has web search, unless it is switched off <!-- pack:websearch -->
   - `read_web_page`, in an app that reads web pages, unless reading is switched off <!-- pack:scrape -->
   - `search_knowledge`, in an app with a knowledge base, while an embedding model is configured <!-- pack:rag -->
+  - `list_files` and `read_file`, in an app with files <!-- pack:files -->
+  - `list_webhook_endpoints`, in an app with outgoing webhooks <!-- pack:outgoing-webhooks -->
 - A conversation belongs to the person who started it. Nobody else reads it, an administrator of the organization included (row-level security).
 
 Anyone signed in may use it (permission `assistant:use`, personal and every organization role).
@@ -234,7 +236,7 @@ Around the files, do what the index lists under [What the template does around e
 
 The page reads the stream through `next`'s rewrite (and Vercel's), renders text as React text through its own Markdown subset (paragraphs, lists, code, bold, links), shows pieces at most every 50 ms, and follows an answer only while the reader is at its end. To a screen reader it says that an answer is coming, and reads the answer once it is complete. An answer it does not stream itself (another tab, the page opened again) is read every 2 seconds until it has ended, while the tab is shown, and at once when it is shown again; if the API removes it meanwhile, it leaves the page with its question.
 
-What the page knows of a message it sent is in `features/assistant/sent.ts`. Until the API says it has it, or a read of the conversation shows it, the message is unconfirmed, and sending the same words again uses the same `id`. When a send fails and the API has not got its words, or the page cannot find out, they go back into the box, before whatever was typed since. A Stop once the request has left keeps them on the thread, unconfirmed, whether or not they arrived. Leaving the conversation or the page drops what the API has not got, as it drops what is in the box.
+A message shows on the thread as soon as it is sent. If sending it fails and the API did not get it, or the page cannot find out, its words go back into the box, before anything typed since. While the page does not know whether the API has a message, sending the same words again gives them the same `id`, so the API cannot answer them twice. After a Stop the words can stay on the thread although they never arrived. Leaving the conversation or the page loses words that never arrived, as it loses what is in the box. The rules are in `features/assistant/sent.ts`.
 
 ### Which addresses a tool may open
 
@@ -249,7 +251,7 @@ What this cannot catch:
 - An address the user writes is opened, even one an answer asked them to write.
 - Honest addresses are sometimes refused (`site:example.com` in a search); pasting the address works.
 - Of a long conversation only the newest addresses are read again (`MAX_REPLAYED_ADDRESSES`, 1,000, among the newest `REPLAYED_USER_CHARS`, 200,000, characters of the user's messages): an older one can be opened once it is written again. The model gets that sentence with the refusal.
-- Once the model has written more than 200,000 characters (`MAX_WRITTEN_CHARS`, the addresses and hosts read out of them counted too) or 3,000 different words (`MAX_WRITTEN_WORDS`) in the arguments of its calls, results teach no more addresses in that conversation; what the user writes is still opened. A word is what stands between spaces. One with letters beyond ASCII, written so or in punycode, counts as four and one more for every four of its characters, so in a language of another script the limit is about 600 different words.
+- In a conversation where the model has written a great deal into its calls, past 200,000 characters or 3,000 different words (about 600 in a script other than Latin), an address that a result shows for the first time is no longer opened; one the user writes still is. A new conversation starts from nothing. (`MAX_WRITTEN_CHARS` and `MAX_WRITTEN_WORDS`; `domain/addresses.py` says how they count.)
 - The answer's text may hold a link the model composed. The page follows it only on a click and shows where it leads: the whole host, however long, beside any text that hides it.
 
 ## Edge cases handled
@@ -267,7 +269,7 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | An answer longer than the time allowed | `failed time_up`, stored. Each call of the model is given only the time that is left | `test_an_answer_that_takes_longer_than_allowed_ends_and_is_stored`, `test_each_call_of_the_model_gets_the_time_that_is_left`; stream: `test_a_run_past_the_deadline_is_ended_and_told_to_stop` |
 | A last step that writes nothing | `failed empty_answer`, stored | `test_a_last_step_that_writes_nothing_is_no_finished_reply` |
 | A very long conversation, or a model that writes very much | Reading them for addresses has a bound: see [above](#which-addresses-a-tool-may-open) | history: `test_only_the_newest_addresses_of_a_conversation_are_read`, `test_only_the_newest_messages_of_the_user_are_read_for_addresses`; addresses: `test_past_the_words_it_reads_the_model_has_written_too_much` |
-| The server dies during a run | Shown `interrupted`; blocks nothing | `test_a_run_whose_server_died_is_shown_interrupted_and_blocks_nothing` |
+| The server dies during a run | Shown `interrupted` once twice `ASSISTANT_RUN_SECONDS` and a minute have passed since the run began (5 minutes as shipped). Until then a new message in that conversation gets `409`; from then on nothing is blocked | `test_a_run_whose_server_died_is_shown_interrupted_and_blocks_nothing` |
 | A caller who goes away; the page left | The run stops, what was said is kept | `test_a_client_that_disconnects_stops_the_run`; panel: "stops when the page is left" |
 | A stop before the first word | Cancelled; the page asks what was kept. A message that never reached the API stays on the thread, unconfirmed | panel: "stops before the first word"; stream: `test_a_run_stopped_before_it_said_anything_ends_with_a_failure` |
 | A stop while the conversation is being made, or while a refused message is looked up | The words go back into the box, and the composer is free | panel: "leaves the composer free", "stops asking when a Stop comes while a refused message is looked up" |
@@ -312,7 +314,7 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 
 ## Limits and cost
 
-One answer is up to `ASSISTANT_MAX_STEPS` calls of the model, each with the history (about 25,000 tokens of English at most) and the tools' results (20,000 characters each). With Anthropic, each step reads what the step before wrote to the cache; each message has a system text of its own, so nothing is read back from an earlier message, and an answer given at once pays the write for nothing ([the language models' guide](llm.md#limits-and-cost)). The limits above, and the `llm` pack's budgets, bound them per user and per instance; set a spending limit at the provider too. The page gives up if an answer has not begun after 90 seconds, or after 60 seconds of silence once it has; `next`'s proxy ends a connection silent for 95 seconds. The pings keep an answer that is slow to go on.
+One answer is up to `ASSISTANT_MAX_STEPS` calls of the model, each with the history (about 25,000 tokens of English at most) and the tools' results (20,000 characters each). A step runs at most 8 of the calls the model asks for (`MAX_CALLS_PER_STEP`); the others are answered that they were not run. With Anthropic, each step reads what the step before wrote to the cache; each message has a system text of its own, so nothing is read back from an earlier message, and an answer given at once pays the write for nothing ([the language models' guide](llm.md#limits-and-cost)). The limits above, and the `llm` pack's budgets, bound them per user and per instance; set a spending limit at the provider too. The page gives up if an answer has not begun after 90 seconds, or after 60 seconds of silence once it has; `next`'s proxy ends a connection silent for 95 seconds. The pings keep an answer that is slow to go on.
 
 ## What it does not do
 

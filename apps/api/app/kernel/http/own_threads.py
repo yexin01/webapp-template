@@ -26,10 +26,11 @@ _NO_REQUEST_THREAD = "takes_no_request_thread"
 
 @contextmanager
 def off_the_request_threads() -> Iterator[None]:
-    """For work on a thread that takes none of the request threads: says so of the thread while the block runs. The
-    database keeps its waiter places for request threads (``app.kernel.infrastructure.db``, which reads the attribute
-    by name, so that this file needs no other to be taken elsewhere), so such a thread waits for a connection instead
-    of being refused one."""
+    """For work that the thread budget does not count, on a thread that takes none of the request threads or on one the
+    budget leaves out (a job over HTTP): says so of the thread while the block runs. The database keeps its waiter
+    places for the request threads it counts (``app.kernel.infrastructure.db``, which reads the attribute by name, so
+    that this file needs no other to be taken elsewhere), so such a thread waits for a connection instead of being
+    refused one."""
     thread = threading.current_thread()
     before = getattr(thread, _NO_REQUEST_THREAD, False)
     setattr(thread, _NO_REQUEST_THREAD, True)

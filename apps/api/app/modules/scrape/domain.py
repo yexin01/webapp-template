@@ -125,7 +125,8 @@ class ProviderUnavailableError(DependencyUnavailableError):
     """The provider that reads the pages cannot answer just now, which says nothing about the site.
 
     Every other ``DependencyUnavailableError`` of a read is about the page asked for: its site cannot be reached or
-    fails, or no answer about it came within the time of one read."""
+    fails, or no answer about it came within the time of one read. Time that runs out after an attempt the provider
+    refused, or that did not reach it, is the provider's failure."""
 
 
 @dataclass(frozen=True, slots=True)

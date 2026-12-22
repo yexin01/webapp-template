@@ -938,7 +938,7 @@ try {
     "the record does not say where the template came from (no git here) and how to add a tool back",
   );
   check(
-    record.includes('come in with all that the template did since instead: in a clone of the template, read "Take a feature" in `docs/features/README.md`'),
+    record.includes('come in together with everything else that changed in the template: in a clone of the template, read "Take a feature" in `docs/features/README.md`'),
     "the record does not say where to read how a newer feature comes into the app",
   );
   check(!record.includes("<!-- integrations:"), "the placeholder of the record is left in AGENTS.md");

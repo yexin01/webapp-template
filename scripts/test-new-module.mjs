@@ -326,8 +326,9 @@ try {
   check(SHORT, "no one-letter module name is available");
   // The longest name and entity: 30 characters, and 41 with as many capitals as the snake_case form has room for.
   const LONG = `${prefix}_${"x".repeat(30 - prefix.length - "__items".length)}_items`;
-  const more = Math.min(33, snakeMax - 40 - 1 - capitals.length); // capitals beside "Z" and the random ones
-  const LONG_ENTITY = `Za${capitals}${"Q".repeat(more)}${"q".repeat(33 - more)}`;
+  const more = Math.max(0, Math.min(33, snakeMax - 40 - 1 - capitals.length)); // capitals beside "Z" and the random ones
+  // Cut to what fits, where a lowered limit leaves no room for all of its letters.
+  const LONG_ENTITY = `Za${capitals}${"Q".repeat(more)}${"q".repeat(33 - more)}`.slice(0, snakeMax - capitals.length);
   const modules = [
     [MAIN, []],
     [SHORT, ["--entity", `${Prefix}Letter`]],

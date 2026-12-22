@@ -188,7 +188,7 @@ export function selectionRecord({ keep, remove, origin, commit }) {
     `- Included: ${tools(keep)}.`,
     `- Left out: ${tools(remove)}.`,
     "",
-    `To add a tool back, copy its manifest entry in \`scripts/lib/packs.mjs\`, the files it owns and its marked regions (the \`pack:<name>\` comments) from ${commit ? "that commit" : "the template"}, give its migrations later numbers than yours, then run \`pnpm verify\`. A feature newer than this app, and the template's later fixes, come in with all that the template did since instead: in a clone of the template, read "Take a feature" in \`docs/features/README.md\`.`,
+    `To add a tool back, copy its manifest entry in \`scripts/lib/packs.mjs\`, the files it owns and its marked regions (the \`pack:<name>\` comments) from ${commit ? "that commit" : "the template"}, give its migrations later numbers than yours, then run \`pnpm verify\`. A feature newer than this app, and the template's later fixes, come in together with everything else that changed in the template: in a clone of the template, read "Take a feature" in \`docs/features/README.md\`.`,
     "",
     RECORD_END,
   ].join("\n");

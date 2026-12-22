@@ -29,7 +29,7 @@ Preview and production must set each of them explicitly. Clerk has no mode: it i
 
 ## Status of each integration
 
-Status in this repository on 2026-12-11. Nothing has been run against a real provider: no row is `sandbox` or `live`. Record your own runs under `dev-docs/evidence/` (spec §20) and update this table.
+Status in this repository on 2026-12-22. Nothing has been run against a real provider: no row is `sandbox` or `live`. Record your own runs under `dev-docs/evidence/` (spec §20) and update this table.
 
 - `mocked`: fakes and loopback stubs.
 - `local`: real software on one machine (PostgreSQL, the packaged function build).

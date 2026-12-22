@@ -135,7 +135,7 @@ jobs:
           CONTRACT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: node scripts/verify.mjs --job web
       # pack:template:start
-      # The template's own: verify runs test:new-module; this runs the worked example of docs/features/recipes.md.
+      # The template's own: verify runs test:new-module; this runs the worked example, docs/features/worked-example.md.
       - name: The worked example of the recipes still works (scripts/test-recipe.mjs)
         run: node scripts/test-recipe.mjs
       # pack:template:end
