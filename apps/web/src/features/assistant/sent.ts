@@ -5,7 +5,8 @@
  *
  * - The same words are sent with the same ID only while the message is unconfirmed, so that the API never answers
  *   it twice (AST-07); once it is settled, the same words are a new message.
- * - Words leave the page only for the API: whatever the API is not known to have is still in the box or the thread.
+ * - While the conversation stays open, words leave the page only for the API: what the API is not known to have is
+ *   still in the box or the thread. Leaving drops it, as it drops what is in the box.
  */
 import { ApiError } from "@/lib/api/errors";
 

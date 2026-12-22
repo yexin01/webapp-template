@@ -704,7 +704,8 @@ describe("assistant", () => {
           ]),
         );
         const { container } = render(<AssistantPanel />);
-        await screen.findByText(/An answer is being written/);
+        // The message on the thread: the status region, which says the same, is there to be heard.
+        await screen.findByText(/An answer is being written/, { ignore: "[role=status]" });
         return container;
       },
     ],
