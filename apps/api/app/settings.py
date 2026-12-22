@@ -90,11 +90,11 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
     """
     return [
         *llm_reservations(s),  # pack:llm
-        *rag_reservations(s),  # pack:rag
         *billing_reservations(s, s),  # pack:stripe
         *identity_reservations(s),
         *email_reservations(s),  # pack:resend
         *files_reservations(s),  # pack:files
+        *rag_reservations(s),  # pack:rag
         *websearch_reservations(s),  # pack:websearch
         *scrape_reservations(s),  # pack:scrape
         *assistant_reservations(s),  # pack:assistant

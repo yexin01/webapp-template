@@ -289,8 +289,8 @@ test("websearch's identifiers match its module, settings, tool and providers, an
   for (const miss of [
     "const params = useSearchParams();",
     "full-text search over the projects",
-    "FROM websearch_to_tsquery('simple', %s) AS words",
     "Search the documents",
+    "FROM websearch_to_tsquery('simple', %s) AS words", // PostgreSQL's own word search
     "an exact example",
     "const hexa = 1;",
     "research and bravery",

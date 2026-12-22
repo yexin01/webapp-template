@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, RateLimitedError
+from app.kernel.errors import BudgetExceededError, DependencyUnavailableError
 from app.kernel.tenancy import TenantContext
 from app.modules.llm.domain import ChatRequest, ChatResult, StopReason
 from app.modules.rag.adapters import repository
@@ -215,17 +215,34 @@ def asked_of(model: ScriptedChatModel) -> str:
     return message.text
 
 
-def test_with_no_free_place_a_search_is_asked_to_come_back(make_harness: Callable[..., Harness]) -> None:
-    embedder = Embedder()
-    h = make_harness(embedding_model=embedder, chat_model=ScriptedChatModel())
+@pytest.mark.parametrize("route", ["search", "answer"])
+def test_with_no_free_place_among_the_calls_of_the_models_a_person_is_asked_to_come_back(
+    make_harness: Callable[..., Harness], route: str
+) -> None:
+    entered, release = threading.Event(), threading.Event()
+
+    def writing(_request: ChatRequest) -> ChatResult:
+        entered.set()
+        assert release.wait(timeout=30)
+        return says("Fourteen days [1].")
+
+    h = make_harness(
+        settings_overrides={"llm_max_concurrent_calls": 1},  # one place for generations and embeddings (LLM-17)
+        embedding_model=Embedder(),
+        chat_model=ScriptedChatModel(writing),
+    )
     added(add_text(h, "user_alice", "Money", REFUNDS))
-
-    def full() -> None:
-        raise RateLimitedError(retry_after_seconds=1)
-
-    embedder.during_query = full
-    for response in (search(h, "user_alice", "refunds"), ask(h, "user_alice", "When are refunds paid?")):
-        assert (response.status_code, response.headers["retry-after"]) == (429, "1")
+    first: list[int] = []
+    thread = threading.Thread(target=lambda: first.append(ask(h, "user_alice", "refunds paid?").status_code))
+    thread.start()
+    try:
+        assert entered.wait(timeout=30)  # an answer is being written, and holds the place
+        r = search(h, "user_alice", "refunds") if route == "search" else ask(h, "user_alice", "refunds paid?")
+        assert (r.status_code, r.headers["retry-after"]) == (429, "1")
+    finally:
+        release.set()
+        thread.join(timeout=60)
+    assert first == [200]
 
 
 def test_with_nothing_near_enough_no_model_is_asked(make_harness: Callable[..., Harness]) -> None:

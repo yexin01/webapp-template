@@ -75,8 +75,8 @@ JOBS = [
 HANDLERS = {
     "billing.entitlement_changed": ["billing.analytics", "billing.notify_plan_change"],  # pack:stripe
     "files.file_deleted": ["files.delete_objects"],  # pack:files
-    "files.uploaded": ["files.extract"],  # pack:files
     "files.file_ready": ["rag.file_ready"],  # pack:rag
+    "files.uploaded": ["files.extract"],  # pack:files
     "identity.user_deleted": ["billing.end_deleted_users_subscription"],  # pack:stripe
     "projects.created": ["projects.analytics"],
     "rag.document_added": ["rag.cut"],  # pack:rag
@@ -1309,13 +1309,13 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         FILE_CREATE,
         FILE_DELETE,
         # pack:files:end
+        WEB_SEARCH_RUN,  # pack:websearch
+        SCRAPE_RUN,  # pack:scrape
         # pack:rag:start
         KNOWLEDGE_READ,
         KNOWLEDGE_ADD,
         KNOWLEDGE_DELETE,
         # pack:rag:end
-        WEB_SEARCH_RUN,  # pack:websearch
-        SCRAPE_RUN,  # pack:scrape
     } <= registered
     assert registered == {value for _, value in _domain_members() if isinstance(value, Permission)}
     assert UNREGISTERED not in registered

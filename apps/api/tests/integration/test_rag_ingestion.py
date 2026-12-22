@@ -18,19 +18,25 @@ from app.kernel.errors import (
     ProviderRejectedError,
     RateLimitedError,
 )
+from app.kernel.tenancy import Role
 from app.modules.files.adapters.extractor import ChildProcessExtractor
 from app.modules.files.domain import Extraction, FileStatus
 from app.modules.files.service import FileService
+from app.modules.identity.domain import ExternalMembership
+from app.modules.llm.domain import ContextTooLongError
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import DocumentAdded, DocumentCode, PassagesStored
 from app.modules.rag.service import ingestion
 from tests.conftest import Harness, superuser_query
+from tests.llm_fakes import ScriptedChatModel, says
 from tests.rag_helpers import (
     DOCUMENTS,
     Embedder,
     add_file,
     add_text,
     added,
+    ask,
+    base,
     document,
     drain,
     found,
@@ -42,6 +48,7 @@ from tests.rag_helpers import (
 pytestmark = pytest.mark.db
 
 CRON_SECRET = "cron-secret-test_only-0123456789abcdef0123"  # test-only value
+ACME = "org_acme"
 # Ten paragraphs, each a passage of its own: too long to share one.
 TEXT = "\n\n".join(f"Paragraph {n}. " + f"item{n} " * 250 for n in range(1, 11))
 
@@ -135,24 +142,56 @@ def test_a_run_asks_for_nothing_more_after_forty_seconds(
     assert len(events(h, "rag.passages_stored")) == -(-total // 3)
 
 
+def one_place_held_by_a_search(h: Harness, embedder: Embedder) -> None:
+    """Drain the outbox while a search holds the only place among the calls of the models (LLM-17)."""
+
+    def drain_meanwhile() -> None:
+        embedder.during_query = None
+        drain(h)
+
+    embedder.during_query = drain_meanwhile
+    assert search(h, "user_alice", "anything").status_code == 200
+
+
 def test_no_free_place_only_makes_the_document_wait(make_harness: Callable[..., Harness]) -> None:
     embedder = Embedder()
-    # The second to fifth requests find no place free: more refusals than one event is tried.
-    embedder.failures = {call: RateLimitedError(retry_after_seconds=1) for call in (2, 3, 4, 5)}
-    h = make_harness(embedding_model=embedder, settings_overrides={"outbox_max_attempts": 2})
+    embedder.failures = {1: DependencyUnavailableError("down")}
+    h = make_harness(
+        embedding_model=embedder, settings_overrides={"llm_max_concurrent_calls": 1, "outbox_max_attempts": 2}
+    )
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))  # the first attempt fails: it is tried later
 
-    document_id = added(add_text(h, "user_alice", "Long", TEXT))
-    total = document(h, "user_alice", document_id)["passage_count"]
-    drain(h)  # the last attempt of the first event
+    one_place_held_by_a_search(h, embedder)  # the last attempt of the first event finds no place
 
     waiting = document(h, "user_alice", document_id)
     assert (waiting["status"], waiting["code"]) == ("processing", None)
-    assert vectors(h, document_id) == (2, total)  # what was paid for stays
+    assert len(embedder.embedded_passages()) == 2  # those of the request that failed: without a place none is made
+    # The first event is used up and done with; the step goes on in an event with attempts of its own.
+    assert events(h, "rag.passages_stored") == [("processed", 2), ("pending", 1)]
 
-    for _ in range(3):
-        drain(h)
+    drain(h)
     assert document(h, "user_alice", document_id)["status"] == "ready"
-    assert len(set(embedder.embedded_passages())) == total
+
+
+def test_a_document_kept_waiting_for_a_place_is_still_given_up_after_three_days(
+    make_harness: Callable[..., Harness],
+) -> None:
+    embedder = Embedder()
+    embedder.failures = {1: DependencyUnavailableError("down")}
+    h = make_harness(
+        embedding_model=embedder, settings_overrides={**JOBS, "llm_max_concurrent_calls": 1, "outbox_max_attempts": 2}
+    )
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
+
+    one_place_held_by_a_search(h, embedder)  # a new event carries the step on, which is no change of the document
+
+    assert len(events(h, "rag.passages_stored")) == 2
+    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 1}
+    failed = document(h, "user_alice", document_id)
+    assert (failed["status"], failed["code"]) == ("failed", "processing_failed")
+    drain(h)  # the event that was left finds its step gone
+    assert len(embedder.embedded_passages()) == 2
     assert {status for status, _ in events(h, "rag.passages_stored")} == {"processed"}
 
 
@@ -234,17 +273,21 @@ def test_a_step_that_fails_goes_on_where_it_stopped(
 
 def test_a_used_up_budget_is_shown_and_waited_for(make_harness: Callable[..., Harness]) -> None:
     embedder = Embedder()
-    embedder.failures = {2: BudgetExceededError(3600)}
-    h = make_harness(embedding_model=embedder)
+    # A token is all a day allows: the first request is made, and no other until the next day (LLM-15).
+    h = make_harness(embedding_model=embedder, settings_overrides={"llm_tokens_per_user_per_day": 1})
 
     document_id = added(add_text(h, "user_alice", "Long", TEXT))
 
     waiting = document(h, "user_alice", document_id)
     assert (waiting["status"], waiting["code"]) == ("processing", "budget_exceeded")
+    total = waiting["passage_count"]
+    assert vectors(h, document_id) == (2, total)  # what was paid for stays
+    assert len(embedder.batches) == 1
+    drain(h)  # the same day: nothing more is asked
+    assert len(embedder.batches) == 1
+    h.clock.advance(days=1)
     drain(h)
-    ready = document(h, "user_alice", document_id)
-    assert (ready["status"], ready["code"]) == ("ready", None)
-    assert len(set(embedder.embedded_passages())) == ready["passage_count"]
+    assert vectors(h, document_id) == (4, total)
 
 
 @pytest.mark.parametrize(
@@ -301,6 +344,93 @@ def test_a_missing_model_or_a_refused_key_ends_at_once(
     assert (failed["status"], failed["code"]) == ("failed", "not_configured")
     assert [r.levelno for r in caplog.records if r.getMessage() == "rag_ingestion_not_configured"] == [logging.ERROR]
     assert [status for status, _ in events(h, "rag.passages_stored")] == ["processed"]  # not retried
+
+
+@pytest.mark.parametrize("refused_by", ["our limit", "the provider"])
+def test_a_text_the_model_will_not_take_fails_the_document_at_once(
+    make_harness: Callable[..., Harness], refused_by: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    embedder = Embedder()
+    settings: dict[str, Any] = {}
+    if refused_by == "our limit":
+        settings = {"llm_max_input_characters": 100}  # shorter than a passage: the service asks no provider
+    else:
+        embedder.failures = {1: ContextTooLongError()}
+    h = make_harness(embedding_model=embedder, settings_overrides=settings)
+
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+
+    failed = document(h, "user_alice", document_id)
+    assert (failed["status"], failed["code"]) == ("failed", "embedding_failed")
+    assert len(embedder.batches) == (0 if refused_by == "our limit" else 1)
+    assert events(h, "rag.passages_stored") == [("processed", 1)]  # sending it again would refuse it again
+    said = [record for record in caplog.records if record.message == "rag_text_refused"]
+    assert [(record.levelno, getattr(record, "error_type", None)) for record in said] == [
+        (logging.WARNING, "ContextTooLongError")
+    ]
+
+
+def usage(harness: Harness) -> list[tuple[str, str | None, str, int]]:
+    """Who the calls of the models are counted to: (user, organization, feature, requests)."""
+    return superuser_query(
+        harness.database_url,
+        "SELECT u.clerk_user_id, o.clerk_org_id, l.feature, sum(l.requests)::int FROM app.llm_usage l "
+        "JOIN app.users u ON u.id = l.user_id LEFT JOIN app.organizations o ON o.id = l.org_id "
+        "GROUP BY 1, 2, 3 ORDER BY 1, 2 NULLS FIRST, 3",
+    )
+
+
+def two_of_acme(h: Harness) -> None:
+    """Alice administers Acme, and Bob is a member of it."""
+    h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
+    h.directory.set("user_bob", [ExternalMembership(ACME, Role.MEMBER)])
+
+
+def test_every_call_is_counted_to_who_asked_for_it(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder, chat_model=ScriptedChatModel(says("Fourteen days [1].")))
+    two_of_acme(h)
+    added(add_text(h, "user_bob", "Ours", "Refunds are paid within fourteen days.", org=ACME))
+    assert found(h, "user_alice", "refunds", org=ACME)
+    assert ask(h, "user_alice", "when are refunds paid?", org=ACME).status_code == 200
+    added(add_text(h, "user_alice", "Mine", "The office opens at nine."))
+
+    assert usage(h) == [
+        ("user_alice", None, "rag", 1),
+        ("user_alice", ACME, "rag", 3),  # the search's question, and the answer's question and writing
+        ("user_bob", ACME, "rag", 1),
+    ]
+
+
+def test_a_document_tried_again_is_counted_to_who_tried_it(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    embedder.failures = {1: DependencyUnavailableError("down")}
+    h = make_harness(embedding_model=embedder, settings_overrides={"outbox_max_attempts": 1})
+    two_of_acme(h)
+    document_id = added(add_text(h, "user_bob", "Ours", "Refunds are paid within fourteen days.", org=ACME))
+    assert document(h, "user_bob", document_id, org=ACME)["status"] == "failed"
+
+    r = h.client.post(f"{base(ACME)}/documents/{document_id}/retry", headers=h.login("user_alice"))
+
+    assert r.status_code in (200, 202), r.text
+    assert document(h, "user_alice", document_id, org=ACME)["status"] == "ready"
+    assert usage(h) == [("user_alice", ACME, "rag", 1)]  # the call that failed was never counted
+
+
+def test_a_request_holds_no_more_passages_than_a_call_asks_for(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ingestion, "EMBED_BATCH", 64)  # as the application has it
+    monkeypatch.setattr(ingestion, "BATCHES_PER_STEP", 4)
+    embedder = Embedder()  # takes 256 texts a request, the most the service ever sends
+    h = make_harness(embedding_model=embedder)
+    long = "\n\n".join(f"Paragraph {n}. " + f"item{n} " * 250 for n in range(1, 71))
+
+    document_id = added(add_text(h, "user_alice", "Very long", long))
+
+    total = document(h, "user_alice", document_id)["passage_count"]
+    assert total > 64
+    assert [len(texts) for _, texts in embedder.batches] == [64, total - 64]
 
 
 def test_a_document_deleted_while_it_is_embedded_ends_the_chain_quietly(

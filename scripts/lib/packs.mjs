@@ -391,9 +391,8 @@ export const PACKS = [
     // Every case runs with WEBSEARCH_MODE set: a deployment must name each mode, and the API refuses one it lacks.
     edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["WEBSEARCH_MODE"] }],
     // The pack's own names, in any spelling, and its providers by name. Never "search" or "search the web" alone, which
-    // other features and the specification's prose use.
-    // "exa" but not the first half of a broken "exa mple", which tests of addresses write. `websearch_to_tsquery` is
-    // PostgreSQL's own function for a search by words, not this pack.
+    // other features and the specification's prose use. Nor PostgreSQL's `websearch_to_tsquery`, a word search.
+    // "exa" but not the first half of a broken "exa mple", which tests of addresses write.
     identifiers: /web[ _-]?search(?!_to_tsquery)|tavily|\bbrave(?:search)?\b|\bexa(?:search)?\b(?![\s\\]t?mple)|\bMockSearch\b/i,
   }),
   pack({

@@ -33,13 +33,13 @@ DEFAULT_RESERVATIONS = {
     "EMAIL_MAX_CONCURRENT_SENDS": 0,  # pack:resend
     "FILES_MAX_CONCURRENT_STORE_CALLS": 0,  # pack:files
     "LLM_MAX_CONCURRENT_CHECKS": 4,  # pack:llm
+    "WEBSEARCH_MAX_CONCURRENT_SEARCHES": 0,  # pack:websearch
+    "SCRAPE_MAX_CONCURRENT_PAGES": 0,  # pack:scrape
     # pack:rag:start
     "RAG_MAX_CONCURRENT_SEARCHES": 0,
     "RAG_MAX_CONCURRENT_ANSWERS": 0,
     "RAG_MAX_CONCURRENT_PAGES": 0,  # pack:scrape
     # pack:rag:end
-    "WEBSEARCH_MAX_CONCURRENT_SEARCHES": 0,  # pack:websearch
-    "SCRAPE_MAX_CONCURRENT_PAGES": 0,  # pack:scrape
     "ASSISTANT_MAX_CONCURRENT_RUNS": 0,  # pack:assistant
     "LLM_MAX_CONCURRENT_CALLS": 0,  # pack:llm
 }
