@@ -152,7 +152,7 @@ const TEXT: Pair[] = [
   { fg: "muted", bg: "warning-bg", use: ".muted in .check-outcome-failed" },
   { fg: "primary", bg: "bg", use: "links, and .skip-link when focused" },
   { fg: "primary", bg: "surface", use: "links in .site-header" },
-  { fg: "primary-text", bg: "primary", use: ".button-primary and .badge-pro" },
+  { fg: "primary-text", bg: "primary", use: ".button-primary, and a badge filled with the same color" },
   { fg: "danger-text", bg: "bg", use: ".field-error" },
   { fg: "danger-text", bg: "warning-bg", use: ".check-outcome-failed .check-outcome-label" },
   { fg: "warning-text", bg: "warning-bg", use: ".notice-warning, .check-outcome-failed, .badge-mode-live" },

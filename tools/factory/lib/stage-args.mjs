@@ -147,12 +147,13 @@ function pathsNamedIn(text) {
 /**
  * The StageArgs of the active run of `record` (a record that a start has just made, with its base commit): `repo` is
  * the RepoInfo, `spec` the spec as it was queued (parseSpec's), `config` and `global` the configurations
- * (validated), `worktree` the feature's worktree, and `env` the environment git runs in. Plan never reads the plan
+ * (validated), `worktree` the feature's worktree, `head` the commit it is at (which the clone has: the done tasks are
+ * read from its history there), and `env` the environment git runs in. Plan never reads the plan
  * (R71: plan is where a bad one is put right, so it starts over one). Build needs it: a plan.json that does not
  * read as a plan is a FactoryError, which sends the owner to the branch. The stages after build use the plan only
  * to rank lessons, by its files, and by the spec's paths when plan.json does not read as a plan.
  */
-export function buildStageArgs({ home, repo, record, spec, config, global, worktree, env }) {
+export function buildStageArgs({ home, repo, record, spec, config, global, worktree, head, env }) {
   const { run } = record;
   const docs = docsFolder(config, run.stage, record.id);
   const { plan, problem } = run.stage === "plan" ? { plan: null, problem: null } : readPlan(worktree, docs);
@@ -198,7 +199,7 @@ export function buildStageArgs({ home, repo, record, spec, config, global, workt
     lessons: { ids: selected.map(lessonName), rules: formatBrief(selected, { as: "rules" }), checklist: formatBrief(selected, { as: "checklist" }) },
     answers: answered(featureLayout(home, repo.name, record.id)),
     // the values of the trailers since the base commit, oldest first (trailerCommits lists the newest first)
-    plan: run.stage === "build" ? { tasks: plan.tasks, doneTasks: [...trailerCommits({ dir: worktree, base: record.baseSha, key: TASK_TRAILER, env }).keys()].reverse() } : null,
+    plan: run.stage === "build" ? { tasks: plan.tasks, doneTasks: [...trailerCommits({ dir: repo.clone, base: record.baseSha, head, key: TASK_TRAILER, env }).keys()].reverse() } : null,
     cli: CLI_PATH,
     timestamps: { startedAt: run.startedAt },
   };
