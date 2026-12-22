@@ -270,6 +270,28 @@ export const PACKS = [
       /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_tools\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
   }),
   pack({
+    name: "websearch",
+    aliases: ["search", "web-search"],
+    job: "Search the web",
+    provider: "Tavily, Brave or Exa",
+    keys: "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
+    owns: [
+      "apps/api/app/modules/websearch/",
+      "apps/api/tests/*/test_websearch_*.py",
+      "apps/web/src/features/websearch/",
+      "apps/web/src/app/web-search/",
+      "docs/features/websearch.md",
+    ],
+    // The WHATWG host rules (IDNA), for the domain filter's comparison of host names as a browser reads them.
+    python: ["idna"],
+    // Every case runs with WEBSEARCH_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["WEBSEARCH_MODE"] }],
+    // The pack's own names, in any spelling, and its providers by name. Never "search" or "search the web" alone, which
+    // other features and the specification's prose use.
+    identifiers:
+      /[Ww]eb[ _-]?[Ss]earch|WEBSEARCH|WEB_SEARCH|\bMockSearch\b|[Tt]avily|TAVILY|\bBrave\b|\bbrave\.com\b|BraveSearch|\bExa\b|\bexa\.ai\b|ExaSearch|["'`](?:brave|exa)["'`]/,
+  }),
+  pack({
     name: "assistant",
     aliases: ["ai-agent", "chat"],
     job: "An AI agent in a chat, with tools",
@@ -328,6 +350,7 @@ export const ALLOW = [
   { path: "apps/web/src/boundaries.test.ts", packs: ["posthog", "sentry", "stripe"], reason: "it tests eslint.guards.mjs, whose posthog-js guard, stripe and @stripe/* ban, and src/sentry.*.ts server files every app keeps" },
   { path: "pnpm-lock.yaml", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/api/uv.lock", packs: "*", reason: "generated; regenerated after a removal" },
+  { path: "apps/api/tests/unit/test_language_model.py", packs: ["websearch"], reason: "the llm pack's tests give a made-up tool the name web_search, which means nothing to them" },
   { path: "packages/contracts/openapi.json", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/web/src/lib/api/schema.d.ts", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/web/eslint.config.mjs", packs: "*", reason: "ESLint configuration (rule 7: only the owner edits it)" },
