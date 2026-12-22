@@ -404,11 +404,12 @@ class AfterResponseDispatch:
     runs of second parts (the slow ones) go on at once, on threads of their
     own, so a system that answers slowly, or never, holds back no event of
     another module. One request holds all but one of the slow places at most,
-    so another's slow event still finds one. Together their system transactions hold at most
-    ``DATABASE_WORKER_POOL_MAX_SIZE - 1`` worker connections, so one stays free
-    for readiness and rate limits, and those of the slow part one fewer still,
-    so a pool of three or more leaves one to the events that are not slow
-    (``Database.keeping_a_worker_connection_free``).
+    so the slow event of one other request still finds one; those of a third
+    and a fourth wait until a place is given back. Together their system
+    transactions hold at most ``DATABASE_WORKER_POOL_MAX_SIZE - 1`` worker
+    connections, so one stays free for readiness and rate limits, and those of
+    the slow part one fewer still, so a pool of three or more leaves one to the
+    events that are not slow (``Database.keeping_a_worker_connection_free``).
 
     A part that finds no free place within the connect timeout is left
     (``after_response_dispatch_deferred``), and does not stop the other: to a
