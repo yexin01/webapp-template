@@ -31,7 +31,10 @@ its event is **slow** as a whole, because an event is claimed as a whole, and
 the outbox gives slow events places of their own (``SLOW_PLACES``), so that
 they never hold back the events of another module. A slow handler holds no
 database connection while it waits: it reads what it needs, closes its
-transaction, waits, and records the outcome in another.
+transaction, waits, and records the outcome in another. One wait does not make a
+handler slow: one the handler itself bounds to two seconds, as the analytics
+send is. Marking it would make its whole event type slow, the handlers other
+modules subscribed to it included.
 
 A handler that cannot do its part without being wrong raises one of two errors.
 ``RetryLaterError``: it tried, and another system did not do its part; a failed

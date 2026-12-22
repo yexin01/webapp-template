@@ -156,6 +156,12 @@ def read_only_transactions(work: str) -> Iterator[None]:
         _READ_ONLY_WORK.reset(token)
 
 
+# How long a thread of the pass after a response waits for one of the worker connections the pass may use
+# (``Database.keeping_a_worker_connection_free``). It is no request thread, so it can wait far longer than the connect
+# timeout: the outcome of a handler that has run is then recorded, and the handler does not run again.
+PASS_CONNECTION_WAIT_SECONDS = 60.0
+
+
 class UnsafeLoginRoleError(DependencyUnavailableError):
     """The login role could skip row-level security in a query that switches role, so no database work runs."""
 
@@ -268,7 +274,9 @@ class Database:
         self._role_waiters = {role: threading.BoundedSemaphore(n) for role, n in self.role_waiters_limits.items()}
         # See ``keeping_a_worker_connection_free``. The mark is the thread's and not a context variable: work run in a
         # context of its own (``run_unattributed``) stays marked.
-        self._spare_one = threading.BoundedSemaphore(max(1, worker_pool_size - 1))
+        self._pass_limit, self._slow_limit = max(1, worker_pool_size - 1), max(1, worker_pool_size - 2)
+        self._pass_places = threading.BoundedSemaphore(self._pass_limit)
+        self._slow_places = threading.BoundedSemaphore(self._slow_limit)
         self._thread = threading.local()
         self._pools: dict[str, ConnectionPool[BoundedConnection]] = {}
         self._lock = threading.Lock()
@@ -390,35 +398,45 @@ class Database:
         return query, [item for pair in pairs for item in pair]
 
     @contextmanager
-    def keeping_a_worker_connection_free(self) -> Iterator[None]:
+    def keeping_a_worker_connection_free(self, *, slow: bool = False) -> Iterator[None]:
         """For work after a response: however many threads run it, their system transactions together hold at most
         ``DATABASE_WORKER_POOL_MAX_SIZE - 1`` worker connections, so one stays free for readiness and rate limits.
+        Those of the threads marked ``slow`` hold at most one fewer still (one, at least), so that database work of
+        slow events leaves a connection to the others. With a pool of two there is only the one, and the others wait
+        for it.
 
-        The mark is this thread's. A system transaction past that waits for a place, for at most the connect timeout,
-        then fails like any other (``DependencyUnavailableError``). A transaction the thread opens inside another takes
-        no second place, so it cannot wait for itself.
+        The mark is this thread's. A system transaction past a limit waits for a place, for at most
+        ``PASS_CONNECTION_WAIT_SECONDS``, then fails (``DependencyUnavailableError``, after the line
+        ``database_pass_connections_exhausted``). A transaction the thread opens inside another takes no place, so
+        that the thread cannot wait for itself: it takes a second connection, which no limit counts.
         """
-        outer = getattr(self._thread, "spares_one", False)
-        self._thread.spares_one = True
+        outer: bool | None = getattr(self._thread, "slow", None)  # None: not marked
+        self._thread.slow = slow
         try:
             yield
         finally:
-            self._thread.spares_one = outer
+            self._thread.slow = outer
 
     @contextmanager
     def _spared_place(self, role: str) -> Iterator[None]:
         thread = self._thread
-        if role != WORKER_ROLE or not getattr(thread, "spares_one", False) or getattr(thread, "holds_place", False):
+        slow: bool | None = getattr(thread, "slow", None)
+        if role != WORKER_ROLE or slow is None or getattr(thread, "holds_place", False):
             yield
             return
-        if not self._spare_one.acquire(timeout=self._connect_timeout):
-            raise DependencyUnavailableError(DATABASE_UNAVAILABLE)
-        thread.holds_place = True
-        try:
+        # A slow thread takes a place of its kind first: waiting for it, it holds nothing that the others need.
+        limits = [(self._slow_places, self._slow_limit)] if slow else []
+        limits.append((self._pass_places, self._pass_limit))
+        give_up = time.monotonic() + PASS_CONNECTION_WAIT_SECONDS
+        with ExitStack() as held:
+            for places, limit in limits:
+                if not places.acquire(timeout=max(0.0, give_up - time.monotonic())):
+                    logger.warning("database_pass_connections_exhausted", extra={"slow": slow, "limit": limit})
+                    raise DependencyUnavailableError(DATABASE_UNAVAILABLE)
+                held.callback(places.release)
+            thread.holds_place = True
+            held.callback(setattr, thread, "holds_place", False)
             yield
-        finally:
-            thread.holds_place = False
-            self._spare_one.release()
 
     @contextmanager
     def transaction(self, role: str, context: Mapping[str, str]) -> Iterator[psycopg.Connection]:

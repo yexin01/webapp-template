@@ -17,6 +17,7 @@ import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import timedelta
+from functools import partial
 from uuid import UUID
 
 import anyio
@@ -161,7 +162,8 @@ class _Pass:
 
     The first part, ``own`` and then ``left``, never starts a slow event. The second, ``slow``, handles the slow ones.
     What the first part's handlers record that is slow is handed to the second, which may be running meanwhile, on
-    another thread: it takes them one by one from a queue. One deadline covers all of them.
+    other threads: it goes into a queue that they take from, and ``ring`` says that it did. One deadline covers all of
+    them.
 
     Events that others left are not the request's, so nothing their handlers log or report names it, its user or its
     organization; nor does what follows from them.
@@ -175,9 +177,11 @@ class _Pass:
         *,
         left_after: timedelta,
         deadline: float,
+        ring: Callable[[], None],
     ) -> None:
         self._dispatcher = dispatcher
         self._left_after = left_after
+        self._ring = ring
         self.own_events = own
         self.deadline = deadline
         # The slow events to handle: those of the request and of its chain, and those of other requests' chains, apart
@@ -191,7 +195,8 @@ class _Pass:
 
     def own(self) -> None:
         """The request's own events that are not slow, whatever time they take, and what follows from them."""
-        self._dispatcher.dispatch(self.own_events, deadline=self.deadline, slow_to=self._slow_of_the_request)
+        hand_over = self._into(self._slow_of_the_request)
+        self._dispatcher.dispatch(self.own_events, deadline=self.deadline, hand_over=hand_over)
 
     def left(self) -> None:
         """What others left that is not slow."""
@@ -199,39 +204,47 @@ class _Pass:
             self._dispatcher.dispatch_left,
             left_after=self._left_after,
             deadline=self.deadline,
-            slow_to=self._slow_of_others,
+            hand_over=self._into(self._slow_of_others),
         )
 
     def slow(self) -> None:
-        """The second part: the slow events handed to it, then the slow ones that others left."""
-        self._dispatcher.dispatch_slow(self._slow_of_the_request, deadline=self.deadline)
-        run_unattributed(self._dispatcher.dispatch_slow, self._slow_of_others, deadline=self.deadline)
-        run_unattributed(self._dispatcher.dispatch_left, slow=True, left_after=self._left_after, deadline=self.deadline)
+        """A run of the second part: the slow events handed to it, then the slow ones that others left, one at a time.
+        What is handed over meanwhile goes before the next of those."""
+        while True:
+            self._dispatcher.dispatch_slow(self._slow_of_the_request, deadline=self.deadline)
+            run_unattributed(self._dispatcher.dispatch_slow, self._slow_of_others, deadline=self.deadline)
+            left = run_unattributed(
+                self._dispatcher.dispatch_left,
+                slow=True,
+                at_most=1,
+                left_after=self._left_after,
+                deadline=self.deadline,
+            )
+            if not left.claimed:
+                return
+
+    def _into(self, queue: deque[UUID]) -> Callable[[UUID], None]:
+        def hand_over(event_id: UUID) -> None:
+            queue.append(event_id)
+            self._ring()
+
+        return hand_over
 
 
-def run_pass(
-    dispatcher: OutboxDispatcher,
-    recorded: Sequence[UUID],
-    *,
-    left_after_seconds: float,
-    time_budget_seconds: float = TIME_BUDGET_SECONDS,
-) -> None:
-    """The pass after a response, on the calling thread: the steps ``AfterResponseDispatch`` runs on its places, in
-    the order it starts them (it runs the second part beside what others left).
+class _Bell:
+    """Wakes a pass on its event loop: rung for each hand-over, and when a part or a run of one ends."""
 
-    Every event of ``recorded`` is handed to both parts; each takes only its kind.
-    """
-    work = _Pass(
-        dispatcher,
-        recorded,
-        recorded,
-        left_after=timedelta(seconds=left_after_seconds),
-        deadline=time.monotonic() + time_budget_seconds,
-    )
-    work.own()
-    work.slow()
-    work.left()
-    work.slow()  # what the handlers of the others' events recorded that is slow
+    def __init__(self) -> None:
+        self._rung = anyio.Event()
+
+    def ring(self) -> None:
+        self._rung.set()
+
+    def listen(self) -> anyio.Event:
+        """The event that the next ring sets. Ask for it before looking for what there is to do: what is rung after
+        that is then not missed."""
+        self._rung = anyio.Event()
+        return self._rung
 
 
 class _Places:
@@ -245,30 +258,37 @@ class _Places:
         self._slots: RunVar[anyio.Semaphore] = RunVar(f"dispatch_slots_{id(self)}")
         self._threads: RunVar[anyio.CapacityLimiter] = RunVar(f"dispatch_threads_{id(self)}")
 
-    async def run(self, work: Callable[[], None], *, events: int) -> bool:
-        """Run ``work`` on a thread of these places, once one is free; False if none is within the wait.
-
-        ``events`` is what a log line says was to be handled. A failure of ``work`` is logged, never raised: it
-        affects no response, and no other part.
-        """
-        slots = self._slots_for_this_loop()
-        acquired = False
-        with anyio.move_on_after(self._wait_seconds):
-            await slots.acquire()
-            acquired = True
-        if not acquired:
-            logger.warning("after_response_dispatch_deferred", extra={"events": events, "slow": self._slow})
+    def take(self) -> bool:
+        """Take a place if one is free now."""
+        try:
+            self._slots_for_this_loop().acquire_nowait()
+        except anyio.WouldBlock:
             return False
+        return True
+
+    async def wait(self, *, events: int) -> bool:
+        """Take a place once one is free. False, with a line in the log, if none is within the wait: ``events`` is
+        what the line says was to be handled."""
+        with anyio.move_on_after(self._wait_seconds):
+            await self._slots_for_this_loop().acquire()
+            return True
+        logger.warning("after_response_dispatch_deferred", extra={"events": events, "slow": self._slow})
+        return False
+
+    async def use(self, work: Callable[[], None], *, events: int) -> bool:
+        """Run ``work`` on a thread of these places, on a place that was taken, and give it back. A failure is logged,
+        never raised, since it affects no response and no other part; False says that there was one."""
         try:
             await anyio.to_thread.run_sync(self._on_thread, work, limiter=self._threads_for_this_loop())
         except Exception:
             logger.exception("after_response_dispatch_failed", extra={"events": events, "slow": self._slow})
+            return False
         finally:
-            slots.release()
+            self._slots_for_this_loop().release()
         return True
 
     def _on_thread(self, work: Callable[[], None]) -> None:
-        with self._database.keeping_a_worker_connection_free():
+        with self._database.keeping_a_worker_connection_free(slow=self._slow):
             work()
 
     def _slots_for_this_loop(self) -> anyio.Semaphore:
@@ -304,12 +324,13 @@ class AfterResponseDispatch:
     Dispatch never takes the request threads, and its two parts never take
     each other's. Per event loop, at most ``DATABASE_WORKER_POOL_MAX_SIZE - 1``
     first parts (the events that are not slow) and at most ``SLOW_PLACES``
-    second parts (the slow ones) run at once, on threads of their own, so a
-    system that answers slowly, or never, holds back no event of another
-    module. Together their system transactions hold at most
-    ``DATABASE_WORKER_POOL_MAX_SIZE - 1`` worker connections
-    (``Database.keeping_a_worker_connection_free``), so one stays free for
-    readiness and rate limits.
+    runs of second parts (the slow ones) go on at once, on threads of their
+    own, so a system that answers slowly, or never, holds back no event of
+    another module. Together their system transactions hold at most
+    ``DATABASE_WORKER_POOL_MAX_SIZE - 1`` worker connections, so one stays free
+    for readiness and rate limits, and those of the slow part one fewer still,
+    so a pool of three or more leaves one to the events that are not slow
+    (``Database.keeping_a_worker_connection_free``).
 
     A part that finds no free place within the connect timeout is left
     (``after_response_dispatch_deferred``), and does not stop the other: to a
@@ -341,25 +362,26 @@ class AfterResponseDispatch:
         own_slow: list[UUID] = []
         for event in recorded:
             (own_slow if self._dispatcher.is_slow(event.event_type) else own).append(event.id)
+        bell, own_done, first_over = _Bell(), anyio.Event(), anyio.Event()
         work = _Pass(
             self._dispatcher,
             own,
             own_slow,
             left_after=timedelta(seconds=self._wait_seconds),
             deadline=time.monotonic() + TIME_BUDGET_SECONDS,
+            ring=partial(anyio.from_thread.run_sync, bell.ring),
         )
         # The second part starts once the first has handled the request's own events, whose handlers may record slow
         # ones, and runs beside what others left, so that neither waits for the other's backlog.
-        own_done = anyio.Event()
         async with anyio.create_task_group() as parts:
             if own:
-                parts.start_soon(self._first_part, work, own_done)
+                parts.start_soon(self._first_part, work, own_done, first_over, bell)
                 await own_done.wait()
-            placed = await self._second_part(work)
-        if placed:
-            await self._second_part(work)  # what the first part recorded after the second had ended
+            else:
+                first_over.set()
+            await self._second_part(work, bell, first_over)
 
-    async def _first_part(self, work: _Pass, own_done: anyio.Event) -> None:
+    async def _first_part(self, work: _Pass, own_done: anyio.Event, over: anyio.Event, bell: _Bell) -> None:
         def on_thread() -> None:
             try:
                 work.own()
@@ -368,12 +390,39 @@ class AfterResponseDispatch:
             work.left()
 
         try:
-            await self._first.run(on_thread, events=len(work.own_events))
+            if await self._first.wait(events=len(work.own_events)):
+                await self._first.use(on_thread, events=len(work.own_events))
         finally:
             own_done.set()  # also when no place came free
+            over.set()
+            bell.ring()
 
-    async def _second_part(self, work: _Pass) -> bool:
-        """Run the second part if a slow event waits and time is left; False if it found no place."""
-        if not work.slow_waiting or time.monotonic() >= work.deadline:
-            return True
-        return await self._second.run(work.slow, events=work.slow_waiting)
+    async def _second_part(self, work: _Pass, bell: _Bell, first_over: anyio.Event) -> None:
+        """Run the second part for as long as there may be something for it: for what waits, again for what the first
+        part hands over, and beside a run that is going on, on each slow place that is free then. It holds no place
+        while nothing waits. After a run that failed there is no other; after one that found no place, none waits for a
+        place again."""
+        going, deferred, failed = 0, False, False
+
+        async def run(*, placed: bool) -> None:
+            nonlocal going, deferred, failed
+            try:
+                if not placed and not await self._second.wait(events=work.slow_waiting):
+                    deferred = True
+                elif not await self._second.use(work.slow, events=work.slow_waiting):
+                    failed = True
+            finally:
+                going -= 1
+                bell.ring()
+
+        async with anyio.create_task_group() as runs:
+            while True:
+                news = bell.listen()
+                if work.slow_waiting and not failed and time.monotonic() < work.deadline:
+                    placed = self._second.take()
+                    if placed or (going == 0 and not deferred):
+                        going += 1
+                        runs.start_soon(partial(run, placed=placed))
+                if going == 0 and first_over.is_set():
+                    return
+                await news.wait()
