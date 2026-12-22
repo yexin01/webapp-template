@@ -556,3 +556,57 @@ def test_the_parameters_searched_for_one_result_are_bounded() -> None:
     learned: list[str] = []
     assert seconds(lambda: learned.extend(addresses.learn_from_result(links))) < 6
     assert len(learned) == MAX_SEARCHED_PARAMETERS // 20
+
+
+@pytest.mark.parametrize("before", range(990, 1_000))
+def test_a_host_written_apart_from_its_marks_is_found_wherever_it_stands(before: int) -> None:
+    """AST-05: a text is normalized as a whole, so nothing parts a letter from its mark, however much is before it."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": "\u0436" * before + "\uff0c\u0438\u0306\u043e\u0434.example"})
+    assert addresses.learn_from_result(["https://\u0439\u043e\u0434.example/"]) == []
+
+
+@pytest.mark.parametrize(
+    "unit", ["\u0316\u0301", "\uff9e\u0316", "\u0f73"], ids=["marks", "halfwidth-mark", "a-mark-that-is-two"]
+)
+def test_a_run_that_normalizes_into_marks_takes_time_no_faster_than_its_length(unit: str) -> None:
+    """NFKC orders a run of marks in time that grows with its square; some characters count as no mark until then."""
+    marks = "a" + unit * (180_000 // len(unit))
+    addresses = Addresses()
+    assert seconds(lambda: addresses.note_arguments({"query": marks + " evil.example"})) < 1.5
+    assert seconds(lambda: Addresses().match(marks)) < 1
+    assert addresses.learn_from_result(["https://evil.example/"]) == []  # what follows the run is still read
+
+
+@pytest.mark.parametrize(
+    ("words", "read"),
+    [
+        ([f"w{n}" for n in range(9)], True),  # the argument's name, "query", is the tenth word
+        ([f"w{n}" for n in range(10)], False),
+        (["w"] * 50, True),  # one word, however often
+        (["\u0436", "\u0434"], True),  # beyond ASCII, each counts as four
+        (["\u0436", "\u0434", "\u0448"], False),
+        (["\u0436" * 20], True),  # and one more for every four of its characters
+        (["\u0436" * 24], False),
+        (["xn--f1a"], True),  # punycode is encoded as letters beyond ASCII are
+        (["xn--f1a", "XN--g1a"], False),
+    ],
+)
+def test_past_the_words_it_reads_the_model_has_written_too_much(
+    monkeypatch: pytest.MonkeyPatch, words: list[str], read: bool
+) -> None:
+    """AST-05: results teach nothing then, and what the user writes is still opened."""
+    monkeypatch.setattr("app.modules.assistant.domain.addresses.MAX_WRITTEN_WORDS", 10)
+    addresses = Addresses()
+    addresses.note_arguments({"query": " ".join(words)})
+    addresses.learn_from_user("https://mine.example/")
+    assert addresses.learn_from_result(["https://found.example/"]) == (["https://found.example/"] if read else [])
+    assert addresses.match("https://mine.example/") == "https://mine.example/"
+
+
+def test_words_are_counted_over_all_the_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.modules.assistant.domain.addresses.MAX_WRITTEN_WORDS", 10)
+    addresses = Addresses()
+    for number in range(11):
+        addresses.note_arguments({"query": f"w{number}"})
+    assert addresses.learn_from_result(["https://found.example/"]) == []
