@@ -19,6 +19,9 @@ from app.modules.websearch.domain import (
 )
 from app.modules.websearch.service import WebSearchService
 
+# The most one result is as JSON, under what the assistant keeps of a result: a longer one would be cut there.
+MAX_RESULT_CHARACTERS = 18_000
+
 
 class SearchTheWeb(StrictInput):
     query: str = Field(
@@ -48,12 +51,24 @@ class FoundPages(BaseModel):
     results: list[FoundPage]
 
 
+def _fitting(found: list[FoundPage]) -> FoundPages:
+    """The first of ``found`` whose JSON stays within ``MAX_RESULT_CHARACTERS``. One page of a search always does."""
+    result = FoundPages(results=[])
+    size = len(result.model_dump_json())
+    for page in found:
+        size += len(page.model_dump_json()) + 1  # and the comma before it
+        if size > MAX_RESULT_CHARACTERS:
+            break
+        result.results.append(page)
+    return result
+
+
 def build_model_tools(search: WebSearchService) -> list[ModelTool]:
     def web_search(ctx: TenantContext, args: SearchTheWeb) -> FoundPages:
         # A tool gives no argument back (``kernel.model_tools``): the mock repeats no query unless asked to.
         found = search.search(ctx, WebSearch(query=args.query, count=args.count))
         pages = [FoundPage(title=r.title, url=r.url, snippet=r.snippet, published_at=r.published_at) for r in found]
-        return FoundPages(results=pages)
+        return _fitting(pages)
 
     return [
         ModelTool(

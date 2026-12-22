@@ -243,6 +243,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | A query the page or the server refuses, after a search | The last results stay, and they are not announced again | panel: "announces only what the latest submit found" |
 | A search fails on the page | The last results and what you typed stay | panel: "keeps the last results, and the new query, when a search fails" |
 | A model writes an address into its query | The tool gives nothing of the query back | `integration/test_websearch_model_tools.py`: `test_the_tool_gives_back_nothing_of_the_query` | <!-- pack:assistant -->
+| Results longer than one result of the assistant's tool | The first ones that fit 18,000 characters as JSON are given, none of them cut | `integration/test_websearch_model_tools.py`: `test_what_the_tool_returns_is_never_more_than_the_assistant_keeps` | <!-- pack:assistant -->
 
 ## Extend it
 
