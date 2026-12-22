@@ -246,6 +246,26 @@ def test_surrogates_and_controls_are_removed_from_labels_and_text() -> None:
     assert parts.found == [("Page 1", "abc\nd")]
 
 
+def test_what_hides_or_reorders_text_is_taken_out_before_it_is_stored_and_counted() -> None:
+    """A file is text from outside: an override, a zero-width space or a tag character would show a person one thing
+    and give a model another, and a form feed between pages must not join two words (``app.kernel.text.visible``)."""
+    given = "pay\u202eevil\u202c now\x0cnext\u200b page\U000e0041 done\x0bend"
+    result = extract(given.encode(), "text/plain")
+    assert result.parts == (("Document", "payevil now\nnext page done\nend"),)
+    assert result.characters == len(result.parts[0][1])
+
+
+def test_a_label_from_the_file_is_one_visible_line() -> None:
+    """Sheet and heading names are the file's own words."""
+    sheet = xlsx([("Bud\u202eget\u200b  2026", f"<row>{number_cell('A1', '1')}</row>")])
+    assert list(ready(extract(sheet, XLSX))) == ["Sheet Budget 2026"]
+    parts = Parts()
+    parts.add("H" * 500, "text")
+    [(label, _)] = parts.found
+    assert len(label) <= 200
+    assert label.endswith("\u2026")
+
+
 def test_an_empty_text_is_unsupported() -> None:
     refused(extract(b" \n\t ", "text/plain"), FileCode.NO_TEXT)
 

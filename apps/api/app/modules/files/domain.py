@@ -17,6 +17,7 @@ from app.kernel.authorization import ALL_ROLES, Permission, is_allowed
 from app.kernel.errors import InvalidRequestError
 from app.kernel.events import DomainEvent
 from app.kernel.tenancy import ContextKind, Role, TenantContext
+from app.kernel.text import visible
 
 FILE_READ = Permission("file:read", personal=True, org_roles=ALL_ROLES)
 FILE_CREATE = Permission("file:create", personal=True, org_roles=ALL_ROLES)
@@ -48,10 +49,9 @@ DECLARED_TYPES = frozenset(
 )
 _MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]{0,63}/[a-z0-9][a-z0-9!#$&^_.+-]{0,127}")
 _PARAMETERS = re.compile(r"(\s*;\s*[\w-]+=\"?[\w.-]+\"?)*\s*")
-# The bidirectional formatting characters, and characters that render as nothing or break a line: with them a name
-# reads other than it is stored (as app.modules.projects.domain says of its names).
+# The bidirectional formatting characters: with them a name reads other than it is stored (as
+# app.modules.projects.domain says of its names).
 _BIDI_CONTROLS = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
-_INVISIBLE_AND_SEPARATORS = frozenset("\u00ad\u200b\u2060\ufeff\u2028\u2029")
 
 
 class FileStatus(StrEnum):
@@ -173,8 +173,9 @@ def unreadable(code: FileCode, detected_type: str | None) -> Extraction:
 
 def clean_name(name: str) -> str:
     """The name to store, without surrounding whitespace. ``InvalidRequestError`` (400) refuses one that is empty,
-    longer than 255 characters, a path, or holds a control character, a bidirectional formatting character, an
-    invisible character, a line separator or a lone surrogate. The message never quotes the name (FILE-09)."""
+    longer than 255 characters, a path, or holds a control character, a bidirectional formatting character, a lone
+    surrogate, or anything else that ``app.kernel.text.visible`` would take out: a name a person types is refused, not
+    cleaned. The message never quotes the name (FILE-09)."""
     clean = name.strip()
     if not clean or clean in (".", ".."):
         raise InvalidRequestError("A file needs a name.")
@@ -184,7 +185,7 @@ def clean_name(name: str) -> str:
         raise InvalidRequestError("A file name is not a path: it has no / or \\.")
     if any(unicodedata.category(c) in ("Cc", "Cs") or c in _BIDI_CONTROLS for c in clean):
         raise InvalidRequestError("A file name has no control or bidirectional formatting characters.")
-    if any(c in _INVISIBLE_AND_SEPARATORS for c in clean):
+    if visible(clean) != clean:
         raise InvalidRequestError("A file name has no invisible characters or line separators.")
     return clean
 

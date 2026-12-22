@@ -160,6 +160,17 @@ def test_a_file_of_another_is_not_found(harness: Harness) -> None:
         read(harness, bob, str(uuid4()))
 
 
+def test_the_tools_repeat_no_argument(harness: Harness) -> None:
+    """An identifier a page made the model write must not come back as something that a result showed."""
+    file_id = upload(harness, "user_alice", "mine.txt", b"mine")
+    ctx = harness.context("user_alice")
+    assert file_id not in str(read(harness, ctx, file_id))
+    made_up = str(uuid4())
+    with pytest.raises(NotFoundError) as refused:
+        read(harness, ctx, made_up)
+    assert made_up not in str(refused.value)
+
+
 def test_what_the_tools_give_is_declared_untrusted_and_needs_the_read_permission(harness: Harness) -> None:
     for name in ("list_files", "read_file"):
         tool = the_tool(harness, name)

@@ -80,6 +80,8 @@ def test_surrounding_whitespace_is_not_part_of_a_name() -> None:
         ("a\ufeffb.txt", "a byte order mark"),
         ("a\u2028b.txt", "a line separator"),
         ("a\ud800b.txt", "a lone surrogate"),
+        ("notes\U000e0041\U000e0042.txt", "tag characters, which show nothing and can spell words to a model"),
+        ("a\u200d\u200d\u200db.txt", "a run of joiners, which can spell hidden data"),
         ("a" * 300, "300 characters"),
     ],
 )

@@ -208,6 +208,8 @@ def test_bytes_go_to_the_store_and_the_text_is_read_after_the_response(
         assert set(payload) == {"file_id", "user_id", "org_id"}
         assert payload["file_id"] == file_id
         assert payload["org_id"] is None
+    # One pass after the completion's response ran the whole chain: a subscriber of files.file_ready needs no job.
+    assert [row["status"] for row in outbox_of(h, "files.file_ready")] == ["processed"]
 
 
 def test_completing_twice_is_one_completion(h: Harness, alice: dict[str, str]) -> None:
@@ -488,7 +490,7 @@ def test_the_handler_run_twice_changes_nothing(h: Harness, alice: dict[str, str]
         "UPDATE app.outbox SET status = 'pending', attempts = 0, available_at = now() - interval '1 minute', "
         "processed_at = NULL WHERE event_type = 'files.uploaded'",
     )
-    assert run_job(h, "drain-outbox")["processed"] == 2  # files.uploaded again, and files.file_ready's first delivery
+    assert run_job(h, "drain-outbox")["processed"] == 1
     assert [r["status"] for r in outbox_of(h, "files.uploaded")] == ["processed"]
     assert count(h, "file_parts") == 1
     assert len(events(h, "files.file_ready")) == 1

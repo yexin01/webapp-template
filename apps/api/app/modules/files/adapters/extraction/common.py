@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from xml.etree.ElementTree import Element, TreeBuilder
 from xml.parsers import expat
 
+from app.kernel.text import one_line, visible
 from app.modules.files.domain import FileCode
 
 MAX_PAGES = 2_000  # pages, slides, sheets
@@ -23,9 +24,6 @@ MAX_LABEL_CHARACTERS = 200
 MAX_XML_DEPTH = 500
 MAX_XML_ELEMENTS = 2_000_000  # of a part that is read into a tree
 
-# Control characters that are not text, and the surrogates that no database or JSON holds.
-_STRIPPED = dict.fromkeys((*range(9), 11, 12, *range(14, 32), *range(127, 160), *range(55296, 57344)))
-
 
 class UnreadableError(Exception):
     """The file gives no text, for the reason in ``code``."""
@@ -33,10 +31,6 @@ class UnreadableError(Exception):
     def __init__(self, code: FileCode) -> None:
         super().__init__(code.value)
         self.code = code
-
-
-def clean(text: str) -> str:
-    return text.replace("\r\n", "\n").replace("\r", "\n").translate(_STRIPPED)
 
 
 class Parts:
@@ -51,13 +45,15 @@ class Parts:
         return MAX_CHARACTERS - self.characters
 
     def add(self, label: str, text: str) -> None:
-        text = clean(text).strip("\n ")
+        # A file's words are text from outside: what would show a person one thing and a model another goes, before
+        # anything is counted or stored (app.kernel.text).
+        text = visible(text).strip("\n ")
         if not text.strip():
             return
         self.characters += len(text)
         if self.characters > MAX_CHARACTERS:
             raise UnreadableError(FileCode.TOO_LARGE)
-        label = " ".join(clean(label).split())[: MAX_LABEL_CHARACTERS - 10] or "Document"
+        label = one_line(label, MAX_LABEL_CHARACTERS - 10) or "Document"
         for number, chunk in enumerate(_chunks(text), start=1):
             self.found.append((label if number == 1 else f"{label} ({number})", chunk))
             if len(self.found) > MAX_PARTS:
