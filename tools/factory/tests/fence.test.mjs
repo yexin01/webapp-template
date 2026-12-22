@@ -241,6 +241,30 @@ test("what a command leaves in its temporary folder goes with it, whatever it ma
   assert.equal(readFileSync(path.join(kept, "file"), "utf8"), "the owner's\n", "a link in it is removed, not followed");
 });
 
+test("a tool installed in the owner's home runs in the fence, and what other programs keep beside it stays out of reach", { skip }, async (t) => {
+  const fx = await fenced(t);
+  const put = (rel, text, mode) => {
+    const file = path.join(fx.ownerHome, rel);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text, { mode });
+    return file;
+  };
+  // as an installer puts one: in a folder that every program shares
+  put(".local/bin/uv", "#!/bin/sh\necho uv runs\n", 0o755);
+  const beside = [put(".local/share/uv/credentials/token", "a stand-in\n"), put(".local/state/log", "a stand-in\n"), put(".cargo/credentials.toml", "a stand-in\n")];
+  put(".cargo/bin/cargo", "#!/bin/sh\necho cargo runs\n", 0o755);
+  // as a version manager does: in a folder of its own, all of which the tool needs
+  put(".versions/pnpm/9/bin/pnpm", '#!/bin/sh\ncat "$(dirname "$0")/../lib/said"\n', 0o755);
+  put(".versions/pnpm/9/lib/said", "pnpm runs\n");
+  const other = put(".versions/token", "a stand-in\n");
+  fx.env.PATH = [".local/bin", ".cargo/bin", ".versions/pnpm/9/bin"].map((dir) => path.join(fx.ownerHome, dir)).concat(fx.env.PATH).join(path.delimiter);
+
+  const { found } = await fx.probe("run:uv", "run:cargo", "run:pnpm", ...[...beside, other].map((file) => `read:${file}`), `list:${path.join(fx.ownerHome, ".local", "share")}`);
+  assert.deepEqual([found["run:uv"].output, found["run:cargo"].output, found["run:pnpm"].output], ["uv runs", "cargo runs", "pnpm runs"]);
+  for (const file of [...beside, other]) assert.equal(found[`read:${file}`], "EPERM", file);
+  assert.equal(found[`list:${path.join(fx.ownerHome, ".local", "share")}`], "EPERM");
+});
+
 test("setup, the checks and exec run in the fence; services.up runs outside it, in the clone", { skip }, async (t) => {
   const services = path.join(tempDir(t), "services");
   const fx = await fenced(t, { sets: ['setup=["touch setup-ran", "node -e 0"]', `services=${JSON.stringify({ up: `pwd >> '${services}'` })}`] });

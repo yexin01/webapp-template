@@ -30,7 +30,7 @@ Each is now a test in `tools/factory/tests/git-untrusted.test.mjs`, and each pas
 
 ## Two reviews of the change, and what they found
 
-Two agents that had not written the change reviewed it on 2026-12-22, each alone and in scratch repositories (`local`): one attacked the fence and the CLI's trust in what an agent can write, the other looked for wrong or lost results. Everything they found is fixed, except the limit in the last row, and so is one fault that a run on Linux showed after them; new tests cover the fence's faults and the CLI's main ones.
+Two agents that had not written the change reviewed it on 2026-12-22, each alone and in scratch repositories (`local`): one attacked the fence and the CLI's trust in what an agent can write, the other looked for wrong or lost results. Everything they found is fixed, except the limit in the last row, and so are two faults found after them; new tests cover the fence's faults and the CLI's main ones.
 
 | Severity | Finding | Now |
 |---|---|---|
@@ -38,6 +38,7 @@ Two agents that had not written the change reviewed it on 2026-12-22, each alone
 | Medium | Six in the CLI's own work. Among them: a result was approved in a worktree that had left the feature's branch; the base's newer commits were held against a branch as if it had made them; a lost or locked worktree could not be made again | Each refuses with what to do, or repairs itself |
 | Low | Datagrams (UDP) reached services of this machine; a command could write to another program's terminal; an allowed host name that leads back to this machine went through the proxy; a configuration written before `fence` and `protected` existed said nothing of it; smaller ones in messages and cleaning up | Refused, repaired or said |
 | High, on an old git only | Found last, by running the tests on Linux with git 2.39.5: the comparison of a worktree with a commit named the commit's attributes in a variable that git before 2.41 ignores without a word, so attributes that nobody committed could hide a change there. This machine's git (2.53.0) was never affected | Asked for with an option that an old git refuses; the CLI then says to install a newer one, and so does `factory doctor` |
+| Medium, on some machines | Found by an automated security review after the merge: a tool in `~/.local/bin` (where uv's own installer puts it) or `~/.cargo/bin` made the whole of `~/.local` or `~/.cargo` readable in the fence, the sign-ins that uv and cargo keep there included. This machine's tools come from Homebrew, so nothing was readable that way here | Only the program itself is readable when others keep files in its folder. A new test in `fence.test.mjs` fails without the change |
 | Limit, not fixed | A server that a command starts on every interface can be reached from the local network while the command runs. The profile has no rule that tells such a caller from this machine | Written down in [ADR-0008](../adr/0008-factory.md) |
 
 With the new rules of the profile undone, the three new tests of the fence fail; with them back, they pass.
