@@ -48,13 +48,15 @@ class WebSearchRequest(StrictInput):
     )
     count: int = Field(default=DEFAULT_RESULTS, ge=1, le=MAX_RESULTS, description="The most results to return")
     freshness: Freshness | None = Field(default=None, description="Only pages published in the last day, week, etc.")
+    # Their number is checked below: a bound in the schema ("maxItems") is one the contract check cannot compare.
     include_domains: list[str] = Field(
         default_factory=list,
-        max_length=MAX_DOMAINS,
-        description="Only results from these host names and their subdomains, such as example.com",
+        description=f"Only results from these host names and their subdomains, such as example.com. At most "
+        f"{MAX_DOMAINS}.",
     )
     exclude_domains: list[str] = Field(
-        default_factory=list, max_length=MAX_DOMAINS, description="No results from these host names or subdomains"
+        default_factory=list,
+        description=f"No results from these host names or their subdomains. At most {MAX_DOMAINS}.",
     )
 
     @field_validator("query")
@@ -68,6 +70,8 @@ class WebSearchRequest(StrictInput):
     @field_validator("include_domains", "exclude_domains")
     @classmethod
     def _host_names(cls, value: list[str]) -> list[str]:
+        if len(value) > MAX_DOMAINS:
+            raise ValueError(f"Give at most {MAX_DOMAINS} domains.")
         try:
             return [normalize_domain(domain) for domain in value]
         except InvalidRequestError as exc:

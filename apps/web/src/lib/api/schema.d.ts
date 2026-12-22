@@ -769,14 +769,14 @@ export interface components {
             count: number;
             /**
              * Exclude Domains
-             * @description No results from these host names or subdomains
+             * @description No results from these host names or their subdomains. At most 10.
              */
             exclude_domains?: string[];
             /** @description Only pages published in the last day, week, etc. */
             freshness?: components["schemas"]["Freshness"] | null;
             /**
              * Include Domains
-             * @description Only results from these host names and their subdomains, such as example.com
+             * @description Only results from these host names and their subdomains, such as example.com. At most 10.
              */
             include_domains?: string[];
             /**

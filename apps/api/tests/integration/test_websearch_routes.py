@@ -112,6 +112,7 @@ def test_what_the_request_leaves_out_has_the_documented_defaults(make_harness: C
         {"query": "ok", "count": 21},
         {"query": "ok", "freshness": "decade"},
         {"query": "ok", "include_domains": [f"d{n}.example.com" for n in range(11)]},
+        {"query": "ok", "exclude_domains": [f"d{n}.example.com" for n in range(11)]},
         {"query": "ok", "exclude_domains": ["https://example.com/path"]},
         {"query": "ok", "include_domains": ["localhost"]},
         {"query": "ok", "unknown": 1},

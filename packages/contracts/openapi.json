@@ -722,11 +722,10 @@
             "type": "integer"
           },
           "exclude_domains": {
-            "description": "No results from these host names or subdomains",
+            "description": "No results from these host names or their subdomains. At most 10.",
             "items": {
               "type": "string"
             },
-            "maxItems": 10,
             "title": "Exclude Domains",
             "type": "array"
           },
@@ -742,11 +741,10 @@
             "description": "Only pages published in the last day, week, etc."
           },
           "include_domains": {
-            "description": "Only results from these host names and their subdomains, such as example.com",
+            "description": "Only results from these host names and their subdomains, such as example.com. At most 10.",
             "items": {
               "type": "string"
             },
-            "maxItems": 10,
             "title": "Include Domains",
             "type": "array"
           },
