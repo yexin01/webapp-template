@@ -266,6 +266,7 @@ def test_the_shipped_jobs_answer_through_the_guard(cron: Harness) -> None:
     shipped = [
         "drain-outbox",
         "prune-expired",
+        "prune-llm-usage",  # pack:llm
         "reconcile-billing",  # pack:stripe
         "reconcile-memberships",
     ]

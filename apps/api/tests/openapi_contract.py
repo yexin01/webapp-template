@@ -19,7 +19,7 @@ import re
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +85,9 @@ def _format_problem(name: str, value: str) -> str | None:
     try:
         if name == "uuid":
             uuid.UUID(value)
+        elif name == "date":
+            if date.fromisoformat(value).isoformat() != value:  # it also reads forms the format does not allow
+                return "not a valid date"
         elif name == "date-time":
             if datetime.fromisoformat(value).tzinfo is None:
                 return "a date-time needs a UTC offset"

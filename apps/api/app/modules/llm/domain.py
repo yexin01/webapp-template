@@ -8,18 +8,23 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, Self
 from uuid import UUID
 
 from app.kernel.authorization import ALL_ROLES, Permission
-from app.kernel.errors import InvalidRequestError
+from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
 from app.kernel.tenancy import TenantContext
 
 LLM_CHECK = Permission("llm:check", personal=True, org_roles=ALL_ROLES)
 
 # The check's error code while LLM_MODE=disabled: no provider is configured, so none was called.
 NOT_CONFIGURED = "not_configured"
+
+# Every vector the application keeps has this many numbers and length 1 (LLM-14), whatever model made it: the column
+# that holds it has one size, and the model named beside it says which vectors may be compared.
+EMBEDDING_DIMENSIONS = 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +42,17 @@ class ContextTooLongError(InvalidRequestError):
 
     code = "CONTEXT_TOO_LONG"
     default_message = "This is too long for the model to read at once. Shorten it, or start again."
+
+
+class UnansweredError(DependencyUnavailableError):
+    """The provider received the request and may have run it, and billed for it, but no usable answer came back: a
+    read timed out, the connection was lost, or the answer was broken. What was sent is counted (LLM-15)."""
+
+
+def estimated_tokens(characters: int) -> int:
+    """About how many tokens that many characters are, for what a provider did not count. Three characters a token
+    is more than English takes (about four): a budget should err on that side."""
+    return -(-characters // 3)
 
 
 # --------------------------------------------------------------------------------------------------- what is sent
@@ -236,3 +252,23 @@ class Embeddings:
     usage: Usage
     provider: str
     model: str
+
+
+# ----------------------------------------------------------------------------------------------- what was used
+
+
+@dataclass(frozen=True, slots=True)
+class FeatureUsage:
+    feature: str
+    used: int
+
+
+@dataclass(frozen=True, slots=True)
+class DailyUsage:
+    """One user's tokens of one day (UTC), their limit, and when the day ends."""
+
+    day: date
+    used: int
+    limit: int
+    resets_at: datetime
+    features: tuple[FeatureUsage, ...]

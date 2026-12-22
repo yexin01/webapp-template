@@ -41,6 +41,7 @@ const SERVER_ONLY_NAMES = [
   "MIGRATION_DATABASE_URL",
   "API_DB_PASSWORD",
   "LLM_API_KEY", // pack:llm
+  "LLM_EMBEDDING_API_KEY", // pack:llm
   "RESEND_API_KEY", // pack:resend
   "SENTRY_AUTH_TOKEN", // pack:sentry
   "CRON_SECRET",

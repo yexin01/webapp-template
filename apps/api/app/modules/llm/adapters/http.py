@@ -49,6 +49,7 @@ from app.modules.llm.domain import (
     StopReason,
     TextPart,
     ToolCall,
+    UnansweredError,
     Usage,
 )
 
@@ -397,7 +398,7 @@ class HttpChatModel(HttpModelCheck):
             except _NotSentError as exc:
                 delay, failure, error_type = self._backoff(attempt), DependencyUnavailableError(_UNAVAILABLE), str(exc)
             except httpx.HTTPError as exc:  # sent, perhaps run: a read timeout or a lost connection
-                failure, error_type = DependencyUnavailableError(_UNAVAILABLE), type(exc).__name__
+                failure, error_type = UnansweredError(_UNAVAILABLE), type(exc).__name__
             else:
                 status = response.status_code
                 if status == 200:
@@ -456,10 +457,10 @@ class HttpChatModel(HttpModelCheck):
         self._log_failure(action, None, error.identifier, None)
         raise _exception(verdict) from None
 
-    def _lost(self, action: str, response: httpx.Response, exc: Exception) -> DependencyUnavailableError:
+    def _lost(self, action: str, response: httpx.Response, exc: Exception) -> UnansweredError:
         error_type = str(exc) if isinstance(exc, BrokenAnswerError) else type(exc).__name__
         self._log_failure(action, response.status_code, error_type, response)
-        return DependencyUnavailableError(_UNAVAILABLE)
+        return UnansweredError(_UNAVAILABLE)
 
     def _log_failure(self, action: str, status: int | None, error_type: str, response: httpx.Response | None) -> None:
         extra = {"provider": self.name, "action": action, "http_status": status, "error_type": error_type}

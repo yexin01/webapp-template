@@ -193,12 +193,12 @@ class TestEmbeddings:
 
     def test_every_vector_has_the_length_and_the_dimensions_promised(self) -> None:
         for vector in self.embedded("some words", "", "!!!", "日本語のテキスト"):
-            assert len(vector) == 256
+            assert len(vector) == 1024  # LLM-14: the model's 256, filled with zeros
             assert math.isclose(sum(value * value for value in vector), 1.0)
 
     def test_the_space_is_named_by_provider_and_model(self) -> None:
         service = EmbeddingService(MockEmbeddingModel(64))
-        assert (service.available, service.model, service.dimensions) == (True, "mock/mock-embedding", 64)
+        assert (service.available, service.model, service.dimensions) == (True, "mock/mock-embedding", 1024)
 
     def test_no_texts_are_no_call(self) -> None:
         class Refusing(MockEmbeddingModel):

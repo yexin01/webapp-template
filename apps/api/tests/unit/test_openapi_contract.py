@@ -131,6 +131,9 @@ def test_scalars_are_checked_strictly() -> None:
         "$: a date-time needs a UTC offset"
     ]
     assert problems({"type": "string", "format": "date-time"}, "yesterday") == ["$: not a valid date-time"]
+    assert problems({"type": "string", "format": "date"}, "2026-06-01") == []
+    for value in ("2026-06-31", "20260601", "2026-06-01T12:00:00Z"):
+        assert problems({"type": "string", "format": "date"}, value) == ["$: not a valid date"]
     assert problems({"type": "integer", "minimum": 1}, 1) == []
     assert problems({"type": "integer", "minimum": 1}, 0) == ["$: less than 1"]
     assert problems({"type": "number", "minimum": 0.5}, 0.25) == ["$: less than 0.5"]

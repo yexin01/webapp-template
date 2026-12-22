@@ -2,19 +2,47 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import logging
+import math
+from collections.abc import Iterator, Sequence
 
-from app.kernel.errors import NotConfiguredError
-from app.modules.llm.domain import Caller, EmbeddingPurpose
+from app.kernel.errors import DependencyUnavailableError, NotConfiguredError, ProviderRejectedError
+from app.modules.llm.domain import (
+    EMBEDDING_DIMENSIONS,
+    Caller,
+    ContextTooLongError,
+    EmbeddingPurpose,
+    UnansweredError,
+    Usage,
+)
 from app.modules.llm.ports import EmbeddingModel
+from app.modules.llm.service.usage import UsageMeter, charged
+
+logger = logging.getLogger(__name__)
+
+_UNUSABLE = "The embedding model did not give a usable answer. Try again."
 
 
 class EmbeddingService:
     """Raises ``NotConfiguredError`` while no model is configured, and otherwise the errors of
-    ``app.modules.llm.ports``."""
+    ``app.modules.llm.ports``.
 
-    def __init__(self, model: EmbeddingModel | None) -> None:
+    Every vector has ``EMBEDDING_DIMENSIONS`` numbers and length 1: a shorter one is filled with zeros, which changes
+    no similarity, and a longer one is a ``ProviderRejectedError`` that names the model. ``ContextTooLongError`` for
+    a text of more than ``max_input_characters``, before any call, and for one the model cannot read. The texts go to
+    the provider in batches; before each, ``BudgetExceededError`` when the day's tokens are used up, and after it its
+    tokens are counted (``usage``, LLM-15), so a list that fails halfway has its earlier batches counted."""
+
+    def __init__(
+        self,
+        model: EmbeddingModel | None,
+        *,
+        usage: UsageMeter | None = None,
+        max_input_characters: int | None = None,
+    ) -> None:
         self._model = model
+        self._usage = usage
+        self._max_input = max_input_characters
 
     @property
     def available(self) -> bool:
@@ -28,17 +56,69 @@ class EmbeddingService:
 
     @property
     def dimensions(self) -> int | None:
-        return self._model.dimensions if self._model else None
+        return EMBEDDING_DIMENSIONS if self._model else None
 
     def embed_documents(self, caller: Caller, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
         """One vector per text, in their order: of texts that will be searched."""
-        return self._configured().embed(texts, EmbeddingPurpose.DOCUMENT).vectors if texts else ()
+        return self._embed(caller, texts, EmbeddingPurpose.DOCUMENT) if texts else ()
 
     def embed_query(self, caller: Caller, text: str) -> tuple[float, ...]:
         """The vector of a question, to compare with those of ``embed_documents``."""
-        return self._configured().embed([text], EmbeddingPurpose.QUERY).vectors[0]
+        return self._embed(caller, [text], EmbeddingPurpose.QUERY)[0]
+
+    def _embed(self, caller: Caller, texts: Sequence[str], purpose: EmbeddingPurpose) -> tuple[tuple[float, ...], ...]:
+        model = self._configured()
+        if self._max_input is not None and any(len(text) > self._max_input for text in texts):
+            raise ContextTooLongError()
+        vectors: list[tuple[float, ...]] = []
+        for batch in _batches(texts, model.max_batch_texts, model.max_batch_characters):
+            if self._usage is not None:
+                self._usage.check(caller)
+            sent = sum(map(len, batch))
+            try:
+                answer = model.embed(batch, purpose)
+            except UnansweredError:
+                self._count(caller, model, Usage(), sent)
+                raise
+            self._count(caller, model, answer.usage, sent)  # before the vectors are read: it ran and is billed
+            vectors += [_fitted(vector, f"{model.provider}/{model.model}") for vector in answer.vectors]
+        return tuple(vectors)
+
+    def _count(self, caller: Caller, model: EmbeddingModel, used: Usage, sent: int) -> None:
+        if self._usage is not None:
+            self._usage.record(caller, model.provider, model.model, charged(used, sent=sent, written=0))
 
     def _configured(self) -> EmbeddingModel:
         if self._model is None:
             raise NotConfiguredError("No embedding model is configured in this environment.")
         return self._model
+
+
+def _batches(texts: Sequence[str], most_texts: int, most_characters: int) -> Iterator[list[str]]:
+    """``texts`` in their order, cut where a batch would hold too many; a text longer than a batch may be goes
+    alone, and the provider says whether it can read it."""
+    batch: list[str] = []
+    size = 0
+    for text in texts:
+        if batch and (len(batch) == most_texts or size + len(text) > most_characters):
+            yield batch
+            batch, size = [], 0
+        batch.append(text)
+        size += len(text)
+    if batch:
+        yield batch
+
+
+def _fitted(vector: tuple[float, ...], model: str) -> tuple[float, ...]:
+    """``vector`` with ``EMBEDDING_DIMENSIONS`` numbers and length 1."""
+    if len(vector) > EMBEDDING_DIMENSIONS:
+        logger.warning("llm_embedding_unusable", extra={"model": model, "dimensions": len(vector)})
+        raise ProviderRejectedError(
+            f"The embedding model {model} returns {len(vector)} numbers and this application keeps "
+            f"{EMBEDDING_DIMENSIONS}. Choose a model that returns at most {EMBEDDING_DIMENSIONS}."
+        )
+    length = math.hypot(*vector)
+    if not (length > 0 and math.isfinite(length)):  # zeros, NaN or infinity: no direction to compare
+        logger.warning("llm_embedding_unusable", extra={"model": model, "dimensions": len(vector)})
+        raise DependencyUnavailableError(_UNUSABLE)
+    return tuple(number / length for number in vector) + (0.0,) * (EMBEDDING_DIMENSIONS - len(vector))

@@ -1,0 +1,290 @@
+"""The embedding adapters against a stub on the loopback address (LLM-14): what each provider is sent, how its
+answer is read, what is retried and what an error becomes. The shapes follow the providers' documentation, read
+2026-12-22; nothing was recorded from a provider, so what these prove is ``mocked``."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from typing import Any
+
+import pytest
+
+from app.kernel.errors import (
+    BudgetExceededError,
+    DependencyUnavailableError,
+    ProviderRejectedError,
+)
+from app.modules.llm.adapters.embeddings import (
+    CompatibleEmbeddings,
+    GeminiEmbeddings,
+    HttpEmbeddings,
+    MistralEmbeddings,
+    OpenAIEmbeddings,
+)
+from app.modules.llm.domain import ContextTooLongError, EmbeddingPurpose, UnansweredError, Usage
+from tests.llm_stubs import KEY, Reply, provider_stub
+from tests.stub_server import Recorded
+
+DOCUMENT, QUERY = EmbeddingPurpose.DOCUMENT, EmbeddingPurpose.QUERY
+
+
+def openai_answer(*vectors: Sequence[float], usage: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {
+        "object": "list",
+        "data": [{"object": "embedding", "index": i, "embedding": list(v)} for i, v in enumerate(vectors)],
+        "model": "text-embedding-3-small",
+        "usage": {"prompt_tokens": 7, "total_tokens": 7} if usage is None else usage,
+    }
+
+
+def gemini_answer(*vectors: Sequence[float], tokens: int = 7) -> dict[str, Any]:
+    return {"embeddings": [{"values": list(v)} for v in vectors], "usageMetadata": {"promptTokenCount": tokens}}
+
+
+def built(
+    adapter: type[HttpEmbeddings],
+    url: str,
+    *,
+    model: str = "model-x",
+    sleeps: list[float] | None = None,
+    **kwargs: Any,
+) -> HttpEmbeddings:
+    options: dict[str, Any] = {
+        "model": model,
+        "api_key": KEY,
+        "base_url": url,
+        "timeout_seconds": 5.0,
+        "answer_timeout_seconds": 10.0,
+        "sleep": (sleeps if sleeps is not None else []).append,
+        "jitter": lambda delay: delay,
+        **kwargs,
+    }
+    return adapter(**options)
+
+
+class TestWhatEachProviderIsSent:
+    def test_openai(self) -> None:
+        with provider_stub(Reply(body=openai_answer((1.0, 0.0), (0.0, 1.0)))) as stub:
+            built(OpenAIEmbeddings, stub.url, model="text-embedding-3-small").embed(["one", "two"], DOCUMENT)
+        [sent] = stub.requests
+        assert (sent.method, sent.path) == ("POST", "/v1/embeddings")
+        assert sent.headers["authorization"] == f"Bearer {KEY}"
+        assert sent.json() == {"model": "text-embedding-3-small", "input": ["one", "two"], "dimensions": 1024}
+
+    @pytest.mark.parametrize("purpose", [DOCUMENT, QUERY])
+    def test_gemini_embedding_2_is_told_the_task_in_the_text(self, purpose: EmbeddingPurpose) -> None:
+        with provider_stub(Reply(body=gemini_answer((1.0, 0.0)))) as stub:
+            built(GeminiEmbeddings, stub.url, model="gemini-embedding-2").embed(["otters"], purpose)
+        [sent] = stub.requests
+        assert sent.path == "/v1beta/models/gemini-embedding-2:batchEmbedContents"
+        assert sent.headers["x-goog-api-key"] == KEY
+        said = "title: none | text: otters" if purpose is DOCUMENT else "task: search result | query: otters"
+        assert sent.json() == {
+            "requests": [
+                {
+                    "model": "models/gemini-embedding-2",
+                    "content": {"parts": [{"text": said}]},
+                    "embedContentConfig": {"outputDimensionality": 1024, "autoTruncate": False},
+                }
+            ]
+        }
+
+    @pytest.mark.parametrize(("purpose", "task"), [(DOCUMENT, "RETRIEVAL_DOCUMENT"), (QUERY, "RETRIEVAL_QUERY")])
+    def test_an_older_gemini_model_is_given_a_task_type(self, purpose: EmbeddingPurpose, task: str) -> None:
+        with provider_stub(Reply(body=gemini_answer((1.0, 0.0)))) as stub:
+            built(GeminiEmbeddings, stub.url, model="gemini-embedding-001").embed(["otters"], purpose)
+        [request] = stub.requests[0].json()["requests"]
+        assert request["content"] == {"parts": [{"text": "otters"}]}
+        assert request["embedContentConfig"] == {"outputDimensionality": 1024, "autoTruncate": False, "taskType": task}
+
+    def test_mistral_embed_is_not_asked_for_a_size_it_has_already(self) -> None:
+        with provider_stub(Reply(body=openai_answer((1.0, 0.0)))) as stub:
+            built(MistralEmbeddings, stub.url, model="mistral-embed").embed(["one"], QUERY)
+        assert stub.requests[0].path == "/v1/embeddings"
+        assert stub.bodies == [{"model": "mistral-embed", "input": ["one"]}]
+
+    def test_another_mistral_model_is_asked_for_1024(self) -> None:
+        with provider_stub(Reply(body=openai_answer((1.0, 0.0)))) as stub:
+            built(MistralEmbeddings, stub.url, model="codestral-embed-2505").embed(["one"], QUERY)
+        assert stub.bodies == [{"model": "codestral-embed-2505", "input": ["one"], "output_dimension": 1024}]
+
+    def test_a_server_of_openais_format_is_asked_at_its_root(self) -> None:
+        with provider_stub(Reply(body=openai_answer((1.0, 0.0)))) as stub:
+            built(CompatibleEmbeddings, stub.url + "/v1", model="bge-m3", api_key=None).embed(["one"], DOCUMENT)
+        [sent] = stub.requests
+        assert sent.path == "/v1/embeddings"
+        assert "authorization" not in sent.headers
+        assert sent.json() == {"model": "bge-m3", "input": ["one"], "dimensions": 1024}
+
+    @pytest.mark.parametrize("adapter", [OpenAIEmbeddings, GeminiEmbeddings, MistralEmbeddings, CompatibleEmbeddings])
+    def test_the_key_is_in_a_header_and_never_in_the_address(self, adapter: type[HttpEmbeddings]) -> None:
+        answer = gemini_answer((1.0,)) if adapter is GeminiEmbeddings else openai_answer((1.0,))
+        with provider_stub(Reply(body=answer)) as stub:
+            built(adapter, stub.url).embed(["one"], DOCUMENT)
+        assert KEY not in stub.requests[0].path
+
+
+class TestWhatEachProviderAnswers:
+    @pytest.mark.parametrize("adapter", [OpenAIEmbeddings, MistralEmbeddings, CompatibleEmbeddings])
+    def test_vectors_in_another_order_are_put_back_by_their_index(self, adapter: type[HttpEmbeddings]) -> None:
+        answer = openai_answer((1.0, 0.0), (0.0, 1.0), (0.5, 0.5))
+        answer["data"].reverse()
+        with provider_stub(Reply(body=answer)) as stub:
+            result = built(adapter, stub.url).embed(["a", "b", "c"], DOCUMENT)
+        assert result.vectors == ((1.0, 0.0), (0.0, 1.0), (0.5, 0.5))
+
+    def test_gemini_answers_in_the_order_of_the_requests(self) -> None:
+        with provider_stub(Reply(body=gemini_answer((1.0, 0.0), (0.0, 1.0), tokens=9))) as stub:
+            result = built(GeminiEmbeddings, stub.url, model="gemini-embedding-2").embed(["a", "b"], DOCUMENT)
+        assert result.vectors == ((1.0, 0.0), (0.0, 1.0))
+        assert (result.usage, result.provider, result.model) == (Usage(9), "gemini", "gemini-embedding-2")
+
+    def test_the_tokens_are_read_cached_ones_included(self) -> None:
+        usage = {"prompt_tokens": 12, "total_tokens": 12, "prompt_tokens_details": {"cached_tokens": 4}}
+        with provider_stub(Reply(body=openai_answer((1.0,), usage=usage))) as stub:
+            result = built(OpenAIEmbeddings, stub.url).embed(["a"], DOCUMENT)
+        assert result.usage == Usage(input_tokens=12, cached_input_tokens=4)
+
+    def test_a_server_that_reports_no_usage_reports_nothing(self) -> None:
+        answer = openai_answer((1.0,))
+        del answer["usage"]
+        with provider_stub(Reply(body=answer)) as stub:
+            assert built(CompatibleEmbeddings, stub.url).embed(["a"], DOCUMENT).usage == Usage()
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            [],  # one vector too few
+            [{"index": 0, "embedding": [1.0]}, {"index": 0, "embedding": [1.0]}],  # an index twice
+            [{"index": 1, "embedding": [1.0]}],  # an index past the texts
+            [{"index": 0, "embedding": "AAAA"}],  # base64 was not asked for
+            [{"index": 0, "embedding": [True]}],
+            [{"index": 0, "embedding": []}],
+            [{"embedding": [1.0]}],  # no index to put it back by
+        ],
+    )
+    def test_an_answer_that_is_not_one_vector_per_text_is_refused(self, data: list[Any]) -> None:
+        with provider_stub(Reply(body={"data": data})) as stub, pytest.raises(UnansweredError):
+            built(OpenAIEmbeddings, stub.url).embed(["a"], DOCUMENT)
+
+    def test_gemini_with_a_vector_too_few_is_refused(self) -> None:
+        with provider_stub(Reply(body=gemini_answer((1.0,)))) as stub, pytest.raises(UnansweredError):
+            built(GeminiEmbeddings, stub.url).embed(["a", "b"], DOCUMENT)
+
+
+class TestRetries:
+    @pytest.mark.parametrize("status", [429, 503])
+    def test_a_busy_provider_is_waited_for(self, status: int) -> None:
+        sleeps: list[float] = []
+        busy = Reply(status=status, body={"error": {"message": "slow down"}}, headers={"retry-after": "2"})
+        with provider_stub(busy, Reply(body=openai_answer((1.0,)))) as stub:
+            assert built(OpenAIEmbeddings, stub.url, sleeps=sleeps).embed(["a"], QUERY).vectors == ((1.0,),)
+        assert (len(stub.requests), sleeps) == (2, [2.0])
+
+    def test_a_read_timeout_is_retried_for_an_embedding_changes_nothing(self) -> None:
+        slow = Reply(chunks=[0.5, b"{}"])
+        with provider_stub(slow, Reply(body=openai_answer((1.0,)))) as stub:
+            adapter = built(OpenAIEmbeddings, stub.url, timeout_seconds=0.2)
+            assert adapter.embed(["a"], QUERY).vectors == ((1.0,),)
+        assert len(stub.requests) == 2
+
+    def test_a_connection_lost_in_the_answer_is_retried(self) -> None:
+        cut = Reply(body=openai_answer((1.0,)), truncated=True)
+        with provider_stub(cut, Reply(body=openai_answer((0.5,)))) as stub:
+            assert built(OpenAIEmbeddings, stub.url).embed(["a"], QUERY).vectors == ((0.5,),)
+        assert len(stub.requests) == 2
+
+    def test_after_two_retries_it_gives_up_as_an_unanswered_call(self) -> None:
+        with provider_stub(Reply(chunks=[0.5, b"{}"])) as stub:
+            adapter = built(OpenAIEmbeddings, stub.url, timeout_seconds=0.1)
+            with pytest.raises(UnansweredError):
+                adapter.embed(["a"], QUERY)
+        assert len(stub.requests) == 3
+
+    def test_a_server_that_cannot_be_reached_is_no_unanswered_call(self) -> None:
+        sleeps: list[float] = []
+        adapter = built(OpenAIEmbeddings, "http://127.0.0.1:1", sleeps=sleeps)
+        with pytest.raises(DependencyUnavailableError) as failure:
+            adapter.embed(["a"], QUERY)
+        assert not isinstance(failure.value, UnansweredError)
+        assert len(sleeps) == 2
+
+    def test_no_retry_waits_past_the_answer_timeout(self) -> None:
+        busy = Reply(status=429, body={}, headers={"retry-after": "60"})
+        with provider_stub(busy) as stub, pytest.raises(DependencyUnavailableError):
+            built(OpenAIEmbeddings, stub.url).embed(["a"], QUERY)
+        assert len(stub.requests) == 1
+
+    def test_a_redirect_is_not_followed(self) -> None:
+        moved = Reply(status=302, body={}, headers={"location": "http://127.0.0.1:1/"})
+        with provider_stub(moved) as stub, pytest.raises(ProviderRejectedError):
+            built(OpenAIEmbeddings, stub.url).embed(["a"], QUERY)
+        assert len(stub.requests) == 1
+
+
+class TestRefusals:
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "This model's maximum context length is 8192 tokens, however you requested 9000 tokens.",
+            "Invalid 'input[0]': maximum input length is 8192 tokens.",
+            "Too many tokens overall, split into more batches.",
+            "Input id 0 has 10000 tokens, exceeding max 8192 tokens.",
+        ],
+    )
+    def test_a_text_longer_than_the_model_reads(self, message: str) -> None:
+        refused = Reply(status=400, body={"error": {"message": message, "type": "invalid_request_error"}})
+        with provider_stub(refused) as stub, pytest.raises(ContextTooLongError):
+            built(OpenAIEmbeddings, stub.url).embed(["a"], DOCUMENT)
+        assert len(stub.requests) == 1
+
+    def test_a_key_the_provider_refuses(self, caplog: pytest.LogCaptureFixture) -> None:
+        refused = Reply(status=401, body={"error": {"message": "bad key " + KEY, "type": "authentication_error"}})
+        with provider_stub(refused) as stub, caplog.at_level(logging.WARNING), pytest.raises(ProviderRejectedError):
+            built(OpenAIEmbeddings, stub.url).embed(["the secret text"], DOCUMENT)
+        [record] = [r for r in caplog.records if r.message == "llm_call_failed"]
+        assert (record.provider, record.action, record.http_status) == ("openai", "embed", 401)
+        assert KEY not in caplog.text
+        assert "secret text" not in caplog.text
+
+    def test_a_used_up_quota_is_a_budget(self) -> None:
+        refused = Reply(status=429, body={"error": {"code": "insufficient_quota", "message": "quota"}})
+        with provider_stub(refused) as stub, pytest.raises(BudgetExceededError):
+            built(OpenAIEmbeddings, stub.url).embed(["a"], DOCUMENT)
+        assert len(stub.requests) == 1
+
+    def test_a_filtered_text_is_refused(self) -> None:
+        refused = Reply(status=400, body={"error": {"code": "content_filter", "message": "filtered"}})
+        with provider_stub(refused) as stub, pytest.raises(ProviderRejectedError, match="refused to embed"):
+            built(OpenAIEmbeddings, stub.url).embed(["a"], DOCUMENT)
+
+    @pytest.mark.parametrize("adapter", [OpenAIEmbeddings, CompatibleEmbeddings])
+    def test_a_dimensions_parameter_a_model_refuses_is_left_out_from_then_on(
+        self, adapter: type[HttpEmbeddings]
+    ) -> None:
+        def respond(sent: Recorded) -> Reply:
+            if "dimensions" in sent.json():
+                return Reply(status=400, body={"error": {"message": "This model does not support dimensions."}})
+            return Reply(body=openai_answer((1.0,)))
+
+        with provider_stub(respond) as stub:
+            model = built(adapter, stub.url, model="old-model")
+            assert model.embed(["a"], DOCUMENT).vectors == ((1.0,),)
+            model.embed(["b"], DOCUMENT)
+        assert ["dimensions" in body for body in stub.bodies] == [True, False, False]
+
+
+class TestBatchSizes:
+    def test_each_provider_says_how_much_goes_in_one_request(self) -> None:
+        sizes = {
+            adapter.name: (model.max_batch_texts, model.max_batch_characters)
+            for adapter in (OpenAIEmbeddings, GeminiEmbeddings, MistralEmbeddings, CompatibleEmbeddings)
+            for model in [built(adapter, "http://127.0.0.1:1")]
+        }
+        assert sizes == {
+            "openai": (2048, 250_000),
+            "gemini": (100, 1_000_000),
+            "mistral": (64, 16_000),
+            "openai_compatible": (32, 500_000),
+        }

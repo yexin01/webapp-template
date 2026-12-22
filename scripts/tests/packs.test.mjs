@@ -75,7 +75,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["sentry", ["errors"], "Error monitoring", "Sentry"],
       ["posthog", ["analytics"], "Product analytics", "PostHog"],
       ["resend", ["email"], "Transactional email", "Resend"],
-      ["llm", [], "LLM connectivity check", "Anthropic or OpenAI"],
+      ["llm", [], "Language models: text, tools, embeddings", "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["template", [], "Template tooling", "none"],
@@ -694,7 +694,7 @@ test("catalogue has a row per public pack, then the core line, and not the templ
   assert.equal(lines.length, PUBLIC.length + 1);
   for (const name of PUBLIC) assert.ok(row(name).startsWith(name), row(name));
   assert.match(row("stripe"), /^stripe\s+billing\s+Free and Pro subscriptions\s+Stripe\s+-\s+STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY$/);
-  assert.match(row("llm"), /^llm\s+-\s+LLM connectivity check\s+Anthropic or OpenAI\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
+  assert.match(row("llm"), /^llm\s+-\s+Language models: text, tools, embeddings\s+Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
   assert.match(row("mcp"), /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+-\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
   assert.match(row("assistant"), /\s+needs llm\s+None of its own/);
   assert.equal(lines.at(-1), "Always included: clerk, postgres, supabase, vercel");

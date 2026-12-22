@@ -1,5 +1,5 @@
 """What is asked before a call reaches the provider, which bills for it (LLM-17): in this order, the size of what is
-sent, a place among the calls in flight, and the caller's calls this minute."""
+sent, a place among the calls in flight, the caller's calls this minute, and the day's budgets."""
 
 from __future__ import annotations
 
@@ -26,7 +26,9 @@ class CallLimits:
         max_concurrent_calls: int | None = None,
         max_input_characters: int | None = None,
         max_output_tokens: int | None = None,
+        budgets: Callable[[Caller], None] | None = None,
     ) -> None:
+        self._budgets = budgets
         self._rate_limiter = rate_limiter
         self._per_minute = calls_per_user_per_minute
         self._places = threading.BoundedSemaphore(max_concurrent_calls) if max_concurrent_calls else None
@@ -36,7 +38,7 @@ class CallLimits:
     def bounded(self, request: ChatRequest) -> ChatRequest:
         """``request`` as it may be sent: refused if it is too long, and asking for no more than the most one answer
         may be."""
-        if self._max_input is not None and sum(map(len, _sent(request))) > self._max_input:
+        if self._max_input is not None and sent_characters(request) > self._max_input:
             raise ContextTooLongError()
         if self._max_output is None:
             return request
@@ -45,7 +47,7 @@ class CallLimits:
 
     def enter(self, caller: Caller) -> Callable[[], None]:
         """A place for one call of ``caller``, counted against their minute. Returns how to give the place back, which
-        is safe to call more than once; raises ``RateLimitedError``."""
+        is safe to call more than once; raises ``RateLimitedError``, or ``BudgetExceededError``."""
         places = self._places
         if places is not None and not places.acquire(blocking=False):
             raise RateLimitedError(retry_after_seconds=1)
@@ -53,7 +55,8 @@ class CallLimits:
         try:
             if self._rate_limiter is not None and self._per_minute is not None:
                 self._rate_limiter.hit(f"llm:calls:{caller.user_id}", self._per_minute, 60)
-            # The budgets of a day's tokens (LLM-15) are asked here: last, just before the provider.
+            if self._budgets is not None:  # the day's tokens (LLM-15): last, just before the provider
+                self._budgets(caller)
         except BaseException:
             release()
             raise
@@ -68,6 +71,11 @@ def _once(release: Callable[[], None]) -> Callable[[], None]:
             release()
 
     return give_back
+
+
+def sent_characters(request: ChatRequest) -> int:
+    """How long the request is in characters: what is bounded, and estimated from where a provider counts nothing."""
+    return sum(map(len, _sent(request)))
 
 
 def _sent(request: ChatRequest) -> Iterator[str]:

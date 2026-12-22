@@ -8,7 +8,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 - **Resend** transactional email <!-- pack:resend -->
 - **PostHog** analytics <!-- pack:posthog -->
 - **Sentry** error monitoring <!-- pack:sentry -->
-- a provider-agnostic **LLM** connectivity check <!-- pack:llm -->
+- **language models** of five providers: chat with tools and structured output, embeddings, and daily token budgets <!-- pack:llm -->
 
 It is secure by default: every API operation is authorized on the server, and tenants are isolated by the database as well as the application.
 Pro access is granted only from verified Stripe data. Subscriptions belong to individuals: a user's Pro plan covers their own actions in every workspace they belong to and is never shared ([ADR-0002](dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)). <!-- pack:stripe -->
@@ -54,7 +54,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `sentry` | `errors` | Error monitoring | Sentry | - | The Sentry adapters of the API and the web app, the build plugin and source maps, the instrumentation files, its settings and CSP origins | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` |
 | `posthog` | `analytics` | Product analytics | PostHog | - | The PostHog adapters, the browser SDK, its settings and CSP origins | `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST` |
 | `resend` | `email` | Transactional email | Resend | - | The email module: its port, the Resend adapter, the mock and the check | `RESEND_API_KEY`, `EMAIL_FROM` |
-| `llm` | | LLM connectivity check | Anthropic or OpenAI | - | The llm module and its dashboard card | `LLM_PROVIDER`, `LLM_API_KEY` |
+| `llm` | | Language models: text, tools, embeddings | Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server | - | The llm module: chat and embedding models behind one port, the tokens of each day with their budgets and tables, `GET /api/v1/llm/usage`, the `prune-llm-usage` job and its cron, the operators' check and its dashboard card, the usage panel and the guide | `LLM_PROVIDER`, `LLM_API_KEY` |
 | `mcp` | `agents` | Read-only access for AI agents | MCP with Clerk OAuth | - | The mcp module, Clerk access-token verification, and the agent tools of the modules and of the module generator | `MCP_ENABLED` (Clerk OAuth, no new account) |
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
 
@@ -162,7 +162,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `email`: transactional email <!-- pack:resend -->
   - `diagnostics`: the operators' integration report and checks
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
-  - `llm`: the LLM connectivity check <!-- pack:llm -->
+  - `llm`: language models, embeddings and token budgets <!-- pack:llm -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.
 - `scripts/`: the commands behind the `pnpm` scripts.

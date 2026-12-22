@@ -1,0 +1,224 @@
+"""Embeddings over plain HTTP, as each provider words them (LLM-14, ADR-0009 F4). Each adapter is its provider's
+chat adapter with one more method, so that the key's header, the address and what an error means are said once.
+
+- **Batches:** ``embed`` sends one batch. The service cuts a list into batches of at most ``max_batch_texts`` texts
+  and ``max_batch_characters`` characters; a text is never cut, and one longer than that goes alone.
+- **Retries** (LLM-03): at most two, within ``LLM_ANSWER_TIMEOUT_SECONDS``, each attempt waiting at most
+  ``LLM_TIMEOUT_SECONDS``. Unlike a chat call, an embedding computed twice changes nothing, so a request that timed
+  out or lost its connection after it left is sent again too. Never after a refusal.
+- **A size the model refuses to be asked for** is left out from then on, as for the parts of a chat request.
+
+From the providers' documentation (read 2026-12-22; not exercised against any account or server here):
+
+- OpenAI: ``POST /v1/embeddings``; ``input`` is 1 to 2,048 texts, each at most 8,192 tokens and 300,000 in all;
+  ``dimensions`` for text-embedding-3 and later; each ``data`` item carries its ``index``; ``usage.prompt_tokens``.
+- Gemini: ``POST /v1beta/models/{model}:batchEmbedContents`` with one ``requests`` entry per text and an
+  ``embedContentConfig`` (``outputDimensionality``, ``autoTruncate``, ``taskType``); ``embeddings`` come in the order
+  of the requests; ``usageMetadata.promptTokenCount``. gemini-embedding-2 (8,192 tokens a text) takes no
+  ``taskType``: the task is written into the text. gemini-embedding-001 (2,048 tokens) takes one, and is shut down
+  on 2028-05-14. No number of requests per call is documented for this method: 100 is what the older
+  ``batchEmbedText`` documents.
+- Mistral: ``POST /v1/embeddings``; ``output_dimension`` "when the feature is available"; ``mistral-embed`` returns
+  1,024 numbers and reads 8K tokens a text. No limit per request is documented; 16,000 characters stay under the
+  16,000 tokens that LangChain's client keeps a request to.
+- A server of OpenAI's format: Ollama and vLLM take the same request, with ``dimensions``; Hugging Face's TEI takes
+  32 texts in one request unless it is set up otherwise.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import httpx
+
+from app.kernel.errors import DependencyUnavailableError, DomainError, ProviderRejectedError
+from app.modules.llm.adapters.check import MAX_RETRIES
+from app.modules.llm.adapters.gemini import GeminiProvider
+from app.modules.llm.adapters.http import (
+    BrokenAnswerError,
+    Call,
+    HttpChatModel,
+    ProviderError,
+    Verdict,
+    _bounded,
+    _error_of_response,
+    _exception,
+    _NotSentError,
+)
+from app.modules.llm.adapters.mistral import MistralProvider
+from app.modules.llm.adapters.openai import OpenAIProvider
+from app.modules.llm.adapters.openai_compatible import OpenAICompatibleProvider
+from app.modules.llm.adapters.translate import as_dict, as_list, tokens
+from app.modules.llm.domain import (
+    EMBEDDING_DIMENSIONS,
+    EmbeddingPurpose,
+    Embeddings,
+    UnansweredError,
+    Usage,
+)
+
+_UNAVAILABLE = "The embedding model is temporarily unavailable. Try again."
+_FILTERED = "The provider refused to embed this text."
+# Ways of saying that a text, or a request, is too long, besides those the chat calls know.
+_TOO_LONG = ("maximum input length", "too many tokens", "exceeding max")
+
+
+class HttpEmbeddings(HttpChatModel):
+    """The call, its retries and the format of OpenAI's ``/embeddings``, which most servers share. A subclass comes
+    first in the bases of its provider's chat adapter, and says where its format differs."""
+
+    path = "/v1/embeddings"
+    max_batch_texts = 2048
+    max_batch_characters = 250_000
+
+    def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings:
+        deadline = time.monotonic() + self._answer_timeout
+        attempt = 0
+        while True:
+            call = self._embed_call(texts, purpose, without=self._refused)
+            response: httpx.Response | None = None
+            status: int | None = None
+            delay: float | None = None
+            failure: DomainError
+            try:
+                response = self._send(call, min(deadline, time.monotonic() + self._timeout))
+                status = response.status_code
+                if status == 200:
+                    data = _json_of(b"".join(_bounded(response, deadline)))
+                    return Embeddings(self._vectors(data, len(texts)), self._usage(data), self.provider, self.model)
+                error = _error_of_response(response)
+                verdict = self._verdict(error)
+                if "dimensions" in call.carries and _refuses_the_size(status, error, verdict):
+                    self._refused |= {"dimensions"}
+                    continue
+                if verdict in (Verdict.BUSY, Verdict.OVERLOADED):
+                    delay = self._retry_delay(response, error, attempt)
+                failure = ProviderRejectedError(_FILTERED) if verdict is Verdict.FILTERED else _exception(verdict)
+                error_type = error.identifier
+            except _NotSentError as exc:
+                delay, failure, error_type = self._backoff(attempt), DependencyUnavailableError(_UNAVAILABLE), str(exc)
+            except httpx.HTTPError as exc:  # sent, perhaps run: computing it again changes nothing
+                delay, failure, error_type = self._backoff(attempt), UnansweredError(_UNAVAILABLE), type(exc).__name__
+            except BrokenAnswerError as exc:
+                failure, error_type = UnansweredError(_UNAVAILABLE), str(exc)
+            finally:
+                if response is not None:
+                    response.close()
+            if delay is None or attempt == MAX_RETRIES or time.monotonic() + delay >= deadline:
+                self._log_failure("embed", status, error_type, response)
+                raise failure
+            self._sleep(delay)
+            attempt += 1
+
+    def _verdict(self, error: ProviderError) -> Verdict:
+        if error.status in (400, 422) and any(words in error.message.lower() for words in _TOO_LONG):
+            return Verdict.TOO_LONG
+        return super()._verdict(error)
+
+    # --------------------------------------------------------------------------------------- what a subclass words
+
+    def _embed_call(self, texts: Sequence[str], purpose: EmbeddingPurpose, *, without: frozenset[str]) -> Call:
+        body: dict[str, Any] = {"model": self.model, "input": list(texts)}
+        size = self._size_parameter()
+        if size and "dimensions" not in without:
+            body[size] = EMBEDDING_DIMENSIONS
+            return Call(self.path, body, frozenset({"dimensions"}))
+        return Call(self.path, body)
+
+    def _size_parameter(self) -> str:
+        """The name of the parameter that asks for a number of dimensions; empty to send none."""
+        return "dimensions"
+
+    def _vectors(self, data: Mapping[str, Any], count: int) -> tuple[tuple[float, ...], ...]:
+        """One vector for each of the ``count`` texts, put back in their order by the ``index`` each carries."""
+        placed: dict[int, tuple[float, ...]] = {}
+        for item in map(as_dict, as_list(data.get("data"))):
+            index = item.get("index")
+            if type(index) is not int or not 0 <= index < count or index in placed:
+                raise BrokenAnswerError("malformed")
+            placed[index] = _numbers(item.get("embedding"))
+        if len(placed) != count:
+            raise BrokenAnswerError("malformed")
+        return tuple(placed[index] for index in range(count))
+
+    def _usage(self, data: Mapping[str, Any]) -> Usage:
+        usage = as_dict(data.get("usage"))
+        cached = tokens(as_dict(usage.get("prompt_tokens_details")).get("cached_tokens"))
+        sent = tokens(usage.get("prompt_tokens")) or tokens(usage.get("total_tokens"))
+        return Usage(input_tokens=sent, cached_input_tokens=cached)
+
+
+class OpenAIEmbeddings(HttpEmbeddings, OpenAIProvider):
+    pass
+
+
+class MistralEmbeddings(HttpEmbeddings, MistralProvider):
+    max_batch_texts = 64
+    max_batch_characters = 16_000
+
+    def _size_parameter(self) -> str:
+        return "" if self.model.startswith("mistral-embed") else "output_dimension"
+
+
+class CompatibleEmbeddings(HttpEmbeddings, OpenAICompatibleProvider):
+    path = "/embeddings"  # the base URL is the API's root, as for its chat calls
+    max_batch_texts = 32
+    max_batch_characters = 500_000
+
+
+class GeminiEmbeddings(HttpEmbeddings, GeminiProvider):
+    max_batch_texts = 100
+    max_batch_characters = 1_000_000
+
+    def _embed_call(self, texts: Sequence[str], purpose: EmbeddingPurpose, *, without: frozenset[str]) -> Call:
+        document = purpose is EmbeddingPurpose.DOCUMENT
+        config: dict[str, Any] = {"autoTruncate": False}  # a text too long is refused, never cut in silence
+        if "dimensions" not in without:
+            config = {"outputDimensionality": EMBEDDING_DIMENSIONS, **config}
+        if "gemini-embedding-2" in self.model:  # no task type: the task is part of the text
+            word = "title: none | text: " if document else "task: search result | query: "
+            texts = [word + text for text in texts]
+        else:
+            config["taskType"] = "RETRIEVAL_DOCUMENT" if document else "RETRIEVAL_QUERY"
+        requests = [
+            {"model": f"models/{self.model}", "content": {"parts": [{"text": text}]}, "embedContentConfig": config}
+            for text in texts
+        ]
+        carries = frozenset() if "dimensions" in without else frozenset({"dimensions"})
+        return Call(f"/v1beta/models/{self.model}:batchEmbedContents", {"requests": requests}, carries)
+
+    def _vectors(self, data: Mapping[str, Any], count: int) -> tuple[tuple[float, ...], ...]:
+        embeddings = as_list(data.get("embeddings"))
+        if len(embeddings) != count:
+            raise BrokenAnswerError("malformed")
+        return tuple(_numbers(as_dict(item).get("values")) for item in embeddings)
+
+    def _usage(self, data: Mapping[str, Any]) -> Usage:
+        return Usage(input_tokens=tokens(as_dict(data.get("usageMetadata")).get("promptTokenCount")))
+
+
+def _refuses_the_size(status: int, error: ProviderError, verdict: Verdict) -> bool:
+    return (
+        status in (400, 422) and verdict is Verdict.REJECTED and "dimension" in f"{error.param} {error.message}".lower()
+    )
+
+
+def _json_of(body: bytes) -> dict[str, Any]:
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError) as exc:
+        raise BrokenAnswerError("malformed") from exc
+    return as_dict(data)
+
+
+def _numbers(value: Any) -> tuple[float, ...]:
+    """A vector as numbers. NaN and infinity pass: the service refuses what has no length."""
+    if not isinstance(value, list) or not value or not all(type(number) in (int, float) for number in value):
+        raise BrokenAnswerError("malformed")
+    try:
+        return tuple(map(float, value))
+    except OverflowError as exc:
+        raise BrokenAnswerError("malformed") from exc
