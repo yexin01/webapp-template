@@ -21,11 +21,20 @@ from typing import Any
 import httpx
 
 from app.modules.llm.adapters.chat_completions import ChatCompletionsModel
+from app.modules.llm.adapters.errors import ProviderError, Verdict
 from app.modules.llm.adapters.http import BrokenAnswerError, read_bounded
 from app.modules.llm.adapters.translate import as_dict, as_list, as_str
 from app.modules.llm.domain import Message
 
 _MAX_LIST_BYTES = 4 * 1024 * 1024
+# OpenRouter names what went wrong in ``error.metadata.error_type``, "the field to rely on" (its errors page, read
+# 2026-12-22).
+_TYPES = {
+    "context_length_exceeded": Verdict.TOO_LONG,
+    "content_policy_violation": Verdict.FILTERED,
+    "refusal": Verdict.FILTERED,
+    "rate_limit_exceeded": Verdict.BUSY,
+}
 
 
 class OpenAICompatibleProvider(ChatCompletionsModel):
@@ -45,6 +54,17 @@ class OpenAICompatibleProvider(ChatCompletionsModel):
     def _own_content(self, message: Message) -> Any:
         kept = as_dict(super()._own_content(message))
         return kept.get("content") if kept.get("server") == self._server else None
+
+    def _verdict(self, error: ProviderError) -> Verdict:
+        said = as_dict(error.metadata)
+        if typed := _TYPES.get(as_str(said.get("error_type"))):
+            return typed
+        limit = as_str(said.get("limit_source"))
+        if limit.endswith("in_flight_budget"):  # what calls in flight hold of a budget: it comes back
+            return Verdict.BUSY
+        if limit.endswith(("_budget", "_limit")):  # a budget of the key, the workspace or a guardrail is spent
+            return Verdict.QUOTA
+        return super()._verdict(error)
 
     def _path(self) -> str:
         return f"/models/{self._model}"

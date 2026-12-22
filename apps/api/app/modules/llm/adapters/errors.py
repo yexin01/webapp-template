@@ -127,6 +127,8 @@ class ProviderError:
     param: str = ""
     message: str = ""
     details: Any = None
+    metadata: Any = None  # OpenRouter's ``error.metadata``; only codes are read from it
+    unfinished: bool = False  # the model did not generate what was asked (Groq's ``failed_generation``)
 
     @property
     def identifier(self) -> str:
@@ -154,6 +156,8 @@ def provider_error(status: int | None, body: Any) -> ProviderError:
         param=_text(error.get("param")) or listed or named,
         message="\n".join(part for part in (message, described) if part),
         details=error.get("details"),
+        metadata=error.get("metadata"),
+        unfinished="failed_generation" in error,
     )
 
 
@@ -188,6 +192,8 @@ def verdict_of(error: ProviderError) -> Verdict:
     """What ``error`` means, by what the providers have in common. An adapter adds its provider's own signs."""
     status, said = error.status, _said(error.message)
     refusal = status in (400, 422, None)
+    if error.unfinished:  # a fault of the generation, under a status that would blame the request
+        return Verdict.UNAVAILABLE
     if status == 402 or error.code in _QUOTA_CODES or error.kind in _QUOTA_CODES:
         return Verdict.QUOTA
     if (

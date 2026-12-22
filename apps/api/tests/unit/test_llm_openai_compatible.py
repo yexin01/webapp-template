@@ -7,9 +7,10 @@ from typing import Any
 
 import pytest
 
-from app.kernel.errors import DependencyUnavailableError
+from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, ProviderRejectedError
 from app.modules.llm.domain import (
     ChatRequest,
+    ContextTooLongError,
     Message,
     Role,
     StopReason,
@@ -384,3 +385,66 @@ def test_telling_streamed_calls_apart_grows_no_faster_than_their_number(call: An
     result, seconds = streamed(*({"tool_calls": [call(n)]} for n in range(PIECES)))
     assert seconds < 1.0
     assert len({c.id for c in result.tool_calls}) == PIECES
+
+
+def test_streamed_reasoning_details_go_back_with_the_tool_result() -> None:
+    """LLM-16: OpenRouter signs a model's reasoning, and a Gemini model refuses a tool result whose call comes back
+    without it (OpenRouter's page on reasoning, read 2026-12-22)."""
+    first = {"type": "reasoning.text", "text": "Look it up.", "index": 0}
+    second = {"type": "reasoning.encrypted", "data": "c2lnbmF0dXJl", "index": 1}
+    call = {"index": 0, "id": "a", "function": {"name": "weather", "arguments": "{}"}}
+    chunks = [
+        chunk({"reasoning_details": [first]}),
+        chunk({"reasoning_details": [second]}),
+        chunk({"tool_calls": [call]}),
+        chunk({}, "tool_calls"),
+        sse("[DONE]"),
+    ]
+    with provider_stub(Reply(chunks=chunks), COMPATIBLE.reply(Answer(text="Rain."), stream=True)) as stub:
+        model = COMPATIBLE.model(stub.url)
+        *_, asked = model.stream(ChatRequest((Message.user("x"),), tools=TOOLS))
+        history = (Message.user("x"), asked.result.message, Message(Role.USER, (ToolResult("a", "weather", "rain"),)))
+        list(model.stream(ChatRequest(history, tools=TOOLS)))
+    assert stub.bodies[1]["messages"][1]["reasoning_details"] == [first, second]
+
+
+def refused(status: int, **error: Any) -> Reply:
+    return Reply(status=status, body={"error": {"message": "Provider returned error", "code": status, **error}})
+
+
+@pytest.mark.parametrize(
+    ("status", "metadata", "raised"),
+    [
+        (400, {"error_type": "context_length_exceeded"}, ContextTooLongError),
+        (403, {"limit_source": "workspace_budget"}, BudgetExceededError),
+        (403, {"limit_source": "key_limit"}, BudgetExceededError),
+        (429, {"error_type": "rate_limit_exceeded"}, DependencyUnavailableError),
+        (402, {"limit_source": "openrouter_in_flight_budget"}, DependencyUnavailableError),
+        (403, {"limit_source": "something_else"}, ProviderRejectedError),
+        (403, {"error_type": ["not a text"]}, ProviderRejectedError),
+    ],
+)
+def test_openrouters_codes_say_what_went_wrong(status: int, metadata: dict[str, Any], raised: type[Exception]) -> None:
+    """LLM-02: ``error.metadata`` is read before the general rules."""
+    replies = [refused(status, metadata=metadata)] * 3
+    with provider_stub(*replies) as stub, pytest.raises(raised):
+        COMPATIBLE.model(stub.url).complete(ASK)
+
+
+@pytest.mark.parametrize("error_type", ["content_policy_violation", "refusal"])
+def test_openrouters_filter_is_an_answer(error_type: str) -> None:
+    with provider_stub(refused(403, metadata={"error_type": error_type})) as stub:
+        result = COMPATIBLE.model(stub.url).complete(ASK)
+    assert (result.stop_reason, result.text) == (StopReason.REFUSAL, "")
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+def test_a_generation_the_model_failed_is_not_a_setup_error(stream: bool, caplog: pytest.LogCaptureFixture) -> None:
+    """LLM-02: Groq answers a tool call its model could not write with a ``400``. Nothing here sends it again."""
+    failed = refused(400, type="invalid_request_error", failed_generation="the-model's-own-words")
+    with provider_stub(failed) as stub:
+        model = COMPATIBLE.model(stub.url)
+        with pytest.raises(DependencyUnavailableError):
+            list(model.stream(ASK)) if stream else model.complete(ASK)
+    assert len(stub.requests) == 1
+    assert "the-model's-own-words" not in caplog.text + str([record.__dict__ for record in caplog.records])

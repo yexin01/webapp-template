@@ -263,6 +263,9 @@ class ChatCompletionsModel(HttpChatModel):
             for name in _PIECES:
                 if piece := as_str(delta.get(name)):
                     grown.add(message, name, piece)
+            # OpenRouter's reasoning, signed, comes as a list in pieces; a model may refuse a tool result without it.
+            if details := as_list(delta.get("reasoning_details")):
+                message.setdefault("reasoning_details", []).extend(details)
             for call in map(as_dict, as_list(delta.get("tool_calls"))):
                 last_call = _add_call(calls, call, last_call, named_again, grown)
             finish = as_str(choice.get("finish_reason")) or finish
