@@ -392,6 +392,30 @@ Go-live is a sequence of steps that need your accounts. Do them in this order; t
 **[YOU D19]** If the app sends webhooks, set `OUTGOING_WEBHOOKS_MODE=live` and `OUTGOING_WEBHOOKS_SIGNING_KEY` in the Production scope. Keep the key: a new one changes every endpoint's secret. A failed delivery is tried again only by `drain-outbox`, which the shipped `vercel.json` runs once a day, and one not arrived in 72 hours is given up: run it every minute if your plan allows ([operations.md](operations.md#scheduled-jobs)). That matters for a receiver that never fails, too: one that needs more than a second to answer loses most of a burst at the daily drain, given up unsent. If the app sends none, set `OUTGOING_WEBHOOKS_MODE=disabled`.
 
 <!-- pack:outgoing-webhooks:end -->
+<!-- pack:files:start -->
+### File store production
+
+**[YOU D20]** If the app takes uploads, give Production a private bucket of its own, a key for it and a CORS rule that names the production origin, as in [set up a store](features/files.md#set-up-a-store). Set `FILES_MODE=live`, the `FILES_S3_*` variables and `NEXT_PUBLIC_FILES_ORIGIN` in the Production scope, and redeploy: the mode and the origin are fixed at build time. Else set `FILES_MODE=disabled`.
+
+<!-- pack:files:end -->
+<!-- pack:llm:start -->
+### Language model production
+
+**[YOU D21]** If the app calls a model, create a key for Production, with a spending limit where the provider has one, and set `LLM_MODE=live`, `LLM_PROVIDER`, `LLM_API_KEY` and the model in the Production scope ([settings](features/llm.md#settings)); the day's budgets count tokens, not money ([limits and cost](features/llm.md#limits-and-cost)). Else set `LLM_MODE=disabled`.
+
+<!-- pack:llm:end -->
+<!-- pack:websearch:start -->
+### Web search production
+
+**[YOU D22]** If the app searches the web, create a key for Production at the provider, with a spending limit where it has one, and set `WEBSEARCH_MODE=live`, `WEBSEARCH_PROVIDER` and `WEBSEARCH_API_KEY` in the Production scope ([settings](features/websearch.md#settings)). Else set `WEBSEARCH_MODE=disabled`.
+
+<!-- pack:websearch:end -->
+<!-- pack:scrape:start -->
+### Web page reading production
+
+**[YOU D23]** If the app reads web pages, set `SCRAPE_MODE=live` in the Production scope, and `SCRAPE_USER_AGENT` to your product's name; for pages drawn by JavaScript, also `SCRAPE_PROVIDER=firecrawl` and a Firecrawl key for Production with a spending limit ([settings](features/scrape.md#settings)). Else set `SCRAPE_MODE=disabled`.
+
+<!-- pack:scrape:end -->
 ### Live verification
 
 After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=true` temporarily, run these, turn diagnostics off again, and record the result as `live` evidence:
@@ -416,6 +440,8 @@ Only the owner can give these; an agent never does them on its own initiative.
 3. **[YOU A3]** Commands that change a provider account or a hosted database:
    `pnpm check:setup --send-test-events`, `E2E_SANDBOX=1 pnpm test:e2e` (it creates a user in your Clerk development instance),
    `pnpm setup:stripe`, `pnpm test:stripe-sandbox`, <!-- pack:stripe -->
+   `pnpm check:setup` with `FILES_MODE=sandbox` (it writes and deletes an object), <!-- pack:files -->
+   `pnpm check:setup` with `WEBSEARCH_MODE=sandbox` (it spends a search), <!-- pack:websearch -->
    `pnpm verify:sandbox` (it runs the sandbox suites), `pnpm db:migrate --allow-remote`, `pnpm db:api-login --allow-remote`, and the Database migrate workflow.
 4. **[YOU A4]** A production release: deploying or promoting to production, and approving the production migration run.
 5. **[YOU A5]** Live verification in production ([above](#live-verification)).
