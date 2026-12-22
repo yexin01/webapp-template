@@ -5,6 +5,7 @@ stub on the loopback address (``mocked``)."""
 from __future__ import annotations
 
 import logging
+import subprocess
 import threading
 from collections.abc import Callable
 from contextlib import suppress
@@ -572,6 +573,29 @@ def test_an_extraction_that_keeps_failing_is_retried_and_then_marked_failed(
     h.clock.advance(seconds=3_600)
     run_job(h, "drain-outbox")
     assert status_of(h, alice, file["id"]) == ("failed", "processing_failed")
+    assert events(h, "files.file_ready") == []
+
+
+def test_where_no_child_can_be_started_the_file_waits_and_is_then_marked_failed(
+    new_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """FILE-06, T-31: nothing is parsed in the API's process. The outbox tries again, and the last attempt says
+    processing_failed."""
+    h = new_harness(settings_overrides={"outbox_max_attempts": 2})
+    alice = h.login("user_alice")
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise OSError("fork not permitted")
+
+    monkeypatch.setattr(subprocess, "run", refuse)
+    file = put_file(h, alice)
+    assert status_of(h, alice, file["id"]) == ("processing", None)
+    assert logged(caplog) >= {"files_extraction_no_child", "outbox_handler_retry"}
+    assert "outbox_handler_failed" not in logged(caplog)
+    h.clock.advance(seconds=3_600)
+    run_job(h, "drain-outbox")
+    assert status_of(h, alice, file["id"]) == ("failed", "processing_failed")
+    assert count(h, "file_parts") == 0
     assert events(h, "files.file_ready") == []
 
 

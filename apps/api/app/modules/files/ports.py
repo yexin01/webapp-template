@@ -36,6 +36,15 @@ class ObjectTooLargeError(Exception):
     """The object is larger than what the caller reads."""
 
 
+class ExtractionError(Exception):
+    """The file's text could not be read this time: the outbox tries again."""
+
+
+class ExtractionPostponedError(ExtractionError):
+    """Nothing of the file was the reason: the process that reads it could not be started, or was stopped. The outbox
+    tries again, with a warning rather than an error."""
+
+
 class FileStore(Protocol):
     """An object store. Every method may raise ``DependencyUnavailableError`` (the store cannot be reached or did not
     answer in time) or ``ProviderRejectedError`` (it refuses the keys or the request); neither names a key, an
@@ -179,5 +188,5 @@ class FileRepository(Protocol):
 
 class Extractor(Protocol):
     def extract(self, data: bytes, declared_type: str) -> Extraction:
-        """The text of ``data``, or why there is none. Raises only when the extraction could not run."""
+        """The text of ``data``, or why there is none. Raises ``ExtractionError`` when the extraction could not run."""
         ...

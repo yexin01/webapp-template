@@ -59,6 +59,7 @@ from app.modules.files.domain import (
     unreadable,
 )
 from app.modules.files.ports import (
+    ExtractionPostponedError,
     Extractor,
     FileRepository,
     FileStore,
@@ -279,8 +280,9 @@ class FileService:
 
     def extract(self, delivered: Delivered[FileUploaded]) -> None:
         """Outbox handler: read the file's text (FILE-06). Delivered again, or late, it changes nothing: only a file
-        that is being processed is finished. A store that is down or slow (``RetryLaterError``) or a child process
-        that fails is retried by the outbox; on its last attempt the file is marked ``processing_failed``."""
+        that is being processed is finished. A store that is down or slow, a child process that cannot be started or
+        is stopped (``RetryLaterError``), or one that fails is retried by the outbox; on its last attempt the file is
+        marked ``processing_failed``."""
         file_id = delivered.event.file_id
         with self._tx.as_system() as t:
             if not t.repo.begin_processing(file_id):
@@ -301,6 +303,8 @@ class FileService:
             if delivered.attempts < self._limits.outbox_max_attempts:
                 if isinstance(error, DependencyUnavailableError):
                     raise RetryLaterError("the file store did not answer") from None
+                if isinstance(error, ExtractionPostponedError):
+                    raise RetryLaterError(str(error)) from None
                 raise
             logger.error(
                 "files_extraction_gave_up", extra={"file_id": str(file_id), "error_type": type(error).__name__}

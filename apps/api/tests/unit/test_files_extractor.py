@@ -1,9 +1,12 @@
-"""Extraction in a process of its own (FILE-06, T-31): killed on time, without the API's environment, and in the
-handler, with one warning, where no process can be started."""
+"""Extraction in a process of its own (FILE-06, T-31): killed on time, without the API's environment, and never in the
+API's process: where no child can be started, or one is stopped from outside, nothing is read and the outbox tries
+again."""
 
 from __future__ import annotations
 
+import errno
 import logging
+import signal
 import subprocess
 import sys
 from typing import Any
@@ -12,8 +15,9 @@ import pytest
 
 from app.modules.files.adapters import extractor as runner
 from app.modules.files.adapters.extraction import extract
-from app.modules.files.adapters.extractor import ChildProcessExtractor, ExtractionError
+from app.modules.files.adapters.extractor import ChildProcessExtractor
 from app.modules.files.domain import DOCX, FileCode, FileStatus
+from app.modules.files.ports import ExtractionError, ExtractionPostponedError
 from tests.files_documents import docx, paragraph
 
 DOCUMENT = docx(paragraph("From a child", "Heading1") + paragraph("Grüße — ✓"))
@@ -62,18 +66,32 @@ def test_a_child_that_fails_otherwise_raises_without_its_output(
     assert failed.value.__cause__ is None
 
 
-def test_without_child_processes_it_runs_in_the_handler_and_says_so_once(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    "error",
+    [OSError(errno.EAGAIN, "no process"), OSError(errno.ENOMEM, "no memory"), PermissionError("fork not permitted")],
+    ids=["no process left", "no memory left", "not permitted"],
+)
+def test_where_no_child_can_be_started_nothing_is_read_and_a_warning_says_so(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: OSError
 ) -> None:
+    """A file from outside is never parsed in the API's process, which has its settings and no bound on time or
+    memory."""
+
     def refuse(*args: Any, **kwargs: Any) -> None:
-        raise OSError("fork not permitted")
+        raise error
 
     monkeypatch.setattr(runner.subprocess, "run", refuse)
-    reader = ChildProcessExtractor(timeout_seconds=60)
-    with caplog.at_level(logging.WARNING):
-        assert reader.extract(DOCUMENT, DOCX) == extract(DOCUMENT, DOCX)
-        assert reader.extract(DOCUMENT, DOCX).status is FileStatus.READY
-    assert [r.message for r in caplog.records] == ["files_extraction_in_process"]
+    with caplog.at_level(logging.WARNING), pytest.raises(ExtractionPostponedError):
+        ChildProcessExtractor(timeout_seconds=60).extract(DOCUMENT, DOCX)
+    assert [r.message for r in caplog.records] == ["files_extraction_no_child"]
+
+
+@pytest.mark.parametrize("stopped_by", [signal.SIGTERM, signal.SIGINT], ids=["SIGTERM", "SIGINT"])
+def test_a_child_stopped_from_outside_is_tried_again(monkeypatch: pytest.MonkeyPatch, stopped_by: int) -> None:
+    """A shutdown ends the child too: that says nothing about the file."""
+    monkeypatch.setattr(runner.subprocess, "run", fake_run(-stopped_by))
+    with pytest.raises(ExtractionPostponedError):
+        ChildProcessExtractor(timeout_seconds=60).extract(DOCUMENT, DOCX)
 
 
 def test_the_child_gets_no_setting_or_secret_of_the_api(monkeypatch: pytest.MonkeyPatch) -> None:
