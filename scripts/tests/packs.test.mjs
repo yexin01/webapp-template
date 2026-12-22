@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "mcp", "assistant"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "mcp", "websearch", "assistant"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -77,6 +77,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["resend", ["email"], "Transactional email", "Resend"],
       ["llm", [], "LLM connectivity check", "Anthropic or OpenAI"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
+      ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["template", [], "Template tooling", "none"],
     ],
@@ -90,6 +91,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "RESEND_API_KEY, EMAIL_FROM",
       "LLM_PROVIDER, LLM_API_KEY",
       "MCP_ENABLED (Clerk OAuth, no new account)",
+      "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
       "",
     ],
@@ -250,6 +252,43 @@ test("llm's identifiers match its module, settings, names and providers, and nev
     ".claude/settings.local.json",
   ]) {
     assert.doesNotMatch(miss, llm, miss);
+  }
+});
+
+test("websearch's identifiers match its module, settings, tool and providers, and never another search", () => {
+  const websearch = PACKS.find((p) => p.name === "websearch").identifiers;
+  for (const hit of [
+    "WEBSEARCH_MODE=mock",
+    "from app.modules.websearch.module import WebSearchModule, build_websearch",
+    'import { WebSearchPanel } from "@/features/websearch";',
+    '{ href: "/web-search", label: "Web search" }',
+    '"web_search"',
+    "class MockSearch:",
+    "WEBSEARCH_PROVIDER=tavily",
+    "class TavilySearch(HttpSearchEngine):",
+    "https://api.tavily.com/search",
+    "Brave Search",
+    'WEBSEARCH_PROVIDER: "brave"',
+    "class BraveSearch(HttpSearchEngine):",
+    "https://api.search.brave.com/res/v1/web/search",
+    "Tavily, Brave or Exa",
+    "class ExaSearch(HttpSearchEngine):",
+    "https://api.exa.ai/search",
+    "--selection no-websearch",
+  ]) {
+    assert.match(hit, websearch, hit);
+  }
+  for (const miss of [
+    "const params = useSearchParams();",
+    "full-text search over the projects",
+    "Search the documents",
+    "an exact example",
+    "const hexa = 1;",
+    "research and bravery",
+    '"https://app.exa\\tmple.com/api"',
+    "https://exa mple.com/",
+  ]) {
+    assert.doesNotMatch(miss, websearch, miss);
   }
 });
 
@@ -696,6 +735,7 @@ test("catalogue has a row per public pack, then the core line, and not the templ
   assert.match(row("stripe"), /^stripe\s+billing\s+Free and Pro subscriptions\s+Stripe\s+-\s+STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY$/);
   assert.match(row("llm"), /^llm\s+-\s+LLM connectivity check\s+Anthropic or OpenAI\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
   assert.match(row("mcp"), /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+-\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
+  assert.match(row("websearch"), /^websearch\s+search, web-search\s+Search the web\s+Tavily, Brave or Exa\s+-\s+WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY$/);
   assert.match(row("assistant"), /\s+needs llm\s+None of its own/);
   assert.equal(lines.at(-1), "Always included: clerk, postgres, supabase, vercel");
   assert.doesNotMatch(catalogue(), /template/i);

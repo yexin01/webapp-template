@@ -287,8 +287,8 @@ export const PACKS = [
     edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["WEBSEARCH_MODE"] }],
     // The pack's own names, in any spelling, and its providers by name. Never "search" or "search the web" alone, which
     // other features and the specification's prose use.
-    identifiers:
-      /[Ww]eb[ _-]?[Ss]earch|WEBSEARCH|WEB_SEARCH|\bMockSearch\b|[Tt]avily|TAVILY|\bBrave\b|\bbrave\.com\b|BraveSearch|\bExa\b|\bexa\.ai\b|ExaSearch|["'`](?:brave|exa)["'`]/,
+    // "exa" but not the first half of a broken "exa mple", which tests of addresses write.
+    identifiers: /web[ _-]?search|tavily|\bbrave(?:search)?\b|\bexa(?:search)?\b(?![\s\\]t?mple)|\bMockSearch\b/i,
   }),
   pack({
     name: "assistant",
