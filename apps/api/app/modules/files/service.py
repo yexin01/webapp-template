@@ -122,7 +122,10 @@ class FileService:
         clock: Clock,
         limits: FileLimits,
         notifier: Notifier,
+        *,
+        available: bool = True,
     ) -> None:
+        self._available = available
         self._tx = tx
         self._store = store
         self._extractor = extractor
@@ -130,6 +133,11 @@ class FileService:
         self._clock = clock
         self._limits = limits
         self._notifier = notifier
+
+    @property
+    def available(self) -> bool:
+        """Whether a store is configured. Without one (``FILES_MODE=disabled``) no byte is uploaded or downloaded."""
+        return self._available
 
     # -- Reading -------------------------------------------------------------------------------------------------
 

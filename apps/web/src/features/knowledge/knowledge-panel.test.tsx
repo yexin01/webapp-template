@@ -97,6 +97,7 @@ const filePage = (items: Schemas["FileOut"][], next: string | null = null): Sche
   items,
   next_cursor: next,
   can: { create: true, delete: true },
+  available: true,
 });
 
 const rejected = (field: string, message: string) =>

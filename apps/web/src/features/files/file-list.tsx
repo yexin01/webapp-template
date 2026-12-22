@@ -41,10 +41,13 @@ export type FileRowActions = {
 export function FileRow({
   orgId,
   file,
+  stored,
   actions,
 }: {
   orgId: string | null;
   file: Schemas["FileOut"];
+  /** Whether there is a store to download from. */
+  stored: boolean;
   actions: FileRowActions;
 }) {
   const api = useApi();
@@ -88,7 +91,7 @@ export function FileRow({
             Show text
           </button>
         )}
-        {downloadable(file) && (
+        {stored && downloadable(file) && (
           <button
             id={`${id}-download`}
             type="button"

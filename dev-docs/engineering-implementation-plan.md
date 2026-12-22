@@ -1128,7 +1128,7 @@ Generation and embeddings (DEC-017). LLM-02, LLM-03, LLM-07, LLM-08 and LLM-09 h
 
 ### 10.5 Files (the `files` pack, DEC-017)
 
-- **FILE-01** Files are kept in a store behind the port `FileStore`: any S3-compatible one, or, in `mock`, a local folder behind a signed route that exists in no other mode. `FILES_MODE` follows ENV-02.
+- **FILE-01** Files are kept in a store behind the port `FileStore`: any S3-compatible one, or, in `mock`, a local folder behind a signed route that exists in no other mode. `FILES_MODE` follows ENV-02. With `disabled`, the list of files says that there is no store (`available`), and the page offers no upload.
 - **FILE-02** The bytes go from the browser straight to the store, by a signed address that expires and that fixes the size and the media type. In `sandbox` and `live` no file passes through the API as a request body: the platform limits one to 4.5 MB.
 - **FILE-03** Only what was checked is used. Completing an upload compares the object with what was declared and copies exactly that object to its final key, so an address that is still valid cannot change the file afterwards. Completing twice is one completion.
 - **FILE-04** A file belongs to a user or to an organization, under forced row-level security as a project does (DB-06). `file:read`, `file:create` and `file:delete` decide. Object keys are made of identifiers, never of names.

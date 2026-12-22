@@ -226,7 +226,13 @@ describe("the conversations", () => {
   it("says what to set when there is no model, and takes no message", async () => {
     api.listConversations.mockResolvedValue(conversations([], { available: false }));
     await renderPanel();
-    expect(await screen.findByText(/No language model is configured/)).toHaveTextContent("LLM_MODE=mock");
+    // The words the other pages use for it, for whoever reads them: what is wrong, then who sets what.
+    const words =
+      "No language model is set up, so nothing can be asked. Whoever runs this app sets LLM_MODE to mock, or to " +
+      "sandbox or live with LLM_PROVIDER, LLM_API_KEY and LLM_MODEL.";
+    expect(
+      await screen.findByText((_, node) => node?.tagName === "P" && node.textContent === words),
+    ).toBeInTheDocument();
     expect(box()).toBeDisabled();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   });
@@ -421,6 +427,43 @@ describe("an answer that does not end well", () => {
     // The API had kept the message: what it stored is shown, once, and it is asked no more.
     expect(within(thread()).getAllByRole("listitem")).toHaveLength(2);
     expect(api.listMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it("says who has to fix a refusal of the provider, and offers no Try again", async () => {
+    await renderPanel();
+    const run = await ask("Hello");
+    await run.refuse(new ApiError(503, "NOT_CONFIGURED", "The language model refused the request.", "req_1"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The language model refused the request. Whoever runs this app sets LLM_MODE to mock",
+    );
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(box()).toHaveValue("Hello");
+  });
+
+  it("offers no Try again for an answer the provider refused to give, now or when it is read later", async () => {
+    await renderPanel();
+    const run = await ask("Hello");
+    await run.emit(started(run), { type: "failed", code: "NOT_CONFIGURED", message: "Refused." });
+    expect(within(thread()).getByText("Refused.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("says of a stored answer that was refused who has to act", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Titled")]));
+    api.listMessages.mockResolvedValue(
+      messages([
+        said("a1", "assistant", "", { status: "failed", error_code: "NOT_CONFIGURED" }),
+        said("u1", "user", "Hello"),
+      ]),
+    );
+    await renderPanel();
+    expect(
+      await within(thread()).findByText(
+        "No language model is configured, or the provider refused the request. Whoever runs this app has to set " +
+          "that right.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("shows an answer whose stream ends with nothing as interrupted", async () => {

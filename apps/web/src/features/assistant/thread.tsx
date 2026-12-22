@@ -185,11 +185,14 @@ const MessageView = memo(function MessageView({
       {message.status === "complete" && message.error_code === "max_tokens" && (
         <p className="muted">The answer was cut: it reached the longest length allowed.</p>
       )}
-      {(message.status === "failed" || message.status === "cancelled") && onRetry && (
-        <button type="button" className="button button-small" onClick={onRetry}>
-          Try again
-        </button>
-      )}
+      {/* What the provider refused of the server, it refuses again. */}
+      {(message.status === "failed" || message.status === "cancelled") &&
+        message.error_code !== "NOT_CONFIGURED" &&
+        onRetry && (
+          <button type="button" className="button button-small" onClick={onRetry}>
+            Try again
+          </button>
+        )}
     </li>
   );
 });

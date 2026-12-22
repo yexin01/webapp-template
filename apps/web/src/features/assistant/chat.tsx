@@ -19,16 +19,25 @@ import { useThread } from "./use-thread";
 /** How long pieces of text are collected before they are shown: an answer of thousands of pieces stays smooth. */
 const TEXT_PAUSE_MS = 50;
 
-const NO_MODEL =
-  "No language model is configured, so nothing can be asked yet. Set LLM_MODE=mock to try the assistant without " +
-  "an account, or LLM_MODE=sandbox (live in production) with LLM_PROVIDER, LLM_API_KEY and LLM_MODEL, then " +
-  "restart the API.";
-
 /** The stylesheet puts the chat under the list of conversations at this width (assistant.module.css). */
 const STACKED = "(max-width: 44rem)";
 
 /** The person asked for this conversation: `count` says how often, `from` is the button when a key pressed it. */
 export type Arrival = { count: number; from: HTMLElement | null };
+
+/**
+ * What the page says when there is no language model, or the provider refuses the server's: what is wrong, then who
+ * sets what. The words the knowledge base's page uses (FE-10).
+ */
+function NoModel({ said, role }: { said: string; role?: "alert" }) {
+  return (
+    <p className="notice notice-warning" role={role}>
+      {said} Whoever runs this app sets <code>LLM_MODE</code> to <code>mock</code>, or to <code>sandbox</code>{" "}
+      or <code>live</code> with <code>LLM_PROVIDER</code>, <code>LLM_API_KEY</code> and <code>LLM_MODEL</code>
+      .
+    </p>
+  );
+}
 
 /** Where a reader goes on in a chat: Try again of one that did not load, the box, or else what was said. */
 function goOn(failed: HTMLElement | null, box: HTMLTextAreaElement | null, chat: HTMLElement | null) {
@@ -351,7 +360,7 @@ export function Chat({
 
   return (
     <div ref={chat} className={`stack ${styles.chat}`}>
-      {available === false && <p className="notice notice-warning">{NO_MODEL}</p>}
+      {available === false && <NoModel said="No language model is set up, so nothing can be asked." />}
       {thread.error ? (
         <ErrorState
           ref={loadFailure}
@@ -404,7 +413,12 @@ export function Chat({
           }}
         />
       ) : null}
-      {failure ? <ErrorState error={failure.error} onRetry={failure.again ? sendDraft : undefined} /> : null}
+      {/* A provider that refuses the server's key or request refuses it again: no Try again. */}
+      {failure && hasCode(failure.error, "NOT_CONFIGURED") ? (
+        <NoModel said={presentError(failure.error).message} role="alert" />
+      ) : failure ? (
+        <ErrorState error={failure.error} onRetry={failure.again ? sendDraft : undefined} />
+      ) : null}
       {/* By the box it speaks of; there before it says anything, so that what it says is read out. */}
       <div className={notice ? "notice" : "visually-hidden"} role="status">
         {notice}

@@ -54,7 +54,7 @@ const listing = (
   items: FileOut[],
   nextCursor: string | null = null,
   can: Schemas["FileCapabilities"] = mayAll,
-): Schemas["FilePage"] => ({ items, next_cursor: nextCursor, can });
+): Schemas["FilePage"] => ({ items, next_cursor: nextCursor, can, available: true });
 
 /** What the API answers to a declaration: the row, and where its bytes go. */
 function declared(id: string, name: string, expiresInMs = 600_000): Schemas["CreatedFile"] {
@@ -840,6 +840,39 @@ describe("download and delete (FILE-07)", () => {
     vi.mocked(window.confirm).mockReturnValue(false);
     await userEvent.click(buttons[1]!);
     expect(window.confirm).toHaveBeenLastCalledWith(expect.stringContaining("(2.5 MB, added "));
+  });
+});
+
+describe("a deployment with no file store (FILES_MODE=disabled)", () => {
+  const off = (items: FileOut[]) => ({ ...listing(items), available: false });
+  const words =
+    "Files are turned off, so nothing can be uploaded or downloaded. Whoever runs this app sets FILES_MODE to " +
+    "mock, or to sandbox or live with FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID and " +
+    "FILES_S3_SECRET_ACCESS_KEY.";
+  const notice = () => screen.getByText((_, node) => node?.tagName === "P" && node.textContent === words);
+
+  it("says so where files would be added, and offers no upload", async () => {
+    api.listFiles.mockResolvedValue(off([]));
+    const { container } = await renderPanel();
+    expect(notice()).toBeInTheDocument();
+    expect(container.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.queryByTestId("drop-zone")).toBeNull();
+    expect(screen.queryByText("Add your first file above.")).toBeNull();
+  });
+
+  it("keeps what is stored listed, with its text and Delete, and offers no download", async () => {
+    api.listFiles.mockResolvedValue(off([fileOut("f1", "a.txt")]));
+    await renderPanel();
+    expect(screen.getByRole("button", { name: "Show text a.txt" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete a.txt" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download a.txt" })).toBeNull();
+  });
+
+  it("says nothing of it where there is a store", async () => {
+    api.listFiles.mockResolvedValue(listing([fileOut("f1", "a.txt")]));
+    await renderPanel();
+    expect(screen.queryByText(/Files are turned off/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Download a.txt" })).toBeInTheDocument();
   });
 });
 

@@ -820,6 +820,11 @@
       },
       "FilePage": {
         "properties": {
+          "available": {
+            "description": "Whether a file store is configured: without one, no file is uploaded or downloaded.",
+            "title": "Available",
+            "type": "boolean"
+          },
           "can": {
             "$ref": "#/components/schemas/FileCapabilities"
           },
@@ -845,7 +850,8 @@
         "required": [
           "items",
           "next_cursor",
-          "can"
+          "can",
+          "available"
         ],
         "title": "FilePage",
         "type": "object"

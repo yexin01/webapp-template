@@ -300,6 +300,7 @@ const folder = (items: Schemas["FileOut"][], next: string | null = null): Schema
   items,
   next_cursor: next,
   can: { create: true, delete: true },
+  available: true,
 });
 
 // pack:files:end
@@ -911,7 +912,7 @@ describe("assistant", () => {
       async () => {
         api.listConversations.mockResolvedValue(conversations([], null, false));
         const { container } = render(<AssistantPanel />);
-        await screen.findByText(/No language model is configured/);
+        await screen.findByText(/No language model is set up/);
         return container;
       },
     ],
@@ -1241,6 +1242,15 @@ describe("files panel", () => {
         api.listFiles.mockResolvedValue(folder([]));
         const { container } = render(<FilesPanel />);
         await screen.findByText("No files yet");
+        return container;
+      },
+    ],
+    [
+      "no file store",
+      async () => {
+        api.listFiles.mockResolvedValue({ ...folder([stored("f1", "notes.txt")]), available: false });
+        const { container } = render(<FilesPanel />);
+        await screen.findByText("notes.txt");
         return container;
       },
     ],
