@@ -14,7 +14,7 @@ from app.kernel.wiring import Contribution, Kernel, Subscription, pick
 from app.modules.billing.adapters.fakes import InMemoryBillingProvider
 from app.modules.billing.adapters.repository import PgBillingRepository
 from app.modules.billing.adapters.stripe import StripeBillingProvider, StripeWebhookVerifier
-from app.modules.billing.domain import EntitlementChanged, PlanKey, PriceCatalog
+from app.modules.billing.domain import PLAN_CHANGED_NOTICE, EntitlementChanged, PlanKey, PriceCatalog
 from app.modules.billing.ports import BillingProvider, BillingWebhookVerifier
 from app.modules.billing.probe import BillingProbe
 from app.modules.billing.routes import build_action_router, build_read_router, build_webhook_router
@@ -63,6 +63,7 @@ def build_billing(
         urls=BillingUrls(core.app_base_url.rstrip("/")),
         clock=kernel.clock,
         analytics=kernel.analytics,
+        notifier=kernel.notifier,
         rate_limiter=kernel.rate_limiter,
         checkouts_per_hour=settings.checkouts_per_user_per_hour,
         portal_sessions_per_hour=settings.portal_sessions_per_user_per_hour,
@@ -75,8 +76,10 @@ def build_billing(
         cancel_on_user_deleted=cancels_on_user_deleted(settings),
     )
 
+    contribution.notice_kinds += [PLAN_CHANGED_NOTICE]
     contribution.subscriptions += [
         Subscription(EntitlementChanged, "billing.analytics", service.capture_entitlement_change),
+        Subscription(EntitlementChanged, "billing.notify_plan_change", service.notify_plan_change),
         Subscription(UserDeleted, "billing.end_deleted_users_subscription", service.end_deleted_users_subscription),
     ]
     contribution.jobs.append(

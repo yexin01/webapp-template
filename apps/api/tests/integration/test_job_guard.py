@@ -267,6 +267,7 @@ def test_the_shipped_jobs_answer_through_the_guard(cron: Harness) -> None:
         "drain-outbox",
         "prune-expired",
         "prune-llm-usage",  # pack:llm
+        "prune-notifications",  # pack:notifications
         "reconcile-billing",  # pack:stripe
         "reconcile-memberships",
     ]

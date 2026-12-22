@@ -346,6 +346,13 @@ try {
     const own = uv(["pytest", "-q", "-p", "no:cacheprovider", "-rfEs", "--require-db", `tests/integration/test_${name}.py`], `API tests of ${name}`, noSandbox);
     ownTests(`API tests of ${name}`, "pytest", own, perModule, failures);
   }
+  // pack:assistant:start
+  const perTool = (inCopy("scripts/templates/module/test_model_tools.py.tmpl").match(/^def test_/gm) ?? []).length;
+  for (const [name] of modules) {
+    const own = uv(["pytest", "-q", "-p", "no:cacheprovider", "-rfEs", "--require-db", `tests/integration/test_${name}_model_tools.py`], `API tool tests of ${name}`, noSandbox);
+    ownTests(`API tool tests of ${name}`, "pytest", own, perTool, failures);
+  }
+  // pack:assistant:end
 
   runIn(dir, "apps/web", "node_modules/.bin/tsc", ["--noEmit"], "web typecheck", failures);
   runIn(dir, "apps/web", "node_modules/.bin/eslint", [".", "--max-warnings=0"], "web lint", failures);

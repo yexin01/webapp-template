@@ -23,6 +23,7 @@ from app.kernel.infrastructure.db import REQUEST_THREADS
 from app.kernel.infrastructure.posthog import PostHogSettings, posthog_problems  # pack:posthog
 from app.kernel.infrastructure.reservations import Reservation
 from app.kernel.infrastructure.sentry import SentrySettings, sentry_problems  # pack:sentry
+from app.modules.assistant.settings import AssistantSettings, assistant_reservations  # pack:assistant
 from app.modules.billing.settings import BillingSettings, billing_problems, billing_reservations  # pack:stripe
 from app.modules.diagnostics.settings import DiagnosticsSettings
 from app.modules.email.settings import EmailSettings, email_problems, email_reservations  # pack:resend
@@ -30,6 +31,12 @@ from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET
 from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
 from app.modules.mcp.settings import McpSettings, mcp_problems  # pack:mcp
+from app.modules.scrape.settings import ScrapeSettings, scrape_problems, scrape_reservations  # pack:scrape
+from app.modules.websearch.settings import (  # pack:websearch
+    WebSearchSettings,  # pack:websearch
+    websearch_problems,  # pack:websearch
+    websearch_reservations,  # pack:websearch
+)  # pack:websearch
 
 # The fewest request threads that must stay free for threads waiting for a database connection.
 MIN_WAITER_PLACES = 8
@@ -43,6 +50,9 @@ class Settings(
     BillingSettings,  # pack:stripe
     EmailSettings,  # pack:resend
     LLMSettings,  # pack:llm
+    WebSearchSettings,  # pack:websearch
+    ScrapeSettings,  # pack:scrape
+    AssistantSettings,  # pack:assistant
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
 ):
@@ -57,6 +67,8 @@ class Settings(
             *billing_problems(self, self),  # pack:stripe
             *email_problems(self, self),  # pack:resend
             *llm_problems(self, self),  # pack:llm
+            *websearch_problems(self, self),  # pack:websearch
+            *scrape_problems(self, self),  # pack:scrape
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
             *thread_budget_problems(self),
         ]
@@ -76,6 +88,9 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *billing_reservations(s, s),  # pack:stripe
         *identity_reservations(s),
         *email_reservations(s),  # pack:resend
+        *websearch_reservations(s),  # pack:websearch
+        *scrape_reservations(s),  # pack:scrape
+        *assistant_reservations(s),  # pack:assistant
     ]
 
 

@@ -42,6 +42,8 @@ STATUS_EXEMPTIONS: dict[Pair, str] = {}
 PLATFORM_STATUSES = {413, 500}
 PROBLEM = "#/components/schemas/Problem"
 PROBLEM_MEDIA_TYPE = "application/problem+json"
+# A stream of server-sent events: the document's schema is that of the JSON in each event's ``data:``.
+EVENT_STREAM = "text/event-stream"
 
 VALIDATING = {"$ref", "type", "properties", "required", "additionalProperties", "items", "enum", "const", "anyOf"}
 STRING_RULES = {"format", "minLength", "maxLength"}
@@ -254,11 +256,33 @@ class Contract:
         media = record.content_type.split(";")[0].strip().lower()
         if media not in content:
             return [f"sent as {media or 'no content type'}, the document declares {', '.join(sorted(content))}"]
+        if media == EVENT_STREAM:
+            return self._event_problems(content[media]["schema"], record.body)
         try:
             body = json.loads(record.body)
         except ValueError:
             return ["the body is not JSON"]
         return validate(content[media]["schema"], body, self.document)
+
+    def _event_problems(self, schema: dict[str, Any], body: bytes) -> list[str]:
+        problems: list[str] = []
+        number = 0
+        for block in body.decode("utf-8", "replace").split("\n\n"):
+            # Lines end with "\n": the separators str.splitlines also knows are ordinary characters in an event.
+            lines = [line for line in block.split("\n") if line and not line.startswith(":")]
+            if not lines:
+                continue
+            number += 1
+            if not all(line.startswith("data:") for line in lines):
+                problems.append(f"event {number}: a line that is neither data nor a comment")
+                continue
+            try:
+                data = json.loads("\n".join(line.removeprefix("data:").removeprefix(" ") for line in lines))
+            except ValueError:
+                problems.append(f"event {number}: its data is not JSON")
+                continue
+            problems += validate(schema, data, self.document, f"event {number}")
+        return problems if number else ["the stream holds no event"]
 
     def check(self, records: list[Record]) -> list[str]:
         """Every distinct problem of ``records``, with how many responses had it."""

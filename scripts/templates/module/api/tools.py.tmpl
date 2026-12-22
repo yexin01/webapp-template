@@ -1,0 +1,54 @@
+"""What the __module__ module offers to the assistant."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, Field
+
+from app.kernel.http.schemas import StrictInput
+from app.kernel.model_tools import ModelTool
+from app.kernel.tenancy import TenantContext
+from app.modules.__module__.domain import __ENTITY___READ
+from app.modules.__module__.service import __Module__Service
+
+
+class List__Module__(StrictInput):
+    limit: int = Field(default=20, ge=1, le=50, description="How many __label__ to return, newest first.")
+
+
+class Listed__Entity__(BaseModel):
+    id: UUID
+    name: str
+    created_at: datetime
+
+
+class Listed__Module__(BaseModel):
+    items: list[Listed__Entity__]
+    has_more: bool
+
+
+def build_model_tools(service: __Module__Service) -> list[ModelTool]:
+    def list_items(ctx: TenantContext, args: List__Module__) -> Listed__Module__:
+        # One more than asked for, so that the answer can say whether there are others.
+        found = service.list(ctx, args.limit + 1, None)
+        listed = [Listed__Entity__(id=i.id, name=i.name, created_at=i.created_at) for i in found[: args.limit]]
+        return Listed__Module__(items=listed, has_more=len(found) > args.limit)
+
+    return [
+        ModelTool(
+            name="list___module__",
+            label="Read the __label__",
+            description=(
+                "The __label__ of the current workspace, "
+                "newest first, with their names and creation times."
+            ),
+            input=List__Module__,
+            requirement=__ENTITY___READ,
+            run=list_items,
+            # Another member may have written a name. What this tool returns repeats none of its arguments, and a tool
+            # you write here must not either: the assistant may open an address that a result contains (AST-05).
+            untrusted=True,
+        )
+    ]

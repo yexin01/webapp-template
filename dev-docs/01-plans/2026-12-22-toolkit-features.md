@@ -60,6 +60,7 @@ Also: read web pages with the gstack `/browse` skill (find them with WebSearch);
 - Errors are the kernel's `DomainError` family; a new code also needs `API_PRESENTERS` in `apps/web/src/lib/api/errors.ts`.
 - Text from outside (a page's title, a search result, a file's text or name, what a model wrote) goes through `app/kernel/text.py` before it is stored, shown or given to a model: `one_line(text, limit)` for titles, extracts and names, `visible(text)` for longer text. No module has a table of invisible characters of its own. A name a user types, which is refused and not cleaned, keeps its own rule.
 - An address from outside (a result's link, a page's link, one a user or a model gives) goes through `web_address(text, base=None)` of `app/kernel/web_address.py` before it is stored, compared, shown or requested, and a host alone through `canonical_host`: one ASCII form, or `None`. No module parses or cleans addresses by rules of its own.
+- Work on text from outside grows no faster than the text, because no deadline is checked inside one search or one slice. A pattern begins a match only where a run begins (`(?<!\\)(\\*)\|`) or gives nothing back (`[.!?]++`); a search that found nothing is not repeated for every mark; nothing joins or slices the whole again for each piece. A test runs the function on its largest input made of one character repeated, of a mark that never ends, and of combining marks, and asserts its CPU time (`time.thread_time`).
 - A chain of outbox handlers waits for no schedule: a handler records the event of the next step (`with store.as_system() as t: t.record(...)`), and the same pass after the response handles it under the same request ID. A retry waits for `drain-outbox`, which the feature's page says, with the advice to run it every minute.
 - A tool for the assistant only reads, and never repeats an argument in its result or its errors ("nothing found", never "nothing found for …"): what a page made the model write must not come back as something that a result showed. A test of the tool proves it.
 - Style: comments say why, in full sentences, as the code around them does. Line length 120.
@@ -333,3 +334,49 @@ Then everything the pack touches and `docs/features/assistant.md`, with a recipe
 **Edge cases, each with a test:** design §12's list, against a real server on a loopback address as in Task 5; the test vector of the Standard Webhooks specification.
 
 **Requirement IDs:** HOOK-01 to HOOK-08 (§10.9), T-34.
+
+### Task 14: the packs together
+
+**Goal:** an app that keeps several packs is one product: what one feature finishes, another tells, and a coding agent finds out how to combine them.
+
+**Read first:** design §2, §3, §11 and §12; `app/kernel/notices.py` and `app/kernel/public_events.py`; `docs/features/notifications.md` ("From a module of your own"), `docs/features/outgoing-webhooks.md` (how a module offers an event); `app/modules/billing/` (the one module that sends a notice so far); `app/modules/files/service.py`, `app/modules/rag/service/ingestion.py`; `docs/architecture.md`, "Packs".
+
+**Build**
+
+1. **Notices** (NTF-02), without a marker of the `notifications` pack, since the port is core. `files`: `files.file_failed`, "A file could not be read". `rag`: `rag.document_ready`, "A document can be searched", and `rag.document_failed`, "A document could not be added". A file that was read is not told: it takes seconds, and its page shows it. Each notice goes to the person who asked for the work (who uploaded the file; the document's `requested_by`), names the file or the document, says the reason in the words of its page, and links to the page. It is sent by an outbox handler of an event of its own, recorded in the transaction that changes the state, so that a crash between the two loses neither; such a type is the worker's alone (`WORKER_EVENT_TYPES`). The key is the event's ID. Embedding a ready document again (`reindex-knowledge`) tells nobody when it succeeds.
+2. **Public events** (HOOK-02), inside the markers of `outgoing-webhooks`: `file.ready`, `file.failed`, `file.deleted`, `knowledge.document_ready`, `knowledge.document_failed`. IDs only, and the code of a failure. An organization's go to its endpoints, a user's own to theirs.
+3. **`UsagePanel`** on `/assistant` and `/knowledge`: a user sees the day's tokens where they spend them. It appears without moving what is on the page, and is read again after an answer has ended.
+4. **The whole way, as one test:** `apps/api/tests/integration/test_packs_together.py`, owned by every pack it needs, with the mocks of the providers: a file is uploaded to an organization, read, added to the knowledge base and embedded; its member asks the assistant, which calls `search_knowledge` and answers from the passage; the member finds the notice, the organization's endpoint is sent `knowledge.document_ready`, signed; the tokens are counted to the member; and a member of another organization finds none of it: no file, no passage, no conversation, no notice, no delivery.
+5. **`docs/features/recipes.md`** (template-only, linked from `docs/features/README.md` and `llms.txt`): how to combine features, for a coding agent. For each: what the user gets, the `--with` that keeps it, what is wired already, what is left to write, and how to test it. At least: chat with your documents; an assistant that searches the web and reads pages; web pages in a knowledge base; and one worked example with all its code, "tell me when this page changes" (a module with a job, `ScrapeService`, a notice), run in a scratch copy as the notifications guide's recipe was.
+6. **The first screen of `README.md`:** what the toolkit has, by feature, each with its guide, so that a person or an agent who opens the repository sees in ten seconds that "a chat with an AI agent", "search in documents", "web search", "reading a page", "uploads", "notifications" and "webhooks" are there to take. The lines of a pack carry its marker.
+
+**Edge cases, each with a test:** a document that fails, is tried again and fails again (two notices, since each is an event of its own); a handler that runs twice (one); a document or a file deleted between the event and its handler (no notice); the person who asked has left the organization, or their account is deleted (no notice, and no error); a name of 200 characters, or with characters that reorder text; `rag` in an app without `notifications` and without `outgoing-webhooks`.
+
+**Requirement IDs:** NTF-02, HOOK-02, and the ones of the packs it touches; no new ones.
+
+**Done when:** the checks of the Global Constraints pass for `files` and `rag`, and every selection that keeps some of these packs and not the others composes (`node scripts/check-packs.mjs`; `pnpm test:compose` for `no-notifications` and `no-outgoing-webhooks`).
+
+### Task 15: slow work has places of its own
+
+Added on 2026-12-22, after the review of Task 13 showed that a few endpoints which accept a webhook and never answer hold every place of the pass after a response, so that no event of any module is handled meanwhile. Reading a file (up to a minute) and embedding a document hold the same places.
+
+**Goal:** an event whose handler waits for someone else's server, or works for seconds, never holds back an event of another module.
+
+**Read first:** `app/kernel/application/outbox.py`, `app/kernel/http/request_scope.py` (`run_pass`, `AfterResponseDispatch`), `claim_outbox` in `app/kernel/infrastructure/store.py`, `app/kernel/events.py` (`EventHandlers`), `app/kernel/wiring.py` (`Subscription`), and their tests `test_outbox_*.py`; ARCH-15; ADR-0009, F6 item 5; `docs/architecture.md`, "Domain events and the outbox".
+
+**Build**
+
+1. `Subscription(event, name, handler, slow=False)`. `slow=True` says that the handler waits for a system that is not ours or a user's, or works for seconds. A type with a slow handler is slow as a whole, because an event is claimed as a whole. A type nobody subscribes to is not slow. A slow handler holds no database connection while it waits.
+2. **The pass after a response** has two parts, each on places and threads of its own per event loop, and one deadline over both (60 s, as now):
+   - the first, on the places there are today (`DATABASE_WORKER_POOL_MAX_SIZE - 1`): the request's own events that are not slow, whatever time they take, what follows from them, and then what others left, never a slow event;
+   - the second, on `SLOW_PLACES = 4`: the slow events of the request and those the first part's handlers recorded, what follows from them (slow or not: a chain goes on where it is), and then the slow events that others left. It starts none after the deadline, not even the request's own.
+   A request without events of one kind takes no place for it. A part that finds no free place within the wait there is today is left to others, and that does not stop the other part.
+3. **`drain-outbox`** takes a slow event only when no other is due: at each step first the untried and the retries that are not slow, then the slow ones, each kind in the order there is today. One budget over all.
+4. Whatever counts on the number of dispatches at once is checked and corrected (`app/kernel/infrastructure/posthog.py` names one in a comment; readiness and the rate limits count on a free worker connection).
+5. ARCH-15 and its §21 row, ADR-0009 F6 item 5, `docs/architecture.md` (what is slow, how a module says so, what it may count on), `docs/operations.md` ("Outbox": which events wait for which), `docs/limitations.md` if something is left.
+
+**Edge cases, each with a test:** a slow handler that hangs on every slow place while other requests' events go on; all places of the first part taken, and a slow event still handled; a chain from a quick event over a slow one to a quick one, in one pass; a request that records five slow events when the first takes the whole budget; a job's response after which a hundred slow events are recorded; a retry that is not slow against a slow event nobody has tried; an event left by another request, of each kind; 10,000 slow events waiting, and what a claim of the first kind then costs (the plan and the time).
+
+**Requirement IDs:** ARCH-15.
+
+**Done when:** the existing tests of the outbox pass with their meaning unchanged, and the checks of the Global Constraints pass. The packs mark their own handlers when they merge this.

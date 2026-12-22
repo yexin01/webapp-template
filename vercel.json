@@ -46,6 +46,10 @@
       "schedule": "45 4 * * *"
     },
     {
+      "path": "/api/v1/jobs/prune-notifications",
+      "schedule": "30 4 * * *"
+    },
+    {
       "path": "/api/v1/jobs/reconcile-billing",
       "schedule": "0 4 * * *"
     },

@@ -729,7 +729,10 @@ test("a lock that appears while it is being read is read whole: the reader never
   churner.on("error", (error) => failures.push(error));
   try {
     const seen = { free: 0, held: 0, recordless: 0 };
-    for (const end = Date.now() + 700; Date.now() < end && failures.length === 0; ) {
+    // for a while, and on a busy machine for as long as it takes the two to meet
+    const start = Date.now();
+    const enough = () => Date.now() - start > (seen.free > 0 && seen.held > 0 ? 700 : 20_000);
+    while (!enough() && failures.length === 0) {
       for (let i = 0; i < 500; i++) {
         const holder = readLock({ home, name: "heavy" });
         if (holder === null) seen.free++;

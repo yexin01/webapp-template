@@ -18,6 +18,8 @@ Each integration has a mode in `.env`:
 | `BILLING_MODE` | `mock`, `sandbox` | `mock`, `sandbox` | `live` | <!-- pack:stripe -->
 | `EMAIL_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:resend -->
 | `LLM_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:llm -->
+| `WEBSEARCH_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:websearch -->
+| `SCRAPE_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:scrape -->
 | `ANALYTICS_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:posthog -->
 | `ERROR_REPORTING_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:sentry -->
 
@@ -42,6 +44,8 @@ Status in this repository on 2026-12-11. Nothing has been run against a real pro
 | PostHog | Event allowlist, property scrubbing, pending-event buffer, flush after the response, wire contents (`test_posthog_analytics.py`, `test_telemetry_wire.py`, `apps/web/src/lib/analytics*.test.*`). Real delivery | `mocked`. Delivery `NOT RUN` | `pnpm check:setup --send-test-events` | <!-- pack:posthog -->
 | Sentry | Scrubbing, tags, throttle, flush, trace sampling, wire contents (`test_sentry_tracing.py`, `test_sentry_scrubbing.py`, `test_sentry_flush.py`, `test_telemetry_wire.py`, `apps/web/src/sentry-*.test.ts`, `src/lib/sentry-*.test.ts`). Real delivery and source-map upload | `mocked`. Delivery and upload `NOT RUN` | `pnpm check:setup --send-test-events`; a build with the three Sentry build variables | <!-- pack:sentry -->
 | LLM provider | Adapter and limits against loopback stubs. Real model-metadata call | `mocked`. Call `NOT RUN` | `pnpm check:setup` (read only) | <!-- pack:llm -->
+| Web search (Tavily, Brave, Exa) | The adapters' requests, answers and refusals against stubs, the mock, the limits, the cleaning of results and the privacy of the query (`apps/api/tests/unit/test_websearch_adapters.py`, `test_websearch_domain.py`, `tests/integration/test_websearch_routes.py`). A real search | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (one search, with `WEBSEARCH_MODE=sandbox`) | <!-- pack:websearch -->
+| Web page reading: the API's own fetcher, Firecrawl | `PublicHttp` against HTTP and TLS servers on the loopback address; the converter, `robots.txt` and sitemaps; the Firecrawl adapter's requests, retries and refusals against a stub (`apps/api/tests/unit/test_public_http.py`, `test_scrape_*.py`). A real page and a real Firecrawl read | `mocked` and `local`. Real requests `NOT RUN` | `SCRAPE_MODE=sandbox`, then read a page on `/scrape`; with Firecrawl, `pnpm check:setup` checks the key | <!-- pack:scrape -->
 | Resend | Settings, message limits, the sandbox recipient rule, the adapter's requests, retries and refusals against a stub transport, the mock, and the check (`apps/api/tests/unit/test_email.py`, `tests/integration/test_email_check.py`). A real domain read and send | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (reads the domain), then `pnpm check:setup --send-test-events` (one email to `delivered@resend.dev`) | <!-- pack:resend -->
 | Vercel | Packaging and routing of the root `vercel.json` with the pinned CLI, no deployment (`pnpm test:vercel-build`) | `local`. The platform: `NOT VERIFIED` | A preview deployment you authorize ([deployment.md](deployment.md#verify-the-first-preview)) |
 
@@ -69,6 +73,8 @@ After filling in `.env` and running `pnpm dev`, sign in and open `/integrations`
 | Stripe | Retrieves both Pro prices and checks they are active, recurring monthly and yearly, in one currency, in the right mode, and on the product `STRIPE_PRODUCT_PRO` (it names the product of a price that is on another one). Lists one page of subscriptions and fails (`permission_denied`) when the key may not read them: every synchronization would fail. It does not test write access to Subscriptions, which ending a deleted user's subscription needs; its PASS text says so. Reads the Customer Portal configuration and fails (`portal_mismatch`) when it does not match [what the template expects](#stripe) | None | <!-- pack:stripe -->
 | Resend | Reads the account's domains and fails when the domain of `EMAIL_FROM` is missing (`domain_missing`), not verified (`domain_not_verified`), not allowed to send (`sending_disabled`), or `resend.dev` (`testing_domain`). A key with sending access only cannot read them, and the result says so. Then sends one email to `delivered@resend.dev` and shows Resend's ID of it | One email to Resend's test inbox: it reaches no person and counts toward the quota. `pnpm check:setup` sends it only with `--send-test-events` | <!-- pack:resend -->
 | LLM provider | Retrieves the model's metadata (no tokens generated) | None; counts toward the LLM check limits | <!-- pack:llm -->
+| Web search | Searches for the word `example` and shows that the provider accepted the key | One search of your provider's plan, counted against the application's limits | <!-- pack:websearch -->
+| Web pages | With Firecrawl, asks for the account's credits, which fails on a refused key. With the API's own fetcher there is no account to check: Skipped. No page is read | None | <!-- pack:scrape -->
 | PostHog | Sends the allowlisted event `integration_test_sent` and flushes it | One event in your project | <!-- pack:posthog -->
 | Sentry | Sends a synthetic `IntegrationTestError` and flushes it | One issue in your project | <!-- pack:sentry -->
 
@@ -226,6 +232,7 @@ The template creates customers, Checkout sessions and portal sessions. It never 
 
 - Checkout and portal sessions are created by the API.
 - Pro is granted only from Stripe's data, read by the API: after a signature-verified webhook, by reconciliation, or by a re-read the signed-in user's own request triggers (`POST /api/v1/billing/sync`: the success page asks once after 3 s, the billing page after returning from the portal, and after a refused checkout). Duplicate, delayed and out-of-order events converge on the same state.
+- **A change of plan** is recorded as `billing.entitlement_changed` when a synchronization leaves another plan than the one the rows gave when they were last stored (`app.subscriptions.synced_at`). Nothing happens at the date a cancellation is scheduled for, so that change is recorded at the first synchronization after it, once: Stripe's `customer.subscription.deleted` in the usual case. Its subscribers are the analytics event `plan_changed` and, where the app keeps them, the user's notice in the app, which is not sent when the plan has changed again before delivery. A lapse that no synchronization saw before the user bought again records nothing (the plan is Pro before and after), and neither does a reconciliation run that finds no divergence, since it stores no subscription.
 - The redirect alone never grants Pro.
 - If a webhook was missed, run `pnpm billing:reconcile` (dry run), then `pnpm billing:reconcile --apply` ([operations.md](operations.md#reading-a-reconciliation-report)).
 
@@ -433,6 +440,59 @@ Before any call the service refuses a message Resend would refuse (1 to 50 recip
 | `INVALID_REQUEST` naming `EMAIL_MODE=sandbox` | A recipient outside the test addresses and `EMAIL_SANDBOX_RECIPIENTS` | Expected in sandbox: list the address, or send to `delivered@resend.dev` |
 
 <!-- pack:resend:end -->
+<!-- pack:websearch:start -->
+## Web search
+
+A user's search of the web. API: `apps/api/app/modules/websearch` (the `SearchEngine` port, one adapter each for Tavily, Brave and Exa over `httpx`, a mock, and the check); web: `apps/web/src/features/websearch`, the page `/web-search`. The whole feature, with its rules and limits: [features/websearch.md](features/websearch.md). Steps: [setup.md](setup.md#web-search).
+
+| Variable | Apps | Notes |
+|---|---|---|
+| `WEBSEARCH_MODE` | api | `mock` (the default: made-up results, no call), `sandbox`, `live` (production only), `disabled` (every search answers `503 NOT_CONFIGURED`) |
+| `WEBSEARCH_PROVIDER` | api | `tavily` (the default), `brave` or `exa` |
+| `WEBSEARCH_API_KEY` | api | Required with `sandbox` and `live`. Set a spending limit at the provider |
+| `WEBSEARCH_TIMEOUT_SECONDS`, `WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE`, `WEBSEARCH_SEARCHES_GLOBAL_PER_DAY`, `WEBSEARCH_MAX_CONCURRENT_SEARCHES` | api | Limits, in [`.env.example`](../.env.example) |
+
+**The provider receives every query** of every user, and the domain filters with it (Brave: the filters are applied by the API instead). What it keeps of them, and for how long, is its terms': read them before real users search. The API logs no query, and sends it to each provider in the body of a request, not in its address. What their terms say about keeping results: [the feature's guide](features/websearch.md#what-the-providers-terms-say-about-keeping-results).
+
+The adapters' facts come from the providers' documentation, read on 2026-12-22, and no provider has been called: each adapter's docstring names its pages, and [limitations](limitations.md) lists what was not observed.
+
+| What you see | Why | What to do |
+|---|---|---|
+| "Web search is not set up in this deployment" (`not_configured`) | `WEBSEARCH_MODE=disabled`, or the provider refused the key or the request (Brave also: a plan without web search) | Check `websearch_request_failed` in the logs (`http_status`, `reason`), then the key and its plan |
+| `BUDGET_EXCEEDED` | Everyone's searches today (`WEBSEARCH_SEARCHES_GLOBAL_PER_DAY`), or the provider's plan | Wait for `Retry-After`, or raise the limit or the plan |
+| `DEPENDENCY_UNAVAILABLE` | The provider did not answer in time, failed, or answered something that is not a search's answer | `reason` in the log line says which |
+
+<!-- pack:websearch:end -->
+<!-- pack:scrape:start -->
+## Reading web pages
+
+A page a user names, as Markdown (`POST /api/v1/scrape`), or the pages of its site (`POST /api/v1/scrape/pages`): API `apps/api/app/modules/scrape`, web `apps/web/src/features/scrape`, the page `/scrape`. Its guide, with requests, answers, errors and edge cases: [features/scrape.md](features/scrape.md). Steps: [setup.md](setup.md#reading-web-pages).
+
+| Variable | Apps | Notes |
+|---|---|---|
+| `SCRAPE_MODE` | api | `mock` (the default: a few made-up pages, nothing is requested), `sandbox`, `live` (production only), `disabled` (every read answers `503 NOT_CONFIGURED`) |
+| `SCRAPE_PROVIDER` | api | `direct` (the default, the API's own fetcher, no account) or `firecrawl` (pages that draw themselves with JavaScript) |
+| `SCRAPE_API_KEY` | api | Firecrawl's key; set a spending limit there |
+| `SCRAPE_USER_AGENT` | api | What sites see and what their `robots.txt` rules are matched by |
+| `SCRAPE_TIMEOUT_SECONDS`, `SCRAPE_MAX_BYTES`, `SCRAPE_PAGES_PER_USER_PER_MINUTE`, `SCRAPE_PAGES_GLOBAL_PER_DAY`, `SCRAPE_MAX_CONCURRENT_PAGES` | api | Limits, in [`.env.example`](../.env.example) |
+
+**Firecrawl.** The API's adapter (`adapters/firecrawl.py`) calls `POST https://api.firecrawl.dev/v2/scrape` with the key in the `Authorization` header and asks for the page's cleaned HTML and links (`formats: ["html","links"]`, `onlyMainContent`), a fresh page (`maxAge: 0`), no cached copy (`storeInCache: false`; Firecrawl still logs the request and its result) and at most one page of a PDF (`parsers: [{"type":"pdf","maxPages":1}]`), which is then refused. The pack's converter writes the Markdown, as for a page the API fetched itself. The API checks the address and reads the site's `robots.txt` before it hands it over, and checks the address Firecrawl ended at before anything of its answer is used. LinkedIn, Instagram, TikTok and X addresses are refused: Firecrawl answers them with data brokers' records at 5 to 40 credits. A request is repeated only when Firecrawl provably did not accept it (nothing was sent, or a `429` or `503` with a short wait), at most twice. An answer above 8 MB is not read. What the adapter takes from Firecrawl's documentation and public source was never observed against an account: [limitations.md](limitations.md).
+
+**Failure modes**
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| "Firecrawl refused the key" (`NOT_CONFIGURED`) | A revoked or mistyped key | Create a key for this environment and set `SCRAPE_API_KEY` |
+| "Firecrawl refused the key for this" (`NOT_CONFIGURED`) | Firecrawl answered `403` for another reason, such as a key that may not scrape | Check what the key may do |
+| "Firecrawl does not read this address" (`INVALID_REQUEST`) | One of the sites above, or Firecrawl answered `UNSUPPORTED_SITE` | Expected |
+| "This address holds no web page" or "This page is too large to read" (`INVALID_REQUEST`) | An image, an archive or another file (`SCRAPE_UNSUPPORTED_FILE_ERROR`), a file over Firecrawl's size limit (`422`), or an answer above 8 MB | Expected |
+| "The site could not give the page just now" (`DEPENDENCY_UNAVAILABLE`) | The site failed: `SCRAPE_SITE_ERROR`, `SCRAPE_SSL_ERROR`, `SCRAPE_ALL_ENGINES_FAILED` or `SCRAPE_DNS_RESOLUTION_ERROR` | Try again later |
+| "The Firecrawl account has no credit left" (`BUDGET_EXCEEDED`) | Firecrawl answered `402` | Buy credit or raise the plan |
+| "Firecrawl asks this account to accept further terms" | Firecrawl answered `403 THIRD_PARTY_DATA_TERMS_REQUIRED` | Accept them in Firecrawl's dashboard |
+| "The site's rules (robots.txt) do not allow this page" | The site's rules | Nothing: the product follows them |
+| "This address does not lead to a public web server" | A private, local or reserved address, or a name that resolves to one | Expected: nothing on your own network is read |
+
+<!-- pack:scrape:end -->
 ## Callback URL summary
 
 | Provider | URL | Environment |

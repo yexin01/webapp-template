@@ -59,8 +59,10 @@ from app.kernel.infrastructure.sentry import (  # pack:sentry
 from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.jobs import TIME_BUDGET_SECONDS, Job, JobRegistry
 from app.kernel.model_tools import ModelTool, validate_model_tools  # pack:assistant
+from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
+from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
@@ -68,7 +70,10 @@ from app.modules.identity.module import IdentityModule, build_identity
 from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
 from app.modules.mcp.service import ServerInfo  # pack:mcp
+from app.modules.notifications.module import NotificationsModule, build_notifications  # pack:notifications
 from app.modules.projects.module import ProjectsModule, build_projects
+from app.modules.scrape.module import ScrapeModule, build_scrape  # pack:scrape
+from app.modules.websearch.module import WebSearchModule, build_websearch  # pack:websearch
 
 # new:module:imports (pnpm new:module adds imports above this line)
 from app.settings import Settings, load_settings, reserved_request_threads
@@ -85,10 +90,13 @@ class Container:
     settings: Settings
     kernel: Kernel
     identity: IdentityModule
+    notifications: NotificationsModule  # pack:notifications
     billing: BillingModule  # pack:stripe
     email: EmailModule  # pack:resend
     projects: ProjectsModule
     llm: LLMModule  # pack:llm
+    websearch: WebSearchModule  # pack:websearch
+    scrape: ScrapeModule  # pack:scrape
     # new:module:fields
     closers: list[Callable[[], None]] = field(default_factory=list)
 
@@ -150,6 +158,15 @@ class Container:
 
     # pack:mcp:end
     # pack:assistant:start
+    @cached_property
+    def assistant(self) -> AssistantModule:
+        """Built from the modules, like the diagnostics: the assistant's model calls the tools their contributions
+        offer, besides its own. It is no field, so its own contribution is not among theirs; ``contributions()``
+        adds it."""
+        return build_assistant(
+            self.settings, self.kernel, self.identity.auth, self.llm.language_model, self.model_tools
+        )
+
     def model_tools(self) -> list[ModelTool]:
         """The tools the modules offer to the assistant, in the order of their contributions."""
         return [tool for contribution in self.module_contributions() for tool in contribution.model_tools]
@@ -160,6 +177,7 @@ class Container:
             *self.module_contributions(),
             self.diagnostics.contribution,
             self.mcp.contribution,  # pack:mcp
+            self.assistant.contribution,  # pack:assistant
         ]
 
     def close(self) -> None:
@@ -294,6 +312,9 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     analytics_events = AnalyticsEvents()
     analytics: Analytics = pick(overrides, "analytics", lambda: _analytics(settings, analytics_events))
     built.analytics = analytics
+    notice_kinds = NoticeKinds()
+    # Tells nobody until a module that stores notices connects to it.
+    notices = NotifierOutlet(notice_kinds)
     error_reporter: ErrorReporter = pick(overrides, "error_reporter", lambda: _error_reporter(settings))
     handlers = EventHandlers()
     jobs = JobRegistry()
@@ -311,6 +332,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         analytics=analytics,
         analytics_events=analytics_events,
         error_reporter=error_reporter,
+        notice_kinds=notice_kinds,
+        notifier=pick(overrides, "notifier", lambda: notices),
         rate_limiter=rate_limiter,
         store=store,
         handlers=handlers,
@@ -339,9 +362,15 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # No container exists yet to close what a builder opens (pools, threads, clients): ``built`` keeps each module, so
     # that a later failure closes it.
     identity = built.add(build_identity(settings, settings, kernel, overrides))
+    # pack:notifications:start
+    notifications = built.add(build_notifications(kernel, identity.auth))
+    notices.connect(notifications.service)
+    # pack:notifications:end
     billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))  # pack:stripe
     email = built.add(build_email(settings, overrides))  # pack:resend
     projects = built.add(build_projects(kernel, identity.auth))
+    websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
+    scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
     # new:module:build
     # pack:llm:start
     container: Container  # bound below; the checks run only once requests arrive
@@ -360,10 +389,13 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         settings=settings,
         kernel=kernel,
         identity=identity,
+        notifications=notifications,  # pack:notifications
         billing=billing,  # pack:stripe
         email=email,  # pack:resend
         projects=projects,
         llm=llm,  # pack:llm
+        websearch=websearch,  # pack:websearch
+        scrape=scrape,  # pack:scrape
         # new:module:container
         closers=closers,
     )
@@ -375,11 +407,14 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # which the handlers of one event type run.
     for contribution in container.contributions():
         analytics_events.register(contribution.analytics_events)
+        notice_kinds.register(contribution.notice_kinds)
         for job in contribution.jobs:
             jobs.register(job)
         for subscription in contribution.subscriptions:
             handlers.subscribe(subscription.event, subscription.name, subscription.handler)
-    validate_model_tools(container.model_tools())  # pack:assistant
+    # pack:assistant:start
+    validate_model_tools([*container.model_tools(), *container.assistant.contribution.model_tools])
+    # pack:assistant:end
     # Read now, so that a permission no module registers stops startup rather than reach a request (TEN-02).
     if unregistered := _unregistered_permissions(container.contributions()):
         raise ValueError(

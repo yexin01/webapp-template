@@ -78,12 +78,14 @@ test("the fix a problem names uses the file's own comment syntax, and says when 
     "b.sql": "select stripe;\n",
     "c.md": "Stripe\n",
     "d.css": ".stripe {}\n",
+    "e.svg": "<svg id='stripe'/>\n",
   });
   const message = (file) => run(dir, [stripe()]).find((problem) => problem.file === file).message;
   assert.match(message("a.py"), /\(# pack:stripe:start … :end\)/);
   assert.match(message("b.sql"), /\(-- pack:stripe:start … :end\)/);
   assert.match(message("c.md"), /\(<!-- pack:stripe:start … :end -->\)/);
-  assert.match(message("d.css"), /this file type holds no markers: move it into a file the pack owns/);
+  assert.match(message("d.css"), /\(\/\* pack:stripe:start … :end \*\/\)/);
+  assert.match(message("e.svg"), /this file type holds no markers: move it into a file the pack owns/);
 });
 
 test("a match inside another pack's block only is a problem: the wrong pack does not cover it", (t) => {
@@ -123,12 +125,12 @@ test("problems come in file and line order", (t) => {
 });
 
 test("a file type that cannot hold markers needs the file owned or allowed; a binary file is not read", (t) => {
-  const dir = repo(t, { "assets/site.css": ".stripe { color: red }\n", "notes/todo.txt": "stripe\n", "assets/logo.dat": "\0stripe\n" });
+  const dir = repo(t, { "assets/site.svg": "<svg id='stripe'/>\n", "notes/todo.txt": "stripe\n", "assets/logo.dat": "\0stripe\n" });
   assert.deepEqual(where(run(dir, [stripe()])), [
-    ["assets/site.css", 1, "stripe"],
+    ["assets/site.svg", 1, "stripe"],
     ["notes/todo.txt", 1, "stripe"],
   ]);
-  assert.deepEqual(run(dir, [stripe({ owns: ["assets/site.css"] })], { allow: [allowing("notes/")] }), []);
+  assert.deepEqual(run(dir, [stripe({ owns: ["assets/site.svg"] })], { allow: [allowing("notes/")] }), []);
 });
 
 test("an owned path that matches no tracked file is a problem; a folder, a glob and a file that exist are not", (t) => {

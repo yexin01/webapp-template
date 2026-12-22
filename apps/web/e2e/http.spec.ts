@@ -22,6 +22,8 @@ for (const path of [
   "/billing", // pack:stripe
   "/pro", // pack:stripe
   "/billing/success", // pack:stripe
+  "/notifications", // pack:notifications
+  "/scrape", // pack:scrape
   "/integrations",
 ]) {
   test(`protected page ${path} redirects signed-out visitors to sign-in`, async ({ request, baseURL }) => {

@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "mcp", "assistant"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "mcp", "websearch", "assistant", "notifications"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -76,8 +76,11 @@ test("the manifest holds the public packs in order, then the internal template p
       ["posthog", ["analytics"], "Product analytics", "PostHog"],
       ["resend", ["email"], "Transactional email", "Resend"],
       ["llm", [], "Language models: text, tools, embeddings", "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server"],
+      ["scrape", ["scraping", "web-scraping"], "Read a web page as Markdown", "The API's own fetcher, or Firecrawl"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
+      ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
+      ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -89,8 +92,11 @@ test("the manifest holds the public packs in order, then the internal template p
       "NEXT_PUBLIC_POSTHOG_KEY, NEXT_PUBLIC_POSTHOG_HOST",
       "RESEND_API_KEY, EMAIL_FROM",
       "LLM_PROVIDER, LLM_API_KEY",
+      "SCRAPE_API_KEY (Firecrawl only)",
       "MCP_ENABLED (Clerk OAuth, no new account)",
+      "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
+      "None",
       "",
     ],
   );
@@ -253,6 +259,70 @@ test("llm's identifiers match its module, settings, names and providers, and nev
   }
 });
 
+test("websearch's identifiers match its module, settings, tool and providers, and never another search", () => {
+  const websearch = PACKS.find((p) => p.name === "websearch").identifiers;
+  for (const hit of [
+    "WEBSEARCH_MODE=mock",
+    "from app.modules.websearch.module import WebSearchModule, build_websearch",
+    'import { WebSearchPanel } from "@/features/websearch";',
+    '{ href: "/web-search", label: "Web search" }',
+    '"web_search"',
+    "class MockSearch:",
+    "WEBSEARCH_PROVIDER=tavily",
+    "class TavilySearch(HttpSearchEngine):",
+    "https://api.tavily.com/search",
+    "Brave Search",
+    'WEBSEARCH_PROVIDER: "brave"',
+    "class BraveSearch(HttpSearchEngine):",
+    "https://api.search.brave.com/res/v1/web/search",
+    "Tavily, Brave or Exa",
+    "class ExaSearch(HttpSearchEngine):",
+    "https://api.exa.ai/search",
+    "--selection no-websearch",
+  ]) {
+    assert.match(hit, websearch, hit);
+  }
+  for (const miss of [
+    "const params = useSearchParams();",
+    "full-text search over the projects",
+    "Search the documents",
+    "an exact example",
+    "const hexa = 1;",
+    "research and bravery",
+    '"https://app.exa\\tmple.com/api"',
+    "https://exa mple.com/",
+  ]) {
+    assert.doesNotMatch(miss, websearch, miss);
+  }
+});
+
+test("scrape's identifiers match its module, settings, names and provider, and never a word that only ends like it", () => {
+  const scrape = PACKS.find((p) => p.name === "scrape").identifiers;
+  for (const hit of [
+    "SCRAPE_MODE=mock",
+    "SCRAPE_API_KEY=",
+    "s.scrape_provider",
+    "from app.modules.scrape.module import ScrapeModule, build_scrape",
+    "apps/api/app/modules/scrape/adapters/firecrawl.py",
+    'import { ScrapePanel } from "@/features/scrape";',
+    '{ href: "/scrape", label: "Read a web page" }',
+    "api.scrapePage(orgId, url)",
+    "IntegrationKey.SCRAPE",
+    "POST /api/v1/scrape/pages",
+    "SCRAPE_RUN",
+    '"scrape_page_read"',
+    "ScrapeService",
+    "the scraping of web pages",
+    "FirecrawlReader",
+    "--selection no-scrape",
+  ]) {
+    assert.match(hit, scrape, hit);
+  }
+  for (const miss of ["a skyscraper", "scrap the file", "a scrapbook", "public_http", "read a web page", "def run(request)"]) {
+    assert.doesNotMatch(miss, scrape, miss);
+  }
+});
+
 test("assistant's identifiers match its module, settings and tools, and never the role of a language model's own turn", () => {
   const assistant = PACKS.find((p) => p.name === "assistant").identifiers;
   for (const hit of [
@@ -281,6 +351,44 @@ test("assistant's identifiers match its module, settings and tools, and never th
     "the models and tools a provider lists",
   ]) {
     assert.doesNotMatch(miss, assistant, miss);
+  }
+});
+
+test("notifications' identifiers match its module, routes, tables and names, and never the port that every app keeps", () => {
+  const notifications = PACKS.find((p) => p.name === "notifications").identifiers;
+  for (const hit of [
+    "from app.modules.notifications.module import NotificationsModule, build_notifications",
+    'import { NotificationBell, NotificationsPanel } from "@/features/notifications";',
+    '{ href: "/notifications", label: "Notifications" },',
+    "const answer = await api.listNotifications(null);",
+    "api.unreadNotifications.mockResolvedValue(count);",
+    "await client.markNotificationRead(id);",
+    "await client.markAllNotificationsRead(upTo);",
+    "await client.setNotificationPreference(kind, false);",
+    'Schemas["NotificationPage"]',
+    'sweep("GET", f"{api}/notifications", 200)',
+    "CREATE TABLE app.notifications (",
+    "SELECT * FROM app.notification_preferences",
+    '"prune-notifications",',
+    "uv run pytest tests/integration/test_notifications_rls.py",
+    "--selection no-notifications",
+    "[the guide](docs/features/notifications.md)",
+    "the `notifications` pack",
+  ]) {
+    assert.match(hit, notifications, hit);
+  }
+  for (const miss of [
+    "kernel.notifier.notify(Notice(user_id=user, kind=kind, title=title, key=key))",
+    "class NoopNotifier:",
+    "notice_kinds=[NoticeKind('billing.plan_changed', 'Changes of your plan')]",
+    'Subscription(ProjectCreated, "notifications.welcome", service.on_project_created)',
+    'KNOWN_NOTIFICATIONS = frozenset({"notifications/initialized", "notifications/cancelled"})',
+    "if message.is_notification:",
+    "a JSON-RPC request, or a notification when it has no id",
+    "answers a correctly signed Thin notification with 400",
+    "Chromium reports this benign layout notification as an uncaught error.",
+  ]) {
+    assert.doesNotMatch(miss, notifications, miss);
   }
 });
 
@@ -696,6 +804,7 @@ test("catalogue has a row per public pack, then the core line, and not the templ
   assert.match(row("stripe"), /^stripe\s+billing\s+Free and Pro subscriptions\s+Stripe\s+-\s+STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY$/);
   assert.match(row("llm"), /^llm\s+-\s+Language models: text, tools, embeddings\s+Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
   assert.match(row("mcp"), /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+-\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
+  assert.match(row("websearch"), /^websearch\s+search, web-search\s+Search the web\s+Tavily, Brave or Exa\s+-\s+WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY$/);
   assert.match(row("assistant"), /\s+needs llm\s+None of its own/);
   assert.equal(lines.at(-1), "Always included: clerk, postgres, supabase, vercel");
   assert.doesNotMatch(catalogue(), /template/i);
@@ -798,6 +907,7 @@ test("syntaxFor classifies files by extension or name, and a .tmpl file by what 
     hash: ["a.py", "pyproject.toml", "ci.yml", "x/ci.yaml", "run.sh", "setup.cfg", ".env.example", "apps/web/.env.example", ".gitignore", "apps/api/Dockerfile", "Dockerfile", "test_module.py.tmpl", ".env.example.tmpl"],
     slash: ["a.ts", "a.tsx", "a.js", "a.mjs", "a.cjs", "a.mts", "a.cts", "eslint.guards.d.mts", "scripts/new.mjs.tmpl"],
     sql: ["a.sql", "apps/api/migrations/20260101000000_x.sql", "migration.sql.tmpl"],
+    css: ["globals.css", "apps/web/src/app/globals.css"],
     html: ["README.md", "docs/a.md", "a.html", "AGENTS.md.tmpl"],
     json: ["package.json", "apps/web/.prettierrc.json", "x.json.tmpl"],
     null: ["image.png", "Makefile", "LICENSE", ".gitattributes", "constructor", "a.py.bak", "notes.txt", "x.tmpl"],
@@ -869,6 +979,12 @@ test("stripPacks, slash syntax: // forms and the JSX forms", () => {
 test("stripPacks, sql syntax: blocks only", () => {
   const input = join(["create table a (id int);", "-- pack:stripe:start", "create table b (id int);", "-- pack:stripe:end", "-- pack:posthog:start", "create table c (id int);", "-- pack:posthog:end", ""]);
   assert.equal(stripPacks(input, "m.sql", stripe), join(["create table a (id int);", "-- pack:posthog:start", "create table c (id int);", "-- pack:posthog:end", ""]));
+});
+
+test("stripPacks, css syntax: blocks only", () => {
+  const input = join([".a { color: red }", "/* pack:stripe:start */", ".b { color: red }", "/* pack:stripe:end */", "  /* pack:posthog:start */", "  .c { color: red }", "  /* pack:posthog:end */", "/* a comment about a pack: no marker */", ""]);
+  assert.equal(stripPacks(input, "a.css", stripe), join([".a { color: red }", "  /* pack:posthog:start */", "  .c { color: red }", "  /* pack:posthog:end */", "/* a comment about a pack: no marker */", ""]));
+  assert.equal(stripPacks(input, "a.css", new Set(["sentry"])), input);
 });
 
 test("stripPacks, html syntax (markdown): blocks and line forms", () => {
@@ -962,6 +1078,7 @@ test("parseMarkers refuses any marker in a JSON file", () => {
 
 test("parseMarkers refuses a line form in SQL", () => {
   refuses(join(["select 1;", "select 2; -- pack:stripe"]), "m.sql", 2, /SQL/);
+  refuses(join([".a {}", ".b {} /* pack:stripe */"]), "a.css", 2, /CSS takes block markers only/);
 });
 
 test("parseMarkers refuses a block marker that shares its line with code", () => {

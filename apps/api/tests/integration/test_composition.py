@@ -63,6 +63,8 @@ def test_a_probe_contributed_by_any_module_is_listed(
         "billing",  # pack:stripe
         "email",  # pack:resend
         "llm",  # pack:llm
+        "web_search",  # pack:websearch
+        "scrape",  # pack:scrape
         "analytics",  # pack:posthog
         "error_reporting",  # pack:sentry
     }
