@@ -70,7 +70,7 @@ Rules for reading this record:
 1. A route that calls a slow provider runs it on threads of its own, a small number per feature, and answers `429` when they are taken. It holds no request thread and no request-scoped transaction, so a slow provider cannot stop the rest of the API.
 2. The order is the same everywhere: permission, input limits, a place, the user's rate limit, the day's shared budget, the provider.
 3. The defaults are in §15.3 of the specification. They are guesses that keep a mistake cheap, not measurements.
-4. Per-day limits use the shared rate limiter of the database; tokens have tables of their own, because they are also shown to the user.
+4. Per-day limits use the shared rate limiter of the database; tokens have tables of their own, because they are also shown to the user. Where one person could use up the day for everyone (tokens, uploads, searches, pages read), each has a limit of their own below it.
 5. Slow work that the user need not wait for goes through the outbox (ARCH-15), one event per step: an upload is read, then indexed. Before, an event that a handler recorded, and one that found no free slot after its request, waited for `drain-outbox`, which runs once a day as shipped. Now the pass after a response goes on with what its handlers recorded, and then with events that others left untried for longer than a request waits for a slot, for at most 60 s in all. It leaves retries to the job, so an event that kills its worker cannot take down the instances that answer requests. The cost: a request that records an event can keep its instance busy after its response for up to a minute, and a failed step still waits for the job's next run, so an app that uses these features should run it every minute.
 
    Slow work has places of its own (added on 2026-12-22, after a review showed that a few endpoints which accept a delivery and never answer hold every place of the pass, so that no event of any module was handled meanwhile; reading a file and embedding a document held the same places).
@@ -94,22 +94,25 @@ Rules for reading this record:
 3. Every vector has 1,024 numbers and length 1. The three hosted providers with embeddings can produce that size; a shorter vector from another model is filled with zeros, which changes no similarity, and a longer one is refused.
 4. What a provider returned with an answer (thinking and its signature) is kept with the message and goes back unchanged to that provider and model only.
 5. Structured output is validated on our side, whatever the provider promises, with one repair round.
-6. Tokens are counted per day, user, organization, feature and model, for 400 days, without any text; users see their own use. A call is recorded after it ends, in a transaction of its own: a crash in between loses that one count, which is accepted.
+6. Tokens are counted per day, user, organization, feature and model, for 400 days, without any text; users see their own use. A call is recorded after it ends, in a transaction of its own: a crash in between loses that one count, which is accepted. A call that was sent and lost (a timeout, a broken answer, a gateway's `502` or `504`) is counted by an estimate; one that the provider itself says failed (`500`, `503`) is not. A stream that its caller drops without closing it is logged and not counted.
 7. A budget is read before a call and not reserved, so calls under way may pass it by their own size. A reservation would refuse calls that would have fitted.
+8. Embeddings share the places of the calls in flight with the answers. Vectors are handed over one request at a time, so that whoever stores each part before asking for the next never pays for a text twice.
+9. A request that offers tools asks Anthropic to cache what stands before each step, because every step of a run repeats the whole conversation; an endpoint that refuses the field is asked without it from then on. A request without tools does not: it would pay for writing what nobody reads again.
 
 ## F8 — Web search
 
 1. Tavily is the default; Brave and Exa are the alternatives. All three have a search API meant for programs.
-2. A search is a `POST`. Queries say much about a person, and an address with the query in it reaches access logs.
+2. A search is a `POST`, to our API and to all three providers. Queries say much about a person, and an address with the query in it reaches access logs.
 3. A search the provider refused counts against the limits: the request was made, and whether the provider bills it is not for the API to guess.
 4. A filter one provider lacks is applied to its results afterwards, so an answer may hold fewer results than asked.
+5. Whether results may be stored differs. As read on 2026-12-22, the terms of Brave and Exa do not allow it, and a conversation of the assistant keeps what its tools returned. The guide says so and names Tavily for an app that has both packs; the code does not enforce it.
 
 ## F9 — Reading pages, and requests to addresses people give
 
 1. `PublicHttp`, in the kernel of every app, is the only client that is given an address from a user, a model or a document. It resolves the name itself, refuses the host when *any* of its addresses is not public, and connects to an address it checked, which leaves no second lookup to deceive. It is in the core rather than in `scrape`, so that a feature an adopter writes has a safe way to do this too.
 2. `robots.txt` is obeyed, with a parser of our own for RFC 9309: the standard library's, in Python 3.12, does not know `*`, `$` and the longest match. When a site's server fails to answer for its rules, the page is not read.
-3. HTML becomes Markdown with the standard library's parser, over a bounded tree. Pages that only a browser can render need Firecrawl, and the answer says so instead of returning an empty text.
-4. An address goes to Firecrawl only after the same checks.
+3. HTML becomes Markdown with the standard library's parser, over a bounded tree. All Markdown comes from this one writer: Firecrawl is asked for HTML and not for its own Markdown, and a text file is put in a fence, so that no site writes markup of its own into an app. Pages that only a browser can render need Firecrawl, and the answer says so instead of returning an empty text.
+4. An address goes to Firecrawl only after the same checks. LinkedIn, Instagram, TikTok and X are refused there: Firecrawl answers for them with records of data brokers, at several times the price of a page.
 5. The host of a page read is logged as a hash.
 
 ## F10 — Files
@@ -117,10 +120,11 @@ Rules for reading this record:
 1. A file goes from the browser straight to the store. The platform limits a request body to 4.5 MB, and a file that passes through the API would hold its memory and a thread.
 2. Any S3-compatible store works, with Signature Version 4 from the standard library. In `mock` the store is a local folder behind a signed route that exists in no other mode.
 3. The signed address writes to a staging key. Completing the upload checks the object and copies exactly that one, by its ETag, to its final key. A link that is still valid can then change nothing that was checked.
-4. Text is extracted after the response, by an outbox handler, in a child process that is killed when it takes too long. Where the platform starts no child process, it runs in the handler, and a warning says so.
+4. Text is extracted after the response, by an outbox handler, in a child process that is killed when it takes too long. No file is ever parsed in the process that answers requests: where no child process can be started, reading is tried again and in the end the file is marked as failed. The child is a bound on time and memory, not a sandbox.
 5. A trigger queues the deletion of an object in the transaction that deletes its row, whatever deletes it. A foreign key alone would leave the object behind.
-6. Files are given back only as downloads. Showing them in the page would run what is in them in the app's origin.
+6. Files are given back only as downloads. Showing them in the page would run what is in them in the app's origin. The stored object says so itself (`Content-Disposition: attachment`, a neutral type), and the integration check downloads one to see that the store keeps to it.
 7. Files are not scanned for malware ([question 4](#open-for-the-owner)).
+8. The text of a spreadsheet gives dates, times, percentages and plain numbers as a person sees them in Excel, and not as the file stores them (a due date is `2026-12-31`, not `46387`). Currencies and thousands separators are left out.
 
 ## F11 — The assistant
 
@@ -128,7 +132,7 @@ Rules for reading this record:
 2. What a tool returns is wrapped as data, with a boundary drawn at random for each run. This lowers the risk of prompt injection and does not remove it; the rules in items 1 and 3 hold whatever the model does.
 3. A tool that opens an address opens only one the user wrote or an earlier result contained. Otherwise a page could ask the model to send data away in an address it composes.
 4. A conversation is visible only to the user who started it, in an organization too, and to no administrator.
-5. The client chooses the ID of a message, so a request sent twice starts one run. One run at a time per conversation; a run whose server died is shown as interrupted after its time and a minute.
+5. The client chooses the ID of a message, so a request sent twice starts one run. One run at a time per conversation; a run whose server died is shown as interrupted after twice its time and a minute (its time alone is shorter than one slow call of the model).
 6. The answer streams as server-sent events, from a thread of the run's own, with a comment every 15 seconds to keep the connection open. The events are declared in the OpenAPI document, so the web client is typed.
 7. An answer is rendered with a small Markdown subset of our own: no HTML, no images, no new dependency.
 8. A last step without tools makes a run end in an answer rather than in an error.
@@ -137,9 +141,10 @@ Rules for reading this record:
 
 1. pgvector in the application's own database, and no vector service: row-level security holds for passages as it does for projects, a deletion is a deletion, and an app has nothing more to run.
 2. A person adds each document. Uploading a file does not add it, so nobody makes a private file searchable for an organization by accident.
-3. Search joins vectors (HNSW, inner product, with iterative scans so that the owner's filter cannot empty a result) and full text by reciprocal rank (k = 60). Full text uses the configuration `simple`, because the language of a document is not known. A passage is embedded under one line of its document's title and its label, and its words column holds the title, the label and the text (added after the final review: a title alone could not tell three contracts of one template apart, and doing this later means embedding everything again).
-4. Every vector is labelled with its model. After a change of model, old documents are left out of the search, counted in the answer, and embedded again by a job.
+3. Search joins vectors (HNSW, inner product, with iterative scans so that the owner's filter cannot empty a result) and full text by reciprocal rank (k = 60). Full text uses the configuration `simple`, because the language of a document is not known, and ranks at most 5,000 matches, so that a common word in a large knowledge base stays cheap. A passage is embedded under one line of its document's title and its label, and its words column holds the title, the label and the text (added after the final review: a title alone could not tell three contracts of one template apart, and doing this later means embedding everything again).
+4. Every vector is labelled with its model. After a change of model, old documents are left out of the search, counted in the answer, and embedded again by a job, whose work counts to everyone's day and to nobody's own. Nothing is sent for an owner that is marked deleted. A document that a used-up budget stops is put off until the next day, and one that a busy provider stops for as long as the provider asks, without counting as a try ([F6](#f6--slow-calls-limits-and-budgets), item 7); both go on by themselves; one that gets nowhere for three days is failed, says why, and can be tried again.
 5. An answer comes only from the passages found and cites them. When nothing is near enough, it says so without asking a model.
+6. Adding a web page takes no `Idempotency-Key`: the key lives in the request's transaction, and reading a page must not hold one. A request sent twice reads the page twice, and the second document ends as a duplicate.
 
 ## F13 — Notifications
 
@@ -155,6 +160,7 @@ Rules for reading this record:
 3. The outbox delivers. It already retries with a backoff and survives a crash, so there is no second queue; order is not promised.
 4. Every attempt goes through `PublicHttp`, because a name that was public when it was saved can point inside later.
 5. Of an endpoint's answer only the status is kept. Showing the body would let a manager read what an address holds.
+6. An endpoint that did not answer is left alone for 5 minutes, and one that needed longer than a second for three times as long as it took, so that none keeps the places that deliveries to others need. What comes up meanwhile is put off, which costs a delivery none of its attempts ([F6](#f6--slow-calls-limits-and-budgets), item 7); one that has not arrived after 72 hours is given up, and counts against its endpoint only if it was really sent. Nothing more is sent for an organization that is marked deleted. Test deliveries and deliveries repeated by hand are limited to 10 a minute for each person, and take no `Idempotency-Key`, for the reason of [F12](#f12--the-knowledge-base), item 6.
 
 ## What was not built, on purpose
 

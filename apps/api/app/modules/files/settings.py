@@ -12,7 +12,8 @@ from app.kernel.infrastructure.reservations import Reservation
 
 _BUCKET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 _REGION = re.compile(r"[a-z0-9-]{1,40}")
-_ACCESS_KEY = re.compile(r"[^\s/]{3,256}")  # it is one segment of a signature's credential
+# Printable ASCII but "/": it goes into a header, as one segment of a signature's credential.
+_ACCESS_KEY = re.compile(r"[!-.0-~]{3,256}")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
@@ -80,6 +81,9 @@ def files_problems(s: FilesSettings, core: CoreSettings) -> list[str]:
         problems.append("FILES_S3_REGION must be a region name such as auto or eu-central-1")
     if (key := secret(s.files_s3_access_key_id)) and not _ACCESS_KEY.fullmatch(key):
         problems.append("FILES_S3_ACCESS_KEY_ID must be an access key ID, without spaces or slashes")
+    # It is never sent, but a pasted space or line break would make every signature wrong.
+    if not all("!" <= c <= "~" for c in secret(s.files_s3_secret_access_key)):
+        problems.append("FILES_S3_SECRET_ACCESS_KEY must be printable ASCII without spaces or line breaks")
     return problems
 
 
