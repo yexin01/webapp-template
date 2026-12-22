@@ -55,16 +55,21 @@ export function FileRow({
   const name = `${id}-name`;
   // Two files can have one name: each button is described by the size of its own.
   const size = `${id}-size`;
-  const save = useAction(async () => {
-    const { url } = await api.downloadFile(orgId, file.id);
-    actions.beforeDownload();
-    download(url, file.name);
-  });
+  const save = useAction(async () => (await api.downloadFile(orgId, file.id)).url);
 
   async function onDownload() {
     actions.onDownloadStarted();
     const result = await save.run();
-    if (result && !result.ok) actions.onFailure(result.error);
+    // No result once this row is gone (the page was left, another workspace chosen, the user signed out): an address
+    // that arrives then starts no download.
+    if (!result) return;
+    if (!result.ok) return actions.onFailure(result.error);
+    try {
+      actions.beforeDownload();
+      download(result.value, file.name);
+    } catch (error) {
+      actions.onFailure(error);
+    }
   }
 
   const deleting = actions.isDeleting(file.id);

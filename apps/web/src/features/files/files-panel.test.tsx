@@ -800,6 +800,37 @@ describe("download and delete (FILE-07)", () => {
     expect(document.querySelector("a[download]")).toBeNull();
   });
 
+  it.each([
+    ["the page was left", (view: Awaited<ReturnType<typeof renderPanel>>) => view.unmount()],
+    [
+      "another workspace was chosen",
+      (view: Awaited<ReturnType<typeof renderPanel>>) => {
+        clerk.organization = { id: "org_2", name: "Two" };
+        view.rerender(<FilesPanel />);
+      },
+    ],
+    [
+      "the user signed out",
+      (view: Awaited<ReturnType<typeof renderPanel>>) => {
+        clerk.userId = "";
+        view.rerender(<FilesPanel />);
+      },
+    ],
+  ])("starts no download whose address arrives after %s", async (_when, leave) => {
+    api.listFiles.mockResolvedValue(listing([fileOut("f1", "a.txt")]));
+    let arrive: (link: Schemas["DownloadLink"]) => void = () => undefined;
+    api.downloadFile.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click");
+    const view = await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Download a.txt" }));
+
+    leave(view);
+    await act(async () =>
+      arrive({ url: "https://bucket.example.com/1", expires_at: "2026-12-22T12:00:00Z" }),
+    );
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it("follows no address that is not a web one", async () => {
     api.listFiles.mockResolvedValue(listing([fileOut("f1", "a.txt")]));
     api.downloadFile.mockResolvedValue({ url: "javascript:alert(1)", expires_at: "2026-12-22T12:00:00Z" });
