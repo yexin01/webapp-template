@@ -7,7 +7,7 @@
 | Date | 2026-12-22 |
 | Commit | Branch `factory-hardening`, from `main` at `f9601fa`. Which tree each run saw is with the run |
 | Integration mode | `local`: one machine, git repositories and data directories made for the purpose, a PostgreSQL container of its own. No Claude Code session, no provider account |
-| Remote actions | None: nothing was pushed, published or deployed. Reads only: the package registries (`pnpm bootstrap` and the dependency audits), and requests to `example.com` and `registry.npmjs.org` as probes of the fence |
+| Remote actions | During the work, none: nothing was pushed, published or deployed. Afterwards `main` was pushed at the owner's request ([the remote CI](#the-remote-ci)). Reads only: the package registries (`pnpm bootstrap` and the dependency audits), and requests to `example.com` and `registry.npmjs.org` as probes of the fence |
 | Environment | macOS 26.6.2 (25G83), Node 25.8.2, pnpm 10.34.9, Docker 29.8.0. `gitleaks` is not installed |
 | Limitations | See [Not run](#not-run) |
 
@@ -99,10 +99,20 @@ Before the merge into `main`, `pnpm verify` ran once more on `eafeecf` (document
 
 The fixes for the review after the merge change `tools/factory/` and its documentation alone. On them ran `factory-tests` (591 passed), `packs`, `placeholders` and `links`; the fenced proof above was NOT RUN again.
 
+## The remote CI
+
+The owner asked for the merge into `main` and for each push. GitHub Actions ran on both pushes of 2026-12-22; CodeQL passed on both.
+
+| Commit | Jobs of `CI` | What failed |
+|---|---|---|
+| `a52215c` | 12 of 13 passed | The web job: one of the 606 tests of `scripts/`. Its name is in the log, which needs a sign-in, and it was not read. 13 runs of the same tests in Linux containers passed, and the job passed on the next push |
+| `653669d` | 12 of 13 passed | The Supabase image job, one second into its step, where the run before took two minutes: before any test. The likely cause is the download of the image, which was tried once; the log was not read, so that is not confirmed. `pnpm test:supabase` passed on the same commit here (`local`): 1362 passed, 8 skipped |
+
+`scripts/test-supabase-image.mjs` now tries that download up to four times, and says why each one failed (`docker-image.test.mjs`). With a stand-in for Docker that refused the first download, the script waited, tried again and passed (`local`, one test file).
+
 ## Not run
 
 - **Everything that needs a Claude Code session** ([P1](../01-plans/2026-12-21-factory-p1-spikes.md)): S1; F1 to F9 and F12 of S2; the sandbox of an agent's own session; "retry without the sandbox". No agent was started by the factory.
 - **The secret scan in the fence.** `gitleaks` is not installed on this machine, and the fence keeps out Docker, which the other scanner needs. `pnpm verify` reported its two secret steps as SKIPPED.
 - **A repository's commands on Linux.** The fence exists only on macOS, and elsewhere the CLI refuses to run them unless the configuration says so. The factory's tests ran there; this repository's checks through the factory did not.
 - **`factory init` on the owner's checkout.** It is the owner's to run.
-- **The remote CI.** This branch was not pushed.
