@@ -4,7 +4,7 @@ or an organization is removed, the route, the budgets of the settings, and the j
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -13,10 +13,12 @@ import psycopg
 import pytest
 
 from app.kernel.errors import BudgetExceededError
-from app.kernel.infrastructure.db import Database
+from app.kernel.infrastructure.db import Database, ReadOnlyTransactionError, read_only_transactions
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
+from app.modules.llm.adapters import MockEmbeddingModel
 from app.modules.llm.api import Caller, ChatRequest, Message, Usage
+from app.modules.llm.domain import EmbeddingPurpose, Embeddings
 from tests.conftest import Harness, require_superuser, superuser_query
 from tests.llm_fakes import ScriptedChatModel, says
 
@@ -101,6 +103,30 @@ def test_calls_that_finish_at_once_add_up(make_harness: Callable[..., Harness]) 
     [row] = rows(h)
     assert (row[6], row[7]) == (30, 60)
     assert everyone(h) == 60
+
+
+class Asked(MockEmbeddingModel):
+    """The mock, keeping what it was asked to embed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.batches: list[Sequence[str]] = []
+
+    def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings:
+        self.batches.append(texts)
+        return super().embed(texts, purpose)
+
+
+def test_a_call_that_could_not_be_counted_is_not_made(make_harness: Callable[..., Harness]) -> None:
+    """An agent tool's transactions are read-only (``read_only_transactions``). The count of a call made there could
+    never be written, so the provider is not asked at all: the budget is not passed by what nobody counts."""
+    model = Asked()
+    h = make_harness(embedding_model=model)
+    who = caller(h, "user_a", "search")
+    with read_only_transactions("Agent tool 'search'"), pytest.raises(ReadOnlyTransactionError):
+        h.container.llm.embeddings.embed_query(who, "a question")
+    assert model.batches == []
+    assert rows(h) == []
 
 
 def test_a_count_stays_when_the_work_around_the_call_fails(make_harness: Callable[..., Harness]) -> None:
