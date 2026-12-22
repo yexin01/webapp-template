@@ -22,7 +22,7 @@ def test_every_mode_but_live_starts_outside_production(mode: str) -> None:
     make_settings(outgoing_webhooks_mode=mode, outgoing_webhooks_signing_key=KEY)
 
 
-@pytest.mark.parametrize("mode", ["sandbox"])
+@pytest.mark.parametrize("mode", ["sandbox", "live"])
 def test_a_mode_that_sends_needs_the_key(mode: str) -> None:
     with pytest.raises(ConfigError, match="OUTGOING_WEBHOOKS_SIGNING_KEY is required"):
         make_settings(outgoing_webhooks_mode=mode)
