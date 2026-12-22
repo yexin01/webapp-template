@@ -42,6 +42,7 @@ from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.errors import DependencyUnavailableError
 from app.kernel.events import SLOW_PLACES, Delivered, DomainEvent, EventHandlers, PutOffError
 from app.kernel.infrastructure import db as db_module
+from app.kernel.infrastructure.db import WORKER_ROLE
 from app.kernel.infrastructure.observability import JsonFormatter
 from app.kernel.jobs import Job
 from app.kernel.request_context import request_id_var, run_unattributed
@@ -58,6 +59,7 @@ from tests.outbox_harness import (
     server,
     stopwatch_for_the_pass,
 )
+from tests.waiter_places import Crowd
 from tests.waiting import wait_until
 
 pytestmark = pytest.mark.db
@@ -893,6 +895,65 @@ def test_with_a_pool_of_two_a_quick_event_waits_for_a_slow_transaction_and_loses
             other.result(WAIT_SECONDS)
     assert (ran, rows(h)[own]) == ([1], DONE)
     assert [r.getMessage() for r in caplog.records if r.name.startswith("app.")] == []
+
+
+def test_the_outcome_of_a_handler_is_recorded_while_requests_take_every_waiter_place(harness: Harness) -> None:
+    """The places are what the request threads leave over, and a thread of the pass is none of those: it waits, so the
+    handler that has run does not run again."""
+    running, finish = threading.Event(), threading.Event()
+    ran: list[int] = []
+
+    def quick(event: Delivered[Quick]) -> None:
+        ran.append(event.attempts)
+        running.set()
+        finish.wait(HANG_SECONDS)
+
+    own = seeded(harness, Quick)
+    with server(harness, dispatcher(harness, quick=quick)) as app:
+        try:
+            request = app.request((own, Quick))
+            assert running.wait(WAIT_SECONDS)
+            with Crowd(harness.container.kernel.database):
+                finish.set()
+                with pytest.raises(TimeoutError):
+                    request.result(1)  # waiting for the connection
+            request.result(WAIT_SECONDS)
+        finally:
+            finish.set()
+    assert (ran, rows(harness)[own]) == ([1], DONE)
+
+
+@pytest.mark.parametrize("event", [Quick, Slow])
+def test_the_outcome_of_a_handler_is_recorded_after_every_connection_was_held_longer_than_the_connect_timeout(
+    make_harness: Callable[..., Harness], event: type[Quick] | type[Slow]
+) -> None:
+    h = make_harness({"database_connect_timeout_seconds": 1})
+    running, finish = threading.Event(), threading.Event()
+    ran: list[int] = []
+
+    def handler(delivered: Delivered[Any]) -> None:
+        ran.append(delivered.attempts)
+        running.set()
+        finish.wait(HANG_SECONDS)
+
+    own = seeded(h, event)
+    database = h.container.kernel.database
+    with server(h, dispatcher(h, quick=handler, slow=handler)) as app:
+        pool = database._pool(WORKER_ROLE)
+        held: list[Any] = []
+        try:
+            request = app.request((own, event))
+            assert running.wait(WAIT_SECONDS)
+            held = [pool.getconn() for _ in range(pool.max_size)]
+            finish.set()
+            with pytest.raises(TimeoutError):
+                request.result(2)  # longer than the connect timeout, and still waiting
+        finally:
+            finish.set()
+            for conn in held:
+                pool.putconn(conn)
+        request.result(WAIT_SECONDS)
+    assert (ran, rows(h)[own]) == ([1], DONE)
 
 
 def test_the_spared_connection_is_counted_per_thread_and_in_work_run_unattributed(

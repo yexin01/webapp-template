@@ -26,6 +26,7 @@ from starlette.types import Receive, Scope, Send
 
 from app.kernel.http.auth import AuthDeps, requires
 from app.kernel.http.idempotency import IdempotentCreate, IdempotentCreates, idempotency_responses
+from app.kernel.http.own_threads import off_the_request_threads
 from app.kernel.http.schemas import StrictInput, errors
 from app.kernel.pagination import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, decode_cursor, encode_cursor
 from app.kernel.tenancy import TenantContext
@@ -286,7 +287,8 @@ class Runs:
     def start(self, work: Callable[[], None], stop: threading.Event) -> None:
         def tracked() -> None:
             try:
-                work()
+                with off_the_request_threads():  # it may wait for a connection, as a thread that no request waits on
+                    work()
             finally:
                 with self._lock:
                     self._running.pop(threading.current_thread(), None)
