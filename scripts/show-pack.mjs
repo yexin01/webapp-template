@@ -218,6 +218,25 @@ export function describePack(root, name, packs = PACKS) {
 /** Line ranges as text: `2-4, 5, 7-9`. */
 const ranges = (regions) => regions.map(({ first, last }) => (first === last ? `${first}` : `${first}-${last}`)).join(", ");
 
+/** What the pack has in the shared file `rel` apart from marked regions, in words. */
+function heldIn(info, rel) {
+  const holds = (parts) => parts.some((part) => part.file === rel);
+  return [
+    rel === ENV_FILE && info.env.length ? "settings" : "",
+    holds(info.json) ? "JSON entries" : "",
+    holds(info.npm) || holds(info.python) ? "dependencies" : "",
+  ].filter(Boolean);
+}
+
+/** An entry of the summary's `shared`: the file and its lines to merge. With no line to give, `note` says why. */
+function sharedEntry(info, file) {
+  const lines = ranges(info.regions.filter((region) => region.file === file));
+  if (lines) return { file, lines };
+  const why = file.endsWith(".json") ? "a JSON file holds no marker comments" : "the pack marks no region of this file";
+  const note = `No lines, as ${why}. The pack's part is its ${heldIn(info, file).join(" and ")}: see pnpm --silent pack:show ${info.name} ${file}`;
+  return { file, lines, note };
+}
+
 /** The short form of `describePack`'s result: no region's text, and the shared files by their lines. */
 export function summaryOf(info) {
   const { name, aliases, job, provider, keys, requires, commit, uncommittedChanges, docs, files, migrations, npm, python } = info;
@@ -237,7 +256,7 @@ export function summaryOf(info) {
     npm,
     python,
     manifest: { file: info.manifest.file, name, note: info.manifest.note },
-    shared: info.merge.map((file) => ({ file, lines: ranges(info.regions.filter((region) => region.file === file)) })),
+    shared: info.merge.map((file) => sharedEntry(info, file)),
   };
 }
 
@@ -270,7 +289,7 @@ const header = (info) => [
   `Requires: ${listed(info.requires)}`,
   `Read from commit ${info.commit ?? "unknown"}${info.uncommittedChanges ? ", with uncommitted changes" : ""}`,
   `Feature page: ${info.docs ?? "none"}`,
-  ...(info.requires.length ? ["", `Take what it requires first: ${info.requires.map((name) => `pnpm --silent pack:show ${name}`).join("; ")}`] : []),
+  ...(info.requires.length ? ["", `Take what it requires first: ${info.requires.map((name) => `pnpm --silent pack:show ${name} --summary`).join("; ")}`] : []),
 ];
 
 const copied = (info) => [
@@ -327,15 +346,7 @@ export function renderText(info) {
 /** `describePack`'s result in short (`summaryOf`), as text. */
 export function renderSummary(info) {
   const short = summaryOf(info);
-  const holding = (parts, file) => parts.some((part) => part.file === file);
-  const shared = short.shared.map(({ file, lines }) => {
-    const also = [
-      file === ENV_FILE && short.env.length ? "settings" : "",
-      holding(info.json, file) ? "JSON entries" : "",
-      holding(info.npm, file) || holding(info.python, file) ? "dependencies" : "",
-    ];
-    return `  ${file}: ${[lines, ...also].filter(Boolean).join("; ")}`;
-  });
+  const shared = short.shared.map(({ file, lines }) => `  ${file}: ${[lines, ...heldIn(info, file)].filter(Boolean).join("; ")}`);
   return [
     ...header(info),
     ...copied(info),
