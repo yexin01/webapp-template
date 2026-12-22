@@ -258,6 +258,7 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
       ),
     // pack:stripe:end
     llmCheck: () => send(client.POST("/api/v1/llm/check", viaProvider)), // pack:llm
+    llmUsage: (readOptions?: ReadOptions) => send(client.GET("/api/v1/llm/usage", readInit(readOptions))), // pack:llm
     /** Whether the signed-in user may use the operator tools. An answer for every user, never a 404. */
     diagnosticsAccess: (readOptions?: ReadOptions) =>
       send(client.GET("/api/v1/diagnostics/access", readInit(readOptions))),
