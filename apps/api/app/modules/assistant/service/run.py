@@ -250,6 +250,7 @@ class _Run:
         service, ctx = self.service, self.run.ctx
         limits = service.limits
         with service.tx.as_tenant(ctx) as t:
+            self._require_run(t)  # deleted, or the caller removed, since the send was accepted
             newest = t.repo.messages(ctx, self.run.conversation_id, HISTORY_MESSAGES)
         history = [message for message in reversed(newest) if message.id != self.run.message_id]
         every = {tool.name: tool for tool in service.tools()}

@@ -596,6 +596,20 @@ def test_a_conversation_deleted_during_a_run_ends_it(make_harness: Callable[...,
     assert superuser_query(harness.database_url, "SELECT count(*) FROM app.assistant_messages") == [(0,)]
 
 
+def test_a_conversation_deleted_before_the_model_is_asked_asks_no_model(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """Between the send that was accepted and the run that answers it."""
+    harness, model = harness_with(make_harness)
+    conversation = start(harness)
+    runs = harness.container.assistant.runs
+    run = runs.prepare(harness.context(ALICE), UUID(conversation), uuid4(), "q")
+    assert harness.client.delete(f"{base()}/{conversation}", headers=harness.login(ALICE)).status_code == 204
+    [ended] = list(runs.events(run, threading.Event()))
+    assert (type(ended).__name__, ended.code) == ("RunFailed", "unavailable")
+    assert model.requests == []
+
+
 def test_a_member_removed_during_a_run_gets_no_more_of_the_organizations_data(
     make_harness: Callable[..., Harness],
 ) -> None:
