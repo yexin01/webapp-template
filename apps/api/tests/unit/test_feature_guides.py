@@ -72,6 +72,27 @@ def test_a_guide_in_an_initialized_app_names_nothing_that_the_app_lacks(guide: s
     assert [line[:100] for line in kept.splitlines() if any(said in line for said in TEMPLATE_ONLY)] == []
 
 
+@pytest.mark.parametrize("guide", sorted(page.name for page in GUIDES.glob("*.md") if page.name not in WITHOUT_BLOCK))
+def test_a_guide_says_that_the_routes_one_writes_answer_the_refusals(guide: str) -> None:
+    """A feature refuses by raising ``DomainError``: routes that do not answer it say 500 to every refusal."""
+    rows = [line for line in (GUIDES / guide).read_text(encoding="utf-8").splitlines() if line.startswith("|")]
+    pointer = "README.md#what-the-template-does-around-every-feature"
+    assert [row for row in rows if "DomainError" in row and pointer in row]
+
+
+def test_the_body_limit_and_its_test_are_taken_alone(tmp_path: Path) -> None:
+    """The index says: copy that file, with its test. So the two need starlette and the test's own tools alone."""
+    api = "apps/api/"
+    files = [f"{api}app/__init__.py", f"{api}app/kernel/__init__.py", f"{api}app/kernel/http/__init__.py"]
+    files.append(f"{api}app/kernel/http/body_limit.py")
+    tests = [f"{api}tests/__init__.py", f"{api}tests/unit/__init__.py", f"{api}tests/unit/test_body_size_limit.py"]
+    block = listed("files", *files) + listed("tests", *tests)
+    block += listed("packages", "anyio", "pytest>=9.1,<10", "starlette")
+    taken = [*files, *tests, f"{api}pyproject.toml", f"{api}uv.lock"]
+    copied = {path: (REPO / path).read_text(encoding="utf-8") for path in taken if (REPO / path).is_file()}
+    assert check(tree(tmp_path, block, copied), "pack.md", {}) == []
+
+
 # -- The check itself, on trees of its own --------------------------------------------------------------------------
 
 PYPROJECT = """

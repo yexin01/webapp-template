@@ -25,6 +25,7 @@ from app.kernel.errors import (
     ProviderRejectedError,
     RateLimitedError,
 )
+from app.kernel.http.body_limit import PayloadTooLargeError
 from app.kernel.http.schemas import MAX_VALIDATION_ERRORS
 from app.kernel.infrastructure.observability import report_server_error
 from app.kernel.request_context import request_id_var
@@ -104,17 +105,6 @@ def error_codes() -> list[str]:
         if cls.__module__.startswith("app."):
             codes.add(cls.code)
     return sorted(codes)
-
-
-class PayloadTooLargeError(StarletteHTTPException):
-    """Raised by the body-size middleware while the body is being read.
-
-    An ``HTTPException``, so FastAPI's body parsing re-raises it as is instead
-    of turning it into a generic ``400``.
-    """
-
-    def __init__(self) -> None:
-        super().__init__(status_code=413)
 
 
 def _title(status: int) -> str:
@@ -232,6 +222,6 @@ def internal_error_response() -> JSONResponse:
 
 
 def payload_too_large_response() -> JSONResponse:
-    """The one 413 (SEC-09): the body-size middleware sends it for a declared length, the handler above for a body
-    refused while it is read."""
+    """The one 413 (SEC-09): the body-size middleware is given it for a declared length, the handler above sends it
+    for a body refused while it is read."""
     return problem(413, PAYLOAD_TOO_LARGE, "The request body is too large.")

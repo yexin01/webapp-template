@@ -15,8 +15,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
-from app.kernel.errors import BudgetExceededError, RateLimitedError
+from app.kernel.errors import BudgetExceededError, NotFoundError, RateLimitedError
 from app.modules.llm.api import Caller, ChatRequest, ContextTooLongError, Message
 from tests.frozen_clock import FrozenClock
 from tests.llm_stubs import KEY, MODEL, Answer, AnthropicDialect, Reply, provider_stub
@@ -138,3 +141,51 @@ def test_the_wiring_that_llm_md_shows_bounds_what_a_call_costs() -> None:
 
         assert meter.prune(60) == 0  # once a day
         close()
+
+
+# --------------------------------------------------------------------------------------- README.md, the error handlers
+
+
+class _Body(BaseModel):
+    count: int
+
+
+def test_the_handlers_that_the_index_shows_answer_refusals_and_repeat_nothing_sent() -> None:
+    answer_errors = shown("README.md", "errors")["answer_errors"]
+    app = FastAPI()
+    answer_errors(app)
+
+    @app.get("/missing")
+    def missing() -> None:
+        raise NotFoundError()
+
+    @app.get("/busy")
+    def busy() -> None:
+        raise RateLimitedError(retry_after_seconds=7)
+
+    @app.post("/body")
+    def body(sent: _Body) -> None:
+        return None
+
+    client = TestClient(app)
+    refused = client.get("/missing")
+    assert (refused.status_code, refused.json()) == (
+        404,
+        {"code": "NOT_FOUND", "detail": "The requested resource was not found."},
+    )
+    assert "retry-after" not in refused.headers
+    waiting = client.get("/busy")
+    assert (waiting.status_code, waiting.json()["code"], waiting.headers["retry-after"]) == (429, "RATE_LIMITED", "7")
+    invalid = client.post("/body", json={"count": "a secret that was typed"})
+    assert invalid.status_code == 422
+    assert invalid.json() == {
+        "code": "VALIDATION_FAILED",
+        "errors": [
+            {
+                "loc": ["body", "count"],
+                "msg": "Input should be a valid integer, unable to parse string as an integer",
+                "type": "int_parsing",
+            }
+        ],
+    }
+    assert "secret" not in invalid.text

@@ -57,14 +57,14 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    Add `--json` to any of them to get data. Together they give the feature's own files (copy them whole), its regions of shared files (merge them), its settings, dependencies, JSON entries and migrations, its entry in the manifest, and the packs it needs, which come first. Then regenerate the lockfiles and the contract (`pnpm install`, `pnpm api:lock`, `pnpm contracts`) and run `pnpm verify`: the tests came along with the feature.
 
-3. **Any other codebase.** Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import. From a clone of this repository, copy a block's Python files into the folder of your API (the one that holds `app/`):
+3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import. From a clone of this repository, copy a block's Python files into the folder of your API (the one that holds `app/`):
 
    ```bash
    awk '/^```take$/{on=1;next} /^```$/{on=0} on && sub(/^  apps\/api\//,"")' <clone>/docs/features/<name>.md |
      rsync -a --ignore-existing --files-from=- <clone>/apps/api/ <your-api>/
    ```
 
-   For web files, the same with `apps\/web\/` and the folder of your web app. A file you already have at one of these paths is left as it is: compare it with ours, since the copied code imports names from ours. An `__init__.py` of yours stays yours. Where a block says `needs:`, copy that guide's block first. Then install the packages, write what the tables name, and run `pytest tests/unit`.
+   For web files, the same with `apps\/web\/` and the folder of your web app. A file you already have at one of these paths is left as it is: compare it with ours, since the copied code imports names from ours. An `__init__.py` of yours stays yours. Where a block says `needs:`, copy that guide's block first. Then install the packages, write what the tables name, and run `pytest tests/unit`. For the routes you write, the ranges of FastAPI and the rest that this repository is tested with are in [apps/api/pyproject.toml](../../apps/api/pyproject.toml).
 
    Two things come with the copy:
 
@@ -84,7 +84,9 @@ A feature's files rely on a few things that sit around them. An app made from th
 
 | What | Where it is here | In an app that lacks it |
 |---|---|---|
-| A request body is at most 1 MB (`MAX_REQUEST_BODY_BYTES`) | `kernel/http/middleware.py` | Set a limit in your server or proxy. A field's own bound is checked only after the whole body is in memory |
+| A request body is at most 1 MB (`MAX_REQUEST_BODY_BYTES`) | `kernel/http/body_limit.py` | Copy that file, with its test `tests/unit/test_body_size_limit.py` (starlette alone; the test, `pytest` and `anyio` too), and `app.add_middleware(BodySizeLimitMiddleware, max_bytes=1_000_000)` inside CORS. Or set a limit in your proxy: uvicorn has none. A field's own bound is checked only after the whole body is in memory |
+| A refusal is answered with its status, code and message | `kernel/http/problem.py` | Add the two handlers below. Without the first, the routes you write answer `500` to every refusal a feature raises |
+| A `422` says where and why, never what was sent | `kernel/http/problem.py` | Add the second handler below: FastAPI's own answer repeats the input |
 | A request body refuses unknown fields and NUL characters, and loses the spaces around its text | `StrictInput` (`kernel/strict_input.py`), the base of the request models | Copy that file: it needs pydantic alone |
 | Slow work runs on threads of each feature's own, and past their number the caller gets `429` | `OwnThreads` (`kernel/http/own_threads.py`) | Copy that file (with `kernel/errors.py`; it needs `anyio`). Without it a slow provider takes every request thread |
 | `httpx` and `httpcore` write warnings only | `configure_logging` (`kernel/infrastructure/observability.py`) | `logging.getLogger(name).setLevel(logging.WARNING)` for both. Below that they write the address or the host of each request, which can be one a person typed |
@@ -92,3 +94,27 @@ A feature's files rely on a few things that sit around them. An app made from th
 | No secret of the server is in the browser's bundle | Only `NEXT_PUBLIC_*` variables are built into it; `scripts/check-bundle-secrets.mjs` searches the bundle for the values of the others | Give no secret a name that starts with `NEXT_PUBLIC_`, and read it in server code only |
 | A user's writes are bounded per minute | `kernel.limit_writes(auth)` on a router (`WRITES_PER_USER_PER_MINUTE`) | Limit `POST`, `PUT`, `PATCH` and `DELETE` per user |
 | Every query names its owner, and the database enforces that too | A `TenantContext` in every call; row-level security, forced, on every table of a user or an organization | Keep both the owner in the `WHERE` and the policy: the policy is what holds when a query forgets |
+
+The two handlers, for an app that has none:
+
+```python errors
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.kernel.errors import DomainError, RateLimitedError
+
+
+def answer_errors(app: FastAPI) -> None:
+    @app.exception_handler(DomainError)
+    def refused(request: Request, error: DomainError) -> JSONResponse:
+        headers = {"Retry-After": str(error.retry_after_seconds)} if isinstance(error, RateLimitedError) else {}
+        body = {"code": error.code, "detail": error.public_message}
+        return JSONResponse(body, status_code=error.status, headers=headers)
+
+    @app.exception_handler(RequestValidationError)
+    def invalid(request: Request, error: RequestValidationError) -> JSONResponse:
+        # Where and why, never what was sent.
+        found = [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in error.errors()[:20]]
+        return JSONResponse({"code": "VALIDATION_FAILED", "errors": found}, status_code=422)
+```

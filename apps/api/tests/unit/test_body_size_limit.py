@@ -16,8 +16,7 @@ from typing import Any
 import anyio
 import pytest
 
-from app.kernel.http.middleware import BodySizeLimitMiddleware
-from app.kernel.http.problem import PayloadTooLargeError
+from app.kernel.http.body_limit import BodySizeLimitMiddleware, PayloadTooLargeError
 
 LIMIT = 2048
 

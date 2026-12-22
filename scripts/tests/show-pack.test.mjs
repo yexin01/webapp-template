@@ -431,6 +431,17 @@ test("every pack of this repository: each file exists, each region's text is in 
   }
 });
 
+test("where a pack has a feature page, its packages say that the page's take block has all that a copy needs", (t) => {
+  const page = "docs/features/mail.md";
+  const withPage = repo(t, { ...IMPORTING, [page]: "# Mail\n" }).dir;
+  const without = repo(t, Object.fromEntries(Object.entries(IMPORTING).filter(([rel]) => rel !== page))).dir;
+  const note = /^ {2}\(by what the pack's own files import: a copy into another codebase needs all that the take block of docs\/features\/mail\.md lists\)$/m;
+  for (const render of [renderText, renderSummary]) {
+    assert.match(render(describePack(withPage, "mail", WITH_WEB)), note);
+    assert.doesNotMatch(render(describePack(without, "mail", WITH_WEB)), /take block/);
+  }
+});
+
 test("every pack of this repository: what it takes from the core is a package of the project", () => {
   const locked = new Set([...readFileSync(path.join(repoRoot, "apps/api/uv.lock"), "utf8").matchAll(/^name = "([^"]+)"$/gm)].map((found) => found[1]));
   for (const name of PUBLIC) {

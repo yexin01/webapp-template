@@ -15,8 +15,9 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.middleware import Middleware
 
 from app.kernel.http.auth import Requires
-from app.kernel.http.middleware import BodySizeLimitMiddleware, RequestContextMiddleware, UnhandledExceptionMiddleware
-from app.kernel.http.problem import VALIDATION_FAILED, error_codes, install_error_handlers
+from app.kernel.http.body_limit import BodySizeLimitMiddleware
+from app.kernel.http.middleware import RequestContextMiddleware, UnhandledExceptionMiddleware
+from app.kernel.http.problem import VALIDATION_FAILED, error_codes, install_error_handlers, payload_too_large_response
 from app.kernel.http.schemas import MAX_VALIDATION_ERRORS, ValidationProblem
 from app.kernel.infrastructure.config import AppEnv, CoreSettings
 from app.kernel.pagination import MAX_PAGE_SIZE
@@ -240,6 +241,7 @@ def build_fastapi(
     app.add_middleware(
         BodySizeLimitMiddleware,
         max_bytes=settings.max_request_body_bytes,
+        too_large=payload_too_large_response,
         # pack:files:start
         uploads={f"{API_PREFIX}{path}": limit for path, limit in (upload_limits or {}).items()},
         # pack:files:end
