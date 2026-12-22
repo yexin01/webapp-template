@@ -4,6 +4,7 @@ runs again changing nothing, a delete ending the chain, and what a document says
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Callable
 from typing import Any
 from uuid import UUID
@@ -84,6 +85,52 @@ def test_passages_are_embedded_in_steps_of_their_own(make_harness: Callable[...,
     assert len(steps) == -(-total // 4)  # four passages an event
     assert {status for status, _ in steps} == {"processed"}
     assert superuser_query(h.database_url, "SELECT source_text FROM app.rag_documents") == [(None,)]
+
+
+def test_what_was_paid_for_is_kept_when_a_later_request_fails(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ingestion, "EMBED_BATCH", 64)  # one call for the whole document, which the model splits
+    embedder = Embedder(max_batch_texts=2)
+    embedder.failures = {3: DependencyUnavailableError("down")}
+    h = make_harness(embedding_model=embedder)
+
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    total = document(h, "user_alice", document_id)["passage_count"]
+    assert vectors(h, document_id) == (4, total)  # what the first two requests gave
+
+    drain(h)
+
+    assert document(h, "user_alice", document_id)["status"] == "ready"
+    texts = embedder.embedded_passages()
+    assert len(set(texts)) == total
+    assert len(texts) == total + 2  # only the request that failed was made again
+
+
+def test_a_run_asks_for_nothing_more_after_forty_seconds(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ingestion, "EMBED_BATCH", 4)  # one request a passage, four passages a batch
+    monkeypatch.setattr(ingestion, "BATCHES_PER_STEP", 10)  # far more than the time allows
+    embedder = Embedder(max_batch_texts=1)
+    h = make_harness(embedding_model=embedder)
+    steps: list[int] = []  # of the event that each request was made for
+
+    def slow(_call: int) -> None:
+        steps.extend(row[0] for row in superuser_query(h.database_url, "SELECT step FROM app.rag_documents"))
+        h.clock.advance(seconds=15)
+
+    embedder.during = slow
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    drain(h)
+
+    ready = document(h, "user_alice", document_id)
+    total = ready["passage_count"]
+    assert ready["status"] == "ready"
+    each_once(embedder, total)
+    # The third request ends 45 seconds after the run began: its vectors are kept, and the rest is the next event's.
+    assert sorted(Counter(steps).values(), reverse=True)[:-1] == [3] * (-(-total // 3) - 1)
+    assert len(events(h, "rag.passages_stored")) == -(-total // 3)
 
 
 def test_an_event_delivered_again_changes_nothing(make_harness: Callable[..., Harness]) -> None:
@@ -362,6 +409,7 @@ def test_a_passage_across_two_parts_keeps_their_words_apart(make_harness: Callab
     [passage] = found(h, "user_alice", "omega beta")
 
     assert "omega\n\nbeta" in passage
+
 
 def test_a_document_waits_for_a_file_that_is_being_read(make_harness: Callable[..., Harness]) -> None:
     h = make_harness(file_extractor=Extractor(failures=1))
