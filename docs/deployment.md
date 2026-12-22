@@ -13,7 +13,7 @@ Deploying, promoting, and changing hosting or Git settings are remote actions: e
 - `services.web`: the Next.js app in `apps/web`. Its build command runs the web app's `build` script, then the bundle secret scan (`node ../../scripts/check-bundle-secrets.mjs`, ENV-07): a server-only value or a secret-shaped string in the browser bundle or a prerendered page fails the build, and the log names the variable or pattern and the file, never the value. The scan compares the values the build has (under Services, every project variable).
 - `services.api`: the FastAPI app in `apps/api` (entrypoint `index.py`, Python 3.12, x86_64), with `excludeFiles` keeping `tests/` and tool caches out of the bundle, and one function region.
 - Rewrites, in order: `/api/v1/(.*)` to the `api` service, then `/(.*)` to `web`. The platform is meant to send `/api/v1/*` to the API before Next.js sees it, so the web app's own `/api/v1` rewrite and `API_ORIGIN` are not used (NOT VERIFIED until the first preview).
-- The four crons ([operations.md](operations.md#scheduled-jobs)). Keep them in the root file: Vercel's pages do not say where crons go under Services, and in an exploratory local build a cron list in a service's own `vercel.json` was not registered ([DEC-001 record](../dev-docs/evidence/dec-001-vercel-python.md#services-topology-facts-2026-10-30)).
+- The crons ([operations.md](operations.md#scheduled-jobs)). Keep them in the root file: Vercel's pages do not say where crons go under Services, and in an exploratory local build a cron list in a service's own `vercel.json` was not registered ([DEC-001 record](../dev-docs/evidence/dec-001-vercel-python.md#services-topology-facts-2026-10-30)).
 
 Other pieces: the GitHub workflow `db-migrate.yml` ([migrations](#hosted-database-and-migrations)), and the CI jobs in `.github/workflows/ci.yml`, which include `deploy-config` (`vercel build` with the pinned CLI, no deployment).
 
@@ -291,7 +291,7 @@ Run these on the first preview deployment you authorize (A2), with sandbox crede
    Whether the instance stays alive long enough after the response for queued events to be sent is NOT VERIFIED on Vercel.
 7. **Migrations.** The Database migrate run for `preview` succeeded.
 8. **Region, limits and the bundle scan.** Compare the function's region with the configuration, and record cold start, duration and bundle size against Vercel's limits (the local bundle was 75.3 MiB on 2026-12-16; the documented limit is 500 MB). The web service's build log shows `Running "pnpm run build && node ../../scripts/check-bundle-secrets.mjs"`, and after the build `No server-only values (N checked) or secret-shaped strings found in the browser bundle or prerendered pages.`, with N greater than 0 once the first pass has set the Preview variables. A build that fails with `Cannot find module` naming `scripts/check-bundle-secrets.mjs` means the platform's service build does not have the repository around `apps/web`: remove `buildCommand` from `services.web` in `vercel.json` (the scan then runs only in `pnpm test:vercel-build`), and record it.
-9. **Production only, later:** the four crons register from the root file and call the routes on a production deployment; after-response work completes; Instant Rollback restores web, API and cron definitions together.
+9. **Production only, later:** the crons register from the root file and call the routes on a production deployment; after-response work completes; Instant Rollback restores web, API and cron definitions together.
 
 ### Questions the first preview can also answer
 

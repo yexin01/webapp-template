@@ -18,6 +18,7 @@ export type Tool = {
 export const TOOLS: readonly Tool[] = [
   // In the order the menu shows them. The comment keeps the list on its lines when an app takes none of these packs.
   { href: "/scrape", label: "Read a web page" }, // pack:scrape
+  { href: "/notifications", label: "Notifications" }, // pack:notifications
   { href: "/webhooks", label: "Webhooks" }, // pack:outgoing-webhooks
 ];
 

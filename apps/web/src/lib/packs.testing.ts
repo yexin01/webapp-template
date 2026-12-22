@@ -13,5 +13,6 @@ export const PACKS: readonly string[] = [
   "scrape", // pack:scrape
   "mcp", // pack:mcp
   "assistant", // pack:assistant
+  "notifications", // pack:notifications
   "outgoing-webhooks", // pack:outgoing-webhooks
 ];
