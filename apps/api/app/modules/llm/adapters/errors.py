@@ -247,6 +247,9 @@ def refused_part(error: ProviderError, carried: frozenset[str]) -> str | None:
     ``param`` (or its like), that decides; else its words do, at the start of its message or as a documented phrase.
     Either way they must say that the part is not taken: a value out of range, or any other fault, leaves it in."""
     said, param = _said(error.message), _named(error.param)
+    # Caching changes what an answer costs and not what it says: however the field is refused, the request goes without.
+    if "cache_control" in carried and "cache_control" in f"{param} {said}":
+        return "cache_control"
     code = error.code in _UNSUPPORTED_CODES
     ranged = not code and _OUT_OF_RANGE.search(said) is not None
     for part, names in _NAMES.items():

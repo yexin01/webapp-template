@@ -290,7 +290,7 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 
 ## Limits and cost
 
-One answer is up to `ASSISTANT_MAX_STEPS` calls of the model, each with the history (about 25,000 tokens of English at most) and the tools' results (20,000 characters each). The limits above, and the `llm` pack's budgets, bound them per user and per instance; set a spending limit at the provider too. The page gives up if an answer has not begun after 90 seconds, or after 60 seconds of silence once it has; `next`'s proxy ends a connection silent for 95 seconds. The pings keep an answer that is slow to go on.
+One answer is up to `ASSISTANT_MAX_STEPS` calls of the model, each with the history (about 25,000 tokens of English at most) and the tools' results (20,000 characters each). With Anthropic, each step reads what the step before wrote to the cache; each message has a system text of its own, so nothing is read back from an earlier message, and an answer given at once pays the write for nothing ([the language models' guide](llm.md#limits-and-cost)). The limits above, and the `llm` pack's budgets, bound them per user and per instance; set a spending limit at the provider too. The page gives up if an answer has not begun after 90 seconds, or after 60 seconds of silence once it has; `next`'s proxy ends a connection silent for 95 seconds. The pings keep an answer that is slow to go on.
 
 ## What it does not do
 
