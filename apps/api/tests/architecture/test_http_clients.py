@@ -22,6 +22,7 @@ CLIENTS: dict[str, str] = {
     "modules/email/adapters.py": "api.resend.com, written in the code",  # pack:resend
     "modules/identity/adapters/clerk.py": "the Clerk addresses of the configuration, never one from a request",
     "modules/llm/adapters/check.py": "api.anthropic.com or api.openai.com, written in the code",  # pack:llm
+    "modules/scrape/adapters/firecrawl.py": "api.firecrawl.dev, written in the code",  # pack:scrape
 }
 
 # What opens a connection, or is a connection waiting to be opened.

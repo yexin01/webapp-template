@@ -1,0 +1,432 @@
+"""HTML to Markdown (SCR-04, SCR-02): what of a page is kept, how it is written down, and what bounds the work.
+
+The page is text from outside: nothing in it may become HTML or a link of another kind in what is returned (SCR-07).
+"""
+
+from __future__ import annotations
+
+import time
+import tracemalloc
+
+import pytest
+
+from app.modules.scrape.adapters.markdown import read_html
+from app.modules.scrape.domain import MAX_LINKS, MAX_MARKDOWN, Link
+
+URL = "https://site.test/docs/page"
+
+
+def markdown(body: str, *, url: str = URL) -> str:
+    return read_html(f"<html><body>{body}</body></html>", url).markdown
+
+
+# ----------------------------------------------------------------------------------------------- which part of a page
+
+
+FILLER = "A sentence of the article that says something about the subject at hand, at length. " * 3
+
+
+def test_the_main_element_is_the_page_and_what_surrounds_it_is_not() -> None:
+    body = (
+        "<header><a href='/'>Home</a></header><nav><a href='/a'>Menu</a></nav>"
+        "<main><h1>Title</h1><p>Body text.</p></main><footer>Imprint</footer>"
+    )
+
+    assert markdown(body) == "# Title\n\nBody text."
+
+
+def test_role_main_counts_as_main() -> None:
+    assert markdown("<div>Banner</div><div role='main'><p>Body.</p></div>") == "Body."
+
+
+def test_one_article_is_the_page_when_there_is_no_main() -> None:
+    assert markdown("<div>Teaser</div><article><p>Story.</p></article><div>More</div>") == "Story."
+
+
+def test_the_densest_block_is_the_page_when_nothing_says_which_is_main() -> None:
+    body = (
+        "<div class='top'><a href='/x'>One</a> <a href='/y'>Two</a></div>"
+        "<div class='wrap'><h1>Heading</h1>"
+        f"<div class='content'><p>{FILLER}</p><p>{FILLER}</p></div></div>"
+        "<div class='side'><p>Buy now.</p></div>"
+    )
+
+    found = markdown(body)
+
+    assert found.startswith("# Heading\n\n")
+    assert "Buy now" not in found
+    assert "One" not in found
+    assert found.count("A sentence of the article") == 6
+
+
+def test_the_whole_body_is_the_page_when_no_block_holds_most_of_the_text() -> None:
+    assert markdown("<div><p>First.</p></div><div><p>Second.</p></div>") == "First.\n\nSecond."
+
+
+@pytest.mark.parametrize(
+    "dropped",
+    [
+        "<script>var secret = 1</script>",
+        "<style>.x { color: red }</style>",
+        "<noscript>Turn JavaScript on.</noscript>",
+        "<template><p>Later.</p></template>",
+        "<nav>Menu</nav>",
+        "<aside>Advert</aside>",
+        "<div role='navigation'>Menu</div>",
+        "<div role='banner'>Banner</div>",
+        "<div role='contentinfo'>Imprint</div>",
+        "<div role='search'>Search</div>",
+        "<footer>Imprint</footer>",
+        "<form><label>Name</label><input value='x'><button>Send</button></form>",
+        "<select><option>One</option></select>",
+        "<button>Click</button>",
+        "<textarea>Typed</textarea>",
+        "<svg><text>Drawing</text></svg>",
+        "<iframe>Frame</iframe>",
+        "<p hidden>Hidden.</p>",
+        "<p aria-hidden='true'>Hidden.</p>",
+        "<p style='display: none'>Hidden.</p>",
+        "<p style='color:red; DISPLAY : NONE !important'>Hidden.</p>",
+        "<p style='visibility:hidden'>Hidden.</p>",
+        "<div style='display:none'><p>Deep <b>hidden</b>.</p></div>",
+        "<!-- a comment -->",
+    ],
+)
+def test_what_is_not_the_text_of_the_page_is_left_out(dropped: str) -> None:
+    """SCR-04: no script, style, form, navigation or hidden text."""
+    kept = "The one paragraph of this page."
+    assert markdown(f"<p>{kept}</p>{dropped}") == kept
+
+
+def test_a_form_that_holds_the_page_is_not_a_form() -> None:
+    """Some sites wrap the whole page in one form."""
+    assert markdown(f"<form id='all'><main><p>{FILLER.strip()}</p></main></form>") == FILLER.strip()
+    assert markdown(f"<form id='all'><div><p>{FILLER.strip()}</p></div></form>") == FILLER.strip()
+
+
+def test_an_articles_own_footer_and_header_are_kept() -> None:
+    assert markdown("<article><header><h1>T</h1></header><p>B.</p><footer>By them.</footer></article>") == (
+        "# T\n\nB.\n\nBy them."
+    )
+
+
+# --------------------------------------------------------------------------------------------------- how it is written
+
+
+def test_headings_keep_their_level() -> None:
+    body = "".join(f"<h{n}>Level {n}</h{n}>" for n in range(1, 7))
+
+    assert markdown(body) == "\n\n".join(f"{'#' * n} Level {n}" for n in range(1, 7))
+
+
+def test_text_is_collapsed_as_a_browser_would() -> None:
+    assert markdown("<p>  One\n\t two   <span> three </span>  four </p>") == "One two three four"
+    assert markdown("<p>a<b>b</b>c</p>") == "abc"
+    assert markdown("<p>one<br>two<br/>three</p>") == "one\ntwo\nthree"
+    assert markdown("<div>loose <em>text</em></div><p>then</p>more") == "loose text\n\nthen\n\nmore"
+    assert markdown("<p>non&nbsp;breaking &amp; more</p>") == "non\u00a0breaking & more"
+
+
+def test_lists_keep_their_order_and_nesting() -> None:
+    body = "<ul><li>One</li><li>Two<ul><li>Inner</li></ul></li></ul><ol start='3'><li>C</li><li>D</li></ol>"
+
+    assert markdown(body) == "- One\n- Two\n  - Inner\n\n3. C\n4. D"
+
+
+def test_unclosed_list_items_and_paragraphs_do_not_nest() -> None:
+    assert markdown("<ul><li>a<li>b<li>c</ul><p>x<p>y") == "- a\n- b\n- c\n\nx\n\ny"
+
+
+def test_a_table_is_a_table() -> None:
+    body = (
+        "<table><caption>Prices</caption><thead><tr><th>Item</th><th>Cost</th></tr></thead>"
+        "<tbody><tr><td>Tea | coffee</td><td><a href='/p'>2</a></td></tr><tr><td>Cake</td></tr></tbody></table>"
+    )
+
+    assert markdown(body) == (
+        "Prices\n\n| Item | Cost |\n| --- | --- |\n| Tea \\| coffee | [2](https://site.test/p) |\n| Cake |  |"
+    )
+
+
+def test_a_table_that_only_lays_out_the_page_is_read_as_blocks() -> None:
+    assert markdown("<table><tr><td><p>Left.</p></td></tr><tr><td><p>Right.</p></td></tr></table>") == (
+        "Left.\n\nRight."
+    )
+    nested = "<table><tr><td><table><tr><td>a</td><td>b</td></tr></table></td><td>c</td></tr></table>"
+    assert markdown(nested) == "| a | b |\n| --- | --- |\n\nc"
+
+
+def test_code_is_fenced_and_kept_as_it_was_written() -> None:
+    body = "<pre><code class='language-python'>def f():\n    return  [1]\n</code></pre><p>and <code>x = 1</code></p>"
+
+    assert markdown(body) == "```python\ndef f():\n    return  [1]\n```\n\nand `x = 1`"
+
+
+def test_code_that_holds_backticks_cannot_end_its_own_fence() -> None:
+    assert markdown("<pre>a\n```\nb\n````</pre>") == "`````\na\n```\nb\n````\n`````"
+    assert markdown("<p><code>a ` b</code></p>") == "`` a ` b ``"
+
+
+def test_a_language_that_is_not_a_word_is_not_written() -> None:
+    assert markdown("<pre class='language-x`)](evil'>y</pre>") == "```\ny\n```"
+
+
+def test_a_quote_is_quoted() -> None:
+    assert markdown("<blockquote><p>One.</p><p>Two.</p></blockquote>") == "> One.\n>\n> Two."
+
+
+def test_links_are_resolved_and_only_web_addresses_are_links() -> None:
+    """SCR-04, SCR-07: ``http`` and ``https`` only, without a password."""
+    assert markdown("<p><a href='next?a=1#b'>Next</a></p>") == "[Next](https://site.test/docs/next?a=1#b)"
+    assert markdown("<p><a href='//other.test/x'>Other</a></p>") == "[Other](https://other.test/x)"
+    assert markdown("<p><a href='/a (b) <c>'>Odd</a></p>") == "[Odd](https://site.test/a%20%28b%29%20%3Cc%3E)"
+    for href in (
+        "javascript:alert(1)",
+        "JAVASCRIPT:alert(1)",
+        "  javascript:alert(1)",
+        "java\tscript:alert(1)",
+        "data:text/html,<p>x",
+        "mailto:a@b.test",
+        "tel:+1",
+        "file:///etc/passwd",
+        "http://user:pw@other.test/",
+        "http://[",
+        "",
+    ):
+        assert markdown(f"<p>Go <a href='{href}'>here</a>.</p>") == "Go here.", href
+
+
+def test_a_base_element_says_what_links_are_relative_to() -> None:
+    page = "<head><base href='https://cdn.test/root/'></head><body><p><a href='x'>X</a></p></body>"
+
+    assert read_html(page, URL).markdown == "[X](https://cdn.test/root/x)"
+
+
+def test_a_base_that_is_not_a_web_address_is_ignored() -> None:
+    page = "<head><base href='javascript:alert(1)//'></head><body><p><a href='x'>X</a></p></body>"
+
+    assert read_html(page, URL).markdown == "[X](https://site.test/docs/x)"
+
+
+def test_an_image_is_its_alternative_text() -> None:
+    assert markdown("<p><img src='/a.png' alt='A chart'> shows <img src='/b.png'></p>") == "A chart shows"
+    assert markdown("<p><a href='/x'><img alt='Logo'></a></p>") == "[Logo](https://site.test/x)"
+    assert markdown("<p><a href='/x'><img src='/y'></a></p>") == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "written"),
+    [
+        ("[click](javascript:alert(1))", r"\[click\](javascript:alert(1))"),
+        ("![x](https://evil.test/p.png)", r"!\[x\](https://evil.test/p.png)"),
+        ("&lt;img src=x onerror=alert(1)&gt;", r"\<img src=x onerror=alert(1)>"),
+        ("&lt;https://evil.test/&gt;", r"\<https://evil.test/>"),
+        ("a\\[b", r"a\\\[b"),
+        ("# not a heading", r"\# not a heading"),
+        ("&gt; not a quote", r"\> not a quote"),
+        ("- not a list", r"\- not a list"),
+        ("1. not a list", r"1\. not a list"),
+        ("=== not a heading", r"\=== not a heading"),
+        ("```not a fence", r"\```not a fence"),
+        ("~~~not a fence", r"\~~~not a fence"),
+        ("| not a table |", r"\| not a table |"),
+    ],
+)
+def test_text_of_the_page_cannot_become_markup(text: str, written: str) -> None:
+    """SCR-07: no link, image, HTML or block that the page's own elements did not make."""
+    assert markdown(f"<p>{text}</p>") == written
+
+
+def test_an_exclamation_mark_before_a_link_cannot_make_it_an_image() -> None:
+    """SCR-07: an image would be loaded from the other site by whatever shows the Markdown."""
+    assert markdown("<p>Wow!<span></span><a href='/x'>x</a></p>") == r"Wow\![x](https://site.test/x)"
+    assert markdown("<table><tr><td>!<a href='/x'>x</a></td><td>y</td></tr></table>").startswith(
+        r"| \![x](https://site.test/x) |"
+    )
+
+
+def test_a_link_text_cannot_break_out_of_its_link() -> None:
+    assert markdown("<p><a href='/x'>a](https://evil.test/) [b</a></p>") == (
+        r"[a\](https://evil.test/) \[b](https://site.test/x)"
+    )
+
+
+def test_control_characters_are_not_kept() -> None:
+    assert markdown("<p>a\x00b\x1bc\x7fd\u202ee</p>") == "abcde"
+
+
+# ---------------------------------------------------------------------------------------------- what else is answered
+
+
+def test_the_title_description_and_language_are_read() -> None:
+    page = (
+        "<html lang='en-GB'><head><title>  The\n Title </title>"
+        "<meta name='description' content='About  it.'></head><body><p>x</p></body></html>"
+    )
+
+    document = read_html(page, URL)
+
+    assert (document.title, document.description, document.language) == ("The Title", "About it.", "en-GB")
+
+
+def test_open_graph_stands_in_for_what_is_missing() -> None:
+    page = (
+        "<head><meta property='og:title' content='OG title'><meta property='og:description' content='OG text'></head>"
+    )
+
+    document = read_html(page, URL)
+
+    assert (document.title, document.description, document.language) == ("OG title", "OG text", "")
+
+
+def test_long_metadata_and_a_language_that_is_not_one_are_cut() -> None:
+    page = f"<html lang='en\" onload=x'><head><title>{'t' * 2000}</title></head></html>"
+
+    document = read_html(page, URL)
+
+    assert len(document.title) == 300
+    assert document.language == ""
+
+
+def test_every_web_link_of_the_page_is_listed_once() -> None:
+    body = (
+        "<nav><a href='/a'>A</a></nav><main><p><a href='/b#one'>B <b>bold</b></a> <a href='/b#two'>again</a>"
+        "<a href='mailto:x@y.test'>mail</a><a href='https://other.test/'>O</a></p>"
+        "<p hidden><a href='/hidden'>H</a></p></main>"
+    )
+
+    assert read_html(body, URL).links == (
+        Link("https://site.test/a", "A"),
+        Link("https://site.test/b", "B bold"),
+        Link("https://other.test/", "O"),
+    )
+
+
+def test_the_list_of_links_is_bounded() -> None:
+    body = "".join(f"<a href='/{n}'>{n}</a> " for n in range(MAX_LINKS + 50))
+
+    assert len(read_html(body, URL).links) == MAX_LINKS
+
+
+# -------------------------------------------------------------------------------------------- pages without their text
+
+
+def test_a_page_that_is_drawn_by_scripts_says_so() -> None:
+    """SCR-04: an empty answer would look like an empty page."""
+    page = "<head><title>App</title></head><body><div id='root'></div><script src='/app.js'></script></body>"
+
+    document = read_html(page, URL)
+
+    assert (document.markdown, document.needs_javascript) == ("", True)
+    assert document.title == "App"
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<body><noscript>You need JavaScript.</noscript><div id=app></div><script>boot()</script></body>",
+        "<body><p>Loading…</p><script type='module' src='/x.js'></script></body>",
+    ],
+)
+def test_a_placeholder_beside_scripts_is_not_the_text(page: str) -> None:
+    assert read_html(page, URL).needs_javascript is True
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "",
+        "<body></body>",
+        "<body><p>Short.</p></body>",
+        "<head><script type='application/ld+json'>{}</script></head><body><p>x</p></body>",
+        f"<body><p>{FILLER}</p><script src='/x.js'></script></body>",
+    ],
+)
+def test_a_page_with_its_text_or_without_scripts_does_not_ask_for_javascript(page: str) -> None:
+    assert read_html(page, URL).needs_javascript is False
+
+
+def test_an_empty_page_is_empty() -> None:
+    document = read_html("", URL)
+
+    assert (document.markdown, document.title, document.links, document.truncated) == ("", "", (), False)
+
+
+# --------------------------------------------------------------------------------------- broken, deep and huge pages
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<p>a<div>b</p>c</div></span></table></li>",
+        "<<p<>a></p a=",
+        "<p>a<!-- never closed <p>b",
+        "<p>a<![weird[ x ]]> b",
+        "<p>a<!DOCTYPE <p> b",
+        "<a href=<b>>a</a <p>",
+        "<table><td>a<tr>b<table><th>c",
+        "<pre><script>x",
+        "</p></div></body></html></x>a",
+    ],
+)
+def test_broken_html_is_read_as_far_as_it_goes(page: str) -> None:
+    read_html(page, URL)  # no error: whatever a browser would show, something is returned
+
+
+def test_a_deeply_nested_page_is_read_without_running_out_of_stack() -> None:
+    """SCR-02: the depth of the tree is bounded."""
+    page = "<div>" * 50_000 + "deep text" + "</div>" * 50_000 + "<p>after</p>"
+
+    assert markdown(page).replace("\n", " ").split() == ["deep", "text", "after"]
+
+
+def test_a_page_of_too_many_elements_is_cut_and_says_so() -> None:
+    """SCR-02: the number of nodes parsed is bounded."""
+    document = read_html("<p>a</p>" * 100_000, URL)
+
+    assert document.truncated is True
+    assert len(document.markdown) <= MAX_MARKDOWN
+
+
+@pytest.mark.parametrize("tag", ["<a " * 700_000, "<div " + "a=1 " * 500_000], ids=["never ends", "attributes"])
+def test_a_tag_that_does_not_end_cannot_take_the_memory(tag: str) -> None:
+    """SCR-02, T-30: what the parser holds back as unfinished is bounded."""
+    tracemalloc.start()
+    try:
+        document = read_html(f"<p>Before.</p>{tag}", URL)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert (document.markdown, document.truncated) == ("Before.", True)
+    assert peak < 120 * 1024 * 1024
+
+
+@pytest.mark.parametrize("wrapper", ["<script>{}</script>", "<style>{}</style>", "<p><img src='data:,{}' alt='x'></p>"])
+def test_a_long_script_style_or_inline_image_does_not_end_the_page(wrapper: str) -> None:
+    long = "a < b " * 60_000 if "img" not in wrapper else "A" * 400_000
+
+    document = read_html(wrapper.format(long) + "<p>After it, the text of the page goes on as before.</p>", URL)
+
+    assert document.markdown.endswith("After it, the text of the page goes on as before.")
+    assert document.truncated is False
+
+
+def test_text_past_the_limit_is_cut_and_says_so() -> None:
+    document = read_html(f"<p>{'word ' * 40_000}</p>", URL)
+
+    assert document.truncated is True
+    assert len(document.markdown) == MAX_MARKDOWN
+
+
+def test_quotes_and_lists_inside_each_other_cannot_multiply_the_text() -> None:
+    """SCR-02: every level of a quote repeats its mark on every line, so the levels written are bounded."""
+    lines = "x\n" * 100_000
+    page = "<blockquote><ul><li>" * 2_000 + f"<pre>{lines}</pre>"
+    started = time.monotonic()
+
+    document = read_html(page, URL)
+
+    assert time.monotonic() - started < 10
+    assert len(document.markdown) == MAX_MARKDOWN
+    assert max(len(line) for line in document.markdown.splitlines()) < 100
