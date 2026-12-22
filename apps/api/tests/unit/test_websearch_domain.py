@@ -1,7 +1,7 @@
 """The rules of web search (WEB-02, WEB-04): what a query may hold, and what of a provider's answer is kept.
 
 Everything a provider returns is text from strangers. These rules decide what of it reaches a page, another
-module or the assistant.
+module or a model.
 """
 
 from __future__ import annotations

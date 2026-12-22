@@ -1,6 +1,6 @@
 """A search for a caller: the permission, the limits, the provider, then the filters (WEB-02, WEB-03).
 
-The route, the assistant's tool and other modules (``api.py``) all search through here, so one order and one set of
+The route, the tool (``tools.py``) and other modules (``api.py``) all search through here, so one order and one set of
 limits hold for each of them.
 """
 

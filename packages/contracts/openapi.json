@@ -208,6 +208,17 @@
         "title": "FieldError",
         "type": "object"
       },
+      "Freshness": {
+        "description": "How recent a page must be. Each provider has its own words for these.",
+        "enum": [
+          "day",
+          "week",
+          "month",
+          "year"
+        ],
+        "title": "Freshness",
+        "type": "string"
+      },
       "Health": {
         "properties": {
           "status": {
@@ -285,6 +296,7 @@
           "billing",
           "email",
           "llm",
+          "web_search",
           "analytics",
           "error_reporting"
         ],
@@ -696,6 +708,128 @@
           "errors"
         ],
         "title": "ValidationProblem",
+        "type": "object"
+      },
+      "WebSearchRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "default": 8,
+            "description": "The most results to return",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "exclude_domains": {
+            "description": "No results from these host names or subdomains",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Exclude Domains",
+            "type": "array"
+          },
+          "freshness": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Freshness"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only pages published in the last day, week, etc."
+          },
+          "include_domains": {
+            "description": "Only results from these host names and their subdomains, such as example.com",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Include Domains",
+            "type": "array"
+          },
+          "query": {
+            "description": "1 to 400 characters once control characters are removed and each run of whitespace is one space. The search provider receives it.",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Query",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "WebSearchRequest",
+        "type": "object"
+      },
+      "WebSearchResponse": {
+        "properties": {
+          "provider": {
+            "description": "The provider that was searched: tavily, brave, exa, or mock",
+            "title": "Provider",
+            "type": "string"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/WebSearchResult"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results",
+          "provider"
+        ],
+        "title": "WebSearchResponse",
+        "type": "object"
+      },
+      "WebSearchResult": {
+        "properties": {
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the page was published, if the provider said",
+            "title": "Published At"
+          },
+          "site": {
+            "description": "The host of url, without www.",
+            "title": "Site",
+            "type": "string"
+          },
+          "snippet": {
+            "description": "Plain text, written by the page's author",
+            "title": "Snippet",
+            "type": "string"
+          },
+          "title": {
+            "description": "Plain text, written by the page's author",
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "description": "An http(s) address without credentials",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "url",
+          "snippet",
+          "site",
+          "published_at"
+        ],
+        "title": "WebSearchResult",
         "type": "object"
       },
       "WebhookAck": {
@@ -2391,6 +2525,147 @@
         ]
       }
     },
+    "/api/v1/orgs/{org_id}/websearch": {
+      "post": {
+        "description": "Search the web as a member of the organization. The limits are the user's and everyone's.",
+        "operationId": "run_org_web_search",
+        "parameters": [
+          {
+            "description": "Clerk organization ID",
+            "in": "path",
+            "name": "org_id",
+            "required": true,
+            "schema": {
+              "description": "Clerk organization ID",
+              "maxLength": 80,
+              "minLength": 1,
+              "title": "Org Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebSearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Org Web Search",
+        "tags": [
+          "websearch"
+        ]
+      }
+    },
     "/api/v1/pro/insight": {
       "get": {
         "description": "An example of a Pro feature: 403 `ENTITLEMENT_REQUIRED` for a caller without the Pro plan.",
@@ -2982,6 +3257,122 @@
         "summary": "Receive Stripe Webhook",
         "tags": [
           "webhooks"
+        ]
+      }
+    },
+    "/api/v1/websearch": {
+      "post": {
+        "description": "Search the web. The query goes to the search provider, which sees every one.",
+        "operationId": "run_web_search",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebSearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "required": true,
+                "schema": {
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Run Web Search",
+        "tags": [
+          "websearch"
         ]
       }
     }

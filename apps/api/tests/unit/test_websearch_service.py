@@ -1,5 +1,5 @@
 """The order before cost, for every caller (WEB-03): permission, a place, the user's limit, the day's budget, then
-the provider. The route, the assistant's tool and other modules all go through this service."""
+the provider. The route, the tool and other modules all go through this service."""
 
 from __future__ import annotations
 

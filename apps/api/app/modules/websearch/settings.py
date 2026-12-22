@@ -45,7 +45,7 @@ def websearch_reservations(s: WebSearchSettings) -> list[Reservation]:
         Reservation(
             "WEBSEARCH_MAX_CONCURRENT_SEARCHES",
             0,
-            "the route searches on threads of its own (OwnThreads), and the assistant's tool on the thread its run "
+            "the route searches on threads of its own (OwnThreads), and a tool's search on the thread its caller "
             "already has; a module that searches from a request holds a request thread that is not counted",
         )
     ]
