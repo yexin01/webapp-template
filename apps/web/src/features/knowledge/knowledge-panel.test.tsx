@@ -240,7 +240,7 @@ describe("a document's state, in words to act on", () => {
     ],
     [
       { status: "processing", code: "budget_exceeded" },
-      "Waiting: today's allowance of model tokens is used up. It goes on by itself once there is room again.",
+      "Waiting: the allowance of model tokens is used up. It goes on by itself when there is some again.",
     ],
     [{ status: "ready", passage_count: 1 }, "Ready: 1 passage"],
   ] as const)("shows %o as %s", async (over, line) => {
