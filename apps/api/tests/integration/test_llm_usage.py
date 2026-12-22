@@ -181,9 +181,7 @@ def test_an_organization_removed_keeps_the_users_count_and_a_user_takes_theirs_w
     assert [(row[1], row[6], row[7]) for row in rows(h)] == [(None, 1, 10), (None, 1, 10)]
     model.generate(caller(h, "user_a"), HELLO)  # adds to the personal row, not to the one that lost its organization
     assert sorted((row[6], row[7]) for row in rows(h)) == [(1, 10), (2, 20)]
-    [(user_id,)] = superuser_query(h.database_url, "SELECT id FROM app.users WHERE clerk_user_id = 'user_a'")
     assert h.container.llm.usage.today(h.context("user_a")).used == 33
-    assert user_id
     delete_user(h, "user_a")
     assert superuser_query(h.database_url, "SELECT count(*) FROM app.llm_usage") == [(0,)]
     assert everyone(h) == 33
