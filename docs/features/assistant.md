@@ -199,7 +199,7 @@ The web part, under `apps/web/src/`, apart from the Markdown files of the list:
 | `lib/api/assistant-stream.ts` | `ApiError` and the generated types | Your error type and your event types |
 | `listConversations` to `sendMessage` in `lib/api/client.ts` | `openapi-fetch`, the schema of `pnpm contracts`, the client's token and 401 handling | Your fetch with `Accept: text/event-stream`, and the body given to `readAnswer` |
 | The rest of `features/assistant/` | React; `Schemas` and `submissionKeys` of the client; `ApiError`, `hasCode` and `presentError`; `useApi`, `useResource`, `usePagedList`, `useListPanel`, `focusIn`, `TenantScope`, `PanelBoundary`, the state views; the shared classes of `app/globals.css` | Your own data loading and list; keep the rules below |
-| `app/assistant/page.tsx` | `AssistantPanel`, and `UsagePanel` of the `llm` pack, which it passes as the prop `Usage` | A route that renders your panel. `Usage` can be left out: the page then shows no token use |
+| `app/assistant/page.tsx` | `AssistantPanel`, and `UsagePanel` of the `llm` pack (`features/llm`), which the page hands the panel | A route that renders your panel. It can leave `UsagePanel` out, which the panel takes as its prop `Usage`: the page then shows no token use |
 | The `Assistant` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
 
 Tests that stay behind, and what to test in their place:

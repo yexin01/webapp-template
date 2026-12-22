@@ -169,6 +169,7 @@ tests:
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_own_threads.py
   apps/api/tests/unit/test_public_http.py
+  apps/api/tests/unit/test_public_http_send.py
   apps/api/tests/unit/test_scrape_cost.py
   apps/api/tests/unit/test_scrape_direct.py
   apps/api/tests/unit/test_scrape_firecrawl.py
