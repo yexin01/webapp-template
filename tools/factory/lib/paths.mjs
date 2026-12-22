@@ -4,8 +4,11 @@
  * design's data directory:
  *
  *   config.json  quota.json  quota-history.jsonl  locks/  lessons/global.md  reports/  logs/
- *   repos/<repo>/{config.json, lessons.md, repo.json, clone/, wt/, features/<id>/, conductor.json}
+ *   repos/<repo>/{config.json, lessons.md, repo.json, clone/, agents.git/, wt/, fence/, features/<id>/, conductor.json}
  *   repos/<repo>/features/<id>/{state.json, events.jsonl, spec.md, questions.json, questions.md, answers.json, runs/}
+ *
+ * Of a repository's folder, agents write `agents.git/` (the repository their worktrees belong to) and `wt/`, and the
+ * commands of the fence `fence/`; everything else, `clone/` first of all, only the CLI writes.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
@@ -69,7 +72,9 @@ export function repoLayout(home, name) {
     lessons: path.join(root, "lessons.md"),
     repoJson: path.join(root, "repo.json"),
     clone: path.join(root, "clone"),
+    agents: path.join(root, "agents.git"),
     wtRoot: path.join(root, "wt"),
+    fence: path.join(root, "fence"),
     features: path.join(root, "features"),
     conductor: path.join(root, "conductor.json"),
   };
