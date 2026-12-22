@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from app.kernel.errors import BudgetExceededError, DependencyUnavailableError
+from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, RateLimitedError
 from app.kernel.tenancy import TenantContext
 from app.modules.llm.domain import ChatRequest, ChatResult, StopReason
 from app.modules.rag.adapters import repository
@@ -187,6 +187,19 @@ def asked_of(model: ScriptedChatModel) -> str:
     [request] = model.requests
     [message] = request.messages
     return message.text
+
+
+def test_with_no_free_place_a_search_is_asked_to_come_back(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder, chat_model=ScriptedChatModel())
+    added(add_text(h, "user_alice", "Money", REFUNDS))
+
+    def full() -> None:
+        raise RateLimitedError(retry_after_seconds=1)
+
+    embedder.during_query = full
+    for response in (search(h, "user_alice", "refunds"), ask(h, "user_alice", "When are refunds paid?")):
+        assert (response.status_code, response.headers["retry-after"]) == (429, "1")
 
 
 def test_with_nothing_near_enough_no_model_is_asked(make_harness: Callable[..., Harness]) -> None:

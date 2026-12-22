@@ -10,6 +10,7 @@ The vector type and its operators live in the schema the extension was installed
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
@@ -180,7 +181,9 @@ class PgKnowledgeRepository:
         )
         return _document(rows[0]) if rows else None
 
-    def by_meaning(self, ctx: TenantContext, vector: Sequence[float], model: str, limit: int) -> list[Candidate]:
+    def by_meaning(
+        self, ctx: TenantContext, vector: Sequence[float], model: str, limit: int
+    ) -> builtins.list[Candidate]:
         tenant_sql, params = tenant_filter(ctx)
         self._conn.execute(_VECTOR_SETTINGS)
         literal = _vector(vector)
@@ -202,7 +205,7 @@ class PgKnowledgeRepository:
 
     def by_words(
         self, ctx: TenantContext, words: str, vector: Sequence[float], model: str, limit: int
-    ) -> list[Candidate]:
+    ) -> builtins.list[Candidate]:
         tenant_sql, params = tenant_filter(ctx)
         self._conn.execute(_VECTOR_SETTINGS)
         # The text and the similarity are read for the passages kept only: a vector is read from storage for each, and
@@ -254,7 +257,7 @@ class PgKnowledgeRepository:
         )
         return (_document(rows[0]), rows[0]["source_text"]) if rows else None
 
-    def waiting_for_file(self, file_id: UUID) -> list[Document]:
+    def waiting_for_file(self, file_id: UUID) -> builtins.list[Document]:
         rows = self._rows(
             f"SELECT {_COLUMNS} FROM app.rag_documents WHERE file_id = %s AND status = 'waiting'",  # noqa: S608
             (file_id,),
@@ -285,7 +288,7 @@ class PgKnowledgeRepository:
             )
         return True
 
-    def pending(self, document_id: UUID, limit: int) -> list[tuple[int, str]]:
+    def pending(self, document_id: UUID, limit: int) -> builtins.list[tuple[int, str]]:
         rows = self._rows(
             """
             SELECT position, text FROM app.rag_chunks WHERE document_id = %s AND embedding IS NULL
@@ -305,6 +308,8 @@ class PgKnowledgeRepository:
                 """,
                 [(_vector(vector), document_id, position) for position, vector in vectors],
             )
+        # Progress: the job gives up only a document that gets nowhere for days.
+        self._conn.execute("UPDATE app.rag_documents SET updated_at = now() WHERE id = %s", (document_id,))
 
     def note(self, document_id: UUID, code: DocumentCode) -> None:
         self._conn.execute(
@@ -322,6 +327,10 @@ class PgKnowledgeRepository:
             """,
             (document_id, document_id),
         )
+        return int(rows[0]["step"])
+
+    def requeue(self, document_id: UUID) -> int:
+        rows = self._rows("UPDATE app.rag_documents SET step = step + 1 WHERE id = %s RETURNING step", (document_id,))
         return int(rows[0]["step"])
 
     def finish(self, document_id: UUID) -> None:
@@ -360,7 +369,7 @@ class PgKnowledgeRepository:
         )
         return int(rows[0]["step"])
 
-    def of_other_models(self, model: str, limit: int) -> list[UUID]:
+    def of_other_models(self, model: str, limit: int) -> builtins.list[UUID]:
         rows = self._rows(
             """
             SELECT id FROM app.rag_documents WHERE status = 'ready' AND embedding_model IS DISTINCT FROM %s
@@ -370,7 +379,7 @@ class PgKnowledgeRepository:
         )
         return [row["id"] for row in rows]
 
-    def unchanged_for(self, hours: int, limit: int) -> list[Document]:
+    def unchanged_for(self, hours: int, limit: int) -> builtins.list[Document]:
         rows = self._rows(
             f"""
             SELECT {_COLUMNS} FROM app.rag_documents
@@ -381,6 +390,6 @@ class PgKnowledgeRepository:
         )
         return [_document(row) for row in rows]
 
-    def _rows(self, query: str, params: Sequence[object]) -> list[dict[str, Any]]:
+    def _rows(self, query: str, params: Sequence[object]) -> builtins.list[dict[str, Any]]:
         with self._conn.cursor(row_factory=dict_row) as cursor:
             return cursor.execute(query, params).fetchall()

@@ -3,6 +3,7 @@ llm and files modules."""
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
@@ -52,14 +53,16 @@ class KnowledgeRepository(Protocol):
         """A failed document back to ``status``, its step raised; None when it is not one."""
         ...
 
-    def by_meaning(self, ctx: TenantContext, vector: Sequence[float], model: str, limit: int) -> list[Candidate]:
+    def by_meaning(
+        self, ctx: TenantContext, vector: Sequence[float], model: str, limit: int
+    ) -> builtins.list[Candidate]:
         """The passages of ready documents of ``model`` whose vectors are nearest, nearest first. At least ``limit``
         of them when the knowledge base holds as many: a filter does not empty the result (RAG-05)."""
         ...
 
     def by_words(
         self, ctx: TenantContext, words: str, vector: Sequence[float], model: str, limit: int
-    ) -> list[Candidate]:
+    ) -> builtins.list[Candidate]:
         """The passages of ready documents of ``model`` that hold the words of ``words`` (quotes for a phrase, ``or``,
         ``-`` to leave a word out), best first; none when the words leave nothing to look for."""
         ...
@@ -75,19 +78,19 @@ class KnowledgeRepository(Protocol):
         """The document, locked until the transaction ends, and the text it still holds."""
         ...
 
-    def waiting_for_file(self, file_id: UUID) -> list[Document]: ...
+    def waiting_for_file(self, file_id: UUID) -> builtins.list[Document]: ...
 
     def store_passages(self, document_id: UUID, chunks: Sequence[Chunk], *, content_hash: bytes, model: str) -> bool:
         """Store the passages, without vectors, and the text they came from no longer; False, changing nothing, when
         another document of the owner holds the same content."""
         ...
 
-    def pending(self, document_id: UUID, limit: int) -> list[tuple[int, str]]:
+    def pending(self, document_id: UUID, limit: int) -> builtins.list[tuple[int, str]]:
         """The first passages without a vector: (position, text)."""
         ...
 
     def write_vectors(self, document_id: UUID, vectors: Sequence[tuple[int, Sequence[float]]]) -> None:
-        """Vectors for passages that have none."""
+        """Vectors for passages that have none; the document has made progress."""
         ...
 
     def note(self, document_id: UUID, code: DocumentCode) -> None:
@@ -96,6 +99,10 @@ class KnowledgeRepository(Protocol):
 
     def advance(self, document_id: UUID) -> int:
         """Record how far the vectors are, raise the step and return it."""
+        ...
+
+    def requeue(self, document_id: UUID) -> int:
+        """Raise the step for a new event and return it, leaving when the document last changed as it was."""
         ...
 
     def finish(self, document_id: UUID) -> None:
@@ -110,10 +117,10 @@ class KnowledgeRepository(Protocol):
         """Drop the vectors, for ``model`` to make new ones; processing from now on. Returns the raised step."""
         ...
 
-    def of_other_models(self, model: str, limit: int) -> list[UUID]:
+    def of_other_models(self, model: str, limit: int) -> builtins.list[UUID]:
         """Ready documents whose vectors another model made, the longest waiting first."""
         ...
 
-    def unchanged_for(self, hours: int, limit: int) -> list[Document]:
+    def unchanged_for(self, hours: int, limit: int) -> builtins.list[Document]:
         """Documents that have waited or been processed for ``hours`` without a change, by the database's clock."""
         ...

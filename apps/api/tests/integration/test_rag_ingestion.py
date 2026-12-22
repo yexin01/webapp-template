@@ -133,6 +133,27 @@ def test_a_run_asks_for_nothing_more_after_forty_seconds(
     assert len(events(h, "rag.passages_stored")) == -(-total // 3)
 
 
+def test_no_free_place_only_makes_the_document_wait(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    # The second to fifth requests find no place free: more refusals than one event is tried.
+    embedder.failures = {call: RateLimitedError(retry_after_seconds=1) for call in (2, 3, 4, 5)}
+    h = make_harness(embedding_model=embedder, settings_overrides={"outbox_max_attempts": 2})
+
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    total = document(h, "user_alice", document_id)["passage_count"]
+    drain(h)  # the last attempt of the first event
+
+    waiting = document(h, "user_alice", document_id)
+    assert (waiting["status"], waiting["code"]) == ("processing", None)
+    assert vectors(h, document_id) == (2, total)  # what was paid for stays
+
+    for _ in range(3):
+        drain(h)
+    assert document(h, "user_alice", document_id)["status"] == "ready"
+    assert len(set(embedder.embedded_passages())) == total
+    assert {status for status, _ in events(h, "rag.passages_stored")} == {"processed"}
+
+
 def test_an_event_delivered_again_changes_nothing(make_harness: Callable[..., Harness]) -> None:
     embedder = Embedder()
     h = make_harness(embedding_model=embedder)
