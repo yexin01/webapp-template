@@ -498,42 +498,66 @@ class TestLongInput:
         assert plain_text("a &#" + "9" * 6_000 + "; b", 10_000).startswith("a ")
 
 
-# Characters the standard library's codec (IDNA 2003) turns into another name, while a browser keeps them.
-DEVIATIONS = {
-    "sharp s": ("stra\u00dfe.test", "strasse.test"),
-    "capital sharp s": ("stra\u1e9ee.test", "strasse.test"),
-    "final sigma": ("\u03bf\u03b4\u03bf\u03c2.test", "\u03bf\u03b4\u03bf\u03c3.test"),
-    "non-joiner": ("a\u200cb.test", "ab.test"),
-    "joiner": ("a\u200db.test", "ab.test"),
-}
+class TestHostsAsABrowserReadsThem:
+    """A browser maps a host name by UTS 46: a filter must compare the name the browser would open."""
 
+    @pytest.mark.parametrize(
+        ("host", "lookalike"),
+        [
+            ("stra\u00dfe.test", "strasse.test"),  # sharp s
+            ("\u03bf\u03b4\u03bf\u03c2.test", "\u03bf\u03b4\u03bf\u03c3.test"),  # final sigma
+        ],
+        ids=["sharp s", "final sigma"],
+    )
+    def test_a_letter_a_browser_keeps_is_its_own(self, host: str, lookalike: str) -> None:
+        """WEB-02: neither name is the other, to the included and the excluded alike."""
+        found = [result(f"https://{host}/1"), result(f"https://{lookalike}/2")]
+        for domain, address in ((host, found[0]), (lookalike, found[1])):
+            assert filter_results(found, WebSearch(query="x", include_domains=(domain,))) == (address,)
+            other = found[1] if address is found[0] else found[0]
+            assert filter_results(found, WebSearch(query="x", exclude_domains=(domain,))) == (other,)
 
-class TestHostsTheCodecWouldChange:
-    """A browser opens ``straße.test``, which is not ``strasse.test``: a filter must not treat one as the other."""
+    def test_a_capital_is_the_small_letter_a_browser_takes_it_for(self) -> None:
+        """WEB-02: a capital sigma at the end of a name is not a final sigma, and a capital sharp s is a sharp s."""
+        greek = "\u03bf\u03b4\u03bf\u03c3.test"
+        found = [result("https://\u039f\u0394\u039f\u03a3.test/1")]
+        assert filter_results(found, WebSearch(query="x", exclude_domains=(greek,))) == ()
+        assert normalize_domain("stra\u1e9ee.test") == normalize_domain("stra\u00dfe.test")
 
-    @pytest.mark.parametrize("name", DEVIATIONS)
-    def test_such_a_domain_is_refused(self, name: str) -> None:
-        """WEB-02: the name cannot be compared as a browser would read it, so it is not guessed at."""
-        deviating, _ = DEVIATIONS[name]
+    @pytest.mark.parametrize("letter", ["\u1d43", "\u2090", "\uff41"], ids=lambda c: f"U+{ord(c):04X}")
+    def test_a_character_newer_than_unicode_3_2_maps_as_the_browser_maps_it(self, letter: str) -> None:
+        """WEB-02: the standard library's codec knows Unicode 3.2 only, and gave such a host a name of its own."""
+        assert normalize_domain(f"{letter}bc.test") == "abc.test"
+        found = [result(f"https://{letter}bc.test/1")]
+        assert filter_results(found, WebSearch(query="x", exclude_domains=("abc.test",))) == ()
+
+    @pytest.mark.parametrize("joiner", ["\u200c", "\u200d"], ids=["non-joiner", "joiner"])
+    def test_a_joiner_in_a_name_is_refused(self, joiner: str) -> None:
+        """WEB-02, WEB-04: it shows nothing, so neither a domain nor a result's host may hold it."""
         for field in ("include_domains", "exclude_domains"):
             with pytest.raises(InvalidRequestError):
-                WebSearch(query="x", **{field: (deviating,)})
+                WebSearch(query="x", **{field: (f"a{joiner}b.test",)})
+        assert dropped(f"https://a{joiner}b.test/")
 
-    @pytest.mark.parametrize("name", DEVIATIONS)
-    def test_a_result_on_such_a_host_matches_no_filter_and_a_filtered_search_leaves_it_out(self, name: str) -> None:
-        """WEB-02: fail closed. It is neither the included look-alike nor known not to be the excluded one."""
-        deviating, lookalike = DEVIATIONS[name]
-        found = SearchResult.from_provider(url=f"https://{deviating}/1", title="t", snippet="s", published=None)
-        if found is None:  # a joiner is invisible, so the address is not shown at all
-            assert name.endswith("joiner")
-            return
-        for field in ("include_domains", "exclude_domains"):
-            assert filter_results([found], WebSearch(query="x", **{field: (lookalike,)})) == ()
+    @pytest.mark.parametrize("host", ["\u2603.test", "a\u2013b.test", "my_h\u00f6st.test"])
+    def test_a_host_without_a_name_matches_nothing_and_counts_as_excluded(self, host: str) -> None:
+        """WEB-02: fail closed. It is neither known to be included nor known not to be excluded."""
+        found = result(f"https://{host}/1")
+        assert filter_results([found], WebSearch(query="x", include_domains=("example.com",))) == ()
+        assert filter_results([found], WebSearch(query="x", exclude_domains=("example.com",))) == ()
         assert filter_results([found], WebSearch(query="x")) == (found,)  # no domain filter: it is a result
 
-    def test_a_capital_sigma_is_the_plain_one(self) -> None:
-        """WEB-02: a browser lower-cases it without regard to where it stands."""
-        assert normalize_domain("\u039f\u0394\u039f\u03a3.test") == normalize_domain("\u03bf\u03b4\u03bf\u03c3.test")
+    def test_an_ascii_host_needs_no_mapping(self) -> None:
+        """WEB-02, WEB-04: browsers take underscores and hyphens in ASCII names, which IDNA 2008 does not allow."""
+        found = [result("https://my_host.example.com/1"), result("https://r3---sn-x.example.com/2")]
+        assert filter_results(found, WebSearch(query="x", include_domains=("example.com",))) == tuple(found)
+
+    def test_names_in_other_scripts_are_results(self) -> None:
+        """WEB-04: vowel signs and viramas are part of a name, and a joiner is part of a Persian path."""
+        hindi = "https://\u0939\u093f\u0928\u094d\u0926\u0940.test/1"
+        persian = "https://fa.example.org/\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+        assert result(hindi).url == hindi
+        assert result(persian).url == persian
 
 
 class TestCutText:

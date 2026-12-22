@@ -16,6 +16,8 @@ from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from urllib.parse import urlsplit
 
+import idna
+
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
 
@@ -86,24 +88,21 @@ _DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _BAD_DOMAIN = "A domain is a host name such as example.com, without a scheme, a path or a port."
 
 
-# Characters the standard library's codec (IDNA 2003) turns into another name (a sharp s into "ss", a final sigma into
-# a plain one, a joiner into nothing) while browsers keep them (UTS 46, non-transitional).
-_DEVIATION = re.compile("[\u00df\u03c2\u200c\u200d]")
-
-
 def canonical_host(host: str) -> str | None:
-    """The one spelling of a host name, by which filters, duplicates and results agree: its ASCII (IDNA) form, in
-    lower case, without a final dot. ``None`` for a name with an empty or impossible label (an IPv6 address has
-    none and is kept as it is), and for one the codec would read as another name than a browser does."""
-    lowered = "".join(c.lower() for c in host)  # each character on its own: a capital sigma is the plain one
-    if _DEVIATION.search(lowered):
-        return None
-    try:
-        name = lowered.encode("idna").decode("ascii").lower()
-    except UnicodeError:
-        return None
+    """The one spelling of a host name, by which filters and duplicates compare: the ASCII name a browser would open
+    (UTS 46, non-transitional), in lower case, without a final dot. An ASCII name is that name already, and an IPv6
+    address is kept. ``None`` for a name without one: an empty or impossible label, or a character IDNA refuses."""
+    if ":" in host:
+        return host.lower()
+    if host.isascii():
+        name = host.lower()
+    else:
+        try:
+            name = idna.encode(host, uts46=True, transitional=False).decode("ascii")
+        except idna.IDNAError:
+            return None
     name = name.removesuffix(".")
-    return name if ":" in name or all(name.split(".")) else None
+    return name if all(0 < len(label) <= 63 for label in name.split(".")) else None
 
 
 def _without_www(host: str) -> str:
@@ -153,33 +152,50 @@ class WebSearch:
         object.__setattr__(self, "exclude_domains", tuple(map(normalize_domain, self.exclude_domains)))
 
 
-# A host name or an IPv6 address, as ``urlsplit().hostname`` gives them: letters and digits of any script.
-_HOST = re.compile(r"[\w.\-]+|[0-9a-f:.]+")
+# What no host name holds (the WHATWG URL standard's forbidden code points), and the joiners, which show nothing.
+_NOT_IN_A_HOST = re.compile("[\\x00-\\x20#%/:<>?@\\[\\]\\\\^|\"'`{}\u200c\u200d\\x7f]")
+_IPV6 = re.compile(r"[0-9a-fA-F:.]+")
+
+
+def _host_of(url: str) -> str:
+    """The host as the address writes it, without the port. ``urlsplit().hostname`` lower-cases it, which makes a
+    final sigma of a capital one at the end of a name: another name than the browser opens."""
+    netloc = urlsplit(url).netloc
+    if netloc.startswith("["):
+        return netloc[1:].partition("]")[0]
+    return netloc.partition(":")[0]
+
+
+def _is_host(host: str) -> bool:
+    if ":" in host:
+        return _IPV6.fullmatch(host) is not None
+    if not host or _NOT_IN_A_HOST.search(host):
+        return False
+    labels = host.removesuffix(".").split(".")
+    return all(labels) and (not host.isascii() or max(map(len, labels)) <= 63)
 
 
 def web_url(value: object) -> str | None:
     """``value`` as a link that may be shown, or ``None``: ``http(s)``, with a host, without credentials.
 
-    Spaces, backslashes and control or formatting characters are refused, since a browser and a parser may read them
-    differently.
+    Spaces, backslashes and control or invisible characters are refused, since a browser and a parser may read them
+    differently. The joiners are part of some words, so a path may hold them; a host may not.
     """
     if not isinstance(value, str):
         return None
     url = value.strip()
     if not url or len(url) > MAX_URL_LENGTH:
         return None
-    if any(c.isspace() or c == "\\" or c in "\u200c\u200d" or _is_invisible(c) for c in url):
+    if any(c.isspace() or c == "\\" or _is_invisible(c) for c in url):
         return None
     try:
         parts = urlsplit(url)
         _ = parts.port  # raises for a port that is not a number from 0 to 65535
     except ValueError:
         return None
-    host = parts.hostname or ""
-    if parts.scheme not in ("http", "https") or "@" in parts.netloc or not _HOST.fullmatch(host):
+    if parts.scheme not in ("http", "https") or "@" in parts.netloc or not _is_host(_host_of(url)):
         return None
-    # The labels must be ones a name can have: a character the codec would change counts as a letter here.
-    return url if canonical_host(_DEVIATION.sub("a", host)) is not None else None
+    return url
 
 
 # -- Text ----------------------------------------------------------------------------------------------------------
@@ -301,7 +317,7 @@ class SearchResult:
         address = web_url(url)
         if address is None:
             return None
-        site = _without_www((urlsplit(address).hostname or "").removesuffix("."))
+        site = _without_www("".join(c.lower() for c in _host_of(address)).removesuffix("."))
         return cls(
             title=plain_text(title, MAX_TITLE_LENGTH) or plain_text(site, MAX_TITLE_LENGTH),
             url=address,
@@ -327,7 +343,7 @@ def dedupe_key(url: str) -> str:
     default_port = {"http": 80, "https": 443}.get(parts.scheme)
     port = "" if parts.port in (None, default_port) else f":{parts.port}"
     query = "&".join(p for p in parts.query.split("&") if p and not _is_tracking(p))
-    host = parts.hostname or ""
+    host = _host_of(url)
     return f"{parts.scheme}://{canonical_host(host) or host}{port}{parts.path or '/'}?{query}"
 
 
@@ -338,12 +354,12 @@ def _within(host: str, domain: str) -> bool:
 def filter_results(results: Iterable[SearchResult], search: WebSearch) -> tuple[SearchResult, ...]:
     """The results ``search`` asks for: its domain filters applied (a provider may lack one), without duplicates,
     and no more than ``count``. The first of two duplicates stays. A filtered search leaves out a result whose host
-    cannot be compared: it is neither known to be included nor known not to be excluded."""
+    has no canonical name: it is neither known to be included nor known not to be excluded."""
     filtered = search.include_domains or search.exclude_domains
     kept: dict[str, SearchResult] = {}
     for result in results:
         if filtered:
-            host = canonical_host(urlsplit(result.url).hostname or "")
+            host = canonical_host(_host_of(result.url))
             if host is None or any(_within(host, d) for d in search.exclude_domains):
                 continue
             if search.include_domains and not any(_within(host, d) for d in search.include_domains):

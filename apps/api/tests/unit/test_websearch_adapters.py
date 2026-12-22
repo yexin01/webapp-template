@@ -48,13 +48,23 @@ def engine(provider: str, url: str = "https://search.invalid", **options: Any) -
     return ENGINES[provider](api_key=KEY, timeout_seconds=options.pop("timeout", 10.0), base_url=url, **options)
 
 
+class Streaming(httpx.MockTransport):
+    """A fake transport whose answers are streams, as a server's are: the adapter reads the bytes as they arrive."""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        response = super().handle_request(request)
+        if not response.is_stream_consumed:
+            return response
+        return httpx.Response(response.status_code, headers=response.headers, stream=httpx.ByteStream(response.content))
+
+
 def answering(provider: str, handler: Callable[[httpx.Request], httpx.Response], **options: Any) -> Any:
     """An adapter whose client answers through ``handler``."""
     built = engine(provider, **options)
     built._client = httpx.Client(
         base_url="https://search.invalid",
         headers=built._client.headers,
-        transport=httpx.MockTransport(handler),
+        transport=Streaming(handler),
     )
     return built
 
@@ -147,6 +157,7 @@ class TestTavily:
         request = self.request_for(WebSearch(query="red kites", count=3))
         assert (request.method, request.path) == ("POST", "/search")
         assert request.headers["authorization"] == f"Bearer {KEY}"
+        assert request.headers["accept-encoding"] == "identity"
         assert request.json() == {
             "query": "red kites",
             "max_results": 3,
@@ -428,6 +439,28 @@ class TestCalls:
                 "brave", lambda: httpx.Response(302, headers={"location": f"{elsewhere.url}/stolen"})
             )
         assert (type(raised), calls, elsewhere.requests) == (ProviderRejectedError, 1, [])
+
+    @pytest.mark.parametrize("status", [200, 429])
+    @pytest.mark.parametrize("encoding", ["gzip", "br", "deflate", "gzip, identity"])
+    def test_a_compressed_answer_is_refused_without_being_read(self, status: int, encoding: str) -> None:
+        """A few kilobytes can unpack to gigabytes before a count of bytes sees them: nothing is unpacked."""
+
+        class MustNotBeRead(httpx.SyncByteStream):
+            def __iter__(self) -> Iterator[bytes]:
+                raise AssertionError("the compressed answer was read")
+
+        raised, calls = fails(
+            "tavily",
+            lambda: httpx.Response(status, headers={"content-encoding": encoding}, stream=MustNotBeRead()),
+        )
+        assert (type(raised), calls) == (DependencyUnavailableError, 1)
+
+    def test_an_answer_that_says_identity_is_read(self) -> None:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            headers = {"content-encoding": "identity"}
+            return httpx.Response(200, headers=headers, stream=httpx.ByteStream(b'{"results": []}'))
+
+        assert answering("tavily", handler).search(WebSearch(query="x")) == ()
 
     def test_an_answer_too_large_is_not_read_whole(self) -> None:
         """A search's answer is small; a provider that sends more is not believed."""

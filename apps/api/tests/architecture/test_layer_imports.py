@@ -56,7 +56,10 @@ class Layer:
 
 
 KERNEL = Layer("kernel core")
-DOMAIN = Layer("domain")
+# Utilities a domain may import besides the standard library: no vendor's SDK among them.
+DOMAIN_UTILITIES: set[str] = set()
+DOMAIN_UTILITIES.add("idna")  # pack:websearch
+DOMAIN = Layer("domain", third_party=frozenset(DOMAIN_UTILITIES))
 USE_CASES = Layer("ports, services and probes", third_party=frozenset({"pydantic"}))
 ROUTES = Layer(
     "routes",

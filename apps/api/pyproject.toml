@@ -12,6 +12,7 @@ dependencies = [
   "psycopg-pool>=3.3,<3.4",
   "pyjwt[crypto]>=2.15,<3",
   "httpx>=0.28,<0.29",
+  "idna>=3.20,<4",
   "stripe>=16,<17",
   "sentry-sdk[fastapi]>=2.72,<3",
   "posthog>=7.68,<8",
