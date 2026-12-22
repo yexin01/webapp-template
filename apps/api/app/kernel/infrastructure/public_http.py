@@ -15,18 +15,19 @@ import ipaddress
 import re
 import socket
 import ssl
+import string
 import threading
 import time
 import zlib
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import Future
 from dataclasses import dataclass
-from urllib.parse import quote, urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpcore
-import idna
 
 from app.kernel.errors import DependencyUnavailableError, DomainError, InvalidRequestError
+from app.kernel.web_address import canonical_host, web_address
 
 MAX_URL_LENGTH = 2048
 MAX_REDIRECTS = 5
@@ -39,11 +40,13 @@ _NOT_AN_ADDRESS = "This is not a valid web address."
 _TOO_SLOW = "The site did not answer in time."
 _UNREACHABLE = "The site could not be reached."
 _UNREADABLE = "The site's answer cannot be read."
+_TOO_LONG = f"The address is too long (at most {MAX_URL_LENGTH:,} characters)."
 _BAD_CERTIFICATE = "The site's certificate does not prove that it is that site."
 
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
-_LABEL = re.compile(r"[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?")
+# The last label of a host that a resolver reads as an IPv4 address.
+_NUMBER = re.compile(r"[0-9]+|0x[0-9a-f]*")
 # Not on the public internet, though ``ipaddress`` calls it global: Azure's host address, reachable from its machines.
 _ALSO_PRIVATE = (ipaddress.IPv4Network("168.63.129.16/32"),)
 _NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
@@ -128,12 +131,16 @@ class PublicHttp:
         self._ssl_context = ssl_context
 
     def normalize_url(self, url: str) -> str:
-        """The form in which an address is requested; ``InvalidRequestError`` for one that never is."""
-        text = url.strip()
+        """The form in which an address is requested; ``InvalidRequestError`` for one that never is.
+
+        The form is that of ``app.kernel.web_address``, without the fragment, so that what is requested here and what
+        is compared or shown elsewhere is one. This is the stricter of the two: only what may be requested passes.
+        """
+        text = url.strip(string.whitespace)  # as pasted text often has it
         if not text:
             raise InvalidRequestError("Give an address that starts with http:// or https://.")
-        if len(text) > MAX_URL_LENGTH:
-            raise InvalidRequestError(f"The address is too long (at most {MAX_URL_LENGTH:,} characters).")
+        if len(url) > MAX_URL_LENGTH:
+            raise InvalidRequestError(_TOO_LONG)
         if any(character <= " " or character == "\x7f" for character in text):
             raise InvalidRequestError("The address contains spaces or control characters.")
         try:
@@ -142,7 +149,7 @@ class PublicHttp:
             port = parts.port
         except ValueError:  # UnicodeError is one
             raise InvalidRequestError(_NOT_AN_ADDRESS) from None
-        scheme, netloc = parts.scheme.lower(), parts.netloc
+        scheme, netloc = parts.scheme, parts.netloc
         if scheme not in self._ports:
             raise InvalidRequestError("Only http and https addresses are supported.")
         if not netloc:
@@ -154,51 +161,36 @@ class PublicHttp:
             raise InvalidRequestError("An address with a user name or password in it is not accepted.")
         if port is not None and port != self._ports[scheme]:
             raise InvalidRequestError("An http address can only use port 80, and an https address only port 443.")
-        host = self._host(netloc)
-        written_port = "" if port is None or port == DEFAULT_PORTS.get(scheme) else f":{port}"
-        return urlunsplit(
-            (
-                scheme,
-                (f"[{host}]" if ":" in host else host) + written_port,
-                quote(parts.path or "/", safe="!$%&'()*+,-./:;=@_~"),
-                quote(parts.query, safe="!$%&'()*+,-./:;=?@_~"),
-                "",
-            )
-        )
+        self._check_host(netloc)
+        address = web_address(text)
+        if address is None:  # all that is left to refuse: with its escapes it is longer than an address may be
+            raise InvalidRequestError(_TOO_LONG)
+        return address.partition("#")[0]
 
-    def _host(self, netloc: str) -> str:
-        """The host of an address, in the one form that is looked up, connected to and written back."""
+    def _check_host(self, netloc: str) -> None:
+        """Refuse a host that is none, or that by its name or number is not a public one."""
         if netloc.startswith("["):
-            bracketed = re.fullmatch(r"\[([0-9A-Fa-f:.]+)\](:\d*)?", netloc)
-            try:
-                literal = str(ipaddress.IPv6Address(bracketed[1] if bracketed else ""))
-            except ValueError:
-                raise InvalidRequestError(_NOT_AN_ADDRESS) from None
-            return self._public(literal)
+            bracketed = re.fullmatch(r"\[([0-9A-Fa-f.]*:[0-9A-Fa-f.:]*)\](:\d*)?", netloc)
+            literal = canonical_host(bracketed[1]) if bracketed else None
+            if literal is None:
+                raise InvalidRequestError(_NOT_AN_ADDRESS)
+            self._public(literal)
+            return
         written = re.fullmatch(r"([^:\[\]]*)(:\d*)?", netloc)
         if written is None:
             raise InvalidRequestError(_NOT_AN_ADDRESS)
-        host = written[1].removesuffix(".")
-        if not host.isascii():
-            try:
-                host = idna.encode(host, uts46=True, transitional=False).decode("ascii").removesuffix(".")
-            except idna.IDNAError:
-                raise InvalidRequestError("This is not a valid host name.") from None
-        host = host.lower()
-        if not host:
+        name = written[1].removesuffix(".")
+        if not name:
             raise InvalidRequestError("The address has no host name.")
-        # A host that ends in a number is an IPv4 address to a resolver, which also reads "127.1", "0x7f000001" and
-        # "017700000001". Only the usual four decimal numbers are accepted, so that there is nothing to read.
-        if re.fullmatch(r"\d+|0x[0-9a-f]*", host.rsplit(".", 1)[-1]):
-            try:
-                return self._public(str(ipaddress.IPv4Address(host)))
-            except ValueError:
-                raise InvalidRequestError("This is not a valid IP address.") from None
-        if host == "localhost" or host.endswith(_LOCAL_SUFFIXES) or "." not in host:
-            raise InvalidRequestError(NOT_PUBLIC)
-        if len(host) > 253 or not all(_LABEL.fullmatch(label) for label in host.split(".")):
+        host = canonical_host(written[1])
+        if host is None:
+            if _NUMBER.fullmatch(name.rsplit(".", 1)[-1].lower()):
+                raise InvalidRequestError("This is not a valid IP address.")
             raise InvalidRequestError("This is not a valid host name.")
-        return host
+        if _NUMBER.fullmatch(host.rsplit(".", 1)[-1]):  # ``canonical_host`` gave it its four decimal numbers
+            self._public(host)
+        elif host == "localhost" or host.endswith(_LOCAL_SUFFIXES) or "." not in host:
+            raise InvalidRequestError(NOT_PUBLIC)
 
     def _public(self, literal: str) -> str:
         if not self._check(literal):

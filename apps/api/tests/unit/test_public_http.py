@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import gzip
 import ipaddress
+import random
 import socket
 import time
 import tracemalloc
@@ -23,6 +24,7 @@ from app.kernel.infrastructure.public_http import (
     is_public_address,
     resolve_host,
 )
+from app.kernel.web_address import web_address
 from tests.public_web import (
     USER_AGENT,
     Authority,
@@ -76,11 +78,100 @@ PLAIN = PublicHttp(USER_AGENT)
         ("http://under_score.example.com/", "http://under_score.example.com/"),
         ("http://93.184.216.34/", "http://93.184.216.34/"),
         ("https://[2606:4700:4700:0:0:0:0:1111]/", "https://[2606:4700:4700::1111]/"),
+        # As a browser requests it.
+        ("http://example.com/a/./b/../c", "http://example.com/a/c"),
+        ("http://example.com/%2E%2e/x", "http://example.com/x"),
     ],
 )
 def test_an_address_is_put_into_one_form(given: str, read: str) -> None:
     """SCR-01: what is requested is the checked form, not the text as typed."""
     assert PLAIN.normalize_url(given) == read
+
+
+# Pieces of addresses, the odd ones among them.
+_SCHEMES = [
+    *["http://", "https://"] * 4,
+    *["HTTP://", "http:/", "http:", "//", "ftp://", " http://", "\thttp://", "\xa0http://", "\x00http://"],
+]
+_HOSTS = [
+    *[
+        "example.com",
+        "EXAMPLE.com.",
+        "a.b.c.de",
+        "bücher.de",
+        "faß.de",
+        "ＥＸＡＭＰＬＥ。com",  # noqa: RUF001 -- a browser reads these as ASCII
+        "xn--fa-hia.de",
+        "under_score.io",
+    ],
+    *["93.184.216.34", "127.1", "0x7f.1", "1.2.3.4.", "[::1]", "[2606:4700::1]", "[v6.x]", "[::ffff:1.2.3.4]"],
+    *["localhost", "intranet", "a..b.de", "-a.de", "a" * 64 + ".de", "user@example.com", "a.de\\@b.de", "%61.de", ""],
+]
+_PORTS = [*[""] * 12, ":", ":80", ":443", ":8080", ":0080", ":99999", ":x"]
+_PATHS = [
+    "",
+    "/",
+    "/a b",
+    "/a/./b/../c",
+    "/%2e%2E/x",
+    "/straße",
+    '/<">`{|}^',
+    "/a;p=1",
+    "/%zz",
+    "//x//y",
+    "/..",
+    "/.",
+    "/~",
+]
+_QUERIES = ["", "", "?", "?q=1&r=%26", "?ü=ß", "?a b", "?x=[1]", "?'\"<>"]
+_FRAGMENTS = ["", "", "#", "#part", "#a#b", "#ü"]
+_NOISE = [
+    *[""] * 24,
+    " ",
+    "\t",
+    "\n",
+    "\x00",
+    "\x0b",
+    "\x7f",
+    "\u200b",
+    "\u3002",
+    "\\",
+    "@",
+    "%",
+    "[",
+    "]",
+    ":",
+    "#",
+    "?",
+    "é",
+]
+
+
+def test_what_is_requested_is_the_one_form_of_the_address() -> None:
+    """SCR-01: this client and ``app.kernel.web_address`` never read one address in two ways."""
+    anyone = PublicHttp(USER_AGENT, check=lambda _address: True)
+    rng = random.Random(20_261_222)
+    accepted = 0
+    for _ in range(30_000):
+        text = "".join(rng.choice(part) for part in (_SCHEMES, _HOSTS, _PORTS, _PATHS, _QUERIES, _FRAGMENTS))
+        at = rng.randrange(len(text) + 1)
+        text = text[:at] + rng.choice(_NOISE) + text[at:]
+        try:
+            requested = anyone.normalize_url(text)
+        except InvalidRequestError:
+            continue
+        accepted += 1
+        one_form = web_address(text)
+        assert one_form is not None, repr(text)
+        assert requested == one_form.partition("#")[0], repr(text)
+        assert anyone.normalize_url(requested) == requested, repr(text)
+
+    assert accepted > 4_000  # so that the two were compared, not only refusals
+
+
+def test_an_address_that_is_too_long_once_escaped_is_refused() -> None:
+    with pytest.raises(InvalidRequestError, match="too long"):
+        PLAIN.normalize_url("http://example.com/" + "é" * 500)
 
 
 @pytest.mark.parametrize(
