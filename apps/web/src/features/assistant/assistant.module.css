@@ -42,6 +42,10 @@
   border-radius: var(--radius);
   background: var(--surface);
 }
+/* "Show earlier messages" keeps its distance from the first of them. */
+.thread > button {
+  margin-bottom: 1rem;
+}
 .messages {
   margin: 0;
   padding: 0;
