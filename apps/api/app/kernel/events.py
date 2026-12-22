@@ -32,6 +32,12 @@ the outbox gives slow events places of their own (``SLOW_PLACES``), so that
 they never hold back the events of another module. A slow handler holds no
 database connection while it waits: it reads what it needs, closes its
 transaction, waits, and records the outcome in another.
+
+A handler that cannot do its part without being wrong raises one of two errors.
+``RetryLaterError``: it tried, and another system did not do its part; a failed
+attempt, retried with backoff. ``PutOffError``: it did not try, because it is not
+yet the event's time; no attempt is counted, and the event is due again when the
+handler says.
 """
 
 from __future__ import annotations
@@ -46,7 +52,7 @@ import types
 import typing
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, ClassVar, Self
 from uuid import UUID
@@ -60,6 +66,13 @@ _CLASS_VARIABLE = re.compile(r"\s*(?:\w+\s*\.\s*)?ClassVar\b")
 # How many passes after a response handle slow events at once, per API process (``AfterResponseDispatch``). They have
 # places of their own, so that a system that answers slowly, or never, holds only these.
 SLOW_PLACES = 4
+# An event older than this is no longer put off (``PutOffError``): the round is a failed attempt, so no event lives for
+# ever.
+PUT_OFF_LIMIT = timedelta(days=7)
+# The moment a put-off event is due again is kept within these, from now: a moment that has passed cannot turn a drain
+# in a loop, and a year named by mistake is asked again tomorrow.
+PUT_OFF_SHORTEST = timedelta(seconds=1)
+PUT_OFF_LONGEST = timedelta(days=1)
 
 JsonValue = str | int | float | bool | None
 
@@ -68,6 +81,21 @@ class RetryLaterError(Exception):
     """A handler raises it when another system, which it does not control, did not do its part: the event is a failed
     attempt, retried like any other, and reported as a warning without a traceback (``outbox_handler_retry``) rather
     than as an error of this application. Its message is never logged."""
+
+
+class PutOffError(Exception):
+    """A handler raises it when it is not yet the event's time (an endpoint is left alone, every place is taken):
+    nothing was tried, so no attempt is counted, and the event is due again at ``until``, kept between
+    ``PUT_OFF_SHORTEST`` and ``PUT_OFF_LONGEST`` from now. All the event's handlers run again then, as after a
+    failure. An event older than ``PUT_OFF_LIMIT`` is not put off any longer: the round is a failed attempt, as with
+    ``RetryLaterError``. Its reason is never logged or stored."""
+
+    def __init__(self, reason: str, *, until: datetime) -> None:
+        # Refused here, in the handler: compared with the clock's time it would fail once every handler had run.
+        if until.utcoffset() is None:
+            raise ValueError("until needs a time zone")
+        super().__init__(reason)
+        self.until = until
 
 
 class EventPayloadError(ValueError):

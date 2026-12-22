@@ -9,6 +9,7 @@ What is verified, what is only assumed, what was deferred, and what the template
 | Unit, integration and security tests | Run locally with `pnpm verify`. Evidence is `mocked` (fakes and loopback stubs) or `local` (real software on one machine) |
 | AI agent access (MCP, off by default) | **Mocked only.** Tested with access tokens signed locally; no Clerk OAuth token and no MCP client has been seen (DEC-006) | <!-- pack:mcp -->
 | The external providers and hosted Supabase | **Mocked only.** No provider account has been contacted. The per-provider table, the tests behind it, and the command that upgrades each row: [integrations.md](integrations.md#status-of-each-integration) |
+| The assistant | **Mocked and local only:** scripted models and the mock against local PostgreSQL, and the page with its test tools. No provider's model has answered (`NOT RUN`) | <!-- pack:assistant -->
 | Vercel deployment | **Not deployed and not verified.** Packaging, routing and the function bundle are built with the pinned Vercel CLI and checked locally (`pnpm test:vercel-build`), which is not platform evidence |
 | Sandbox end-to-end tests (signed-in browser flows) | Written and not run: they need a Clerk development instance |
 | Stripe sandbox suite | Written and not run: it needs your sandbox key | <!-- pack:stripe -->
@@ -123,6 +124,16 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - The ceiling on an access token's lifetime cannot be set above a day (`MCP_ACCESS_TOKEN_MAX_LIFETIME_SECONDS`, 60 to 86400). Clerk documents a lifetime of a day for its access tokens and no setting for it, so with Clerk the default is the only value that works, and it leaves no margin: should Clerk's tokens live a second longer than a day, every one is refused (NOT VERIFIED). Accepting longer tokens is a code change.
 
 <!-- pack:mcp:end -->
+<!-- pack:assistant:start -->
+**Assistant**
+
+- How a real model uses the tools and follows the instructions is not observed. Text a tool returns can still try to instruct the model (T-28); the model can only call tools that read what the person asking may read.
+- The address rule does not stop every leak: which of the addresses shown the model opens, a search query, and a page that encodes what it was sent into the addresses it shows can still carry a little ([features/assistant.md](features/assistant.md#which-addresses-a-tool-may-open)).
+- Leaving the page, or choosing another conversation, stops the answer being written. A run is not resumed after its server dies.
+- The places for runs at once are counted per API instance; the rate per user is counted in PostgreSQL, across instances.
+- On Vercel, that an answer arrives as it is written and may stay open for `ASSISTANT_RUN_SECONDS` is not observed.
+
+<!-- pack:assistant:end -->
 **Names**
 
 - A project name, and the name field of a module made with `pnpm new:module`, loses its surrounding whitespace. Through the API:
@@ -312,5 +323,7 @@ These choices are reversible, and each is recorded with its alternative: those i
 - **No agent write tools.** MCP tools are read-only: the API refuses to start with a tool not declared read-only, and a tool's database transactions are read-only. Write tools are a proposal the owner deferred when deciding DEC-016 on 2026-12-12 and kept as one on 2026-12-16. MCP itself is off by default. <!-- pack:mcp -->
 - **No dynamic client registration by default.** Clerk's DCR opens an unauthenticated registration endpoint; prefer CIMD ([integrations.md](integrations.md#mcp-clients-optional)). <!-- pack:mcp -->
 - **No MCP client configuration in the repository.** No `.mcp.json`, `.vscode/mcp.json` or `.cursor/mcp.json` ships: a project file can start a server without asking in non-interactive agent runs ([setup.md](setup.md#optional-connect-a-coding-agent-to-the-dev-server)).
-- **No application built on the LLM.** The pack generates text and checks its connection; no page of its own uses it. `LLM_MODE=disabled` is a supported mode. <!-- pack:llm -->
+- **No page of the LLM pack asks a model anything.** It gives other features text, embeddings and budgets ([features/llm.md](features/llm.md)); `LLM_MODE=disabled` is a supported mode. <!-- pack:llm -->
+- **Token budgets are not a bill.** They count tokens, not money; calls under way can pass them by their own size; a count is lost if the process or the database fails between a call and its record; where a provider reports no usage, it is estimated from characters. <!-- pack:llm -->
+- **A text too long to embed may be cut without a word** (Ollama, and perhaps Gemini): keep what you embed under about 8,000 characters. <!-- pack:llm -->
 - **No coverage threshold.** `pnpm test:coverage` prints the coverage of the API and the web app and fails on nothing. A number to hold is your decision (TEST-03): add `--cov-fail-under=<n>` to `test:coverage:api` in `package.json`, and `coverage.thresholds` to `apps/web/vitest.config.ts`. Keep the reports on the terminal: files written to `apps/web/coverage/` are picked up by ESLint and Prettier, whose ignore lists are `eslint.config.mjs` and `.prettierignore`.

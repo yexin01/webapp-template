@@ -64,6 +64,7 @@ if TYPE_CHECKING:
 JOBS = [
     ("drain-outbox", "15 2 * * *"),
     ("prune-expired", "0 5 * * *"),
+    ("prune-llm-usage", "45 4 * * *"),  # pack:llm
     ("prune-notifications", "30 4 * * *"),  # pack:notifications
     ("prune-webhook-deliveries", "30 5 * * *"),  # pack:outgoing-webhooks
     ("reconcile-billing", "0 4 * * *"),  # pack:stripe
@@ -85,6 +86,8 @@ HANDLERS["outgoing_webhooks.delivery_due"] = ["outgoing_webhooks.deliver"]
 SLOW_TYPES = [
     # The types with a slow handler, whose events run apart from the others (ARCH-15): a module that subscribes one as
     # slow adds its type here. (The comment also keeps the list's shape when every pack's line is removed.)
+    "files.file_deleted",  # pack:files
+    "files.uploaded",  # pack:files
     "identity.user_deleted",  # pack:stripe
     "outgoing_webhooks.delivery_due",  # pack:outgoing-webhooks
 ]

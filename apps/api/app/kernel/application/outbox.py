@@ -12,8 +12,12 @@ expires only once its worker is gone: the process died, or the platform
 stopped it. Every drain first records each expired lease as a failed attempt,
 like a failed handler: the event is retried after ``retry_delay``, or marked
 ``dead`` once it has used ``max_attempts``. Only pending events with attempts
-left are leased, so no event runs more than ``max_attempts`` times. A retry
+left are leased, so no event is tried more than ``max_attempts`` times. A retry
 re-runs every handler for that event, which is why handlers must be idempotent.
+
+A handler that did not try, because it is not yet the event's time, raises
+``PutOffError``: the event goes back with the attempts it had, due when the
+handler says, and is once more one that no worker has tried, if it never failed.
 
 A drain claims the events no worker has tried yet before the retries, each
 kind in the order it fell due (``PgKernelStore.claim_outbox``; ARCH-15, decided
@@ -55,7 +59,15 @@ from datetime import datetime, timedelta
 from typing import NamedTuple
 from uuid import UUID
 
-from app.kernel.events import EventHandlers, RetryLaterError, StoredEvent
+from app.kernel.events import (
+    PUT_OFF_LIMIT,
+    PUT_OFF_LONGEST,
+    PUT_OFF_SHORTEST,
+    EventHandlers,
+    PutOffError,
+    RetryLaterError,
+    StoredEvent,
+)
 from app.kernel.ports import Clock, KernelStore, Transactions
 
 logger = logging.getLogger(__name__)
@@ -124,6 +136,8 @@ class DrainReport:
     # run finds nothing due. Only the job's drain sets it: the pass after a response stops without a word, because
     # another pass or the job goes on.
     budget_spent: bool = False
+    # Rounds in which a handler put the event off (``PutOffError``). Nothing is logged for them.
+    put_off: int = 0
     failures: list[str] = field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
@@ -133,6 +147,7 @@ class DrainReport:
             "retried": self.retried,
             "dead": self.dead,
             "superseded": self.superseded,
+            "put_off": self.put_off,
         }
 
     def summary(self) -> dict[str, int | bool]:
@@ -295,9 +310,9 @@ class OutboxDispatcher:
     def _handle(self, event: StoredEvent, report: DrainReport) -> None:
         """Run a leased event's handlers and commit the outcome."""
         report.claimed += 1
-        failed = self._run_handlers(event)
+        failed, put_off = self._run_handlers(event)
         with self._tx.as_system() as t:
-            self._record_outcome(t.repo, event, failed, report)
+            self._record_outcome(t.repo, event, failed, put_off, report)
 
     def _claim_next(self, store: KernelStore, ids: Sequence[UUID] | None, *, leave_slow: bool) -> StoredEvent | None:
         """The next event of a drain. The job takes one that is slow only when no other is due."""
@@ -340,14 +355,19 @@ class OutboxDispatcher:
             logger.warning("outbox_lease_expired", extra={"event_id": str(event_id), "attempt": attempt})
             self._fail(store, event_id, attempt, _LEASE_EXPIRED, report)
 
-    def _run_handlers(self, event: StoredEvent) -> list[str]:
-        """Run every handler for the event; return the names of those that failed."""
+    def _run_handlers(self, event: StoredEvent) -> tuple[list[str], dict[str, datetime]]:
+        """Run every handler for the event; return the names of those that failed, and of those that put it off the
+        moment each named."""
         failed: list[str] = []
+        put_off: dict[str, datetime] = {}
         for name, handler in self._handlers.for_type(event.event_type):
             started = time.monotonic()
             try:
                 handler(event)
             except Exception as exc:
+                if isinstance(exc, PutOffError) and self._clock.now() - event.occurred_at <= PUT_OFF_LIMIT:
+                    put_off[name] = exc.until
+                    continue
                 failed.append(name)
                 extra = {
                     "event_id": str(event.id),  # enough to inspect the row; the payload is never logged
@@ -356,22 +376,37 @@ class OutboxDispatcher:
                     "attempt": event.attempts,
                     "duration_ms": int((time.monotonic() - started) * 1000),
                 }
-                if isinstance(exc, RetryLaterError):
+                # An event too old to be put off fails as one that another system let down does.
+                if isinstance(exc, RetryLaterError | PutOffError):
                     logger.warning("outbox_handler_retry", extra=extra)
                 else:
                     logger.exception("outbox_handler_failed", extra=extra)
-        return failed
+        return failed, put_off
 
-    def _record_outcome(self, store: KernelStore, event: StoredEvent, failed: list[str], report: DrainReport) -> None:
-        if not failed:
-            if store.complete_outbox(event.id, event.attempts, self._clock.now()):
-                report.processed += 1
+    def _record_outcome(
+        self,
+        store: KernelStore,
+        event: StoredEvent,
+        failed: list[str],
+        put_off: dict[str, datetime],
+        report: DrainReport,
+    ) -> None:
+        """A failed handler decides first, then one that put the event off; with neither, the event is processed."""
+        if failed:
+            error = "handlers failed: " + ", ".join(failed)
+            if self._fail(store, event.id, event.attempts, error, report, event_type=event.event_type, handlers=failed):
+                report.failures.append(f"{event.event_type}:{event.id}")
+        elif put_off:
+            now = self._clock.now()
+            until = min(max(min(put_off.values()), now + PUT_OFF_SHORTEST), now + PUT_OFF_LONGEST)
+            if store.put_off_outbox(event.id, event.attempts, "put off by: " + ", ".join(put_off), until):
+                report.put_off += 1
             else:
                 report.superseded += 1
-            return
-        error = "handlers failed: " + ", ".join(failed)
-        if self._fail(store, event.id, event.attempts, error, report, event_type=event.event_type, handlers=failed):
-            report.failures.append(f"{event.event_type}:{event.id}")
+        elif store.complete_outbox(event.id, event.attempts, self._clock.now()):
+            report.processed += 1
+        else:
+            report.superseded += 1
 
     def _fail(
         self,

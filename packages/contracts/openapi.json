@@ -845,6 +845,62 @@
         "title": "LLMCheck",
         "type": "object"
       },
+      "LLMFeatureUsage": {
+        "properties": {
+          "feature": {
+            "title": "Feature",
+            "type": "string"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "feature",
+          "used"
+        ],
+        "title": "LLMFeatureUsage",
+        "type": "object"
+      },
+      "LLMUsage": {
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/LLMFeatureUsage"
+            },
+            "title": "Features",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "resets_at": {
+            "format": "date-time",
+            "title": "Resets At",
+            "type": "string"
+          },
+          "used": {
+            "title": "Used",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "used",
+          "limit",
+          "resets_at",
+          "features"
+        ],
+        "title": "LLMUsage",
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "user_id": {
@@ -5049,6 +5105,72 @@
           }
         ],
         "summary": "Run LLM Check",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/v1/llm/usage": {
+      "get": {
+        "description": "The tokens the signed-in user's calls used today (UTC), by feature, and what a day allows.",
+        "operationId": "get_usage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LLMUsage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The authentication scheme to use: `Bearer`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get LLM Usage",
         "tags": [
           "llm"
         ]

@@ -369,6 +369,7 @@ def test_cli_lists_jobs(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.
     assert names == {
         "drain-outbox",
         "prune-expired",
+        "prune-llm-usage",  # pack:llm
         "prune-notifications",  # pack:notifications
         "prune-webhook-deliveries",  # pack:outgoing-webhooks
         "reconcile-billing",  # pack:stripe

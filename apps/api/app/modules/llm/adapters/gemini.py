@@ -50,11 +50,12 @@ from app.modules.llm.adapters.translate import (
     whole_characters,
 )
 from app.modules.llm.domain import (
-    ChatEvent,
     ChatRequest,
     ChatResult,
     Completed,
+    Counted,
     Message,
+    ModelEvent,
     Role,
     StopReason,
     TextDelta,
@@ -180,7 +181,7 @@ class GeminiProvider(HttpChatModel):
             text=whole_characters(text), calls=calls, reason=reason, usage=_usage(usage), content=_kept(parts)
         )
 
-    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ChatEvent]:
+    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ModelEvent]:
         parts: list[dict[str, Any]] = []
         usage: dict[str, Any] = {}
         text = Text()
@@ -192,7 +193,9 @@ class GeminiProvider(HttpChatModel):
             data = event_data(event)
             if data.get("error"):
                 raise ReportedError(provider_error(None, data), _usage(usage))
-            usage = as_dict(data.get("usageMetadata")) or usage
+            if said := as_dict(data.get("usageMetadata")):
+                usage = said
+                yield Counted(_usage(usage))  # before the words of this chunk: its reader may stop at any of them
             candidate = as_dict(next(iter(as_list(data.get("candidates"))), None))
             for part in map(as_dict, as_list(as_dict(candidate.get("content")).get("parts"))):
                 parts.append(dict(part))

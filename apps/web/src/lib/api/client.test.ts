@@ -878,6 +878,7 @@ describe("api client", () => {
       ["billingStatus", (api, readOptions) => api.billingStatus(readOptions)], // pack:stripe
       ["proInsight", (api, readOptions) => api.proInsight(null, readOptions)], // pack:stripe
       ["proInsight of an organization", (api, readOptions) => api.proInsight("org_1", readOptions)], // pack:stripe
+      ["llmUsage", (api, readOptions) => api.llmUsage(readOptions)], // pack:llm
       ["diagnosticsAccess", (api, readOptions) => api.diagnosticsAccess(readOptions)],
       ["integrations", (api, readOptions) => api.integrations(readOptions)],
       // pack:notifications:start
@@ -1133,6 +1134,14 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"fileText">>().toEqualTypeOf<Schemas["FileTextPage"]>();
     expectTypeOf<Result<"deleteFile">>().toEqualTypeOf<void>();
     // pack:files:end
+    expectTypeOf<Result<"llmUsage">>().toEqualTypeOf<Schemas["LLMUsage"]>(); // pack:llm
+    // pack:assistant:start
+    expectTypeOf<Result<"listConversations">>().toEqualTypeOf<Schemas["ConversationPage"]>();
+    expectTypeOf<Result<"getConversation">>().toEqualTypeOf<Schemas["Conversation"]>();
+    expectTypeOf<Result<"createConversation">>().toEqualTypeOf<Schemas["Conversation"]>();
+    expectTypeOf<Result<"deleteConversation">>().toEqualTypeOf<void>();
+    expectTypeOf<Result<"listMessages">>().toEqualTypeOf<Schemas["MessagePage"]>();
+    // pack:assistant:end
     expectTypeOf<Result<"webSearch">>().toEqualTypeOf<Schemas["WebSearchResponse"]>(); // pack:websearch
     // pack:scrape:start
     expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
@@ -1162,6 +1171,18 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Args<"billingStatus">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"proInsight">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>();
     // pack:stripe:end
+    expectTypeOf<Args<"llmUsage">>().toEqualTypeOf<[readOptions?: ReadOptions]>(); // pack:llm
+    // pack:assistant:start
+    expectTypeOf<Args<"listConversations">>().toEqualTypeOf<
+      [orgId: string | null, cursor?: string | null, readOptions?: ReadOptions]
+    >();
+    expectTypeOf<Args<"getConversation">>().toEqualTypeOf<
+      [orgId: string | null, id: string, readOptions?: ReadOptions]
+    >();
+    expectTypeOf<Args<"listMessages">>().toEqualTypeOf<
+      [orgId: string | null, id: string, cursor?: string | null, readOptions?: ReadOptions]
+    >();
+    // pack:assistant:end
     expectTypeOf<Args<"diagnosticsAccess">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"integrations">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     // pack:notifications:start

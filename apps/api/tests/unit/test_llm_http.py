@@ -10,7 +10,7 @@ import json
 import logging
 import socket
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from email.utils import formatdate
 from types import SimpleNamespace
@@ -40,12 +40,14 @@ from app.modules.llm.domain import (
     ChatRequest,
     Completed,
     ContextTooLongError,
+    Counted,
     Message,
     Role,
     StopReason,
     TextDelta,
     ToolCall,
     ToolResult,
+    UnansweredError,
 )
 from tests.llm_stubs import (
     KEY,
@@ -75,7 +77,7 @@ def events_of(*chunks: bytes, **options: Any) -> list[tuple[str, str]]:
 # How vLLM words an input and an output limit that do not fit together (``serving_engine.py`` of v0.12.0, read
 # 2026-12-22).
 _VLLM_OVERFLOW = (
-    "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 8192 tokens"
+    "'max_tokens' or 'max_completion_tokens' is too large: 4096. This model's maximum context length is 8192 tokens"
 )
 # Characters of two, three and four bytes, and an escaped surrogate pair.
 _TEXT = '{"text":"h\u00e9 \u6f22 \U0001f600 \\ud83d\\ude00"}'
@@ -172,6 +174,17 @@ class TestRetries:
         assert isinstance(outcome, DependencyUnavailableError)
         assert (waits, sent) == ([], 1)
 
+    @pytest.mark.parametrize("stream", [False, True])
+    def test_a_compatible_server_says_529_when_it_is_overloaded_too(self, stream: bool) -> None:
+        waits: list[float] = []
+        with provider_stub(Reply(status=529, body={}), COMPATIBLE.reply(Answer(text="Hi."), stream=stream)) as stub:
+            model = COMPATIBLE.model(stub.url, sleep=waits.append)
+            if stream:
+                list(model.stream(HELLO))
+            else:
+                assert model.complete(HELLO).text == "Hi."
+        assert (len(stub.requests), len(waits)) == (2, 1)
+
     @pytest.mark.parametrize("status", [500, 502, 504, 408])
     def test_a_failure_that_may_have_run_is_not_sent_again(self, status: int) -> None:
         outcome, waits, sent = sleeps_of(refusal(status), GOOD)
@@ -186,9 +199,8 @@ class TestRetries:
             (COMPATIBLE, 502, {"type": "service_unavailable_error"}),
             (COMPATIBLE, 500, {"code": "rate_limit_exceeded"}),
             (COMPATIBLE, 408, {"type": "rate_limit_error"}),
-            (COMPATIBLE, 529, {}),  # Anthropic's status, from a server that is not Anthropic
         ],
-        ids=["overloaded", "unavailable", "service unavailable", "rate limit code", "rate limit type", "529"],
+        ids=["overloaded", "unavailable", "service unavailable", "rate limit code", "rate limit type"],
     )
     def test_the_status_alone_says_that_a_request_was_not_run(
         self, dialect: Dialect, status: int, error: dict[str, Any]
@@ -246,8 +258,8 @@ class TestRetries:
             stream = ANTHROPIC.model(stub.url).stream(HELLO)
             with pytest.raises(DependencyUnavailableError):
                 seen.extend(stream)
-        assert seen
-        assert all(isinstance(event, TextDelta) for event in seen)
+        assert any(isinstance(event, TextDelta) for event in seen)
+        assert all(isinstance(event, TextDelta | Counted) for event in seen)  # never ``Completed``
         assert len(stub.requests) == 1
 
     def test_the_whole_stream_shares_one_deadline(self) -> None:
@@ -456,6 +468,39 @@ def unsupported(parameter: str, message: str = "") -> Reply:
 def dripped(start: bytes, end: bytes) -> list[bytes | float]:
     """A body of eight pauses, each short enough for one read, and two seconds together."""
     return [start, *[piece for _ in range(8) for piece in (0.25, b" ")], end]
+
+
+def held_back(seconds: float, reply: Reply) -> Callable[[Recorded], Reply]:
+    """``reply`` once ``seconds`` have passed: not even its status has arrived until then."""
+
+    def answer(_: Recorded) -> Reply:
+        time.sleep(seconds)
+        return reply
+
+    return answer
+
+
+class TestALostAnswer:
+    """A call that was sent and whose answer did not come may have run and be billed: it is an ``UnansweredError``,
+    which is what has it counted (LLM-15). The superclass, which callers see, would not be."""
+
+    @pytest.mark.parametrize("stream", [False, True], ids=["complete", "stream"])
+    @pytest.mark.parametrize("dialect", [OPENAI, ANTHROPIC, COMPATIBLE], ids=lambda dialect: dialect.name)
+    @pytest.mark.parametrize("loss", ["nothing comes", "it breaks off", "it stalls"])
+    def test_it_is_unanswered_and_not_sent_again(self, dialect: Dialect, loss: str, stream: bool) -> None:
+        answer = Answer(text="Hello there")
+        whole = dialect.reply(answer, stream=stream)
+        first = dialect.events(answer)[0] if stream else b'{"id": '
+        reply = {
+            "nothing comes": held_back(1.0, whole),
+            "it breaks off": Reply(chunks=[first], truncated=True) if stream else replace(whole, truncated=True),
+            "it stalls": Reply(chunks=[first, 1.0]),
+        }[loss]
+        with provider_stub(reply) as stub:
+            model = dialect.model(stub.url, answer_timeout_seconds=0.4)
+            with pytest.raises(UnansweredError):
+                list(model.stream(HELLO)) if stream else model.complete(HELLO)
+            assert len(stub.requests) == 1
 
 
 class TestTheDeadline:
@@ -784,7 +829,7 @@ class TestStreams:
         with provider_stub(Reply(chunks=[*events[:4], 2.0, *events[4:]])) as stub:
             started = time.monotonic()
             stream = ANTHROPIC.model(stub.url).stream(HELLO)
-            assert next(stream) == TextDelta("Hel")
+            assert next(event for event in stream if not isinstance(event, Counted)) == TextDelta("Hel")
             assert time.monotonic() - started < 1.5
             stream.close()
 

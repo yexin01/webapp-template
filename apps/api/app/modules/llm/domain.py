@@ -8,18 +8,23 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Any, Self
 from uuid import UUID
 
 from app.kernel.authorization import ALL_ROLES, Permission
-from app.kernel.errors import InvalidRequestError
+from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
 from app.kernel.tenancy import TenantContext
 
 LLM_CHECK = Permission("llm:check", personal=True, org_roles=ALL_ROLES)
 
 # The check's error code while LLM_MODE=disabled: no provider is configured, so none was called.
 NOT_CONFIGURED = "not_configured"
+
+# Every vector the application keeps has this many numbers and length 1 (LLM-14), whatever model made it: the column
+# that holds it has one size, and the model named beside it says which vectors may be compared.
+EMBEDDING_DIMENSIONS = 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +42,22 @@ class ContextTooLongError(InvalidRequestError):
 
     code = "CONTEXT_TOO_LONG"
     default_message = "This is too long for the model to read at once. Shorten it, or start again."
+
+
+class UnansweredError(DependencyUnavailableError):
+    """The provider received the request and may have run it, and billed for it, but no usable answer came back: a
+    read timed out, the connection was lost, on this side or behind a gateway, the answer was broken, or it says that
+    it failed. What was sent is counted (LLM-15), and ``usage`` is what the provider said the call used, if it did."""
+
+    def __init__(self, message: str | None = None, *, usage: Usage | None = None) -> None:
+        super().__init__(message)
+        self.usage = usage or Usage()
+
+
+def estimated_tokens(characters: int) -> int:
+    """About how many tokens that many characters are, for what a provider did not count. Three characters a token
+    is more than English takes (about four): a budget should err on that side."""
+    return -(-characters // 3)
 
 
 # --------------------------------------------------------------------------------------------------- what is sent
@@ -160,6 +181,11 @@ class Caller:
     org_id: UUID | None
     feature: str
 
+    def __post_init__(self) -> None:
+        # Without a name the count could not be stored, and no budget would ever see the call's tokens.
+        if not self.feature:
+            raise ValueError("A caller names its feature.")
+
     @classmethod
     def of(cls, ctx: TenantContext, feature: str) -> Self:
         return cls(ctx.user_id, ctx.org_id, feature)
@@ -222,6 +248,14 @@ class TextDelta:
 
 
 @dataclass(frozen=True, slots=True)
+class Counted:
+    """What a provider says a stream has used so far. Only a ``ChatModel`` yields it, and the service keeps it: it is
+    what a stream that does not reach its end is counted by, and no other module sees it."""
+
+    usage: Usage
+
+
+@dataclass(frozen=True, slots=True)
 class Completed:
     """The last event of a stream: the whole answer, as ``generate`` would have returned it."""
 
@@ -229,6 +263,7 @@ class Completed:
 
 
 ChatEvent = TextDelta | Completed
+ModelEvent = ChatEvent | Counted  # what a ChatModel's stream yields
 
 
 class EmbeddingPurpose(StrEnum):
@@ -246,3 +281,23 @@ class Embeddings:
     usage: Usage
     provider: str
     model: str
+
+
+# ----------------------------------------------------------------------------------------------- what was used
+
+
+@dataclass(frozen=True, slots=True)
+class FeatureUsage:
+    feature: str
+    used: int
+
+
+@dataclass(frozen=True, slots=True)
+class DailyUsage:
+    """One user's tokens of one day (UTC), their limit, and when the day ends."""
+
+    day: date
+    used: int
+    limit: int
+    resets_at: datetime
+    features: tuple[FeatureUsage, ...]

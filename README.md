@@ -8,7 +8,8 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 - **Resend** transactional email <!-- pack:resend -->
 - **PostHog** analytics <!-- pack:posthog -->
 - **Sentry** error monitoring <!-- pack:sentry -->
-- a provider-agnostic **LLM** connectivity check <!-- pack:llm -->
+- **language models** of five providers: chat with tools and structured output, embeddings, and daily token budgets <!-- pack:llm -->
+- an **assistant**: a chat that answers from what you may read, with read-only tools <!-- pack:assistant -->
 - **Web search** through Tavily, Brave or Exa <!-- pack:websearch -->
 - **Web page reading** as Markdown, without reaching your own network <!-- pack:scrape -->
 - **in-app notifications**: a bell, a list and the user's own switches <!-- pack:notifications -->
@@ -58,7 +59,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `sentry` | `errors` | Error monitoring | Sentry | - | The Sentry adapters of the API and the web app, the build plugin and source maps, the instrumentation files, its settings and CSP origins | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` |
 | `posthog` | `analytics` | Product analytics | PostHog | - | The PostHog adapters, the browser SDK, its settings and CSP origins | `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST` |
 | `resend` | `email` | Transactional email | Resend | - | The email module: its port, the Resend adapter, the mock and the check | `RESEND_API_KEY`, `EMAIL_FROM` |
-| `llm` | | LLM connectivity check | Anthropic or OpenAI | - | The llm module and its dashboard card | `LLM_PROVIDER`, `LLM_API_KEY` |
+| `llm` | | Language models: text, tools, embeddings | Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server | - | The llm module: chat and embedding models behind one port, the tokens of each day with their budgets and tables, `GET /api/v1/llm/usage`, the `prune-llm-usage` job and its cron, the operators' check and its dashboard card, the usage panel and the guide | `LLM_PROVIDER`, `LLM_API_KEY` |
 | `scrape` | `scraping`, `web-scraping` | Read a web page as Markdown | The API's own fetcher, or Firecrawl | - | The scrape module; `/scrape`; a page's text, title and links, or a site's pages, from a page or from code | `SCRAPE_API_KEY` (Firecrawl only) |
 | `files` | `uploads`, `documents` | Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV) | Any S3-compatible store | - | The files module: signed uploads and downloads, text extraction, the S3 adapter and the local store of `mock`; its tables; the `sweep-files` job and its cron; tools for the assistant to list and read files | `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` |
 | `mcp` | `agents` | Read-only access for AI agents | MCP with Clerk OAuth | - | The mcp module, Clerk access-token verification, and the agent tools of the modules and of the module generator | `MCP_ENABLED` (Clerk OAuth, no new account) |
@@ -171,7 +172,8 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `email`: transactional email <!-- pack:resend -->
   - `diagnostics`: the operators' integration report and checks
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
-  - `llm`: the LLM connectivity check <!-- pack:llm -->
+  - `llm`: language models, embeddings and token budgets <!-- pack:llm -->
+  - `assistant`: the chat, its conversations and the tools its model may call <!-- pack:assistant -->
   - `websearch`: web search through Tavily, Brave or Exa <!-- pack:websearch -->
   - `scrape`: a web page a user names, as Markdown <!-- pack:scrape -->
   - `notifications`: what a module tells a user inside the app <!-- pack:notifications -->

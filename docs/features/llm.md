@@ -1,0 +1,301 @@
+# Language models
+
+Ask a language model for text, a tool call or a filled-in object, make vectors for search, and know what each user spent. The pack is `llm`. The provider is a setting: Anthropic, OpenAI, Gemini, Mistral, or any server that speaks OpenAI's chat completions, such as a model on your own machine or a gateway. With `LLM_MODE=mock`, the default, a mock answers and no key is needed.
+
+Requirements: LLM-01 to LLM-17 ([specification §10](../../dev-docs/engineering-implementation-plan.md)).
+
+## What it does
+
+- A feature asks in one vocabulary, whatever the provider: a whole answer, an answer as it is written, a tool call, an object that fits a schema.
+- It turns texts into vectors of 1,024 numbers and length 1, for search.
+- Every call that reaches a provider is counted: per day (UTC), user, organization, feature, provider and model, in tokens, with no text.
+- A user has an allowance of tokens a day, and everyone together has one. Past either, a call is refused before the provider is asked.
+- The signed-in user reads their own use (`GET /api/v1/llm/usage`, and `UsagePanel` in the web app).
+- Operators check that the provider answers, without generating a token (`POST /api/v1/llm/check`).
+
+It ships no page that asks a model anything: that is what the features built on it do.
+
+## Use it
+
+### Settings
+
+In `.env`, after [`.env.example`](../../.env.example), which says what each takes. This is all a hosted provider needs:
+
+```bash
+LLM_MODE=sandbox          # mock (default) | disabled | sandbox | live
+LLM_PROVIDER=openai       # anthropic (default) | openai | gemini | mistral | openai_compatible
+LLM_API_KEY=your-key
+LLM_MODEL=a-model-your-key-can-use
+```
+
+`mock` and `sandbox` are refused in production, which takes `live` or `disabled`. `disabled` needs no key: a call raises `NotConfiguredError` and the app runs without it. **Set a spending limit at the provider**: the budgets below count tokens, not money.
+
+| Provider (`LLM_PROVIDER`) | Text, streaming, tools | Structured output | Embeddings (model if none is named) |
+|---|---|---|---|
+| `anthropic` | yes | yes | none |
+| `openai` | yes | yes | yes (`text-embedding-3-small`) |
+| `gemini` | yes | yes | yes (`gemini-embedding-2`) |
+| `mistral` | yes | yes | yes (`mistral-embed`) |
+| `openai_compatible` | yes, tools where the server and model can | yes, or the schema in words where the server refuses it | where the server has `/embeddings` (you name the model) |
+
+Where a provider cannot promise the schema, the model is told it in words. `generate_object` validates the answer either way.
+
+**Where vectors come from.** By default, the chat provider where it offers them; with `anthropic`, nowhere, until you name one:
+
+```bash
+LLM_PROVIDER=anthropic
+LLM_EMBEDDING_PROVIDER=openai
+LLM_EMBEDDING_API_KEY=your-other-key
+# LLM_EMBEDDING_MODEL and LLM_EMBEDDING_BASE_URL are optional here
+```
+
+The chat's key is sent to the chat's address only. If `LLM_EMBEDDING_PROVIDER` is another provider, or `LLM_EMBEDDING_BASE_URL` is another address than `LLM_BASE_URL`, vectors need `LLM_EMBEDDING_API_KEY` (an `openai_compatible` server is then called without one if none is set). A key set for vectors with no address of its own goes to the chat's address of the same provider.
+
+**Vectors of two models cannot be compared.** After a change of embedding model, embed again what you stored; `EmbeddingService.model` names the model, so store it beside each vector.
+
+**The budgets.** `LLM_TOKENS_PER_USER_PER_DAY` (500000) and `LLM_TOKENS_GLOBAL_PER_DAY` (5000000), input and output together, a day being a day in UTC.
+
+**The other limits**, each in `.env.example`: `LLM_MAX_INPUT_CHARACTERS` (400000), `LLM_MAX_OUTPUT_TOKENS` (8192), `LLM_CALLS_PER_USER_PER_MINUTE` (60), `LLM_MAX_CONCURRENT_CALLS` (8 answers or batches of embeddings at once, per instance), `LLM_ANSWER_TIMEOUT_SECONDS` (120), and for the check `LLM_TIMEOUT_SECONDS` (30, also one attempt of an embedding call), `LLM_CHECKS_PER_USER_PER_MINUTE` (5), `LLM_CHECKS_GLOBAL_PER_DAY` (200) and `LLM_MAX_CONCURRENT_CHECKS` (4).
+
+### A model on your own machine (Ollama)
+
+Not run here: no model server was available. From Ollama's documentation and source (read 2026-12-22):
+
+```bash
+OLLAMA_CONTEXT_LENGTH=32000 ollama serve
+ollama pull bge-m3          # embeddings of 1,024 numbers, 8K tokens a text
+ollama pull <a chat model that supports tools>
+```
+
+```bash
+LLM_MODE=sandbox
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=http://localhost:11434/v1
+LLM_MODEL=<that chat model>
+LLM_EMBEDDING_MODEL=bge-m3
+```
+
+- No key is needed. `http` is accepted to a loopback host, and only while `APP_ENV` is `local` or `test`: a server elsewhere needs `https`.
+- Ollama cuts silently what does not fit: the default context is as little as 4,000 tokens (hence `OLLAMA_CONTEXT_LENGTH`), and a text too long for the embedding model is shortened rather than refused. Keep what you embed well under its limit.
+- The vectors of a model with fewer than 1,024 numbers are filled with zeros, which changes no similarity; a model with more, and no way to ask for fewer, is refused.
+
+### A gateway
+
+A gateway that speaks OpenAI's chat completions (a self-hosted LiteLLM proxy, or a hosted router) is `openai_compatible`:
+
+```bash
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=https://gateway.example.com/v1
+LLM_API_KEY=your-gateway-key
+LLM_MODEL=the-gateway's-name-of-the-model
+```
+
+A gateway that keeps a provider's own format keeps that provider: set `LLM_PROVIDER=anthropic` (or another) with `LLM_BASE_URL`. The adapter adds its own path to the address (`https://gateway.example.com/openai` becomes `…/openai/v1/responses`). Neither was run against a gateway.
+
+### Over HTTP
+
+Both routes take the signed-in user's Clerk session token as the bearer. The schemas are in `packages/contracts/openapi.json`.
+
+```http
+GET /api/v1/llm/usage
+
+200
+{"day": "2026-06-01", "used": 53, "limit": 500000, "resets_at": "2026-06-02T00:00:00Z",
+ "features": [{"feature": "digests", "used": 53}]}
+```
+
+It reads the caller's own tokens of today in every workspace, and no one else's. A session that someone else started (impersonation) is refused `403`.
+
+```http
+POST /api/v1/llm/check
+
+200
+{"ok": true, "provider": "mock", "model": "mock-model", "latency_ms": 0, "error_code": null}
+```
+
+The check is for operators (the [diagnostics policy](../integrations.md#the-integrations-page)); anyone else gets `404`. With `LLM_MODE=disabled` it answers `ok: false` with `error_code: not_configured` and calls nothing.
+
+### From a module of your own
+
+Other modules use `app/modules/llm/api.py`, and nothing of a provider. Below, a module `digests` asks for a summary and for vectors. Name your module as the `feature`: that is what the usage is counted under.
+
+```python
+# apps/api/app/modules/digests/service.py
+from app.kernel.tenancy import TenantContext
+from app.modules.llm.api import Caller, ChatRequest, EmbeddingService, LanguageModelService, Message
+
+
+class DigestsService:
+    def __init__(self, language_model: LanguageModelService, embeddings: EmbeddingService) -> None:
+        self._llm = language_model
+        self._embeddings = embeddings
+
+    def summarize(self, ctx: TenantContext, text: str) -> str:
+        result = self._llm.generate(
+            Caller.of(ctx, "digests"),  # whose tokens these are, and which feature used them
+            ChatRequest(system="Summarize in two sentences.", messages=(Message.user(text),)),
+        )
+        return result.text
+
+    def vectors(self, ctx: TenantContext, texts: list[str]) -> tuple[tuple[float, ...], ...]:
+        return self._embeddings.embed_documents(Caller.of(ctx, "digests"), texts)
+```
+
+- `generate` returns the whole answer. `stream(caller, request)` yields `TextDelta` events and last a `Completed` one with the whole answer. `generate_object(caller, request, Schema)` returns a validated Pydantic object, after one repair round if the first answer does not fit. With `timeout_seconds` on the request the two questions share it; without it each may take `LLM_ANSWER_TIMEOUT_SECONDS`, so a call that needs the repair can take twice that.
+- **Read a stream to its end, or close it** (`with contextlib.closing(model.stream(caller, request)) as events:`). Closing is what counts an answer you stop reading: a stream that is only dropped gives its place back when Python collects it, logs `llm_stream_dropped`, and is **not counted**, because a garbage collector can run on any thread, the event loop's included, and asks nothing of the database there.
+- `embed_query(caller, text)` embeds a question, `embed_documents` the texts that will be searched; some models treat them differently.
+- For a long list, take the vectors one request at a time: `for part in embeddings.embed_in_batches(caller, texts):`. The parts come in the order of the texts. Store each before asking for the next, and a later failure or a used-up budget loses nothing you paid for; stop asking and nothing more is sent. `embed_documents` is all of them or nothing.
+- `language_model.available` and `embeddings.available` are false while nothing is configured: show what to set up instead of failing at the first use.
+- A call takes seconds. An outbox handler or a job makes it directly. A route makes it on threads of its own, with no request transaction, so that no database connection waits for a provider:
+
+```python
+# apps/api/app/modules/digests/routes.py
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+
+from app.kernel.authorization import Access
+from app.kernel.http.auth import AuthDeps, requires
+from app.kernel.http.own_threads import OwnThreads
+from app.kernel.http.schemas import errors
+from app.kernel.tenancy import TenantContext
+from app.modules.digests.service import DigestsService
+
+
+class Text(BaseModel):
+    text: str
+
+
+class Summary(BaseModel):
+    summary: str
+
+
+def build_router(service: DigestsService, auth: AuthDeps, write_limit: Any) -> APIRouter:
+    # No request transaction: a call to a provider holds no database connection (ARCH-14).
+    router = APIRouter(tags=["digests"], dependencies=[Depends(auth.authenticate), write_limit])
+    Personal = Annotated[TenantContext, Depends(auth.personal)]
+    threads = OwnThreads(4)  # threads of its own, so that a slow provider takes none of the request threads
+
+    @router.post(
+        "/digests/summary",
+        response_model=Summary,
+        responses=errors(400, 401, 403, 429, 503),
+        dependencies=[requires(Access.OWN_ACCOUNT)],
+    )
+    async def summarize(ctx: Personal, body: Text) -> Summary:
+        return Summary(summary=await threads.run(lambda: service.summarize(ctx, body.text)))
+
+    return router
+```
+
+Wire it in `module.py` (`build_router(service, auth, kernel.limit_writes(auth))`) and in `app/bootstrap.py`, after the lines that build `llm`: hand `llm.language_model` and `llm.embeddings` to your builder. In the mock mode this answers without a key. A module from `pnpm new:module` runs its routes inside a request transaction: take the call out of it, as above, and declare the threads as a `Reservation` of 0 request threads ([architecture.md](../architecture.md#calling-a-language-model)).
+
+What a caller sees when a call fails: `NotConfiguredError` (`503 NOT_CONFIGURED`: nothing configured, or the provider refused the key or the model), `DependencyUnavailableError` (`503`: down, busy or unreadable), `BudgetExceededError` (`429 BUDGET_EXCEEDED` with `Retry-After`: the day's tokens, or the provider's own quota), `RateLimitedError` (`429`: too many calls this minute, or too many in flight), `ContextTooLongError` (`400 CONTEXT_TOO_LONG`: a caller that can shorten what it sends catches it and tries again).
+
+**Do not call the model from an [agent tool](../architecture.md#adding-an-agent-tool) over MCP.** Its transactions are read-only, so the count could not be written: the call is refused, before the provider is asked, with `ReadOnlyTransactionError`. <!-- pack:mcp -->
+
+### Tests
+
+Write the model's answers instead of calling one:
+
+```python
+from tests.llm_fakes import ScriptedChatModel, says
+
+h = make_harness(chat_model=ScriptedChatModel(says("A short summary.")))
+```
+
+### In the UI
+
+```tsx
+import { UsagePanel } from "@/features/llm";
+
+<UsagePanel refresh={answers.length} />;
+```
+
+It shows "12,400 of 500,000 tokens used today", a bar, when the count starts again in the reader's own time zone, and a warning once the day is used up. It reads when it appears, and again whenever `refresh` changes (leave it out on a page that makes no calls): while it reads it keeps the figure it had, so nothing moves, and the new one is announced politely to a screen reader. It brings its own loading and error states.
+
+## Take it elsewhere
+
+In this repository, `pnpm --silent pack:show llm --summary` lists the files to copy whole and the shared files to merge; without `--summary` it also prints the lines to merge. What the code expects of its surroundings:
+
+- **Errors** (`app.kernel.errors`): the classes named above. Any classes of the same names and meanings do.
+- **Counting and limits:** `Transactions` (a context manager that yields a repository inside a transaction, as the worker or as a user), a `Clock`, and a `RateLimiter` with `hit(bucket, limit, seconds)`. `LanguageModelService(model)` and `EmbeddingService(model)` work with none of them: no budget, no limits.
+- **Database:** the migration `supabase/migrations/20261222000100_llm_usage.sql` needs `app.users`, `app.organizations`, `app.ctx_user_id()` and the roles `app_api` and `app_worker`. Apply it before the code that uses it: without it every call fails, because the budget cannot be read.
+- **The rest of the composition:** `app.kernel.wiring` (`Contribution`, `pick`), `app.kernel.jobs`, `app.kernel.http` for the routes, `app.kernel.diagnostics` for the probe, `app.kernel.infrastructure.config` for the settings, and `httpx` and `pydantic`.
+
+For text generation only, leave out `adapters/embeddings.py`, `adapters/usage.py` and `service/embeddings.py`, and delete their imports and names from `adapters/__init__.py`, `service/__init__.py` and `api.py`. Keep `service/usage.py`: `generation.py` imports it, and a `LanguageModelService` built without a meter counts nothing.
+
+## How it works
+
+- **One vocabulary.** `domain.py` holds `ChatRequest`, `ChatResult`, `Message`, `ToolSpec` and the events of a stream. Each file of `adapters/` translates them to and from one provider, over plain HTTP: no SDK.
+- **Before a call** (LLM-17), in this order: the size of what is sent, a place among the calls in flight, the user's calls of the minute, the day's budgets. Only then is the provider asked. A batch of embeddings goes through the same, without the minute: it holds a place for its own request and gives it back before its vectors are handed over.
+- **Retries.** A chat call is sent again only when the provider surely did not run it (the connection failed, or `429`, `503`, or the `529` of Anthropic and of compatible servers), at most twice, never after a read timeout and never once a stream has begun. An embedding call is also sent again after a timeout or a lost connection: computing a vector twice changes nothing.
+- **The count** is written after the call, in a transaction of its own by the worker. It stays when the work that made the call fails afterwards, and no connection is held while the provider works.
+- **What is counted** is what the provider reports. Where it says nothing, about three characters are a token. A call that ends without its answer (a stream its reader closes, a timeout, a lost connection) counts as input what the provider had reported, or the estimate of what was sent when that is more, and as output the most of: what had been reported, what was written, and what the time it ran allows (100 tokens a second, at most `max_output_tokens`). A model that thinks before it writes is billed even when nothing has arrived. Anthropic and Gemini say what a stream has used while it is written, as does a server that puts `usage` into a chunk before its last; OpenAI says it only at the end, so its broken streams are counted by the estimate.
+- **Which failures count.** Those of a call that may have run: the ones above, an answer or stream that says it failed (with what it says was used), and a `502`, `504` or `520` to `524`, by which something in between says that it lost the answer of a request it had passed on. A `500`, `503` or `529` is the provider's own word that it failed or did not start, and nothing is counted, as for a request it refuses (a wrong one, a rate limit, a used-up quota). A batch of embeddings with one attempt lost is counted once, whatever the later attempts say.
+- **A vector** is asked at 1,024 numbers where the provider takes a size; a shorter one is filled with zeros, a longer one refused with a message that names the model; then each is scaled to length 1. Texts go in batches: OpenAI 256 texts and 150,000 characters, Gemini 100 and 1,000,000, Mistral 64 and 16,000, a compatible server 32 and 500,000. A server that numbers none of the vectors of an answer is taken to answer in the order asked.
+- **Keep each text under about 8,000 characters**, whatever the provider. Most refuse a text that is too long, but Ollama cuts it without a word, and Gemini may: what was cut off is then in no vector and never found by a search.
+- **The job** `prune-llm-usage` (04:45 UTC daily) deletes counts older than 400 days. By hand: `cd apps/api && uv run python -m app.cli job prune-llm-usage`.
+- **A deleted account.** The counts go with the user's row. When Clerk deletes an account the template keeps that row and marks it, so the counts stay until they are 400 days old, unless your deletion policy removes them ([data inventory](../data-inventory.md#adopter-decision-checklist)).
+
+## Edge cases handled
+
+| Case | What happens | Test |
+|---|---|---|
+| No texts to embed | No call | `test_no_texts_are_no_call` |
+| An empty text in the list | `ValueError` naming it, before any call: leave it out | `test_an_empty_text_is_refused_before_any_call_and_named` |
+| A text longer than a call may send | `ContextTooLongError`, before any call | `test_a_text_longer_than_a_call_may_send_is_refused_before_any_call` |
+| A text longer than the model reads | `ContextTooLongError` where the provider refuses it; Ollama, and perhaps Gemini, cut it: keep texts under about 8,000 characters | `TestRefusals::test_a_text_longer_than_the_model_reads` |
+| A batch fails halfway | The error is raised; the earlier batches are counted | `test_a_batch_that_fails_halfway_leaves_the_earlier_ones_counted` |
+| A later request of `embed_in_batches` fails | The parts before it are yours, and counted | `test_the_parts_answered_before_a_request_fails_are_the_callers` |
+| Vectors answered in another order | Put back by their index | `test_vectors_in_another_order_are_put_back_by_their_index` |
+| An answer that numbers its vectors partly or twice | Refused | `test_an_answer_numbered_wrongly_is_refused` |
+| A vector of zeros, NaN or infinity | Refused | `test_a_vector_with_no_direction_is_refused` |
+| Two calls end at once | Both counted | `test_calls_that_finish_at_once_add_up` |
+| Midnight passes during a stream | Counted on the day it ends | `test_it_is_counted_on_the_day_it_ends` |
+| The user's row is removed during a call | The call still answers; its tokens count for everyone only | `test_a_user_deleted_during_a_call` |
+| An organization is removed | The members' counts stay, without it | `test_an_organization_removed_keeps_the_users_count_and_a_user_takes_theirs_with_them` |
+| A budget lowered below what was used | The next call is refused | `test_a_budget_lowered_below_what_was_used_refuses_at_once` |
+| A stream stopped before its first word | Counted by the time it ran | `test_a_stream_stopped_before_its_first_word` |
+| A stream dropped without being closed | Its place is given back and `llm_stream_dropped` logged; it is not counted | `test_one_that_is_only_dropped_gives_its_place_back_and_asks_the_database_nothing` |
+| The count cannot be written | The answer is kept, `llm_usage_not_recorded` is logged | `test_a_record_that_cannot_be_written_does_not_lose_the_answer` |
+| A call that could not be counted at all | Refused before the provider | `test_a_call_that_could_not_be_counted_is_not_made` |
+| A user asks for another's use | There is no way to: the route takes no ID, and row-level security shows a user's own rows | `test_a_request_sees_its_users_rows_only_and_never_everyones_total` |
+
+The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_meter.py` and `tests/integration/test_llm_usage.py`; those of the adapters and the order of the checks are beside them (`test_chat_model_contract.py`, `test_llm_http.py`, `test_llm_<provider>.py`, `integration/test_llm_limits.py`).
+
+## Extend it
+
+**Another limit** goes into `service/limits.py`, where the order is written; its setting into `settings.py` and `.env.example`.
+
+**A sixth provider:**
+
+1. Add its name to `LLMProviderName` in `settings.py`, and to `_EMBEDDING_MODELS` there if it makes vectors.
+2. Write `adapters/<name>.py`: subclass `HttpChatModel` (or `ChatCompletionsModel`, if it speaks that format) with `name`, `default_base_url`, its headers, how a request, an answer, a stream and an error are worded, and the model lookup the check uses (`mistral.py` is the short example).
+3. Export it in `adapters/__init__.py` and add it to `_ADAPTERS` in `module.py`; for vectors, a class in `embeddings.py` and an entry in `_EMBEDDING_ADAPTERS`.
+4. Add its dialect to `tests/llm_stubs.py`, so that `test_chat_model_contract.py` runs every case against it, a test file of its own for the request it sends, and its name to `PROVIDERS` in `test_llm_settings.py`. Add the file to the pack's `owns` in `scripts/lib/packs.mjs`.
+
+**Another tool** for a model is the caller's: pass a `ToolSpec` in the request, run the tool when the answer holds a `ToolCall`, and send its `ToolResult` back in the next user message. The `raw` content of the answer goes back with it, unchanged.
+
+## Limits and cost
+
+- **The budgets count tokens, not money**: prices differ by model, and cached input is counted like any other. Set a spending limit at the provider too.
+- **Calls under way can pass a budget by their own size**, since what they use is known only when they end: up to `LLM_MAX_CONCURRENT_CALLS` per instance, answers (each at most its input and `LLM_MAX_OUTPUT_TOKENS`) and batches of embeddings together. With several instances, each has its own places.
+- **Embeddings have no limit per user and minute.** A batch takes a place among the calls in flight, as an answer does, and the day's budget is asked before each; who may make the application embed, and how often, is for the feature that embeds (a permission, the user's rate).
+- **A count can be lost** if the process stops between the call and its record, the database fails then (`llm_usage_not_recorded`), or a caller drops a stream without closing it (`llm_stream_dropped`). An embedding sent again after a lost answer is counted once, though the provider may bill each attempt. The budgets guard the bill; they do not reconcile it.
+- **A provider or server that reports no usage** is counted from characters, so what a model thinks without saying is not counted on a completed answer.
+- The log says `llm_budget_exhausted` once a day per instance for each of the two budgets ([operations.md](../operations.md)).
+
+## What it does not do
+
+- No page that chats, no prompt management, no history: those are the features built on it.
+- No money, no per-organization budget, no per-model prices.
+- The user's panel shows their own tokens, not everyone's: when the shared day is used up, calls are refused while a user's own count is low.
+- No failover between providers, and no choice of model by the caller: one model for text and one for vectors.
+- Embedding models that need a setting of their own are not supported: OpenRouter's Perplexity models refuse a request without `input_type`, which is not sent.
+- Nothing of prompts or answers is stored or logged by the pack.
+
+## Evidence
+
+`mocked` and `local`, recorded in [`dev-docs/evidence/`](../../dev-docs/evidence/): each adapter against a loopback stub in the shape of its provider's reference, the counts and row-level security against a local PostgreSQL. No provider, no gateway and no model server was called (`NOT RUN`), and no page was seen with a signed-in user. Where a provider publishes two forms, the one of its REST reference is sent and was not tried: Gemini's size and task type go into `embedContentConfig`. To verify against a provider, set its keys and run `pnpm check:setup`, which retrieves the chat model and generates no token. It does not try the embedding settings: the first `embed_query` does.
