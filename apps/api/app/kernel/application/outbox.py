@@ -43,7 +43,11 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from app.kernel.events import EventHandlers, StoredEvent
+from app.kernel.events import (
+    EventHandlers,
+    RetryLaterError,  # pack:outgoing-webhooks
+    StoredEvent,
+)
 from app.kernel.ports import Clock, KernelStore, Transactions
 
 logger = logging.getLogger(__name__)
@@ -254,6 +258,20 @@ class OutboxDispatcher:
             started = time.monotonic()
             try:
                 handler(event)
+            # pack:outgoing-webhooks:start
+            except RetryLaterError:
+                logger.warning(
+                    "outbox_handler_retry",
+                    extra={
+                        "event_id": str(event.id),
+                        "event_type": event.event_type,
+                        "handler": name,
+                        "attempt": event.attempts,
+                        "duration_ms": int((time.monotonic() - started) * 1000),
+                    },
+                )
+                failed.append(name)
+            # pack:outgoing-webhooks:end
             except Exception:
                 # Never log the payload; the event ID is enough to inspect the row.
                 logger.exception(
