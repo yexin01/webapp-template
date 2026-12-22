@@ -22,7 +22,7 @@ from app.kernel.errors import DependencyUnavailableError
 from app.kernel.events import Delivered, DomainEvent
 from app.kernel.http.own_threads import OwnThreads
 from app.kernel.infrastructure import db as db_module
-from app.kernel.infrastructure.db import WORKER_ROLE, Database
+from app.kernel.infrastructure.db import API_ROLE, WORKER_ROLE, Database
 from tests.conftest import Harness, superuser_query
 from tests.outbox_harness import rows, seeded_event
 from tests.waiter_places import Crowd, select_one, waiting_for_a_connection
@@ -32,6 +32,9 @@ pytestmark = pytest.mark.db
 
 WAIT_SECONDS = 10
 CRON_SECRET = "cron-secret-test_only-0123456789abcdef0123"  # test-only value
+
+# What a module's own threads and the pass do with tenant data goes through the other pool, with places of its own.
+both_roles = pytest.mark.parametrize("role", [API_ROLE, WORKER_ROLE])
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -79,24 +82,80 @@ class Thread(threading.Thread):
             self.outcome.set_exception(error)
 
 
-def of_the_pass(database: Database, *, slow: bool = False) -> int:
-    with database.keeping_a_worker_connection_free(slow=slow):
-        return select_one(database)
+def of_the_pass(database: Database, role: str = WORKER_ROLE) -> int:
+    with database.keeping_a_worker_connection_free():
+        return select_one(database, role)
 
 
-def test_a_thread_of_a_modules_own_waits_where_a_request_thread_is_refused(db: str) -> None:
+@both_roles
+def test_a_thread_of_a_modules_own_waits_where_a_request_thread_is_refused(db: str, role: str) -> None:
     database = one_waiter_place(db)
     try:
-        with portal() as loop, Crowd(database) as crowd:
+        with portal() as loop, Crowd(database, role) as crowd:
             with pytest.raises(DependencyUnavailableError):
-                select_one(database)  # a request thread: no place, so refused at once
-            own = on_a_thread_of_its_own(loop, lambda: select_one(database))
+                select_one(database, role)  # a request thread: no place, so refused at once
+            own = on_a_thread_of_its_own(loop, lambda: select_one(database, role))
             with pytest.raises(TimeoutError):
                 own.result(0.5)  # it waits
             crowd.disperse()
             assert own.result(WAIT_SECONDS) == 1
         assert crowd.refused == []
     finally:
+        database.close()
+
+
+@both_roles
+def test_a_thread_of_the_pass_waits_where_a_request_thread_is_refused(db: str, role: str) -> None:
+    database = one_waiter_place(db)
+    try:
+        with Crowd(database, role) as crowd:
+            passing = Thread(lambda: of_the_pass(database, role))
+            with pytest.raises(TimeoutError):
+                passing.outcome.result(0.5)  # it waits
+            crowd.disperse()
+            assert passing.outcome.result(WAIT_SECONDS) == 1
+    finally:
+        database.close()
+
+
+@both_roles
+def test_a_thread_of_the_pass_waits_longer_than_the_connect_timeout(db: str, role: str) -> None:
+    database = one_waiter_place(db, connect_timeout=1)
+    pool = database._pool(role)
+    held = pool.getconn()
+    try:
+        passing = Thread(lambda: of_the_pass(database, role))
+        with pytest.raises(TimeoutError):
+            passing.outcome.result(2)  # twice the connect timeout, and it still waits
+        pool.putconn(held)
+        held = None
+        assert passing.outcome.result(WAIT_SECONDS) == 1
+    finally:
+        if held is not None:
+            pool.putconn(held)
+        database.close()
+
+
+def test_a_transaction_inside_another_waits_no_longer_than_the_connect_timeout(
+    db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The thread holds a connection meanwhile, so even a thread of the pass does not wait its long wait for a second
+    one."""
+    monkeypatch.setattr(db_module, "PASS_CONNECTION_WAIT_SECONDS", 30.0)
+    database = one_waiter_place(db, connect_timeout=1)
+    pool = database._pool(API_ROLE)
+    held = pool.getconn()
+
+    def inside_a_system_transaction() -> int:
+        with database.keeping_a_worker_connection_free(), database.transaction(WORKER_ROLE, {}):
+            return select_one(database, API_ROLE)
+
+    try:
+        inner = Thread(inside_a_system_transaction)
+        with pytest.raises(DependencyUnavailableError):
+            inner.outcome.result(WAIT_SECONDS)  # after the connect timeout of 1 s, not the 30 s of the pass
+    finally:
+        pool.putconn(held)
         database.close()
 
 
