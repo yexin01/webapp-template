@@ -21,7 +21,10 @@ from app.modules.assistant.domain.addresses import (
     ("text", "found"),
     [
         ("read https://a.example/page, please", ["https://a.example/page"]),
-        ("see [the docs](https://a.example/docs) and http://b.example.", ["https://a.example/docs", "http://b.example"]),
+        (
+            "see [the docs](https://a.example/docs) and http://b.example.",
+            ["https://a.example/docs", "http://b.example"],
+        ),
         ("(https://a.example/x)", ["https://a.example/x"]),
         ("https://en.wikipedia.org/wiki/Foo_(bar)", ["https://en.wikipedia.org/wiki/Foo_(bar)"]),
         ('{"url": "https://a.example/x?q=1&b=2", "n": 1}', ["https://a.example/x?q=1&b=2"]),
@@ -81,7 +84,9 @@ def test_another_address_does_not_compare_equal(other: str) -> None:
     assert normalized(other) != normalized("https://a.example/x")
 
 
-@pytest.mark.parametrize("bad", ["", "not a url", "ftp://a.example", "https://", "https://[", "https://a.example:99999"])
+@pytest.mark.parametrize(
+    "bad", ["", "not a url", "ftp://a.example", "https://", "https://[", "https://a.example:99999"]
+)
 def test_what_is_no_http_address_has_no_comparison_form(bad: str) -> None:
     assert normalized(bad) is None
 

@@ -89,7 +89,7 @@ def test_two_tools_never_share_a_name() -> None:
 
 class Search(StrictInput):
     query: str
-    tags: list[str] = []
+    tags: list[str] = Field(default_factory=list)
     site: str | None = None
     limit: int = 5
 

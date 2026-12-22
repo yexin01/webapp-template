@@ -5,14 +5,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import datetime
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 from uuid import UUID
 
 from app.kernel.authorization import ALL_ROLES, Permission
-from app.kernel.errors import ConflictError
+from app.kernel.errors import ConflictError, RateLimitedError
 
 ASSISTANT_USE = Permission("assistant:use", personal=True, org_roles=ALL_ROLES)
 
@@ -27,6 +27,8 @@ MAX_STORED_LINKS = 200
 # The history a model is sent: about 25,000 tokens of English. The latest messages only are read from the database.
 HISTORY_CHARS = 100_000
 HISTORY_MESSAGES = 200
+# The newest links of the history that are read again for what may be opened.
+MAX_REPLAYED_LINKS = 2_000
 # A run's bounds beyond its settings (AST-02): calls a model may ask for in one step, and the times the same call may
 # fail before no more tools are offered.
 MAX_CALLS_PER_STEP = 8
@@ -141,6 +143,15 @@ class Capabilities:
     send: bool
 
 
+def as_shown(message: StoredMessage, now: datetime, run_seconds: int) -> StoredMessage:
+    """``message``, except that one still "running" after the longest a run may take and a minute is one whose server
+    died: it failed, and it blocks nothing (AST-07)."""
+    longest = timedelta(seconds=run_seconds + INTERRUPTED_AFTER_SECONDS)
+    if message.status is MessageStatus.RUNNING and now - message.created_at > longest:
+        return replace(message, status=MessageStatus.FAILED, error_code=ErrorCode.INTERRUPTED)
+    return message
+
+
 # What a run reports, in order (AST-06). The routes turn each into an event of the stream.
 @dataclass(frozen=True, slots=True)
 class RunStarted:
@@ -181,6 +192,10 @@ class RunFailed:
 
 
 RunEvent = RunStarted | RunText | RunToolStarted | RunToolFinished | RunCompleted | RunFailed
+
+
+class TooManyRunsError(RateLimitedError):
+    default_message = "Too many answers are being written. Try again in a moment."
 
 
 class MessageAlreadySentError(ConflictError):
