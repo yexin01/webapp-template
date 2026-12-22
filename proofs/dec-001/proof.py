@@ -160,6 +160,7 @@ def cmd_env(args: argparse.Namespace) -> None:
         "STRIPE_WEBHOOK_SECRET": proof["webhook_secret"],  # pack:stripe
         "LLM_MODE": "mock",  # pack:llm
         "EMAIL_MODE": "mock",  # pack:resend
+        "SCRAPE_MODE": "mock",  # pack:scrape
         "ANALYTICS_MODE": "disabled",  # pack:posthog
         "ERROR_REPORTING_MODE": "disabled",  # pack:sentry
         "CRON_SECRET": proof["cron_secret"],
@@ -323,6 +324,7 @@ def registered_jobs() -> dict[str, str]:
         stripe_price_pro_yearly="price_placeholder_yearly",  # pack:stripe
         llm_mode="mock",  # pack:llm
         email_mode="mock",  # pack:resend
+        scrape_mode="mock",  # pack:scrape
     )
     container = build_container(
         settings,

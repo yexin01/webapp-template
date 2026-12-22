@@ -1,6 +1,6 @@
 """The mock: a few fixed pages of ``example.com``, and a sample article for any other address. It asks no one, needs
 no key and answers the same every time, so that the feature can be tried and tested without a network. Its pages do
-not quote the address they were asked for: the assistant's tool never gives that back.
+not quote the address they were asked for, so no page hands a model back what it asked for.
 
 The address is still checked as written (SCR-01): what the product would never request is refused here too.
 """
