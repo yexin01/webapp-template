@@ -62,7 +62,7 @@ class ExaSearch(HttpSearchEngine):
             body["includeDomains"] = list(search.include_domains)
         if search.exclude_domains:
             body["excludeDomains"] = list(search.exclude_domains)
-        answer = self._fetch("POST", "/search", body=body)
+        answer = self._fetch("/search", body)
         return self._results(answer.get("results"), snippet=_passages, published="publishedDate")
 
 

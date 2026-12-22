@@ -16,6 +16,7 @@ import pytest
 
 from app.kernel.errors import InvalidRequestError
 from app.modules.websearch.domain import (
+    _TEXT_READ_FACTOR,
     MAX_DOMAINS,
     MAX_QUERY_LENGTH,
     MAX_RAW_DOMAIN_LENGTH,
@@ -440,10 +441,11 @@ class TestTheLargestInputs:
     """No deadline is checked inside one call, so the work on text from outside grows no faster than the text."""
 
     def test_cleaning_a_title_or_a_snippet(self, unit: str) -> None:
-        """WEB-04: with the limits a result has, and with one so large that much of the text is read."""
-        text = _largest(unit)
+        """WEB-04: with the limits a result has, and with one so large that much of the text is read. Under each, the
+        largest text, which is cut, and the longest that is read whole, where a mark that never ends stays as text."""
         limits = (MAX_TITLE_LENGTH, MAX_SNIPPET_LENGTH, 100_000)
-        assert _cpu_seconds(lambda: [plain_text(text, limit) for limit in limits]) < 2.0
+        texts = [(_largest(unit, n), limit) for limit in limits for n in (_ANSWER, limit * _TEXT_READ_FACTOR)]
+        assert _cpu_seconds(lambda: [plain_text(text, limit) for text, limit in texts]) < 2.0
 
     def test_reading_the_longest_query_and_domain_the_route_takes(self, unit: str) -> None:
         """WEB-02: they are normalized before they are counted."""

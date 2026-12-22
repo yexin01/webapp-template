@@ -15,7 +15,6 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -175,6 +174,7 @@ class TestTavily:
                 exclude_domains=("example.org",),
             )
         ).json()
+        assert body["filter_by_published_date"] is True  # else Tavily keeps pages that have no date
         assert (body["time_range"], body["include_domains"], body["exclude_domains"]) == (
             "week",
             ["example.com"],
@@ -211,19 +211,23 @@ class TestBrave:
         return request
 
     def test_what_is_sent(self) -> None:
-        """WEB-01: the key in a header; Brave takes the query in the address."""
+        """WEB-01, WEB-05: the key in a header, the query in a body, so that it is in no address."""
         request = self.request_for(WebSearch(query="red kites & more", count=3))
-        assert request.method == "GET"
-        parts = urlsplit(request.path)
-        assert parts.path == "/res/v1/web/search"
-        assert parse_qs(parts.query) == {
-            "q": ["red kites & more"],
-            "count": ["3"],
+        assert (request.method, request.path) == ("POST", "/res/v1/web/search")
+        assert request.json() == {
+            "q": "red kites & more",
+            "count": 3,
             "result_filter": ["web"],
-            "text_decorations": ["false"],
+            "text_decorations": False,
         }
         assert request.headers["x-subscription-token"] == KEY
-        assert KEY not in request.path
+        assert request.headers["accept"] == "application/json"
+
+    def test_it_sends_the_first_75_words(self) -> None:
+        """WEB-02: Brave takes no more, and the bounds of a query allow more."""
+        words = [f"w{n}" for n in range(80)]
+        request = self.request_for(WebSearch(query=" ".join(words)))
+        assert request.json()["q"].split(" ") == words[:75]
 
     @pytest.mark.parametrize(
         ("freshness", "sent"),
@@ -232,15 +236,15 @@ class TestBrave:
     def test_freshness_in_braves_words(self, freshness: Freshness, sent: str) -> None:
         """WEB-02."""
         request = self.request_for(WebSearch(query="x", freshness=freshness))
-        assert parse_qs(urlsplit(request.path).query)["freshness"] == [sent]
+        assert request.json()["freshness"] == sent
 
     @pytest.mark.parametrize("field", ["include_domains", "exclude_domains"])
     def test_it_asks_for_the_most_results_when_the_domains_are_filtered_here(self, field: str) -> None:
         """WEB-02: a filter the provider lacks is applied to what it returned, so ask for more."""
         request = self.request_for(WebSearch(query="x", count=2, **{field: ("example.com",)}))
-        query = parse_qs(urlsplit(request.path).query)
-        assert query["count"] == ["20"]
-        assert not {"include_domains", "exclude_domains", field} & set(query)
+        body = request.json()
+        assert body["count"] == 20
+        assert not {"include_domains", "exclude_domains", field} & set(body)
 
     @pytest.mark.parametrize(
         ("status", "code", "error", "calls"),
@@ -252,6 +256,8 @@ class TestBrave:
             (422, "SUBSCRIPTION_TOKEN_INVALID", ProviderRejectedError, 1),
             (422, "VALIDATION", InvalidRequestError, 1),
             (401, "SUBSCRIPTION_TOKEN_INVALID", ProviderRejectedError, 1),
+            (403, "API_KEY_PLAN_INACTIVE", ProviderRejectedError, 1),
+            (400, "OPTION_NOT_IN_PLAN", ProviderRejectedError, 1),  # an operator's to fix, not a query's
             (500, "INTERNAL", DependencyUnavailableError, 3),
         ],
     )
@@ -573,7 +579,7 @@ def log_output(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[], str]]:
 def test_neither_the_key_nor_the_query_reaches_a_log_or_an_error(
     provider: str, outcome: str, log_output: Callable[[], str]
 ) -> None:
-    """WEB-05, T-29: Brave's address holds the query, so no log line, error or trace may hold the address."""
+    """WEB-05, T-29: no log line, error or trace holds the query, the key or a search's address."""
     used_up = {"tavily": 432, "brave": 402, "exa": 402}[provider]
 
     def handler(request: httpx.Request) -> httpx.Response:

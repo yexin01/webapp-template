@@ -23,7 +23,7 @@ A search reads no data of a user or an organization, so anyone signed in may sea
 | `WEBSEARCH_MODE` | `mock` | `mock` makes pages up and calls nothing. `sandbox` and `live` search with the provider: `sandbox` is refused in production, `live` outside it. `disabled` answers `503 NOT_CONFIGURED` |
 | `WEBSEARCH_PROVIDER` | `tavily` | `tavily`, `brave` or `exa` |
 | `WEBSEARCH_API_KEY` | | The provider's key. `sandbox` and `live` refuse to start without it |
-| `WEBSEARCH_TIMEOUT_SECONDS` | `10` | For one search with its retries, above 0, up to 30 |
+| `WEBSEARCH_TIMEOUT_SECONDS` | `10` | For one search with its retries, above 0, up to 30. Waits to connect and for the answer's headers can pass it ([How it works](#how-it-works)) |
 | `WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE` | `10` | 1 to 600 |
 | `WEBSEARCH_SEARCHES_GLOBAL_PER_DAY` | `1000` | Everyone together, 1 to 1,000,000 |
 | `WEBSEARCH_MAX_CONCURRENT_SEARCHES` | `4` | In flight at once per API instance, 1 to 16 |
@@ -48,7 +48,7 @@ Content-Type: application/json
 
 `query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space. `count` is 1 to 20 (default 8). `freshness` is optional: `day`, `week`, `month` or `year`. `include_domains` and `exclude_domains` take up to 10 host names each, such as `example.com`, which also covers its subdomains.
 
-A leading `www.` in a domain is ignored, so `www.example.com` covers `docs.example.com` too. `freshness` is asked of the provider and nothing is filtered by date here, so a result can still come without one (the mock ignores it). Brave refuses a query of more than 75 words, after the search has counted against the limits.
+A leading `www.` in a domain is ignored, so `www.example.com` covers `docs.example.com` too. `freshness` is asked of the provider and nothing is filtered by date here. Tavily is also asked to leave out pages that have no date, continuously updated ones (prices, weather) among them; with the other providers a result can still come without one (the mock ignores `freshness`). Brave takes at most 75 words, so it is sent the first 75 of a longer query.
 
 The mock answers:
 
@@ -117,7 +117,7 @@ In an app made from this template, the pack's files and lines come together: see
 |---|---|---|
 | `__init__.py`, `api.py` | Nothing but the files below | |
 | `domain.py` | `visible` and `one_line` from `app/kernel/text.py` (imports only `re`); `web_address` and `canonical_host` from `app/kernel/web_address.py` (needs `idna`); `Permission` and `InvalidRequestError`. Copy the two kernel files too, with their tests | Your own error for a bad request; delete the permission if you have none |
-| `adapters/__init__.py`, `adapters/http.py`, `adapters/tavily.py`, `adapters/brave.py`, `adapters/exa.py`, `adapters/mock.py` | `httpx`; five error classes of `app/kernel/errors.py` | Your own errors: a refused query, a refused key or request, a used-up plan, an outage. Drop the adapters you will not use, with their entry in `module.py` |
+| `adapters/__init__.py`, `adapters/http.py`, `adapters/tavily.py`, `adapters/brave.py`, `adapters/exa.py`, `adapters/mock.py` | `httpx`; five error classes of `app/kernel/errors.py` | Your own errors: a refused query, a refused key or request, a used-up plan, an outage. To drop an adapter you will not use, take out its file with its import in `adapters/__init__.py`, its entry in `module.py`, and its name in `SearchProviderName` in `settings.py` (and change the default there if it was `tavily`) |
 | `ports.py`, `service.py` | `authorize()`; `ctx.user_id`; a limiter with `hit(key, limit, window_seconds)` that raises when over | Any limiter shared by your instances |
 | `settings.py` | pydantic; `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your own configuration: the modes, the provider, the key and the four bounds |
 | `routes.py` | FastAPI; `AuthDeps`, `requires`, `errors`, `StrictInput`, `OwnThreads` | Your authentication; a thread pool of fixed size that answers `429` when full |
@@ -130,7 +130,7 @@ The web part is under `apps/web/src/`:
 | File or lines | Needs | In its place |
 |---|---|---|
 | `features/websearch/index.ts`, `features/websearch/web-search-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `ApiError`, the state views and the generated types | Your fetch call and your form; the rules to keep are below |
-| `features/websearch/web-search.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `list`, `stack`) | Your own styles |
+| `features/websearch/web-search.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `stack`, `list`, `list-item`, `inline-form`, `button`, `button-primary`, `notice`, `notice-warning`, `muted`, `page-heading`, `visually-hidden`: without the last, the line that announces the results shows on the screen) | Your own styles |
 | `app/web-search/page.tsx` | The Next.js App Router | A route that renders the panel |
 | `webSearch` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `POST` to your route |
 | The `Web search` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
@@ -146,8 +146,8 @@ The web part is under `apps/web/src/`:
 
 | | Tavily | Brave | Exa |
 |---|---|---|---|
-| Request | `POST /search`, key as `Bearer` | `GET /res/v1/web/search`, `X-Subscription-Token`; **the query is in the address** | `POST /search`, `x-api-key` |
-| Freshness | `time_range` | `freshness=pd\|pw\|pm\|py` | `startPublishedDate` |
+| Request | `POST /search`, key as `Bearer` | `POST /res/v1/web/search`, `X-Subscription-Token` | `POST /search`, `x-api-key` |
+| Freshness | `time_range`, with `filter_by_published_date` | `freshness`: `pd`, `pw`, `pm`, `py` | `startPublishedDate` |
 | Domain filters | its own | applied here, after asking for 20 results | its own |
 | A used-up plan | `432`, `433` | `429 QUOTA_LIMITED`, `402` | `402` |
 
@@ -171,13 +171,15 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | No title | The site's name | `test_a_page_without_a_title_is_named_after_its_site` |
 | Dates in each provider's form, and nonsense | Read as UTC, or no date | `test_the_providers_forms_are_read_as_utc`, `test_no_date_a_provider_sends_raises` |
 | A host spelled another way (capitals, a final dot, another script) | The filters and duplicates see the name a browser opens | `TestOneSpellingOfAHost`, `TestHostsAsABrowserReadsThem` |
+| A query of more than 75 words, which Brave does not take | Its first 75 are searched | `unit/test_websearch_adapters.py`: `test_it_sends_the_first_75_words` |
+| A Brave plan that does not cover the call (`400 OPTION_NOT_IN_PLAN`) | `503 NOT_CONFIGURED`, logged for the operator, not blamed on the query | `TestBrave`: `test_what_each_answer_means` |
 | A domain filter the provider lacks | Applied to what it returned; fewer results may remain | `unit/test_websearch_adapters.py`: `test_it_asks_for_the_most_results_when_the_domains_are_filtered_here` |
 | Nothing found | An empty list, and the page says so | `test_nothing_in_gives_nothing_out`, `test_a_search_that_found_nothing_is_empty`; panel: "says so when nothing was found" |
 | A `200` that is not a search's answer, such as an error | `503 DEPENDENCY_UNAVAILABLE`, never "nothing found" | `test_an_answer_of_another_shape_is_an_outage`, `test_an_answer_that_is_not_a_search_is_an_outage` |
 | The provider's plan is used up | `429 BUDGET_EXCEEDED`, not an outage | `TestTavily`, `TestBrave`, `TestExa` |
 | A limit reached, or no free place | The provider is not called | `unit/test_websearch_service.py`: `test_past_a_limit_nothing_is_called`; `integration/test_websearch_routes.py`: `test_a_search_with_no_free_place_is_refused_and_uses_no_quota` |
 | A compressed, huge or redirected answer | Refused without being unpacked or followed | `test_a_compressed_answer_is_refused_without_being_read`, `test_an_answer_too_large_is_not_read_whole`, `test_a_redirect_is_not_followed` |
-| The key or the query in a log or an error | Never, though Brave's address holds the query | `test_neither_the_key_nor_the_query_reaches_a_log_or_an_error` |
+| The key or the query in a log or an error | Never; every provider gets the query in a request's body, not in its address | `test_neither_the_key_nor_the_query_reaches_a_log_or_an_error`, `test_what_is_sent` |
 | The provider is down | Only searches fail; readiness does not ask it | `integration/test_websearch_routes.py`: `test_a_provider_that_is_down_does_not_fail_readiness` |
 | A query the page or the server refuses, after a search | The last results stay, and they are not announced again | panel: "announces only what the latest submit found" |
 | A search fails on the page | The last results and what you typed stay | panel: "keeps the last results, and the new query, when a search fails" |
@@ -193,6 +195,17 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 ## Limits and cost
 
 Each search is one call to the provider, and a retry after a failure may be charged too. The defaults allow one user 10 a minute, everyone 1,000 a day, and 4 at once per API instance; past them a caller gets `429`. The day's count is a window of the clock in PostgreSQL, so it holds across instances. Set a spending limit at the provider too: the application's limits bound its own calls only.
+
+### What the providers' terms say about keeping results
+
+As read on 2026-12-22. This is not legal advice: read the terms themselves, which set other limits too, before real users search.
+
+- **Brave** ([terms of service](https://api-dashboard.search.brave.com/documentation/resources/terms-of-service/index.html.md), last updated 2026-09-01): no storing, caching or database of search results beyond the transient storage that operating needs.
+- **Exa** ([terms of service](https://exa.ai/assets/Exa_Labs_Terms_of_Service.pdf), §4.2(a)): no copying, storing or distributing of what the service gives, beyond a browser's temporary files for display, without written permission.
+- **Tavily** ([help article](https://help.tavily.com/articles/1612400809), [terms](https://www.tavily.com/terms)): results may be stored; what a page holds stays its publisher's.
+
+The pack's search keeps no result.
+The assistant keeps what its tools returned in the conversation, so an app that joins the two needs Tavily, or the provider's permission. <!-- pack:assistant -->
 
 ## What it does not do
 

@@ -445,13 +445,13 @@ A user's search of the web. API: `apps/api/app/modules/websearch` (the `SearchEn
 | `WEBSEARCH_API_KEY` | api | Required with `sandbox` and `live`. Set a spending limit at the provider |
 | `WEBSEARCH_TIMEOUT_SECONDS`, `WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE`, `WEBSEARCH_SEARCHES_GLOBAL_PER_DAY`, `WEBSEARCH_MAX_CONCURRENT_SEARCHES` | api | Limits, in [`.env.example`](../.env.example) |
 
-**The provider receives every query** of every user, and the domain filters with it (Brave: the filters are applied by the API instead). What it keeps of them, and for how long, is its terms': read them before real users search. The API logs no query; Brave's API takes it in the address of the request, which the API writes to no log line, error or trace, but which Brave, and any proxy between, sees.
+**The provider receives every query** of every user, and the domain filters with it (Brave: the filters are applied by the API instead). What it keeps of them, and for how long, is its terms': read them before real users search. The API logs no query, and sends it to each provider in the body of a request, not in its address. What their terms say about keeping results: [the feature's guide](features/websearch.md#what-the-providers-terms-say-about-keeping-results).
 
 The adapters' facts come from the providers' documentation, read on 2026-12-22, and no provider has been called: each adapter's docstring names its pages, and [limitations](limitations.md) lists what was not observed.
 
 | What you see | Why | What to do |
 |---|---|---|
-| "Web search is not set up in this deployment" (`not_configured`) | `WEBSEARCH_MODE=disabled`, or the provider refused the key or the request | Check `websearch_request_failed` in the logs (`http_status`), then the key |
+| "Web search is not set up in this deployment" (`not_configured`) | `WEBSEARCH_MODE=disabled`, or the provider refused the key or the request (Brave also: a plan without web search) | Check `websearch_request_failed` in the logs (`http_status`, `reason`), then the key and its plan |
 | `BUDGET_EXCEEDED` | Everyone's searches today (`WEBSEARCH_SEARCHES_GLOBAL_PER_DAY`), or the provider's plan | Wait for `Retry-After`, or raise the limit or the plan |
 | `DEPENDENCY_UNAVAILABLE` | The provider did not answer in time, failed, or answered something that is not a search's answer | `reason` in the log line says which |
 

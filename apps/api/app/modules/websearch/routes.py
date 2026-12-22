@@ -44,8 +44,7 @@ class WebSearchRequest(StrictInput):
         min_length=1,
         max_length=MAX_RAW_QUERY_LENGTH,
         description=f"1 to {MAX_QUERY_LENGTH} characters once control characters are removed and each run of "
-        "whitespace is one space. The search provider receives it. Brave refuses more than 75 words, after the search "
-        "has counted against the limits.",
+        "whitespace is one space. The search provider receives it. Brave is sent the first 75 words only.",
     )
     count: int = Field(default=DEFAULT_RESULTS, ge=1, le=MAX_RESULTS, description="The most results to return")
     freshness: Freshness | None = Field(

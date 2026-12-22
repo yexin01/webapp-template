@@ -1,19 +1,21 @@
 """Brave's Search API.
 
-Facts this relies on, read on 2026-12-22 at https://api-dashboard.search.brave.com/api-reference/web/search/get and
-https://api-dashboard.search.brave.com/documentation/guides/rate-limiting: ``GET
-https://api.search.brave.com/res/v1/web/search`` with ``X-Subscription-Token: <key>``; the query is the ``q``
-parameter of the address (at most 600 characters and 75 words); ``count`` 1 to 20; ``freshness`` ``pd``, ``pw``,
-``pm`` or ``py``; ``text_decorations=false`` leaves highlighting out of the text; there are no parameters to include
-or exclude domains. A 200 is ``{"type": "search", ...}``, in which ``web`` may be absent or null (nothing was found);
-results are ``web.results[]`` with ``title``, ``url``, ``description`` and ``page_age`` (ISO 8601 without a zone).
-Any other 200 without results, an ``ErrorResponse`` among them, is not a search's answer. An error is
-``{"error": {"code": ...}}``: 429 ``RATE_LIMITED`` (wait the first value of ``X-RateLimit-Reset``), 429
-``QUOTA_LIMITED`` (the month's quota: its second value is the seconds until the month ends), 402
-``CREDIT_EXHAUSTED`` or ``USAGE_LIMIT_EXCEEDED``. A refused key is reported by its users as 401 or 422 with a code
-naming the subscription token.
-
-The query is in the address, so no log line, error or trace may hold the address (WEB-05).
+Facts this relies on, read on 2026-12-22 at https://api-dashboard.search.brave.com/documentation/services/web-search,
+https://api-dashboard.search.brave.com/documentation/guides/authentication,
+https://api-dashboard.search.brave.com/documentation/guides/rate-limiting and
+https://api-dashboard.search.brave.com/openapi.json: ``POST https://api.search.brave.com/res/v1/web/search`` with
+``X-Subscription-Token: <key>`` and a JSON body (``GET`` takes the same parameters in the address, which would put the
+query there); ``q`` at most 600 characters and 75 words (the answer to a longer one is not documented); ``count`` 1 to
+20; ``freshness`` ``pd``, ``pw``, ``pm`` or ``py``; ``result_filter`` a list; ``text_decorations: false`` leaves
+highlighting out of the text; there are no parameters to include or exclude domains. A 200 is ``{"type": "search",
+...}``, in which ``web`` may be absent or null (nothing was found); results are ``web.results[]`` with ``title``,
+``url``, ``description`` and ``page_age`` (ISO 8601 without a zone). Any other 200 without results, an
+``ErrorResponse`` among them, is not a search's answer. An error is ``{"error": {"code": ...}}``: 429
+``RATE_LIMITED`` (wait the first value of ``X-RateLimit-Reset``), 429 ``QUOTA_LIMITED`` (the month's quota: its second
+value is the seconds until the month ends), 402 ``CREDIT_EXHAUSTED`` or ``USAGE_LIMIT_EXCEEDED``. A refused key is 422
+``SUBSCRIPTION_TOKEN_INVALID`` or 403 ``SUBSCRIPTION_TOKEN_INACTIVE``, ``SUBSCRIPTION_TOKEN_DEACTIVATED``,
+``API_KEY_NOT_GRANTED``, ``API_KEY_PLAN_INACTIVE`` or ``API_KEY_EXPIRED``; what the plan does not include is 400
+``OPTION_NOT_IN_PLAN``, which an operator has to fix, whatever the query.
 """
 
 from __future__ import annotations
@@ -25,6 +27,8 @@ from app.modules.websearch.adapters.http import HttpSearchEngine, Refusal, secon
 from app.modules.websearch.domain import MAX_RESULTS, Freshness, SearchResult, WebSearch
 
 _FRESHNESS = {Freshness.DAY: "pd", Freshness.WEEK: "pw", Freshness.MONTH: "pm", Freshness.YEAR: "py"}
+# The most words Brave takes in a query. The rest of a longer one is not sent.
+_MAX_WORDS = 75
 
 
 def _resets(refusal: Refusal) -> list[str]:
@@ -43,7 +47,7 @@ class BraveSearch(HttpSearchEngine):
 
     def final_error(self, refusal: Refusal) -> DomainError | None:
         code = refusal.code(*self.code_path)
-        if "SUBSCRIPTION_TOKEN" in code:
+        if "SUBSCRIPTION_TOKEN" in code or code == "OPTION_NOT_IN_PLAN":
             return ProviderRejectedError()
         if refusal.status == 429 and code == "QUOTA_LIMITED":
             resets = _resets(refusal)
@@ -56,15 +60,15 @@ class BraveSearch(HttpSearchEngine):
     def search(self, search: WebSearch) -> tuple[SearchResult, ...]:
         # The domains are filtered here, after the search, so the most results are asked for when there are any.
         filtered = search.include_domains or search.exclude_domains
-        params = {
-            "q": search.query,
-            "count": str(MAX_RESULTS if filtered else search.count),
-            "result_filter": "web",
-            "text_decorations": "false",
+        body: dict[str, Any] = {
+            "q": " ".join(search.query.split()[:_MAX_WORDS]),
+            "count": MAX_RESULTS if filtered else search.count,
+            "result_filter": ["web"],
+            "text_decorations": False,
         }
         if search.freshness:
-            params["freshness"] = _FRESHNESS[search.freshness]
-        answer = self._fetch("GET", "/res/v1/web/search", params=params)
+            body["freshness"] = _FRESHNESS[search.freshness]
+        answer = self._fetch("/res/v1/web/search", body)
         web = answer.get("web")
         if web is None and answer.get("type") == "search":  # nothing was found
             return ()

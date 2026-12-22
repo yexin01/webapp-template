@@ -5,8 +5,8 @@ The deadline is not a watchdog: each wait to connect and for the answer's header
 the attempt starts, not their sum, so a provider that sends them in trickles can hold a call past it. The body is
 checked against it between its pieces.
 
-Nothing here logs an address: Brave's holds the query (WEB-05). A log line names the provider, the status and the
-provider's short error code.
+Nothing here logs an address, a body or a header: they hold the query and the key (WEB-05). A log line names the
+provider, the status and the provider's short error code.
 """
 
 from __future__ import annotations
@@ -134,13 +134,14 @@ class HttpSearchEngine:
 
     # -- The call ---------------------------------------------------------------------------------------------------
 
-    def _fetch(self, method: str, path: str, *, params: Any = None, body: Any = None) -> dict[str, Any]:
-        """The provider's JSON object, within ``timeout_seconds`` for all attempts together."""
+    def _fetch(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        """The provider's JSON object for a POST of ``body``. ``timeout_seconds`` is for all attempts together, with
+        the exception the module's docstring names: connecting, and waiting for the answer's headers."""
         deadline = time.monotonic() + self._timeout
         attempt = 0
         while True:
             try:
-                status, headers, content = self._send(method, path, params, body, deadline)
+                status, headers, content = self._send(path, body, deadline)
             except _UnreadableError as exc:
                 self._failed(reason=str(exc))
                 raise DependencyUnavailableError(UNAVAILABLE) from None
@@ -164,11 +165,9 @@ class HttpSearchEngine:
             self._failed(reason=refusal.code(*self.code_path), status=status)
             raise error or self._default_error(status)
 
-    def _send(
-        self, method: str, path: str, params: Any, body: Any, deadline: float
-    ) -> tuple[int, Mapping[str, str], bytes]:
+    def _send(self, path: str, body: dict[str, Any], deadline: float) -> tuple[int, Mapping[str, str], bytes]:
         left = max(deadline - time.monotonic(), 0.001)
-        with self._client.stream(method, path, params=params, json=body, timeout=left) as response:
+        with self._client.stream("POST", path, json=body, timeout=left) as response:
             if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
                 raise _UnreadableError("answer_compressed")
             content = bytearray()
