@@ -97,12 +97,12 @@ class WebhookRepository(Protocol):
         order a deletion locks them in."""
         ...
 
-    def silent(self, endpoint_id: UUID, url: str, until: datetime) -> None:
-        """The address did not answer: leave the endpoint alone until ``until``."""
+    def put_aside(self, endpoint_id: UUID, url: str, until: datetime) -> None:
+        """The address did not answer in time, or took long to: leave the endpoint alone until ``until``."""
         ...
 
     def heard(self, endpoint_id: UUID, url: str) -> None:
-        """The address answered: nothing waits for it any more."""
+        """The address answered promptly: nothing waits for it any more."""
         ...
 
     def arrived(self, endpoint_id: UUID, url: str) -> None:

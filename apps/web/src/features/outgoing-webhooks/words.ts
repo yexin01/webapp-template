@@ -51,8 +51,8 @@ export function deliveryDetail(delivery: Schemas["WebhookDelivery"]): string {
       return "Sending was turned off.";
     case "paused":
       return delivery.status === "failed"
-        ? "The endpoint did not answer, and no attempt is left."
-        : "The endpoint did not answer a moment ago. It is tried again later.";
+        ? "The endpoint did not answer in time, or takes long to answer, and no attempt is left."
+        : "The endpoint did not answer in time, or takes long to answer. It is tried again later.";
     case null:
       return answered ? `It answered${answered}.` : "";
   }

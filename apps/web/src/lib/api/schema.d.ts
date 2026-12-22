@@ -1415,6 +1415,8 @@ export interface components {
             id: string;
             /** Organization Scoped */
             organization_scoped: boolean;
+            /** Paused Until */
+            paused_until: string | null;
             /** Previous Secret Valid Until */
             previous_secret_valid_until: string | null;
             /** Revision */

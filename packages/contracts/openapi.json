@@ -1298,6 +1298,18 @@
             "title": "Organization Scoped",
             "type": "boolean"
           },
+          "paused_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused Until"
+          },
           "previous_secret_valid_until": {
             "anyOf": [
               {
@@ -1334,7 +1346,8 @@
           "previous_secret_valid_until",
           "organization_scoped",
           "created_at",
-          "revision"
+          "revision",
+          "paused_until"
         ],
         "title": "WebhookEndpoint",
         "type": "object"

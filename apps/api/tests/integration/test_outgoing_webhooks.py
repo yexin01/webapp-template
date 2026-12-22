@@ -50,6 +50,8 @@ class Receiver:
     names: Names
     statuses: list[int] = field(default_factory=list)
     requests: list[Seen] = field(default_factory=list)
+    # How many seconds to take before each of the next answers.
+    takes: list[float] = field(default_factory=list)
     # What answers a request for /hang instead, for a test whose endpoint never answers.
     hang: Callable[[Seen], bytes] | None = None
 
@@ -57,6 +59,8 @@ class Receiver:
         if seen.target == "/hang" and self.hang is not None:
             return self.hang(seen)
         self.requests.append(seen)
+        if self.takes:
+            time.sleep(self.takes.pop(0))
         return reply(self.statuses.pop(0) if self.statuses else 200)
 
 
@@ -150,6 +154,7 @@ def test_an_endpoint_is_registered_listed_changed_and_deleted(harness: Harness, 
         "organization_scoped": False,
         "created_at": "2026-06-01T12:00:00Z",
         "revision": 1,
+        "paused_until": None,
     }
     listed = harness.client.get(PERSONAL, headers=alice).json()
     assert listed["items"] == [created]
@@ -728,6 +733,7 @@ def test_an_endpoint_that_does_not_answer_is_left_alone_for_five_minutes(harness
     silent(receiver)
     make_project(harness, alice, "one")
     answering(receiver)
+    assert paused_until(harness, alice) == "2026-06-01T12:05:00Z"
 
     harness.clock.advance(minutes=4, seconds=59)
     make_project(harness, alice, "two")
@@ -778,6 +784,35 @@ def test_a_redelivery_goes_out_during_a_pause(harness: Harness, receiver: Receiv
     again = f"{PERSONAL}/{endpoint}/deliveries/{delivered['id']}/redeliver"
     assert harness.client.post(again, headers=alice).status_code == 200
     assert len(receiver.requests) == 2
+
+
+def paused_until(harness: Harness, headers: dict[str, str]) -> str | None:
+    [shown] = harness.client.get(PERSONAL, headers=headers).json()["items"]
+    until: str | None = shown["paused_until"]
+    return until
+
+
+def test_a_slow_answer_keeps_its_outcome_and_puts_the_endpoint_aside(harness: Harness, receiver: Receiver) -> None:
+    """An endpoint that answers just within the deadline, every time, would otherwise hold a worker for that long with
+    every delivery."""
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    assert paused_until(harness, alice) is None
+    receiver.takes = [6.0]
+    make_project(harness, alice, "one")
+    harness.clock.advance(seconds=1)
+    make_project(harness, alice, "two")
+
+    assert len(receiver.requests) == 1
+    assert states(harness, alice, endpoint) == [("delivered", None, 1), ("pending", "paused", 0)]
+    assert paused_until(harness, alice) == "2026-06-01T12:05:00Z"
+
+    # Sent by hand it goes out, and a prompt answer takes the endpoint back.
+    assert harness.client.post(f"{PERSONAL}/{endpoint}/test", headers=alice).status_code == 200
+    assert paused_until(harness, alice) is None
+    harness.clock.advance(seconds=1)
+    make_project(harness, alice, "three")
+    assert len(receiver.requests) == 3
 
 
 @pytest.mark.parametrize(

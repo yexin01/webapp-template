@@ -59,9 +59,11 @@ class WebhookEndpoint(BaseModel):
     created_at: datetime
     # One more at each change of the address or the events. Give it back when saving them.
     revision: int
+    # While set, only tests and redeliveries are sent to it: it did not answer in time, or takes long to answer.
+    paused_until: datetime | None
 
     @classmethod
-    def from_record(cls, record: Endpoint, previous_until: datetime | None) -> Self:
+    def from_record(cls, record: Endpoint, previous_until: datetime | None, paused_until: datetime | None) -> Self:
         return cls(
             id=record.id,
             url=record.url,
@@ -74,6 +76,7 @@ class WebhookEndpoint(BaseModel):
             organization_scoped=record.org_id is not None,
             created_at=record.created_at,
             revision=record.revision,
+            paused_until=paused_until,
         )
 
 
@@ -179,7 +182,9 @@ def build_router(
     Idempotent = Annotated[IdempotentCreate, Depends(idempotent_creates.dependency)]
 
     def endpoint_of(record: Endpoint) -> WebhookEndpoint:
-        return WebhookEndpoint.from_record(record, webhooks.previous_secret_until(record))
+        return WebhookEndpoint.from_record(
+            record, webhooks.previous_secret_until(record), webhooks.paused_until(record)
+        )
 
     def can(ctx: TenantContext) -> WebhookCapabilities:
         return WebhookCapabilities(manage=webhooks.capabilities(ctx).manage)

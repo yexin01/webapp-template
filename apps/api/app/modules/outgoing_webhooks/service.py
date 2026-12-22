@@ -3,7 +3,8 @@ HOOK-08).
 
 One domain event that a module offers (``app.kernel.public_events``) becomes one delivery for each endpoint of its
 owner that subscribes, each with an event of its own that sends it. So each endpoint has its own retries, with the
-outbox's backoff, and a slow or broken one delays no other past its own deadline.
+outbox's backoff. One that does not answer, or takes long to, is set aside for a while (``PAUSE``), since the places
+that send are shared by all owners.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from app.modules.outgoing_webhooks.domain import (
     MAX_ENDPOINTS,
     PAUSE,
     ROTATION_OVERLAP,
+    SLOW_ANSWER_SECONDS,
     WEBHOOK_MANAGE,
     Capabilities,
     Delivery,
@@ -220,6 +222,10 @@ class WebhookService:
         until = endpoint.previous_secret_until
         return until if until is not None and self._clock.now() < until else None
 
+    def paused_until(self, endpoint: Endpoint) -> datetime | None:
+        """Until when the server sends the endpoint nothing of its own accord; None when it is not set aside."""
+        return endpoint.paused_until if endpoint.left_alone(self._clock.now()) else None
+
     # ------------------------------------------------------------------------------------------- outbox handlers
 
     def fan_out(self, delivered: Delivered[Any]) -> None:
@@ -289,7 +295,8 @@ class WebhookService:
         headers = {"Content-Type": "application/json", **signed_headers(keys, webhook_id(delivery.id), now, due.body)}
         started = time.monotonic()
         sent = self._sender.send(endpoint.url, body=due.body.encode(), headers=headers)
-        duration_ms = int((time.monotonic() - started) * 1000)
+        took = time.monotonic() - started
+        duration_ms = int(took * 1000)
         ended = self._clock.now()
         failure = sent.failure if sent.status is None else failure_of(sent.status)
         last = attempts >= self._max_attempts
@@ -301,8 +308,9 @@ class WebhookService:
             status = DeliveryStatus.PENDING
         with self._tx.as_system() as t:
             t.repo.lock(endpoint.id)
-            if sent.status is None:
-                t.repo.silent(endpoint.id, endpoint.url, ended + PAUSE)
+            # Whatever it answered: what takes long holds a worker just as long as what never answers.
+            if sent.status is None or took > SLOW_ANSWER_SECONDS:
+                t.repo.put_aside(endpoint.id, endpoint.url, ended + PAUSE)
             else:
                 t.repo.heard(endpoint.id, endpoint.url)
             recorded = t.repo.finish(
@@ -336,7 +344,7 @@ class WebhookService:
         if recorded:
             self._log(delivery, Failure.PAUSED, 0)
         if recorded and not last:
-            raise RetryLaterError("the endpoint did not answer a moment ago")
+            raise RetryLaterError("the endpoint is left alone: it did not answer in time, or takes long to")
 
     def _judge(
         self, repo: WebhookRepository, due: DueDelivery, failure: Failure | None, last: bool, now: datetime

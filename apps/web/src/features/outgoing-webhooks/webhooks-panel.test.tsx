@@ -43,6 +43,7 @@ function endpoint(over: Partial<Schemas["WebhookEndpoint"]> = {}): Schemas["Webh
     created_at: "2026-12-01T10:00:00Z",
     organization_scoped: false,
     revision: 1,
+    paused_until: null,
     ...over,
   };
 }
@@ -116,6 +117,19 @@ describe("the list of endpoints", () => {
     expect(gone).toHaveTextContent("answered 410 Gone");
     expect(failing).toHaveTextContent("kept failing");
     expect(owner).toHaveTextContent("Turned off here");
+  });
+
+  it("says why an endpoint is set aside, and until when", async () => {
+    const until = "2026-12-22T10:05:00Z";
+    api.listWebhookEndpoints.mockResolvedValue(
+      listing([endpoint({ paused_until: until }), endpoint({ id: "e2", url: "https://example.org/b" })]),
+    );
+    await renderPanel();
+    const [paused, other] = screen.getAllByRole("listitem");
+    expect(paused).toHaveTextContent(
+      `It did not answer in time, or takes long to answer: nothing more is sent to it until ${new Date(until).toLocaleTimeString()}. A test or a redelivery is sent at once.`,
+    );
+    expect(other).not.toHaveTextContent("did not answer in time");
   });
 
   it("is only for administrators of an organization, and says so", async () => {
@@ -455,7 +469,7 @@ describe("deliveries", () => {
     expect(rows[3]).toHaveTextContent("Not sent (mock mode)");
   });
 
-  it("say when nothing was sent because the endpoint did not answer a moment ago", async () => {
+  it("say when nothing was sent because the endpoint was set aside", async () => {
     const paused = { response_status: null, failure: "paused" as const, attempts: 0 };
     api.listWebhookDeliveries.mockResolvedValue(
       page([delivery({ ...paused, status: "pending" }), delivery({ ...paused, id: "d2", status: "failed" })]),
@@ -466,8 +480,12 @@ describe("deliveries", () => {
       await screen.findByRole("list", { name: `Deliveries to ${URL_A}` }),
     ).getAllByRole("listitem");
     expect(waiting).toHaveTextContent("Will be tried again");
-    expect(waiting).toHaveTextContent("The endpoint did not answer a moment ago. It is tried again later.");
-    expect(given_up).toHaveTextContent("The endpoint did not answer, and no attempt is left.");
+    expect(waiting).toHaveTextContent(
+      "The endpoint did not answer in time, or takes long to answer. It is tried again later.",
+    );
+    expect(given_up).toHaveTextContent(
+      "The endpoint did not answer in time, or takes long to answer, and no attempt is left.",
+    );
   });
 
   const firstOfTwo = { ...page([delivery()]), next_cursor: "c1" };

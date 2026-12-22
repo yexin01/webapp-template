@@ -203,6 +203,12 @@ export function EndpointCard({
         {endpoint.url}
       </h2>
       <p>{endpointState(endpoint)}</p>
+      {endpoint.paused_until && (
+        <p className="muted">
+          It did not answer in time, or takes long to answer: nothing more is sent to it until{" "}
+          {new Date(endpoint.paused_until).toLocaleTimeString()}. A test or a redelivery is sent at once.
+        </p>
+      )}
       <p className="muted">
         Events: <code>{endpoint.events.join(", ")}</code>
       </p>

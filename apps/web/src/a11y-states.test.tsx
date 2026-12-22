@@ -253,6 +253,7 @@ const endpoint = (over: Partial<Schemas["WebhookEndpoint"]> = {}): Schemas["Webh
   created_at: "2026-12-01T10:00:00Z",
   organization_scoped: false,
   revision: 1,
+  paused_until: null,
   ...over,
 });
 const endpoints = (

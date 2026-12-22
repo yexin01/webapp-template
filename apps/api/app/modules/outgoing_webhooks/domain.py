@@ -35,9 +35,10 @@ MAX_ENDPOINTS = 10
 DELIVERY_RETENTION = timedelta(days=30)
 # The whole of one attempt: looking the name up, connecting, TLS, sending, and waiting for the status.
 DELIVERY_TIMEOUT_SECONDS = 10.0
-# An endpoint that did not answer at all is not asked again at once: what the server would send to it waits this long.
-# Any answer ends the wait, and so does another address.
+# An endpoint that did not answer, or took longer than SLOW_ANSWER_SECONDS to, is not asked again at once: what the
+# server would send to it waits PAUSE. An answer within that time ends the wait, and so does another address.
 PAUSE = timedelta(minutes=5)
+SLOW_ANSWER_SECONDS = 5.0
 # Tests and redeliveries of one user in one minute: they are sent while an endpoint is left alone, and to one that
 # hangs, so a person cannot keep the server's workers on it.
 BY_HAND_PER_MINUTE = 10
@@ -80,7 +81,7 @@ class Failure(StrEnum):
     REDIRECT = "redirect"  # a 3xx status: redirects are not followed
     STATUS = "status"  # another status that is not 2xx
     GONE = "gone"  # 410: the endpoint asks to be sent nothing more
-    PAUSED = "paused"  # nothing was sent: the endpoint did not answer a moment ago (``PAUSE``)
+    PAUSED = "paused"  # nothing was sent: the endpoint is left alone for a while (``PAUSE``)
     ENDPOINT_OFF = "endpoint_off"  # the endpoint was turned off before the delivery was sent
     SENDING_OFF = "sending_off"  # OUTGOING_WEBHOOKS_MODE=disabled
 
@@ -111,7 +112,7 @@ class Endpoint:
     created_at: datetime
     # One more at each change of the address or the events, so that a form filled before it cannot save over it.
     revision: int
-    # Until then nothing is sent to it but what a person asks for: it did not answer.
+    # Until then nothing is sent to it but what a person asks for: it did not answer in time, or takes long to answer.
     paused_until: datetime | None
 
     @property

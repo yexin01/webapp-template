@@ -272,7 +272,7 @@ class PgWebhookRepository:
         # NO KEY UPDATE is what a write of these columns takes, and lets a delivery be added to the endpoint meanwhile.
         self._conn.execute("SELECT 1 FROM app.webhook_endpoints WHERE id = %s FOR NO KEY UPDATE", (endpoint_id,))
 
-    def silent(self, endpoint_id: UUID, url: str, until: datetime) -> None:
+    def put_aside(self, endpoint_id: UUID, url: str, until: datetime) -> None:
         sql = "UPDATE app.webhook_endpoints SET paused_until = %s WHERE id = %s AND url = %s"
         self._changed(sql, (until, endpoint_id, url))
 
