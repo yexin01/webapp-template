@@ -361,6 +361,7 @@ What your store must promise about tenants:
 - **The search by words knows no language** and needs every word of the query (PostgreSQL's `simple` configuration): a natural question is found by meaning, not by words, and a part of a Chinese word is not found by words. Of the passages that hold the words, at most 5,000 are ranked: in a very large knowledge base a common word finds some of them, not the best of all.
 - **The passages of a long sheet after the first do not hold the names of its columns:** a sheet of 300 rows made 7 passages, and 6 of them held none of the names (measured). Their label is the sheet's name, so what a column means is not found or said by them.
 - No OCR, so a scanned PDF has no text.
+- It does not tell a content filter from a refused key: a text that the embedding provider's filter refuses is `failed` with `not_configured` although nothing is set up wrong, and a retry is refused again; a question it refuses answers `503 NOT_CONFIGURED`.
 - No reading of a page again on a schedule, and no crawling.
 - No reranker, no folders or tags, and no permission finer than the workspace.
 - Each question stands alone: no conversation and no streaming.
