@@ -39,7 +39,6 @@ WITHOUT_BLOCK = {
     "llm.md": "not written yet",
     "notifications.md": "not written yet",
     "scrape.md": "not written yet",
-    "websearch.md": "not written yet",
     "files.md": "not written yet",
     "outgoing-webhooks.md": "comes after its branch is merged",
     "rag.md": "comes after its branch is merged",
