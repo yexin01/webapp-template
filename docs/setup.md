@@ -375,7 +375,7 @@ Optional: without it, `FILES_MODE=mock` keeps files in a folder on this machine.
    NEXT_PUBLIC_FILES_ORIGIN=https://...
    ```
 
-2. Check: **(A3)** `pnpm check:setup` writes, copies, reads and deletes one small object in the bucket, and follows a download address of it. Then upload a file on `/files` and download it: the browser must save it, not open it.
+2. Check: **(A3)** `pnpm check:setup` writes, copies, reads and deletes one small object in the bucket, and follows a download address of it; while `FILES_MODE=sandbox`, every later run does it again. Then upload a file on `/files` and download it: the browser must save it, not open it.
 
 <!-- pack:files:end -->
 <!-- pack:resend:start -->
@@ -413,7 +413,7 @@ Optional. With `LLM_MODE=mock`, the default, `/knowledge` adds, searches and ans
 Optional: without it, `WEBSEARCH_MODE=mock` answers with made-up results.
 
 1. **[YOU S14]** Create an account and an API key at one of [Tavily](https://docs.tavily.com), [Brave](https://api-dashboard.search.brave.com) or [Exa](https://exa.ai/docs), and **set a spending limit there**. Then set `WEBSEARCH_PROVIDER` (`tavily`, `brave` or `exa`), `WEBSEARCH_API_KEY` and `WEBSEARCH_MODE=sandbox` in `.env`.
-2. Check: `pnpm check:setup` searches for the word `example` once, which costs one search. Then search on `/web-search`. The provider receives every query ([features/websearch.md](features/websearch.md)).
+2. Check: **(A3)** `pnpm check:setup` searches for the word `example` once, which costs one search; while `WEBSEARCH_MODE=sandbox`, every later run spends one too. Then search on `/web-search`. The provider receives every query ([features/websearch.md](features/websearch.md)).
 
 <!-- pack:websearch:end -->
 <!-- pack:scrape:start -->
