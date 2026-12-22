@@ -106,15 +106,27 @@ export function useThread(
       else setPollError(error);
     }
   });
+  // Nothing is asked while the tab is hidden; whoever comes back to it sees at once where the answer stands.
+  const [turns, setTurns] = useState(0);
+  const back = useRef(false);
   useEffect(() => {
-    if (!waiting) return;
+    const turn = () => {
+      back.current = document.visibilityState !== "hidden";
+      setTurns((count) => count + 1);
+    };
+    document.addEventListener("visibilitychange", turn);
+    return () => document.removeEventListener("visibilitychange", turn);
+  }, []);
+  useEffect(() => {
+    if (!waiting || document.visibilityState === "hidden") return;
     const read = new AbortController();
-    const timer = setTimeout(() => void poll(read.signal), POLL_MS);
+    const timer = setTimeout(() => void poll(read.signal), back.current ? 0 : POLL_MS);
+    back.current = false;
     return () => {
       clearTimeout(timer);
       read.abort();
     };
-  }, [waiting, polls, conversationId]);
+  }, [waiting, polls, conversationId, turns]);
 
   return {
     /** Null until the conversation is loaded. */

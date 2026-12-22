@@ -622,6 +622,31 @@ describe("an answer written elsewhere: the page opened again, or another tab", (
     api.listConversations.mockResolvedValue(conversations([conversation("c1", "Still going?")]));
   });
 
+  it("is not asked about while the tab is hidden, and at once when the reader comes back", async () => {
+    fakeTimers();
+    let state: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => state);
+    const turn = (next: DocumentVisibilityState) =>
+      act(async () => {
+        state = next;
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    api.listMessages.mockResolvedValue(written);
+    await renderPanel();
+    await within(thread()).findByText(/An answer is being written/);
+
+    await turn("hidden");
+    await poll();
+    await poll();
+    expect(api.listMessages).toHaveBeenCalledTimes(1);
+
+    await turn("visible");
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(api.listMessages).toHaveBeenCalledTimes(2);
+    await poll();
+    expect(api.listMessages).toHaveBeenCalledTimes(3);
+  });
+
   it("is waited for: the conversation is read again until the run has ended", async () => {
     fakeTimers();
     api.listMessages.mockResolvedValueOnce(written).mockResolvedValueOnce(written).mockResolvedValue(ended);
