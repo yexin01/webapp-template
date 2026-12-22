@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useAuth } from "@clerk/nextjs";
+import { useId, useRef, useState } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
@@ -20,29 +21,38 @@ const RENEWAL: Intl.DateTimeFormatOptions = {
 
 /**
  * What the signed-in user's calls to the language model used today, of what a day allows (LLM-15), for a page whose
- * feature calls the model. It reads once when it appears: give it a `key` that changes after a call to read again.
- * Wraps itself in a region boundary (FE-08).
+ * feature calls the model. It reads when it appears, and again whenever `refresh` changes: give it a count of the
+ * calls made, or the ID of the last answer. While it reads again it shows the figure it had. Wraps itself in a
+ * region boundary (FE-08).
  */
-export function UsagePanel() {
+export function UsagePanel({ refresh = 0 }: { refresh?: number | string }) {
   return (
     <PanelBoundary>
-      <UsageCard />
+      <UsageCard refresh={refresh} />
     </PanelBoundary>
   );
 }
 
-function UsageCard() {
+function UsageCard({ refresh }: { refresh: number | string }) {
   const api = useApi();
   const title = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const { data, error, loading, reload } = useResource((signal) => api.llmUsage({ signal }), "llm-usage");
+  const resource = useResource((signal) => api.llmUsage({ signal }), `llm-usage:${refresh}`);
+  const { error, loading, reload } = resource;
+  // The last figure read, and whose it is: it stays in place while the next one is read, and is never shown to
+  // whoever signs in afterwards.
+  const { userId } = useAuth();
+  const [last, setLast] = useState<{ userId: typeof userId; usage: Schemas["LLMUsage"] }>();
+  if (resource.data && (resource.data !== last?.usage || userId !== last.userId))
+    setLast({ userId, usage: resource.data });
+  const data = resource.data ?? (last?.userId === userId ? last?.usage : undefined);
 
   return (
     <section className="card" aria-labelledby={title}>
       <h2 id={title} ref={heading} tabIndex={-1}>
         Token usage
       </h2>
-      {loading && <LoadingState label="Loading token usage…" />}
+      {loading && !data && <LoadingState label="Loading token usage…" />}
       {error !== undefined && (
         <ErrorState
           error={error}
@@ -66,7 +76,8 @@ function Today({ usage }: { usage: Schemas["LLMUsage"] }) {
   );
   return (
     <>
-      <p id={sentence}>
+      {/* Said when it changes, not when it first appears: a region is announced once it is already there. */}
+      <p id={sentence} aria-live="polite" aria-atomic="true">
         {number.format(usage.used)} of {number.format(usage.limit)} tokens used today
       </p>
       <meter

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Schemas } from "@/lib/api/client";
@@ -10,6 +10,8 @@ import { UsagePanel } from "./usage-panel";
 const api = vi.hoisted(() => ({ llmUsage: vi.fn() }));
 // What the mocked useApi throws while a test needs the card to fail while it renders.
 const broken = vi.hoisted(() => ({ error: undefined as unknown }));
+// Who is signed in, for a test that changes it.
+const auth = vi.hoisted(() => ({ userId: "user_1" }));
 vi.mock("@/lib/api/use-api", () => ({
   useApi: () => {
     if (broken.error !== undefined) throw broken.error;
@@ -17,7 +19,7 @@ vi.mock("@/lib/api/use-api", () => ({
   },
 }));
 vi.mock("@clerk/nextjs", () => ({
-  useAuth: () => ({ isLoaded: true, userId: "user_1" }),
+  useAuth: () => ({ isLoaded: true, userId: auth.userId }),
   useClerk: () => ({ status: "ready" }),
 }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/dashboard" }));
@@ -34,6 +36,7 @@ const SENTENCE = "12,400 of 500,000 tokens used today";
 
 beforeEach(() => {
   broken.error = undefined;
+  auth.userId = "user_1";
   api.llmUsage.mockReset().mockResolvedValue(usage(12_400));
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -88,6 +91,50 @@ describe("usage panel", () => {
     expect(await screen.findByText(SENTENCE)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("heading", { name: "Token usage" })).toHaveFocus();
+  });
+
+  it("reads again when told to, keeps the old figure meanwhile, and says the new one politely", async () => {
+    const { container, rerender } = render(<UsagePanel refresh={0} />);
+    const sentence = await screen.findByText(SENTENCE);
+    const bar = screen.getByRole("meter");
+    let answer: (value: Schemas["LLMUsage"]) => void = () => undefined;
+    api.llmUsage.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+
+    rerender(<UsagePanel refresh={1} />);
+    // Nothing is taken away while it reads, so nothing on the page moves and nothing says "loading".
+    expect(screen.getByText(SENTENCE)).toBe(sentence);
+    expect(screen.getByRole("meter")).toBe(bar);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(api.llmUsage).toHaveBeenCalledTimes(2);
+
+    await act(async () => answer(usage(13_000)));
+    // The same element says it, so a screen reader announces the change and nothing else.
+    expect(sentence).toHaveTextContent("13,000 of 500,000 tokens used today");
+    expect(sentence).toHaveAttribute("aria-live", "polite");
+    expect(sentence).toHaveAttribute("aria-atomic", "true");
+    expect(bar).toHaveAttribute("value", "13000");
+    expect(await accessibilityFindings(container)).toEqual([]);
+  });
+
+  it("says that a later read failed, beside the figure it had", async () => {
+    const { rerender } = render(<UsagePanel refresh={0} />);
+    await screen.findByText(SENTENCE);
+    api.llmUsage.mockRejectedValueOnce(
+      new ApiError(503, "DEPENDENCY_UNAVAILABLE", "The service is down.", "req_2"),
+    );
+    rerender(<UsagePanel refresh={1} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("req_2");
+    expect(screen.getByText(SENTENCE)).toBeInTheDocument();
+  });
+
+  it("never shows one user's figure to the next", async () => {
+    const { rerender } = render(<UsagePanel />);
+    await screen.findByText(SENTENCE);
+    auth.userId = "user_2";
+    api.llmUsage.mockReturnValue(new Promise(() => undefined));
+    rerender(<UsagePanel />);
+    expect(screen.queryByText(SENTENCE)).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading token usage…");
   });
 
   it("keeps a failure to render inside the card", async () => {

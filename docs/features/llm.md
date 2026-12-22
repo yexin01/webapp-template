@@ -209,10 +209,10 @@ h = make_harness(chat_model=ScriptedChatModel(says("A short summary.")))
 ```tsx
 import { UsagePanel } from "@/features/llm";
 
-<UsagePanel />;
+<UsagePanel refresh={answers.length} />;
 ```
 
-It shows "12,400 of 500,000 tokens used today", a bar, when the count starts again in the reader's own time zone, and a warning once the day is used up. It reads once when it appears: give it a `key` that changes after a call to read again. It brings its own loading and error states.
+It shows "12,400 of 500,000 tokens used today", a bar, when the count starts again in the reader's own time zone, and a warning once the day is used up. It reads when it appears, and again whenever `refresh` changes (leave it out on a page that makes no calls): while it reads it keeps the figure it had, so nothing moves, and the new one is announced politely to a screen reader. It brings its own loading and error states.
 
 ## Take it elsewhere
 
