@@ -43,7 +43,7 @@ export function statusLabel(
 ): string {
   if (status === "pending") return "Upload not finished";
   if (status === "processing") {
-    if (!stored) return "Its text is read once files are turned on again.";
+    if (!stored) return "Its text is read if files are turned on again within a week of the upload.";
     if (now - Date.parse(created_at) <= LONGER_THAN_USUAL_MS) return "Reading its text…";
     return "Reading its text is taking longer than usual. It is tried again by itself: nothing has to be done.";
   }

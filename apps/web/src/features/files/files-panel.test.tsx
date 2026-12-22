@@ -942,7 +942,9 @@ describe("a deployment with no file store (FILES_MODE=disabled)", () => {
       off([fileOut("f1", "a.pdf", { status: "processing", characters: null })]),
     );
     await renderPanel();
-    expect(screen.getByText("Its text is read once files are turned on again.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Its text is read if files are turned on again within a week of the upload."),
+    ).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(api.getFile).not.toHaveBeenCalled();
   });
