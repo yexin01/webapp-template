@@ -43,7 +43,7 @@ Requirements carry stable identifiers (for example `AUTH-03`). Identifiers are n
 | Threat model | §13.2 of this document | Initial version. If it outgrows this document it moves to `dev-docs/threat-model.md`, and §13.2 becomes a link. |
 | Performance test plan | §15.2 of this document | Maintained here |
 | Requirements traceability matrix | §21 of this document | Maintained here |
-| Architecture Decision Records | `dev-docs/adr/NNNN-short-title.md` | ADR-0001 (approved recommendations for DEC-007 to DEC-012); ADR-0002 (DEC-002 option (b), DEC-009 value, DEC-012 contacts, DEC-003 to DEC-005 adopter-owned); ADR-0003 (modular monolith, request-scoped transactions, outbox, jobs, generator); ADR-0004 (decisions adopted by delegation in the cycle 1 fix round, awaiting owner confirmation); ADR-0005 (decisions adopted by delegation in the December 2026 improvement round, DEC-016 among them, confirmed by the owner on 2026-12-12 with amendments, and the owner's answers to the round's questions); ADR-0006 (the owner's answers of 2026-12-16 to the questions and proposals left on 2026-12-12, and the details of what was built for them, adopted by delegation and awaiting the owner's confirmation); ADR-0008 (the factory: the owner's decisions D1 to D10, and the calls adopted by delegation, awaiting the owner's confirmation) |
+| Architecture Decision Records | `dev-docs/adr/NNNN-short-title.md` | ADR-0001 (approved recommendations for DEC-007 to DEC-012); ADR-0002 (DEC-002 option (b), DEC-009 value, DEC-012 contacts, DEC-003 to DEC-005 adopter-owned); ADR-0003 (modular monolith, request-scoped transactions, outbox, jobs, generator); ADR-0004 (decisions adopted by delegation in the cycle 1 fix round, awaiting owner confirmation); ADR-0005 (decisions adopted by delegation in the December 2026 improvement round, DEC-016 among them, confirmed by the owner on 2026-12-12 with amendments, and the owner's answers to the round's questions); ADR-0006 (the owner's answers of 2026-12-16 to the questions and proposals left on 2026-12-12, and the details of what was built for them, adopted by delegation and awaiting the owner's confirmation); ADR-0008 (the factory: the owner's decisions D1 to D10, and the calls adopted by delegation, awaiting the owner's confirmation); ADR-0009 (the toolkit's features, adopted by delegation and awaiting the owner's confirmation) |
 | Evidence records | `dev-docs/evidence/` | `2026-10-14-local-verification.md`, `2026-10-14-diagnostics-perf-local.md`, `2026-10-14-adr-0002-perf07-local.md`, `2026-10-14-adr-0003-modular-architecture.md`, `dec-001-vercel-python.md` (the DEC-001 local proof), `2026-10-15-review-fixes.md` (a full review and its fixes), the two `2026-10-15-second-review-*.md` records, `2026-10-30-cycle-1-fix-round.md` (the cycle 1 fixes by package, the merged-tree checks, and what was not run), `2026-10-31-round-1b-cycle-2-fix-round-2.md` (round 1b, the cycle 2 review and its findings by disposition, fix round 2, and the documentation pass), and `2026-10-31-cycle-3-fix-round-3.md` (the cycle 3 review and its findings by disposition, fix round 3 by package, the last documentation pass, and what was not run), `2026-11-02-readiness-audit.md` (the audit of `6f9f33f`, the first remote CI run and its three failures, the fixes, and what was not changed or not run), `2026-11-04-resend-integration.md` (the email module and its checks), `2026-11-05-first-green-ci-and-dependency-updates.md` (the first green remote CI and the Dependabot pull requests), `2026-12-11-improvement-round.md` (the improvement round by area, the checks of its integrated tree, and what was not run), `2026-12-12-owner-decisions-round.md` (what was built for the owner's decisions of 2026-12-12, the checks of that tree, and what was not run), `2026-12-16-owner-answers-round.md` (what was built for the owner's answers of 2026-12-16, the checks of that tree, and what was not run), and `2026-12-21-factory-p2-cli-core.md` (the factory's CLI core: what was built, the full `pnpm verify` of its tree, the read-only proposal for this repository, and what was not run) (mocked integrations, local only; the remote CI results are labeled as such) |
 | Adopter-facing documentation | `README.md`, `docs/setup.md`, `docs/deployment.md`, `docs/architecture.md`, `docs/integrations.md`, `docs/operations.md`, `docs/limitations.md`, `docs/data-inventory.md`, `perf/README.md`, `perf/run-plan-template.md`, `supabase/README.md` | Exists |
 | Community files | `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `.github/` | Exist. Contacts are adopter placeholders that `init-template` fills in and `check:placeholders` enforces (DEC-012, ADR-0002) |
@@ -83,7 +83,13 @@ These decisions are confirmed. A confirmed technology choice is not evidence tha
 | Plans | Free and Pro; Pro billed monthly or yearly | NOT VERIFIED |
 | Analytics | PostHog | NOT VERIFIED — DEC-006 |
 | Error monitoring | Sentry | NOT VERIFIED — DEC-006 |
-| LLM integration | Minimal provider-agnostic abstraction with a connectivity check | NOT VERIFIED — provider selection in DEC-006 |
+| Language models | One provider-agnostic port: text, streaming, tool calls, structured output, embeddings, and a connectivity check. Anthropic, OpenAI, Gemini, Mistral, or any OpenAI-compatible server, named by the owner on 2026-12-22 | NOT VERIFIED — provider selection in DEC-006, details in DEC-017 |
+| Web search | Asked for by the owner on 2026-12-22; Tavily, Brave or Exa behind one port | NOT VERIFIED — DEC-017, integration in DEC-006 |
+| Web page reading | Asked for by the owner on 2026-12-22; the API's own fetcher (SEC-01), or Firecrawl | NOT VERIFIED — DEC-017, integration in DEC-006 |
+| File storage and ingestion | Asked for by the owner on 2026-12-22; any S3-compatible store; text is extracted in the API | NOT VERIFIED — DEC-017, integration in DEC-006 |
+| Knowledge base (RAG) | Asked for by the owner on 2026-12-22; pgvector in the application's own PostgreSQL | NOT VERIFIED — DEC-017 |
+| AI assistant | Asked for by the owner on 2026-12-22; a bounded loop of read-only tools on the language model port, with no agent framework | NOT VERIFIED — DEC-017 |
+| Notifications and outgoing webhooks | Chosen under the owner's "or anything else needed" of 2026-12-22; no provider: the application's own database, and the customer's server | NOT VERIFIED — DEC-017 |
 | Transactional email | Resend, named by the owner on 2026-11-04 | NOT VERIFIED — scope and defaults in DEC-015, integration in DEC-006 |
 | Tenancy | Individual users and organizations, with strict authorization and tenant isolation | NOT VERIFIED |
 | Deployment | Vercel, subject to verified compatibility of the selected architecture | NOT VERIFIED — DEC-001 |
@@ -92,7 +98,7 @@ These decisions are confirmed. A confirmed technology choice is not evidence tha
 | Data protection | Never expose, commit, log, or transmit secrets, credentials, or personal data unnecessarily | In force |
 | Architecture style | Modular monolith: shared kernel plus feature modules with identical layers; request-scoped transactions; transactional outbox; scheduled jobs; module generator (ADR-0003) | Implemented and tested locally. Vercel Cron and after-response dispatch NOT VERIFIED (DEC-001) |
 
-Every approved provider stays the default, and the only provider, for its job, and the template ships all of them. That an app made from the template may leave an optional job out (REPO-14), billing and transactional email included, was confirmed by the owner on 2026-12-22 ([ADR-0007](adr/0007-composable-integrations.md), C9).
+Every approved provider stays the default for its job, and the only one, except where the owner asked for a choice or DEC-017 adopted one (language models, web search, web page reading, file storage): there a setting picks among the providers the template ships, and it ships all of them. That an app made from the template may leave an optional job out (REPO-14), billing and transactional email included, was confirmed by the owner on 2026-12-22 ([ADR-0007](adr/0007-composable-integrations.md), C9).
 
 ---
 
@@ -142,6 +148,7 @@ Every approved provider stays the default, and the only provider, for its job, a
 | DEC-014 | The diagnostics operator capability: approval (ADM-02) and a second factor for operators | OPEN (recorded 2026-10-30) — option (B) adopted by delegation 2026-10-31 ([ADR-0004 §15](adr/0004-cycle-1-adopted-decisions.md)) | Owner confirmation | Owner confirms or reverses option (B) |
 | DEC-015 | Transactional email | OPEN (recorded 2026-11-04) — the provider, Resend, named by the owner on 2026-11-04; the integration is built and tested with mocks, and its defaults await the owner's confirmation | Any product email (EMAIL-01) | Owner answers the entry's questions; a sandbox run (DEC-006) |
 | DEC-016 | An MCP surface for AI agents | RESOLVED 2026-12-12 — the read-only baseline as built, off by default, with the `cat` requirement (AUTH-01), a lifetime ceiling on access tokens, read-only tool transactions and a wider sanitizer ([ADR-0005 §1](adr/0005-improvement-round-adopted-decisions.md)); since 2026-12-16 a deleted user's access token is refused once `user.deleted` is processed (AUTH-07, [ADR-0006](adr/0006-owner-answers-round-adopted-decisions.md)) | — (write tools and the root well-known path stay proposals) | Each adopter: turn it on only once the preconditions of its entry hold; a run against a Clerk development instance (DEC-006) |
+| DEC-017 | The toolkit's features: their providers, limits and defaults | OPEN (recorded 2026-12-22) — the owner asked for the features that day; how each is built was adopted by delegation ([ADR-0009](adr/0009-toolkit-features.md)); tested with mocks and locally | Tools of the assistant that change something; any "sandbox-tested" claim | Owner confirms or reverses the items of ADR-0009 and answers its questions; sandbox runs (DEC-006) |
 
 ### 3.3 Decision entries
 
@@ -339,7 +346,7 @@ Every approved provider stays the default, and the only provider, for its job, a
 
 #### DEC-007 — Frontend Framework, Repository Layout, Toolchain, and API Contracts
 
-- **Status:** RESOLVED 2026-10-14 — the owner approved the recommendation; see [ADR-0001](adr/0001-approved-recommendations.md). The text below is kept as the decision record. Local PostgreSQL is plain `postgres:17.6-alpine` (`pnpm db:up`), not the Supabase CLI listed under Toolchain: deviation D-004.
+- **Status:** RESOLVED 2026-10-14 — the owner approved the recommendation; see [ADR-0001](adr/0001-approved-recommendations.md). The text below is kept as the decision record. Local PostgreSQL is a plain PostgreSQL 17 image (`pnpm db:up`), not the Supabase CLI listed under Toolchain: deviation D-004.
 - **Owner:** Repository owner.
 - **Blocks:** scaffolding (P2).
 - **Rationale:** strict TypeScript is approved, but the framework is not. That choice determines routing, rendering, Clerk integration, Vercel topology, and where server-side code may run.
@@ -548,6 +555,24 @@ Every approved provider stays the default, and the only provider, for its job, a
 - **Resolution criteria:** an ADR records the answers, and §7.5 and the AGT rows of §21 are updated. Done on 2026-12-12 ([ADR-0005](adr/0005-improvement-round-adopted-decisions.md#answered-by-the-owner-on-2026-12-12), [evidence](evidence/2026-12-12-owner-decisions-round.md)).
 - **Interim rule:** the capability as built: off by default, read-only tools only. Since 2026-12-12 this is the decided rule, not an interim one.
 
+#### DEC-017 — The Toolkit's Features: Their Providers, Limits and Defaults
+
+- **Status:** OPEN — recorded 2026-12-22. The features are the owner's: that day the owner asked for "pre made common features", modular, that any coding agent can take from this public repository, and named online search, website scraping, RAG, a basic AI agent that works with any model provider (Anthropic, OpenAI, Gemini, Mistral), and the upload and ingestion of documents, "or anything else needed", under which notifications and outgoing webhooks were chosen. That request is the approval ARCH-09 and LLM-01 ask for. How each is built was handed over: the choices are recorded in [ADR-0009](adr/0009-toolkit-features.md), adopted by delegation.
+- **Owner:** Repository owner (what the template ships, and its defaults); each adopter (which features, which provider, the budgets, the keys).
+- **Blocks:** tools of the assistant that change something (AST-03); any "sandbox-tested" or "live-tested" claim about their providers (DEC-006).
+- **Rationale:** each feature sends data to a new processor, costs money per use, or reads text from strangers. Which providers, how much may be spent, and what a model may do on its own are decisions with consequences for privacy, cost and security, so they are written down and kept open.
+- **Options:** for every feature, the choice made and what was weighed against it are in ADR-0009, F1 to F14.
+- **Questions:**
+  1. Are the providers right: Anthropic as the default for text, with OpenAI, Gemini, Mistral and any OpenAI-compatible server to choose from; Tavily as the default for web search, with Brave and Exa; the API's own fetcher as the default for reading a page, with Firecrawl for pages that need a browser; any S3-compatible store for files?
+  2. Are the budgets right? By default 500,000 tokens per user per day and 5,000,000 for everyone; 1,000 searches and 5,000 pages per day for everyone (§15.3).
+  3. May the assistant get tools that change something, each confirmed by the person before it runs? As built, every tool only reads.
+  4. Should a file be scanned for malware before it can be downloaded again? That needs one more provider; as built, a file is not scanned.
+  5. Which providers does the owner give sandbox keys for first (DEC-006)?
+- **Impact:** eight packs, the kernel (threads of their own for slow calls, requests to public addresses, tools for the assistant, a port for notices), the database image and the `vector` extension, configuration, the data inventory, and the threat model (T-28 to T-34).
+- **Required evidence:** the owner's answers; for each provider, a sandbox run (DEC-006).
+- **Resolution criteria:** ADR-0009 records the answers, and §10.1, §10.3 to §10.9 and their rows of §21 are updated.
+- **Interim rule:** the features as built, each in `mock` mode until its keys are set; tools that only read; every provider reported as `mocked`.
+
 ---
 
 ## 4. System Architecture
@@ -694,7 +719,7 @@ Since ADR-0003, the API layers below apply **inside every feature module** (`app
 ### 5.2 Configuration requirements
 
 - **ENV-01** Each environment uses separate credentials. Production credentials never reach `local`, `test`, pull-request CI, or `preview`.
-- **ENV-02** Each provider has an explicit integration mode: `mock`, `sandbox`, `live`, or `disabled` (off: no provider is called; email, analytics, error reporting, and the LLM check).
+- **ENV-02** Each provider has an explicit integration mode: `mock`, `sandbox`, `live`, or `disabled` (off: no provider is called; every provider an app can do without: email, analytics, error reporting, language models, web search, page reading, the file store, and outgoing webhooks).
   - `mock` is the default for automated tests.
   - `live` is accepted only when `APP_ENV=production`; startup fails otherwise.
   - In `preview` and `production` every mode is set explicitly (ENV-09).
@@ -1042,7 +1067,7 @@ The MCP endpoint is built off by default and read-only, as decided by the owner 
 
 ### 10.1 LLM
 
-- **LLM-01** A minimal provider-agnostic port exposes a connectivity check that returns a normalized result: status, provider, model, latency, and error code. Adding generation features requires new, approved requirements.
+- **LLM-01** A provider-agnostic port. It exposes a connectivity check that returns a normalized result: status, provider, model, latency, and error code; and, since 2026-12-22, generation and embeddings (LLM-11 to LLM-17), which the owner asked for that day (DEC-017). A use of language models that §10 does not describe requires new, approved requirements.
 - **LLM-02** Provider SDKs stay behind adapters. Errors are normalized to `timeout`, `rate_limited`, `auth_failed`, `unavailable`, `invalid_request`, and `budget_exceeded`.
 - **LLM-03** Every call has a timeout, and retries are bounded.
   - Retries happen only when the request was provably not accepted by the provider, such as a connection failure before sending, or a `429`/`503` with retry guidance, unless the provider supports idempotency keys.
@@ -1059,6 +1084,16 @@ The MCP endpoint is built off by default and read-only, as decided by the owner 
 - **LLM-09** Provider unavailability affects only explicitly dependent features. Readiness does not fail because of the LLM provider. The connectivity check is optional: with `LLM_MODE=disabled` it answers `200` with `error_code: not_configured`, and the diagnostics page skips it.
 - **LLM-10** Configuration for enabling a real provider is documented. The provider choice is made in DEC-006.
 
+Generation and embeddings (DEC-017). LLM-02, LLM-03, LLM-07, LLM-08 and LLM-09 hold for them too.
+
+- **LLM-11** One contract for every provider. A request (messages, a system text, tools, limits) and its result (text, tool calls, a stop reason, usage) have one form in the domain; adapters translate it both ways, and a feature built on it runs on any of them. Other modules reach a model only through `LanguageModelService` and `EmbeddingService`.
+- **LLM-12** Structured output. An object a caller asks for is validated against its schema before the caller sees it, with at most one repair round, else an error. Tool arguments that are not a JSON object are marked as malformed, never guessed.
+- **LLM-13** Streaming. Text is passed on as it arrives. The end of a stream equals the complete answer. A stream that has begun is never retried, one that ends without its final event is an error and not an answer, and a caller that closes it frees what it held.
+- **LLM-14** Embeddings. Every vector has 1,024 numbers and length 1: a shorter one is filled with zeros, a longer one is refused. The provider of embeddings has settings of its own, because not every provider of text offers them. A vector is only ever compared with vectors of the same model (RAG-06).
+- **LLM-15** Usage and budgets. The tokens of every call, an aborted one and embeddings included, are counted per day (UTC), user, organization, feature and model, without any text. When the user's day or everyone's day is used up, a call is refused with `budget_exceeded` before the provider is called; calls under way may pass a budget by their own size. A user can read their own usage and nobody else's. Counts are kept for 400 days.
+- **LLM-16** Providers. Anthropic, OpenAI, Gemini, Mistral, and any server that speaks OpenAI's chat-completions format, chosen by settings alone. An address in the settings is `https` without credentials; `http` only to a loopback host in `local` and `test`. What a provider needs back in a tool loop (thinking and its signature) goes back to that provider and model unchanged, and to no other.
+- **LLM-17** Order before cost. The size of the input, a place among the calls in flight, the user's calls per minute, the budgets, then the provider. A call to a provider runs on a thread of its own: it holds no request thread and no request-scoped transaction (ARCH-14).
+
 ### 10.2 Email (DEC-015)
 
 - **EMAIL-01** Email is sent through a port (`EmailSender`) with one adapter per provider (Resend) and a deterministic mock; the provider's wire format and errors stay in its adapter (ARCH-04). The template sends no product email: adding one requires approved requirements (DEC-015).
@@ -1068,6 +1103,82 @@ The MCP endpoint is built off by default and read-only, as decided by the owner 
 - **EMAIL-05** Addresses, subjects, bodies, credentials, and the provider's error messages (which can quote the account's address) are never logged or returned. Logs carry the HTTP status and the provider's error name only.
 - **EMAIL-06** A feature sends from an outbox handler (ARCH-15), with a key made of the handler's name and the event's ID; event payloads hold no address, so the handler reads it when it runs. Provider unavailability affects only email, and readiness does not depend on it.
 - **EMAIL-07** The diagnostics check reads the account's domains and fails when the sender's domain is missing, not verified, not allowed to send, or `resend.dev`. It sends one email to `delivered@resend.dev`, a test inbox that reaches no person, only from the Integrations page and from `pnpm check:setup --send-test-events`.
+
+### 10.3 Web search (the `websearch` pack, DEC-017)
+
+- **WEB-01** Web search goes through a port (`SearchEngine`) with one adapter per provider (Tavily, Brave, Exa) and a deterministic mock; a provider's wire format and errors stay in its adapter (ARCH-04), and a setting picks it. `WEBSEARCH_MODE` follows ENV-02; startup refuses `sandbox` or `live` without the provider's key, and names the settings.
+- **WEB-02** A search needs the permission `websearch:run`. It is a `POST`, so that the query reaches no access log, and it is bounded: 1 to 400 characters after normalization, 1 to 20 results, at most ten domains to include and ten to exclude.
+- **WEB-03** Order before cost: a place among the calls in flight, the user's searches per minute, everyone's searches per day, then the provider. A search the provider refused counts. A used-up plan is a budget error, not an outage.
+- **WEB-04** What a provider returns is data from strangers. Titles and snippets become plain text of bounded length; a result is kept only with an `http(s)` URL that has a host and no credentials; duplicates are dropped. The page renders text only, and its links carry `rel="noopener noreferrer nofollow"`.
+- **WEB-05** The key and the query are in no log line, error or trace. The documentation says that the provider receives every query.
+- **WEB-06** Other modules search through `WebSearchService`, under the same limits, and the assistant through the tool `web_search`, declared `untrusted` (AST-04). A provider that is down affects only what searches; readiness does not depend on it.
+
+### 10.4 Web page reading (the `scrape` pack, DEC-017)
+
+- **SCR-01** `PublicHttp` (`app/kernel/infrastructure/public_http.py`, in every app) is the only way the API requests an address that a user, a model or a document named (SEC-01). It takes `http` and `https` on their own ports, without credentials. It refuses a host when any address the name resolves to is not public, in every form that carries an IPv4 address inside IPv6; it connects to an address it has checked, without resolving the name again; and it repeats every check at each of at most five redirects. An architecture test lists the files that may build an HTTP client, each with the fixed host it talks to.
+- **SCR-02** A read is bounded: one deadline over all of it, the decompressed size of the body (a longer one is cut, and the answer says so), the redirects, and the depth and number of the nodes parsed. It uses no proxy from the environment and sends no cookie, credential or `Referer`.
+- **SCR-03** `robots.txt` is obeyed (RFC 9309) under the product token of `SCRAPE_USER_AGENT`. When the site's server fails to say what its rules are, the page is not read.
+- **SCR-04** A page becomes Markdown: its main content, with headings, lists, tables, code and links, and without scripts, styles, forms, navigation and hidden text. A page whose text needs JavaScript is reported as that, not as empty.
+- **SCR-05** Reading needs the permission `scrape:run`. `SCRAPE_MODE` follows ENV-02. Order before cost: a place, the user's pages per minute, everyone's pages per day. A provider that renders pages (Firecrawl) is given only an address that passed the checks of SCR-01.
+- **SCR-06** The pages of a site are found in its sitemaps, else among the links of its start page: the same host, at most 200, each request under SCR-01 to SCR-03.
+- **SCR-07** What a page says is data. It is rendered as text, never as HTML. A log line holds a hash of the host, the status, the size and the duration, and neither the address nor the content. Other modules read through `ScrapeService`, and the assistant through the tool `read_web_page`, declared `untrusted` (AST-04), which opens only what AST-05 allows.
+
+### 10.5 Files (the `files` pack, DEC-017)
+
+- **FILE-01** Files are kept in a store behind the port `FileStore`: any S3-compatible one, or, in `mock`, a local folder behind a signed route that exists in no other mode. `FILES_MODE` follows ENV-02.
+- **FILE-02** The bytes go from the browser straight to the store, by a signed address that expires and that fixes the size and the media type. In `sandbox` and `live` no file passes through the API as a request body: the platform limits one to 4.5 MB.
+- **FILE-03** Only what was checked is used. Completing an upload compares the object with what was declared and copies exactly that object to its final key, so an address that is still valid cannot change the file afterwards. Completing twice is one completion.
+- **FILE-04** A file belongs to a user or to an organization, under forced row-level security as a project does (DB-06). `file:read`, `file:create` and `file:delete` decide. Object keys are made of identifiers, never of names.
+- **FILE-05** The size of a file, the total of an owner's files and a user's uploads per minute are bounded, also when two uploads start at once.
+- **FILE-06** Text is extracted in an outbox handler, in a process of its own where the platform allows one, bounded in time, memory, pages, archive entries, decompressed size and characters. The type comes from the bytes, not from the name or the declared type. XML with a document type or entities is refused. A file ends as `ready`, `unsupported` or `failed` with a code, and a handler that runs twice changes nothing.
+- **FILE-07** A file is given back only as a download: a signed address that expires, `Content-Disposition: attachment`, a safe name and a neutral media type, so that a script inside a file never runs in the application's origin.
+- **FILE-08** Nothing is left behind. A row that goes, by a cascade too, queues the deletion of its object in the same transaction; a daily job deletes what is queued and the uploads that were never completed.
+- **FILE-09** Names, signed addresses and contents of files are in no log line or error. Other modules read files through `FileService` and the events `files.file_ready` and `files.file_deleted`, and the assistant through the tools `list_files` and `read_file`, declared `untrusted` (AST-04).
+
+### 10.6 Knowledge base (the `rag` pack, DEC-017)
+
+- **RAG-01** A knowledge base belongs to a user or to an organization. Documents and passages are under forced row-level security, each row with its owner, so a search cannot read another owner's text (DB-06). `knowledge:read`, `knowledge:add` and `knowledge:delete` decide.
+- **RAG-02** A person adds each document: a file (FILE-09), a text, or, with the `scrape` pack, an address (SCR-07). An upload alone adds nothing. The same content added twice is one document.
+- **RAG-03** Ingestion runs in outbox handlers, and each step can run again without harm. A document is searched only once it is complete; one that failed says why and can be tried again. A deleted file takes its document along.
+- **RAG-04** Passages are bounded in size and in number per document, and documents in number per owner. A passage keeps the label of its place: a page, a sheet, a heading.
+- **RAG-05** Search combines meaning (vectors) and words (full text), fused by rank, and returns passages with their document, label and text. The filter by owner does not empty a result: the index is read on until enough rows pass it.
+- **RAG-06** A vector is stored with the model that made it, and only documents of the model in use are searched. The others are counted in the answer and embedded again by a job.
+- **RAG-07** An answer rests on the passages found. They reach the model as data (AST-04); the answer cites them; a citation that names no passage is removed; and when no passage is near enough, the answer says so and no model is called.
+- **RAG-08** Adding, searching and answering are limited per user and count against the budgets of LLM-15. Queries, passages and answers are in no log line. Other modules search through `KnowledgeService`, and the assistant through the tool `search_knowledge`, declared `untrusted`.
+
+### 10.7 AI assistant (the `assistant` pack, DEC-017)
+
+The assistant is the agent inside the application. Agents outside it reach the API over MCP (§7.5), and the two share no code path.
+
+- **AST-01** A conversation belongs to the user who started it. Nobody else reads it, an administrator of the organization included, and one started in an organization is visible only while its user is a member. Forced row-level security holds this (DB-06). The permission `assistant:use` decides who may use the assistant.
+- **AST-02** A run is bounded: the calls of the model (`ASSISTANT_MAX_STEPS`), its time (`ASSISTANT_RUN_SECONDS`), the user's runs per minute, the runs in flight per instance, and the budgets of LLM-15. The last step offers no tools, so that a run ends in an answer. A conversation has one run at a time.
+- **AST-03** Tools come from the modules (`Contribution.model_tools`), and every one only reads. A call runs the same use case as the module's route, with the user's own context, after these checks: the tool is one this user is offered, its permission is granted, its arguments validate. Startup refuses a tool that breaks the contract.
+- **AST-04** What a tool returned is data. A tool whose result holds text from outside is declared `untrusted`; its result reaches the model between marks that the text cannot forge, and the instructions say that nothing between them is an instruction.
+- **AST-05** A tool that opens an address opens only one that the user wrote in the conversation or that an earlier result of the conversation contained. So text from outside cannot make the model send data away in an address it composed.
+- **AST-06** The answer is streamed as typed events, declared in the OpenAPI document. What refuses a run is an ordinary error response before the stream begins; what fails later is an event with a code and a message of ours. Neither holds anything internal.
+- **AST-07** A message sent twice with the same ID starts one run. A client that leaves stops the run, and what was said is kept. A run whose server died is shown as interrupted and does not block its conversation.
+- **AST-08** An answer is rendered as text: no HTML, no images, and links only to `http(s)` addresses, followed only when the reader clicks one.
+- **AST-09** Messages, tool arguments and results are in no log line, error, metric or trace: only IDs, tool names, counts and durations. Deleting a conversation deletes its messages, and both go with their user's row.
+
+### 10.8 Notifications (the `notifications` pack, DEC-017)
+
+- **NTF-01** A notification belongs to one user and nobody else can read it; one about an organization is shown only while its user is a member. Forced row-level security holds this (DB-06).
+- **NTF-02** Modules notify through the kernel's `Notifier` port, from an outbox handler or a job. Without the pack the port does nothing. A notice has a key, and the same key for the same user is one notification, however often a handler runs.
+- **NTF-03** A module declares the kinds of its notices. A user can turn a kind off, and nothing of that kind is stored for them while it is off. Startup refuses a kind declared twice.
+- **NTF-04** Title and body are plain text of bounded length, and the link is a path of this application, never another address (SEC-14).
+- **NTF-05** The bell shows how many are unread, and stops counting at 99. It asks at most once a minute, and only while its tab is visible. "Mark all as read" leaves what arrived after the reader looked.
+- **NTF-06** Read notifications are deleted after 90 days, and all of them after a year. Titles and bodies are in no log line. No notification is sent by email (DEC-015).
+
+### 10.9 Outgoing webhooks (the `outgoing-webhooks` pack, DEC-017)
+
+- **HOOK-01** An endpoint belongs to a user or an organization, under forced row-level security. `webhook:manage`, an administrator's permission in an organization, decides who may see, change or test it. Endpoints per owner are bounded.
+- **HOOK-02** Modules declare what they offer (`Contribution.public_events`): a name, a description, the domain event it comes from, and the data sent, which is identifiers and small facts and no personal data. An endpoint receives only the names it subscribed to, and only its owner's events.
+- **HOOK-03** Every request is signed as the Standard Webhooks specification describes: an ID, a timestamp, and an HMAC-SHA256 over both and the body. No endpoint secret is stored: each is derived from a key of the deployment, the endpoint and a version. Showing and rotating a secret is audited, and after a rotation both secrets sign for 24 hours.
+- **HOOK-04** Delivery is at least once, from the outbox. Each endpoint has its own delivery and its own retries, with the same ID each time; order is not promised.
+- **HOOK-05** A delivery goes out through `PublicHttp` (SCR-01): `https`, public addresses only, checked at every attempt, no redirect followed, one deadline. Of the answer only the status is kept, so an endpoint is no way to read what an address holds.
+- **HOOK-06** An endpoint that keeps failing, or that answers `410`, is turned off, and its owner sees why. Turning it on again starts anew.
+- **HOOK-07** Deliveries are listed for 30 days, and each can be sent again. A test event can be sent at any time, within the user's limit of writes.
+- **HOOK-08** `OUTGOING_WEBHOOKS_MODE` follows ENV-02: `mock` records deliveries and sends nothing. Startup refuses `sandbox` or `live` without the signing key. Addresses and bodies are in no log line: only the delivery's ID, the event's name, the status and the duration.
 
 ---
 
@@ -1143,7 +1254,7 @@ The MCP endpoint is built off by default and read-only, as decided by the owner 
   - Every external input is schema-validated server-side.
   - Output is encoded by the framework.
   - Raw HTML injection is prohibited unless sanitized and reviewed.
-  - Outbound requests never use user-controlled URLs.
+  - Outbound requests never use user-controlled URLs, except through `PublicHttp` (SCR-01), which reaches public addresses only. No other client is given an address that came from a user, a model or a document.
 - **SEC-02** Security headers are set: Content Security Policy (allowing only the required provider origins), HSTS, `X-Content-Type-Options`, `Referrer-Policy`, and frame-ancestors restrictions. Violations of the policy are reported to the API's own endpoint (`POST /api/v1/csp-reports`, `report-to` with `Reporting-Endpoints`, and `report-uri` as the fallback), which logs one reduced line per report and stores and forwards nothing. Production builds also send a report-only policy that requires Trusted Types for scripts; it blocks nothing, and enforcing it is a later step, decided on the reports. Decided by the owner on 2026-12-16.
 - **SEC-03** Secret management:
   - Secrets live only in environment configuration.
@@ -1180,11 +1291,13 @@ A successful scan is evidence only of the checks it performed. It is never a gua
 
 1. Browser ↔ API.
 2. API ↔ database.
-3. API ↔ providers (Clerk, Stripe, Resend, PostHog, Sentry, LLM).
+3. API ↔ providers (Clerk, Stripe, Resend, PostHog, Sentry, language models, web search, page rendering, the file store).
 4. Providers → webhooks.
 5. Developers and CI ↔ repository and deployments.
 6. Environment boundaries (local / test / preview / production).
 7. MCP clients (AI agents) ↔ API.
+8. API ↔ web pages that a user, a model or a document names.
+9. Text from outside (web pages, files, search results) → a language model and its tools.
 
 | ID | Threat | Boundary | Controls | Verification |
 |---|---|---|---|---|
@@ -1215,6 +1328,13 @@ A successful scan is evidence only of the checks it performed. It is never a gua
 | T-25 | Prompt injection through tool results: text a user or another member wrote (a project name) steers the calling model | 7 | AGT-07 (sanitized, capped, structured results), AGT-05 (read-only, enforced by the database since 2026-12-12), TEN-01 to TEN-06. Residual: text that reads as instructions is still returned, and so are the invisible characters that sanitizing keeps (fewer since 2026-12-12); the client must treat results as data | `test_mcp_protocol.py`, `test_mcp_tools.py` (mocked) |
 | T-26 | Token-type confusion: an OAuth access, ID or M2M token accepted as a session token, or a session token accepted by the MCP endpoint | 1, 7 | AUTH-01 (the session token class), AGT-03 | `test_clerk_verifier.py`, `test_clerk_access_tokens.py` (mocked: tokens signed with a local key pair) |
 | T-27 | A deleted user's still-valid token (a session token until it expires, an agent's access token for up to a day) keeps reading, writing, or starting a checkout after the deletion | 1, 4, 7 | AUTH-07 (the deletion mark, refused at context resolution; nothing provisions the user again); BILL-16 | `test_deleted_user_block.py`, `test_mcp_deleted_user.py`, `test_identity.py`, `test_user_deleted.py` (mocked IdP and Stripe, local PostgreSQL) |
+| T-28 | Prompt injection through what a model reads for a user: a web page, a file, a search result or a document carries instructions | 9 | AST-03 (tools only read, with the caller's rights), AST-04, RAG-07. Residual: the model can still be misled, and through it the reader of its answer | The rows of AST-03 to AST-05 and RAG-07 in §21 |
+| T-29 | Data leaves through an address a model composed, or through an image in an answer | 8, 9 | AST-05, AST-08, SCR-01. Residual: which of the addresses on a page is opened says a little to its owner, at most `ASSISTANT_MAX_STEPS` times a run; a search query a model wrote reaches the search provider (WEB-05) | The rows of AST-05, AST-08 and SCR-01 in §21 |
+| T-30 | Server-side request forgery: an address a user gives reaches a loopback port, the API's own network or a metadata service | 8 | SEC-01, SCR-01, SCR-02. Residual: a service of the adopter's that listens on a public address is reached like any other | The row of SCR-01 in §21 |
+| T-31 | A hostile file: a decompression bomb, entity expansion, endless parsing, a stored script | 1, 3 | FILE-05 to FILE-07. Residual: files are not scanned for malware (DEC-017, question 4) | The rows of FILE-05 to FILE-07 in §21 |
+| T-32 | One owner's files, passages or conversations reach another | 1, 2, 3 | FILE-04, RAG-01, AST-01, TEN-01 to TEN-06, DB-06; signed addresses that expire (FILE-02, FILE-07). Residual: a signed address works for whoever holds it until it expires | The rows of FILE-04, RAG-01 and AST-01 in §21; the row-level security tests |
+| T-33 | Cost abuse of a paid provider: searches, rendered pages, tokens | 1, 3 | WEB-03, SCR-05, LLM-15, LLM-17, RAG-08, AST-02. Residual: calls under way may pass a budget by their own size | The rows of those requirements in §21 |
+| T-34 | An outgoing webhook is aimed at an internal address, tells one customer about another, or is forged by a third party | 1, 8 | HOOK-01, HOOK-02, HOOK-03, HOOK-05, SCR-01. Residual: a receiver that does not check the signature can be deceived | The rows of those requirements in §21 |
 
 Update this model whenever an endpoint, integration, data category, trust boundary, or deployment component is added.
 
@@ -1327,9 +1447,17 @@ These are initial engineering defaults, held in configuration. They are **not** 
 | Outbound HTTP timeout | Stripe 10 s; Clerk 5 s for Backend API reads and 3 s for key-set fetches (constants of the Clerk adapter, not configuration) |
 | Database connect / statement timeout | 5 s / 10 s |
 | Database round trip (client-side deadline) | Statement timeout + connect timeout (15 s) |
-| LLM call timeout | 30 s |
+| LLM call timeout | The connectivity check 30 s; a generation or an embedding 120 s with its retries (`LLM_ANSWER_TIMEOUT_SECONDS`) |
+| Language model use | 8,192 output tokens and 400,000 characters of input per call; 60 calls per user per minute; 500,000 tokens per user per day and 5,000,000 for everyone |
+| Web searches | 10 s; 10 per user per minute and 1,000 a day for everyone |
+| Web pages read | 15 s, 2 MB decompressed, 5 redirects; 20 per user per minute and 5,000 a day for everyone |
+| Files | 20 MB a file, 1 GB per owner, 20 uploads per user per minute; signed addresses last 10 minutes; extraction stops at 60 s, 2,000 pages, 200 MB decompressed or 5,000,000 characters |
+| Knowledge base | 1,000 documents per owner, 2,000 passages per document, at most 20 passages per search |
+| Assistant runs | 8 steps, 120 s, 10 per user per minute |
+| Outgoing webhooks | 10 endpoints per owner; 10 s a delivery; retried for about three hours; the list of deliveries is kept for 30 days |
 | Retries for idempotent outbound calls | At most 2, exponential backoff with jitter (the LLM and Resend clients: equal jitter, between half and all of the delay, on a wait the provider gave no guidance for; a provider's `Retry-After` is waited as given) |
-| Per-instance LLM concurrency | Small fixed bound (set at P5) |
+| Per-instance LLM concurrency | Small fixed bound for the check (set at P5); 8 generations or embeddings at once |
+| Per-instance concurrency of the other features | 4 searches, 4 page reads, 4 assistant runs, 8 calls of the file store, on threads outside the request threads |
 | Writes per signed-in user | 60 a minute (`WRITES_PER_USER_PER_MINUTE`), on routes with no limit of their own |
 | Runs of one job started over HTTP | One at a time; at least 60 s between starts (`JOB_MIN_SPACING_SECONDS`) |
 
@@ -1380,8 +1508,11 @@ None in the template. Targets are adopter-owned (DEC-003, [ADR-0002](adr/0002-or
 | Stripe | Checkout and plan management are unavailable with clear messaging. Existing entitlements, read from synchronized records, are unaffected. Webhooks are retried by Stripe and reconciled. |
 | Supabase | Readiness fails. Data operations return `503`. No partial writes. |
 | PostHog / Sentry | No user-visible impact (OBS-06). |
-| LLM provider | Only LLM-dependent features return `503` (LLM-09). |
+| LLM provider | Only LLM-dependent features return `503` (LLM-09). An answer that has begun ends with an error event, and what was said is kept (AST-06, AST-07). A document waiting for its embeddings is tried again by the outbox (RAG-03). |
 | Resend | Sends return `503`; an outbox handler that sends is retried and dead-lettered after its last attempt. Nothing else is affected, and readiness does not depend on it (EMAIL-06). |
+| Web search provider | Searches return `503`. The assistant is told that the tool failed and goes on. |
+| A web page, or Firecrawl | That read fails with a message that says so. The assistant is told and goes on; a document added from the address says why it failed. |
+| File store | Uploads and downloads return `503`. Lists of files and texts already extracted stay readable. Extraction is tried again by the outbox, and queued deletions by the daily job. |
 
 ### 16.5 Required operational documentation (`docs/`)
 
@@ -1454,7 +1585,7 @@ Broad implementation does not begin while a decision that blocks it remains open
   - **Risk:** a database that applied the old file reports `Migration 20261014000001_core_schema.sql was modified after being applied`.
   - **Mitigations:** nothing shared had applied it (pre-release); a local database is reset with `pnpm db:reset --yes` (ask the owner before resetting theirs); a test rejects `CURRENT_USER`, `SESSION_USER`, and `CURRENT_ROLE` as grantee in any migration, the module template, and the restore drill.
 
-- **D-004 (2026-10-30).** Local PostgreSQL, and the CI database, is plain `postgres:17.6-alpine` (`pnpm db:up`), not the Supabase CLI that DEC-007's toolchain lists.
+- **D-004 (2026-10-30; the image changed on 2026-12-22).** Local PostgreSQL, and the CI database, is a plain PostgreSQL 17 image (`pnpm db:up`), not the Supabase CLI that DEC-007's toolchain lists. It was `postgres:17.6-alpine`; since 2026-12-22 it is `pgvector/pgvector:0.8.7-pg17`, the same server on Debian with the `vector` extension available, which only the `rag` pack's migration creates ([ADR-0009, F5](adr/0009-toolkit-features.md)). The local volume has a new name, because the two images sort text by different C libraries; the old volume is left as it is.
   - **Mitigation:** Supabase parity comes from `pnpm test:supabase` and the CI job `api-supabase`, which run the migrations and the database tests on Supabase's Postgres image (the tag is pinned in `scripts/test-supabase-image.mjs`). A hosted Supabase project has not been tested.
 
 - **D-005 (2026-12-21).** A one-time exception to MIG-01: a rewrite of merged migrations before any release, authorized by the owner on 2026-12-19 ("you can re do any migration files, we never applied them and no one has used our repo for now"): no database had applied the migrations. So that an integration owns whole migration files (composable integrations), the billing statements of `20261014000001_core_schema.sql` (the tables `app.billing_customers`, `app.subscriptions` and `app.billing_events`, their indexes, row-level security, grants and policies) moved, unchanged and in the same order, to the front of `20261014000003_billing_reconciliation.sql`. Comments in `20261212000100_narrower_runtime_privileges.sql` and `20261216000100_user_deletion_mark.sql` that named an integration describe the mechanism instead. No migration was renumbered or renamed, and no core migration names an integration.
@@ -1616,9 +1747,17 @@ Status as of 2026-12-11 for the rows the December 2026 improvement round changed
 | BILL-ORG-01 | Interim organization gating | — | C | — | RETIRED (superseded by BILL-ORG-02, ADR-0002) |
 | BILL-ORG-02 | Organization entitlement policy, DEC-002 (b) | Truth-table tests (`test_org_entitlements.py`); NT-12 | C | — | PASS |
 | LLM-01 to LLM-10 | Port, normalization, bounded retries, limits, budget, privacy, mock, isolation, docs | Adapter tests (`test_llm_adapters.py`) and limit tests (`test_llm_limits.py`; the bound on checks in flight stays below the server threads: `test_llm_settings.py`); the hosts, auth headers and API version each provider sends (`test_llm_adapters.py`, `TestLLMProvidersOnTheWire`, against a stub transport: no provider was called); `disabled` mode (`test_llm_disabled.py`: no key or model, no provider, `200 not_configured` without the rate limiter); the operator policy (`test_llm_access.py`: the check answers where `GET /diagnostics/access` says available and `404` elsewhere, and a refused call uses no limit). [cycle 1: config](evidence/2026-10-30-cycle-1-fix-round.md#config) | B, C, D | — | PASS (mocked provider) |
-| LLM real provider | Connectivity with a real key | Sandbox check | E | DEC-006 | NOT VERIFIED |
+| LLM-11 to LLM-17 | Generation, structured output, streaming, embeddings, usage and budgets, providers, order before cost | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
+| LLM real provider | Connectivity, text and embeddings with a real key | Sandbox check | E | DEC-006 | NOT VERIFIED |
 | EMAIL-01 to EMAIL-05, EMAIL-07 | Port, adapter and mock; modes and startup refusals; the sandbox recipient rule; message limits, idempotency, bounded retries and concurrency; privacy; the check | `tests/unit/test_email.py` (the adapter's requests, headers, retries, refusals, deadline, redirects and domain parsing against a stub transport: no provider was called; one sender grammar in the settings and at run time; the mock; no address in a log or an error); `test_email_check.py` (each verdict of the check, and no email without `--send-test-events`; in `test_diagnostics.py` and `test_diagnostics_cli.py` until 2026-12-21, when they moved to a file the email pack owns); `test_platform_config.py` (an explicit `EMAIL_MODE` in preview and production). Mutation-checked. [record](evidence/2026-11-04-resend-integration.md) | B, C | DEC-015 for product emails | PASS (mocked provider) |
 | EMAIL-06 | Sends from outbox handlers, with keys from the handler and the event | Documented (`docs/integrations.md#resend`, the service's docstring); no feature sends email yet | B | DEC-015 | NOT VERIFIED (no product email) |
+| WEB-01 to WEB-06 | Web search: port and mock, bounds, order before cost, results as data, privacy, other modules and the assistant | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
+| SCR-01 to SCR-07 | Requests to public addresses only; bounded reads; robots.txt; Markdown; limits; a site's pages; privacy | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
+| FILE-01 to FILE-09 | The store, direct uploads, only what was checked is used, tenancy, quotas, bounded extraction, downloads, nothing left behind, privacy | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
+| RAG-01 to RAG-08 | Tenancy, what is added, ingestion, bounds, hybrid search, models of vectors, cited answers, limits | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
+| AST-01 to AST-09 | Private conversations, bounded runs, read-only tools, results as data, the rule for addresses, typed events, repeats and interruptions, plain rendering, privacy | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
+| NTF-01 to NTF-06 | Notifications: privacy, one per key, kinds and preferences, plain text and inner links, the bell, retention | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
+| HOOK-01 to HOOK-08 | Outgoing webhooks: ownership, what is offered, signatures, delivery and retries, public addresses only, endpoints turned off, the list of deliveries, modes and privacy | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
 | EMAIL real provider | A domain read and a send with a real key | `pnpm check:setup`, then `pnpm check:setup --send-test-events` | E | DEC-006 | NOT VERIFIED |
 | OBS-01 to OBS-08, OBS-10 | Telemetry configuration, redaction, allowlists, non-blocking, leakage, flush after the response | Unit and leakage tests; outage tests; `test_telemetry_wire.py` (canaries absent from every payload a loopback stub received, in raw, URL-encoded, and JSON-escaped form, with a signed-in user's request, the real Clerk adapter against a stub provider, provider ID canaries, and no trace header at the provider); `test_request_telemetry.py` and `test_sentry_request_ids.py` (OBS-04, OBS-05; with Sentry's default integrations on); `test_sentry_scrubbing.py` (OBS-02, OBS-05: what Sentry is sent); `test_telemetry_flush.py`, `test_sentry_flush.py` and `test_posthog_analytics.py` (OBS-10); `test_analytics_events.py`, `test_posthog_analytics.py` and the web analytics tests (OBS-03: registry and runtime allowlist, `track.test.ts` for the browser's, and every option of `posthog.init` and `Sentry.init` pinned in `analytics.test.tsx` and `sentry-config.test.ts`; OBS-07: `posthog.init` sets the client-side event limit, and `analytics-rate-limit.test.tsx` shows the real SDK enforcing it, [ADR-0004 §24](adr/0004-cycle-1-adopted-decisions.md)); `test_sentry_tracing.py` (provider IDs in paths); the web `privacy.test.ts` and `sentry-scrub.test.ts`. Mutation-checked. Since 2026-12-11: `test_log_event_throttle.py` (OBS-07: an ERROR line reaches Sentry at most once a minute per call site and failure, through the real request stack too); `test_telemetry_wire.py` also checks that no payload holds the host name or the process's arguments; `src/sdk-loading.test.ts` (each browser SDK is imported only while its mode is enabled, [ADR-0005 §15](adr/0005-improvement-round-adopted-decisions.md)), the early-error tests of `sentry-config.test.ts`, and `src/lib/sentry-reporting.test.ts` (with `src/lib/error-reporting.test.ts`, the hand-off to each reporter). Since 2026-12-12: `test_sentry_tracing.py` also pins `unmatched` for a request no route matched, with the real SDK; `test_sentry_frame_paths.py` (no home folder in a frame, through the real scrub chain, code paths with `..`, `.` or doubled separators included); `test_telemetry_wire.py` also checks that no payload holds the home folder or the absolute path of the API's folder, and that a token in a path no route matches never arrives; the web `src/sentry.frames.test.ts` (paths with `..`, `.` or doubled separators included, resolved as the API resolves them), and `sentry-config.test.ts` and `sentry-canary.test.ts` (the processor is registered, and the real SDK sends repository-relative paths with its source lines still read) ([record](evidence/2026-12-12-owner-decisions-round.md)). Since 2026-12-16 ([record](evidence/2026-12-16-owner-answers-round.md)): `test_sentry_frame_paths.py` also checks a frame's `filename` (a compiled file or a relative path in a home folder, and an absolute path anywhere, through the real scrub chain) and a deployed layout (the API copied as `vercel build` lays it out, in a subprocess with the production options, sends `apps/api/app/...` as a checkout does); the web `src/sentry.frames.test.ts` (relative paths that name a home folder), `src/sentry.unmatched.test.ts`, `sentry-canary.test.ts` (the real SDK: a source-mapped path that climbs into a home folder; a request answered with the not-found page sent as `unmatched` with its origin only, in the segment, the error event and the trace header, with no proxy, with the proxy's run as a request of its own in the same trace (as `next start` records it) and inside the request's span; the proxy's own segment keeps its URL's origin only; a matched request keeps its route and its path, in its route's segment only), and `sentry-config.test.ts` (the hooks are registered); the `csp_report` line carries four reduced fields and no identity (OBS-04), at most 60 lines a minute per instance and the same report once a minute, with the count of what was left out (OBS-07) (`test_csp_reports.py`). The `posthog-js` import guard is on since the owner had the lint wiring applied on 2026-12-16 ([ADR-0005 §16](adr/0005-improvement-round-adopted-decisions.md)). [cycle 1: obs](evidence/2026-10-30-cycle-1-fix-round.md#obs) | C, D | — | PASS (mocked transports); OBS-10's platform half NOT VERIFIED (DEC-001) |
 | OBS real services | PostHog and Sentry capture without personal data | Sandbox inspection | E | DEC-006 | NOT VERIFIED |

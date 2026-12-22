@@ -4,7 +4,7 @@
 - **Asked for by the owner (2026-12-22), quoted as written:** "in the toolkits we should also develop pre made common features needed […] this is a toolkit, so for any external coding agent, they can ask use as reference this public repo, and build me name of feature wanted. and modular. so i thought of online search, website scraping, RAG, basic AI agent model agnostic (anthropic, openai, gemini, minstral etc), document/file upload and ingestions, or anything else needed."
 - **Decisions:** [ADR-0009](../adr/0009-toolkit-features.md). The features are the owner's; how each is built was handed over, so the details below are adopted by delegation and `OPEN` until the owner confirms them.
 - **Plan:** [`01-plans/2026-12-22-toolkit-features.md`](../01-plans/2026-12-22-toolkit-features.md)
-- **Requirements:** specification §10.1 (LLM-11 to LLM-17), §10.3 to §10.7, SEC-01, threats T-28 to T-33
+- **Requirements:** specification §10.1 (LLM-11 to LLM-17), §10.3 to §10.9, SEC-01, threats T-28 to T-34
 
 ## 1. What a developer gets
 
@@ -18,6 +18,8 @@ Each feature is a **pack** (REPO-14): an API module, a page, tests, settings and
 | `files` | `uploads`, `documents` | Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV) | Any S3-compatible store | |
 | `rag` | `knowledge`, `knowledge-base` | A knowledge base per user and per organization: hybrid search, answers with citations | pgvector, and the `llm` pack's models | `llm`, `files` |
 | `assistant` | `ai-agent`, `chat` | An AI agent: a chat that streams, calls tools in a bounded loop, and keeps its conversations | The `llm` pack's model | `llm` |
+| `notifications` | `inbox` | Tell a user inside the app that something happened: a bell, a list, read and unread, preferences | None: the app's own database | |
+| `outgoing-webhooks` | `webhooks` | Let customers receive the app's events at an address of theirs, signed and retried | None: the customer's server | |
 
 The alias `agents` stays the MCP pack's (outside agents reading the app). The in-app agent is called *assistant* everywhere, so the two never mix.
 
@@ -144,7 +146,30 @@ class EmbeddingModel(Protocol):  provider, model, dimensions; embed(texts, purpo
 - Page `/knowledge`: add a file, text or a page; the documents and their state; ask, with citations that open their source text.
 - **Edge cases:** a document with no text, one huge paragraph, or a language without spaces; a handler that runs twice or stops halfway; a delete during ingestion; the embedding provider failing after some batches; a query of stop words only; quotes and operators in a query; a filter by tenant that leaves the index few candidates (iterative scan).
 
-## 11. Threats added
+## 11. `notifications`
+
+The owner's list ends with "or anything else needed". This feature and the next are the two that most products need and that the others here can use.
+
+- **For other modules,** a port in the kernel, `Notifier.notify(Notice)`, with an adapter that does nothing when the pack is absent, as `Analytics` has: a module calls it without a marker. A `Notice` has a user, an organization or none, a kind, a title, a body, a path inside the app, and a **key**: the same key for the same user is one notification, so a handler that runs twice sends one. It is called from outbox handlers and jobs, never from a request.
+- **Kinds** are declared by the modules (`Contribution.notice_kinds`: name, label), so that a user can turn each off. The first ones: a change of plan (`billing`), a file that was read or could not be (`files`), a document that is ready or failed (`rag`).
+- **Table** `app.notifications`, visible only to its user, and one about an organization only while they are a member; `app.notification_preferences`. The job `prune-notifications` deletes read ones after 90 days and all after a year.
+- **Routes** (`Access.OWN_ACCOUNT`): `GET /notifications` (newest first, `unread`, the unread count, at most 99 counted), `POST /notifications/{id}/read`, `POST /notifications/read-all` (up to the newest one the reader saw), `GET /notifications/preferences`, `PUT /notifications/preferences/{kind}`.
+- **UI:** a bell in the header with the count, refreshed every minute while the tab is visible and when it becomes so; the page `/notifications` with the list and the preferences.
+- No email: DEC-015 is open. The guide says where one would be sent from.
+- **Edge cases:** the same key twice at once; a kind turned off between the event and the handler; a notice for a deleted user or a former member; a link that is not a path of this app (refused); a new notice while "mark all as read" runs (it stays unread); 5,000 unread; a kind a deployment no longer knows.
+
+## 12. `outgoing-webhooks`
+
+- **What is sent:** modules declare public events (`Contribution.public_events`: a name such as `project.created`, a description, the domain event it comes from, and what of it is sent: IDs and small facts, no personal data). A customer subscribes an endpoint to names.
+- **Signed** as the Standard Webhooks specification says (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,…`, HMAC-SHA256), so that receivers can use its libraries. An endpoint's secret is derived from `OUTGOING_WEBHOOKS_SIGNING_KEY`, the endpoint and a version: none is stored. Rotating signs with the old and the new one for 24 hours.
+- **Sent** by outbox handlers: one event fans out to one delivery per endpoint, each retried on its own with the outbox's backoff (about three hours), always with the same `webhook-id`. `PublicHttp` sends it: public addresses only, checked at every attempt, `https`, no redirect, 10 seconds; of the answer only the status is kept. After 20 deliveries in a row that failed over at least a day, the endpoint is turned off and says so.
+- **Tables** `app.webhook_endpoints` and `app.webhook_deliveries` (the body, attempts, last status), owned as projects are, kept for 30 days.
+- **Routes,** personal and under `/orgs/{org_id}`: endpoints (list, create, change, delete), `POST …/secret` (shows it; audited), `POST …/rotate-secret`, `POST …/test`, `GET …/deliveries`, `POST …/deliveries/{id}/redeliver`. Permission `webhook:manage`: an admin in an organization.
+- **Modes:** `mock` records deliveries and sends nothing; `sandbox` and `live` send.
+- Page `/webhooks`: endpoints, their secret, the last deliveries, a test, resend.
+- **Edge cases:** an endpoint on a private address, or whose name starts to resolve to one; an endpoint that hangs, redirects, answers 410 (turned off at once) or with 50 MB; an endpoint deleted while a delivery waits; an event twice; order (not promised, and said so); a signing key that is changed; two managers rotating at once.
+
+## 13. Threats added
 
 | ID | Threat | Answer |
 |---|---|---|
@@ -154,7 +179,8 @@ class EmbeddingModel(Protocol):  provider, model, dimensions; embed(texts, purpo
 | T-31 | A hostile file: bombs, entity expansion, endless parsing, stored script | Bounded extraction; type from the bytes; downloads as attachments from the store's origin |
 | T-32 | One tenant's files, chunks or conversations reach another | Forced row-level security; keys derived from the owner; signed URLs that expire |
 | T-33 | Cost abuse of a paid provider | R3; usage per user and per day |
+| T-34 | A webhook endpoint is aimed at an internal address, or a receiver is sent a forged event | `PublicHttp` at every attempt; signatures; secrets that are not stored |
 
-## 12. Not built, on purpose
+## 14. Not built, on purpose
 
 Write tools for the assistant; several models chosen by the end user; image, audio and video; OCR; scheduled crawls; a browser of its own; sharing a conversation; fine-grained permissions per file or document; a queue beside the outbox.
