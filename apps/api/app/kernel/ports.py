@@ -145,9 +145,19 @@ class KernelStore(Protocol):
         ...
 
     def claim_outbox(
-        self, *, limit: int, now: datetime, lease_seconds: int, max_attempts: int, ids: Sequence[UUID] | None
+        self,
+        *,
+        limit: int,
+        now: datetime,
+        lease_seconds: int,
+        max_attempts: int,
+        ids: Sequence[UUID] | None,
+        untried_since: datetime | None = None,
     ) -> list[StoredEvent]:
-        """Lease up to ``limit`` pending, due events that have attempts left."""
+        """Lease up to ``limit`` pending, due events that have attempts left.
+
+        With ``untried_since``, only events that no worker has tried and that fell due by then.
+        """
         ...
 
     def complete_outbox(self, event_id: UUID, attempt: int, processed_at: datetime) -> bool:

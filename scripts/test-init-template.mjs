@@ -76,7 +76,7 @@ import path from "node:path";
 
 import { judgeVersions } from "./check-contract-compat.mjs";
 import { brokenLinks, slugOf } from "./lib/doc-links.mjs";
-import { PACKS, catalogue, ownedBy, resolveSelection, stripPacks } from "./lib/packs.mjs";
+import { PACKS, addedLines, catalogue, ownedBy, requirements, resolveSelection, stripPacks } from "./lib/packs.mjs";
 import {
   ORIGINAL_NAME,
   ORIGINAL_SLUG,
@@ -873,6 +873,28 @@ try {
   }
   check(sameFiles(snapshot(pick), template) && !existsSync(path.join(pick, ".env")), "--list, a refused --with or a dry run changed files");
 
+  // 11a bis. A pack that needs others brings them along: a line says which, the dry run shows the selection, and so does
+  // the record of a real run.
+  const needing = PUBLIC.find((name) => packNamed(name).requires.length > 0);
+  if (needing) {
+    const brought = resolveSelection(needing);
+    const lines = addedLines(brought.added);
+    check(lines.length > 0, `${needing} needs packs, and resolveSelection added none`);
+    const says = (result) => lines.every((line) => result.stdout.split("\n").includes(line));
+    const dry = init(pick, [...IDENTITY, "--with", needing, "--dry-run"]);
+    check(
+      dry.status === 0 && says(dry) && JSON.stringify(report(dry)?.packs.kept) === JSON.stringify(brought.keep),
+      `the dry run of --with ${needing} does not keep ${brought.keep.join(", ")} and say so: ${dry.stdout}${dry.stderr}`,
+    );
+    const along = copyTrackedFiles();
+    dirs.push(along);
+    const real = init(along, [...IDENTITY, "--with", needing, "--no-install"], OFFLINE);
+    check(
+      real.status === 0 && says(real) && (textIn(along, "AGENTS.md") ?? "").split("\n").includes(`<!-- packs: ${brought.keep.join(",")} -->`),
+      `--with ${needing} did not record ${brought.keep.join(", ")} and say which came along (exit ${real.status}): ${real.stderr.trim()}`,
+    );
+  }
+
   // A consistency step whose command cannot be started (pnpm and uv not on PATH) is named with the reason, and the run
   // stops with the commands that finish it.
   const noTools = copyTrackedFiles();
@@ -1274,7 +1296,9 @@ try {
       `a run that cannot empty ${ownedFolder(lastGone)}/ did not stop part-way through its deletions, saying how to finish (exit ${haltedRun.status}): ${haltedRun.stderr.trim()}`,
     );
     check((textIn(halted, "AGENTS.md") ?? "").split("\n").includes(RECORD_LINE), "a run that stopped part-way through its deletions left no record of its selection");
-    check(textIn(halted, keptFile) === template[keptFile], `the marked region of ${keptFile} was not removed before the stop, so this case does not cover a repeated run that finds it gone`);
+    // The file has lines of packs of its own too, and those of the ones left out went with the probe.
+    const keptStripped = stripPacks(template[keptFile], keptFile, new Set([...CHOSEN.remove, "template"]));
+    check(textIn(halted, keptFile) === keptStripped, `the marked regions of ${keptFile} were not removed before the stop, so this case does not cover a repeated run that finds them gone`);
     check(formats(haltedRun.stderr), `the stop does not name the formatting the run still needs:\n${haltedRun.stderr.trim()}`);
     const halfway = snapshot(halted);
     check(
@@ -1300,10 +1324,13 @@ try {
   dirs.push(pruned);
   giveOwns(pruned, [leftOut]);
   // Every path the pack owns goes, its files in the template's tree as well as the folder giveOwns made.
-  for (const entry of [...packNamed(leftOut).owns, `${ownedFolder(leftOut)}/`]) {
-    const targets = entry.includes("*") ? walk(pruned).map((rel) => rel.split(path.sep).join("/")).filter((rel) => ownedBy(rel, [entry])) : [entry];
-    for (const rel of targets) rmSync(path.join(pruned, rel), { recursive: true, force: true });
-  }
+  const deleteOwned = (dir, entries) => {
+    for (const entry of entries) {
+      const targets = entry.includes("*") ? walk(dir).map((rel) => rel.split(path.sep).join("/")).filter((rel) => ownedBy(rel, [entry])) : [entry];
+      for (const rel of targets) rmSync(path.join(dir, rel), { recursive: true, force: true });
+    }
+  };
+  deleteOwned(pruned, [...packNamed(leftOut).owns, `${ownedFolder(leftOut)}/`]);
   check(!packNamed(leftOut).owns.some((entry) => present(pruned, entry)), `the files ${leftOut} owns were not all deleted from the copy`);
   const prunedState = snapshot(pruned);
   const keepsPruned = init(pruned, [...IDENTITY, "--with", leftOut, "--no-install"], OFFLINE);
@@ -1321,6 +1348,25 @@ try {
     leavesMore.status === 0 && (textIn(pruned, "AGENTS.md") ?? "").split("\n").includes(RECORD_LINE),
     `${WITH.join(" ")}, which leaves out more than the files show, was not accepted on a first run (exit ${leavesMore.status}): ${leavesMore.stderr.trim()}`,
   );
+
+  // 11k. A copy pruned by hand of the files of a pack, and not of one that needs it: without --with the run cannot tell
+  // which of the two to follow, so it says what to do and changes nothing, and what it advises is accepted.
+  if (needing) {
+    const [required] = packNamed(needing).requires;
+    const half = copyTrackedFiles();
+    dirs.push(half);
+    deleteOwned(half, packNamed(required).owns);
+    const halfState = snapshot(half);
+    const left = PUBLIC.filter((name) => name !== required && !requirements().get(name).has(required));
+    const advice = `--with ${left.join(",") || "none"}`;
+    const refused = init(half, [...IDENTITY, "--no-install"], OFFLINE);
+    check(
+      refused.status === 2 && refused.stderr.includes(`${needing} needs ${required}, whose files are gone`) && refused.stderr.includes(advice) && sameFiles(snapshot(half), halfState),
+      `a copy without the files of ${required}, which ${needing} needs, was not refused saying what to do, or changed files (exit ${refused.status}): ${refused.stderr.trim()}`,
+    );
+    const advised = report(init(half, [...IDENTITY, ...advice.split(" "), "--dry-run"]))?.packs;
+    check(JSON.stringify(advised?.kept) === JSON.stringify(left), `the advised ${advice} is not accepted: ${JSON.stringify(advised)}`);
+  }
 } finally {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 }

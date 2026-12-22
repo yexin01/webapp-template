@@ -35,11 +35,12 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 2. **An app that was made from this template.** In a clone of this repository, let the feature describe itself, then copy it:
 
    ```bash
-   pnpm --silent pack:show <name>          # for a person
-   pnpm --silent pack:show <name> --json   # for an agent
+   pnpm --silent pack:show <name> --summary   # start here: what to copy, and which lines of shared files to merge
+   pnpm --silent pack:show <name> <path>      # then one shared file at a time: its regions, with their text
+   pnpm --silent pack:show <name>             # everything at once; a large feature is thousands of lines
    ```
 
-   It lists the feature's own files (copy them whole), its regions of shared files with their text (merge them), its settings, dependencies, JSON entries and migrations, and the packs it needs, which come first. Then regenerate the lockfiles and the contract (`pnpm install`, `pnpm api:lock`, `pnpm contracts`) and run `pnpm verify`: the tests came along with the feature.
+   Add `--json` to any of them to get data. Together they give the feature's own files (copy them whole), its regions of shared files (merge them), its settings, dependencies, JSON entries and migrations, its entry in the manifest, and the packs it needs, which come first. Then regenerate the lockfiles and the contract (`pnpm install`, `pnpm api:lock`, `pnpm contracts`) and run `pnpm verify`: the tests came along with the feature.
 
 3. **Any other codebase.** Read the feature's guide in this folder. Its section *Take it elsewhere* names the files that are plain Python or TypeScript, what they expect around them, and what to put in its place. Copy the tests with the code: they are where the edge cases are written down.
 

@@ -21,15 +21,26 @@ by the owner on 2026-12-16). No retry, not even one of an event that keeps
 killing its worker, holds back a first attempt. Among the retries the due time
 decides, so such an event still holds back the retries due after it, one drain
 per attempt. Under a backlog of first attempts, the retries wait for it to clear.
+
+The pass after a response (``run_pass`` in ``app.kernel.http.request_scope``)
+handles the request's own events, then what their handlers record, step after
+step, and then what others left: events that no worker has tried although they
+have been due for longer than a request waits for a free slot. So neither a
+chain of handlers nor a busy instance waits for a schedule. It leaves the
+retries to ``drain-outbox``, so an event that kills its worker does not take
+down one instance after another that answers requests.
 """
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections import deque
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from app.kernel.events import EventHandlers, StoredEvent
@@ -47,6 +58,26 @@ _RETRY_DOUBLINGS = 7
 _PRUNE_BATCH = 1_000
 _EXPIRED_BATCH = 100  # expired leases recorded per drain; the next drain continues
 _LEASE_EXPIRED = "lease expired: the worker stopped or timed out"
+
+_recorded: contextvars.ContextVar[deque[UUID] | None] = contextvars.ContextVar("recorded_events", default=None)
+
+
+@contextmanager
+def recorded_events() -> Iterator[deque[UUID]]:
+    """Collects the IDs of the events recorded inside the block: by a request, or by the handlers of a pass."""
+    recorded: deque[UUID] = deque()
+    token = _recorded.set(recorded)
+    try:
+        yield recorded
+    finally:
+        _recorded.reset(token)
+
+
+def note_recorded_event(event_id: UUID) -> None:
+    """Called when an event is written to the outbox, before the transaction commits: the event may never exist."""
+    recorded = _recorded.get()
+    if recorded is not None:
+        recorded.append(event_id)
 
 
 def retry_delay(attempt: int) -> timedelta:
@@ -69,8 +100,8 @@ class DrainReport:
     superseded: int = 0
     # The drain stopped because its time budget was spent, so events may still be due. It looks for no other event
     # once the budget is spent, so a drain whose last due event ends as the budget runs out sets it too, and the next
-    # run finds nothing due. Only a drain with a time budget sets it: the after-response pass over given events
-    # (``ids``) has none.
+    # run finds nothing due. Only the job's drain sets it: the pass after a response stops without a word, because
+    # another pass or the job goes on.
     budget_spent: bool = False
     failures: list[str] = field(default_factory=list)
 
@@ -120,7 +151,7 @@ class OutboxDispatcher:
     def drain(self, ids: Sequence[UUID] | None = None, *, time_budget_seconds: float | None = None) -> DrainReport:
         """Record expired leases, then dispatch due events one at a time.
 
-        - With ``ids`` (after-response dispatch): only those events.
+        - With ``ids`` (the first part of ``dispatch``): only those events.
         - Otherwise until no event is due or, with a time budget (the
           ``drain-outbox`` job), until the budget is spent: the report says
           so (``budget_spent``) and the drain logs ``outbox_drain_incomplete``.
@@ -140,10 +171,7 @@ class OutboxDispatcher:
                 self._dead_letter_exhausted(t.repo, report)
             event = self._claim(t.repo, ids)
         while event is not None:
-            report.claimed += 1
-            failed = self._run_handlers(event)
-            with self._tx.as_system() as t:
-                self._record_outcome(t.repo, event, failed, report)
+            self._handle(event, report)
             if ids is not None and report.claimed >= len(ids):
                 break
             if deadline is not None and time.monotonic() >= deadline:
@@ -155,13 +183,56 @@ class OutboxDispatcher:
             logger.warning("outbox_drain_incomplete", extra={**report.counts(), "budget_seconds": time_budget_seconds})
         return report
 
-    def _claim(self, store: KernelStore, ids: Sequence[UUID] | None) -> StoredEvent | None:
+    def dispatch(self, ids: Sequence[UUID], *, deadline: float) -> DrainReport:
+        """Dispatch the events a request recorded (``ids``), whatever time they take, then what their handlers record,
+        step after step, until nothing new is recorded or the ``deadline`` (of ``time.monotonic()``) has passed.
+
+        An event that fails waits for ``drain-outbox``, and so does one that the deadline leaves.
+        """
+        with recorded_events() as follow_ups:
+            report = self.drain(ids)
+            self._follow_up(follow_ups, deadline, report)
+        return report
+
+    def dispatch_left(self, *, left_after: timedelta, deadline: float) -> DrainReport:
+        """Dispatch what others left, and what follows from it, until nothing is left or the ``deadline`` has passed:
+        the events that no worker has tried and that fell due at least ``left_after`` ago, never a retry."""
+        report = DrainReport()
+        while time.monotonic() < deadline:
+            with self._tx.as_system() as t:
+                event = self._claim(t.repo, None, untried_since=self._clock.now() - left_after)
+            if event is None:
+                break
+            with recorded_events() as follow_ups:
+                self._handle(event, report)
+                self._follow_up(follow_ups, deadline, report)
+        return report
+
+    def _follow_up(self, recorded: deque[UUID], deadline: float, report: DrainReport) -> None:
+        """Handle the events in ``recorded``, to which their own handlers add, in the order they were recorded."""
+        while recorded and time.monotonic() < deadline:
+            with self._tx.as_system() as t:
+                event = self._claim(t.repo, [recorded.popleft()])
+            if event is not None:  # else its transaction rolled back, or another worker has it
+                self._handle(event, report)
+
+    def _handle(self, event: StoredEvent, report: DrainReport) -> None:
+        """Run a leased event's handlers and commit the outcome."""
+        report.claimed += 1
+        failed = self._run_handlers(event)
+        with self._tx.as_system() as t:
+            self._record_outcome(t.repo, event, failed, report)
+
+    def _claim(
+        self, store: KernelStore, ids: Sequence[UUID] | None, *, untried_since: datetime | None = None
+    ) -> StoredEvent | None:
         events = store.claim_outbox(
             limit=1,
             now=self._clock.now(),
             lease_seconds=self._lease_seconds,
             max_attempts=self._max_attempts,
             ids=ids,
+            untried_since=untried_since,
         )
         return events[0] if events else None
 

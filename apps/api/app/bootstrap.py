@@ -22,7 +22,7 @@ from starlette.middleware import Middleware
 
 import app.modules as module_packages
 from app.kernel.application.job_guard import JobGuard
-from app.kernel.application.outbox import OutboxDispatcher
+from app.kernel.application.outbox import OutboxDispatcher, note_recorded_event
 from app.kernel.application.probes import DatabaseProbe
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.authorization import Access, Permission
@@ -35,7 +35,7 @@ from app.kernel.http.app import (
 )
 from app.kernel.http.auth import route_requirements
 from app.kernel.http.csp_reports import build_csp_report_router
-from app.kernel.http.request_scope import AfterResponseDispatch, note_recorded_event, request_transaction
+from app.kernel.http.request_scope import AfterResponseDispatch, request_transaction
 from app.kernel.http.routes import build_health_router, build_jobs_router
 from app.kernel.infrastructure.clock import SystemClock
 from app.kernel.infrastructure.config import AppEnv, requires_restricted_login_role
