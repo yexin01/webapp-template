@@ -111,6 +111,9 @@ describe("notifications list", () => {
         item("n3", "<b>bold</b>", { link: "//evil.example" }),
         item("n4", "elsewhere", { link: "https://evil.example/" }),
         item("n5", "backslash", { link: "/\\evil.example" }),
+        // A browser makes "//evil.example" of these two once it has read them.
+        item("n6", "dot segment", { link: "/.//evil.example" }),
+        item("n7", "encoded dot segment", { link: "/%2e%2e//evil.example" }),
       ]),
     );
     await show();

@@ -14,6 +14,11 @@ import styles from "./notifications.module.css";
  */
 const APP_PATH = /^\/(?![/\\])[!-[\]-~]*$/;
 
+function isAppPath(link: string): boolean {
+  // What the browser makes of it counts too: "/.//host" becomes "//host", which names another host when read again.
+  return APP_PATH.test(link) && !new URL(link, "http://app.invalid").pathname.startsWith("//");
+}
+
 /** One notification. Text is rendered as text, never as markup. */
 export function NotificationRow({
   ref,
@@ -39,7 +44,7 @@ export function NotificationRow({
       <div className={styles.text}>
         <p className={styles.title}>
           {!read && <span className="badge">Unread</span>}{" "}
-          {link && APP_PATH.test(link) ? (
+          {link && isAppPath(link) ? (
             <Link id={`${id}-title`} href={link} onClick={read ? undefined : onFollow}>
               {title}
             </Link>
