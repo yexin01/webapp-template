@@ -30,7 +30,7 @@ from app.modules.llm.domain import (
     UnansweredError,
     Usage,
 )
-from tests.llm_stubs import KEY, Reply, provider_stub
+from tests.llm_stubs import AMPLE_SECONDS, KEY, Reply, provider_stub
 from tests.stub_server import Recorded
 
 DOCUMENT, QUERY = EmbeddingPurpose.DOCUMENT, EmbeddingPurpose.QUERY
@@ -61,8 +61,8 @@ def built(
         "model": model,
         "api_key": KEY,
         "base_url": url,
-        "timeout_seconds": 5.0,
-        "answer_timeout_seconds": 10.0,
+        "timeout_seconds": AMPLE_SECONDS,
+        "answer_timeout_seconds": AMPLE_SECONDS,
         "sleep": (sleeps if sleeps is not None else []).append,
         "jitter": lambda delay: delay,
         **kwargs,
@@ -244,7 +244,7 @@ class TestRetries:
     def test_no_retry_waits_past_the_answer_timeout(self) -> None:
         busy = Reply(status=429, body={}, headers={"retry-after": "60"})
         with provider_stub(busy) as stub, pytest.raises(DependencyUnavailableError):
-            built(OpenAIEmbeddings, stub.url).embed(["a"], QUERY)
+            built(OpenAIEmbeddings, stub.url, answer_timeout_seconds=10.0).embed(["a"], QUERY)
         assert len(stub.requests) == 1
 
     def test_a_redirect_is_not_followed(self) -> None:
