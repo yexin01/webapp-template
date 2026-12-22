@@ -206,6 +206,9 @@ const MessageView = memo(function MessageView({
  */
 function Tool({ part, running }: { part: ToolPart; running: boolean }) {
   const outcome = part.ok === null ? (running ? "working…" : "no result") : part.ok ? "done" : "failed";
+  // A browser takes the list's direction from its items, but not from text in a `bdi`: the first title with letters
+  // has none, and takes the list's.
+  const lead = part.documents.findIndex((title) => /\p{L}/u.test(title));
   return (
     <div className={styles.tool}>
       <details>
@@ -232,9 +235,7 @@ function Tool({ part, running }: { part: ToolPart; running: boolean }) {
             <p className="muted">Documents</p>
             <ul dir="auto">
               {part.documents.map((title, index) => (
-                <li key={index}>
-                  <bdi>{title}</bdi>
-                </li>
+                <li key={index}>{index === lead ? title : <bdi>{title}</bdi>}</li>
               ))}
             </ul>
           </>

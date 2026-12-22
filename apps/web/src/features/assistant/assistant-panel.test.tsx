@@ -939,8 +939,21 @@ describe("the documents an answer came from", () => {
     expect(titlesIn(named()!)).toEqual(titles);
     expect(listed()).toEqual(titles);
     for (const shown of within(thread()).getAllByText("דוח שנתי.pdf")) expect(shown.tagName).toBe("BDI");
-    // A list takes its direction from its own items, as every list on the page does.
+    // The list takes its direction from its items, as every list on the page does.
     expect(within(toolLine()).getByRole("list", { hidden: true })).toHaveAttribute("dir", "auto");
+  });
+
+  it("give the opened list the direction of its first title with letters", async () => {
+    const titles = ["2026-12", "דוח שנתי.pdf", "handbook.pdf"];
+    stored([part(titles)]);
+    await renderPanel();
+    await within(thread()).findByText(LABEL);
+
+    const items = within(toolLine()).getAllByRole("listitem", { hidden: true });
+    // A browser does not count the text of an item that has a direction of its own, and a `bdi` has one.
+    expect(items[1]!.querySelector("bdi, [dir]")).toBeNull();
+    expect(titlesIn(items[2]!)).toEqual(["handbook.pdf"]);
+    expect(listed()).toEqual(titles);
   });
 
   it("wrap, so that a long title never makes the page scroll sideways", () => {
