@@ -42,6 +42,7 @@ const RESERVED = new Set([
   "billing", // pack:stripe
   "llm", // pack:llm
   "files", // pack:files
+  "scrape", // pack:scrape
   "rag", // pack:rag
   "organizations", "outbox", "projects", "settings", "users", "webhooks",
   "subscriptions", // pack:stripe

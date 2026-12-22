@@ -5,7 +5,15 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from app.modules.rag.domain import MAX_CHUNKS_IN_PASSAGE, RRF_K, Candidate, fused, passages_of
+from app.modules.rag.domain import (
+    MAX_CHUNKS_IN_PASSAGE,
+    RRF_K,
+    Candidate,
+    Chunk,
+    fused,
+    passages_of,
+    split_into_passages,
+)
 
 FIRST = UUID(int=1)
 SECOND = UUID(int=2)
@@ -17,6 +25,7 @@ def candidate(
     text: str = "",
     *,
     overlap: int = 0,
+    starts_run: bool = False,
     label: str = "",
     similarity: float = 0.5,
 ) -> Candidate:
@@ -27,6 +36,7 @@ def candidate(
         label=label,
         text=text or f"text {position}",
         overlap=overlap,
+        starts_run=starts_run,
         similarity=similarity,
         lexical=False,
     )
@@ -48,7 +58,7 @@ def test_what_both_lists_found_comes_first() -> None:
 def test_a_candidate_the_words_found_says_so_and_keeps_its_similarity() -> None:
     only_meaning, both = candidate(position=1, similarity=0.4), candidate(position=5, similarity=0.9)
     by_words = [candidate(position=5, similarity=0.9)]
-    scored = dict((c.position, c) for c, _ in fused([only_meaning, both], by_words))
+    scored = {c.position: c for c, _ in fused([only_meaning, both], by_words)}
     assert not scored[1].lexical
     assert scored[5].lexical
     assert scored[5].similarity == 0.9
@@ -92,3 +102,45 @@ def test_the_limit_counts_passages_and_a_neighbour_still_joins_one() -> None:
     ranked = [candidate(position=1), candidate(position=10), candidate(position=20), candidate(position=2)]
     passages = passages_of(fused(ranked, []), limit=2)
     assert [p.positions for p in passages] == [(1, 2), (10,)]
+
+
+def joined(chunks: list[Chunk]) -> str:
+    """The text of the one passage a search makes of all of a document's ``chunks``."""
+    found = [
+        candidate(position=n, text=c.text, overlap=c.overlap, starts_run=c.starts_run, label=c.label)
+        for n, c in enumerate(chunks, start=1)
+    ]
+    assert len(found) <= MAX_CHUNKS_IN_PASSAGE
+    [passage] = passages_of(fused(found, []), limit=1)
+    return passage.text
+
+
+def test_neighbours_of_two_parts_are_joined_with_a_blank_line_between_them() -> None:
+    first, second = "alpha " * 150 + "omega", "beta " * 150 + "end."
+    chunks = split_into_passages([("Page 1", first), ("Page 2", second)])
+    assert [c.label for c in chunks] == ["Page 1", "Page 2"]
+
+    assert joined(chunks) == f"{first}\n\n{second}"
+
+
+def test_a_long_part_and_a_short_one_after_it_are_not_glued() -> None:
+    long = "word " * 200 + "omega"
+    chunks = split_into_passages([("Page 1", long), ("Page 2", "Short.")])
+
+    assert joined(chunks) == f"{long}\n\nShort."
+
+
+def test_a_cut_inside_a_run_of_text_adds_nothing() -> None:
+    chinese = "\u6f22\u5b57\u5199\u6cd5\u3002" * 600  # no space, a full stop every five characters
+    chunks = split_into_passages([("", chinese)])
+    assert len(chunks) == 2
+
+    assert joined(chunks) == chinese
+
+
+def test_a_cut_inside_a_run_of_text_with_no_overlap_adds_nothing() -> None:
+    marks = "x" + "\u0301" * 3000  # one letter with its marks: no passage can begin inside it
+    chunks = split_into_passages([("", marks)])
+    assert [c.overlap for c in chunks] == [0, 0]
+
+    assert joined(chunks) == marks

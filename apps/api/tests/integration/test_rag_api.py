@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -75,6 +76,8 @@ def test_a_text_is_added_processed_found_and_cited(make_harness: Callable[..., H
 def test_a_file_is_added_with_the_label_of_each_place(harness: Harness) -> None:
     content = b"# Refunds\nPaid within fourteen days.\n\n# Holidays\nBooked in the calendar."
     file_id = upload(harness, "user_alice", "handbook.md", content, media_type="text/markdown")
+    # An upload alone adds nothing to the knowledge base (RAG-02): a person adds it.
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.rag_documents") == [(0,)]
 
     document_id = added(add_file(harness, "user_alice", file_id))
 
@@ -222,6 +225,22 @@ def test_a_document_whose_text_is_nothing_anyone_sees_says_so(harness: Harness) 
     assert (failed["status"], failed["code"], failed["passage_count"]) == ("failed", "no_text", None)
 
 
+def test_a_file_deleted_while_it_is_added_is_not_found(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    file_id = upload(harness, "user_alice", "a.txt", b"Alpha words here.")
+    files = harness.container.files.service
+    get = files.get
+
+    def get_then_delete(*args: Any) -> Any:
+        file = get(*args)
+        superuser_query(harness.database_url, "DELETE FROM app.files WHERE id = %s", (file_id,))
+        return file
+
+    monkeypatch.setattr(files, "get", get_then_delete)
+
+    assert add_file(harness, "user_alice", file_id).status_code == 404
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.rag_documents") == [(0,)]
+
+
 def test_deleting_the_file_deletes_its_document(harness: Harness) -> None:
     file_id = upload(harness, "user_alice", "handbook.txt", HANDBOOK.encode())
     document_id = added(add_file(harness, "user_alice", file_id))
@@ -241,7 +260,8 @@ def test_a_text_that_is_one_huge_paragraph_is_cut_and_searched(harness: Harness)
 
     ready = document(harness, "user_alice", document_id)
 
-    assert ready["status"] == "ready" and ready["passage_count"] > 30
+    assert ready["status"] == "ready"
+    assert ready["passage_count"] > 30
     assert all(len(stored) <= 2_000 for _, stored, _ in passages(harness, document_id))
     assert any("word11999" in found_text for found_text in found(harness, "user_alice", "word11999"))
 
@@ -258,7 +278,8 @@ def test_a_text_without_spaces_between_words_is_cut_and_found(harness: Harness, 
 
     ready = document(harness, "user_alice", document_id)
 
-    assert ready["status"] == "ready" and ready["passage_count"] >= 3
+    assert ready["status"] == "ready"
+    assert ready["passage_count"] >= 3
     assert all(len(stored) <= 2_000 for _, stored, _ in passages(harness, document_id))
     assert found(harness, "user_alice", sentence)
 
@@ -298,13 +319,11 @@ def test_one_users_documents_reach_no_one_else(harness: Harness) -> None:
     assert "4481" not in r.text
 
 
-def test_an_organizations_documents_and_ones_own_are_apart(
-    harness: Harness, people: dict[str, dict[str, str]]
-) -> None:
+def test_an_organizations_documents_and_ones_own_are_apart(harness: Harness, people: dict[str, dict[str, str]]) -> None:
     own = added(add_text(harness, "user_alice", "Own", "My private budget is 90."))
     org = added(add_text(harness, "user_bob", "Ours", "The team budget is 500.", org=ACME))
 
-    assert [p for p in found(harness, "user_alice", "budget")] == ["My private budget is 90."]
+    assert found(harness, "user_alice", "budget") == ["My private budget is 90."]
     assert found(harness, "user_bob", "budget", org=ACME) == ["The team budget is 500."]
     assert found(harness, "user_alice", "budget", org=ACME) == ["The team budget is 500."]
     for name, headers in people.items():
@@ -404,6 +423,41 @@ def test_without_an_embedding_model_it_says_what_to_set(make_harness: Callable[.
     ):
         assert r.status_code == 503, r.text
     assert "LLM_MODE" in add_text(h, "user_alice", "Handbook", HANDBOOK).json()["detail"]
+
+
+# -- An organization's routes refuse what the personal ones refuse ----------------------------------------------------
+
+
+def test_an_organizations_routes_refuse_what_the_personal_ones_refuse(make_harness: Callable[..., Harness]) -> None:
+    h = make_harness(settings_overrides={"rag_max_documents_per_owner": 1})
+    h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
+
+    assert add_text(h, "user_alice", "Blank", "\u200b", org=ACME).status_code == 400
+    assert search(h, "user_alice", "\u200b", org=ACME).status_code == 400
+    assert ask(h, "user_alice", "\u200b", org=ACME).status_code == 400
+    one = added(add_text(h, "user_alice", "First", "One.", org=ACME))
+    assert add_text(h, "user_alice", "Second", "Two.", org=ACME).status_code == 409
+    retry = h.client.post(f"{ORG_DOCUMENTS}/{one}/retry", headers=h.login("user_alice"))
+    assert retry.status_code == 409
+    # pack:scrape:start
+    assert add_page(h, "user_alice", "http://127.0.0.1/", org=ACME).status_code == 400
+    assert add_page(h, "user_alice", ARTICLE, org=ACME).status_code == 409
+    # pack:scrape:end
+
+
+def test_an_organizations_searches_and_pages_are_limited(make_harness: Callable[..., Harness]) -> None:
+    limits = {"rag_searches_per_user_per_minute": 1}
+    limits["scrape_pages_per_user_per_minute"] = 1  # pack:scrape
+    h = make_harness(settings_overrides=limits)
+    h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
+
+    assert search(h, "user_alice", "anything", org=ACME).status_code == 200
+    assert search(h, "user_alice", "anything", org=ACME).status_code == 429
+    assert ask(h, "user_alice", "anything", org=ACME).status_code == 429
+    # pack:scrape:start
+    assert add_page(h, "user_alice", ARTICLE, org=ACME).status_code == 201
+    assert add_page(h, "user_alice", "https://example.org/other", org=ACME).status_code == 429
+    # pack:scrape:end
 
 
 # pack:scrape:start

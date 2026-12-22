@@ -25,6 +25,7 @@ class Candidate:
     label: str
     text: str
     overlap: int  # its first characters repeat the end of the chunk before it
+    starts_run: bool  # nothing of the chunk before it goes on into it
     similarity: float  # the inner product with the query's vector: 1 is the same direction
     lexical: bool  # whether the words of the query found it
 
@@ -81,7 +82,9 @@ def _beside(group: list[tuple[Candidate, float]], candidate: Candidate) -> bool:
 def _passage(group: list[tuple[Candidate, float]]) -> Passage:
     chunks = sorted((candidate for candidate, _ in group), key=lambda candidate: candidate.position)
     first = chunks[0]
-    text = first.text + "".join(chunk.text[chunk.overlap :] for chunk in chunks[1:])
+    text = first.text + "".join(
+        ("\n\n" if chunk.starts_run else "") + chunk.text[chunk.overlap :] for chunk in chunks[1:]
+    )
     labels = dict.fromkeys(chunk.label for chunk in chunks if chunk.label)
     return Passage(
         document_id=first.document_id,

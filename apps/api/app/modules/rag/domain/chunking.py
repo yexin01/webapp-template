@@ -38,9 +38,14 @@ _BLANK_LINES = re.compile(r"\n(?:[^\S\n]*+\n)++")
 # A longer run of spaces says nothing that one does not.
 _LONG_GAP = re.compile(r"(?<![^\S\n])[^\S\n]{200,}+")
 _HEADING = re.compile(rf"#{{1,6}}[ \t]+([^\n]{{1,{_MAX_HEADING}}})")
-_SENTENCE_END = re.compile(r"(?<![.!?…])[.!?…]++[\"'”’»)\]]*+\s+|[。！？]++[\"'”’」』）】]*+\s*|\n")
+# Where a sentence ends: a Latin stop with the quotes and brackets after it, before a space; the Chinese or Japanese
+# full stop, exclamation or question mark (U+3002, U+FF01, U+FF1F) with what closes after it; a newline.
+_SENTENCE_END = re.compile(
+    r"(?<![.!?\u2026])[.!?\u2026]++[\"'\u201d\u2019\u00bb)\]]*+\s+"
+    r"|[\u3002\uff01\uff1f]++[\"'\u201d\u2019\u300d\u300f\uff09\u3011]*+\s*|\n"
+)
 _WORD_END = re.compile(r"\s+")
-_SEAM = re.compile(r"\s+|[。！？]")
+_SEAM = re.compile(r"\s+|[\u3002\uff01\uff1f]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +53,9 @@ class Chunk:
     label: str
     text: str
     overlap: int  # its first characters repeat the end of the passage before it
+    # It begins a run of its own, so that nothing of the passage before it goes on into it: a search that joins the
+    # two puts a blank line between them. A cut inside a run of text leaves no such line, with an overlap or without.
+    starts_run: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +100,7 @@ class _Filling:
         text = self.prefix + joined if self.follows else joined[len(self.units[0].joiner) :]
         labels = list(dict.fromkeys(unit.label for unit in self.units if unit.label))
         label = one_line(", ".join(labels) if labels else self.units[0].heading, _MAX_LABEL)
-        return Chunk(label, text, len(self.prefix))
+        return Chunk(label, text, len(self.prefix), starts_run=not self.follows)
 
 
 def split_into_passages(parts: Iterable[tuple[str, str]]) -> list[Chunk]:
@@ -105,8 +113,7 @@ def split_into_passages(parts: Iterable[tuple[str, str]]) -> list[Chunk]:
             chunks.append(filling.chunk())
             filling = _Filling()
         elif filling.units and (
-            filling.length(unit) > CHUNK_CHARACTERS
-            or (unit.is_heading and filling.length() > CHUNK_CHARACTERS // 2)
+            filling.length(unit) > CHUNK_CHARACTERS or (unit.is_heading and filling.length() > CHUNK_CHARACTERS // 2)
         ):
             # A heading goes with what follows it, never at the end of a passage.
             carried = [filling.take_last()] if filling.units[-1].is_heading and len(filling.units) > 1 else []

@@ -34,7 +34,8 @@ class KnowledgeRepository(Protocol):
     def count(self, ctx: TenantContext) -> int: ...
 
     def insert(self, ctx: TenantContext, document: NewDocument) -> Document | None:
-        """The new document, or None when its content or its file is one the knowledge base already holds."""
+        """The new document, or None when its content or its file is one the knowledge base already holds, or its file
+        has been deleted meanwhile."""
         ...
 
     def by_content(self, ctx: TenantContext, content_hash: bytes) -> Document | None: ...
@@ -51,9 +52,7 @@ class KnowledgeRepository(Protocol):
         """A failed document back to ``status``, its step raised; None when it is not one."""
         ...
 
-    def by_meaning(
-        self, ctx: TenantContext, vector: Sequence[float], model: str, limit: int
-    ) -> list[Candidate]:
+    def by_meaning(self, ctx: TenantContext, vector: Sequence[float], model: str, limit: int) -> list[Candidate]:
         """The passages of ready documents of ``model`` whose vectors are nearest, nearest first. At least ``limit``
         of them when the knowledge base holds as many: a filter does not empty the result (RAG-05)."""
         ...
@@ -78,9 +77,7 @@ class KnowledgeRepository(Protocol):
 
     def waiting_for_file(self, file_id: UUID) -> list[Document]: ...
 
-    def store_passages(
-        self, document_id: UUID, chunks: Sequence[Chunk], *, content_hash: bytes, model: str
-    ) -> bool:
+    def store_passages(self, document_id: UUID, chunks: Sequence[Chunk], *, content_hash: bytes, model: str) -> bool:
         """Store the passages, without vectors, and the text they came from no longer; False, changing nothing, when
         another document of the owner holds the same content."""
         ...

@@ -29,7 +29,7 @@ _OFF = "Reading web pages is off in this environment (SCRAPE_MODE=disabled)."
 
 
 class ScrapeService:
-    """``read`` is what other modules call, through ``api.py``; the routes and the model tool call it too."""
+    """``read`` is what other modules call, through ``api.py``; the routes call it too, under the same limits."""
 
     def __init__(
         self,
@@ -48,7 +48,7 @@ class ScrapeService:
         self._clock = clock
         self._per_user = pages_per_user_per_minute
         self._global = pages_global_per_day
-        # A per-instance bound on reads in flight, whoever asks: the routes, a module or a model tool.
+        # A per-instance bound on reads in flight, whoever asks: the routes or another module.
         self._in_flight = threading.BoundedSemaphore(max_concurrent_pages)
 
     def read(self, ctx: TenantContext, url: str) -> ScrapedPage:

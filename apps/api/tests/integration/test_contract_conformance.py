@@ -121,6 +121,12 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
 
     # pack:stripe:end
     sweep("POST", f"{api}/llm/check", 200, headers=a)  # pack:llm
+    # pack:scrape:start
+    page = {"url": "https://example.com/article"}
+    for scrape in (f"{api}/scrape", f"{api}/orgs/{ORG}/scrape"):
+        sweep("POST", scrape, 200, json=page, headers=a)
+        sweep("POST", f"{scrape}/pages", 200, json=page, headers=a)
+    # pack:scrape:end
     sweep("GET", f"{api}/diagnostics/access", 200, headers=a)
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 200, headers=a)
@@ -140,6 +146,25 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("POST", f"{file}/download", 200, headers=a)
         sweep("DELETE", file, 204, headers=a)
     # pack:files:end
+    # pack:rag:start
+    from tests.conftest import superuser_query
+
+    for base in (api, f"{api}/orgs/{ORG}"):
+        note = {"title": "Note", "text": "The office opens at nine."}
+        added = sweep("POST", f"{base}/rag/documents", 201, json=note, headers=a).json()["document"]
+        one = f"{base}/rag/documents/{added['id']}"
+        sweep("GET", f"{base}/rag/documents", 200, headers=a)
+        sweep("GET", one, 200, headers=a)
+        sweep("POST", f"{base}/rag/search", 200, json={"query": "office"}, headers=a)
+        sweep("POST", f"{base}/rag/answer", 200, json={"question": "When does the office open?"}, headers=a)
+        fail = "UPDATE app.rag_documents SET status = 'failed', code = 'embedding_failed' WHERE id = %s"
+        superuser_query(h.database_url, fail, (added["id"],))
+        sweep("POST", f"{one}/retry", 200, headers=a)
+        sweep("DELETE", one, 204, headers=a)
+        # pack:scrape:start
+        sweep("POST", f"{base}/rag/pages", 201, json={"url": "https://example.com/article"}, headers=a)
+        # pack:scrape:end
+    # pack:rag:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 
@@ -175,6 +200,24 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("DELETE", f"{api}/orgs/{OTHER_ORG}/projects/{UNKNOWN}", 404, headers=a)
     sweep("DELETE", f"{api}/projects/{UNKNOWN}", 404, headers=a)
     sweep("POST", f"{api}/llm/check", 404, headers=b)  # pack:llm
+    # pack:scrape:start
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape", 404, json=page, headers=a)
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape/pages", 404, json=page, headers=a)
+    # pack:scrape:end
+    # pack:rag:start
+    foreign = f"{api}/orgs/{OTHER_ORG}/rag"
+    sweep("GET", f"{foreign}/documents", 404, headers=a)
+    sweep("POST", f"{foreign}/documents", 404, json={"title": "x", "text": "x"}, headers=a)
+    for base in (f"{api}/rag", foreign):
+        sweep("GET", f"{base}/documents/{UNKNOWN}", 404, headers=a)
+        sweep("DELETE", f"{base}/documents/{UNKNOWN}", 404, headers=a)
+        sweep("POST", f"{base}/documents/{UNKNOWN}/retry", 404, headers=a)
+    sweep("POST", f"{foreign}/search", 404, json={"query": "x"}, headers=a)
+    sweep("POST", f"{foreign}/answer", 404, json={"question": "x"}, headers=a)
+    # pack:scrape:start
+    sweep("POST", f"{foreign}/pages", 404, json=page, headers=a)
+    # pack:scrape:end
+    # pack:rag:end
     sweep("GET", f"{api}/diagnostics/integrations", 404, headers=b)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 404, headers=b)
     sweep("GET", f"{api}/projects?cursor=!!!", 400, headers=a)

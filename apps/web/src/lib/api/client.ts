@@ -359,6 +359,25 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           : client.DELETE("/api/v1/files/{file_id}", { params: { path: { file_id: id } } }),
       ),
     // pack:files:end
+    // pack:scrape:start
+    /** The page at `url` as Markdown. The server waits for the page's site, so this may take long. */
+    scrapePage: (orgId: string | null, url: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/scrape", { params: org(orgId), body: { url }, ...viaProvider })
+          : client.POST("/api/v1/scrape", { body: { url }, ...viaProvider }),
+      ),
+    listSitePages: (orgId: string | null, url: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/scrape/pages", {
+              params: org(orgId),
+              body: { url },
+              ...viaProvider,
+            })
+          : client.POST("/api/v1/scrape/pages", { body: { url }, ...viaProvider }),
+      ),
+    // pack:scrape:end
     // pack:rag:start
     /** The documents of a knowledge base, newest first. The page also says what the caller may do there (`can`). */
     listKnowledgeDocuments: (orgId: string | null, cursor?: string | null, readOptions?: ReadOptions) => {

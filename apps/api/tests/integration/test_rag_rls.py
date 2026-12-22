@@ -105,7 +105,8 @@ def test_every_passage_carries_its_documents_owner(seeded: str) -> None:
         row = conn.execute(
             "SELECT org_id, owner_user_id FROM app.rag_chunks WHERE document_id = %s AND position = 2", (ALICES,)
         ).fetchone()
-        assert row is not None and (row[0], str(row[1])) == (None, ALICE)
+        assert row is not None
+        assert (row[0], str(row[1])) == (None, ALICE)
 
 
 _NEW = """
@@ -164,8 +165,10 @@ def test_a_request_changes_only_a_failed_document_to_be_tried_again(seeded: str)
         with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
             conn.execute("UPDATE app.rag_chunks SET embedding = NULL")
         with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
-            conn.execute("INSERT INTO app.rag_chunks (document_id, position, label, text, overlap) "
-                         "VALUES (%s, 2, '', 'x', 0)", (ALICES,))
+            conn.execute(
+                "INSERT INTO app.rag_chunks (document_id, position, label, text, overlap) VALUES (%s, 2, '', 'x', 0)",
+                (ALICES,),
+            )
     superuser_query(
         seeded, "UPDATE app.rag_documents SET status = 'failed', code = 'embedding_failed' WHERE id = %s", (ALICES,)
     )
@@ -198,13 +201,14 @@ def test_system_work_changes_what_ingestion_writes_and_nothing_of_whose_it_is(se
             with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
                 conn.execute(statement, (ACME,))
         with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
-            conn.execute("INSERT INTO app.rag_documents (owner_user_id, source, title, status) "
-                         "VALUES (%s, 'text', 'x', 'processing')", (ALICE,))
+            conn.execute(
+                "INSERT INTO app.rag_documents (owner_user_id, source, title, status) "
+                "VALUES (%s, 'text', 'x', 'processing')",
+                (ALICE,),
+            )
 
 
-@pytest.mark.parametrize(
-    ("event_type", "allowed"), [("rag.document_added", True), ("rag.passages_stored", False)]
-)
+@pytest.mark.parametrize(("event_type", "allowed"), [("rag.document_added", True), ("rag.passages_stored", False)])
 def test_a_request_records_only_that_a_document_was_added(seeded: str, event_type: str, allowed: bool) -> None:
     insert = (
         "INSERT INTO app.outbox (id, event_type, payload, occurred_at, available_at) "

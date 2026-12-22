@@ -4,13 +4,17 @@
 from __future__ import annotations
 
 import gzip
+from collections.abc import Callable
+from types import SimpleNamespace
 
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
+from app.kernel.infrastructure.public_http import Page
 from app.modules.scrape.adapters import markdown as converter
+from app.modules.scrape.adapters import sitemaps
 from app.modules.scrape.adapters.direct import DirectReader
-from app.modules.scrape.adapters.robots import Robots
+from app.modules.scrape.adapters.robots import Robots, Rules
 from app.modules.scrape.adapters.sitemaps import MAX_SITEMAPS, SiteReader, _locations
 from app.modules.scrape.domain import MAX_SITE_PAGES, PageSource
 from tests.public_web import Names, client, redirect, reply, web_server
@@ -284,3 +288,42 @@ def test_very_deep_and_very_long_content_is_bounded() -> None:
 
     assert _locations(deep) == ([], [])
     assert _locations(long) == ([], [])
+
+
+class FromMemory:
+    """A reader that answers from memory, and counts the addresses it is asked to check."""
+
+    max_bytes = 1_000_000
+    timeout_seconds = 5.0
+
+    def __init__(self, sitemap: bytes, checked: Callable[[str], None]) -> None:
+        self._sitemap = sitemap
+        self._checked = checked
+
+    def check_url(self, url: str) -> str:
+        self._checked(url)
+        return url
+
+    def fetch(self, url: str, *, accept: str, deadline: float) -> Page:
+        return Page(url, 200, {}, self._sitemap if url.endswith(".xml") else b"", False)
+
+    def rules(self, site: str, *, deadline: float) -> Rules:
+        return Rules()
+
+
+def test_the_deadline_holds_while_a_sitemap_s_addresses_are_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+    monkeypatch.setattr(sitemaps, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    checked: list[str] = []
+
+    def check(url: str) -> None:
+        checked.append(url)
+        if len(checked) > 1_000:
+            now[0] = 60.0  # past the deadline
+
+    elsewhere = urlset(*(f"http://other.test/{number}" for number in range(10_000)))
+
+    found = SiteReader(FromMemory(elsewhere, check)).list_pages("http://site.test/")  # type: ignore[arg-type]
+
+    assert len(checked) < 2_000
+    assert (found.pages, found.truncated) == ((), True)

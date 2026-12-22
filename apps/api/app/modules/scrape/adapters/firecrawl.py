@@ -45,6 +45,7 @@ FIRECRAWL_API = "https://api.firecrawl.dev"
 MAX_ANSWER_BYTES = 8_000_000  # the Markdown, the links and the metadata of one page, as JSON
 _MAX_RETRIES = 2
 _MAX_BACKOFF_SECONDS = 5.0
+_LINKS_LOOKED_AT = 20 * MAX_LINKS  # the page decides what its links are
 _UNAVAILABLE = "Firecrawl is not available just now. Try again later."
 _NOT_TEXT = "This address holds no web page: only HTML and text are read."
 # Not a secret: the system's source needs no seed, and a retry's spread has no use for a reproducible one.
@@ -232,7 +233,7 @@ def _first(value: object) -> str:
 def _links(value: object, base: str) -> tuple[Link, ...]:
     """The web addresses among Firecrawl's links, once each; it gives no text for them."""
     found: dict[str, None] = {}
-    for item in value if isinstance(value, list) else []:
+    for item in value[:_LINKS_LOOKED_AT] if isinstance(value, list) else []:
         if len(found) >= MAX_LINKS:
             break
         if isinstance(item, str) and (url := web_address(item, base)):

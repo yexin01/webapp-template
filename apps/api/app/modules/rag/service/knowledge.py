@@ -227,7 +227,13 @@ class KnowledgeService:
                 outcome = "succeeded" if allowed else "denied"
                 t.audit(
                     AuditEntry(
-                        ctx.user_id, ctx.org_id, KNOWLEDGE_DELETE.name, "document", str(document_id), outcome, request_id
+                        ctx.user_id,
+                        ctx.org_id,
+                        KNOWLEDGE_DELETE.name,
+                        "document",
+                        str(document_id),
+                        outcome,
+                        request_id,
                     )
                 )
         if not allowed:  # after the block, so that the audit entry commits
@@ -299,6 +305,8 @@ class KnowledgeService:
             if document is None:  # ingestion gave its content to another document meanwhile
                 if existing := self._held(t, ctx, new):
                     return existing, True
+                if new.file_id is not None:
+                    raise NotFoundError()  # the file was deleted while it was being added
                 raise ConflictError("The document could not be added. Try again.")
             t.record(DocumentAdded(document_id=document.id, step=document.step))
         return document, False

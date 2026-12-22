@@ -18,7 +18,7 @@ from app.kernel.errors import (
     RateLimitedError,
 )
 from app.modules.files.adapters.extractor import ChildProcessExtractor
-from app.modules.files.domain import Extraction
+from app.modules.files.domain import Extraction, FileStatus
 from app.modules.rag.domain import DocumentAdded, PassagesStored
 from app.modules.rag.service import ingestion
 from tests.conftest import Harness, superuser_query
@@ -273,7 +273,8 @@ def test_no_log_line_holds_the_words_of_a_document_or_a_query(
     assert document(h, "user_alice", document_id)["status"] == "ready"
     said = caplog.text.lower()
     assert "outbox_handler_retry" in said
-    assert "zeppelin" not in said and "flies at dawn" not in said
+    assert "zeppelin" not in said
+    assert "flies at dawn" not in said
 
 
 # -- Another embedding model, and documents nothing moves -----------------------------------------------------------
@@ -344,6 +345,23 @@ class Extractor:
             raise RuntimeError("the reader is busy")
         return self._extractor.extract(data, media_type)
 
+
+class TwoSheets:
+    """Reads every file as two long parts with labels of their own."""
+
+    def extract(self, data: bytes, media_type: str) -> Extraction:
+        parts = (("Sheet 1", "alpha " * 150 + "omega"), ("Sheet 2", "beta " * 150 + "gamma"))
+        return Extraction(FileStatus.READY, None, "text/plain", parts)
+
+
+def test_a_passage_across_two_parts_keeps_their_words_apart(make_harness: Callable[..., Harness]) -> None:
+    h = make_harness(file_extractor=TwoSheets())
+    added(add_file(h, "user_alice", upload(h, "user_alice", "book.txt", b"two sheets")))
+    drain(h)
+
+    [passage] = found(h, "user_alice", "omega beta")
+
+    assert "omega\n\nbeta" in passage
 
 def test_a_document_waits_for_a_file_that_is_being_read(make_harness: Callable[..., Harness]) -> None:
     h = make_harness(file_extractor=Extractor(failures=1))

@@ -172,6 +172,10 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     )
     headers = h.login("user_a")
     assert h.client.post("/api/v1/llm/check", headers=headers).status_code == 200  # pack:llm
+    # pack:scrape:start
+    page = {"url": "https://example.com/article"}
+    assert h.client.post("/api/v1/scrape", json=page, headers=headers).status_code == 200
+    # pack:scrape:end
     # The portal answers 409: no billing account yet.  # pack:stripe
     assert h.client.post("/api/v1/billing/portal", headers=headers).status_code == 409  # pack:stripe
     assert h.client.post("/api/v1/billing/sync", headers=headers).status_code == 200  # pack:stripe
@@ -187,6 +191,7 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     # The others counted under their own keys.
     assert {
         "llm",  # pack:llm
+        "scrape",  # pack:scrape
         "billing-sync",  # pack:stripe
         "diagnostics",
         "writes",
@@ -201,6 +206,12 @@ NOT_COUNTED = {
     ("POST", "/api/v1/billing/portal"): "its own limit: PORTAL_SESSIONS_PER_USER_PER_HOUR",  # pack:stripe
     ("POST", "/api/v1/billing/sync"): "its own limit: BILLING_SYNCS_PER_USER_PER_HOUR",  # pack:stripe
     ("POST", "/api/v1/llm/check"): "its own limit: LLM_CHECKS_PER_USER_PER_MINUTE",  # pack:llm
+    # pack:scrape:start
+    ("POST", "/api/v1/scrape"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
+    ("POST", "/api/v1/scrape/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
+    ("POST", "/api/v1/orgs/{org_id}/scrape"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
+    ("POST", "/api/v1/orgs/{org_id}/scrape/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
+    # pack:scrape:end
     ("POST", "/api/v1/diagnostics/integrations/{key}/check"): "its own limit: DIAGNOSTICS_RUNS_PER_USER_PER_MINUTE",
     ("POST", "/api/v1/webhooks/stripe"): "signature on the raw body, no user",  # pack:stripe
     ("POST", "/api/v1/webhooks/clerk"): "signature on the raw body, no user",
@@ -216,6 +227,10 @@ NOT_COUNTED = {
     ("POST", "/api/v1/orgs/{org_id}/rag/search"): "its own limit: RAG_SEARCHES_PER_USER_PER_MINUTE",
     ("POST", "/api/v1/rag/answer"): "its own limit: RAG_SEARCHES_PER_USER_PER_MINUTE, and the model's",
     ("POST", "/api/v1/orgs/{org_id}/rag/answer"): "its own limit: RAG_SEARCHES_PER_USER_PER_MINUTE, and the model's",
+    # pack:scrape:start
+    ("POST", "/api/v1/rag/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
+    ("POST", "/api/v1/orgs/{org_id}/rag/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
+    # pack:scrape:end
     # pack:rag:end
 }
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}

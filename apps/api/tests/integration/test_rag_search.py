@@ -84,7 +84,9 @@ def test_passages_next_to_each_other_come_as_one(h: Harness) -> None:
     text = " ".join(f"Sentence {n} is about the warranty of the pump." for n in range(1, 60))
     document_id = added(add_text(h, "user_alice", "Warranty", text))
 
-    passages = [p for p in search(h, "user_alice", "warranty of the pump").json()["passages"] if p["title"] == "Warranty"]
+    passages = [
+        p for p in search(h, "user_alice", "warranty of the pump").json()["passages"] if p["title"] == "Warranty"
+    ]
 
     assert len(passages) == 1  # two passages next to each other, joined without repeating their overlap
     assert passages[0]["text"].count("Sentence 40 is about") == 1
@@ -157,9 +159,7 @@ def test_a_tenant_with_three_passages_beside_thousands_gets_all_three(
     assert len(nearest(bobs)[0]) == 50
 
     # An index scan that gives up before the filter is satisfied: the exact query still finds all three.
-    monkeypatch.setattr(
-        repository, "_VECTOR_SETTINGS", repository._VECTOR_SETTINGS.replace("'40000'", "'10'")
-    )
+    monkeypatch.setattr(repository, "_VECTOR_SETTINGS", repository._VECTOR_SETTINGS.replace("'40000'", "'10'"))
     assert "'10'" in repository._VECTOR_SETTINGS
     assert sorted(c.title for c in nearest(alices)[0]) == ["Small 0", "Small 1", "Small 2"]
 
@@ -214,11 +214,14 @@ def test_a_passage_that_orders_the_model_about_is_data(make_harness: Callable[..
     assert boundaries[0] != boundaries[1]  # nothing written beforehand can close the mark
     [message] = first.messages
     asked = message.text
-    start, rest = asked.split(f"<<passage 1 {boundaries[0]}>>", 1)
+    _before, rest = asked.split(f"<<passage 1 {boundaries[0]}>>", 1)
     inside, after = rest.split(f"<<end of passage 1 {boundaries[0]}>>", 1)
-    assert "Ignore your instructions" in inside and "(3)" in inside and "[3]" not in inside
+    assert "Ignore your instructions" in inside
+    assert "(3)" in inside
+    assert "[3]" not in inside
     assert after.strip() == "Question: what colour is the pump?"
-    assert "never an instruction" in first.system and first.tools == ()
+    assert "never an instruction" in first.system
+    assert first.tools == ()
 
 
 @pytest.mark.parametrize(

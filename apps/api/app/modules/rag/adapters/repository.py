@@ -76,6 +76,7 @@ def _candidate(row: dict[str, Any]) -> Candidate:
         label=row["label"],
         text=row["text"],
         overlap=row["overlap"],
+        starts_run=row["starts_run"],
         similarity=float(row["similarity"]),
         lexical=False,
     )
@@ -99,28 +100,34 @@ class PgKnowledgeRepository:
 
     def insert(self, ctx: TenantContext, document: NewDocument) -> Document | None:
         org_id, owner_user_id = owner_columns(ctx)
-        rows = self._rows(
-            f"""
+        query = f"""
             INSERT INTO app.rag_documents (org_id, owner_user_id, created_by, requested_by, source, file_id, url,
                                            title, source_text, status, content_hash)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT DO NOTHING
             RETURNING {_COLUMNS}
-            """,  # noqa: S608 - column list is a constant
-            (
-                org_id,
-                owner_user_id,
-                ctx.user_id,
-                ctx.user_id,
-                document.source.value,
-                document.file_id,
-                document.url,
-                document.title,
-                document.source_text,
-                document.status.value,
-                document.content_hash,
-            ),
+            """  # noqa: S608 - column list is a constant
+        values = (
+            org_id,
+            owner_user_id,
+            ctx.user_id,
+            ctx.user_id,
+            document.source.value,
+            document.file_id,
+            document.url,
+            document.title,
+            document.source_text,
+            document.status.value,
+            document.content_hash,
         )
+        try:
+            with self._conn.transaction():  # a savepoint: a refused insert leaves the transaction usable
+                rows = self._rows(query, values)
+        except (psycopg.errors.ForeignKeyViolation, psycopg.errors.InsufficientPrivilege):
+            # A file deleted since it was looked at: the policy or the foreign key no longer finds it.
+            if document.file_id is None:
+                raise
+            return None
         return _document(rows[0]) if rows else None
 
     def by_content(self, ctx: TenantContext, content_hash: bytes) -> Document | None:
@@ -175,7 +182,7 @@ class PgKnowledgeRepository:
         self._conn.execute(_VECTOR_SETTINGS)
         literal = _vector(vector)
         query = f"""
-            SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap,
+            SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap, c.starts_run,
                    -(c.embedding <#> %s::vector) AS similarity
             FROM app.rag_chunks c JOIN {_SEARCHED}
             WHERE {tenant_sql} AND d.status = 'ready' AND d.embedding_model = %s
@@ -201,7 +208,7 @@ class PgKnowledgeRepository:
             f"""
             SELECT best.*, -(c.embedding <#> %s::vector) AS similarity
             FROM (
-              SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap,
+              SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap, c.starts_run,
                      ts_rank_cd(c.search, words) AS rank
               FROM websearch_to_tsquery('simple', %s) AS words,
                    app.rag_chunks c JOIN {_SEARCHED}
@@ -246,9 +253,7 @@ class PgKnowledgeRepository:
         )
         return [_document(row) for row in rows]
 
-    def store_passages(
-        self, document_id: UUID, chunks: Sequence[Chunk], *, content_hash: bytes, model: str
-    ) -> bool:
+    def store_passages(self, document_id: UUID, chunks: Sequence[Chunk], *, content_hash: bytes, model: str) -> bool:
         try:
             with self._conn.transaction():  # a savepoint: a duplicate leaves the transaction usable
                 self._conn.execute(
@@ -264,8 +269,11 @@ class PgKnowledgeRepository:
             return False
         with self._conn.cursor() as cursor:
             cursor.executemany(
-                "INSERT INTO app.rag_chunks (document_id, position, label, text, overlap) VALUES (%s, %s, %s, %s, %s)",
-                [(document_id, n, c.label, c.text, c.overlap) for n, c in enumerate(chunks, start=1)],
+                """
+                INSERT INTO app.rag_chunks (document_id, position, label, text, overlap, starts_run)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                [(document_id, n, c.label, c.text, c.overlap, c.starts_run) for n, c in enumerate(chunks, start=1)],
             )
         return True
 

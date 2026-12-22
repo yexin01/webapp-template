@@ -14,8 +14,11 @@ from app.modules.files.api import FileReady, FileService
 from app.modules.llm.api import EmbeddingService, LanguageModelService
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import DocumentAdded, PassagesStored
-from app.modules.rag.routes import build_model_router, build_router
-from app.modules.rag.routes import build_page_router  # pack:scrape
+from app.modules.rag.routes import (
+    build_model_router,
+    build_page_router,  # pack:scrape
+    build_router,
+)
 from app.modules.rag.service import Ingestion, KnowledgeLimits, KnowledgeService
 from app.modules.rag.settings import RagSettings
 from app.modules.rag.tools import build_model_tools  # pack:assistant
@@ -65,7 +68,7 @@ def build_rag(
         ),
     ]
     # pack:scrape:start
-    routers.append(build_page_router(service, auth, write_limit, OwnThreads(settings.rag_max_concurrent_pages)))
+    routers.append(build_page_router(service, auth, OwnThreads(settings.rag_max_concurrent_pages)))
     # pack:scrape:end
     contribution = Contribution(
         routers=routers,

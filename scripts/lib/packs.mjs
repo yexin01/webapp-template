@@ -276,6 +276,54 @@ export const PACKS = [
       /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b/i,
   }),
   pack({
+    name: "scrape",
+    aliases: ["scraping", "web-scraping"],
+    job: "Read a web page as Markdown",
+    provider: "The API's own fetcher, or Firecrawl",
+    keys: "SCRAPE_API_KEY (Firecrawl only)",
+    // The module and its adapters, the page /scrape, their tests and the feature's page. `public_http`, the one way to
+    // request an address somebody else named, and its tests are the kernel's: every app keeps them.
+    owns: [
+      "apps/api/app/modules/scrape/",
+      "apps/api/tests/unit/test_scrape_*.py",
+      "apps/api/tests/integration/test_scrape_routes.py",
+      "apps/web/src/features/scrape/",
+      "apps/web/src/app/scrape/",
+      "docs/features/scrape.md",
+    ],
+    // Every case runs with SCRAPE_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["SCRAPE_MODE"] }],
+    // Scraping by name, in any form of the word and in any name that starts with it (SCRAPE_MODE, ScrapeService,
+    // scrapePage), and the provider. Never a word that only ends like it (`skyscraper`) or plain `scrap`.
+    identifiers: /(?<![a-z])scrap(?:e|ing)|firecrawl/i,
+  }),
+  pack({
+    name: "rag",
+    aliases: ["knowledge", "knowledge-base"],
+    job: "A knowledge base: documents in, passages and cited answers out",
+    provider: "PostgreSQL with pgvector, and the llm pack's models",
+    keys: "None of its own (the llm pack's)",
+    requires: ["llm", "files"],
+    // The module (with its tool for the assistant), its tables and their tests, with the helpers they share; the page
+    // /knowledge and the feature's page.
+    owns: [
+      "apps/api/app/modules/rag/",
+      "apps/api/tests/rag_helpers.py",
+      "apps/api/tests/unit/test_rag_*.py",
+      "apps/api/tests/integration/test_rag_*.py",
+      "supabase/migrations/20261222000400_rag.sql",
+      "apps/web/src/features/knowledge/",
+      "apps/web/src/app/knowledge/",
+      "docs/features/rag.md",
+    ],
+    // The reindexing job's schedule, as the files pack has its sweep's.
+    edits: [{ file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/reindex-knowledge" } }],
+    // Its settings, module and classes, tables, permissions, events, routes, page, client calls, job and tool, and
+    // its requirements. Never "knowledge" alone, which is prose.
+    identifiers:
+      /(?<![A-Za-z0-9_])RAG_|(?<![A-Za-z0-9_])rag_(?:documents|chunks|helpers|reservations|searches|max|answer)|modules[./]rag\b|\b(?:KnowledgeService|KnowledgeLimits|RagSettings|RagModule|build_rag)\b|\bKNOWLEDGE_(?:READ|ADD|DELETE)\b|\bknowledge:(?:read|add|delete)\b|\brag\.(?:document_added|passages_stored|cut|embed|file_ready)\b|\/(?:v1|\{org_id\})\/rag\b|\breindex-knowledge\b|\bsearch_knowledge\b|\bRAG-0\d\b|\b(?:list|get|create|delete|retry)KnowledgeDocument|\b(?:addKnowledgePage|searchKnowledge|askKnowledge|KnowledgePanel)\b|(?:features|app)\/knowledge\b|["'`]\/knowledge\b/i,
+  }),
+  pack({
     name: "mcp",
     aliases: ["agents"],
     job: "Read-only access for AI agents",
