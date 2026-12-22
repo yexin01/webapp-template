@@ -106,7 +106,7 @@ def check(root: Path, guide: str, without: dict[str, str]) -> list[str]:
                 problems.append(f"{path} does not exist")
     listed = {path for heading in FOLDERS for path in own[heading] + brought[heading]}
     problems += python_problems(root, own, brought, listed) + web_problems(root, own, brought, listed)
-    return problems + wiring_problems(root, guide, listed)
+    return problems + rename_problems(root, listed) + wiring_problems(root, guide, listed)
 
 
 # -- Python ----------------------------------------------------------------------------------------------------------
@@ -188,6 +188,36 @@ def file_problems(
             if DISTRIBUTIONS.get(top, top.replace("_", "-")) not in packages:
                 problems.add(f"{path} imports {top}: the list names no package for it")
     return problems, used
+
+
+def path_segments(tree: ast.AST) -> Iterator[ast.expr]:
+    """The arguments a path is put together from: around ``/``, and given to ``Path``, ``joinpath`` or ``join``."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            yield from (node.left, node.right)
+        elif isinstance(node, ast.Call) and dotted(node.func).split(".")[-1] in ("Path", "joinpath", "join"):
+            yield from node.args
+
+
+def rename_problems(root: Path, listed: set[str]) -> list[str]:
+    """A copy may give the package ``app`` another name (the index, "Take a feature"). The command there rewrites
+    ``app.kernel`` and ``app.modules``: a listed file must not name the package in another way, as the bare prefix
+    ``app.``, as a path or as a part of one. A test that filtered by ``app.`` would then pass whatever was logged."""
+    problems = []
+    for path in sorted(listed):
+        if not (path.startswith("apps/api/") and path.endswith(".py") and (root / path).is_file()):
+            continue
+        parsed = ast.parse((root / path).read_text(encoding="utf-8"))
+        segments = {id(node) for node in path_segments(parsed)}
+        for node in ast.walk(parsed):
+            if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or re.search(r"\s", node.value):
+                continue
+            value = node.value
+            a_path = value.startswith("app/") or "/app/" in value or (value == "app" and id(node) in segments)
+            if a_path or value == "app.":
+                said = "names the package where the rename of a copy would miss it"
+                problems.append((path, node.lineno, f"{path}:{node.lineno}: {value!r} {said}"))
+    return [problem for _, _, problem in sorted(problems)]
 
 
 def dotted(node: ast.expr) -> str:

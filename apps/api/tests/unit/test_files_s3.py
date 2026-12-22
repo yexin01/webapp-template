@@ -367,7 +367,9 @@ def test_the_stores_errors_become_the_kernels_without_keys_or_addresses(
     stub.faults.append(fault)
     with caplog.at_level(logging.DEBUG), pytest.raises(error) as raised:
         store(stub).read(KEY, limit=100)
-    logged = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records if r.name.startswith("app."))
+    # By the adapter's own name, which a copy that renames the package keeps right.
+    logged = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records if r.name == S3FileStore.__module__)
+    assert logged, "the refusal is logged: without a record the lines below would hold of anything"
     for secret in (KEY, stub.url, "secret content", SECRET_KEY, "X-Amz-Signature"):
         assert secret not in logged
         assert secret not in str(raised.value)

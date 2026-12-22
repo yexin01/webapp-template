@@ -428,3 +428,29 @@ def test_only_what_is_to_be_written_is_read(tmp_path: Path) -> None:
     outside = "\n```python\nnothing_at_all()\n```\n\n## In the UI\n\n`api.nothing()`\n"
 
     assert wired(tmp_path, "`Clock().now()`", outside=outside) == []
+
+
+# -- The rename of a copy -------------------------------------------------------------------------------------------
+
+
+def test_a_listed_file_that_names_the_package_where_a_rename_would_miss_it(tmp_path: Path) -> None:
+    """A copy may give the package ``app`` another name (the index, "Take a feature"): the command rewrites
+    ``app.kernel`` and ``app.modules``, and nothing else."""
+    source = '''"""See app/a.py, and app. That is all."""
+PREFIX = "app."
+FOLDER = "app/kernel/errors.py"
+WHOLE = f"{__file__}/app/modules"
+JOINED = Path(__file__).parent / "app" / "modules"
+RENAMED = ("app.kernel.errors", "-m", "app.modules.a")
+SQL = "SELECT app.ctx_user_id() FROM app.users"
+OTHER = ("app", "an app", "webapp.", "myapp/x")
+'''
+    files = {"apps/api/app/a.py": "from pathlib import Path\n" + source}
+    root = tree(tmp_path, listed("files", "apps/api/app/__init__.py", "apps/api/app/a.py"), files)
+    said = "names the package where the rename of a copy would miss it"
+    assert check(root, "pack.md", {}) == [
+        f"apps/api/app/a.py:3: 'app.' {said}",
+        f"apps/api/app/a.py:4: 'app/kernel/errors.py' {said}",
+        f"apps/api/app/a.py:5: '/app/modules' {said}",
+        f"apps/api/app/a.py:6: 'app' {said}",
+    ]
