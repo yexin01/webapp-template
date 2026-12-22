@@ -49,6 +49,7 @@ Rules for reading this record:
 1. `docs/features/README.md` is the entry: one row per feature, and the three ways to take one (a new app, an app made from the template, any other codebase). `docs/features/<pack>.md` has the same headings for every feature, "Take it elsewhere" and "Edge cases handled" among them.
 2. The root `llms.txt` points an agent that opens the repository to that entry. It belongs to the template and does not go into an app.
 3. The index of features is part of every app, with one row per pack kept.
+4. What a guide says to copy into another codebase is one fenced block of a fixed form, not prose, and `apps/api/tests/unit/test_feature_guides.py` holds it: the files exist, they import only each other, the standard library and the named packages, the ranges are the project's, and the listed tests need nothing the block does not bring. What the files cannot be used without and import nothing of (a router, settings, a migration) is in a table under the block, with the interface each needs. `pnpm pack:show` lists the same kind of thing for a whole pack: the packages its files import that the project already has.
 
 ## F4 — Providers: plain HTTP behind ports, and no agent framework
 
