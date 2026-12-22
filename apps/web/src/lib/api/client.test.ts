@@ -160,13 +160,13 @@ describe("api client", () => {
     await client.unreadNotifications();
     await client.markNotificationRead("n/1");
     await client.markAllNotificationsRead("n2");
-    await client.setNotificationPreference("billing.plan_changed", false);
+    await client.setNotificationPreference("tests.happened", false);
     expect(requestedUrls).toEqual([
       "/api/v1/notifications?limit=20&cursor=c%20u",
       "/api/v1/notifications?limit=1",
       "/api/v1/notifications/n%2F1/read",
       "/api/v1/notifications/read-all",
-      "/api/v1/notifications/preferences/billing.plan_changed",
+      "/api/v1/notifications/preferences/tests.happened",
     ]);
     expect(sentRequest(fetchMock, 2).method).toBe("POST");
     expect(await sentRequest(fetchMock, 3).text()).toBe(JSON.stringify({ up_to: "n2" }));

@@ -31,7 +31,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "mcp", "assistant"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "mcp", "assistant", "notifications"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -73,6 +73,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["llm", [], "LLM connectivity check", "Anthropic or OpenAI"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
+      ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -86,6 +87,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "LLM_PROVIDER, LLM_API_KEY",
       "MCP_ENABLED (Clerk OAuth, no new account)",
       "None of its own (the llm pack's)",
+      "None",
       "",
     ],
   );
@@ -276,6 +278,44 @@ test("assistant's identifiers match its module, settings and tools, and never th
     "the models and tools a provider lists",
   ]) {
     assert.doesNotMatch(miss, assistant, miss);
+  }
+});
+
+test("notifications' identifiers match its module, routes, tables and names, and never the port that every app keeps", () => {
+  const notifications = PACKS.find((p) => p.name === "notifications").identifiers;
+  for (const hit of [
+    "from app.modules.notifications.module import NotificationsModule, build_notifications",
+    'import { NotificationBell, NotificationsPanel } from "@/features/notifications";',
+    '{ href: "/notifications", label: "Notifications" },',
+    "const answer = await api.listNotifications(null);",
+    "api.unreadNotifications.mockResolvedValue(count);",
+    "await client.markNotificationRead(id);",
+    "await client.markAllNotificationsRead(upTo);",
+    "await client.setNotificationPreference(kind, false);",
+    'Schemas["NotificationPage"]',
+    'sweep("GET", f"{api}/notifications", 200)',
+    "CREATE TABLE app.notifications (",
+    "SELECT * FROM app.notification_preferences",
+    '"prune-notifications",',
+    "uv run pytest tests/integration/test_notifications_rls.py",
+    "--selection no-notifications",
+    "[the guide](docs/features/notifications.md)",
+    "the `notifications` pack",
+  ]) {
+    assert.match(hit, notifications, hit);
+  }
+  for (const miss of [
+    "kernel.notifier.notify(Notice(user_id=user, kind=kind, title=title, key=key))",
+    "class NoopNotifier:",
+    "notice_kinds=[NoticeKind('billing.plan_changed', 'Changes of your plan')]",
+    'Subscription(ProjectCreated, "notifications.welcome", service.on_project_created)',
+    'KNOWN_NOTIFICATIONS = frozenset({"notifications/initialized", "notifications/cancelled"})',
+    "if message.is_notification:",
+    "a JSON-RPC request, or a notification when it has no id",
+    "answers a correctly signed Thin notification with 400",
+    "Chromium reports this benign layout notification as an uncaught error.",
+  ]) {
+    assert.doesNotMatch(miss, notifications, miss);
   }
 });
 

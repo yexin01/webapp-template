@@ -55,7 +55,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue(
       listing([
-        item("n2", "Second", { body: "More about it.", link: "/billing" }),
+        item("n2", "Second", { body: "More about it.", link: "/dashboard" }),
         item("n1", "First", { read_at: "2026-12-01T11:00:00Z" }),
       ]),
     );
@@ -97,7 +97,7 @@ describe("notifications list", () => {
   it("shows each one, newest first, with what it says, when, and where it leads", async () => {
     await show();
     expect(screen.getByRole("heading", { name: "Notifications", level: 1 })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Second" })).toHaveAttribute("href", "/billing");
+    expect(screen.getByRole("link", { name: "Second" })).toHaveAttribute("href", "/dashboard");
     expect(within(row("Second")).getByText("More about it.")).toBeInTheDocument();
     expect(row("Second").querySelector("time")).toHaveAttribute("datetime", "2026-12-01T10:00:00Z");
     expect(isUnread("Second")).toBe(true);
@@ -182,7 +182,9 @@ describe("marking as read", () => {
     expect(announced()).toContain("Marked as read.");
   });
 
-  it("marks one as read when its link is followed", async () => {
+  // A notice can outlive the page it leads to: the browser then shows the app's not-found page, and the notice is
+  // read like any other.
+  it("marks one as read when its link is followed, without asking whether the page is still there", async () => {
     await show();
     stayOnThisPage();
     await userEvent.click(screen.getByRole("link", { name: "Second" }));
