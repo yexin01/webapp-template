@@ -159,7 +159,7 @@ An answer is one request that stays open while it is written, for up to `ASSISTA
 |---|---|---|---|---|
 | `FILES_MODE` | api, web | config, baked | `disabled` or `sandbox` | `disabled` or `live` |
 | `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET` | api | config | With `sandbox` | With `live` |
-| `FILES_S3_REGION` | api | config | Optional | Optional |
+| `FILES_S3_REGION` | api | config | With `sandbox`: the store's region, which AWS and Supabase need (`auto`, the default, is R2's) | With `live`: the same |
 | `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` | api | secret | With `sandbox` | With `live` |
 | `NEXT_PUBLIC_FILES_ORIGIN` | web | public, baked | With `sandbox` | With `live` |
 
