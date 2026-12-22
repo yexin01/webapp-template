@@ -14,6 +14,10 @@ Two declarations keep text from outside from steering what the assistant does:
   wrote or an earlier result contained.
 
 Tools only read. One that changes something needs the user's confirmation, which the assistant does not have.
+
+A tool's result never repeats an argument, in the message of an error either: "Nothing was found.", never "Nothing was
+found for <query>.". What a result contains, the assistant may let the model open, so an argument that came back would
+teach it an address the model composed (AST-05, T-29). ``tests/model_tool_rules.py`` checks a tool for it.
 """
 
 from __future__ import annotations

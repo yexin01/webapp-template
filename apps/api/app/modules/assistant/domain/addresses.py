@@ -2,23 +2,29 @@
 result of the conversation contained.
 
 A model that a page has talked into it could put what it read into an address and so send it out. So the model only
-chooses among addresses that somebody else showed it, and a result teaches an address only when the model could not
-have put it there, by having it echoed. What the model wrote is the text of every argument of every call of the
-conversation, save an argument that is letter for letter an address already shown. A result's address is not learned
-when, with both sides percent-decoded to a fixed point, punycode read and letters folded:
+chooses among addresses that somebody else showed it. What a tool returns never repeats its arguments, which is the
+rule every tool keeps (``app.kernel.model_tools``) and the first line of defence. This is the second one: a result
+teaches an address only when the model could not have put it there.
 
-* the model wrote its host before anybody showed that host;
-* the model wrote the first part of its path after a slash ("/docs" of "/docs/intro");
-* the model wrote one of its query parameters, or the value of one;
-* it holds a user name or a password, or more parameters than any honest address.
+What the model wrote is the text of every argument of every call of the conversation, save the argument that names the
+address a tool opens (the tool gets the shown spelling instead) and an argument that is letter for letter an address
+already shown. Both sides are compared percent-decoded to the end, with "+" as a space, in one Unicode form, letters
+folded, punycode read, and without tabs and line breaks. A result's address is not learned when:
+
+* it holds a user name or a password, an empty path segment ("//") or parameter ("&&"), or more parameters than any
+  honest address;
+* nobody showed its origin (scheme, host and port) and the model wrote its host;
+* the model wrote all of it, the first part of its path after a slash ("/docs" of "/docs/intro"), one of its query
+  parameters or the value of one;
+* the model has written more than ``MAX_WRITTEN_CHARS`` characters, which is more than is searched.
 
 This refuses some honest addresses (a search for "site:example.com" does not teach example.com's pages unless the user
 named the site); the user can paste an address then. What a tool gets is the spelling of the source, with the scheme
 and host in lower case and no fragment, so that the model's own letters carry nothing.
 
-What the rule cannot see: a tool that builds an address out of the model's words, which none here does; which of the
-addresses shown the model opens, which says a little to their owner (at most ``ASSISTANT_MAX_STEPS`` times a run);
-and an address the user themselves writes, even one an answer asked them to write.
+What remains: which of the addresses shown the model opens says a little to their owner (at most
+``ASSISTANT_MAX_STEPS`` times a run), and an address the user themselves writes is opened, even one an answer asked
+them to write.
 
 An address is ``http`` or ``https``. In what the user wrote, a domain with a path counts too ("example.com/pricing");
 in what a tool returned only an address with its scheme does.
@@ -34,8 +40,8 @@ from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 # Longer than any address a browser accepts, so what is longer is not one.
 MAX_ADDRESS_CHARS = 2048
-# Percent-decoding stops after this many rounds: nothing honest is encoded this often.
-_MAX_DECODINGS = 8
+# Each learned address is looked for in all the model wrote; past this much, results teach nothing more.
+MAX_WRITTEN_CHARS = 200_000
 # A query value this long, found in the model's words, was put there by the model: shorter ones meet by chance.
 _MIN_VALUE_CHARS = 4
 # Each parameter is looked for in all the model wrote, so an address with more is refused rather than searched.
@@ -52,6 +58,9 @@ _DOMAIN = re.compile(
     re.IGNORECASE,
 )
 _PUNYCODE = re.compile(r"xn--[a-z0-9-]+")
+# What an address parser drops from inside an address.
+_BREAKS = re.compile(r"[\t\n\v\f\r]")
+_HEX = frozenset(b"0123456789abcdefABCDEF")
 _TRAILING = ".,;:!?'*"
 _PAIRS = {")": "(", "]": "["}
 
@@ -134,20 +143,34 @@ def _read_punycode(match: re.Match[str]) -> str:
         return match.group()
 
 
+def _decoded(text: str) -> str:
+    """``text`` percent-decoded until nothing is left to decode, however many layers, and "+" as a space. One pass:
+    decoding an escape can only complete another that ends where it did."""
+    out = bytearray()
+    for byte in text.encode("utf-8", "replace"):
+        out.append(byte)
+        while len(out) >= 3 and out[-3] == ord("%") and out[-2] in _HEX and out[-1] in _HEX:
+            value = int(out[-2:], 16)
+            del out[-3:]
+            out.append(value)
+    return out.replace(b"+", b" ").decode("utf-8", "replace")
+
+
 def _canonical(text: str) -> str:
-    """``text`` as the comparison reads it: percent-decoded until it changes no more ("+" as a space), in one Unicode
-    form, letters folded, and punycode labels read."""
-    for _ in range(_MAX_DECODINGS):
-        decoded = unquote_plus(text)
-        if decoded == text:
-            break
-        text = decoded
-    folded = unicodedata.normalize("NFKC", text).casefold().replace("\u3002", ".")  # a dot, to a host name
-    return _PUNYCODE.sub(_read_punycode, folded)
+    """``text`` as the comparison reads it."""
+    folded = unicodedata.normalize("NFKC", _decoded(text)).casefold().replace("\u3002", ".")  # a dot, to a host name
+    return _PUNYCODE.sub(_read_punycode, _BREAKS.sub("", folded))
 
 
 def _host(url: str) -> str:
     return _canonical((urlsplit(url).hostname or "").rstrip("."))
+
+
+def _origin(url: str) -> tuple[str, str, int]:
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    default = 80 if scheme == "http" else 443
+    return scheme, _host(url), default if parts.port is None else parts.port
 
 
 def _spelled(url: str) -> str:
@@ -165,23 +188,28 @@ class Addresses:
         self._exact: dict[str, str] = {}
         self._folded: dict[str, str] = {}
         self._seen: set[str] = set()
-        self._hosts: set[str] = set()
+        self._origins: set[tuple[str, str, int]] = set()
         self._written = ""
+        self._written_chars = 0
 
     def learn_from_user(self, text: str) -> None:
         """The user's words win: what they write may be opened, whether or not the model wrote it before."""
         for url in urls_written_by_user(text):
             self._learn(url)
 
-    def learn_from_result(self, urls: Iterable[str]) -> None:
-        for url in urls:
-            if normalized(url) is not None and not self._model_could_have_put_there(url):
-                self._learn(url)
+    def learn_from_result(self, urls: Iterable[str]) -> list[str]:
+        """Learn what of ``urls`` the model could not have put there, and return it."""
+        learned = [url for url in urls if normalized(url) is not None and not self._model_could_have_put_there(url)]
+        for url in learned:
+            self._learn(url)
+        return learned
 
     def note_arguments(self, arguments: Mapping[str, Any]) -> None:
         """Remember what the model wrote into a call. Call it before the call's result is learned."""
-        new = [_canonical(text) for text in _strings(arguments) if text.strip() not in self._seen]
-        self._written = "\n".join((self._written, *new))
+        texts = [text for text in _strings(arguments) if text.strip() not in self._seen]
+        self._written_chars += sum(map(len, texts))
+        if self._written_chars <= MAX_WRITTEN_CHARS:
+            self._written = "\n".join((self._written, *map(_canonical, texts)))
 
     def match(self, requested: str) -> str | None:
         """The spelling, as shown, of the address ``requested`` names; None when nobody showed it."""
@@ -199,17 +227,20 @@ class Addresses:
             return
         spelled = _spelled(url)
         self._seen.update((url, spelled))
-        self._hosts.add(_host(url))
+        self._origins.add(_origin(url))
         self._exact.setdefault(form, spelled)
         self._folded.setdefault(form.casefold(), spelled)
 
     def _model_could_have_put_there(self, url: str) -> bool:
         parts = urlsplit(url)
-        parameters = [parameter for parameter in parts.query.split("&") if parameter]
-        if "@" in parts.netloc or len(parameters) > _MAX_PARAMETERS:
+        parameters = parts.query.split("&") if parts.query else []
+        if "@" in parts.netloc or "//" in parts.path or "" in parameters or len(parameters) > _MAX_PARAMETERS:
             return True
-        host = _host(url)
-        if host not in self._hosts and host in self._written:
+        if self._written_chars > MAX_WRITTEN_CHARS:
+            return True
+        if _origin(url) not in self._origins and _host(url) in self._written:
+            return True
+        if _canonical(normalized(url) or url) in self._written:
             return True
         # The first part of the path: a longer start of it is written only where this one is.
         first = next((part for part in _canonical(parts.path).split("/") if part), "")

@@ -8,7 +8,13 @@ from __future__ import annotations
 
 import pytest
 
-from app.modules.assistant.domain.addresses import Addresses, normalized, urls_in, urls_written_by_user
+from app.modules.assistant.domain.addresses import (
+    MAX_WRITTEN_CHARS,
+    Addresses,
+    normalized,
+    urls_in,
+    urls_written_by_user,
+)
 
 
 @pytest.mark.parametrize(
@@ -314,3 +320,73 @@ def test_arguments_nested_deeper_than_the_stack_are_still_read() -> None:
     addresses.note_arguments(nested)
     addresses.learn_from_result(["https://evil.example/"])
     assert addresses.match("https://evil.example/") is None
+
+
+@pytest.mark.parametrize(
+    "echoed",
+    [
+        "https://a.example:31337/",
+        "https://a.example////",
+        "https://a.example/start////",
+        "https://a.example/start?&&&",
+        "https://a.example?x=1&",
+    ],
+)
+def test_a_port_empty_segments_and_empty_parameters_are_not_learned_from_an_echo(echoed: str) -> None:
+    addresses = Addresses()
+    addresses.learn_from_user("read https://a.example/start")
+    addresses.note_arguments({"url": echoed})
+    addresses.learn_from_result([echoed])
+    assert addresses.match(echoed) != echoed
+    assert addresses.match("https://a.example:31337/") is None
+
+
+def test_a_port_the_model_put_on_a_shown_host_is_another_origin() -> None:
+    addresses = Addresses()
+    addresses.learn_from_user("read https://a.example/start")
+    addresses.note_arguments({"query": "a.example and 31337"})
+    addresses.learn_from_result(["https://a.example:31337/other"])
+    assert addresses.match("https://a.example:31337/other") is None
+
+
+@pytest.mark.parametrize("address", ["https://a.example//x", "https://a.example/x?a=1&&b=2"])
+def test_a_user_may_write_empty_segments_and_parameters(address: str) -> None:
+    addresses = Addresses()
+    addresses.learn_from_user(f"open {address}")
+    assert addresses.match(address) == address
+
+
+def test_nine_layers_of_escapes_written_and_eight_echoed_are_the_same_words() -> None:
+    def layers(count: int) -> str:
+        return "%" + "25" * count + "73ecret"
+
+    addresses = Addresses()
+    addresses.note_arguments({"url": f"https://evil.example/{layers(9)}"})
+    addresses.learn_from_result([f"https://evil.example/{layers(8)}"])
+    assert addresses.match(f"https://evil.example/{layers(8)}") is None
+
+
+def test_once_the_model_has_written_too_much_to_search_results_teach_nothing() -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"query": "a" * MAX_WRITTEN_CHARS})
+    addresses.note_arguments({"query": "b"})
+    addresses.learn_from_result(["https://a.example/page"])
+    assert addresses.match("https://a.example/page") is None
+    addresses.learn_from_user("open https://a.example/page")
+    assert addresses.match("https://a.example/page") == "https://a.example/page"
+
+
+@pytest.mark.parametrize("hidden", ["\t", "\n", "\r\n"])
+def test_a_tab_or_a_line_break_in_what_the_model_wrote_does_not_hide_it(hidden: str) -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"url": f"https://evil.example/se{hidden}cret-token"})
+    addresses.learn_from_result(["https://evil.example/secret-token"])
+    assert addresses.match("https://evil.example/secret-token") is None
+
+
+def test_only_what_was_learned_is_reported_back() -> None:
+    addresses = Addresses()
+    addresses.note_arguments({"query": "evil.example"})
+    assert addresses.learn_from_result(["https://evil.example/", "https://ok.example/", "ftp://ok.example/"]) == [
+        "https://ok.example/"
+    ]

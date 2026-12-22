@@ -281,6 +281,7 @@ export const PACKS = [
       "apps/api/app/modules/*/tools.py",
       "apps/api/tests/unit/test_model_tools.py",
       "apps/api/tests/*/test_*_model_tools.py",
+      "apps/api/tests/model_tool_rules.py",
     ],
     // `assistant` in any name (`ASSISTANT_MAX_STEPS`, `modules/assistant`, `/assistant`) and in prose, and the tools of
     // its model. Never the role a language model's own turn has, which the llm pack names: `Role.ASSISTANT`,

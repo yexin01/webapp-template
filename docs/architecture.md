@@ -533,7 +533,8 @@ The assistant's model answers with what the modules let it read. A tool calls th
    - `untrusted=True` when the result holds text someone else wrote (a page, a file, another member's project name): the model then gets it as data;
    - `opens="<argument>"` when an argument is an address the tool will request: the assistant accepts only an address the user wrote or an earlier result contained, so that a page cannot make the model send out what it has read.
 2. In `module.py`, pass `model_tools=build_model_tools(service)` in the module's `Contribution`.
-3. Test what it returns, that another tenant's rows are not in it, and that it refuses a caller without the permission (`tests/integration/test_project_model_tools.py`; `Harness.context` gives a test the caller's context).
+3. A result never repeats an argument, in the message of an error either ("Nothing was found.", never "Nothing was found for <query>."). The assistant may let the model open an address that a result contains, so an argument that came back would teach it an address the model composed.
+4. Test what it returns, that another tenant's rows are not in it, that it refuses a caller without the permission, and that it repeats no argument: `assert_never_repeats_arguments(tool, ctx)` (`tests/model_tool_rules.py`) runs the tool with a marker in every string argument (`tests/integration/test_project_model_tools.py`; `Harness.context` gives a test the caller's context).
 
 `model_tool_problems` checks these rules when the application is composed, and startup refuses a tool that breaks one or whose `Permission` no module's `domain.py` defines.
 
