@@ -133,6 +133,20 @@ def test_lists_keep_their_order_and_nesting() -> None:
     assert markdown(body) == "- One\n- Two\n  - Inner\n\n3. C\n4. D"
 
 
+@pytest.mark.parametrize(
+    "start",
+    ["\u00b2", "\u0663", "1" * 5_000, "12345678", "-2", "2.5"],
+    ids=["a superscript", "a digit of another script", "5000 digits", "8 digits", "negative", "a fraction"],
+)
+def test_a_list_start_that_is_no_small_number_counts_as_none(start: str) -> None:
+    """SCR-02: a site writes the attribute, and `int` refuses some of what `isdigit` accepts."""
+    assert markdown(f"<ol start='{start}'><li>a</li><li>b</li></ol>") == "1. a\n2. b"
+
+
+def test_a_list_start_of_seven_digits_counts() -> None:
+    assert markdown("<ol start=' 1234567 '><li>a</li></ol>") == "1234567. a"
+
+
 def test_unclosed_list_items_and_paragraphs_do_not_nest() -> None:
     assert markdown("<ul><li>a<li>b<li>c</ul><p>x<p>y") == "- a\n- b\n- c\n\nx\n\ny"
 

@@ -282,6 +282,17 @@ def test_what_was_read_before_a_sitemap_broke_off_counts() -> None:
     assert _locations(whole[: whole.index(b"http://site.test/2")]) == (["http://site.test/1"], [])
 
 
+@pytest.mark.parametrize("encoding", ["Shift_JIS", "utf-32", "no-such-encoding"])
+def test_a_sitemap_in_an_encoding_the_parser_cannot_use_is_no_sitemap(encoding: str) -> None:
+    """SCR-06: a site decides what its sitemap declares, and none of it may turn a listing into a server error."""
+    address = "<url><loc>http://site.test/x</loc></url>"
+    document = f'<?xml version="1.0" encoding="{encoding}"?><urlset xmlns="{NS}">{address}</urlset>'.encode()
+
+    found = listed({"/sitemap.xml": document})
+
+    assert (found.source, found.pages) == (PageSource.LINKS, ("http://site.test/a", "http://site.test/b"))
+
+
 def test_very_deep_and_very_long_content_is_bounded() -> None:
     deep = b"<urlset>" + b"<x>" * 200_000
     long = b"<urlset><url><loc>http://site.test/" + b"a" * 100_000 + b"</loc></url></urlset>"

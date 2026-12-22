@@ -542,7 +542,8 @@ class _Writer:
     def _list(self, node: _Node, marks: int, within_content: bool) -> list[str]:
         ordered = node.tag == "ol"
         start = node.attrs.get("start", "").strip()
-        number = min(int(start), 1_000_000) if start.isdigit() else 1
+        # The site writes it, and ``int`` refuses some of what ``isdigit`` accepts: a superscript, 5,000 digits.
+        number = int(start) if len(start) <= 7 and start.isascii() and start.isdigit() else 1
         items: list[str] = []
         for child in node.children:
             if self._full():
