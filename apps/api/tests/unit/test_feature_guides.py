@@ -38,7 +38,6 @@ WITHOUT_BLOCK = {
     "files.md": "not written yet",
     "outgoing-webhooks.md": "comes after its branch is merged",
     "rag.md": "comes after its branch is merged",
-    "scrape.md": "not written yet",
 }
 
 
