@@ -256,31 +256,39 @@ class PgKernelStore:
     # -- Outbox -----------------------------------------------------------------
 
     def claim_outbox(
-        self, *, limit: int, now: datetime, lease_seconds: int, max_attempts: int, ids: Sequence[UUID] | None
+        self,
+        *,
+        limit: int,
+        now: datetime,
+        lease_seconds: int,
+        max_attempts: int,
+        ids: Sequence[UUID] | None,
+        untried_since: datetime | None = None,
     ) -> list[StoredEvent]:
         """Lease up to ``limit`` pending, due events with attempts left, and return them in the order claimed.
 
         The events no worker has tried yet come first, then the retries, each kind in the order it fell due (ARCH-15;
         decided by the owner on 2026-12-16): no retry, not even one of an event that keeps killing its worker, holds
         back a first attempt. Among the retries the due time decides, so such an event still holds back the retries
-        due after it. ``outbox_claim_order_idx`` (migration 20261216000300) has this order.
+        due after it. ``outbox_claim_order_idx`` (migration 20261216000300) has this order. With ``untried_since``,
+        only the first kind is claimed, and of it only what fell due by then.
 
         A leased event is never re-leased here, even after its lease expired:
         ``expired_outbox_leases`` first turns it back into a retry (or a dead
         event), so the attempt limit holds.
         """
-        # ``(attempts > 0) IN (false, true)`` holds for every row. It names both values of the index's first column,
-        # so PostgreSQL 17 reads each of the index's two parts from its start and stops at the first event not yet
-        # due: a claim that finds nothing due reads a few index pages instead of every pending event
-        # (tests/integration/test_outbox_claim_order.py).
+        # ``retried`` names the values of the index's first column, ``attempts > 0``: both of them, which every row
+        # satisfies, or false alone. So PostgreSQL 17 reads each part of the index it needs from its start and stops
+        # at the first event not yet due: a claim that finds nothing due reads a few index pages instead of every
+        # pending event (tests/integration/test_outbox_claim_order.py).
         rows = self._all(
             """
             UPDATE app.outbox o
             SET status = 'processing', attempts = o.attempts + 1, locked_until = %(lease_end)s
             WHERE o.id IN (
               SELECT id FROM app.outbox
-              WHERE status = 'pending' AND (attempts > 0) IN (false, true)
-                AND available_at <= %(now)s AND attempts < %(max_attempts)s
+              WHERE status = 'pending' AND (attempts > 0) = ANY(%(retried)s::boolean[])
+                AND available_at <= %(due_by)s AND attempts < %(max_attempts)s
                 AND (%(ids)s::uuid[] IS NULL OR id = ANY(%(ids)s::uuid[]))
               ORDER BY attempts > 0, available_at, id
               LIMIT %(limit)s
@@ -290,9 +298,10 @@ class PgKernelStore:
             """,
             {
                 "lease_end": now + timedelta(seconds=lease_seconds),
-                "now": now,
+                "due_by": now if untried_since is None else untried_since,
                 "max_attempts": max_attempts,
                 "ids": list(ids) if ids is not None else None,
+                "retried": [False, True] if untried_since is None else [False],
                 "limit": limit,
             },
         )
