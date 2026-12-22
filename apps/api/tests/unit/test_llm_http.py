@@ -11,11 +11,14 @@ import logging
 import socket
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from email.utils import formatdate
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
+from pydantic import BaseModel
 
 from app.kernel.errors import (
     BudgetExceededError,
@@ -32,6 +35,7 @@ from app.modules.llm.adapters.http import (
     ServerSentEvent,
     server_sent_events,
 )
+from app.modules.llm.api import Caller, LanguageModelService
 from app.modules.llm.domain import (
     ChatRequest,
     Completed,
@@ -494,6 +498,66 @@ class TestTheDeadline:
             with pytest.raises(DependencyUnavailableError):
                 model.complete(ChatRequest(messages=HELLO.messages, temperature=0.2))
         assert len(sends) == 1
+
+    @pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+    @pytest.mark.parametrize(
+        ("configured", "given"),
+        [(30.0, 0.3), (0.3, 30.0), (0.3, None)],
+        ids=["the caller's", "the configured one caps a longer one", "left out"],
+    )
+    def test_a_call_ends_at_the_shorter_of_the_two_limits(
+        self, stream: bool, configured: float, given: float | None
+    ) -> None:
+        def late(_request: Recorded) -> Reply:
+            time.sleep(3)
+            return ANTHROPIC.reply(Answer(text="Hi."), stream=stream)
+
+        request = replace(HELLO, timeout_seconds=given)
+        with provider_stub(late) as stub:
+            model = ANTHROPIC.model(stub.url, answer_timeout_seconds=configured)
+            started = time.monotonic()
+            with pytest.raises(DependencyUnavailableError):
+                list(model.stream(request)) if stream else model.complete(request)
+            assert time.monotonic() - started < 2.5
+        assert len(stub.requests) == 1
+
+    @pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+    @pytest.mark.parametrize("given", [0, -1.0, float("-inf")])
+    def test_a_call_with_no_time_left_is_not_sent(self, stream: bool, given: float) -> None:
+        with provider_stub(GOOD) as stub:
+            model = ANTHROPIC.model(stub.url)
+            with pytest.raises(DependencyUnavailableError):
+                model.stream(replace(HELLO, timeout_seconds=given)) if stream else model.complete(
+                    replace(HELLO, timeout_seconds=given)
+                )
+        assert stub.requests == []
+
+    def test_a_wait_that_does_not_fit_the_callers_time_is_not_waited(self) -> None:
+        busy = Reply(status=429, headers={"retry-after": "5"}, body={})
+        request = replace(HELLO, timeout_seconds=2.0)
+        outcome, waits, sent = sleeps_of(busy, GOOD, request=request, answer_timeout_seconds=30.0)
+        assert isinstance(outcome, DependencyUnavailableError)
+        assert (waits, sent) == ([], 1)
+
+    def test_the_second_question_for_an_object_has_only_the_time_that_is_left(self) -> None:
+        """A stub that answers each question in time by itself, and the second one too late for both together."""
+
+        class City(BaseModel):
+            name: str
+
+        def first(_request: Recorded) -> Reply:
+            time.sleep(0.5)
+            return ANTHROPIC.reply(Answer(text="no"), stream=False)
+
+        def second(_request: Recorded) -> Reply:
+            time.sleep(1.8)
+            return ANTHROPIC.reply(Answer(text='{"name": "Rome"}'), stream=False)
+
+        with provider_stub(first, second) as stub:
+            service = LanguageModelService(ANTHROPIC.model(stub.url))
+            with pytest.raises(DependencyUnavailableError):
+                service.generate_object(Caller(uuid4(), None, "test"), replace(HELLO, timeout_seconds=2.0), City)
+        assert len(stub.requests) == 2
 
 
 class TestAParameterAModelRefuses:

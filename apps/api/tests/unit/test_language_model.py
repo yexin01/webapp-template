@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import Literal
 from uuid import uuid4
 
@@ -30,6 +32,7 @@ from app.modules.llm.api import (
     ToolSpec,
     Usage,
 )
+from app.modules.llm.service import generation
 from tests.llm_fakes import ScriptedChatModel, call, calls, says
 
 CALLER = Caller(uuid4(), None, "test")
@@ -124,8 +127,47 @@ class TestTheService:
             LanguageModelService(model).generate_object(CALLER, asking("a city"), City)
         assert len(model.requests) == 2
 
+    @pytest.mark.parametrize(("took", "given", "left"), [(3.0, 10.0, [10.0, 7.0]), (3.0, None, [None, None])])
+    def test_the_second_question_has_the_time_that_is_left(
+        self, monkeypatch: pytest.MonkeyPatch, took: float, given: float | None, left: list[float | None]
+    ) -> None:
+        """LLM-12: ``timeout_seconds`` is the limit of the whole call, the repair included."""
+        now = [100.0]
+        monkeypatch.setattr(generation, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+        def slow(_request: ChatRequest) -> ChatResult:
+            now[0] += took
+            return says("not json")
+
+        good = City(name="Lutetia", country="FR", population=1, twin=None, tags=["a", "b"]).model_dump_json()
+        model = ScriptedChatModel(slow, says(good))
+        request = replace(asking("a city"), timeout_seconds=given)
+        LanguageModelService(model).generate_object(CALLER, request, City)
+        assert [asked.timeout_seconds for asked in model.requests] == left
+
+    def test_no_second_question_is_asked_once_the_time_is_up(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        now = [100.0]
+        monkeypatch.setattr(generation, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+        def slow(_request: ChatRequest) -> ChatResult:
+            now[0] += 10.0
+            return says("not json")
+
+        model = ScriptedChatModel(slow)
+        with pytest.raises(DependencyUnavailableError):
+            LanguageModelService(model).generate_object(CALLER, replace(asking("x"), timeout_seconds=10.0), City)
+        assert len(model.requests) == 1
+
 
 class TestTheMockModel:
+    @pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+    def test_it_is_not_asked_with_no_time_left(self, stream: bool) -> None:
+        model = MockChatModel()
+        with pytest.raises(DependencyUnavailableError):
+            model.stream(replace(asking("x"), timeout_seconds=0)) if stream else model.complete(
+                replace(asking("x"), timeout_seconds=0)
+            )
+
     def test_it_answers_the_same_request_the_same_way_and_says_it_is_a_mock(self) -> None:
         first, second = MockChatModel().complete(asking("hello there")), MockChatModel().complete(asking("hello there"))
         assert first == second

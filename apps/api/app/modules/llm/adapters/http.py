@@ -13,11 +13,12 @@ answer. An adapter only says how its provider words a request, an answer and an 
   the request without it was answered. This is no retry: the provider did not run the refused request.
 - **Errors** (LLM-02): the kernel's, and nothing of the provider's words. A log line names the provider, the HTTP
   status and the provider's error type, never its message, which can quote what was sent (LLM-07).
-- **Deadline:** one for the answer and its retries. It is checked after every read of an answer, of a refusal and of
-  a list of models, and before a request is sent again. It cannot cut a wait short: connecting, sending, and each
-  read of the headers or of a body wait at most as long as was left when that request was sent, so a provider that
-  falls silent can hold a call for one more such wait past the deadline. Headers that arrive a few bytes at a time are
-  not held to it until they are complete (the HTTP library bounds their size).
+- **Deadline:** one for the answer and its retries: the configured time, or the caller's
+  ``ChatRequest.timeout_seconds`` if that is shorter; with none left, nothing is sent. It is checked after every read
+  of an answer, of a refusal and of a list of models, and before a request is sent again. It cannot cut a wait short:
+  connecting, sending, and each read of the headers or of a body wait at most as long as was left when that request was
+  sent, so a provider that falls silent can hold a call for one more such wait past the deadline. Headers that arrive a
+  few bytes at a time are not held to it until they are complete (the HTTP library bounds their size).
 """
 
 from __future__ import annotations
@@ -268,7 +269,7 @@ class HttpChatModel(HttpModelCheck):
     # ------------------------------------------------------------------------------------------------------- calls
 
     def complete(self, request: ChatRequest) -> ChatResult:
-        deadline = time.monotonic() + self._answer_timeout
+        deadline = self._deadline(request)
         opened = self._open(request, stream=False, deadline=deadline)
         if opened is None:
             return self._refusal()
@@ -290,12 +291,19 @@ class HttpChatModel(HttpModelCheck):
 
     def stream(self, request: ChatRequest) -> Iterator[ChatEvent]:
         """What refuses the call is raised here; what goes wrong later, by the iterator."""
-        deadline = time.monotonic() + self._answer_timeout
+        deadline = self._deadline(request)
         opened = self._open(request, stream=True, deadline=deadline)
         if opened is None:
             return AnswerStream(iter([Completed(self._refusal())]), lambda: None)
         response, call = opened
         return AnswerStream(self._stream_events(response, call, deadline), response.close)
+
+    def _deadline(self, request: ChatRequest) -> float:
+        """When this call has to be over (LLM-03)."""
+        given = request.timeout_seconds
+        # The configured time comes first in ``min``, so that a value that is no number changes nothing.
+        seconds = self._answer_timeout if given is None else min(self._answer_timeout, given)
+        return time.monotonic() + seconds
 
     def _stream_events(self, response: httpx.Response, call: Call, deadline: float) -> Iterator[ChatEvent]:
         passed: list[str] = []

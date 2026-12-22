@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import weakref
 from collections.abc import Callable, Iterator
 from dataclasses import replace
@@ -87,7 +88,9 @@ class LanguageModelService:
 
     def generate_object[T: BaseModel](self, caller: Caller, request: ChatRequest, schema: type[T]) -> T:
         """An answer that is a ``schema``: validated here, and asked for once more, with what was wrong, when it does
-        not fit. A refusal, or a second answer that does not fit, is a ``DependencyUnavailableError``."""
+        not fit. A refusal, or a second answer that does not fit, is a ``DependencyUnavailableError``. Both questions
+        share the request's ``timeout_seconds``."""
+        started = time.monotonic()
         asked = replace(request, output_schema=schema.model_json_schema())
         result = self.generate(caller, asked)
         if result.stop_reason is StopReason.REFUSAL:  # asking again would be refused again, and billed again
@@ -100,7 +103,12 @@ class LanguageModelService:
         # without its result is refused.
         shown = (result.message,) if result.message.parts and not result.tool_calls else ()
         repair = Message.user(_REPAIR.format(problems=problems))
-        repaired = replace(asked, messages=(*asked.messages, *shown, repair))
+        left = request.timeout_seconds
+        if left is not None:
+            left -= time.monotonic() - started
+            if left <= 0:  # no time to ask again
+                raise DependencyUnavailableError(_UNUSABLE)
+        repaired = replace(asked, messages=(*asked.messages, *shown, repair), timeout_seconds=left)
         try:
             return schema.model_validate_json(_json_of(self.generate(caller, repaired).text))
         except ValidationError as error:

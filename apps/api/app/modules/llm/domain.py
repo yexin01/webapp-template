@@ -136,6 +136,10 @@ class ChatRequest:
     told to try, so a caller validates what comes back (``LanguageModelService.generate_object`` does).
     ``max_output_tokens`` left out means the configured limit, which also caps a higher one; it counts what a
     reasoning model thinks, too.
+
+    ``timeout_seconds`` is the caller's own limit for the whole call, retries included, and for ``generate_object`` the
+    second question too. Left out means the configured one (``LLM_ANSWER_TIMEOUT_SECONDS``), which also caps a longer
+    one. With none left, at zero or less, nothing is sent and the call raises ``DependencyUnavailableError``.
     """
 
     messages: tuple[Message, ...]
@@ -145,6 +149,7 @@ class ChatRequest:
     output_schema: Mapping[str, Any] | None = None
     max_output_tokens: int | None = None
     temperature: float | None = None
+    timeout_seconds: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
