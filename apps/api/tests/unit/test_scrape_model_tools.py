@@ -3,11 +3,15 @@ caller through ``ScrapeService``, and that no error of it repeats the address th
 
 from __future__ import annotations
 
+from urllib.parse import unquote
+
 import pytest
 
 from app.kernel.errors import DomainError
+from app.kernel.infrastructure.public_http import PublicHttp
 from app.kernel.model_tools import ModelTool, model_tool_problems
 from app.modules.scrape.adapters.direct import DirectReader
+from app.modules.scrape.adapters.mock import MockReader
 from app.modules.scrape.adapters.robots import Robots
 from app.modules.scrape.domain import MAX_ADDRESS, SCRAPE_RUN, PageContent
 from app.modules.scrape.tools import MAX_TOOL_TEXT, ReadWebPage, WebPageText, build_model_tools
@@ -42,19 +46,76 @@ def test_the_tool_reads_and_its_result_is_text_from_outside() -> None:
     assert ReadWebPage.model_json_schema()["properties"]["url"]["maxLength"] == MAX_ADDRESS
 
 
-def test_the_result_is_the_title_the_final_address_and_the_text() -> None:
+def test_the_result_is_the_title_the_text_and_where_a_redirect_led() -> None:
     reader = _Reader(content(truncated=False, needs_javascript=False))
 
     result = run(read_tool(reader), ADDRESS)
 
     assert result.model_dump() == {
         "title": PAGE.title,
-        "url": PAGE.final_url,
+        "redirected_to": PAGE.final_url,
         "markdown": PAGE.markdown,
         "truncated": False,
         "needs_javascript": False,
     }
     assert reader.reads == [ADDRESS]
+
+
+@pytest.mark.parametrize(
+    "asked",
+    ["http://site.test/page", "HTTP://SITE.test:80/page", "http://site.test/a/../page#part", " http://site.test/page "],
+)
+def test_the_address_asked_for_is_not_given_back(asked: str) -> None:
+    """A model may open the addresses that results contain: none may come from what it asked for itself."""
+    result = run(read_tool(_Reader(content(final_url="http://site.test/page", markdown="Words."))), asked)
+
+    assert result.redirected_to is None
+    assert "site.test" not in result.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("markdown", "shown"),
+    [
+        ("[Top](http://site.test/page#top) and [more](http://site.test/more)", "Top and [more](http://site.test/more)"),
+        ("[here](http://site.test/page) [again](page) [end](/page#end)", "here again end"),
+        ("See [http://site.test/page](http://site.test/page).", "See  ."),
+        ("`a`[`b`](http://site.test/page)`c`", "`a` `b` `c`"),
+        ("`a`[http://SITE.test/page](http://site.test/page)`c`", "`a` `c`"),
+        (r"\[not a link](http://site.test/page)", r"\[not a link](http://site.test/page)"),
+        ("[paren](http://site.test/page%28%29)", "[paren](http://site.test/page%28%29)"),
+    ],
+)
+def test_a_link_to_the_page_itself_is_shown_as_its_text(markdown: str, shown: str) -> None:
+    reader = _Reader(content(final_url="http://site.test/page", markdown=markdown))
+
+    assert run(read_tool(reader), "http://site.test/page").markdown == shown
+
+
+def test_after_a_redirect_neither_address_is_linked_to() -> None:
+    markdown = "[old](http://site.test/old) [new](http://site.test/new) [other](http://site.test/x)"
+    reader = _Reader(content(final_url="http://site.test/new", markdown=markdown))
+
+    result = run(read_tool(reader), "http://site.test/old")
+
+    assert (result.redirected_to, result.markdown) == (
+        "http://site.test/new",
+        "old new [other](http://site.test/x)",
+    )
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://echomarker7q4.example/echomarker7q4",
+        "https://example.com/article?echomarker7q4=1",
+        "https://example.com/?echomarker7q4",
+        "http://echomarker7q4.test/#echomarker7q4",
+    ],
+)
+def test_no_result_of_the_mocks_pages_holds_what_the_model_asked_for(address: str) -> None:
+    result = run(read_tool(MockReader(PublicHttp("TestReader"))), address)
+
+    assert "echomarker7q4" not in unquote(result.model_dump_json()).casefold()
 
 
 def test_the_model_is_given_at_most_20000_characters_and_never_half_a_piece_of_code() -> None:

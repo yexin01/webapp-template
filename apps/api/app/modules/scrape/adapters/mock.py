@@ -1,12 +1,12 @@
-"""The mock: a few fixed pages of ``example.com``, and an article about any other address. It asks no one, needs no
-key and answers the same every time, so that the feature can be tried and tested without a network.
+"""The mock: a few fixed pages of ``example.com``, and a sample article for any other address. It asks no one, needs
+no key and answers the same every time, so that the feature can be tried and tested without a network. Its pages do
+not quote the address they were asked for: the assistant's tool never gives that back.
 
 The address is still checked as written (SCR-01): what the product would never request is refused here too.
 """
 
 from __future__ import annotations
 
-from html import escape
 from urllib.parse import urlsplit
 
 from app.kernel.infrastructure.public_http import PublicHttp
@@ -39,6 +39,12 @@ _ARTICLE = """<!doctype html>
 </body>
 </html>"""
 
+_ANY_OTHER = (
+    '<!doctype html><html lang="en"><title>A sample page</title><main><h1>A sample page</h1>'
+    "<p>The mock has no copy of this address: it asks no one. Set SCRAPE_MODE to sandbox or live to read real "
+    "pages.</p></main>"
+)
+
 _PAGES = {
     "/": _ARTICLE,
     "/article": _ARTICLE,
@@ -60,17 +66,9 @@ class MockReader:
 
     def read(self, url: str) -> PageContent:
         parts = urlsplit(url)
-        if parts.hostname in _HOSTS:
-            html = _PAGES.get(parts.path)
-            if html is None:
-                raise NoPageError("The site has no page at this address.", 404)
-        else:
-            html = (
-                f'<!doctype html><html lang="en"><title>A page at {escape(parts.hostname or "")}</title><main>'
-                f"<h1>A page at {escape(parts.hostname or '')}</h1>"
-                f'<p>The mock has no copy of <a href="{escape(url)}">{escape(url)}</a>: it asks no one. '
-                "Set SCRAPE_MODE to sandbox or live to read real pages.</p></main>"
-            )
+        html = _PAGES.get(parts.path) if parts.hostname in _HOSTS else _ANY_OTHER
+        if html is None:
+            raise NoPageError("The site has no page at this address.", 404)
         document = read_html(html, url)
         return PageContent(
             final_url=url,
