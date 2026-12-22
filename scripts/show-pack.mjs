@@ -5,8 +5,8 @@
  * dependencies and JSON entries), and its entry in the manifest. It reads the files git tracks, as they are now, and
  * changes nothing. A large pack is too long to read in one go: `--summary` first, then one shared file at a time.
  * Beside the dependencies a pack adds, it lists what its own files import that the core has already: they are not to
- * merge here, and another codebase needs them as much. An app whose core is older than the pack takes it with all
- * that the template did since instead ("Take a feature" in docs/features/README.md).
+ * merge here, and another codebase needs them as much. An app whose core is older than the pack takes it
+ * together with everything else that changed in the template ("Take a feature" in docs/features/README.md).
  *
  *   pnpm --silent pack:show <name or alias>             everything, for a person
  *   pnpm --silent pack:show <name or alias> --summary   what to copy, and which lines of shared files to merge
