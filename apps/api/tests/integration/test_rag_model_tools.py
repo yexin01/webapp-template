@@ -3,6 +3,7 @@ others' text, and no error or result repeats the query it was given."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 import pytest
@@ -11,8 +12,8 @@ from app.kernel.errors import InvalidRequestError, NotConfiguredError, NotFoundE
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
-from app.modules.rag.domain import KNOWLEDGE_READ, MAX_PASSAGE_CHARACTERS
-from app.modules.rag.tools import SearchKnowledge
+from app.modules.rag.domain import KNOWLEDGE_READ
+from app.modules.rag.tools import MAX_RESULT_CHARACTERS, SearchKnowledge
 from tests.conftest import Harness
 from tests.rag_helpers import add_text, added
 
@@ -57,14 +58,17 @@ def test_an_organizations_search_is_of_its_documents(harness: Harness) -> None:
         harness.context("user_bob", ACME)  # not a member: there is no such context to search in
 
 
-def test_its_answer_is_bounded(harness: Harness) -> None:
-    long = "\n\n".join(f"Part {n}. " + "warranty " * 180 for n in range(40))
-    added(add_text(harness, "user_alice", "Long", long))
+def test_its_answer_is_bounded_with_everything_around_the_passages(harness: Harness) -> None:
+    # Ten passages of three chunks each, with quotes and line breaks that take two characters each in the result.
+    long = "\n\n".join(f"Part {n}. " + 'the "warranty"\n' * 120 for n in range(40))
+    for n in range(10):
+        added(add_text(harness, "user_alice", f"Long {n} " + '"' * 150, f"{n}. {long}"))
 
     result = the_tool(harness).run(harness.context("user_alice"), SearchKnowledge(query="warranty", limit=10))
 
-    assert result.passages
-    assert sum(len(p.text) for p in result.passages) <= MAX_PASSAGE_CHARACTERS
+    written = result.model_dump_json()  # as the assistant passes it on, which cuts a result at 20,000
+    assert 12_000 < len(written) <= MAX_RESULT_CHARACTERS == 18_000
+    assert json.loads(written)["documents_waiting_for_reindex"] == 0
 
 
 @pytest.mark.parametrize(

@@ -5,13 +5,19 @@ and may have filled with what a page told it to."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from pydantic import BaseModel, Field
 
 from app.kernel.http.schemas import StrictInput
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import TenantContext
-from app.modules.rag.domain import KNOWLEDGE_READ, within
+from app.modules.rag.domain import KNOWLEDGE_READ, Passage
 from app.modules.rag.service import KnowledgeService
+
+# The most a result takes as JSON: the assistant cuts a tool's result at 20,000 characters and marks it as data, and a
+# result cut in the middle loses its end.
+MAX_RESULT_CHARACTERS = 18_000
 
 
 class SearchKnowledge(StrictInput):
@@ -30,14 +36,24 @@ class FoundPassages(BaseModel):
     documents_waiting_for_reindex: int  # not searched until the next reindex
 
 
+def _fitting(passages: Sequence[Passage], waiting: int) -> FoundPassages:
+    """The first passages whose JSON, with all around them, stays within ``MAX_RESULT_CHARACTERS``. One passage of a
+    search always does."""
+    result = FoundPassages(passages=[], documents_waiting_for_reindex=waiting)
+    size = len(result.model_dump_json())
+    for passage in passages:
+        entry = FoundPassage(title=passage.title, label=passage.label, text=passage.text)
+        size += len(entry.model_dump_json()) + 1  # and the comma before it
+        if size > MAX_RESULT_CHARACTERS:
+            break
+        result.passages.append(entry)
+    return result
+
+
 def build_model_tools(knowledge: KnowledgeService) -> list[ModelTool]:
     def search_knowledge(ctx: TenantContext, args: SearchKnowledge) -> FoundPassages:
         found = knowledge.search(ctx, args.query, args.limit)
-        # Bounded, as what an answer is made from is: ten passages of three chunks each can be long.
-        return FoundPassages(
-            passages=[FoundPassage(title=p.title, label=p.label, text=p.text) for p in within(found.passages)],
-            documents_waiting_for_reindex=found.waiting_for_reindex,
-        )
+        return _fitting(found.passages, found.waiting_for_reindex)
 
     return [
         ModelTool(
