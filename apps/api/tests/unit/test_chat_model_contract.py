@@ -130,6 +130,20 @@ def test_calls_in_parallel_and_their_results(dialect: Dialect, stream: bool) -> 
     assert dialect.results_sent(stub.bodies[1]) == [("call00001", "18"), ("call00002", "noon")]
 
 
+@every_adapter
+@both_ways
+@pytest.mark.parametrize("words", ["Rain.", ""], ids=["with words", "with none"])
+def test_a_request_for_no_tool_call_gets_none(dialect: Dialect, stream: bool, words: str) -> None:
+    """LLM-12: a server that ignores ``tool_choice`` cannot keep a tool loop going; the tools are still sent."""
+    asks = Answer(text=words, calls=(Call("get_weather", {"city": "Paris"}),), stop="tool_use")
+    request = request_of(tools=(WEATHER,), tool_choice=ToolChoice.NONE)
+    with provider_stub(dialect.reply(asks, stream=stream)) as stub:
+        result = ask(dialect.model(stub.url), request, stream=stream)
+    assert (result.text, result.tool_calls, result.stop_reason) == (words, (), StopReason.END)
+    assert result.message.raw is None
+    assert stub.bodies[0]["tools"]
+
+
 class City(BaseModel):
     name: str
     population: int

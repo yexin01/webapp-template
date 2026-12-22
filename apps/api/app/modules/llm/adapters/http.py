@@ -11,6 +11,8 @@ answer. An adapter only says how its provider words a request, an answer and an 
   ``stream_options``, a structured output), recognised as ``errors.py`` says: the request is sent again without it, and
   ``llm_parameter_dropped`` names it in a log line. What belongs to the model is left out from then on, but only once
   the request without it was answered. This is no retry: the provider did not run the refused request.
+- **No tool call where none was asked for** (LLM-12): some servers ignore ``tool_choice``. The answer to
+  ``ToolChoice.NONE`` loses any call, so that a tool loop ends; its tools are still sent.
 - **Errors** (LLM-02): the kernel's, and nothing of the provider's words. A log line names the provider, the HTTP
   status and the provider's error type, never its message, which can quote what was sent (LLM-07).
 - **Deadline:** one for the answer and its retries: the configured time, or the caller's
@@ -62,6 +64,7 @@ from app.modules.llm.domain import (
     TextDelta,
     TextPart,
     ToolCall,
+    ToolChoice,
     Usage,
 )
 
@@ -280,8 +283,7 @@ class HttpChatModel(HttpModelCheck):
                 data = json.loads(body)
             except (ValueError, RecursionError) as exc:
                 raise BrokenAnswerError("malformed") from exc
-            result = self._answer(as_dict(data))
-            return result if call.keeps_content else _without_content(result)
+            return _as_asked(self._answer(as_dict(data)), request, call)
         except ReportedError as reported:
             return self._reported(reported, "answer")
         except (httpx.HTTPError, BrokenAnswerError) as exc:
@@ -296,7 +298,7 @@ class HttpChatModel(HttpModelCheck):
         if opened is None:
             return AnswerStream(iter([Completed(self._refusal())]), lambda: None)
         response, call = opened
-        return AnswerStream(self._stream_events(response, call, deadline), response.close)
+        return AnswerStream(self._stream_events(response, request, call, deadline), response.close)
 
     def _deadline(self, request: ChatRequest) -> float:
         """When this call has to be over (LLM-03)."""
@@ -305,7 +307,9 @@ class HttpChatModel(HttpModelCheck):
         seconds = self._answer_timeout if given is None else min(self._answer_timeout, given)
         return time.monotonic() + seconds
 
-    def _stream_events(self, response: httpx.Response, call: Call, deadline: float) -> Iterator[ChatEvent]:
+    def _stream_events(
+        self, response: httpx.Response, request: ChatRequest, call: Call, deadline: float
+    ) -> Iterator[ChatEvent]:
         passed: list[str] = []
         try:
             chunks = read_bounded(response, deadline, MAX_ANSWER_BYTES)
@@ -313,8 +317,8 @@ class HttpChatModel(HttpModelCheck):
             for event in self._events(events):
                 if isinstance(event, TextDelta):
                     passed.append(event.text)
-                elif not call.keeps_content:
-                    event = Completed(_without_content(event.result))
+                else:
+                    event = Completed(_as_asked(event.result, request, call))
                 yield event
         except ReportedError as reported:
             yield Completed(self._reported(reported, "stream", passed="".join(passed)))
@@ -453,6 +457,18 @@ class HttpChatModel(HttpModelCheck):
         parts = ((TextPart(text),) if text else ()) + tuple(calls)
         raw = ProviderContent(self.name, self._model, self._kept(cleaned(content))) if content and parts else None
         return ChatResult(Message(Role.ASSISTANT, parts, raw), reason, usage, self.name, self._model)
+
+
+def _as_asked(result: ChatResult, request: ChatRequest, call: Call) -> ChatResult:
+    """The answer as this request may have it, whatever the provider sent."""
+    if not call.keeps_content:
+        result = _without_content(result)
+    if request.tool_choice is ToolChoice.NONE and result.tool_calls:
+        # Without its calls the provider's own content no longer says what the answer does, and would ask for results.
+        parts = tuple(part for part in result.message.parts if isinstance(part, TextPart))
+        reason = StopReason.END if result.stop_reason is StopReason.TOOL_USE else result.stop_reason
+        result = replace(result, message=replace(result.message, parts=parts, raw=None), stop_reason=reason)
+    return result
 
 
 def _without_content(result: ChatResult) -> ChatResult:
