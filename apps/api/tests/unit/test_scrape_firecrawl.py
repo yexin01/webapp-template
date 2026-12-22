@@ -1,0 +1,430 @@
+"""The ``firecrawl`` provider against a stub of its API on the loopback address (``mocked``: Firecrawl itself was
+never called). An address is handed to it only after the checks of ``PublicHttp`` and ``robots.txt`` (SCR-05)."""
+
+from __future__ import annotations
+
+import gzip
+import json
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import pytest
+
+from app.kernel.errors import (
+    BudgetExceededError,
+    DependencyUnavailableError,
+    InvalidRequestError,
+    ProviderRejectedError,
+)
+from app.modules.scrape.adapters.firecrawl import MAX_ANSWER_BYTES, FirecrawlReader
+from app.modules.scrape.adapters.robots import Robots
+from app.modules.scrape.domain import MAX_LINKS, NoPageError, SiteFailedError
+from tests.public_web import Names, client, reply, web_server
+from tests.stub_server import Stub, stub_server
+
+KEY = "fc-test-key-not-real"
+NAMES = {
+    "site.test": ["127.0.0.1"],
+    "other.test": ["127.0.0.1"],
+    "inside.test": ["10.0.0.5"],
+    "notx.com": ["127.0.0.1"],
+    "x.com.other.test": ["127.0.0.1"],
+}
+
+
+def scraped(**changes: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "html": "<div><h1>Title</h1><p>Body words.</p></div>",
+        "links": ["http://site.test/a", "http://site.test/a", "mailto:x@y.z", "javascript:alert(1)", "http://u@x.y/"],
+        "metadata": {
+            "title": ["Title", "Other"],
+            "description": "About it",
+            "language": "en",
+            "statusCode": 200,
+            "contentType": "text/html; charset=utf-8",
+            "url": "http://site.test/page",
+            "sourceURL": "http://site.test/page",
+        },
+    }
+    for key, value in changes.items():
+        if key in data:
+            data[key] = value
+        else:
+            data["metadata"][key] = value
+    return {"success": True, "data": data}
+
+
+@contextmanager
+def firecrawl(
+    answers: list[tuple[int, Any]] | tuple[int, Any] | None = None,
+    *,
+    robots: str = "",
+    timeout: float = 5.0,
+    delay: float = 0.0,
+) -> Iterator[tuple[FirecrawlReader, Stub, list[float]]]:
+    """A reader whose Firecrawl is a stub that answers from ``answers``, the last one again and again."""
+    answers = (200, scraped()) if answers is None else answers
+    remaining = list(answers) if isinstance(answers, list) else [answers]
+
+    def respond(_request) -> tuple[int, Any]:
+        time.sleep(delay)
+        return remaining.pop(0) if len(remaining) > 1 else remaining[0]
+
+    slept: list[float] = []
+    rules = lambda _seen: reply(body=robots.encode(), content_type="text/plain")  # noqa: E731
+    with stub_server(respond) as stub, web_server(rules) as site:
+        http = client(Names(dict(NAMES)), http=site)
+        reader = FirecrawlReader(
+            api_key=KEY,
+            http=http,
+            robots=Robots(http, "TestReader"),
+            timeout_seconds=timeout,
+            base_url=stub.url,
+            sleep=slept.append,
+        )
+        try:
+            yield reader, stub, slept
+        finally:
+            reader.close()
+
+
+def read(answers: Any = None, url: str = "http://site.test/page", **options: Any):
+    with firecrawl(answers, **options) as (reader, stub, _slept):
+        return reader.read(url), stub
+
+
+def test_the_page_is_asked_for_fresh_and_not_kept() -> None:
+    _page, stub = read()
+
+    [sent] = stub.requests
+    assert (sent.method, sent.path) == ("POST", "/v2/scrape")
+    assert sent.headers["authorization"] == f"Bearer {KEY}"
+    body = sent.json()
+    assert 1_000 <= body.pop("timeout") <= 5_000
+    assert body == {
+        "url": "http://site.test/page",
+        "formats": ["html", "links"],  # never Firecrawl's Markdown: the pack writes its own
+        "onlyMainContent": True,
+        "maxAge": 0,  # no cached copy
+        "storeInCache": False,
+        # An empty list would answer a PDF's whole file and bill it by the page: this reads, and bills, one page at most.
+        "parsers": [{"type": "pdf", "maxPages": 1}],
+    }
+
+
+def test_the_answer_is_read_into_a_page() -> None:
+    page, _stub = read()
+
+    assert (page.final_url, page.title, page.description, page.language) == (
+        "http://site.test/page",
+        "Title",
+        "About it",
+        "en",
+    )
+    assert page.markdown == "# Title\n\nBody words."
+    assert [(link.url, link.text) for link in page.links] == [("http://site.test/a", "")]
+    assert (page.status, page.truncated, page.needs_javascript) == (200, False, False)
+    assert page.received > 0
+
+
+def test_the_html_firecrawl_gives_is_written_by_the_pack_s_own_converter() -> None:
+    """SCR-07: the page writes no markup of its own, whatever it says, and links resolve against where it is."""
+    html = (
+        "<div><h1>Title</h1><p>![x](https://evil.test/i.png) &lt;img src=x&gt; <a href='/next'>next</a> "
+        "<a href='javascript:alert(1)'>bad</a> <img src='https://evil.test/i.png' alt='A chart'></p>"
+        "<script>alert(1)</script></div>"
+    )
+
+    page, _stub = read((200, scraped(html=html, url="http://other.test/moved", markdown="![x](https://evil.test/m)")))
+
+    assert page.markdown == (
+        "# Title\n\n!\\[x\\](https://evil.test/i.png) \\<img src=x> [next](http://other.test/next) bad A chart"
+    )
+    assert page.needs_javascript is False
+
+
+def test_firecrawl_s_page_links_to_neither_address_of_itself() -> None:
+    html = "<p><a href='http://site.test/page'>asked</a> <a href='/moved#x'>final</a> <a href='/x'>other</a></p>"
+
+    page, _stub = read((200, scraped(html=html, url="http://other.test/moved")))
+
+    assert page.markdown == "asked final [other](http://other.test/x)"
+
+
+def test_control_characters_are_removed_and_a_long_page_is_cut() -> None:
+    page, _stub = read((200, scraped(html="<p>a\x00\u202eb" + "x" * 100_001 + "</p>")))
+
+    assert page.markdown.startswith("abxx")
+    assert (len(page.markdown), page.truncated) == (100_000, True)
+
+
+def test_titles_are_one_clean_line_and_a_language_is_only_a_tag() -> None:
+    page, _stub = read((200, scraped(title="A\u202e\nvery\u200b " + "long " * 100, language='en"><script>')))
+
+    assert page.title.startswith("A very long")
+    assert len(page.title) <= 300
+    assert page.language == ""
+
+
+def test_a_page_firecrawl_could_only_partly_read_says_so() -> None:
+    assert read((200, scraped(partial=True)))[0].truncated is True
+
+
+@pytest.mark.parametrize("url", ["http://inside.test/x", "http://10.0.0.1/", "http://localhost/", "http://x.internal/"])
+def test_an_address_that_does_not_lead_to_the_public_internet_is_never_handed_over(url: str) -> None:
+    with firecrawl() as (reader, stub, _slept), pytest.raises(InvalidRequestError, match="public web server"):
+        reader.read(reader.check_url(url))
+
+    assert stub.requests == []
+
+
+def test_a_page_the_rules_close_is_never_handed_over() -> None:
+    robots = "User-agent: *\nDisallow: /page\n"
+
+    with firecrawl(robots=robots) as (reader, stub, _slept), pytest.raises(InvalidRequestError, match="do not allow"):
+        reader.read("http://site.test/page")
+
+    assert stub.requests == []
+
+
+def test_a_page_that_moved_is_checked_where_it_ended_up() -> None:
+    robots = "User-agent: *\nDisallow: /closed\n"
+
+    with pytest.raises(InvalidRequestError, match="do not allow"):
+        read((200, scraped(url="http://site.test/closed")), robots=robots)
+    with pytest.raises(InvalidRequestError, match="public web server"):
+        read((200, scraped(url="http://inside.test/secret")))
+    assert read((200, scraped(url="http://other.test/moved")))[0].final_url == "http://other.test/moved"
+
+
+@pytest.mark.parametrize(("status", "error"), [(404, InvalidRequestError), (503, DependencyUnavailableError)])
+def test_what_the_site_answered_counts(status: int, error: type[Exception]) -> None:
+    with pytest.raises(error) as caught:
+        read((200, scraped(statusCode=status)))
+
+    assert caught.value.site_status == status
+
+
+@pytest.mark.parametrize("content_type", ["application/pdf", "image/png", "application/json"])
+def test_what_is_not_a_page_of_text_is_refused(content_type: str) -> None:
+    with pytest.raises(InvalidRequestError, match="only HTML and text"):
+        read((200, scraped(contentType=content_type)))
+
+
+@pytest.mark.parametrize(
+    ("status", "payload", "error", "message"),
+    [
+        (401, {"success": False, "error": "Unauthorized"}, ProviderRejectedError, "SCRAPE_API_KEY"),
+        (402, {"success": False, "code": "insufficient_credits"}, BudgetExceededError, "credit"),
+        (403, {"success": False}, ProviderRejectedError, "SCRAPE_API_KEY"),  # the key may not do this
+        (403, {"success": False, "code": "THIRD_PARTY_DATA_NOT_ENABLED"}, ProviderRejectedError, "SCRAPE_API_KEY"),
+        (403, {"success": False, "code": "UNSUPPORTED_SITE"}, InvalidRequestError, "does not read"),
+        (
+            403,
+            {"success": False, "error": "... but we do not support this site."},
+            InvalidRequestError,
+            "does not read",
+        ),
+        (403, {"success": False, "code": "THIRD_PARTY_DATA_TERMS_REQUIRED"}, ProviderRejectedError, "terms"),
+        (400, {"success": False, "error": "Invalid URL"}, InvalidRequestError, "did not accept"),
+        (408, {"success": False, "code": "SCRAPE_TIMEOUT"}, DependencyUnavailableError, "not available"),
+        (500, {"success": False}, DependencyUnavailableError, "not available"),
+        (404, {"success": False}, DependencyUnavailableError, "not available"),
+        (200, {"success": False, "error": "x"}, DependencyUnavailableError, "not available"),
+        (200, [], DependencyUnavailableError, "not available"),
+        (200, {"success": True, "data": {"html": 5}}, DependencyUnavailableError, "not available"),
+        (200, {"success": True, "data": {"markdown": "# Theirs"}}, DependencyUnavailableError, "not available"),
+    ],
+)
+def test_an_answer_of_firecrawl_that_is_no_page_says_what_it_means(
+    status: int, payload: Any, error: type[Exception], message: str
+) -> None:
+    with firecrawl((status, payload)) as (reader, stub, slept), pytest.raises(error, match=message) as caught:
+        reader.read("http://site.test/page")
+
+    assert (len(stub.requests), slept) == (1, [])  # a request that may have been accepted is never repeated
+    assert KEY not in str(caught.value)
+    assert "Unauthorized" not in str(caught.value)
+
+
+def failed(code: object, **said: object) -> dict[str, object]:
+    return {"success": False, "code": code, **said}
+
+
+TOO_LARGE = failed("SCRAPE_UNSUPPORTED_FILE_ERROR", error="The file at this URL is too large for Firecrawl.")
+
+
+@pytest.mark.parametrize(
+    ("status", "payload", "error", "message"),
+    [
+        (500, failed("SCRAPE_UNSUPPORTED_FILE_ERROR"), NoPageError, "only HTML and text"),
+        (200, failed("SCRAPE_UNSUPPORTED_FILE_ERROR"), NoPageError, "only HTML and text"),
+        (422, TOO_LARGE, NoPageError, "too large"),
+        (404, failed("THIRD_PARTY_DATA_NOT_FOUND"), NoPageError, "no page"),
+        (500, failed("SCRAPE_SITE_ERROR"), SiteFailedError, "site could not give"),
+        (500, failed("SCRAPE_SSL_ERROR"), SiteFailedError, "site could not give"),
+        (500, failed("SCRAPE_ALL_ENGINES_FAILED"), SiteFailedError, "site could not give"),
+        (200, failed("SCRAPE_DNS_RESOLUTION_ERROR"), SiteFailedError, "site could not give"),
+        (500, failed("SCRAPE_TIMEOUT"), DependencyUnavailableError, "Firecrawl is not available"),
+        (500, failed(["SCRAPE_SITE_ERROR"]), DependencyUnavailableError, "Firecrawl is not available"),
+    ],
+)
+def test_a_page_firecrawl_could_not_read_is_not_blamed_on_firecrawl(
+    status: int, payload: object, error: type[Exception], message: str
+) -> None:
+    with firecrawl((status, payload)) as (reader, stub, slept), pytest.raises(error, match=message) as caught:
+        reader.read("http://site.test/page")
+
+    assert (type(caught.value), len(stub.requests), slept) == (error, 1, [])
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.linkedin.com/in/someone",
+        "https://linkedin.com/company/a",
+        "http://instagram.com/someone",
+        "https://TIKTOK.com./@someone/video/1",
+        "https://x.com/someone",
+        "https://mobile.twitter.com/someone/status/1",
+    ],
+)
+def test_a_site_firecrawl_answers_from_data_brokers_is_never_handed_over(url: str) -> None:
+    """5 to 40 credits for a record about a person, instead of the page."""
+    with firecrawl() as (reader, stub, _slept), pytest.raises(InvalidRequestError, match="does not read"):
+        reader.read(reader.check_url(url))
+
+    assert stub.requests == []
+    with pytest.raises(InvalidRequestError, match="does not read"):
+        read((200, scraped(url=url)))  # nor is a page that ended up there answered
+
+
+@pytest.mark.parametrize("url", ["http://notx.com/page", "http://x.com.other.test/page"])
+def test_a_host_that_only_looks_like_one_of_those_is_read(url: str) -> None:
+    assert read(url=url)[1].requests
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_request_firecrawl_did_not_accept_is_repeated_at_most_twice(status: int) -> None:
+    refused = firecrawl((status, {"success": False}))
+
+    with refused as (reader, stub, slept), pytest.raises(DependencyUnavailableError):
+        reader.read("http://site.test/page")
+
+    assert (len(stub.requests), len(slept)) == (3, 2)
+
+
+def test_a_repeat_that_succeeds_is_the_answer() -> None:
+    page, stub = read([(429, {"success": False}), (200, scraped())])
+
+    assert (page.title, len(stub.requests)) == ("Title", 2)
+
+
+def test_an_answer_larger_than_the_limit_is_not_read_into_memory() -> None:
+    """It is the page that is too large: trying again would cost a credit each time and change nothing."""
+    big = scraped(html="x" * (MAX_ANSWER_BYTES + 1))
+
+    with pytest.raises(NoPageError, match="too large"):
+        read((200, big))
+
+
+@contextmanager
+def answering(raw: bytes) -> Iterator[FirecrawlReader]:
+    """A reader whose Firecrawl sends exactly ``raw``, headers and all."""
+    rules = reply(404)
+    with web_server(lambda _seen: raw) as api, web_server(lambda _seen: rules) as site:
+        http = client(Names(dict(NAMES)), http=site)
+        reader = FirecrawlReader(
+            api_key=KEY,
+            http=http,
+            robots=Robots(http, "TestReader"),
+            timeout_seconds=5,
+            base_url=f"http://127.0.0.1:{api.port}",
+        )
+        try:
+            yield reader
+        finally:
+            reader.close()
+
+
+def compressed(data: dict[str, Any]) -> bytes:
+    return reply(
+        body=gzip.compress(json.dumps(data).encode()),
+        content_type="application/json",
+        headers=[("Content-Encoding", "gzip")],
+    )
+
+
+def test_a_compressed_answer_is_not_unpacked() -> None:
+    """Asked for none, Firecrawl has no reason to send one, and a small one can unpack without end (SCR-02)."""
+    with answering(compressed(scraped())) as reader, pytest.raises(DependencyUnavailableError):
+        reader.read("http://site.test/page")
+
+
+def test_the_account_check_reads_a_bounded_answer_and_unpacks_none() -> None:
+    credits_left = {"success": True, "data": {"remainingCredits": 5}}
+    large = reply(body=b" " * (MAX_ANSWER_BYTES + 1), content_type="application/json")
+
+    for raw in (compressed(credits_left), large):
+        with answering(raw) as reader, pytest.raises(DependencyUnavailableError):
+            reader.remaining_credits()
+
+
+def test_one_deadline_covers_the_checks_and_the_call() -> None:
+    started = time.perf_counter()
+
+    with pytest.raises(DependencyUnavailableError):
+        read(timeout=0.4, delay=1.0)
+
+    assert time.perf_counter() - started < 0.95
+
+
+def test_no_connection_is_tried_again_twice() -> None:
+    with firecrawl() as (reader, stub, slept):
+        unreachable = FirecrawlReader(
+            api_key=KEY,
+            http=reader._http,
+            robots=reader._robots,
+            timeout_seconds=5,
+            base_url="http://127.0.0.1:1",
+            sleep=slept.append,
+        )
+        with pytest.raises(DependencyUnavailableError):
+            unreachable.read("http://site.test/page")
+        unreachable.close()
+
+    assert (stub.requests, len(slept)) == ([], 2)
+
+
+@pytest.mark.parametrize(
+    ("answer", "credits"),
+    [
+        ((200, {"success": True, "data": {"remainingCredits": 1000, "planCredits": 500000}}), 1000),
+        ((200, {"success": True, "data": {}}), None),
+        ((200, "not json"), None),
+    ],
+)
+def test_the_account_is_asked_for_its_credits(answer: tuple[int, Any], credits: int | None) -> None:
+    with firecrawl(answer) as (reader, stub, _slept):
+        assert reader.remaining_credits() == credits
+
+    [sent] = stub.requests
+    assert (sent.method, sent.path) == ("GET", "/v2/team/credit-usage")
+    assert sent.headers["authorization"] == f"Bearer {KEY}"
+
+
+@pytest.mark.parametrize(("status", "error"), [(401, ProviderRejectedError), (500, DependencyUnavailableError)])
+def test_a_refused_account_check_says_what_it_means(status: int, error: type[Exception]) -> None:
+    with firecrawl((status, {"success": False})) as (reader, _stub, _slept), pytest.raises(error):
+        reader.remaining_credits()
+
+
+def test_only_so_many_of_the_links_are_looked_at() -> None:
+    """A page decides what its links are, and each one looked at costs processor time."""
+    links = ["mailto:x@y.z"] * (20 * MAX_LINKS) + ["http://site.test/late"]
+
+    page, _stub = read((200, scraped(links=links)))
+
+    assert page.links == ()

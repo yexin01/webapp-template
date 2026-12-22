@@ -53,6 +53,7 @@ test("the configuration is read from names and modes, with the API's local defau
     email: "mock", // pack:resend
     llm: "mock", // pack:llm
     websearch: "mock", // pack:websearch
+    scrape: "mock", // pack:scrape
     analytics: "disabled", // pack:posthog
     errors: "disabled", // pack:sentry
   });
@@ -80,6 +81,7 @@ test("a .env that still holds the placeholders and mocks is nothing configured",
     BILLING_MODE: "mock", // pack:stripe
     LLM_MODE: "mock", // pack:llm
     WEBSEARCH_MODE: "mock", // pack:websearch
+    SCRAPE_MODE: "mock", // pack:scrape
     ANALYTICS_MODE: "disabled", // pack:posthog
     ERROR_REPORTING_MODE: "disabled", // pack:sentry
   };
@@ -95,6 +97,7 @@ test("the setup check runs once anything is in sandbox mode: Clerk keys, or a sa
     "EMAIL_MODE", // pack:resend
     "LLM_MODE", // pack:llm
     "WEBSEARCH_MODE", // pack:websearch
+    "SCRAPE_MODE", // pack:scrape
     "ANALYTICS_MODE", // pack:posthog
     "ERROR_REPORTING_MODE", // pack:sentry
   ];
