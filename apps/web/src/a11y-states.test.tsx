@@ -139,6 +139,7 @@ const notice = (id: string, patch: Partial<Schemas["Notification"]> = {}): Schem
   title: `Notice ${id}`,
   body: "What happened.",
   link: "/dashboard",
+  org_id: null,
   created_at: "2026-12-01T10:00:00Z",
   read_at: null,
   ...patch,
