@@ -348,6 +348,26 @@ class PgKernelStore:
         )
         return row is not None
 
+    def put_off_outbox(self, event_id: UUID, attempt: int, error: str, until: datetime) -> bool:
+        """Give the lease back as if it had never been taken: pending again, due at ``until``, without the attempt
+        that the claim counted.
+
+        The next claim therefore hands out the number ``attempt`` again, and the fence above still holds. A worker
+        that may still be running with an earlier number lost its lease, and recording that loss counted the attempt:
+        only the claim that is given back is uncounted, so an earlier number is never held again. And the worker that
+        puts the event off records nothing after this.
+        """
+        row = self._one(
+            """
+            UPDATE app.outbox
+            SET status = 'pending', attempts = attempts - 1, available_at = %(until)s, locked_until = NULL,
+                last_error = %(error)s
+            WHERE id = %(id)s AND status = 'processing' AND attempts = %(attempt)s RETURNING id
+            """,
+            {"until": until, "error": error[:_MAX_ERROR_LENGTH], "id": event_id, "attempt": attempt},
+        )
+        return row is not None
+
     def expired_outbox_leases(self, now: datetime, limit: int) -> list[tuple[UUID, int]]:
         """Leased events whose worker stopped (a crash or a platform timeout) before recording an outcome.
 

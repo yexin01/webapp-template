@@ -80,6 +80,10 @@ Rules for reading this record:
    - Billing's handler for a deleted user calls Stripe, and is slow. The analytics handlers are not: a send waits at most 2 s, and after one that timed out the next ones are skipped for 30 s.
    - Not chosen: places per module, owner or endpoint, which would also keep one slow module from another. Slow events still wait for each other ([limitations.md](../../docs/limitations.md#known-limits-by-area)).
 6. A step that fails because another system is down (a provider, a customer's server) is retried like any failed one, but it is a warning and not an error of the application: the handler raises `RetryLaterError`. Otherwise every outage elsewhere would page the operator of this one.
+7. A step that was not tried spends no attempt (added on 2026-12-22): the handler raises `PutOffError` with the moment the event is due again. Outgoing webhooks leave an endpoint alone for some minutes after it did not answer, and each delivery that came up meanwhile counted as a failed attempt, so deliveries to a receiver that works were given up without ever being sent (measured: 23 of 30). A document whose embedding found no free place lost attempts in the same way.
+   - The claim's attempt is given back, so an event that never failed stays one that no worker has tried. The fence on a lease still holds: a worker whose lease ran out was counted as a failure, so its number is never held again.
+   - The moment is kept between one second and one day from now, and an event older than 7 days is no longer put off: each round is then a failed attempt, so no event lives for ever.
+   - Not chosen: a counter of its own in a new column, or counting the rounds. Either needs a migration, and a limit by rounds would depend on how often the drain runs, where the age does not.
 
 ## F7 — Language models
 
