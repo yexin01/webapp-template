@@ -272,6 +272,8 @@ def document_titles(titles: Iterable[str]) -> tuple[str, ...]:
     """The titles of the documents a result came from, as the user is shown them (AST-10): each on one line with nothing
     hidden in it, no blank one, the first of equal ones, ``MAX_SOURCES`` of them and ``MAX_DOCUMENT_TITLE_CHARS``
     characters each at most."""
+    if isinstance(titles, str):  # a str is a Sequence[str]: each of its characters would be a title
+        raise TypeError("the documents of a result are a sequence of titles, not one string")
     shown: dict[str, None] = {}
     for title in titles:
         if line := " ".join(visible(title).split()):

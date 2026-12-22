@@ -438,6 +438,14 @@ def test_a_function_of_documents_that_raises_is_a_tool_that_failed(caplog: pytes
     assert tools.run(asks("read_page", {"url": "https://news.example.org/story"}, "c2")).result.is_error
 
 
+def test_one_title_given_as_a_string_is_a_tool_that_failed(caplog: pytest.LogCaptureFixture) -> None:
+    # A str is a Sequence[str], so neither mypy nor the startup check sees it: each character would be a title.
+    finds = the_tool("find", Tool(), documents=lambda _value: "holiday-policy.txt")
+    result = gate(finds).run(asks("find", {"words": "x"})).result
+    assert (result.is_error, result.content, result.documents) == (True, "The tool failed.", ())
+    assert "holiday-policy" not in caplog.text  # AST-09
+
+
 def test_a_title_teaches_no_address_that_the_result_did_not_hold() -> None:
     """AST-05: a title is shown to the user and teaches the rule for addresses nothing."""
     held = "https://news.example.org/story"
