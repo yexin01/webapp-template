@@ -53,7 +53,8 @@ function listing(
   items: Doc[],
   over: Partial<Omit<Schemas["DocumentPage"], "items">> = {},
 ): Schemas["DocumentPage"] {
-  return { items, next_cursor: null, can: { add: true, delete: true }, available: true, ...over };
+  const can = { add: true, delete: true };
+  return { items, next_cursor: null, can, available: true, answers: true, ...over };
 }
 
 function passage(title: string, text: string, label = ""): Schemas["PassageOut"] {
@@ -742,12 +743,15 @@ describe("asking", () => {
         citations: [{ number: 1, passage: passage("Release plan", "x") }],
       }),
     );
-    const { container } = await renderPanel();
+    await renderPanel();
     await ask("When?");
-    await screen.findByRole("button", { name: "Source [1]: Release plan" });
+    const source = await screen.findByRole("button", { name: "Source [1]: Release plan" });
     expect(screen.getAllByRole("button", { name: /^Source / })).toHaveLength(1);
-    expect(container).toHaveTextContent("See [99], and `rows[1]`.");
-    expect(container.querySelectorAll("p[class]").length).toBeGreaterThan(0);
+    // Two paragraphs: the first is text alone, and the one button stands in the second.
+    const [first, second] = [...source.closest("div")!.querySelectorAll("p")];
+    expect(first).toHaveTextContent(/^See \[99\], and `rows\[1\]`\.$/);
+    expect(within(first!).queryByRole("button")).toBeNull();
+    expect(second).toContainElement(source);
   });
 
   it("says when nothing was found, and counts documents that wait for reindexing", async () => {
@@ -823,21 +827,23 @@ describe("asking", () => {
     expect(api.askKnowledge).toHaveBeenCalledOnce();
   });
 
-  it("names the chat model's settings when there is none, while search still works", async () => {
+  it("names both models' settings when an answer is refused for one, while search still works", async () => {
+    // The API says the same of a key that either model's provider refuses.
     api.askKnowledge.mockRejectedValue(
-      new ApiError(
-        503,
-        "NOT_CONFIGURED",
-        "No language model is configured, so no answer can be written.",
-        null,
-      ),
+      new ApiError(503, "NOT_CONFIGURED", "The language model refused the request.", null),
     );
     api.searchKnowledge.mockResolvedValue({ passages: [passage("Plan", "words")], waiting_for_reindex: 0 });
     await renderPanel();
     await ask("When?");
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("No language model is configured");
-    for (const setting of ["LLM_MODE", "LLM_PROVIDER", "LLM_API_KEY", "LLM_MODEL"]) {
+    expect(alert).toHaveTextContent("The language model refused the request.");
+    for (const setting of [
+      "LLM_MODE",
+      "LLM_PROVIDER",
+      "LLM_API_KEY",
+      "LLM_MODEL",
+      "LLM_EMBEDDING_PROVIDER",
+    ]) {
       expect(alert).toHaveTextContent(setting);
     }
     await userEvent.click(screen.getByRole("button", { name: "Search only" }));
@@ -877,6 +883,39 @@ describe("asking", () => {
     expect(screen.queryByText(/^Answer ready/)).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("heading", { name: "Answer to “Second?”" })).toBeInTheDocument();
+  });
+});
+
+describe("without a chat model", () => {
+  beforeEach(() => {
+    api.listKnowledgeDocuments.mockResolvedValue(listing([doc("d1", "Release plan")], { answers: false }));
+    api.searchKnowledge.mockResolvedValue({
+      passages: [passage("Release plan", "We ship on Friday.")],
+      waiting_for_reindex: 0,
+    });
+  });
+
+  it("offers the search alone and says what to set, before anything is asked", async () => {
+    render(<KnowledgePanel />);
+    await screen.findByRole("heading", { level: 2, name: "Search" });
+    const notice = screen.getByRole("alert");
+    expect(notice).toHaveTextContent("No language model is set up, so no question is answered.");
+    for (const setting of ["LLM_MODE", "LLM_PROVIDER", "LLM_API_KEY", "LLM_MODEL"]) {
+      expect(notice).toHaveTextContent(setting);
+    }
+    expect(screen.queryByRole("button", { name: "Ask" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Search only" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Ask" })).toBeNull();
+  });
+
+  it("searches on Enter, and asks nothing", async () => {
+    render(<KnowledgePanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Search" }));
+    expect(screen.getByText("Type what to search for.")).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Search for"), "friday{Enter}");
+    expect(api.searchKnowledge).toHaveBeenCalledWith(null, { query: "friday", limit: 8 });
+    expect(await screen.findByRole("heading", { name: "Passages for “friday”" })).toBeInTheDocument();
+    expect(api.askKnowledge).not.toHaveBeenCalled();
   });
 });
 

@@ -74,6 +74,7 @@ function Knowledge({ orgId }: { orgId: string | null }) {
   // The first page's decisions hold for the pages after it; with no answer yet, nothing is offered.
   const can = first.data?.can;
   const available = first.data?.available ?? false;
+  const answers = first.data?.answers ?? false;
 
   // What a later look at a document found, newer than the list has it; a first page read again is newer still.
   const [looked, setLooked] = useState<ReadonlyMap<string, KnowledgeDocument>>(new Map());
@@ -156,7 +157,7 @@ function Knowledge({ orgId }: { orgId: string | null }) {
       )}
       {available && (
         <PanelBoundary>
-          <Ask orgId={orgId} />
+          <Ask orgId={orgId} answers={answers} />
         </PanelBoundary>
       )}
       {available && can?.add && <AddDocument orgId={orgId} onAdded={added} />}

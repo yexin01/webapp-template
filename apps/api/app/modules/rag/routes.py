@@ -102,6 +102,7 @@ class DocumentPage(BaseModel):
     next_cursor: str | None
     can: KnowledgeCapabilities
     available: bool  # False while no embedding model is configured: nothing can be added or searched
+    answers: bool  # False while no chat model is configured: a question is searched, not answered
 
 
 class NewDocumentRequest(StrictInput):
@@ -216,6 +217,7 @@ def build_router(
             next_cursor=encode_cursor(last.created_at, last.id) if last else None,
             can=KnowledgeCapabilities(add=can.add, delete=can.delete),
             available=knowledge.available,
+            answers=knowledge.answers,
         )
 
     def create(ctx: TenantContext, body: NewDocumentRequest, idempotent: IdempotentCreate) -> Any:

@@ -316,6 +316,7 @@ const knowledgePage = (
   next_cursor: null,
   can: { add: true, delete: true },
   available: true,
+  answers: true,
   ...over,
 });
 const source = { document_id: "d1", title: "Release plan", label: "Dates", text: "Friday.", score: 1 };
@@ -1443,7 +1444,18 @@ describe("knowledge base", () => {
       },
     ],
     [
-      "no chat model",
+      "no chat model: the search alone",
+      async () => {
+        api.listKnowledgeDocuments.mockResolvedValue(
+          knowledgePage([knowledgeDocument()], { answers: false }),
+        );
+        const { container } = render(<KnowledgePanel />);
+        await screen.findByRole("heading", { name: "Search" });
+        return container;
+      },
+    ],
+    [
+      "an answer refused as not set up",
       async () => {
         api.askKnowledge.mockRejectedValue(
           new ApiError(503, "NOT_CONFIGURED", "No language model is configured.", null),

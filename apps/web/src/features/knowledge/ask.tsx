@@ -40,9 +40,10 @@ function announce(found: Found): string {
 
 /**
  * A question to the knowledge base: an answer that cites its passages, or the passages alone, without a language
- * model. Neither the question nor what comes back goes into an address, a log or an analytics event.
+ * model. Where no language model is set up (`answers` is false) it is the search alone. Neither the question nor what
+ * comes back goes into an address, a log or an analytics event.
  */
-export function Ask({ orgId }: { orgId: string | null }) {
+export function Ask({ orgId, answers }: { orgId: string | null; answers: boolean }) {
   const api = useApi();
   const titleId = useId();
   const resultId = useId();
@@ -84,7 +85,7 @@ export function Ask({ orgId }: { orgId: string | null }) {
     setSaid("");
     setFieldError(null);
     setFormError(null);
-    if (!text) return setFieldError("Type a question.");
+    if (!text) return setFieldError(answers ? "Type a question." : "Type what to search for.");
     if ([...text].length > MAX_QUESTION) return setFieldError(`Use at most ${MAX_QUESTION} characters.`);
     const origin = document.activeElement;
     if (kind === "answer") {
@@ -102,17 +103,19 @@ export function Ask({ orgId }: { orgId: string | null }) {
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    void run("answer");
+    void run(answers ? "answer" : "search");
   }
 
   const notSetUp = refused?.error instanceof ApiError && refused.error.code === "NOT_CONFIGURED";
 
+  const searchLabel = answers ? "Search only" : "Search";
   return (
     <section className="card" aria-labelledby={titleId}>
-      <h2 id={titleId}>Ask</h2>
+      <h2 id={titleId}>{answers ? "Ask" : "Search"}</h2>
+      {!answers && <NotSetUp needs="chat" said="No language model is set up, so no question is answered." />}
       <form className="inline-form" onSubmit={onSubmit} noValidate>
         <TextField
-          label="Your question"
+          label={answers ? "Your question" : "Search for"}
           value={question}
           onChange={setQuestion}
           error={fieldError}
@@ -120,22 +123,25 @@ export function Ask({ orgId }: { orgId: string | null }) {
           maxLength={MAX_QUESTION * 2}
           autoComplete="off"
         >
-          <button ref={askButton} type="submit" className="button button-primary" disabled={pending}>
-            {answering.pending ? "Answering…" : "Ask"}
-          </button>
+          {answers && (
+            <button ref={askButton} type="submit" className="button button-primary" disabled={pending}>
+              {answering.pending ? "Answering…" : "Ask"}
+            </button>
+          )}
           <button
             ref={searchButton}
-            type="button"
-            className="button"
-            onClick={() => void run("search")}
+            type={answers ? "button" : "submit"}
+            className={answers ? "button" : "button button-primary"}
+            onClick={answers ? () => void run("search") : undefined}
             disabled={pending}
           >
-            {searching.pending ? "Searching…" : "Search only"}
+            {searching.pending ? "Searching…" : searchLabel}
           </button>
         </TextField>
         <FormError message={formError} />
         <p className="muted">
-          “Search only” shows the passages nearest your question, without a language model.
+          {answers ? "“Search only” shows" : "A search shows"} the passages nearest your words
+          {answers && ", without a language model"}.
         </p>
       </form>
       {/* Stays mounted, so each result is read. */}
@@ -146,7 +152,7 @@ export function Ask({ orgId }: { orgId: string | null }) {
       {refused && notSetUp && (
         <NotSetUp
           said={(refused.error as ApiError).message}
-          needs={refused.kind === "answer" ? "chat" : "embeddings"}
+          needs={refused.kind === "answer" ? "either" : "embeddings"}
         />
       )}
       {refused && !notSetUp && (

@@ -488,6 +488,10 @@
       },
       "DocumentPage": {
         "properties": {
+          "answers": {
+            "title": "Answers",
+            "type": "boolean"
+          },
           "available": {
             "title": "Available",
             "type": "boolean"
@@ -518,7 +522,8 @@
           "items",
           "next_cursor",
           "can",
-          "available"
+          "available",
+          "answers"
         ],
         "title": "DocumentPage",
         "type": "object"
