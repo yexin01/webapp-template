@@ -65,7 +65,8 @@ def build_outgoing_webhooks(
         ],
         subscriptions=[
             *(Subscription(source, "outgoing_webhooks.fan_out", service.fan_out) for source in sources),
-            Subscription(DeliveryDue, "outgoing_webhooks.deliver", service.deliver),
+            # It waits for a customer's server: these events run on the places slow events have, and hold up no other.
+            Subscription(DeliveryDue, "outgoing_webhooks.deliver", service.deliver, slow=True),
             Subscription(UserDeleted, "outgoing_webhooks.forget_user", service.forget_user),
         ],
         jobs=[

@@ -10,6 +10,7 @@ import pytest
 from app import bootstrap
 from app.bootstrap import build_container
 from app.kernel.public_events import PublicEvent
+from app.modules.outgoing_webhooks.domain import DeliveryDue
 from app.modules.projects.domain import ProjectCreated
 from tests.conftest import make_settings
 
@@ -40,3 +41,16 @@ def test_an_offer_of_a_module_built_too_late_stops_startup(monkeypatch: pytest.M
 
     with pytest.raises(ValueError, match="a module built after outgoing_webhooks offers public events"):
         build_container(make_settings())
+
+
+def test_an_attempt_to_send_is_slow_work() -> None:
+    """It waits for a customer's server, so it runs on the places of slow events and holds back no other event
+    (ARCH-15; ``tests/integration/test_outbox_slow.py`` proves what that means for any slow type). Making the
+    deliveries of an event waits for nobody."""
+    container = build_container(make_settings())
+    try:
+        handlers = container.kernel.handlers
+        assert handlers.is_slow(DeliveryDue.event_type)
+        assert not handlers.is_slow(ProjectCreated.event_type)
+    finally:
+        container.close()
