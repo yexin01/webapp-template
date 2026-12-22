@@ -212,6 +212,24 @@ describe("the /api/v1 rewrite proxy of next dev and next start", () => {
   });
 });
 
+// pack:files:start
+/**
+ * In mock a file goes to the API through the /api/v1 rewrite. Next.js buffers every request body while the app has a
+ * proxy.ts and cuts one at 10 MB without failing it, so a larger upload hung until the rewrite proxy gave up.
+ */
+describe("the body limit of the /api/v1 rewrite for mock uploads", () => {
+  it("takes the largest file the API can be configured for, while files go through the app", async () => {
+    const config = await configFor({ ...serverEnv, filesThroughApp: true });
+    expect(config.experimental?.proxyClientMaxBodySize).toBe(100_000_000);
+  });
+
+  it("stays at Next.js's own otherwise", async () => {
+    const config = await configFor({ ...serverEnv, filesThroughApp: false });
+    expect(config.experimental?.proxyClientMaxBodySize).toBeUndefined();
+  });
+});
+// pack:files:end
+
 /**
  * Next.js serves its own MCP endpoint, /_next/mcp, from `next dev` unless `experimental.mcpServer` is false. It asks for
  * no credentials, and `next dev` listens on every network interface, so it is off unless NEXT_DEV_MCP_ENABLED turns it

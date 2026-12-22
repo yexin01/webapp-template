@@ -312,6 +312,16 @@ describe("web server configuration (ENV-03)", () => {
       expect(problems({ ...base, FILES_MODE: mode })).toEqual([]);
     });
 
+    // In mock the browser sends a file through the app's /api/v1 rewrite, whose body limit next.config.ts raises.
+    it.each([undefined, "mock"])("knows that uploads go through the app when FILES_MODE is %s", (mode) => {
+      expect(loadServerEnv({ ...base, FILES_MODE: mode }, serving).filesThroughApp).toBe(true);
+    });
+
+    it.each(["sandbox", "live", "disabled"])("knows that none do when FILES_MODE is %s", (mode) => {
+      const env = { ...base, FILES_MODE: mode, NEXT_PUBLIC_FILES_ORIGIN: "https://bucket.example.com" };
+      expect(loadServerEnv(env, serving).filesThroughApp).toBe(false);
+    });
+
     it("is read with FILES_MODE from the repository .env, without the store's keys", () => {
       expect(isWebVariable("FILES_MODE")).toBe(true);
       expect(isWebVariable("NEXT_PUBLIC_FILES_ORIGIN")).toBe(true);

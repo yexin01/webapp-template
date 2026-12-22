@@ -77,6 +77,8 @@ export type ServerEnv = Readonly<{
   // pack:files:start
   /** The origin of the file store the browser uploads to; null unless FILES_MODE names a store of its own. */
   filesOrigin: string | null;
+  /** True in mock: the browser then sends a file to the API through the /api/v1 rewrite, which next.config.ts widens. */
+  filesThroughApp: boolean;
   // pack:files:end
   /**
    * Whether `next dev` serves Next.js's own MCP endpoint, /_next/mcp (NEXT_DEV_MCP_ENABLED). It asks for no
@@ -448,7 +450,11 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
   }
   // pack:stripe:end
 
-  const filesOrigin = filesOriginSettings(source, problems); // pack:files
+  // pack:files:start
+  const filesOrigin = filesOriginSettings(source, problems);
+  // The API's default is mock too (FilesSettings), and it refuses mock in production.
+  const filesThroughApp = (source("FILES_MODE") ?? "mock") === "mock" && appEnv !== "production";
+  // pack:files:end
 
   const rawDevMcp = source("NEXT_DEV_MCP_ENABLED") ?? "false";
   if (rawDevMcp !== "true" && rawDevMcp !== "false")
@@ -496,6 +502,7 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
     clerkJwtKey: clerkJwtKey(source),
     stripeCustomDomain, // pack:stripe
     filesOrigin, // pack:files
+    filesThroughApp, // pack:files
     devMcpServer: rawDevMcp === "true",
     analytics: Object.freeze({ mode: analyticsMode, enabled: analyticsEnabled, host: posthogHost }), // pack:posthog
     // pack:sentry:start
