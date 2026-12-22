@@ -13,4 +13,5 @@ export const PACKS: readonly string[] = [
   "websearch", // pack:websearch
   "mcp", // pack:mcp
   "assistant", // pack:assistant
+  "notifications", // pack:notifications
 ];

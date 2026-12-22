@@ -33,6 +33,7 @@ DEFAULT_RESERVATIONS = {
     "EMAIL_MAX_CONCURRENT_SENDS": 0,  # pack:resend
     "LLM_MAX_CONCURRENT_CHECKS": 4,  # pack:llm
     "WEBSEARCH_MAX_CONCURRENT_SEARCHES": 0,  # pack:websearch
+    "ASSISTANT_MAX_CONCURRENT_RUNS": 0,  # pack:assistant
 }
 
 

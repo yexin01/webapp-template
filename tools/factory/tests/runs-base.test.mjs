@@ -284,7 +284,7 @@ test("a worktree that an agent switched to another branch gets no check and no a
     fx.inWorktree(...args);
     writeFileSync(path.join(fx.worktree, `${on}.txt`), "work\n");
     commitAll(fx.worktree, "feat: work");
-    const refused = (error) => error.message.includes(`is on ${on}, not on the feature's branch ${FEATURE_BRANCH.slice("refs/heads/".length)}`) && /checkout -B factory\/feat\//.test(error.hint);
+    const refused = (error) => error.message.includes(`is on ${on}, not on the feature's branch ${FEATURE_BRANCH.slice("refs/heads/".length)}`) && /factory exec \S+ -- git checkout -B factory\/feat\//.test(error.hint);
     await assert.rejects(fx.check("quick"), refused);
     await assert.rejects(fx.result(resultOf(plan.record)), refused);
   }

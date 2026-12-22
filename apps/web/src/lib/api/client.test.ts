@@ -152,6 +152,29 @@ describe("api client", () => {
     expect(sentRequest(fetchMock).method).toBe("DELETE");
   });
 
+  // pack:notifications:start
+  it("asks for the notifications, marks them read, and changes a preference at their paths", async () => {
+    const fetchMock = mockFetch(200, {});
+    const client = createApiClient(async () => "t");
+    await client.listNotifications("c u");
+    await client.unreadNotifications();
+    await client.markNotificationRead("n/1");
+    await client.markAllNotificationsRead("n2");
+    await client.setNotificationPreference("tests.happened", false);
+    expect(requestedUrls).toEqual([
+      "/api/v1/notifications?limit=20&cursor=c%20u",
+      "/api/v1/notifications?limit=1",
+      "/api/v1/notifications/n%2F1/read",
+      "/api/v1/notifications/read-all",
+      "/api/v1/notifications/preferences/tests.happened",
+    ]);
+    expect(sentRequest(fetchMock, 2).method).toBe("POST");
+    expect(await sentRequest(fetchMock, 3).text()).toBe(JSON.stringify({ up_to: "n2" }));
+    expect(sentRequest(fetchMock, 4).method).toBe("PUT");
+    expect(await sentRequest(fetchMock, 4).text()).toBe(JSON.stringify({ enabled: false }));
+  });
+  // pack:notifications:end
+
   // pack:stripe:start
   it("sends an idempotency key on checkout", async () => {
     const fetchMock = mockFetch(200, { url: "https://checkout.stripe.com/x" });
@@ -753,6 +776,11 @@ describe("api client", () => {
       ["proInsight of an organization", (api, readOptions) => api.proInsight("org_1", readOptions)], // pack:stripe
       ["diagnosticsAccess", (api, readOptions) => api.diagnosticsAccess(readOptions)],
       ["integrations", (api, readOptions) => api.integrations(readOptions)],
+      // pack:notifications:start
+      ["listNotifications", (api, readOptions) => api.listNotifications(null, readOptions)],
+      ["unreadNotifications", (api, readOptions) => api.unreadNotifications(readOptions)],
+      ["notificationPreferences", (api, readOptions) => api.notificationPreferences(readOptions)],
+      // pack:notifications:end
     ];
     const api = () => createApiClient(async () => "t", { timeoutMs: 5_000 });
     /**
@@ -993,6 +1021,14 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     // pack:stripe:end
     expectTypeOf<Result<"llmCheck">>().toEqualTypeOf<Schemas["LLMCheck"]>(); // pack:llm
     expectTypeOf<Result<"webSearch">>().toEqualTypeOf<Schemas["WebSearchResponse"]>(); // pack:websearch
+    // pack:notifications:start
+    expectTypeOf<Result<"listNotifications">>().toEqualTypeOf<Schemas["NotificationPage"]>();
+    expectTypeOf<Result<"unreadNotifications">>().toEqualTypeOf<Schemas["NotificationPage"]>();
+    expectTypeOf<Result<"markNotificationRead">>().toEqualTypeOf<Schemas["UnreadCount"]>();
+    expectTypeOf<Result<"markAllNotificationsRead">>().toEqualTypeOf<Schemas["UnreadCount"]>();
+    expectTypeOf<Result<"notificationPreferences">>().toEqualTypeOf<Schemas["NotificationPreferences"]>();
+    expectTypeOf<Result<"setNotificationPreference">>().toEqualTypeOf<Schemas["NotificationPreference"]>();
+    // pack:notifications:end
     expectTypeOf<Result<"diagnosticsAccess">>().toEqualTypeOf<Schemas["DiagnosticsAccess"]>();
     expectTypeOf<Result<"integrations">>().toEqualTypeOf<Schemas["IntegrationsReport"]>();
     expectTypeOf<Result<"runIntegrationCheck">>().toEqualTypeOf<Schemas["IntegrationCheck"]>();
@@ -1011,6 +1047,13 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     // pack:stripe:end
     expectTypeOf<Args<"diagnosticsAccess">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"integrations">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
+    // pack:notifications:start
+    expectTypeOf<Args<"listNotifications">>().toEqualTypeOf<
+      [cursor?: string | null, readOptions?: ReadOptions]
+    >();
+    expectTypeOf<Args<"unreadNotifications">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
+    expectTypeOf<Args<"notificationPreferences">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
+    // pack:notifications:end
     expectTypeOf<ReadOptions>().toEqualTypeOf<{ signal?: AbortSignal }>();
   });
 

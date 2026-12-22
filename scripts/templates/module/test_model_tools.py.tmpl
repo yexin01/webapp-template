@@ -1,0 +1,63 @@
+"""What the assistant may read of __label__ (generated): the caller's own, as the route lists them."""
+
+from __future__ import annotations
+
+import pytest
+
+from app.kernel.model_tools import ModelTool
+from app.kernel.tenancy import Role
+from app.modules.__module__.domain import __ENTITY___READ
+from app.modules.__module__.tools import List__Module__
+from app.modules.identity.domain import ExternalMembership
+from tests.conftest import Harness
+from tests.model_tool_rules import assert_never_repeats_arguments
+
+pytestmark = pytest.mark.db
+
+ORG = "org_generatedtools"
+
+
+def the_tool(harness: Harness) -> ModelTool:
+    [tool] = [tool for tool in harness.container.model_tools() if tool.name == "list___module__"]
+    return tool
+
+
+def create(harness: Harness, user: str, name: str, org: str | None = None) -> None:
+    path = "/api/v1/__path__" if org is None else f"/api/v1/orgs/{org}/__path__"
+    assert harness.client.post(path, json={"name": name}, headers=harness.login(user)).status_code == 201
+
+
+def names(harness: Harness, tool: ModelTool, user: str, org: str | None = None, limit: int = 20) -> list[str]:
+    listed = tool.run(harness.context(user, org), List__Module__(limit=limit))
+    return [item["name"] for item in listed.model_dump()["items"]]
+
+
+def test_it_reads_the_callers_own_newest_first_and_says_when_there_are_more(harness: Harness) -> None:
+    for name in ("first", "second", "third"):
+        create(harness, "user_alice", name)
+    create(harness, "user_bob", "not alice's")
+    tool = the_tool(harness)
+
+    assert names(harness, tool, "user_alice") == ["third", "second", "first"]
+    assert names(harness, tool, "user_alice", limit=2) == ["third", "second"]
+    assert tool.run(harness.context("user_alice"), List__Module__(limit=2)).model_dump()["has_more"] is True
+    assert tool.run(harness.context("user_alice"), List__Module__()).model_dump()["has_more"] is False
+
+
+def test_in_an_organization_it_reads_that_organizations_only(harness: Harness) -> None:
+    harness.directory.set("user_alice", [ExternalMembership(ORG, Role.ADMIN)])
+    create(harness, "user_alice", "mine")
+    create(harness, "user_alice", "ours", ORG)
+
+    assert names(harness, the_tool(harness), "user_alice", ORG) == ["ours"]
+
+
+def test_it_asks_for_the_read_permission_and_marks_the_result_as_others_text(harness: Harness) -> None:
+    tool = the_tool(harness)
+    assert (tool.requirement, tool.untrusted, tool.opens) == (__ENTITY___READ, True, None)
+
+
+def test_what_it_returns_repeats_no_argument(harness: Harness) -> None:
+    """AST-05: what a result contains may be opened, so an argument never comes back."""
+    create(harness, "user_alice", "first")
+    assert_never_repeats_arguments(the_tool(harness), harness.context("user_alice"), {"limit": 1})

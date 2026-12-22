@@ -28,20 +28,23 @@ from app.kernel.errors import (
     InvalidRequestError,
     NotConfiguredError,
 )
-from app.kernel.events import StoredEvent
+from app.kernel.events import Delivered, StoredEvent
 from app.kernel.jobs import TIME_BUDGET_SECONDS, JobSummary
+from app.kernel.notices import Notice, Notifier
 from app.kernel.ports import Analytics, Clock, Transactions, Tx
 from app.kernel.tenancy import TenantContext
 from app.kernel.webhooks import EventStatus
 from app.modules.billing.domain import (
     BILLING_MANAGE,
     FINAL_STATUSES,
+    PLAN_CHANGED_NOTICE,
     PRO_FEATURE_USE,
     BillingSummary,
     CheckoutBlock,
     EntitlementChanged,
     EntitlementDecision,
     EntitlementRequiredError,
+    Plan,
     PlanKey,
     PriceCatalog,
     SubscriptionSnapshot,
@@ -151,6 +154,7 @@ class BillingService:
         urls: BillingUrls,
         clock: Clock,
         analytics: Analytics,
+        notifier: Notifier,
         rate_limiter: RateLimiter,
         checkouts_per_hour: int,
         portal_sessions_per_hour: int,
@@ -168,6 +172,7 @@ class BillingService:
         self._urls = urls
         self._clock = clock
         self._analytics = analytics
+        self._notifier = notifier
         self._rate_limiter = rate_limiter
         self._checkouts_per_hour = checkouts_per_hour
         self._portal_sessions_per_hour = portal_sessions_per_hour
@@ -431,7 +436,7 @@ class BillingService:
         if customer_id is not None:
             with self._stripe_call_slot(), self._sync_slots.admit_user(), self._tx.as_system() as t:
                 t.repo.lock_customer(customer_id)
-                before = decide(t.repo.list_subscriptions_by_customer(customer_id), self._clock.now()).plan
+                before = self._plan_when_stored(t.repo, customer_id)
                 try:
                     self._sync_customer(t, customer_id)
                 except InvalidRequestError:
@@ -523,14 +528,21 @@ class BillingService:
         """Upsert Stripe's state for a locked customer, and record a plan change."""
         repo = t.repo
         now = self._clock.now()
-        before = decide(repo.list_subscriptions_by_customer(customer_id), now).plan
+        before = self._plan_when_stored(repo, customer_id)
         for sub in remote:
-            repo.upsert_subscription(user_id, sub)
+            repo.upsert_subscription(user_id, sub, now)
         stored = repo.list_subscriptions_by_customer(customer_id)
         after = decide(stored, now).plan
         if after is not before:
             t.record(EntitlementChanged(user_id=user_id, plan=after))
         _log_anomalies(customer_id, stored, now)
+
+    def _plan_when_stored(self, repo: BillingRepository, customer_id: str) -> Plan:
+        """The plan as the stored rows gave it when they were last stored, which is what was last recorded. An end
+        that was scheduled then and has passed since is so a change, found by the first synchronization after it,
+        and only that one: it stores the rows at a time past the end."""
+        stored_at = repo.last_synced_at(customer_id) or self._clock.now()
+        return decide(repo.list_subscriptions_by_customer(customer_id), stored_at).plan
 
     def _adopt_customer(self, repo: BillingRepository, provider: BillingProvider, customer_id: str) -> UUID | None:
         """Link a customer we created whose local record was lost or not yet written.
@@ -699,6 +711,30 @@ class BillingService:
         )
         if not self._analytics.flush():
             raise DependencyUnavailableError("Analytics export could not be confirmed.")
+
+    def notify_plan_change(self, delivered: Delivered[EntitlementChanged]) -> None:
+        """Outbox handler: tell the user their plan changed (NTF-02). The key is the event's, so that a delivery
+        that happens again tells them nothing new."""
+        changed = delivered.event
+        with self._tx.as_system() as t:
+            current = decide(t.repo.list_subscriptions(changed.user_id), self._clock.now()).plan
+        if current is not changed.plan:
+            return  # it changed again before this delivery: the old plan would be put on top of the new one
+        name, body = (
+            ("Pro", "Pro features are on for your account.")
+            if changed.plan is Plan.PRO
+            else ("Free", "Pro features are off. The billing page shows your subscription.")
+        )
+        self._notifier.notify(
+            Notice(
+                user_id=changed.user_id,
+                kind=PLAN_CHANGED_NOTICE.name,
+                title=f"Your plan is now {name}",
+                body=body,
+                link="/billing",
+                key=f"{PLAN_CHANGED_NOTICE.name}:{delivered.id}",
+            )
+        )
 
     def end_deleted_users_subscription(self, event: StoredEvent) -> None:
         """Outbox handler for ``identity.user_deleted`` (BILL-16): the user can no longer sign in, so nobody can
