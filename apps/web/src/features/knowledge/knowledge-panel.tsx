@@ -59,6 +59,12 @@ export function KnowledgePanel() {
   );
 }
 
+/** A document's title and state, as sentences that another can follow. */
+function saying(document: KnowledgeDocument): string {
+  const line = statusLine(document);
+  return `“${document.title}”. ${line}${/[.!?]$/.test(line) ? "" : "."}`;
+}
+
 function Knowledge({ orgId }: { orgId: string | null }) {
   const api = useApi();
   const headingId = useId();
@@ -112,7 +118,7 @@ function Knowledge({ orgId }: { orgId: string | null }) {
         if (!before) return "same"; // deleted meanwhile
         see(document);
         if (isUnderWay(document)) return movedOn(before, document) ? "changed" : "same";
-        const sentence = `“${document.title}”. ${statusLine(document)}`;
+        const sentence = saying(document);
         return { news: { sentence, outcome: document.status === "ready" ? "ready" : "failed" } };
       },
       gone,
@@ -145,7 +151,7 @@ function Knowledge({ orgId }: { orgId: string | null }) {
       // It is not failed any more (tried again elsewhere), or trying cannot help now: shown as it is.
       const now = await api.getKnowledgeDocument(orgId, document.id);
       see(now);
-      panel.announce(`“${now.title}”. ${statusLine(now)}`);
+      panel.announce(saying(now));
     }
   }
 

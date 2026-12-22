@@ -318,4 +318,13 @@ describe("what one look finished", () => {
   ])("says of %i ready and %i failed in one sentence", (ready, failed, sentence) => {
     expect(severalFinished("document", ready, failed)).toBe(sentence);
   });
+
+  it.each([
+    [1, 0, 2, "1 file is ready, 2 have no text."],
+    [0, 0, 2, "2 files have no text."],
+    [0, 1, 1, "1 file has no text, 1 failed."],
+    [2, 1, 1, "2 files are ready, 1 has no text, 1 failed."],
+  ])("tells the %i ready, %i failed and %i without text apart", (ready, failed, without, sentence) => {
+    expect(severalFinished("file", ready, failed, without)).toBe(sentence);
+  });
 });

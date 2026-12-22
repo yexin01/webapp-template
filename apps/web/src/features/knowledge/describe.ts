@@ -34,7 +34,8 @@ export function statusLine({
   if (status === "failed") return `Failed: ${code ? explain(code) : "It could not be processed."}`;
   // Still being worked on: only a budget used up is a reason to say, and it goes on by itself once there is room.
   if (code === "budget_exceeded") {
-    return "Waiting: today's allowance of model tokens is used up. It goes on by itself once there is room again.";
+    // A day's budget, or the provider's quota, which comes back sooner: true for both.
+    return "Waiting: the allowance of model tokens is used up. It goes on by itself when there is some again.";
   }
   if (status === "waiting") return "Waiting for the text of its file to be read";
   return count === null ? "Being processed" : `Being processed: ${embedded} of ${passages(count)} ready`;

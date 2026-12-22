@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
 
 import { submissionKeys, type Schemas } from "@/lib/api/client";
 import { ApiError, hasCode, type FormErrors } from "@/lib/api/errors";
@@ -48,7 +48,7 @@ type Forms = {
 /**
  * The ways to add a document: a text, one of the tenant's files, or a web page. A form stays in the page while another
  * is chosen, so that switching loses nothing and what it sent is still answered. The files are asked for only when
- * they are first chosen.
+ * they are chosen, and again each time they are chosen after another kind.
  */
 export function AddDocument({
   orgId,
@@ -62,6 +62,7 @@ export function AddDocument({
   const [kind, setKind] = useState<Kind>("text");
   // The kind shown now, for an answer that arrives later.
   const shown = useRef<Kind>("text");
+  const fileForm = useRef<FileFormHandle>(null);
   const [filesWanted, setFilesWanted] = useState(false);
   const [said, setSaid] = useState<Said>(NOTHING);
 
@@ -99,7 +100,10 @@ export function AddDocument({
               onChange={() => {
                 shown.current = option.value;
                 setKind(option.value);
-                if (option.value === "file") setFilesWanted(true);
+                if (option.value === "file") {
+                  setFilesWanted(true);
+                  fileForm.current?.readAgain(); // there once a file was wanted before
+                }
                 setSaid(NOTHING);
               }}
             />
@@ -120,7 +124,7 @@ export function AddDocument({
       </div>
       {filesWanted && (
         <div hidden={kind !== "file"}>
-          <FileForm {...forms("file")} />
+          <FileForm ref={fileForm} {...forms("file")} />
         </div>
       )}
       {/* pack:scrape:start */}
@@ -266,7 +270,9 @@ function TextForm({ orgId, onStart, onAdded, onRefused }: Forms) {
   );
 }
 
-function FileForm({ orgId, onStart, onAdded, onRefused }: Forms) {
+type FileFormHandle = { readAgain: () => void };
+
+function FileForm({ ref, orgId, onStart, onAdded, onRefused }: Forms & { ref: Ref<FileFormHandle> }) {
   const api = useApi();
   const selectId = useId();
   const errorId = useId();
@@ -277,9 +283,15 @@ function FileForm({ orgId, onStart, onAdded, onRefused }: Forms) {
     fetchFirst: (signal) => api.listFiles(orgId, null, { signal }),
     fetchNext: (cursor, signal) => api.listFiles(orgId, cursor, { signal }),
   });
-  // Only a file whose text is stored can be added: one still being read, or unreadable, has none to give.
-  const ready = files.items.filter((file) => file.status === "ready");
   const [chosen, setChosen] = useState("");
+  // While the list is read again, what was read last stays, and with it what is chosen. One chosen from a later page
+  // is not on the first page read again: it stays while there are more pages.
+  const [kept, setKept] = useState(files.items);
+  const held = kept.find((file) => file.id === chosen);
+  const elsewhere = held && files.cursor && !files.items.some((file) => file.id === held.id) ? [held] : [];
+  const listed = files.first.data === undefined ? kept : [...files.items, ...elsewhere];
+  // Only a file whose text is stored can be added: one still being read, or unreadable, has none to give.
+  const ready = listed.filter((file) => file.status === "ready");
   const fileId = ready.some((file) => file.id === chosen) ? chosen : "";
   const [moreFailed, setMoreFailed] = useState<unknown>(null);
   const [gone, setGone] = useState(false);
@@ -289,6 +301,18 @@ function FileForm({ orgId, onStart, onAdded, onRefused }: Forms) {
   const add = useAction((id: string) => api.createKnowledgeDocument(orgId, { file_id: id }, keys.keyFor(id)));
   const focusAfterRender = useFocusAfterRender();
   const fileError = refusal.errors.fields.file_id;
+
+  function readFiles(without = "") {
+    setKept(listed.filter((file) => file.id !== without));
+    files.restart();
+  }
+
+  // A file may have become ready since the list was read, or be gone.
+  useImperativeHandle(ref, () => ({
+    readAgain() {
+      if (!add.pending && !files.first.loading) readFiles();
+    },
+  }));
 
   async function submit() {
     onStart();
@@ -307,7 +331,7 @@ function FileForm({ orgId, onStart, onAdded, onRefused }: Forms) {
       onRefused(FILE_GONE);
       setChosen("");
       setGone(true);
-      files.restart();
+      readFiles(fileId);
       if (origin) focusAfterRender(() => note.current, origin);
       return;
     }
@@ -339,7 +363,7 @@ function FileForm({ orgId, onStart, onAdded, onRefused }: Forms) {
           {FILE_GONE}
         </p>
       )}
-      {files.first.loading && <LoadingState label="Loading files…" />}
+      {files.first.loading && ready.length === 0 && <LoadingState label="Loading files…" />}
       {files.first.error !== undefined && <ErrorState error={files.first.error} onRetry={files.restart} />}
       {loaded && ready.length === 0 && !files.cursor && <p role="status">No file is ready to add.</p>}
       {ready.length > 0 && (

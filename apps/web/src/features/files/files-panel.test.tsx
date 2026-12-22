@@ -647,7 +647,7 @@ describe("a file being read (FILE-04)", () => {
     await renderPanel();
     await act(() => vi.advanceTimersByTimeAsync(FIRST_LOOK_MS + 500));
 
-    expect(says("2 files are ready, 1 failed.")).toBeDefined();
+    expect(says("2 files are ready, 1 has no text.")).toBeDefined();
     expect(signals.map((signal) => signal.aborted)).toEqual([false, false, false]);
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(api.getFile).toHaveBeenCalledTimes(3);

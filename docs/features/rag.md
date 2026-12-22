@@ -25,7 +25,7 @@ The knowledge base has no mode of its own. It adds and searches when an embeddin
 | You want | Set |
 |---|---|
 | To try it with no account | `LLM_MODE=mock`, the default: vectors and answers come from the application itself. The mock puts texts that share words near each other. Its answer repeats the question (the passages too, when they are short) and cites `[1]`: it has read nothing |
-| Real search | `LLM_MODE=sandbox` or `live` and an embedding model: `LLM_EMBEDDING_PROVIDER` (`openai`, `gemini`, `mistral` or `openai_compatible`; empty means the chat provider, where it has embeddings; Anthropic has none), `LLM_EMBEDDING_MODEL`, `LLM_EMBEDDING_API_KEY`, `LLM_EMBEDDING_BASE_URL` |
+| Real search | `LLM_MODE=sandbox` or `live`, the chat model's settings of the row below (the app does not start in either mode without them), and an embedding model: `LLM_EMBEDDING_PROVIDER` (`openai`, `gemini`, `mistral` or `openai_compatible`; empty means the chat provider, where it has embeddings; Anthropic has none), `LLM_EMBEDDING_MODEL`, `LLM_EMBEDDING_API_KEY`, `LLM_EMBEDDING_BASE_URL` |
 | Real answers | `LLM_MODE=sandbox` or `live` with `LLM_PROVIDER`, `LLM_API_KEY` and `LLM_MODEL` |
 
 With `LLM_MODE=disabled`, adding and searching answer `503 NOT_CONFIGURED` with what to set, the list still works, and documents can still be deleted. The page says the same.
@@ -107,7 +107,7 @@ POST /api/v1/rag/search
 |---|---|---|
 | `400` | `INVALID_REQUEST` | No title, no visible text, a text that is too long, a file nothing can be read from, a query with nothing in it |
 | `401`, `403`, `404` | | Not signed in; not allowed; a file or document of another owner, or not a member of the organization |
-| `409` | `CONFLICT` | A file not yet uploaded, a full knowledge base, or a retry of a document that did not fail |
+| `409` | `CONFLICT` | A file not yet uploaded, a full knowledge base, or a retry of a document that did not fail or whose file could not be read |
 | `422` | `VALIDATION_FAILED` | A field is missing, too long or of the wrong type |
 | `429` | `RATE_LIMITED`, `BUDGET_EXCEEDED` | The caller's searches a minute, no free place, or a budget of the day; `Retry-After` |
 | `503` | `NOT_CONFIGURED`, `DEPENDENCY_UNAVAILABLE` | No model, a refused key, or a provider that cannot be reached |
@@ -169,6 +169,7 @@ The lines, in files you have already (`pnpm --silent pack:show rag <path>` print
 - `.env.example`: the `RAG_*` lines.
 - `vercel.json`: the daily cron `/api/v1/jobs/reindex-knowledge`, or your own scheduler for the job `reindex-knowledge`, beside whatever runs `drain-outbox`.
 - API: `app/bootstrap.py` (the module's registration), `app/settings.py` (its settings and the threads it reserves) and `app/doctor.py` (what handles `rag.passages_stored`). For the tests, the `"RAG_"` line of `apps/api/tests/conftest.py`.
+- If your codebase reads no web pages, leave out what is marked `pack:scrape` in `module.py`, `settings.py`, `routes.py`, `service/knowledge.py`, `add-document.tsx`, `client.ts` and the tests, or the import of `app.modules.scrape.api` fails. <!-- pack:scrape -->
 
 The page lists the files of the pack `files` (`GET /api/v1/files`) and links `/files`, where they are uploaded.
 
@@ -178,7 +179,7 @@ The page lists the files of the pack `files` (`GET /api/v1/files`) and links `/f
 2. **Cutting.** The outbox handler cuts the text into passages of about 1,800 characters, each but the first of a run repeating 200 of the one before, at a heading, paragraph, sentence or word, never between a letter and its mark. A passage keeps the label of its page, sheet or heading. The passages are stored without vectors and the source text is dropped.
 3. **Embedding.** Later events embed up to 256 passages each, 64 at a time, and ask for nothing more 40 seconds after they began. The vectors of each request to the provider are written before the next is made, so a failed or repeated step pays for none of them again. A document is searched only when its last vector is written. Cutting and embedding are slow events: they have places of their own, and a step that finds no free place at the provider, or no budget, is put off and spends none of its attempts.
 4. **Searching.** The query is embedded outside any transaction. Inside one, two lists are read: the passages nearest by meaning (an HNSW index, read on until enough rows pass the owner's filter) and by words (PostgreSQL full text, `simple` configuration, so quotes, `or` and `-` work; at most 5,000 matches are ranked). They are fused by rank, and neighbouring passages of one document are joined (at most three).
-5. **Answering.** With no passage that holds the words or is near enough, the answer says so and no model is called. Otherwise the passages (at most 30,000 characters) go to the model, numbered and between marks with a boundary chosen at random for the request; a passage cannot close them or write a citation. The answer keeps only the citations of passages that were given, each as `[n]`, whichever way the model wrote it; what stands in code is left alone.
+5. **Answering.** With no passage that holds the words or is near enough, the answer says so and no model is called. Otherwise the passages (at most 30,000 characters) go to the model, numbered and between marks with a boundary chosen at random for the request; a passage cannot close them or write a citation. The answer keeps only the citations of passages that were given, each as `[n]`, whichever way the model wrote it, except a full-width number that begins a line (`【1】`): it numbers a section and is left as written. What stands in code is left alone too.
 6. **The page** asks for each document that is waiting or processing again after 2 seconds, then less and less often while nothing changes, never more than every 30, not while the tab is hidden, at most ten at a time and the rest in turn. A new document is asked about after 2 seconds whatever the wait had grown to, and what one look finished is announced in one sentence.
 
 Why vectors in PostgreSQL: the passages are under the same row-level security as the documents, one query fuses meaning and words, and there is no second system to keep in step.
