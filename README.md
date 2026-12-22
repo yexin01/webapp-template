@@ -9,9 +9,9 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 - **PostHog** analytics <!-- pack:posthog -->
 - **Sentry** error monitoring <!-- pack:sentry -->
 - a provider-agnostic **LLM** connectivity check <!-- pack:llm -->
-- **Web page reading** as Markdown, without reaching your own network <!-- pack:scrape -->
 - a **knowledge base**: documents in, passages and answers that cite them out <!-- pack:rag -->
 - **Web search** through Tavily, Brave or Exa <!-- pack:websearch -->
+- **Web page reading** as Markdown, without reaching your own network <!-- pack:scrape -->
 - **in-app notifications**: a bell, a list and the user's own switches <!-- pack:notifications -->
 
 It is secure by default: every API operation is authorized on the server, and tenants are isolated by the database as well as the application.
@@ -172,9 +172,9 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `diagnostics`: the operators' integration report and checks
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
   - `llm`: the LLM connectivity check <!-- pack:llm -->
-  - `scrape`: a web page a user names, as Markdown <!-- pack:scrape -->
   - `rag`: the knowledge base: documents, search, cited answers <!-- pack:rag -->
   - `websearch`: web search through Tavily, Brave or Exa <!-- pack:websearch -->
+  - `scrape`: a web page a user names, as Markdown <!-- pack:scrape -->
   - `notifications`: what a module tells a user inside the app <!-- pack:notifications -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.

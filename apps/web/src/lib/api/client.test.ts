@@ -1156,10 +1156,6 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"fileText">>().toEqualTypeOf<Schemas["FileTextPage"]>();
     expectTypeOf<Result<"deleteFile">>().toEqualTypeOf<void>();
     // pack:files:end
-    // pack:scrape:start
-    expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
-    expectTypeOf<Result<"listSitePages">>().toEqualTypeOf<Schemas["SitePageList"]>();
-    // pack:scrape:end
     // pack:rag:start
     expectTypeOf<Result<"listKnowledgeDocuments">>().toEqualTypeOf<Schemas["DocumentPage"]>();
     expectTypeOf<Result<"getKnowledgeDocument">>().toEqualTypeOf<Schemas["DocumentOut"]>();
@@ -1173,6 +1169,10 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"addKnowledgePage">>().toEqualTypeOf<Schemas["CreatedDocument"]>(); // pack:rag
     // pack:scrape:end
     expectTypeOf<Result<"webSearch">>().toEqualTypeOf<Schemas["WebSearchResponse"]>(); // pack:websearch
+    // pack:scrape:start
+    expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
+    expectTypeOf<Result<"listSitePages">>().toEqualTypeOf<Schemas["SitePageList"]>();
+    // pack:scrape:end
     // pack:notifications:start
     expectTypeOf<Result<"listNotifications">>().toEqualTypeOf<Schemas["NotificationPage"]>();
     expectTypeOf<Result<"unreadNotifications">>().toEqualTypeOf<Schemas["NotificationPage"]>();

@@ -54,8 +54,8 @@ class Settings(
     FilesSettings,  # pack:files
     LLMSettings,  # pack:llm
     RagSettings,  # pack:rag
-    ScrapeSettings,  # pack:scrape
     WebSearchSettings,  # pack:websearch
+    ScrapeSettings,  # pack:scrape
     AssistantSettings,  # pack:assistant
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
@@ -72,8 +72,8 @@ class Settings(
             *email_problems(self, self),  # pack:resend
             *files_problems(self, self),  # pack:files
             *llm_problems(self, self),  # pack:llm
-            *scrape_problems(self, self),  # pack:scrape
             *websearch_problems(self, self),  # pack:websearch
+            *scrape_problems(self, self),  # pack:scrape
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
             *thread_budget_problems(self),
         ]
@@ -95,8 +95,8 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *identity_reservations(s),
         *email_reservations(s),  # pack:resend
         *files_reservations(s),  # pack:files
-        *scrape_reservations(s),  # pack:scrape
         *websearch_reservations(s),  # pack:websearch
+        *scrape_reservations(s),  # pack:scrape
         *assistant_reservations(s),  # pack:assistant
     ]
 

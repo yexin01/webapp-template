@@ -99,8 +99,8 @@ class Container:
     projects: ProjectsModule
     llm: LLMModule  # pack:llm
     rag: RagModule  # pack:rag
-    scrape: ScrapeModule  # pack:scrape
     websearch: WebSearchModule  # pack:websearch
+    scrape: ScrapeModule  # pack:scrape
     # new:module:fields
     closers: list[Callable[[], None]] = field(default_factory=list)
 
@@ -374,8 +374,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     email = built.add(build_email(settings, overrides))  # pack:resend
     files = built.add(build_files(kernel, identity.auth, settings, settings, overrides))  # pack:files
     projects = built.add(build_projects(kernel, identity.auth))
-    scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
     websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
+    scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
     # new:module:build
     # pack:llm:start
     container: Container  # bound below; the checks run only once requests arrive
@@ -415,8 +415,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         projects=projects,
         llm=llm,  # pack:llm
         rag=rag,  # pack:rag
-        scrape=scrape,  # pack:scrape
         websearch=websearch,  # pack:websearch
+        scrape=scrape,  # pack:scrape
         # new:module:container
         closers=closers,
     )

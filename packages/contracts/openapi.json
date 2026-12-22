@@ -961,8 +961,8 @@
           "email",
           "llm",
           "files",
-          "scrape",
           "web_search",
+          "scrape",
           "analytics",
           "error_reporting"
         ],

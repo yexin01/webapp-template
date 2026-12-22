@@ -367,15 +367,6 @@ Transactional email, optional. The template sends no product email of its own: t
 3. Check: `pnpm check:setup` reads the domain and sends nothing; the Resend row is Passed when the domain is verified for sending. **(A3)** `pnpm check:setup --send-test-events` also sends one email to `delivered@resend.dev`, which reaches no person, and so does the Resend check on `/integrations`. The reference it shows is Resend's ID of the email, which is listed under **Emails** in the Resend dashboard.
 
 <!-- pack:resend:end -->
-<!-- pack:scrape:start -->
-### Reading web pages
-
-Optional. In `mock` mode, the default, `/scrape` serves made-up pages and requests nothing ([features/scrape.md](features/scrape.md)).
-
-1. **[YOU S15]** To read real pages, set `SCRAPE_MODE=sandbox` in `.env`: the API fetches the page itself, with no account. Set `SCRAPE_USER_AGENT` to a name of your product (`MyProduct/1.0`): sites see it, and their `robots.txt` rules are matched by the part before `/`. For pages that draw themselves with JavaScript, create a key at [Firecrawl](https://docs.firecrawl.dev), **set a spending limit there**, and set `SCRAPE_PROVIDER=firecrawl` and `SCRAPE_API_KEY`. Firecrawl then receives every address read.
-2. Check: open `/scrape` and read a page. With Firecrawl, `pnpm check:setup` also asks for the account's credits, which costs nothing.
-
-<!-- pack:scrape:end -->
 <!-- pack:rag:start -->
 ### The knowledge base
 
@@ -396,6 +387,15 @@ Optional: without it, `WEBSEARCH_MODE=mock` answers with made-up results.
 2. Check: `pnpm check:setup` searches for the word `example` once, which costs one search. Then search on `/web-search`. The provider receives every query ([features/websearch.md](features/websearch.md)).
 
 <!-- pack:websearch:end -->
+<!-- pack:scrape:start -->
+### Reading web pages
+
+Optional. In `mock` mode, the default, `/scrape` serves made-up pages and requests nothing ([features/scrape.md](features/scrape.md)).
+
+1. **[YOU S15]** To read real pages, set `SCRAPE_MODE=sandbox` in `.env`: the API fetches the page itself, with no account. Set `SCRAPE_USER_AGENT` to a name of your product (`MyProduct/1.0`): sites see it, and their `robots.txt` rules are matched by the part before `/`. For pages that draw themselves with JavaScript, create a key at [Firecrawl](https://docs.firecrawl.dev), **set a spending limit there**, and set `SCRAPE_PROVIDER=firecrawl` and `SCRAPE_API_KEY`. Firecrawl then receives every address read.
+2. Check: open `/scrape` and read a page. With Firecrawl, `pnpm check:setup` also asks for the account's credits, which costs nothing.
+
+<!-- pack:scrape:end -->
 ### You are done with Part 2 when
 
 **(A3)** this command

@@ -131,8 +131,8 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_billing(settings),  # pack:stripe
         describe_email(settings),  # pack:resend
         describe_llm(settings),  # pack:llm
-        describe_scrape(settings),  # pack:scrape
         describe_websearch(settings),  # pack:websearch
+        describe_scrape(settings),  # pack:scrape
         describe_analytics(settings),  # pack:posthog
         describe_error_reporting(settings),  # pack:sentry
     ]
@@ -326,16 +326,6 @@ def manual_steps(
     elif mode(IntegrationKey.LLM) is not None:
         steps.append("LLM provider: set a spending limit at the provider (not checkable by API).")
     # pack:llm:end
-    # pack:scrape:start
-    scrape_mode = mode(IntegrationKey.SCRAPE)
-    if scrape_mode is IntegrationMode.MOCK:
-        steps.append(
-            "Web pages (optional): set SCRAPE_MODE=sandbox to read real pages with the API's own fetcher, which needs "
-            "no account; a page that needs JavaScript also needs SCRAPE_PROVIDER=firecrawl and SCRAPE_API_KEY."
-        )
-    elif scrape_mode not in (None, IntegrationMode.DISABLED) and settings.scrape_provider == "firecrawl":
-        steps.append("Firecrawl: watch the account's credits in its dashboard (not checkable beyond the key).")
-    # pack:scrape:end
     # pack:websearch:start
     if mode(IntegrationKey.WEB_SEARCH) is IntegrationMode.MOCK:
         steps.append(
@@ -346,6 +336,16 @@ def manual_steps(
     elif mode(IntegrationKey.WEB_SEARCH) in (IntegrationMode.SANDBOX, IntegrationMode.LIVE):
         steps.append("Web search: set a usage limit at the provider (not checkable by API).")
     # pack:websearch:end
+    # pack:scrape:start
+    scrape_mode = mode(IntegrationKey.SCRAPE)
+    if scrape_mode is IntegrationMode.MOCK:
+        steps.append(
+            "Web pages (optional): set SCRAPE_MODE=sandbox to read real pages with the API's own fetcher, which needs "
+            "no account; a page that needs JavaScript also needs SCRAPE_PROVIDER=firecrawl and SCRAPE_API_KEY."
+        )
+    elif scrape_mode not in (None, IntegrationMode.DISABLED) and settings.scrape_provider == "firecrawl":
+        steps.append("Firecrawl: watch the account's credits in its dashboard (not checkable beyond the key).")
+    # pack:scrape:end
     # pack:resend:start
     email_mode = mode(IntegrationKey.EMAIL)
     if email_mode is IntegrationMode.MOCK:

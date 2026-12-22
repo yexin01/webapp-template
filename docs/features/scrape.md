@@ -2,7 +2,7 @@
 
 Read a public web page that a user names, as Markdown, or list the pages of its site, from a page or from your own code. The API fetches the page itself, with no account, or hands it to Firecrawl for pages that draw themselves with JavaScript. Pack `scrape` (aliases `scraping`, `web-scraping`), requirements SCR-01 to SCR-07 (§10.4 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
-**A site you read sees your server's address and the name in `SCRAPE_USER_AGENT`. With Firecrawl, Firecrawl also receives every address.** Tell your users so if an address can be about a person.
+**A site you read sees your server's address and the name in `SCRAPE_USER_AGENT`. With Firecrawl, Firecrawl also receives every address, and keeps a log of each request and its result.** Tell your users so if an address can be about a person.
 
 ## What it does
 
@@ -40,6 +40,8 @@ To read real pages, set `SCRAPE_MODE=sandbox` in `.env`: the `direct` provider n
 2. In `.env`: `SCRAPE_MODE=sandbox`, `SCRAPE_PROVIDER=firecrawl`, `SCRAPE_API_KEY=fc-…`.
 3. Check it: `pnpm check:setup` asks Firecrawl for the account's credits, which costs nothing.
 
+With Firecrawl, addresses of LinkedIn, Instagram, TikTok and X are refused: Firecrawl would answer them with data brokers' records at 5 to 40 credits, not with the page.
+
 ### HTTP
 
 ```http
@@ -59,11 +61,12 @@ Content-Type: application/json
   "title": "How to read a page",
   "description": "A sample article the mock serves.",
   "language": "en",
-  "markdown": "# How to read a page\n\nThis page is a sample. The mock serves it without asking anyone.\n\n## What is kept\n\n- Headings and paragraphs\n- Lists and [links](https://example.com/article)\n- Tables and code\n\n| Part | Kept |\n| --- | --- |\n| Main text | yes |\n| Navigation | no |\n\n```sh\necho \"hello\"\n```",
+  "markdown": "# How to read a page\n\nThis page is a sample. The mock serves it without asking anyone.\n\n## What is kept\n\n- Headings and paragraphs\n- Lists and [links](https://example.com/javascript)\n- Tables and code\n\n| Part | Kept |\n| --- | --- |\n| Main text | yes |\n| Navigation | no |\n\n```sh\necho \"hello\"\n```",
   "words": 39,
   "links": [
     {"url": "https://example.com/", "text": "Home"},
-    {"url": "https://example.com/article", "text": "Article"}
+    {"url": "https://example.com/article", "text": "Article"},
+    {"url": "https://example.com/javascript", "text": "links"}
   ],
   "truncated": false,
   "needs_javascript": false,
@@ -71,7 +74,7 @@ Content-Type: application/json
 }
 ```
 
-`final_url` is where the read ended after redirects. `links` are the web addresses the page links to, at most 500, in one form. `needs_javascript` is true, and `markdown` empty, for a page that holds no text until its scripts run.
+`final_url` is where the read ended after redirects. `links` are the web addresses the page links to, at most 500, in one form; the `markdown` leaves out those to the page itself and keeps their text. `needs_javascript` is true, and `markdown` empty, for a page that holds no text until its scripts run.
 
 `POST /api/v1/scrape/pages` takes the same body and answers:
 
@@ -84,16 +87,16 @@ Content-Type: application/json
 }
 ```
 
-`source` is `sitemap`, or `links` when the site names no pages in a sitemap. At most 200 pages of the same host; `truncated` says there are more, or that not all of them could be read in time. A list counts as one page read, and is made by the API's own fetcher even with Firecrawl.
+`source` is `sitemap`, or `links` when the site names no pages in a sitemap. At most 200 pages of the same host; `truncated` says there are more, or that not all of them could be read in time. A list counts as one page read, and is made by the API's own fetcher even with Firecrawl. It reads at most 10 sitemaps and makes at most 20 requests, redirects and `robots.txt` included, within the time of one read; a sitemap that leads to another host is left there.
 
 | Status | `code` | When |
 |---|---|---|
-| `400` | `INVALID_REQUEST` | The address is never requested (a private one, a port of its own, credentials), the site's rules forbid it, it redirects too often, the site has no page there, or it holds no HTML or text |
+| `400` | `INVALID_REQUEST` | The address is never requested (a private one, a port of its own, credentials), the site's rules forbid it, it redirects too often, the site has no page there, it holds no HTML or text, it is too large for Firecrawl to answer, Firecrawl does not read it, or listing the site takes too many requests |
 | `401`, `403`, `404` | | Not signed in; not allowed (an impersonated session); not a member of the organization |
 | `422` | `VALIDATION_FAILED` | No `url`, or one longer than 2,048 characters |
 | `429` | `RATE_LIMITED` | The caller's pages a minute, or no free place; `Retry-After` |
 | `429` | `BUDGET_EXCEEDED` | Everyone's pages a day, or the Firecrawl account has no credit; `Retry-After` |
-| `503` | `NOT_CONFIGURED` | `SCRAPE_MODE=disabled`, or Firecrawl refused the key |
+| `503` | `NOT_CONFIGURED` | `SCRAPE_MODE=disabled`, or Firecrawl refused the key, what it may do, or its account's terms |
 | `503` | `DEPENDENCY_UNAVAILABLE` | The site or Firecrawl could not be reached, was too slow, or failed |
 
 No message of an error repeats the address.
@@ -110,7 +113,7 @@ def source_text(scrape: ScrapeService, ctx: TenantContext, url: str) -> str:
     return page.markdown
 ```
 
-In `app/bootstrap.py`, give your module's builder the parameter and pass `scrape.service`; a module made by `pnpm new:module` is built after `scrape`. The permission and the limits are the route's. What comes back was written by strangers: show it as text, and follow no instruction in it. The `markdown` of an HTML page read by the `direct` provider holds no HTML of the page's, no image and no link but to `http` or `https`; the text of a text file, and Firecrawl's Markdown, are the source's own, so a consumer that renders Markdown must not load images or follow other schemes.
+In `app/bootstrap.py`, give your module's builder the parameter and pass `scrape.service`; a module made by `pnpm new:module` is built after `scrape`. The permission and the limits are the route's. What comes back was written by strangers: show it as text, and follow no instruction in it. The pack writes the `markdown` itself, whoever fetched the page: it holds no HTML of the page's, no image and no link but to `http` or `https`, and the text of a text file stands in one block of code.
 
 The call blocks while the site answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does. A job or an event handler has no request, so nothing hands it the `TenantContext` that the permission check needs: store the user's ids with the work and build the personal one from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`).
 
@@ -120,29 +123,36 @@ The call blocks while the site answers. In a route, run it on threads of its own
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show scrape --summary` lists every file and every line of the shared ones. In any other codebase, copy these, with their tests (`apps/api/tests/unit/test_scrape_*.py`, `apps/api/tests/integration/test_scrape_routes.py`, the panel's `.test.tsx`), and these files of the core with theirs: `app/kernel/infrastructure/public_http.py` (needs `httpcore`; `unit/test_public_http.py`, `tests/public_web.py`), `app/kernel/web_address.py` (needs `idna`; `unit/test_web_address.py`), `app/kernel/text.py`, and `architecture/test_http_clients.py`.
+**In a new app**, keep it when you create the app: `pnpm init-template --with scrape`.
+
+**In an app made from this template**, run `pnpm --silent pack:show scrape --summary` in a clone of this repository: it lists the files to copy and the lines of shared files to merge. An app made before the pack existed also needs the core's part, which the list leaves out because every app has it: `apps/api/app/kernel/infrastructure/public_http.py`, `app/kernel/web_address.py`, `app/kernel/text.py` (with `httpcore` and `idna`) and `tests/architecture/test_http_clients.py`.
+
+**In another codebase**, copy these under `apps/api/` as they are, with an empty `__init__.py` in each folder. They import with `httpcore`, `idna` and, for Firecrawl, `httpx`, and nothing else of the template:
+
+- `app/kernel/errors.py`, `app/kernel/tenancy.py`, `app/kernel/authorization.py`, `app/kernel/text.py`, `app/kernel/web_address.py`, `app/kernel/infrastructure/public_http.py`
+- `app/modules/scrape/domain.py`, `app/modules/scrape/ports.py`
+- `app/modules/scrape/adapters/`: `page_tree.py`, `markdown.py`, `direct.py`, `robots.py`, `sitemaps.py`, `firecrawl.py` and `mock.py`
+- Their tests, which run there with `pytest` and `cryptography`: `tests/public_web.py`, `tests/stub_server.py`, and `tests/unit/` with `test_public_http.py`, `test_web_address.py` and `test_scrape_` followed by `direct`, `robots`, `sitemaps`, `firecrawl`, `markdown`, `markdown_safety` and `cost`
+
+Then adapt these, which are written for this template's kernel:
 
 | File under `apps/api/app/modules/scrape/` | Needs | In its place |
 |---|---|---|
-| `__init__.py`, `api.py` | Nothing but the files below | |
-| `domain.py` | `Permission` and two error classes of `app/kernel/errors.py` | Your own errors; delete the permission if you have none |
-| `adapters/direct.py`, `adapters/robots.py`, `adapters/sitemaps.py` | `PublicHttp`; the error classes | Nothing else: keep `PublicHttp` |
-| `adapters/markdown.py` | The standard library; `one_line`, `visible` and `web_address` | |
-| `adapters/firecrawl.py` | `httpx`; `PublicHttp`; the error classes | Delete it, with its entry in `module.py`, if you will not use Firecrawl |
-| `adapters/mock.py`, `adapters/__init__.py` | The converter | |
-| `ports.py`, `service.py` | `authorize()`; `ctx.user_id`; a limiter with `hit(key, limit, window_seconds)` that raises when over | Any limiter shared by your instances |
+| `service.py`, `api.py` | `authorize()`; `ctx.user_id`; a limiter with `hit(key, limit, window_seconds)` that raises when over | Any limiter shared by your instances |
 | `settings.py` | pydantic; `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your own configuration |
 | `routes.py` | FastAPI; `AuthDeps`, `requires`, `errors`, `StrictInput`, `OwnThreads` | Your authentication; a thread pool of fixed size that answers `429` when full |
 | `module.py` | `Kernel`, `Contribution`, `pick`, the diagnostics types | Your own wiring |
 | `probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
-| `tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
+| `tools.py` (test: `tests/unit/test_scrape_model_tools.py`) | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete both if no model calls tools | <!-- pack:assistant -->
+
+Their tests are `tests/unit/test_scrape_service.py` and `tests/integration/test_scrape_routes.py`; `tests/architecture/test_http_clients.py` comes too, with your own files in its list. `errors.py`, `authorization.py` and `tenancy.py` are there for the error classes and the permission: put your own in their place if you have them.
 
 The web part is under `apps/web/src/`:
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `features/scrape/index.ts`, `features/scrape/scrape-panel.tsx` | React; `useApi`, `useAction`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `ErrorState` and the generated types | Your fetch call and your form. Keep the rules: a page's text is text, and only an `http(s)` address becomes a link |
-| `features/scrape/scrape.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `stack`, `inline-form`) | Your own styles |
+| `features/scrape/index.ts`, `features/scrape/scrape-panel.tsx` and its `.test.tsx` | React; `useApi`, `useAction`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `ApiError`, `ErrorState` and the generated types | Your fetch call and your form. Keep the rules: a page's text is text, and only an `http(s)` address becomes a link |
+| `features/scrape/scrape.module.css` | CSS modules and the shared classes (`card`, `stack`, `inline-form`, `notice`) | Your own styles |
 | `app/scrape/page.tsx` | The Next.js App Router | A route that renders the panel |
 | `scrapePage` and `listSitePages` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `POST` to your routes |
 | The `Read a web page` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
@@ -153,8 +163,8 @@ The web part is under `apps/web/src/`:
 2. `ScrapeService` checks, in this order: the permission, that reading is enabled, that the address may be requested at all, a free place, the caller's pages this minute, everyone's pages today. Only then is anything asked. One log line, `scrape_page_read`, holds a hash of the host, the site's status, the bytes and the time.
 3. The `direct` provider reads the site's `robots.txt` before every request it makes to it, redirects included (kept ten minutes per site), then asks for the page with `PublicHttp`, checks what came back by its `Content-Type` and its first bytes, finds the character set (byte order mark, header, `<meta>`, else UTF-8), and writes the Markdown.
 4. `PublicHttp` puts the address into one form (`web_address`), refuses anything but `http` and `https` on their own ports with no credentials, looks the host up itself, refuses it when **any** of its addresses is not on the public internet, and connects to an address it has just checked, never to the name again. It does this again at every redirect (at most 5, never from `https` to `http`), checks the certificate against the host name, decompresses in bounded steps, and cuts the whole exchange at one deadline, however slowly the bytes arrive. It reads no proxy from the environment and sends no cookie, credential or `Referer`.
-5. The converter (`adapters/markdown.py`) builds a tree of bounded depth and size, takes the page's `<main>`, else its one `<article>`, else its densest block, leaves out scripts, styles, forms, navigation and what is hidden, and writes headings, lists, tables, code, quotes, links and image alternatives, at most 100,000 characters.
-6. With `firecrawl`, the address gets the same checks and the same `robots.txt` before it is handed over, and the address Firecrawl ended at is checked the same way before anything of its answer is used.
+5. The converter reads the page into a tree of bounded depth and size (`adapters/page_tree.py`) and writes the Markdown (`adapters/markdown.py`): it takes the page's `<main>`, else its one `<article>`, else its densest block, leaves out scripts, styles, forms, navigation and what is hidden, and writes headings, lists, tables, code, quotes, links and image alternatives, at most 100,000 characters.
+6. With `firecrawl`, the address gets the same checks and the same `robots.txt` before it is handed over, Firecrawl is asked for the page's cleaned HTML and links, the address it ended at is checked the same way, and the Markdown is written as for a page the API fetched itself. An answer is read raw, up to 8 MB.
 
 ## Edge cases handled
 
@@ -178,14 +188,23 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_public
 | An empty page that needs JavaScript | `needs_javascript`, not an empty page | `unit/test_scrape_direct.py`: `test_a_page_that_needs_javascript_is_reported_as_that` |
 | Broken, deeply nested or huge HTML, a tag that never ends | Read as far as it goes, within bounds | `unit/test_scrape_markdown.py`: `test_broken_html_is_read_as_far_as_it_goes`, `test_a_deeply_nested_page_is_read_without_running_out_of_stack`, `test_a_tag_that_does_not_end_cannot_take_the_memory` |
 | The largest hostile inputs: one character or mark repeated | The work grows no faster than the text | `unit/test_scrape_cost.py` |
+| A tag that repeats an attribute, or a `<body>` inside something hidden | The first counts, and what is hidden stays hidden, as in a browser | `unit/test_scrape_markdown.py`: `test_of_a_repeated_attribute_the_first_counts_as_in_a_browser`, `test_a_body_inside_something_hidden_does_not_show_what_follows` |
+| A list that starts at no small number | It starts at 1 | `unit/test_scrape_markdown.py`: `test_a_list_start_that_is_no_small_number_counts_as_none` |
+| A link to the page itself, however its address is written, also after a redirect | Written as its text | `unit/test_scrape_markdown.py`: `test_a_link_to_the_page_itself_is_written_as_its_text`, `test_the_page_is_recognized_however_its_parentheses_are_written`, `test_after_a_redirect_neither_address_is_linked_to` |
+| A text file that holds Markdown or HTML | One block of code, which it cannot end | `unit/test_scrape_markdown_safety.py`: `test_text_that_is_not_html_writes_no_markup`, `test_a_text_too_long_is_cut_inside_its_block` |
 | `<base href>` | Links are resolved against it | `unit/test_scrape_markdown.py`: `test_a_base_element_says_what_links_are_relative_to` |
 | A page's text that pretends to be Markdown, HTML or an image; hidden or reordering characters | Written as text; removed | `unit/test_scrape_markdown_safety.py`: `test_no_generated_page_writes_a_link_or_an_image_of_its_own`; `unit/test_scrape_markdown.py`: `test_nothing_that_hides_or_reorders_text_is_kept_and_an_emoji_is` |
 | `robots.txt`: none (`4xx`), failing (`5xx` or silence), redirected, huge | Read; not read; followed with the same checks; the first 500 KiB | `unit/test_scrape_robots.py`: `test_a_site_without_rules_to_give_allows_everything`, `test_a_site_that_fails_to_give_its_rules_is_not_read`, `test_a_redirect_of_robots_txt_to_a_private_address_is_refused_like_any_other`, `test_only_the_beginning_of_a_very_large_file_is_read` |
 | A sitemap index, a compressed sitemap, a sitemap of another host, one with a `DOCTYPE` | Followed; unpacked within the limit; left out; not read | `unit/test_scrape_sitemaps.py`: `test_a_sitemap_index_is_followed_to_the_sitemaps_of_the_same_host`, `test_a_compressed_sitemap_is_read`, `test_addresses_of_other_hosts_and_of_no_web_page_are_left_out`, `test_a_sitemap_with_a_document_type_is_not_read_so_no_entity_can_grow` |
+| A sitemap in an encoding that cannot be read, or one that leads to another host; a site of many redirects | It names nothing; it is not followed there; at most 20 requests | `unit/test_scrape_sitemaps.py`: `test_a_sitemap_in_an_encoding_the_parser_cannot_use_is_no_sitemap`, `test_a_sitemap_that_leads_to_another_host_is_not_followed_there`, `test_one_listing_makes_at_most_20_requests_redirects_and_rules_included` |
+| What Firecrawl answers instead of a page | A page that is not there, a file, the site's failure or a key's refusal, each said as what it is | `unit/test_scrape_firecrawl.py`: `test_a_page_firecrawl_could_not_read_is_not_blamed_on_firecrawl`, `test_an_answer_of_firecrawl_that_is_no_page_says_what_it_means` |
+| Markup in what Firecrawl gives; an answer too large or encoded | The pack writes the Markdown from the HTML; refused unread | `unit/test_scrape_firecrawl.py`: `test_the_html_firecrawl_gives_is_written_by_the_pack_s_own_converter`, `test_an_answer_larger_than_the_limit_is_not_read_into_memory`, `test_a_compressed_answer_is_not_unpacked` |
+| LinkedIn, Instagram, TikTok and X with Firecrawl | Never handed over | `unit/test_scrape_firecrawl.py`: `test_a_site_firecrawl_answers_from_data_brokers_is_never_handed_over` |
 | An international host name | Put into the one form (`xn--`) that is checked and connected to | `test_an_address_is_put_into_one_form` |
 | A limit reached, or no free place | The site is not asked | `unit/test_scrape_service.py`: `test_each_user_has_a_number_of_pages_a_minute`, `test_reads_in_flight_are_bounded_and_a_refused_one_uses_no_allowance` |
 | The address or the page in a log line | Never | `unit/test_scrape_service.py`: `test_one_line_is_logged_for_each_read_without_the_address_or_the_page` |
 | A new HTTP client that takes an address from a user | The build fails until it is listed with its fixed host | `architecture/test_http_clients.py`: `test_every_file_that_builds_an_http_client_says_which_host_it_talks_to` |
+| On `/scrape`: a screen reader, reading that is turned off, "Try again" after the field changed, a link named after another site | What happened is announced; said to be not set up; the address that failed is read; the host is shown | panel: "says what was read", "says that reading is not set up here, with nothing to try again", "reads the address that failed when tried again, not what has been typed since", "says where a link leads, whatever the site calls it" |
 | A page's markup on `/scrape`, and links that are not web addresses | Shown as characters; not linked | panel: "shows markup the page holds as the characters it is (SCR-07)", "links only to web addresses, sending no referrer and vouching for none" |
 | A model asks for an address so that a result names it | The tool gives nothing of the address back | `unit/test_scrape_model_tools.py`: `test_the_address_asked_for_is_not_given_back` | <!-- pack:assistant -->
 
@@ -198,7 +217,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_public
 
 ## Limits and cost
 
-The `direct` provider costs nothing but your server's time and bandwidth. A hostile page of 2 MB can take up to about 4 seconds of one processor to read (measured on a laptop with `test_scrape_cost.py`'s shapes); the read's deadline bounds it, and `SCRAPE_MAX_CONCURRENT_PAGES` bounds how many at once per instance. Firecrawl bills each page; set a spending limit there too, since the application's limits bound its own calls only. The day's count is a window of the clock in PostgreSQL, so it holds across instances.
+The `direct` provider costs nothing but your server's time and bandwidth. A hostile page of 2 MB can take about 3 seconds of one processor to convert (the worst measured was 2.7 s, on 2 MB of links to distinct international host names: Apple M5, Python 3.12, 2026-12-22); the read's deadline bounds it, and `SCRAPE_MAX_CONCURRENT_PAGES` bounds how many at once per instance. Firecrawl bills each page; set a spending limit there too, since the application's limits bound its own calls only. The day's count is a window of the clock in PostgreSQL, so it holds across instances.
 
 ## What it does not do
 
@@ -206,7 +225,7 @@ It runs no JavaScript (use Firecrawl for pages that need it), follows no links b
 
 ## Evidence
 
-`mocked` and `local`: `PublicHttp` against real HTTP and TLS servers on the loopback address, the converter, `robots.txt` and sitemaps against pages of their own, the limits against local PostgreSQL, the page with its test tools and axe. **No page on the internet and no provider has been requested** (`NOT RUN`): what the Firecrawl adapter takes from its documentation (read on 2026-12-22) is listed in [limitations](../limitations.md).
+`mocked` and `local`: `PublicHttp` against real HTTP and TLS servers on the loopback address, the converter, `robots.txt` and sitemaps against pages of their own, the limits against local PostgreSQL, the page with its test tools and axe. **No page on the internet and no provider has been requested** (`NOT RUN`): what the Firecrawl adapter takes from its documentation and public source (read on 2026-12-22) is listed in [limitations](../limitations.md).
 
 ```bash
 cd apps/api && uv run pytest --require-db -q tests/unit/test_public_http.py tests/architecture/test_http_clients.py \

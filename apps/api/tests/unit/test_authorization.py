@@ -39,8 +39,8 @@ ALL = (
     BILLING_MANAGE,  # pack:stripe
     PRO_FEATURE_USE,  # pack:stripe
     LLM_CHECK,  # pack:llm
-    SCRAPE_RUN,  # pack:scrape
     WEB_SEARCH_RUN,  # pack:websearch
+    SCRAPE_RUN,  # pack:scrape
 )
 
 

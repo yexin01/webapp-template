@@ -105,17 +105,6 @@ Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = f
 | `LLM_API_KEY` | api | secret | With `sandbox` | With `live` |
 
 <!-- pack:llm:end -->
-<!-- pack:scrape:start -->
-**Web page reading**
-
-| Variable | Read by | Kind | Preview | Production |
-|---|---|---|---|---|
-| `SCRAPE_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
-| `SCRAPE_PROVIDER` | api | config | Optional: `direct` (the default) or `firecrawl` | The same |
-| `SCRAPE_API_KEY` | api | secret | With `firecrawl` and `sandbox`: a key for Preview | With `firecrawl` and `live`: a key for Production |
-| `SCRAPE_USER_AGENT` | api | config | Optional: a name of your product | Your product's name, so that a site can tell who reads it |
-
-<!-- pack:scrape:end -->
 <!-- pack:rag:start -->
 **Knowledge base** (no key of its own: the models are the LLM's)
 
@@ -138,6 +127,17 @@ The migration installs the PostgreSQL extension `vector` where it is missing ([f
 | `WEBSEARCH_API_KEY` | api | secret | With `sandbox` | With `live` |
 
 <!-- pack:websearch:end -->
+<!-- pack:scrape:start -->
+**Web page reading**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `SCRAPE_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
+| `SCRAPE_PROVIDER` | api | config | Optional: `direct` (the default) or `firecrawl` | The same |
+| `SCRAPE_API_KEY` | api | secret | With `firecrawl` and `sandbox`: a key for Preview | With `firecrawl` and `live`: a key for Production |
+| `SCRAPE_USER_AGENT` | api | config | Optional: a name of your product | Your product's name, so that a site can tell who reads it |
+
+<!-- pack:scrape:end -->
 **Analytics, errors**
 
 | Variable | Read by | Kind | Preview | Production |

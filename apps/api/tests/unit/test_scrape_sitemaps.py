@@ -11,13 +11,12 @@ import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
 from app.kernel.infrastructure.public_http import Page
-from app.modules.scrape.adapters import markdown as converter
-from app.modules.scrape.adapters import sitemaps
+from app.modules.scrape.adapters import page_tree, sitemaps
 from app.modules.scrape.adapters.direct import DirectReader
 from app.modules.scrape.adapters.robots import Robots, Rules
 from app.modules.scrape.adapters.sitemaps import MAX_SITEMAPS, SiteReader, _locations
 from app.modules.scrape.domain import MAX_SITE_PAGES, PageSource
-from tests.public_web import Names, client, redirect, reply, web_server
+from tests.public_web import Authority, Names, client, redirect, reply, web_server
 
 NS = "http://www.sitemaps.org/schemas/sitemap/0.9"
 XML = {"content_type": "application/xml"}
@@ -152,6 +151,90 @@ def test_the_host_is_the_one_the_start_page_ends_up_at() -> None:
     assert found.pages == ("http://www.site.test/a",)
 
 
+def test_a_sitemap_that_leads_to_another_host_is_not_followed_there() -> None:
+    """SCR-06: a sitemap on another host is not read, whether robots.txt names it or a redirect leads to it."""
+
+    def respond(seen):
+        host = seen.headers["host"].split(":")[0]
+        if seen.path == "/robots.txt":
+            return reply(404)
+        if host == "other.test":
+            return reply(body=urlset("http://site.test/theirs"), **XML)
+        return redirect(f"http://other.test:{site.port}/theirs.xml") if seen.path == "/sitemap.xml" else HOME
+
+    with web_server(respond) as site:
+        found = lister(site).list_pages("http://site.test/")
+
+    assert found.source is PageSource.LINKS
+    assert [seen.headers["host"].split(":")[0] for seen in site.requests] == ["site.test"] * 3
+
+
+def test_a_sitemap_that_leads_to_https_on_the_same_host_is_read() -> None:
+    authority = Authority()
+    names = Names({"site.test": ["127.0.0.1"]})
+
+    def plain(seen):
+        if seen.path == "/robots.txt":
+            return reply(404)
+        return redirect("https://site.test/secure.xml") if seen.path == "/sitemap.xml" else HOME
+
+    def secure(seen):
+        return reply(404) if seen.path == "/robots.txt" else reply(body=urlset("https://site.test/s"), **XML)
+
+    with web_server(plain) as site, web_server(secure, tls=authority.server_context("site.test")) as tls_site:
+        http = client(names, http=site, https=tls_site, trust=authority.client_context())
+        direct = DirectReader(http, Robots(http, "TestReader"), max_bytes=100_000, timeout_seconds=5)
+        found = SiteReader(direct).list_pages("http://site.test/")
+
+    assert (found.source, found.pages) == (PageSource.SITEMAP, ("https://site.test/s",))
+
+
+def test_one_listing_makes_at_most_20_requests_redirects_and_rules_included() -> None:
+    """SCR-02, T-30: a site decides how many redirects each of its sitemaps takes, and a listing counts as one page."""
+
+    def respond(seen):
+        if seen.path == "/robots.txt":
+            return reply(404)
+        if seen.path == "/":
+            return HOME
+        if seen.path == "/sitemap.xml":
+            return reply(body=index(*(f"http://site.test/{number}.xml" for number in range(9))), **XML)
+        if seen.path.endswith(".xml"):
+            return redirect(f"{seen.path}.1")
+        name, _dot, hop = seen.path.rpartition(".")
+        if int(hop) < 5:
+            return redirect(f"{name}.{int(hop) + 1}")
+        return reply(body=urlset(f"http://site.test{name.removesuffix('.xml')}"), **XML)
+
+    with web_server(respond) as site:
+        found = lister(site).list_pages("http://site.test/")
+
+    # robots.txt, the start page, the index, and two sitemaps of six requests each; the third had no more left.
+    assert len(site.requests) == 20
+    assert (found.pages, found.truncated) == (("http://site.test/0", "http://site.test/1"), True)
+
+
+def test_a_start_page_that_takes_too_many_requests_is_refused() -> None:
+    """The rules of every host on the way count: six hosts, each with a robots.txt that redirects, are too many."""
+    hosts = [f"h{number}.test" for number in range(6)]
+
+    def respond(seen):
+        host = seen.headers["host"].split(":")[0]
+        if seen.path.startswith("/robots"):
+            hop = seen.path.count("+")
+            return redirect(f"{seen.path}+") if hop < 4 else reply(404)
+        following = hosts.index(host) + 1
+        return redirect(f"http://h{following}.test:{site.port}/") if following < len(hosts) else HOME
+
+    with web_server(respond) as site:
+        http = client(Names({host: ["127.0.0.1"] for host in hosts}), http=site)
+        direct = DirectReader(http, Robots(http, "TestReader"), max_bytes=100_000, timeout_seconds=5)
+        with pytest.raises(InvalidRequestError, match="too many"):
+            SiteReader(direct).list_pages("http://h0.test/")
+
+    assert len(site.requests) == 20
+
+
 def test_no_more_than_the_first_200_pages_are_listed() -> None:
     files = {"/sitemap.xml": urlset(*(f"http://site.test/{number}" for number in range(MAX_SITE_PAGES + 1)))}
 
@@ -245,7 +328,7 @@ def test_one_deadline_covers_the_whole_listing() -> None:
 def test_the_deadline_holds_for_the_reading_of_the_start_page_and_the_list_says_it_is_not_whole(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(converter, "monotonic", lambda: float("inf"))  # past every deadline
+    monkeypatch.setattr(page_tree, "monotonic", lambda: float("inf"))  # past every deadline
 
     found = listed({})
 
@@ -282,6 +365,17 @@ def test_what_was_read_before_a_sitemap_broke_off_counts() -> None:
     assert _locations(whole[: whole.index(b"http://site.test/2")]) == (["http://site.test/1"], [])
 
 
+@pytest.mark.parametrize("encoding", ["Shift_JIS", "utf-32", "no-such-encoding"])
+def test_a_sitemap_in_an_encoding_the_parser_cannot_use_is_no_sitemap(encoding: str) -> None:
+    """SCR-06: a site decides what its sitemap declares, and none of it may turn a listing into a server error."""
+    address = "<url><loc>http://site.test/x</loc></url>"
+    document = f'<?xml version="1.0" encoding="{encoding}"?><urlset xmlns="{NS}">{address}</urlset>'.encode()
+
+    found = listed({"/sitemap.xml": document})
+
+    assert (found.source, found.pages) == (PageSource.LINKS, ("http://site.test/a", "http://site.test/b"))
+
+
 def test_very_deep_and_very_long_content_is_bounded() -> None:
     deep = b"<urlset>" + b"<x>" * 200_000
     long = b"<urlset><url><loc>http://site.test/" + b"a" * 100_000 + b"</loc></url></urlset>"
@@ -304,10 +398,10 @@ class FromMemory:
         self._checked(url)
         return url
 
-    def fetch(self, url: str, *, accept: str, deadline: float) -> Page:
+    def fetch(self, url: str, *, accept: str, deadline: float, **_limits: object) -> Page:
         return Page(url, 200, {}, self._sitemap if url.endswith(".xml") else b"", False)
 
-    def rules(self, site: str, *, deadline: float) -> Rules:
+    def rules(self, site: str, *, deadline: float, **_limits: object) -> Rules:
         return Rules()
 
 
