@@ -41,6 +41,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -71,9 +72,11 @@ _DOMAIN = re.compile(
 _PUNYCODE = re.compile(r"xn--[a-z0-9-]+")
 # The longest label of a host name. The punycode codec takes time that grows with the square of what it reads.
 _MAX_LABEL = 63
-# NFKC orders a run of combining marks by insertion, in time that grows with the run's square: it gets a text in
-# pieces with at most this many characters beyond ASCII, each with the ASCII before them (a letter and its marks).
-_NFKC_PIECES = re.compile(r"[\x00-\x7f]*[^\x00-\x7f]{0,999}")
+# NFKC orders a run of combining marks by insertion, in time that grows with the run's square. So a run longer than
+# Unicode's stream-safe text format allows (UAX #15: 30) is cut before anything is normalized. The text is not
+# normalized in pieces: a boundary could part a letter from its mark.
+_MAX_MARKS = 30
+_LONG_STRETCH = re.compile(r"[^\x00-\x7f]{31,}")  # only in such a stretch can a run of marks be longer
 # What an address parser drops from inside an address; every kind of line end is a newline once ``visible`` has run.
 _BREAKS = re.compile(r"[\t\n]")
 _HEX = frozenset(b"0123456789abcdefABCDEF")
@@ -172,11 +175,27 @@ def _decoded(text: str) -> str:
     return out.replace(b"+", b" ").decode("utf-8", "replace")
 
 
+@lru_cache(maxsize=4096)
+def _is_mark(char: str) -> bool:
+    """Whether ``char`` adds to a run of marks once normalized: it is a combining mark, or its compatibility form begins
+    with one, as that of U+FF9E does, or is nothing but them, as that of U+0F73 is."""
+    return unicodedata.combining(unicodedata.normalize("NFKD", char)[0]) != 0
+
+
+def _shorter_runs(stretch: re.Match[str]) -> str:
+    kept: list[str] = []
+    marks = 0
+    for char in stretch.group():
+        marks = marks + 1 if _is_mark(char) else 0
+        if marks <= _MAX_MARKS:
+            kept.append(char)
+    return "".join(kept)
+
+
 def _canonical(text: str) -> str:
     """``text`` as the comparison reads it."""
     # After NFKC, which makes the compatibility forms of some such characters into the characters themselves.
-    pieces = _NFKC_PIECES.findall(_decoded(text))
-    shown = visible("".join(unicodedata.normalize("NFKC", piece) for piece in pieces))
+    shown = visible(unicodedata.normalize("NFKC", _LONG_STRETCH.sub(_shorter_runs, _decoded(text))))
     folded = shown.casefold().replace("\u3002", ".")  # a dot, to a host name
     return _PUNYCODE.sub(_read_punycode, _BREAKS.sub("", folded))
 

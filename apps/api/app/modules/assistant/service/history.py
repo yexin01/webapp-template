@@ -53,7 +53,15 @@ def build_history(messages: Sequence[StoredMessage], budget: int = HISTORY_CHARS
 def shortened(messages: Sequence[Message]) -> list[Message]:
     """``messages`` with each long tool result cut, for a model that says the conversation is too long. None keeps what
     its provider sent (``raw``), which is bound to every earlier message as it was sent."""
-    return [Message(message.role, tuple(_cut(part) for part in message.parts)) for message in messages]
+    return [
+        Message(message.role, tuple(_cut(part) for part in without_blank_text(message.parts))) for message in messages
+    ]
+
+
+def without_blank_text(parts: Sequence[TextPart | ToolCall | ToolResult]) -> list[TextPart | ToolCall | ToolResult]:
+    """``parts`` without the texts of only white space: a turn rebuilt from its parts goes without them, since a
+    provider may refuse such a block."""
+    return [part for part in parts if not isinstance(part, TextPart) or part.text.strip()]
 
 
 def addresses_from(messages: Sequence[StoredMessage], opens_of: Callable[[str], str | None]) -> Addresses:

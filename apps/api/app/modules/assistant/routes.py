@@ -308,7 +308,8 @@ async def answer_stream(
 ) -> StreamingResponse:
     """The response that streams ``events(stop)``, once its first event is there: what refuses the run is raised
     here, as an ordinary error. ``release`` gives the run's place back, and ``abandon`` undoes a run that never
-    started. The response ends ``longest_seconds`` after the run started, whatever the run does."""
+    started. From its first event on, the response ends ``longest_seconds`` after the run started, whatever the run
+    does; until then it waits for the run, whose calls of the model are bounded by its time (AST-02)."""
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[RunEvent | BaseException | None] = asyncio.Queue()
     stop = threading.Event()

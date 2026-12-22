@@ -278,3 +278,11 @@ def test_a_full_conversation_is_read_in_time_no_faster_than_its_text(text: str) 
     shortened(build_history(messages))
     addresses_from(messages, lambda _name: None)
     assert time.thread_time() - started < 3
+
+
+def test_a_shortened_turn_holds_no_blank_text() -> None:
+    """Its content of the provider's own is dropped, and a provider may refuse a block of only white space."""
+    asked = ToolCall("c1", "find", {})
+    turn = [Message(Role.ASSISTANT, (TextPart("\n\n"), asked)), Message(Role.USER, (ToolResult("c1", "find", "x"),))]
+    [said, _] = shortened(turn)
+    assert said.parts == (asked,)

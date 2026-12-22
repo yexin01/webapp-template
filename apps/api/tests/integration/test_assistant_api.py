@@ -30,7 +30,9 @@ from app.modules.llm.api import (
     ChatResult,
     ContextTooLongError,
     StopReason,
+    TextDelta,
     TextPart,
+    ToolCall,
     ToolChoice,
     ToolResult,
     Usage,
@@ -524,6 +526,9 @@ def test_the_last_step_offers_no_tools_and_ends_the_run(make_harness: Callable[.
     assert events[-1]["type"] == "completed"
     assert [event["type"] for event in events].count("tool_started") == 2
     assert [request.tool_choice for request in model.requests] == [ToolChoice.AUTO, ToolChoice.AUTO, ToolChoice.NONE]
+    # The last step forbids a call, it does not take the tools away: some providers refuse that.
+    assert model.requests[-1].tools
+    assert model.requests[-1].tools == model.requests[0].tools
 
 
 def test_the_same_failing_call_a_third_time_ends_the_tools(make_harness: Callable[..., Harness]) -> None:
@@ -1080,3 +1085,149 @@ def test_an_answer_cut_off_after_its_results_is_closed_before_the_next_question(
         TurnRole.USER,
         ["second"],
     )
+
+
+# ----------------------------------------------------------------------------------------- the model's calls
+
+
+def test_each_call_of_the_model_gets_the_time_that_is_left(make_harness: Callable[..., Harness]) -> None:
+    """AST-02: no call of the model is given longer than the run has."""
+    harness: Harness
+
+    def thinks_long(_request: ChatRequest) -> ChatResult:
+        harness.clock.advance(seconds=30)
+        return calls(call("current_time"))
+
+    harness, model = harness_with(make_harness, thinks_long, says("done"))
+    events_of(post(harness, start(harness)))
+    assert [request.timeout_seconds for request in model.requests] == [120, 90]
+
+
+class CutOffMidAnswer(ScriptedChatModel):
+    """Writes a word, lets ``waits`` seconds pass and loses its answer, as an adapter does past its deadline."""
+
+    def __init__(self, clock: Any, waits: int, *steps: Any) -> None:
+        super().__init__(*steps)
+        self.clock, self.waits = clock, waits
+
+    def _pieces(self, result: ChatResult) -> Any:
+        yield TextDelta("So far")
+        self.clock.advance(seconds=self.waits)
+        raise DependencyUnavailableError
+
+
+@pytest.mark.parametrize(("waits", "code"), [(121, "time_up"), (60, "DEPENDENCY_UNAVAILABLE")])
+@pytest.mark.parametrize("when", ["before-the-answer", "mid-answer"])
+def test_a_call_that_the_runs_time_cut_off_is_time_up(
+    make_harness: Callable[..., Harness], when: str, waits: int, code: str
+) -> None:
+    """AST-02: an adapter that runs out of the time it was given says the provider did not answer."""
+    harness: Harness
+
+    def stalls(_request: ChatRequest) -> ChatResult:
+        harness.clock.advance(seconds=waits)
+        raise DependencyUnavailableError
+
+    if when == "before-the-answer":
+        harness, _ = harness_with(make_harness, calls(call("current_time")), stalls)
+    else:
+        model = CutOffMidAnswer(None, waits, says("never said"))
+        harness = make_harness(None, chat_model=model)
+        model.clock = harness.clock
+    conversation = start(harness)
+    last = events_of(post(harness, conversation))[-1]
+    assert (last["type"], last["code"]) == ("failed", code)
+    [_, stored] = messages(harness, conversation)
+    assert (stored["status"], stored["error_code"]) == ("failed", code)
+
+
+@pytest.mark.parametrize("call_id", ["call-1", ""], ids=["as-it-came", "renamed"])
+def test_a_turn_rebuilt_from_its_parts_holds_no_blank_text(make_harness: Callable[..., Harness], call_id: str) -> None:
+    """A provider may refuse a block of only white space."""
+    asked = calls(call("current_time", call_id=call_id), text="\n\n")
+    harness, model = harness_with(make_harness, asked, says("done"))
+    events_of(post(harness, start(harness)))
+    [_, turn, _] = model.requests[1].messages
+    assert [type(part) for part in turn.parts] == [ToolCall]
+
+
+def test_a_turn_with_its_providers_own_content_goes_back_as_it_came(make_harness: Callable[..., Harness]) -> None:
+    asked = with_raw(calls(call("current_time"), text="\n\n"), RAW)
+    harness, model = harness_with(make_harness, asked, says("done"))
+    events_of(post(harness, start(harness)))
+    assert model.requests[1].messages[1] == asked.message
+
+
+@pytest.mark.parametrize(
+    "answer", [says(""), says(" \n"), calls(call("current_time"))], ids=["nothing", "white-space", "a-call"]
+)
+def test_a_last_step_that_writes_nothing_is_no_finished_reply(
+    make_harness: Callable[..., Harness], answer: ChatResult
+) -> None:
+    """AST-02: the step that forbids calls may come back empty."""
+    looking = calls(call("current_time"), text="Looking.")
+    harness, model = harness_with(make_harness, looking, answer, settings={"assistant_max_steps": 2})
+    conversation = start(harness)
+    last = events_of(post(harness, conversation))[-1]
+    assert model.requests[-1].tool_choice is ToolChoice.NONE
+    assert (last["type"], last["code"]) == ("failed", "empty_answer")
+    [_, stored] = messages(harness, conversation)
+    assert (stored["status"], stored["error_code"]) == ("failed", "empty_answer")
+
+
+class Watched:
+    """A model's stream that knows whether it was closed. One that is only dropped is not counted against the budget,
+    so a run has to close it, and the garbage collector does not call this ``close``."""
+
+    def __init__(self, events: Any) -> None:
+        self.events, self.closed = events, False
+
+    def __iter__(self) -> Watched:
+        return self
+
+    def __next__(self) -> Any:
+        return next(self.events)
+
+    def close(self) -> None:
+        self.closed = True
+        self.events.close()
+
+
+class WatchedModel(ScriptedChatModel):
+    def __init__(self, *steps: Any) -> None:
+        super().__init__(*steps)
+        self.streams: list[Watched] = []
+
+    def stream(self, request: ChatRequest) -> Any:
+        self.streams.append(Watched(super().stream(request)))
+        return self.streams[-1]
+
+
+@pytest.mark.parametrize("how", ["the-end", "stop", "time", "close", "the-end-cannot-be-stored"])
+def test_the_models_stream_is_closed_however_the_run_leaves_it(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    model = WatchedModel(says("one two three"))
+    harness = make_harness(None, chat_model=model)
+    conversation = start(harness)
+    runs = harness.container.assistant.runs
+    stop = threading.Event()
+    events = runs.events(runs.prepare(harness.context(ALICE), UUID(conversation), uuid4(), "q"), stop)
+    next(events), next(events)  # "started" and the first word
+    [stream] = model.streams
+    assert not stream.closed
+
+    def fails(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("the database is away")
+
+    if how == "the-end-cannot-be-stored":
+        monkeypatch.setattr(PgConversationRepository, "finish", fails)
+    if how in ("stop", "the-end-cannot-be-stored"):
+        stop.set()
+    if how == "time":
+        harness.clock.advance(seconds=121)
+    if how != "close":
+        with contextlib.suppress(RuntimeError):
+            list(events)
+    events.close()
+    assert stream.closed

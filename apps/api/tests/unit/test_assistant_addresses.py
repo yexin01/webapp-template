@@ -556,3 +556,23 @@ def test_the_parameters_searched_for_one_result_are_bounded() -> None:
     learned: list[str] = []
     assert seconds(lambda: learned.extend(addresses.learn_from_result(links))) < 6
     assert len(learned) == MAX_SEARCHED_PARAMETERS // 20
+
+
+@pytest.mark.parametrize("before", range(990, 1_000))
+def test_a_host_written_apart_from_its_marks_is_found_wherever_it_stands(before: int) -> None:
+    """AST-05: a text is normalized as a whole, so nothing parts a letter from its mark, however much is before it."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": "\u0436" * before + "\uff0c\u0438\u0306\u043e\u0434.example"})
+    assert addresses.learn_from_result(["https://\u0439\u043e\u0434.example/"]) == []
+
+
+@pytest.mark.parametrize(
+    "unit", ["\u0316\u0301", "\uff9e\u0316", "\u0f73"], ids=["marks", "halfwidth-mark", "a-mark-that-is-two"]
+)
+def test_a_run_that_normalizes_into_marks_takes_time_no_faster_than_its_length(unit: str) -> None:
+    """NFKC orders a run of marks in time that grows with its square; some characters count as no mark until then."""
+    marks = "a" + unit * (180_000 // len(unit))
+    addresses = Addresses()
+    assert seconds(lambda: addresses.note_arguments({"query": marks + " evil.example"})) < 1.5
+    assert seconds(lambda: Addresses().match(marks)) < 1
+    assert addresses.learn_from_result(["https://evil.example/"]) == []  # what follows the run is still read
