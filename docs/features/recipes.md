@@ -111,7 +111,7 @@ A worked example, with all its code: a user gives the address of a page and a na
 - A run reads at most 25 pages (`PAGES_PER_RUN`), those tried longest ago first. With the job once a day, watching more than 25 pages in the whole app means each is read less than daily: raise the number, or run the job more often. The job's summary counts what a run left unread (`left`).
 - The first reading tells nobody: there is nothing to differ from.
 - A page that cannot be read, its site gone or too slow included, or that shows almost nothing without its scripts, keeps what was read last. After three failures in a row its watcher is told, once. The price: an outage of the app's own network, or a Firecrawl that hangs instead of refusing, counts against the pages.
-- A provider that cannot answer (`ProviderUnavailableError`) is not the page's failure: the run ends and counts nothing. The watch keeps its place, as one refused for a limit does, unless it was the first this run tried: then it waits its turn behind the others, so that one page the provider always fails on cannot end every run.
+- A provider that cannot answer (`ProviderUnavailableError`) is not the page's failure: nothing is counted against the watch, which waits its turn behind the others, and the run goes on. Three such pages in a row end the run (`PROVIDER_FAILURES_THAT_END_A_RUN`): then no page can be read just now. Watches that are due alike are taken in a random order, so a page the provider always fails on neither ends every run nor keeps another page waiting.
 - Each reading counts against the watcher's own page limits, of a minute and of a day, and against everyone's limit of a day. A page refused for a limit is not lost: it keeps its place and a later run takes it first. At a limit of one watcher, their other pages wait with it and everyone else's are still read; everyone's limit ends the run.
 - Two runs at once are safe: one change is told once.
 - When an account is deleted, its own watches go. Those it made for an organization stay, unread, until an administrator deletes them.
@@ -153,6 +153,7 @@ PAGE_WATCH_DELETE_ANY = Permission("page_watch:delete_any", personal=True, org_r
 MAX_WATCHES_PER_USER = 20  # pages one user watches in one workspace
 PAGES_PER_RUN = 25  # pages one run of the job reads, those tried longest ago first
 UNREADABLE_AFTER = 3  # readings in a row that fail before the watcher is told, once
+PROVIDER_FAILURES_THAT_END_A_RUN = 3  # pages in a row that the provider cannot read: it is not answering
 
 PAGE_CHANGED = NoticeKind("page_watches.changed", "A page you watch has changed")
 PAGE_UNREADABLE = NoticeKind("page_watches.unreadable", "A page you watch cannot be read")
@@ -304,16 +305,16 @@ and add at the end of the class:
         return None if row is None else row[0]
 
     def claim_due(self, now: datetime, waiting: Collection[UUID]) -> DuePage | None:
-        """The watch tried longest ago that is not one of the ``waiting`` users', marked as tried at ``now`` so that
-        this run does not take it again; None when none is left. A run started meanwhile may take it too:
-        ``record_reading`` settles that."""
+        """The watch tried longest ago that is not one of the ``waiting`` users', by chance among those alike, marked
+        as tried at ``now`` so that this run does not take it again; None when none is left. A run started meanwhile may
+        take it too: ``record_reading`` settles that."""
         with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
                 f"""
                 WITH due AS MATERIALIZED (
                   SELECT w.id, w.checked_at {_DUE}
                     AND w.created_by <> ALL(%(waiting)s::uuid[])
-                  ORDER BY w.checked_at NULLS FIRST, w.id
+                  ORDER BY w.checked_at NULLS FIRST, random()
                   LIMIT 1 FOR UPDATE OF w SKIP LOCKED
                 )
                 UPDATE app.page_watches AS watch SET checked_at = %(now)s
@@ -417,6 +418,7 @@ from app.modules.page_watches.domain import (
     PAGE_WATCH_DELETE_ANY,
     PAGE_WATCH_READ,
     PAGES_PER_RUN,
+    PROVIDER_FAILURES_THAT_END_A_RUN,
     UNREADABLE_AFTER,
     Capabilities,
     DuePage,
@@ -489,13 +491,15 @@ class PageWatchesService:
 
         It bounds its time: no page is started after ``TIME_BUDGET_SECONDS``, and each read ends within
         ``SCRAPE_TIMEOUT_SECONDS``. A watch that is not read (its watcher's limit of a minute or of a day, everyone's
-        limit of a day, reading switched off, the provider down) keeps its place, so that a later run takes it first.
-        Any other page that cannot be read, its site gone or too slow included, counts against its watch.
+        limit of a day, reading switched off) keeps its place, so that a later run takes it first. One that the
+        provider could not read is not counted against it and waits its turn behind the others. Any other page that
+        cannot be read, its site gone or too slow included, counts against its watch.
         """
         now = self._clock.now()
         deadline = time.monotonic() + TIME_BUDGET_SECONDS
         waiting: set[UUID] = set()  # watchers who met a limit of their own: their other pages wait too
         tried = changed = unreadable = 0
+        unanswered = 0  # pages in a row that the provider could not read
         while tried < PAGES_PER_RUN and time.monotonic() < deadline:
             with self._tx.as_system() as t:
                 due = t.repo.claim_due(now, waiting)
@@ -520,14 +524,16 @@ class PageWatchesService:
                 waiting.add(due.user_id)
                 continue
             except ProviderUnavailableError:
-                # No page can be read just now: the run ends, and the watch is given back. Not when it is the first
-                # this run tried: a page that itself makes the provider fail would then be first at every run and end
-                # it, so it keeps its mark of this run, and its next turn comes after the others'.
-                if tried:
-                    self._release(due, now)
-                break
+                # Nothing says that the page is at fault, so nothing is counted against it. Nor is it given back: it
+                # would be first at the next run, and a page the provider always fails on would end that one too.
+                tried += 1
+                unanswered += 1
+                if unanswered == PROVIDER_FAILURES_THAT_END_A_RUN:
+                    break
+                continue
             except DomainError:
                 page = None
+            unanswered = 0
             tried += 1
             if page is None or page.needs_javascript:
                 unreadable += 1
@@ -1144,38 +1150,67 @@ def test_a_provider_that_cannot_answer_is_not_counted_against_the_page(
     monkeypatch.setattr(harness.container.scrape.service, "read", down)
 
     for _ in range(3):
-        assert a_day_later(harness) == {"tried": 0, "changed": 0, "unreadable": 0, "left": 0}
+        assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 0}
 
     assert told.notices == []
     assert rows(harness, "SELECT failures FROM app.page_watches") == [(0,)]
 
 
-def test_a_provider_that_fails_in_mid_run_ends_it_and_the_watch_is_given_back(
+def test_three_pages_in_a_row_that_the_provider_cannot_read_end_the_run(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    second, third = "https://example.com/second", "https://example.com/third"
-    watch(harness)
-    watch(harness, second, "Second")
-    watch(harness, third, "Third")
-    # The article was never tried, so it is first; the two others follow in this order.
-    for url, tried_on in ((second, "2000-01-01"), (third, "2000-01-02")):
-        rows(harness, "UPDATE app.page_watches SET checked_at = %s WHERE url = %s RETURNING id", tried_on, url)
+    urls = [f"https://example.com/{n}" for n in range(1, 8)]
+    for day, url in enumerate(urls, start=1):  # due in this order
+        watch(harness, url, str(day))
+        rows(harness, "UPDATE app.page_watches SET checked_at = %s WHERE url = %s RETURNING id", f"2000-01-0{day}", url)
     reader = harness.container.scrape.service
     read = reader.read
     asked: list[str] = []
 
-    def down_after_the_first(ctx: TenantContext, url: str) -> ScrapedPage:
+    def down_for_most(ctx: TenantContext, url: str) -> ScrapedPage:
         asked.append(url)
-        if url == ARTICLE:
-            return read(ctx, url)
+        if url == urls[2]:
+            return read(ctx, ARTICLE)
         raise ProviderUnavailableError()
 
-    monkeypatch.setattr(reader, "read", down_after_the_first)
+    monkeypatch.setattr(reader, "read", down_for_most)
 
-    assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 2}
-    assert asked == [ARTICLE, second]  # the third is not asked for
-    given_back = "SELECT checked_at = '2000-01-01' FROM app.page_watches WHERE url = %s"
-    assert rows(harness, given_back, second) == [(True,)]
+    assert a_day_later(harness) == {"tried": 6, "changed": 0, "unreadable": 0, "left": 1}
+    assert asked == urls[:6]  # two, one that is read, then three: the seventh is not asked for
+    assert rows(harness, "SELECT url FROM app.page_watches WHERE checked_at < '2001-01-01'") == [(urls[6],)]
+    assert rows(harness, "SELECT count(*) FROM app.page_watches WHERE failures > 0") == [(0,)]
+
+
+def test_a_page_the_provider_always_fails_on_holds_up_no_other(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "PAGES_PER_RUN", 3)
+    stuck = "https://example.com/stuck"
+    pages = [f"https://example.com/page-{n}" for n in range(9)]
+    for url in (stuck, *pages):
+        watch(harness, url, url.rsplit("/", 1)[1])
+    reader = harness.container.scrape.service
+    read = reader.read
+    asked: list[str] = []
+
+    def fails_on_one(ctx: TenantContext, url: str) -> ScrapedPage:
+        if url == stuck:
+            raise ProviderUnavailableError()
+        asked.append(url)
+        return read(ctx, ARTICLE)
+
+    monkeypatch.setattr(reader, "read", fails_on_one)
+    last_read = dict.fromkeys(pages, 0)
+
+    for run in range(1, 21):
+        asked.clear()
+        assert a_day_later(harness)["tried"] == 3
+        assert len(asked) >= 2  # no run reads nothing
+        for url in asked:
+            assert run - last_read[url] <= 4  # ten watches, three a run
+            last_read[url] = run
+
+    assert min(last_read.values()) > 20 - 4
 
 
 def test_a_site_that_is_gone_is_counted_and_its_watcher_told(
