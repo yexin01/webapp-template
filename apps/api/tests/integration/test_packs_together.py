@@ -26,7 +26,7 @@ from tests.integration.test_files_api import (  # noqa: F401 - the fixtures of t
     new_harness_fixture,
     put_file,
 )
-from tests.integration.test_outgoing_webhooks import SANDBOX, Receiver, drain, register, secret_of, signed_by
+from tests.integration.test_outgoing_webhooks import SANDBOX, Receiver, register, secret_of, signed_by
 from tests.rag_helpers import add_file, added, search
 
 pytestmark = pytest.mark.db
@@ -64,6 +64,11 @@ def said(events: list[dict[str, Any]]) -> str:
     return "".join(event["text"] for event in events if event["type"] == "text")
 
 
+def drain(h: Harness) -> None:
+    """What the requests left in the outbox. The clock stands still, so that "today" is one day at any hour this runs."""
+    h.container.kernel.outbox.drain()
+
+
 def tokens(h: Harness, user: str) -> dict[str, int]:
     """The user's model tokens of today, by the feature they are counted under."""
     usage = read(h, user, "/api/v1/llm/usage")
@@ -84,7 +89,7 @@ def test_from_an_uploaded_file_to_an_answer_a_notice_and_a_webhook(
     # Uploaded to the organization by a member, read, added to the knowledge base and embedded.
     file_id = put_file(h, h.login("user_bob"), base=ORG_FILES, name="refunds.txt", content=FILE)["id"]
     document_id = added(add_file(h, "user_bob", file_id, org=ACME))
-    drain(h, seconds=1)
+    drain(h)
     assert read(h, "user_bob", in_org(ACME, f"rag/documents/{document_id}"))["status"] == "ready"
     # Ingestion's own tokens, before anything searches: the assistant's search counts under "rag" too.
     assert tokens(h, "user_bob")["rag"] > 0
@@ -95,7 +100,7 @@ def test_from_an_uploaded_file_to_an_answer_a_notice_and_a_webhook(
     assert [e["ok"] for e in events if e["type"] == "tool_finished"] == [True]
     assert FILE.decode() in said(events)
     assert events[-1]["type"] == "completed"
-    drain(h, seconds=1)
+    drain(h)
 
     # The member finds the notice.
     [notice] = read(h, "user_bob", "/api/v1/notifications")["items"]
