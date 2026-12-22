@@ -448,6 +448,15 @@ What the table says, in this wave's own reading of it:
 - The API tests of `pnpm verify` ran against the database on port 54329. They create and drop databases of their own for each worker, as in any run of the suite, and leave the owner's `app` database alone.
 - The final review's fixes used no database. `pnpm verify --no-db --skip api-tests` left out the step that needs one and the API tests, whose database tests would otherwise have run on the owner's server, and the server's log holds no line from that run ([the full gate on the final tree](#the-full-gate-on-the-final-tree-pnpm-verify)).
 
+## After the merge into main (2026-12-22)
+
+`factory` (fda97e8) was merged into the local `main` (df31f3b, which holds the composable integrations) as 281d1b3. Every run below is `local`, on Node 25.8.2.
+
+- **`pnpm verify`, in full, on the merged tree before its commit:** PASS, 27 passed and 1 SKIPPED (`secrets`: gitleaks is not installed; the pre-commit scan, through Docker, found no leaks). The API tests ran against the owner's local PostgreSQL: 5093 passed, 9 skipped. `factory-tests` 531 of 531, `scripts-tests` 605 of 605, `web-tests` 2039 of 2039, `e2e` 64 passed and 14 skipped. A first run had failed at `init-template`: its test did not expect `package.json` to lose the scripts of the template's own tooling, which `main` now removes too. The test was corrected, still comparing the whole file.
+- **`pnpm test:compose --selection core`, an app without any optional integration, on 281d1b3:** FAIL, 1 of its 500 script tests. The test of the factory's step in `scripts/tests/verify.test.mjs` needed `tools/factory`, which an app does not have, so `pnpm test:scripts` would have failed in every app. The test now makes both cases in a scratch folder.
+- **The same command with that correction:** PASS; `e2e` SKIPPED (no `--e2e`). The app's script tests: 500 of 500. In the template, `pnpm test:scripts` passes, 605 of 605. `pnpm verify` was not run in full again after this correction, which changes one test file.
+- **The other selections of `pnpm test:compose`, and the remote CI, on the merged tree:** NOT RUN.
+
 ## Not run
 
 Every item here exists and was not run in this task (AGENTS.md rule 4).
