@@ -1,5 +1,5 @@
-// The selection runs (scripts/test-compose.mjs): the presets, which together put every pair of packs in each of its
-// four on/off states; the command line; the order of the gates and why one is skipped; the verdict of a selection;
+// The selection runs (scripts/test-compose.mjs): the presets, which together put every pair of packs in each on/off
+// state the pair can have (a pack is never on without what it needs); the command line; the order of the gates and why one is skipped; the verdict of a selection;
 // and the wiring that keeps the harness out of an app (the template pack) and runs every preset on CI.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -77,7 +77,7 @@ test("the presets of a chain of three leave out what needs the pack, and put eve
   assert.ok(!missingPairStates([undefined], chain).includes("a off, c on"));
 });
 
-test("for every pair of packs, each of the four on/off states is realized by a preset or the complete template", () => {
+test("for every pair of packs, each on/off state the pair can have is realized by a preset or the complete template", () => {
   assert.deepEqual(missingPairStates([undefined, ...Object.values(SELECTIONS)]), []);
   // The control: without the core preset, pairs miss their off/off state (stripe and sentry, which the README's example
   // keeps, among them).

@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 /**
  * Shows what one pack consists of, so that a person or a coding agent can copy it into another app: the files it owns
- * (to copy whole), and what it has in files that others share, which is to merge: its marked regions, settings,
- * dependencies and JSON entries. It reads the files git tracks, as they are now, and changes nothing.
+ * (to copy whole), what it has in files that others share, which is to merge (its marked regions, settings,
+ * dependencies and JSON entries), and its entry in the manifest. It reads the files git tracks, as they are now, and
+ * changes nothing. A large pack is too long to read in one go: `--summary` first, then one shared file at a time.
  *
- *   pnpm --silent pack:show <name or alias>          for a person
- *   pnpm --silent pack:show <name or alias> --json   the same, for an agent
+ *   pnpm --silent pack:show <name or alias>             everything, for a person
+ *   pnpm --silent pack:show <name or alias> --summary   what to copy, and which lines of shared files to merge
+ *   pnpm --silent pack:show <name or alias> <path>      what the pack has in that one shared file
+ *   ... --json                                          the same as data, for an agent
  *
  * Exit 0: shown. Exit 1: the tree cannot be read (a marker that does not parse, a missing file). Exit 2: wrong usage,
  * or no such pack. The template's own tooling: init-template removes it from an app.
@@ -38,6 +41,10 @@ const ENV_VARIABLE = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
 const ENV_UNSET_VARIABLE = /^#\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
 const ENV_TAG = /^\s*#\s*>/;
 const MIGRATION = /(^|\/)migrations\/[^/]+\.sql$/;
+const MANIFEST_FILE = "scripts/lib/packs.mjs";
+const MANIFEST_NOTE = `In an app made from this template, this entry goes in the PACKS list of ${MANIFEST_FILE}, in place of one of the same name; an app that is not made from it needs no entry and no markers.`;
+/** The fields of a manifest entry, in the order the manifest writes them. */
+const ENTRY_ORDER = ["name", "aliases", "job", "provider", "keys", "requires", "owns", "npm", "python", "edits", "identifiers"];
 
 /** The marker comment at the end of a line, in any of the comment forms (scripts/lib/pack-markers.mjs). */
 const trailingMarker = (name) => new RegExp(`\\s*(?:\\{/\\*|/\\*|//|#|--|<!--)\\s*pack:${name}\\s*(?:\\*/\\}|\\*/|-->)?\\s*$`);
@@ -68,8 +75,9 @@ function ownedFiles(root, pack, files, names) {
 
 /**
  * The outermost regions of the pack in one file: `first` and `last` are the lines of its markers (the same line for a
- * line marker), and `text` is what is between them, as the file holds it. A `pack=` tag of .env.example is a setting,
- * not a region.
+ * line marker), and `text` is what is between them, as the file holds it. `inside` names the packs whose region it is
+ * in, and `holds` the packs that have lines of their own in it, to leave out where they are not wanted. A `pack=` tag
+ * of .env.example is a setting, not a region.
  */
 function regionsIn(text, rel, name, names) {
   const sets = linePacks(text, rel, names);
@@ -88,7 +96,11 @@ function regionsIn(text, rel, name, names) {
       found.push({ first: marker.line, last: marker.line, text: lines[marker.line - 1].replace(/\r$/, "").replace(trailingMarker(name), "") });
     }
   }
-  return found.map((region) => ({ ...region, inside: [...sets[region.first - 1]].filter((other) => other !== name) }));
+  return found.map((region) => {
+    const inside = [...sets[region.first - 1]].filter((other) => other !== name);
+    const within = sets.slice(region.first - 1, region.last).flatMap((set) => [...set]);
+    return { ...region, inside, holds: [...new Set(within)].filter((other) => other !== name && !inside.includes(other)) };
+  });
 }
 
 /** The pack's regions in the files that others share, each with the pack that owns the file, if one does. */
@@ -151,6 +163,12 @@ function pythonDependencies(root, pack) {
 /** The pack's JSON edits, each with the entries it names as the file holds them. */
 const jsonParts = (root, pack) => pack.edits.map((edit) => ({ ...edit, entries: jsonEntries(edit, readJson(root, edit.file)) }));
 
+/** A manifest entry as data: its fields in the manifest's order, the expression it holds as its source text. */
+function entryData(pack) {
+  const fields = [...new Set([...ENTRY_ORDER, ...Object.keys(pack)])].filter((field) => Object.hasOwn(pack, field));
+  return Object.fromEntries(fields.map((field) => [field, field === "identifiers" && pack[field] !== null ? String(pack[field]) : pack[field]]));
+}
+
 /** The commit checked out at `root`, and whether a tracked file differs from it; null for both outside a repository of its own. */
 function readFrom(root) {
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -193,6 +211,47 @@ export function describePack(root, name, packs = PACKS) {
     json,
     migrations: owned.map((file) => file.path).filter((rel) => MIGRATION.test(rel)),
     docs: files.includes(page) && existsSync(path.join(root, page)) ? page : null,
+    manifest: { file: MANIFEST_FILE, note: MANIFEST_NOTE, entry: entryData(pack) },
+  };
+}
+
+/** Line ranges as text: `2-4, 5, 7-9`. */
+const ranges = (regions) => regions.map(({ first, last }) => (first === last ? `${first}` : `${first}-${last}`)).join(", ");
+
+/** The short form of `describePack`'s result: no region's text, and the shared files by their lines. */
+export function summaryOf(info) {
+  const { name, aliases, job, provider, keys, requires, commit, uncommittedChanges, docs, files, migrations, npm, python } = info;
+  return {
+    name,
+    aliases,
+    job,
+    provider,
+    keys,
+    requires,
+    commit,
+    uncommittedChanges,
+    docs,
+    files,
+    migrations,
+    env: info.env.map((variable) => ({ name: variable.name, default: variable.default, commentedOut: variable.commentedOut })),
+    npm,
+    python,
+    manifest: { file: info.manifest.file, name, note: info.manifest.note },
+    shared: info.merge.map((file) => ({ file, lines: ranges(info.regions.filter((region) => region.file === file)) })),
+  };
+}
+
+/** What the pack has in the shared file `rel`. */
+export function fileOf(info, rel) {
+  const here = (parts) => parts.filter((part) => part.file === rel);
+  return {
+    name: info.name,
+    file: rel,
+    regions: here(info.regions),
+    env: rel === ENV_FILE ? info.env : [],
+    npm: here(info.npm),
+    python: here(info.python),
+    json: here(info.json),
   };
 }
 
@@ -201,59 +260,114 @@ export function describePack(root, name, packs = PACKS) {
 const indent = (text, by) => text.split("\n").map((line) => `${by}${line}`.trimEnd()).join("\n");
 const listed = (items) => (items.length ? items.join(", ") : "none");
 
-/** `describePack`'s result as text. */
-export function renderText(info) {
-  const out = [
-    `${info.name}: ${info.job} (${info.provider})`,
-    `Aliases: ${listed(info.aliases)}`,
-    `Keys: ${info.keys || "none"}`,
-    `Requires: ${listed(info.requires)}`,
-    `Read from commit ${info.commit ?? "unknown"}${info.uncommittedChanges ? ", with uncommitted changes" : ""}`,
-    `Feature page: ${info.docs ?? "none"}`,
-  ];
-  const section = (title, items) => out.push("", title, ...(items.length ? items : ["  none"]));
-  if (info.requires.length) out.push("", `Take what it requires first: ${info.requires.map((name) => `pnpm --silent pack:show ${name}`).join("; ")}`);
-  section(
+/** A titled block of lines, after a blank one. */
+const section = (title, items) => ["", title, ...(items.length ? items : ["  none"])];
+
+const header = (info) => [
+  `${info.name}: ${info.job} (${info.provider})`,
+  `Aliases: ${listed(info.aliases)}`,
+  `Keys: ${info.keys || "none"}`,
+  `Requires: ${listed(info.requires)}`,
+  `Read from commit ${info.commit ?? "unknown"}${info.uncommittedChanges ? ", with uncommitted changes" : ""}`,
+  `Feature page: ${info.docs ?? "none"}`,
+  ...(info.requires.length ? ["", `Take what it requires first: ${info.requires.map((name) => `pnpm --silent pack:show ${name}`).join("; ")}`] : []),
+];
+
+const copied = (info) => [
+  ...section(
     `Copy whole (${info.files.length}): the pack's own files`,
     info.files.map((file) => {
       const also = file.otherPacks.length ? `; holds regions of ${file.otherPacks.join(", ")}, to leave out without them` : "";
       return `  ${file.path} (${file.lines === null ? "not text" : `${file.lines} lines`}${also})`;
     }),
-  );
-  section("Migrations (among the files to copy)", info.migrations.map((rel) => `  ${rel}`));
-  out.push("", `Merge: the pack's parts of files that others share (${listed(info.merge)})`);
-  section(
-    `Regions of shared files (${info.regions.length}), without their marker lines`,
-    info.regions.flatMap((region) => {
-      const where = region.first === region.last ? `${region.file}:${region.first}` : `${region.file}:${region.first}-${region.last}`;
-      const notes = [
-        region.inside.length ? `inside the region of ${region.inside.join(", ")}` : "",
-        region.fileOwner ? `in a file of ${region.fileOwner}` : "",
-      ].filter(Boolean);
-      return [`  ${where}${notes.length ? ` (${notes.join("; ")})` : ""}`, indent(region.text, "    | ")];
-    }),
-  );
-  section(
-    `Settings (${ENV_FILE}; a region above may hold them too)`,
-    info.env.flatMap((variable) => [...(variable.comment ? [indent(variable.comment, "  ")] : []), `  ${variable.commentedOut ? "# " : ""}${variable.name}=${variable.default}`]),
-  );
-  section("Dependencies", [
-    ...info.npm.map((dependency) => `  ${dependency.file} (${dependency.section ?? "not listed"}): ${dependency.name}@${dependency.version ?? "?"}`),
-    ...info.python.map((dependency) => `  ${dependency.file}: ${dependency.requirement ?? dependency.name}`),
-  ]);
-  section(
-    "JSON entries",
-    info.json.map((edit) => `  ${edit.file}, at ${edit.at.join(".") || "the top"}:\n${indent(JSON.stringify(edit.entries, null, 2), "    ")}`),
-  );
-  return out.join("\n");
+  ),
+  ...section("Migrations (among the files to copy)", info.migrations.map((rel) => `  ${rel}`)),
+];
+
+const regionLines = (region) => {
+  const notes = [
+    region.inside.length ? `inside the region of ${region.inside.join(", ")}` : "",
+    region.holds.length ? `holds lines of ${region.holds.join(", ")}, to leave out without them` : "",
+    region.fileOwner ? `in a file of ${region.fileOwner}` : "",
+  ].filter(Boolean);
+  return [`  ${region.file}:${ranges([region])}${notes.length ? ` (${notes.join("; ")})` : ""}`, indent(region.text, "    | ")];
+};
+
+const settingLine = (variable) => `  ${variable.commentedOut ? "# " : ""}${variable.name}=${variable.default}`;
+const withComment = (variable) => [...(variable.comment ? [indent(variable.comment, "  ")] : []), settingLine(variable)];
+
+const dependencyLines = (npm, python) => [
+  ...npm.map((dependency) => `  ${dependency.file} (${dependency.section ?? "not listed"}): ${dependency.name}@${dependency.version ?? "?"}`),
+  ...python.map((dependency) => `  ${dependency.file}: ${dependency.requirement ?? dependency.name}`),
+];
+
+const jsonLines = (edits) => edits.map((edit) => `  ${edit.file}, at ${edit.at.join(".") || "the top"}:\n${indent(JSON.stringify(edit.entries, null, 2), "    ")}`);
+
+/** A manifest entry (`entryData`) as the source text that goes into the manifest's list. */
+function entryText(entry) {
+  const fields = Object.entries(entry).map(([field, value]) => `  ${field}: ${field === "identifiers" ? value : JSON.stringify(value)},`);
+  return ["pack({", ...fields, "}),"].join("\n");
+}
+
+/** `describePack`'s result as text. */
+export function renderText(info) {
+  return [
+    ...header(info),
+    ...copied(info),
+    "",
+    `Merge: the pack's parts of files that others share (${listed(info.merge)})`,
+    ...section(`Regions of shared files (${info.regions.length}), without their marker lines`, info.regions.flatMap(regionLines)),
+    ...section(`Settings (${ENV_FILE}; a region above may hold them too)`, info.env.flatMap(withComment)),
+    ...section("Dependencies", dependencyLines(info.npm, info.python)),
+    ...section("JSON entries", jsonLines(info.json)),
+    ...section("Manifest entry", [`  ${info.manifest.note}`, indent(entryText(info.manifest.entry), "    ")]),
+  ].join("\n");
+}
+
+/** `describePack`'s result in short (`summaryOf`), as text. */
+export function renderSummary(info) {
+  const short = summaryOf(info);
+  const holding = (parts, file) => parts.some((part) => part.file === file);
+  const shared = short.shared.map(({ file, lines }) => {
+    const also = [
+      file === ENV_FILE && short.env.length ? "settings" : "",
+      holding(info.json, file) ? "JSON entries" : "",
+      holding(info.npm, file) || holding(info.python, file) ? "dependencies" : "",
+    ];
+    return `  ${file}: ${[lines, ...also].filter(Boolean).join("; ")}`;
+  });
+  return [
+    ...header(info),
+    ...copied(info),
+    ...section(`Settings (${ENV_FILE})`, short.env.map(settingLine)),
+    ...section("Dependencies", dependencyLines(info.npm, info.python)),
+    "",
+    `Manifest entry: "${info.name}" in ${info.manifest.file}`,
+    `  ${info.manifest.note}`,
+    ...section(`Merge: shared files, by line. Read them one at a time: pnpm --silent pack:show ${info.name} <path>`, shared),
+  ].join("\n");
+}
+
+/** What the pack has in one shared file (`fileOf`), as text. */
+export function renderFile(view) {
+  const part = (title, items) => (items.length ? section(title, items) : []);
+  return [
+    `${view.name} in ${view.file}`,
+    ...part(`Regions (${view.regions.length}), without their marker lines`, view.regions.flatMap(regionLines)),
+    ...part("Settings", view.env.flatMap(withComment)),
+    ...part("Dependencies", dependencyLines(view.npm, view.python)),
+    ...part("JSON entries", jsonLines(view.json)),
+  ].join("\n");
 }
 
 // ------------------------------------------------------------------------------------------------ the command
 
-const USAGE = `Usage: pnpm --silent pack:show <name or alias> [--json]
+const USAGE = `Usage: pnpm --silent pack:show <name or alias> [<path>] [--summary] [--json]
 
 Shows what a pack consists of: the files to copy whole and the parts of shared files to merge.
-  --json  the same, for an agent
+  --summary  what to copy and which lines to merge, without their text: start here
+  <path>     what the pack has in that one shared file
+  --json     the same as data, for an agent
 
 Exit 0: shown. Exit 1: the tree cannot be read. Exit 2: wrong usage, or no such pack.`;
 
@@ -266,7 +380,8 @@ export function main(argv, io = {}) {
   let values;
   let positionals;
   try {
-    ({ values, positionals } = parseArgs({ args: argv, options: { json: { type: "boolean" }, help: { type: "boolean", short: "h" } }, allowPositionals: true }));
+    const options = { json: { type: "boolean" }, summary: { type: "boolean" }, help: { type: "boolean", short: "h" } };
+    ({ values, positionals } = parseArgs({ args: argv, options, allowPositionals: true }));
   } catch (error) {
     report(`pack:show: ${error.message}\n${USAGE}`);
     return 2;
@@ -275,13 +390,14 @@ export function main(argv, io = {}) {
     log(USAGE);
     return 0;
   }
-  if (positionals.length !== 1) {
-    report(`pack:show: name one pack: ${packChoices(manifest)}.\n${USAGE}`);
+  const [word, wanted] = positionals;
+  if (word === undefined || positionals.length > 2 || (wanted !== undefined && values.summary)) {
+    report(`pack:show: name one pack (${packChoices(manifest)}), and at most one of a path and --summary.\n${USAGE}`);
     return 2;
   }
-  const pack = packNamed(positionals[0], manifest);
+  const pack = packNamed(word, manifest);
   if (!pack) {
-    report(`pack:show does not know "${positionals[0]}": choose from ${packChoices(manifest)}.`);
+    report(`pack:show does not know "${word}": choose from ${packChoices(manifest)}.`);
     return 2;
   }
   let info;
@@ -291,8 +407,19 @@ export function main(argv, io = {}) {
     report(`pack:show: ${error.message}`);
     return 1;
   }
-  log(values.json ? JSON.stringify(info, null, 2) : renderText(info));
-  return 0;
+  const print = (data, render) => {
+    log(values.json ? JSON.stringify(data, null, 2) : render());
+    return 0;
+  };
+  if (values.summary) return print(summaryOf(info), () => renderSummary(info));
+  if (wanted === undefined) return print(info, () => renderText(info));
+  const rel = path.posix.normalize(wanted);
+  if (!info.merge.includes(rel)) {
+    report(`pack:show: ${info.copy.includes(rel) ? `${rel} is one of the files to copy whole: read it as it is.` : `${rel} is no shared file of ${info.name}; --summary lists them.`}`);
+    return 2;
+  }
+  const view = fileOf(info, rel);
+  return print(view, () => renderFile(view));
 }
 
 // Through realpath: a script reached by a symlinked path (/tmp on macOS) has an argv[1] that differs from import.meta.url.
