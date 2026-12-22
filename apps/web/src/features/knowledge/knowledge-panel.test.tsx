@@ -266,17 +266,37 @@ describe("a document's state, in words to act on", () => {
   it("shows why a retry was refused, and drops a document that is gone", async () => {
     const failed = doc("d1", "Plan", { status: "failed", code: "embedding_failed" });
     api.listKnowledgeDocuments.mockResolvedValue(listing([failed]));
+    // A refusal that says nothing of the document itself; a 409 is read and shown (the next test).
     api.retryKnowledgeDocument.mockRejectedValueOnce(
-      new ApiError(409, "CONFLICT", "Only a document that failed can be tried again.", null),
+      new ApiError(429, "RATE_LIMITED", "Too many.", null, { retryAfterSeconds: 30 }),
     );
     await renderPanel();
     await userEvent.click(screen.getByRole("button", { name: "Try again Plan" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Only a document that failed");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in about 30 seconds.");
 
     api.retryKnowledgeDocument.mockRejectedValueOnce(new ApiError(404, "NOT_FOUND", "Gone.", null));
     await userEvent.click(screen.getByRole("button", { name: "Try again Plan" }));
     expect(await screen.findByText("No documents yet")).toBeInTheDocument();
     expect(screen.getByText("“Plan” is no longer in the knowledge base.")).toBeInTheDocument();
+  });
+
+  it("reads a document that was tried again meanwhile, and shows it as it is", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue(
+      listing([doc("d1", "Plan", { status: "failed", code: "embedding_failed" })]),
+    );
+    api.retryKnowledgeDocument.mockRejectedValue(
+      new ApiError(409, "CONFLICT", "Only a document that failed can be tried again.", null),
+    );
+    api.getKnowledgeDocument.mockResolvedValue(doc("d1", "Plan", { status: "ready" }));
+    await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Try again Plan" }));
+
+    expect(await within(row("Plan")).findByText("Ready: 3 passages")).toBeInTheDocument();
+    expect(api.getKnowledgeDocument).toHaveBeenCalledWith(null, "d1");
+    expect(screen.queryByRole("button", { name: "Try again Plan" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByText("“Plan”. Ready: 3 passages")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 3, name: "Plan" })).toHaveFocus());
   });
 
   it("links a page's address when it is http or https, and only then", async () => {
@@ -469,6 +489,31 @@ describe("adding a file", () => {
     expect(api.createKnowledgeDocument).toHaveBeenCalledWith(null, { file_id: "f1" }, expect.any(String));
     expect(await screen.findByRole("heading", { level: 3, name: "report.pdf" })).toBeInTheDocument();
     expect(screen.getByLabelText("File")).toHaveValue("");
+  });
+
+  it("says that a file deleted meanwhile is gone, and reads the files again", async () => {
+    api.listFiles
+      .mockResolvedValueOnce(filePage([file("f1", "report.pdf"), file("f2", "notes.txt")]))
+      .mockResolvedValue(filePage([file("f2", "notes.txt")]));
+    api.createKnowledgeDocument.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found.", "req_404"));
+    await chooseFiles();
+    await userEvent.selectOptions(await screen.findByLabelText("File"), "f1");
+    await userEvent.click(screen.getByRole("button", { name: "Add file" }));
+
+    const note = await screen.findByText(/^That file is gone: it was deleted/);
+    await waitFor(() => expect(note).toHaveFocus());
+    const select = await screen.findByLabelText("File");
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Choose a file…", "notes.txt"]);
+    expect(select).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(api.listFiles).toHaveBeenCalledTimes(2);
+    // Gone with the next submission.
+    await userEvent.click(screen.getByRole("button", { name: "Add file" }));
+    expect(screen.queryByText(/^That file is gone/)).toBeNull();
   });
 
   it("says when no file is ready", async () => {
@@ -758,6 +803,26 @@ describe("asking", () => {
     second.focus();
     await userEvent.keyboard("{Enter}");
     expect(screen.getByRole("group", { name: "[2] Team notes" })).toHaveFocus();
+  });
+
+  it("starts each answer's sources closed, and goes back to no button of an earlier one", async () => {
+    api.askKnowledge
+      .mockResolvedValueOnce(answer())
+      .mockResolvedValueOnce(
+        answer({ citations: [{ number: 1, passage: passage("Other", "new") }], text: "Other [1]." }),
+      );
+    await renderPanel();
+    await ask("First?");
+    await userEvent.click(await screen.findByRole("button", { name: "Source [1]: Release plan · Dates" }));
+    await userEvent.clear(screen.getByLabelText("Your question"));
+    await ask("Second?");
+    await screen.findByRole("heading", { name: "Answer to “Second?”" });
+    const source = screen.getByRole("group", { name: "[1] Other" }).closest("details")!;
+    expect(source.open).toBe(false);
+    // Opened by its summary, not by a citation: "Back" has no button to return to and goes to the answer.
+    await userEvent.click(within(source).getByText("[1] Other"));
+    await userEvent.click(within(source).getByRole("button", { name: "Back to the answer" }));
+    expect(screen.getByRole("button", { name: "Source [1]: Other" }).closest("div")).toHaveFocus();
   });
 
   it("leaves a number without a citation, and one in code, as text", async () => {

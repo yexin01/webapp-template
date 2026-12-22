@@ -55,6 +55,8 @@ export function Ask({ orgId, answers }: { orgId: string | null; answers: boolean
   const [formError, setFormError] = useState<string | null>(null);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [found, setFound] = useState<Found | null>(null);
+  // Counts what was found, so that nothing of one answer (an open source, where it was opened) is the next one's.
+  const [results, setResults] = useState(0);
   // Only what the latest submit found is announced: a refused or failed one does not read the earlier out again.
   const [said, setSaid] = useState("");
   const answering = useAction((text: string) => api.askKnowledge(orgId, { question: text }));
@@ -65,6 +67,7 @@ export function Ask({ orgId, answers }: { orgId: string | null; answers: boolean
 
   function show(result: Found, origin: Element | null) {
     setFound(result);
+    setResults((count) => count + 1);
     setSaid(announce(result));
     if (origin) focusAfterRender(() => heading.current, origin);
   }
@@ -171,7 +174,7 @@ export function Ask({ orgId, answers }: { orgId: string | null; answers: boolean
             {found.kind === "answer" ? "Answer to" : "Passages for"} “{found.question}”
           </h3>
           {found.kind === "answer" ? (
-            <AnswerView answer={found.answer} />
+            <AnswerView key={results} answer={found.answer} />
           ) : (
             <PassageList results={found.results} />
           )}

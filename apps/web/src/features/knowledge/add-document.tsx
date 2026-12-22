@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useId, useRef, useState, type FormEvent } from "react";
 
 import { submissionKeys, type Schemas } from "@/lib/api/client";
-import { ApiError, type FormErrors } from "@/lib/api/errors";
+import { ApiError, hasCode, type FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { usePagedList } from "@/lib/use-paged-list";
 import { ErrorState, LoadingState } from "@/ui/state-views";
@@ -20,6 +20,8 @@ const MAX_TEXT = 200_000;
 const MAX_URL = 2_000; // pack:scrape
 
 const codePoints = (text: string) => [...text].length;
+const reasonOf = (error: unknown) => (error instanceof ApiError ? error.message : "something went wrong.");
+const FILE_GONE = "That file is gone: it was deleted. Choose another.";
 
 /** What can be added (RAG-02). */
 const KINDS = [
@@ -39,8 +41,8 @@ type Forms = {
   /** A submission begins: what the last one said goes. */
   onStart: () => void;
   onAdded: (created: Schemas["CreatedDocument"]) => void;
-  /** The server refused what this form sent: said here when another form is the one shown. */
-  onRefused: (error: unknown) => void;
+  /** The server refused what this form sent, and why: said here when another form is the one shown. */
+  onRefused: (why: string) => void;
 };
 
 /**
@@ -75,10 +77,9 @@ export function AddDocument({
           : `Added “${title}”. Its progress is shown under Documents.`,
       });
     },
-    onRefused: (error) => {
+    onRefused: (why) => {
       if (shown.current === of) return; // the form says it itself
       const label = KINDS.find((option) => option.value === of)?.label;
-      const why = error instanceof ApiError ? error.message : "something went wrong.";
       setSaid({ text: `Not added from “${label}”: ${why}`, refused: true });
     },
   });
@@ -205,7 +206,7 @@ function TextForm({ orgId, onStart, onAdded, onRefused }: Forms) {
     const result = await add.run(body);
     if (!result) return;
     if (!result.ok) {
-      onRefused(result.error);
+      onRefused(reasonOf(result.error));
       return refusal.show(result.error);
     }
     keys.succeeded();
@@ -281,6 +282,8 @@ function FileForm({ orgId, onStart, onAdded, onRefused }: Forms) {
   const [chosen, setChosen] = useState("");
   const fileId = ready.some((file) => file.id === chosen) ? chosen : "";
   const [moreFailed, setMoreFailed] = useState<unknown>(null);
+  const [gone, setGone] = useState(false);
+  const note = useRef<HTMLParagraphElement>(null);
   const refusal = useRefusal(["file_id"] as const, "file_id");
   const [keys] = useState(() => submissionKeys());
   const add = useAction((id: string) => api.createKnowledgeDocument(orgId, { file_id: id }, keys.keyFor(id)));
@@ -289,13 +292,24 @@ function FileForm({ orgId, onStart, onAdded, onRefused }: Forms) {
 
   async function submit() {
     onStart();
+    setGone(false);
     if (!fileId) return refusal.about("file_id", "Choose a file.");
     refusal.clear();
+    const origin = document.activeElement;
     const result = await add.run(fileId);
     if (!result) return;
     if (!result.ok) {
-      onRefused(result.error);
-      return refusal.show(result.error);
+      if (!hasCode(result.error, "NOT_FOUND")) {
+        onRefused(reasonOf(result.error));
+        return refusal.show(result.error);
+      }
+      // Deleted elsewhere: the files are read again, rather than this one offered once more.
+      onRefused(FILE_GONE);
+      setChosen("");
+      setGone(true);
+      files.restart();
+      if (origin) focusAfterRender(() => note.current, origin);
+      return;
     }
     keys.succeeded();
     setChosen("");
@@ -320,6 +334,11 @@ function FileForm({ orgId, onStart, onAdded, onRefused }: Forms) {
   const loaded = files.first.data !== undefined;
   return (
     <form className="inline-form" onSubmit={onSubmit} noValidate>
+      {gone && (
+        <p ref={note} className="notice notice-warning" role="alert" tabIndex={-1}>
+          {FILE_GONE}
+        </p>
+      )}
       {files.first.loading && <LoadingState label="Loading files…" />}
       {files.first.error !== undefined && <ErrorState error={files.first.error} onRetry={files.restart} />}
       {loaded && ready.length === 0 && !files.cursor && <p role="status">No file is ready to add.</p>}
@@ -402,7 +421,7 @@ function PageForm({ orgId, onStart, onAdded, onRefused }: Forms) {
     const result = await add.run(address);
     if (!result) return;
     if (!result.ok) {
-      onRefused(result.error);
+      onRefused(reasonOf(result.error));
       return refusal.show(result.error);
     }
     setUrl("");

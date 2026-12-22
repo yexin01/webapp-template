@@ -137,8 +137,16 @@ function Knowledge({ orgId }: { orgId: string | null }) {
 
   async function retry(document: KnowledgeDocument) {
     panel.clear();
-    see(await api.retryKnowledgeDocument(orgId, document.id));
-    panel.announce(`Trying “${document.title}” again.`);
+    try {
+      see(await api.retryKnowledgeDocument(orgId, document.id));
+      panel.announce(`Trying “${document.title}” again.`);
+    } catch (error) {
+      if (!hasCode(error, "CONFLICT")) throw error;
+      // It is not failed any more (tried again elsewhere), or trying cannot help now: shown as it is.
+      const now = await api.getKnowledgeDocument(orgId, document.id);
+      see(now);
+      panel.announce(`“${now.title}”. ${statusLine(now)}`);
+    }
   }
 
   function retryFailed(id: string, error: unknown) {
