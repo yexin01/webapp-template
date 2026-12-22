@@ -22,9 +22,10 @@ from pydantic import Field
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError
 from app.kernel.http.schemas import StrictInput
 from app.kernel.model_tools import ModelTool
-from app.kernel.tenancy import Role, TenantContext
+from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.assistant import routes
 from app.modules.assistant.adapters import PgConversationRepository
+from app.modules.assistant.service.calls import offered_to
 from app.modules.identity.domain import ExternalMembership
 from app.modules.llm.api import (
     ChatRequest,
@@ -103,6 +104,19 @@ def messages(harness: Harness, conversation: str, user: str = ALICE, org: str | 
 
 def add_tool(harness: Harness, tool: ModelTool) -> None:
     harness.container.projects.contribution.model_tools.append(tool)
+
+
+def the_modules_tools(harness: Harness) -> list[str]:
+    """What the modules contribute for the model that a person in their own account may call, in the order a run hands
+    them over. Read from the contributions, so that a new module (``pnpm new:module``) or a pack needs no line here;
+    each has its own test that its tool is there."""
+    person = TenantContext(uuid4(), ALICE, ContextKind.PERSONAL)
+    return [
+        tool.name
+        for contribution in harness.container.module_contributions()
+        for tool in contribution.model_tools
+        if offered_to(tool, person)
+    ]
 
 
 class ReadPage(StrictInput):
@@ -223,16 +237,9 @@ def test_an_answer_is_streamed_and_both_messages_are_stored(make_harness: Callab
     assert conversation_now["title"] == "What is new?"
     [request] = model.requests
     assert "assistant" in (request.system or "")
-    assert [tool.name for tool in request.tools] == [
-        "list_files",  # pack:files
-        "read_file",  # pack:files
-        "list_projects",
-        "search_knowledge",  # pack:rag
-        "web_search",  # pack:websearch
-        "read_web_page",  # pack:scrape
-        "list_webhook_endpoints",  # pack:outgoing-webhooks
-        "current_time",
-    ]
+    contributed = the_modules_tools(harness)
+    assert "list_projects" in contributed
+    assert [tool.name for tool in request.tools] == [*contributed, "current_time"]  # the assistant's own comes last
 
 
 def test_nothing_that_does_not_show_is_stored_sent_or_shown(make_harness: Callable[..., Harness]) -> None:
