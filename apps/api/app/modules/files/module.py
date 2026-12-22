@@ -1,0 +1,126 @@
+"""Wiring for the files module."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode
+from app.kernel.http.app import API_PREFIX
+from app.kernel.http.auth import AuthDeps
+from app.kernel.http.own_threads import OwnThreads
+from app.kernel.infrastructure.config import CoreSettings, Mode, secret
+from app.kernel.jobs import Job
+from app.kernel.ports import Clock
+from app.kernel.wiring import Contribution, Kernel, Subscription, pick
+from app.modules.files.adapters.disabled import DisabledFileStore
+from app.modules.files.adapters.extractor import ChildProcessExtractor
+from app.modules.files.adapters.local import LocalFileStore
+from app.modules.files.adapters.repository import PgFileRepository
+from app.modules.files.adapters.s3 import S3FileStore
+from app.modules.files.domain import FileDeleted, FileUploaded
+from app.modules.files.ports import FileStore
+from app.modules.files.probe import FilesProbe
+from app.modules.files.routes import (
+    LOCAL_STORE_PATH,
+    build_completion_router,
+    build_local_router,
+    build_router,
+)
+from app.modules.files.service import FileLimits, FileService
+from app.modules.files.settings import FilesSettings
+from app.modules.files.tools import build_model_tools  # pack:assistant
+
+
+@dataclass
+class FilesModule:
+    service: FileService
+    contribution: Contribution
+
+
+def build_files(
+    kernel: Kernel, auth: AuthDeps, settings: FilesSettings, core: CoreSettings, overrides: Mapping[str, Any]
+) -> FilesModule:
+    store: FileStore = pick(overrides, "file_store", lambda: _store(settings, core, kernel.clock))
+    extractor = pick(
+        overrides,
+        "file_extractor",
+        lambda: ChildProcessExtractor(timeout_seconds=settings.files_extract_seconds),
+    )
+    service = FileService(
+        kernel.transactions(PgFileRepository),
+        store,
+        extractor,
+        kernel.rate_limiter,
+        kernel.clock,
+        FileLimits(
+            max_bytes=settings.files_max_bytes,
+            max_total_bytes_per_owner=settings.files_max_total_bytes_per_owner,
+            uploads_per_user_per_minute=settings.files_uploads_per_user_per_minute,
+            url_ttl_seconds=settings.files_url_ttl_seconds,
+            outbox_max_attempts=core.outbox_max_attempts,
+        ),
+    )
+    write_limit = kernel.limit_writes(auth)
+    routers = [
+        build_router(service, auth, kernel.request_transaction, write_limit, kernel.idempotent_creates),
+        build_completion_router(service, auth, write_limit, OwnThreads(settings.files_max_concurrent_store_calls)),
+    ]
+    upload_limits = {}
+    if isinstance(store, LocalFileStore):  # mock only: no other mode has the route
+        routers.append(build_local_router(store, max_bytes=settings.files_max_bytes))
+        upload_limits[LOCAL_STORE_PATH] = settings.files_max_bytes
+    contribution = Contribution(
+        routers=routers,
+        probes=[FilesProbe(describe(settings), store)],
+        closers=[store.close] if isinstance(store, S3FileStore) else [],
+        jobs=[
+            Job(
+                "sweep-files",
+                "Delete the objects of deleted files, and uploads never completed; fail stalled extractions",
+                "40 3 * * *",
+                service.sweep,
+            )
+        ],
+        subscriptions=[
+            Subscription(FileUploaded, "files.extract", service.extract),
+            Subscription(FileDeleted, "files.delete_objects", service.delete_objects),
+        ],
+        upload_limits=upload_limits,
+        model_tools=build_model_tools(service),  # pack:assistant
+    )
+    return FilesModule(service, contribution)
+
+
+def _store(settings: FilesSettings, core: CoreSettings, clock: Clock) -> FileStore:
+    if settings.files_mode is Mode.DISABLED:
+        return DisabledFileStore()
+    if settings.files_mode is Mode.MOCK:
+        user = os.getuid() if hasattr(os, "getuid") else 0
+        directory = settings.files_local_dir or os.path.join(tempfile.gettempdir(), f"files-local-{user}")
+        public_url = f"{core.app_base_url.rstrip('/')}{API_PREFIX}{LOCAL_STORE_PATH}"
+        return LocalFileStore(directory=Path(directory), public_url=public_url, clock=clock)
+    # Settings require these four in sandbox and live (files_problems).
+    return S3FileStore(
+        endpoint=settings.files_s3_endpoint or "",
+        region=settings.files_s3_region,
+        bucket=settings.files_s3_bucket or "",
+        access_key_id=secret(settings.files_s3_access_key_id),
+        secret_access_key=secret(settings.files_s3_secret_access_key),
+        clock=clock,
+    )
+
+
+def describe(settings: FilesSettings) -> IntegrationInfo:
+    mode = IntegrationMode(settings.files_mode.value)
+    name = "S3-compatible store"
+    if mode is IntegrationMode.DISABLED:
+        return IntegrationInfo(IntegrationKey.FILES, name, mode, ("Disabled: no file is uploaded or downloaded",))
+    if mode is IntegrationMode.MOCK:
+        return IntegrationInfo(IntegrationKey.FILES, name, mode, ("Local folder: nothing leaves the machine",))
+    details = (f"Bucket: {settings.files_s3_bucket}", f"Region: {settings.files_s3_region}")
+    return IntegrationInfo(IntegrationKey.FILES, name, mode, details)

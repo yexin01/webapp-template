@@ -17,6 +17,7 @@ dependencies = [
   "sentry-sdk[fastapi]>=2.72,<3",
   "posthog>=7.68,<8",
   "svix>=2.8,<3",
+  "pypdf>=6.21,<7",
 ]
 
 [dependency-groups]

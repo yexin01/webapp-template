@@ -64,6 +64,7 @@ from app.kernel.wiring import Contribution, Kernel, Overrides, pick
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
+from app.modules.files.module import FilesModule, build_files  # pack:files
 from app.modules.identity.module import IdentityModule, build_identity
 from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
@@ -87,6 +88,7 @@ class Container:
     identity: IdentityModule
     billing: BillingModule  # pack:stripe
     email: EmailModule  # pack:resend
+    files: FilesModule  # pack:files
     projects: ProjectsModule
     llm: LLMModule  # pack:llm
     # new:module:fields
@@ -341,6 +343,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     identity = built.add(build_identity(settings, settings, kernel, overrides))
     billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))  # pack:stripe
     email = built.add(build_email(settings, overrides))  # pack:resend
+    files = built.add(build_files(kernel, identity.auth, settings, settings, overrides))  # pack:files
     projects = built.add(build_projects(kernel, identity.auth))
     # new:module:build
     # pack:llm:start
@@ -362,6 +365,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         identity=identity,
         billing=billing,  # pack:stripe
         email=email,  # pack:resend
+        files=files,  # pack:files
         projects=projects,
         llm=llm,  # pack:llm
         # new:module:container
@@ -453,6 +457,9 @@ def create_app(container: Container) -> FastAPI:
         worker_threads=REQUEST_THREADS,
         on_shutdown=container.close,
         flush_telemetry=lambda seconds: flush_telemetry(kernel.analytics, seconds),
+        # pack:files:start
+        upload_limits={path: n for c in container.contributions() for path, n in c.upload_limits.items()},
+        # pack:files:end
     )
     app.state.container = container
     return app

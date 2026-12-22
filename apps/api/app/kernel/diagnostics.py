@@ -28,6 +28,7 @@ class IntegrationKey(StrEnum):
     BILLING = "billing"  # pack:stripe
     EMAIL = "email"  # pack:resend
     LLM = "llm"  # pack:llm
+    FILES = "files"  # pack:files
     ANALYTICS = "analytics"  # pack:posthog
     ERROR_REPORTING = "error_reporting"  # pack:sentry
 

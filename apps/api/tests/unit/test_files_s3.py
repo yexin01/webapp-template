@@ -1,0 +1,312 @@
+"""The S3 adapter (``mocked``, FILE-01, FILE-02, FILE-03, FILE-07, FILE-09, T-32): Signature Version 4 against the
+worked examples of AWS's documentation (read 2026-12-22 in the Amazon S3 developer guide, "Authenticating Requests:
+Using Query Parameters" and "Signature Calculations for the Authorization Header: Transferring Payload in a Single
+Chunk"), and the store's operations against a loopback stub that checks each signature itself (tests/files_s3_stub.py).
+No store is contacted."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+
+from app.kernel.errors import DependencyUnavailableError, ProviderRejectedError
+from app.modules.files.adapters import sigv4
+from app.modules.files.adapters.s3 import S3FileStore
+from app.modules.files.domain import safe_disposition
+from app.modules.files.ports import ObjectChangedError, ObjectMissingError, ObjectTooLargeError
+from tests.conftest import FrozenClock
+from tests.files_s3_stub import ACCESS_KEY, BUCKET, REGION, SECRET_KEY, Fault, S3Stub, StoredObject, s3_stub
+
+# -- AWS's worked examples ---------------------------------------------------------------------------------------------
+
+AWS_NOW = datetime(2013, 5, 24, tzinfo=UTC)
+AWS_HOST = "examplebucket.s3.amazonaws.com"
+EMPTY = hashlib.sha256(b"").hexdigest()
+
+
+def test_the_presigned_get_of_awss_example() -> None:
+    url = sigv4.presigned_url(
+        "GET",
+        f"https://{AWS_HOST}",
+        "/test.txt",
+        params={},
+        headers={},
+        access_key=ACCESS_KEY,
+        secret_key=SECRET_KEY,
+        region="us-east-1",
+        now=AWS_NOW,
+        expires_in=86400,
+    )
+    assert url == (
+        f"https://{AWS_HOST}/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+        "&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request"
+        "&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host"
+        "&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404"
+    )
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "params", "headers", "payload", "signature"),
+    [
+        (
+            "GET",
+            "/test.txt",
+            {},
+            {"range": "bytes=0-9"},
+            EMPTY,
+            "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41",
+        ),
+        (
+            "PUT",
+            "/test%24file.text",
+            {},
+            {"date": "Fri, 24 May 2013 00:00:00 GMT", "x-amz-storage-class": "REDUCED_REDUNDANCY"},
+            hashlib.sha256(b"Welcome to Amazon S3.").hexdigest(),
+            "98ad721746da40c64f1a55b78f14c238d841ea1380cd77a1b5971af0ece108bd",
+        ),
+        ("GET", "/", {"lifecycle": ""}, {}, EMPTY, "fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543"),
+        (
+            "GET",
+            "/",
+            {"max-keys": "2", "prefix": "J"},
+            {},
+            EMPTY,
+            "34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7",
+        ),
+    ],
+    ids=["get-object", "put-object", "get-bucket-lifecycle", "list-objects"],
+)
+def test_the_authorization_header_of_awss_examples(
+    method: str, path: str, params: dict[str, str], headers: dict[str, str], payload: str, signature: str
+) -> None:
+    signed = sigv4.signed_headers(
+        method,
+        AWS_HOST,
+        path,
+        params=params,
+        headers=headers,
+        payload_hash=payload,
+        access_key=ACCESS_KEY,
+        secret_key=SECRET_KEY,
+        region="us-east-1",
+        now=AWS_NOW,
+    )
+    assert signed["authorization"].endswith(f"Signature={signature}")
+    assert signed["authorization"].startswith(
+        "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request,SignedHeaders="
+    )
+    assert signed["x-amz-content-sha256"] == payload
+    assert signed["x-amz-date"] == "20130524T000000Z"
+
+
+def test_uri_encoding_keeps_only_the_unreserved_characters() -> None:
+    """AWS's UriEncode: everything but A-Z a-z 0-9 - . _ ~ is %XX in upper case; / too, outside an object key."""
+    assert sigv4.uri_encode("a b+c=d/e~f_g.h-i", encode_slash=True) == "a%20b%2Bc%3Dd%2Fe~f_g.h-i"
+    assert sigv4.uri_encode("photos/Jan/é.jpg", encode_slash=False) == "photos/Jan/%C3%A9.jpg"
+
+
+# -- Against the stub --------------------------------------------------------------------------------------------------
+
+KEY = "files/user/6f1c/9a2b/0123456789abcdef0123456789abcdef"
+SOURCE = "staging/user/6f1c/9a2b"
+
+
+_OPENED: list[S3FileStore] = []
+
+
+@pytest.fixture
+def stub() -> Iterator[S3Stub]:
+    with s3_stub() as found:
+        yield found
+    while _OPENED:
+        _OPENED.pop().close()
+
+
+def store(stub: S3Stub, **overrides: object) -> S3FileStore:
+    values: dict[str, object] = {
+        "endpoint": stub.url,
+        "region": REGION,
+        "bucket": BUCKET,
+        "access_key_id": ACCESS_KEY,
+        "secret_access_key": SECRET_KEY,
+        "clock": FrozenClock(datetime.now(UTC)),
+        "timeout_seconds": 5.0,
+        "read_timeout_seconds": 5.0,
+        "sleep": lambda seconds: None,
+    }
+    _OPENED.append(S3FileStore(**{**values, **overrides}))  # type: ignore[arg-type]
+    return _OPENED[-1]
+
+
+def put(url: str, data: bytes, headers: dict[str, str]) -> httpx.Response:
+    """What a browser does with an upload address: the headers given, and the length it computes itself."""
+    return httpx.put(url, content=data, headers=headers)
+
+
+def test_an_upload_address_takes_exactly_the_declared_bytes_and_type(stub: S3Stub) -> None:
+    """FILE-02: path-style, with content-length and content-type signed."""
+    files = store(stub)
+    signed = files.upload_url(SOURCE, media_type="application/pdf", size=5, expires_in=600)
+    assert signed.method == "PUT"
+    assert dict(signed.headers) == {"Content-Type": "application/pdf"}
+    split = urlsplit(signed.url)
+    assert split.path == f"/{BUCKET}/{SOURCE}"
+    query = parse_qs(split.query)
+    assert query["X-Amz-SignedHeaders"] == ["content-length;content-type;host"]
+    assert query["X-Amz-Expires"] == ["600"]
+    assert put(signed.url, b"%PDF-", dict(signed.headers)).status_code == 200
+    assert stub.objects[SOURCE].data == b"%PDF-"
+    for data, headers in ((b"%PDF-1.7 more", dict(signed.headers)), (b"%PDF-", {"Content-Type": "text/plain"})):
+        assert put(signed.url, data, headers).status_code == 403
+    assert stub.objects[SOURCE].data == b"%PDF-"
+
+
+def test_an_expired_upload_address_takes_nothing(stub: S3Stub) -> None:
+    """FILE-02, T-32: an expired link."""
+    files = store(stub, clock=FrozenClock(datetime.now(UTC) - timedelta(seconds=601)))
+    signed = files.upload_url(SOURCE, media_type="text/plain", size=2, expires_in=600)
+    assert put(signed.url, b"hi", dict(signed.headers)).status_code == 403
+    assert signed.expires_at < datetime.now(UTC)
+
+
+def test_a_download_address_downloads_and_never_displays(stub: S3Stub) -> None:
+    """FILE-07: attachment, a safe name and a neutral type, whatever was uploaded."""
+    stub.objects[KEY] = StoredObject(b"<script>alert(1)</script>", "text/html")
+    signed = store(stub).download_url(KEY, disposition=safe_disposition("page.html"), expires_in=60)
+    answered = httpx.get(signed.url)
+    assert (answered.status_code, answered.content) == (200, b"<script>alert(1)</script>")
+    assert answered.headers["content-type"] == "application/octet-stream"
+    assert answered.headers["content-disposition"] == "attachment; filename=\"page.html\"; filename*=UTF-8''page.html"
+    # The response overrides are signed: changing them breaks the address.
+    assert httpx.get(signed.url.replace("octet-stream", "html")).status_code == 403
+
+
+def test_stat_reads_size_etag_and_type_and_a_missing_object_is_none(stub: S3Stub) -> None:
+    files = store(stub)
+    assert files.stat(KEY) is None
+    stub.objects[KEY] = StoredObject(b"abc", "text/plain")
+    info = files.stat(KEY)
+    assert info is not None
+    assert (info.size, info.etag, info.media_type) == (3, stub.objects[KEY].etag, "text/plain")
+
+
+def test_copy_takes_exactly_the_object_whose_etag_was_read(stub: S3Stub) -> None:
+    """FILE-03: the copy is conditional on the ETag."""
+    files = store(stub)
+    stub.objects[SOURCE] = StoredObject(b"first", "text/plain")
+    etag = stub.objects[SOURCE].etag
+    files.copy(SOURCE, KEY, etag=etag)
+    assert stub.objects[KEY].data == b"first"
+    stub.objects[SOURCE] = StoredObject(b"other", "text/plain")
+    with pytest.raises(ObjectChangedError):
+        files.copy(SOURCE, f"{KEY}0", etag=etag)
+    assert f"{KEY}0" not in stub.objects
+    with pytest.raises(ObjectMissingError):
+        files.copy("staging/user/6f1c/none", f"{KEY}1", etag=etag)
+
+
+def test_a_copy_that_fails_inside_a_200_answer_is_an_error(stub: S3Stub) -> None:
+    """CopyObject can answer 200 with an XML error in the body."""
+    stub.objects[SOURCE] = StoredObject(b"first", "text/plain")
+    stub.faults.append(Fault("PUT", code="InternalError", body_in_200=True, times=9))
+    with pytest.raises(DependencyUnavailableError):
+        store(stub).copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag)
+    assert KEY not in stub.objects
+
+
+def test_read_returns_the_bytes_up_to_the_limit(stub: S3Stub) -> None:
+    files = store(stub)
+    stub.objects[KEY] = StoredObject(b"0123456789", "text/plain")
+    assert files.read(KEY, limit=10) == b"0123456789"
+    with pytest.raises(ObjectTooLargeError):
+        files.read(KEY, limit=9)
+    with pytest.raises(ObjectMissingError):
+        files.read(f"{KEY}0", limit=10)
+
+
+def test_write_and_delete(stub: S3Stub) -> None:
+    files = store(stub)
+    files.write(KEY, b"probe", media_type="text/plain")
+    assert stub.objects[KEY].data == b"probe"
+    files.delete(KEY)
+    assert KEY not in stub.objects
+    files.delete(KEY)  # one that is already gone is deleted
+
+
+@pytest.mark.parametrize(
+    ("fault", "error"),
+    [
+        (Fault("GET", status=503, code="SlowDown", times=9), DependencyUnavailableError),
+        (Fault("GET", status=500, code=None, times=9), DependencyUnavailableError),
+        (Fault("GET", status=403, code="AccessDenied"), ProviderRejectedError),
+        (Fault("GET", status=404, code="NoSuchBucket"), ProviderRejectedError),
+        (Fault("GET", status=301, code="PermanentRedirect"), ProviderRejectedError),
+    ],
+    ids=["slow-down", "not-xml", "access-denied", "no-bucket", "redirect"],
+)
+def test_the_stores_errors_become_the_kernels_without_keys_or_addresses(
+    stub: S3Stub, caplog: pytest.LogCaptureFixture, fault: Fault, error: type[Exception]
+) -> None:
+    """FILE-09: XML errors, and answers that are not XML."""
+    stub.objects[KEY] = StoredObject(b"secret content", "text/plain")
+    stub.faults.append(fault)
+    with caplog.at_level(logging.DEBUG), pytest.raises(error) as raised:
+        store(stub).read(KEY, limit=100)
+    logged = "\n".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records if r.name.startswith("app."))
+    for secret in (KEY, stub.url, "secret content", SECRET_KEY, "X-Amz-Signature"):
+        assert secret not in logged
+        assert secret not in str(raised.value)
+
+
+def test_a_transient_error_is_retried_within_the_deadline(stub: S3Stub) -> None:
+    stub.objects[KEY] = StoredObject(b"abc", "text/plain")
+    stub.faults.append(Fault("GET", status=500, times=2))
+    assert store(stub).read(KEY, limit=10) == b"abc"
+    assert [method for method, _, _ in stub.requests] == ["GET", "GET", "GET"]
+
+
+def test_a_clock_that_is_off_is_reported_as_such(stub: S3Stub) -> None:
+    """The store answers RequestTimeTooSkewed: an operator has to act, and nothing is retried."""
+    stub.objects[KEY] = StoredObject(b"abc", "text/plain")
+    files = store(stub, clock=FrozenClock(datetime.now(UTC) - timedelta(hours=1)))
+    with pytest.raises(ProviderRejectedError, match="clock"):
+        files.read(KEY, limit=10)
+    assert len(stub.requests) == 1
+
+
+def test_a_store_that_answers_slowly_is_given_up_on_at_the_deadline(stub: S3Stub) -> None:
+    stub.faults.append(Fault("HEAD", status=0, delay=1.0, times=9))
+    started = time.monotonic()
+    with pytest.raises(DependencyUnavailableError):
+        store(stub, timeout_seconds=0.3).stat(KEY)
+    assert time.monotonic() - started < 0.9
+
+
+def test_a_store_that_cannot_be_reached_is_unavailable() -> None:
+    files = S3FileStore(
+        endpoint="http://127.0.0.1:1",
+        region=REGION,
+        bucket=BUCKET,
+        access_key_id=ACCESS_KEY,
+        secret_access_key=SECRET_KEY,
+        clock=FrozenClock(datetime.now(UTC)),
+        timeout_seconds=1.0,
+        read_timeout_seconds=1.0,
+        sleep=lambda seconds: None,
+    )
+    with pytest.raises(DependencyUnavailableError):
+        files.delete(KEY)
+
+
+def test_an_endpoint_with_a_path_keeps_it_in_the_signed_path(stub: S3Stub) -> None:
+    """Some stores serve S3 under a path (Supabase Storage's endpoint ends in /storage/v1/s3)."""
+    files = store(stub, endpoint=f"{stub.url}/storage/v1/s3")
+    signed = files.upload_url(SOURCE, media_type="text/plain", size=1, expires_in=60)
+    assert urlsplit(signed.url).path == f"/storage/v1/s3/{BUCKET}/{SOURCE}"
