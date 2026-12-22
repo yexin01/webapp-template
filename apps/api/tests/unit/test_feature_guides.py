@@ -35,7 +35,6 @@ GUIDES = REPO / "docs" / "features"
 WITHOUT_BLOCK = {
     "README.md": "the index of the features, not one of them",
     "recipes.md": "combines features: each recipe names the guides, whose blocks say what to take",
-    "outgoing-webhooks.md": "comes after its branch is merged",
     "rag.md": "comes after its branch is merged",
 }
 

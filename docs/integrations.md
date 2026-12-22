@@ -534,7 +534,7 @@ Your app's events, sent to addresses your customers register: API `apps/api/app/
 
 | Variable | Apps | Notes |
 |---|---|---|
-| `OUTGOING_WEBHOOKS_MODE` | api | `mock` (the default: deliveries are recorded, nothing is sent), `sandbox`, `live` (production only), `disabled` (no delivery is made) |
+| `OUTGOING_WEBHOOKS_MODE` | api | `mock` (the default: deliveries are recorded, nothing is sent), `sandbox`, `live` (production only; production refuses `mock` and `sandbox`), `disabled` (no delivery is made) |
 | `OUTGOING_WEBHOOKS_SIGNING_KEY` | api | At least 32 characters. Every endpoint's secret is derived from it; changing it changes them all |
 
 <!-- pack:outgoing-webhooks:end -->
