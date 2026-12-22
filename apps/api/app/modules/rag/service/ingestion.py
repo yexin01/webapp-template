@@ -54,7 +54,7 @@ _BUSY_WAIT_SECONDS = 60  # a provider that says it is busy is not asked again so
 # No request is made after this long. The pass after a response may start the handler 60 s after it, and a request is
 # waited for up to LLM_ANSWER_TIMEOUT_SECONDS (120 s by default): together within the 300 s a function has (ARCH-15).
 _RUN_TIME = timedelta(seconds=40)
-_GIVE_UP_AFTER_HOURS = 72  # the files module fails a stalled extraction after two days
+_GIVE_UP_AFTER_HOURS = 72  # a document nothing has moved for so long fails, so that it can be tried again
 _PER_RUN = 100
 _CUTTABLE = frozenset({DocumentStatus.WAITING, DocumentStatus.PROCESSING})
 _EMBEDDABLE = frozenset({DocumentStatus.PROCESSING})
@@ -253,10 +253,10 @@ class Ingestion:
             stalled = t.repo.unchanged_for(_GIVE_UP_AFTER_HOURS, _PER_RUN)
         failed = 0
         for document in stalled:
-            unreadable = (
+            unreadable = (  # a file that is only unread, as while files are off, may still be read
                 document.status is DocumentStatus.WAITING
                 and document.file_id is not None
-                and self._files.read_text(document.file_id) is None  # outside our transaction
+                and self._files.will_never_be_read(document.file_id)  # outside our transaction
             )
             with self._tx.as_system() as t:
                 found = t.repo.load(document.id)  # locked

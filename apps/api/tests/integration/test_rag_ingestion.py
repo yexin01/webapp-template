@@ -920,10 +920,11 @@ def test_the_job_leaves_a_document_that_moved_while_it_looked(
     h = make_harness(settings_overrides=JOBS)
     document_id = stalled_waiting_file(h)
 
-    def moved(_self: FileService, _file_id: UUID) -> None:
+    def moved(_self: FileService, _file_id: UUID) -> bool:
         superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now()")
+        return False
 
-    monkeypatch.setattr(FileService, "read_text", moved)
+    monkeypatch.setattr(FileService, "will_never_be_read", moved)
 
     assert run_job(h) == {"reindexed": 0, "failed": 0}
     assert document(h, "user_alice", document_id)["status"] == "waiting"
@@ -1070,18 +1071,26 @@ def test_a_document_another_handler_is_ending_is_not_ended_a_second_time(
     assert events(h, "rag.document_failed") == []
 
 
+@pytest.mark.parametrize(
+    ("ended", "code"),
+    [(False, "processing_failed"), (True, "file_unreadable")],
+    ids=["still unread", "read by no one"],
+)
 def test_a_document_whose_file_is_never_read_is_given_up_by_the_job(
-    make_harness: Callable[..., Harness],
+    make_harness: Callable[..., Harness], ended: bool, code: str
 ) -> None:
-    """No event ends a file that stays in processing: the rule of three days is for this."""
+    """No event ends a file that stays in processing, such as one uploaded while files are off: the rule of three
+    days is for this. It may still be read, so the document can be tried again; a file that has ended cannot."""
     h = make_harness(settings_overrides=JOBS, file_extractor=Extractor(failures=100))
     added(add_file(h, "user_alice", upload(h, "user_alice", "a.txt", b"Alpha words here.")))
+    if ended:  # and its event never reached the knowledge base
+        superuser_query(h.database_url, "UPDATE app.files SET status = 'failed', code = 'processing_failed'")
     superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
 
     assert run_job(h) == {"reindexed": 0, "failed": 1}
 
     stored = superuser_query(h.database_url, "SELECT status, code FROM app.rag_documents")
-    assert stored == [("failed", "file_unreadable")]
+    assert stored == [("failed", code)]
 
 
 def test_a_file_that_is_read_brings_back_only_its_own_documents(make_harness: Callable[..., Harness]) -> None:

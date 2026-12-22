@@ -128,12 +128,13 @@ BEGIN
   SELECT d.org_id, d.owner_user_id, d.title INTO STRICT NEW.org_id, NEW.owner_user_id, title
   FROM app.rag_documents d WHERE d.id = NEW.document_id;
   spaced := translate(title, '-_./()[]{}<>', repeat(' ', 12));
-  -- No weights: a title makes a passage findable, it does not outrank a text. Each part is read by itself, so that an
-  -- unclosed "<" in one does not swallow the next.
+  -- The text weighs 'A' and the rest the default 'D', which a search ranks far below it: a title makes a passage
+  -- findable, it does not outrank a text. Each part is read by itself, so that an unclosed "<" in one does not swallow
+  -- the next.
   NEW.search := to_tsvector('simple', title)
                 || to_tsvector('simple', CASE WHEN spaced = title THEN '' ELSE spaced END)
                 || to_tsvector('simple', NEW.label)
-                || to_tsvector('simple', NEW.text);
+                || setweight(to_tsvector('simple', NEW.text), 'A');
   RETURN NEW;
 END
 $$;

@@ -274,7 +274,7 @@ const API_PRESENTERS: Record<ErrorCode, Presenter> = {
       : "Too many requests. Wait a moment and try again.",
     action: "retry",
   }),
-  // A shared budget, not the user's own pace: retrying soon cannot help.
+  // A day's budget, the user's own or everyone's, or a provider's quota: retrying soon cannot help.
   BUDGET_EXCEEDED: (error) => ({
     title: "Limit reached",
     // The API's text ends in its generic "Try again later.": the wait replaces it instead of repeating it.

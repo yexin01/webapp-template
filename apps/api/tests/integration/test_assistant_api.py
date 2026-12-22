@@ -730,6 +730,24 @@ def test_a_member_removed_during_a_run_gets_no_more_of_the_organizations_data(
     assert len(model.requests) == 1
 
 
+def test_a_person_marked_deleted_during_a_run_is_sent_no_more_of_their_data(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """AST-01, in their own workspace too, where no membership says that they are gone."""
+    harness: Harness
+
+    def delete_meanwhile(_request: ChatRequest) -> Any:  # as Clerk's user.deleted does while the model answers
+        superuser_query(harness.database_url, "UPDATE app.users SET deleted_at = now()")
+        return calls(call("list_projects"))
+
+    harness, model = harness_with(make_harness, delete_meanwhile)
+    conversation = start(harness)
+    events = events_of(post(harness, conversation))
+    assert [event["type"] for event in events] == ["started", "tool_started", "failed"]
+    assert events[-1]["code"] == "unavailable"
+    assert len(model.requests) == 1
+
+
 def test_a_run_whose_server_died_is_shown_interrupted_and_blocks_nothing(
     make_harness: Callable[..., Harness],
 ) -> None:

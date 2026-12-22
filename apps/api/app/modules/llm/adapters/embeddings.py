@@ -5,9 +5,10 @@ chat adapter with one more method, so that the key's header, the address and wha
   and ``max_batch_characters`` characters; a text is never cut, and one longer than that goes alone. No batch holds
   more than 256 texts, whatever the provider takes, nor more than an answer can be read for: the larger the vectors
   (``EMBEDDING_DIMENSIONS``), the fewer the texts.
-- **Retries** (LLM-03): at most two, within ``LLM_ANSWER_TIMEOUT_SECONDS``, each attempt waiting at most
-  ``LLM_TIMEOUT_SECONDS``. Unlike a chat call, an embedding computed twice changes nothing, so a request that timed
-  out or lost its connection after it left is sent again too. Never after a refusal.
+- **Retries** (LLM-03): at most two, within ``LLM_ANSWER_TIMEOUT_SECONDS`` (a question's vector, which a person
+  waits for, within ``QUERY_SECONDS`` at most), each attempt waiting at most ``LLM_TIMEOUT_SECONDS``. Unlike a
+  chat call, an embedding computed twice changes nothing, so a request that timed out or lost its connection after
+  it left is sent again too. Never after a refusal.
 - **A size the model refuses to be asked for** is left out from then on, as for the parts of a chat request, and so
   is Gemini's ``autoTruncate`` where the API says it does not take the field.
 
@@ -73,6 +74,9 @@ _TOO_LONG = ("maximum input length", "too many tokens", "exceeding max")
 # An answer is read up to MAX_ANSWER_BYTES. A batch is kept to half of that with every number as long as JSON writes
 # one, about 25 bytes: an answer that cannot be read is billed each time it is tried.
 _READABLE_VECTORS = MAX_ANSWER_BYTES // 2 // (25 * EMBEDDING_DIMENSIONS + 100)  # the 100: what stands around one
+# A person waits while their question is embedded, and the rest of their request still has to run within what the
+# browser waits (90 seconds): a silent provider is given up on sooner than for a batch of a document.
+QUERY_SECONDS = 40.0
 
 
 def _texts_a_batch(providers_limit: int) -> int:
@@ -88,7 +92,10 @@ class HttpEmbeddings(HttpChatModel):
     max_batch_characters = 150_000  # OpenAI takes 300,000 tokens a request; this stays under it at two a character
 
     def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings:
-        deadline = time.monotonic() + self._answer_timeout
+        within = self._answer_timeout
+        if purpose is EmbeddingPurpose.QUERY:
+            within = min(within, QUERY_SECONDS)
+        deadline = time.monotonic() + within
         attempt = 0
         lost = False  # whether an attempt was sent and its answer lost: it may have run, whatever a later one says
         without = self._refused  # what this model is known to refuse, and then what it refuses now

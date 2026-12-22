@@ -9,7 +9,7 @@ Search the web from a page or from your own code, through Tavily, Brave or Exa, 
 - A page, `/web-search`, in the Tools menu: a form, and the results as links, which open in a new tab, with their site and date.
 - `POST /api/v1/websearch`, and `POST /api/v1/orgs/{org_id}/websearch` in an organization.
 - `WebSearchService.search(ctx, WebSearch(...))` for your own modules.
-- The tool `web_search`, for the assistant's model. <!-- pack:assistant -->
+- The tool `web_search`, for the assistant's model, unless `WEBSEARCH_MODE=disabled`. <!-- pack:assistant -->
 - A check on `/integrations` and in `pnpm check:setup`.
 
 A search reads no data of a user or an organization, so anyone signed in may search (permission `websearch:run`). Nothing is stored: there is no table, no history and no cache.

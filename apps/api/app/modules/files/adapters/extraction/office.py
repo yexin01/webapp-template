@@ -339,7 +339,7 @@ def _moment(number: float, shows: _Format, date1904: bool) -> str | None:
     if not 0 <= number < 3_000_000:  # past the year 9999, in either calendar
         return None
     days, rest = divmod(round(number * 86_400_000), 86_400_000)  # to the millisecond: 23:59:59.999 is this day's
-    hours, rest = divmod(rest // 1_000, 3_600)
+    hours, rest = divmod(min(round(rest / 1_000), 86_399), 3_600)  # the nearest second, still of this day
     minutes, seconds = divmod(rest, 60)
     if shows.kind == "elapsed":
         hours += days * 24

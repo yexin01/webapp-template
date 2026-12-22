@@ -38,6 +38,9 @@ class ConversationRepository(Protocol):
 
     def has_message(self, ctx: TenantContext, conversation_id: UUID, message_id: UUID) -> bool: ...
     def running(self, ctx: TenantContext, conversation_id: UUID) -> StoredMessage | None: ...
+    def own_account_deleted(self, ctx: TenantContext) -> bool:
+        """Whether the caller's own account is marked deleted."""
+        ...
 
     def add_message(
         self,

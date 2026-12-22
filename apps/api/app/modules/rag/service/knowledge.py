@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import secrets
 from dataclasses import dataclass, replace
+from datetime import datetime
 from uuid import UUID
 
 from app.kernel.application.rate_limit import RateLimiter
@@ -74,6 +75,7 @@ _NO_MODEL = "No language model is configured, so no answer can be written. Searc
 _UNREADABLE = "No text could be read from this file, so there is nothing to add."
 _EMPTY_ANSWER = "The model gave no answer. Try again."
 _NO_TIME = "The search took so long that no time was left to write an answer. Try again."
+_TOO_SLOW = "The answer took too long to write. A narrower question may fit."
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,7 +288,7 @@ class KnowledgeService:
             return Answer(NOTHING_FOUND, (), cut=False, found=False, waiting_for_reindex=found.waiting_for_reindex)
         given = within(near)
         boundary = secrets.token_hex(8)  # the passages cannot know it, so they cannot close their marks
-        left = ANSWER_SECONDS - (self._clock.now() - started).total_seconds()
+        left = self._seconds_left(started)
         if left <= 0:
             raise DependencyUnavailableError(_NO_TIME)
         # No limit of its own on the answer's tokens: a model that thinks counts its thinking against it, so the
@@ -296,7 +298,12 @@ class KnowledgeService:
             messages=(Message.user(asked(question, given, boundary)),),
             timeout_seconds=left,
         )
-        result = self._model.generate(Caller.of(ctx, FEATURE), request)  # no transaction is open
+        try:
+            result = self._model.generate(Caller.of(ctx, FEATURE), request)  # no transaction is open
+        except DependencyUnavailableError as error:
+            if self._seconds_left(started) >= 1:  # it failed with time to spare, so its own words are true
+                raise
+            raise DependencyUnavailableError(_TOO_SLOW) from error
         if result.stop_reason is StopReason.REFUSAL:
             return Answer(DECLINED, (), cut=False, found=True, waiting_for_reindex=found.waiting_for_reindex)
         text, cited = keep_citations(visible(result.text), len(given))
@@ -308,6 +315,10 @@ class KnowledgeService:
             found=True,
             waiting_for_reindex=found.waiting_for_reindex,
         )
+
+    def _seconds_left(self, started: datetime) -> float:
+        """Of the time one answer has, the search included."""
+        return ANSWER_SECONDS - (self._clock.now() - started).total_seconds()
 
     # -- Shared --------------------------------------------------------------------------------------------------
 
