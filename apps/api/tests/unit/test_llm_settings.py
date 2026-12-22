@@ -3,11 +3,13 @@ protect the server's threads (ENV-02, LLM-16); which model makes vectors, and th
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
 
-from app.kernel.infrastructure.config import ConfigError
+from app.kernel.infrastructure.config import REPO_ROOT, ConfigError
+from app.modules.llm.domain import NOT_CONFIGURED
 from app.modules.llm.settings import LLMProviderName, LLMSettings, embedding_settings, llm_reservations
 from tests.conftest import make_settings
 
@@ -327,3 +329,14 @@ def test_the_budgets_of_a_day() -> None:
 def test_a_budget_is_at_least_one_token(name: str) -> None:
     """``LLM_MODE=disabled`` is how calls are switched off."""
     assert name in refused(**{name: 0}).lower()
+
+
+def test_the_web_reads_the_code_a_disabled_integration_answers() -> None:
+    """The web's LLM card shows its "turned off" notice for this one error_code. The OpenAPI document types
+    error_code as a string, so nothing else ties the two copies: renamed on one side, every suite and the contract
+    check would still pass, and the card would show a failed check instead."""
+    assert REPO_ROOT is not None
+    card = REPO_ROOT / "apps" / "web" / "src" / "features" / "llm" / "llm-check.tsx"
+    declared = re.search(r'^const NOT_CONFIGURED = "([^"]*)";$', card.read_text(encoding="utf-8"), re.MULTILINE)
+    assert declared is not None, f"{card.name} no longer declares NOT_CONFIGURED as a string: tie its new form here"
+    assert declared[1] == NOT_CONFIGURED

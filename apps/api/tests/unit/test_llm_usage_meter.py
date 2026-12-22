@@ -10,7 +10,7 @@ import math
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -57,7 +57,6 @@ from app.modules.llm.domain import (
 )
 from app.modules.llm.service.limits import Places
 from app.modules.llm.service.usage import UsageMeter
-from tests.conftest import FrozenClock
 from tests.llm_fakes import ScriptedChatModel, Step, call, calls, says
 from tests.llm_stubs import KEY, Reply, provider_stub, sse
 
@@ -69,6 +68,19 @@ HELLO = ChatRequest((Message.user("x" * 30),))  # 10 tokens by the estimate
 def still() -> float:
     """A clock for counts that must not depend on how long the test ran."""
     return 0.0
+
+
+class FrozenClock:
+    """A clock that stands still until the test moves it."""
+
+    def __init__(self, now: datetime) -> None:
+        self.current = now
+
+    def now(self) -> datetime:
+        return self.current
+
+    def advance(self, **kwargs: float) -> None:
+        self.current += timedelta(**kwargs)
 
 
 class MemoryStore:
