@@ -221,7 +221,7 @@ class PgKnowledgeRepository:
                    -(c.embedding <#> %s::vector) AS similarity
             FROM (
               SELECT matched.document_id, matched.position, matched.title,
-                     ts_rank_cd(matched.search, matched.words) AS rank
+                     ts_rank_cd('{{0.02, 0.2, 0.4, 1.0}}', matched.search, matched.words) AS rank  -- {{D, C, B, A}}
               FROM (
                 SELECT c.document_id, c.position, d.title, c.search, words
                 FROM websearch_to_tsquery('simple', %s) AS words,

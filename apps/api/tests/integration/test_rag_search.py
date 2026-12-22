@@ -356,6 +356,20 @@ def test_words_rank_no_more_matches_than_they_may(harness: Harness, monkeypatch:
     assert len(by_words()) == 2
 
 
+def test_a_text_that_says_the_words_outranks_a_title_that_does(harness: Harness) -> None:
+    """A file's name is indexed twice. Were a title's words worth a text's, many files of one kind would push the
+    passage that answers out of the list."""
+    added(add_text(harness, "user_alice", "Services agreement Contoso.pdf", "Payment is due monthly."))
+    added(add_text(harness, "user_alice", "Purchasing rules", "Every services agreement is signed by two people."))
+    alices = harness.context("user_alice")
+    vector = [1.0, *([0.0] * (EMBEDDING_DIMENSIONS - 1))]
+
+    with harness.container.kernel.transactions(PgKnowledgeRepository).as_tenant(alices) as t:
+        ranked = t.repo.by_words(alices, "services agreement", vector, "mock/mock-embedding", 50)
+
+    assert [c.title for c in ranked] == ["Purchasing rules", "Services agreement Contoso.pdf"]
+
+
 # -- Answers --------------------------------------------------------------------------------------------------------
 
 
