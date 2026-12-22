@@ -221,6 +221,8 @@ export const PACKS = [
     provider: "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server",
     keys: "LLM_PROVIDER, LLM_API_KEY",
     owns: [
+      // The packs together: it goes when any pack it needs does.
+      "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/modules/llm/",
       "apps/api/tests/llm_fakes.py",
       "apps/api/tests/llm_stubs.py",
@@ -288,6 +290,8 @@ export const PACKS = [
     // The files module (the store adapters, the extraction, the routes and the tools), its tables, and their tests,
     // with the stub that answers as an S3 store and the documents the tests make; the page and its documents.
     owns: [
+      // The packs together: it goes when any pack it needs does.
+      "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/modules/files/",
       "apps/api/tests/files_documents.py",
       "apps/api/tests/files_s3_stub.py",
@@ -332,6 +336,8 @@ export const PACKS = [
     requires: ["llm", "files"],
     // The module (with its tool for the assistant), its tables and their tests, with the helpers they share.
     owns: [
+      // The packs together: it goes when any pack it needs does.
+      "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/modules/rag/",
       "apps/api/tests/rag_helpers.py",
       "apps/api/tests/unit/test_rag_*.py",
@@ -406,6 +412,8 @@ export const PACKS = [
     // The tools the modules offer to its model (their contract in the kernel, each module's tools.py and their tests,
     // the generator's templates for them), and the module that talks to the model and runs them, with its tables.
     owns: [
+      // The packs together: it goes when any pack it needs does.
+      "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/kernel/model_tools.py",
       "apps/api/app/modules/*/tools.py",
       "apps/api/tests/unit/test_model_tools.py",
@@ -438,6 +446,8 @@ export const PACKS = [
     // web feature with the bell, its page, and its guide. The port itself (app/kernel/notices.py), the adapter that
     // tells nobody and the notices the modules send stay in every app.
     owns: [
+      // The packs together: it goes when any pack it needs does.
+      "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/modules/notifications/",
       "apps/api/tests/integration/test_files_notifications.py",
       "apps/api/tests/integration/test_rag_notifications.py",
@@ -464,6 +474,8 @@ export const PACKS = [
     // The module, the contract by which a module offers an event (app.kernel.public_events), the two tables, the
     // page /webhooks, their tests and the guide.
     owns: [
+      // The packs together: it goes when any pack it needs does.
+      "apps/api/tests/integration/test_packs_together.py",
       "apps/api/app/modules/outgoing_webhooks/",
       "apps/api/app/kernel/public_events.py",
       // The events the files and rag packs offer; each goes with its pack too.
