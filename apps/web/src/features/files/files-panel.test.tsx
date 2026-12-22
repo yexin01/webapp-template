@@ -401,6 +401,31 @@ describe("uploading (FILE-02, FILE-03)", () => {
     expect(screen.getByRole("button", { name: "Cancel a.txt" })).toHaveFocus();
   });
 
+  it("keeps the keyboard's place when a dropped file leaves only one upload to try again", async () => {
+    api.createFile.mockRejectedValue(new ApiError(429, "RATE_LIMITED", "Too many uploads.", null));
+    const { choose } = await renderPanel();
+    await choose(textFile("a.txt"), textFile("b.txt"));
+    const all = await screen.findByRole("button", { name: "Retry all" });
+    // The one dropped again starts over and stays under way, so one failure is left.
+    api.createFile.mockImplementation(() => new Promise(() => undefined));
+    all.focus();
+    fireEvent.drop(zone(), { dataTransfer: dropped(textFile("a.txt")) });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry all" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Retry b.txt" })).toHaveFocus();
+  });
+
+  it("says a second upload of one name differently, so that it is read too", async () => {
+    const { choose } = await renderPanel();
+    await choose(textFile("a.txt", "one"));
+    await sent(1);
+    await act(async () => request(0).respond(200));
+    await screen.findByText("Uploaded “a.txt”.");
+    await choose(textFile("a.txt", "another"));
+    await sent(2);
+    await act(async () => request(1).respond(200));
+    await screen.findByText("Uploaded “a.txt” (2 times now).");
+  });
+
   /** An upload whose bytes are in the store and whose completion got no answer, then removed. */
   async function removeAfterAFailedCompletion() {
     api.completeFile.mockRejectedValue(new ApiError(0, "NETWORK_ERROR", "No answer.", null));

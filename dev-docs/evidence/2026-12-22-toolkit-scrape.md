@@ -18,6 +18,20 @@ The lane's closing checks run on the commit that adds this record and are quoted
 
 The task had two reviews (the API at `916b898`; the page, the registration and the documents at `a15ea7a`). Their findings about behaviour were each reproduced by a test that failed before the fix, among them: two kinds of site input that answered `500`; a page's own Markdown passing through from a text file or from Firecrawl; hidden text shown through a repeated attribute or a second `<body>`; a listing that could send hundreds of requests; states of the page a screen reader was not told. The check of the client scan that asserted nothing now refuses every other way of building `PublicHttp`.
 
+## Fix round 2: code in a list could be written as markup
+
+The re-review found that the text of a `<pre>` could become a live image, link or HTML. A list directly in a list was set in from the margin, and the number of the item that followed (any but 1) was then read as more of that line, so the fence after it never opened. A second way in: an item whose content began set in. The writer now builds a list's items before it writes them, so nothing starts set in and an item stands right under another only where a mark at the margin ends it. Also from that review: a text file read through Firecrawl is now one block of code (`mocked`).
+
+The pages were read back by `markdown-it-py` 4.4.0, with HTML on and every link allowed, installed in a scratch folder and not in the project; the generators are scratch scripts, not tests. "Before" is the writer at `de5359c`.
+
+| What | Before | After |
+|---|---|---|
+| 40,000 generated pages of lists in lists, with `start`, quotes, multi-line items and `<pre>`: pages with live markup / with an indented code block (the writer writes none) | 75 / 6,965 | 0 / 0 |
+| 20,000 of those: pages where a list mark is read as the text of a paragraph | 152 | 0 |
+| 30,000 pages of any element, with characters that hide or look like space, and 116,252 cuts of what was written: live pages / live cuts / indented code blocks | 3 / 8 / 800 | 0 / 0 / 0 |
+
+On the last run, everything `markdown-it-py` found live was also found by the reader in `test_scrape_markdown_safety.py`, which did not know the two rules before. The files under "Take it elsewhere" were copied again and their tests run there: 987 passed.
+
 ## Not run
 
 - Any request to a site on the internet, and any call to Firecrawl: what the adapter takes from its documentation and public source is listed in `docs/limitations.md`.

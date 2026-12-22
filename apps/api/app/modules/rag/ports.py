@@ -94,15 +94,12 @@ class KnowledgeRepository(Protocol):
         ...
 
     def note(self, document_id: UUID, code: DocumentCode) -> None:
-        """What a document that is still being processed waits for."""
+        """What a document that is still being processed waits for. It is no progress: when the document last changed
+        stays as it was."""
         ...
 
     def advance(self, document_id: UUID) -> int:
         """Record how far the vectors are, raise the step and return it."""
-        ...
-
-    def requeue(self, document_id: UUID) -> int:
-        """Raise the step for a new event and return it, leaving when the document last changed as it was."""
         ...
 
     def finish(self, document_id: UUID) -> None:
@@ -124,13 +121,4 @@ class KnowledgeRepository(Protocol):
 
     def unchanged_for(self, hours: int, limit: int) -> builtins.list[Document]:
         """Documents that have waited or been processed for ``hours`` without a change, by the database's clock."""
-        ...
-
-    def stopped_by_budget(self, limit: int) -> builtins.list[UUID]:
-        """Failed documents that a used-up budget stopped and whose cost can be counted to somebody, the longest
-        waiting first, locked. What another run has locked is left out."""
-        ...
-
-    def restart(self, document_id: UUID) -> int:
-        """Set a failed document to be processed again, raise the step and return it."""
         ...
