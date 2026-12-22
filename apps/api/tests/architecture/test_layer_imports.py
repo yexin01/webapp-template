@@ -55,7 +55,8 @@ class Layer:
     kernel: tuple[str, ...] = ()
 
 
-KERNEL = Layer("kernel core")
+# ``idna`` is no vendor's SDK: it is how a browser looks up a host name that is not ASCII (``app.kernel.web_address``).
+KERNEL = Layer("kernel core", third_party=frozenset({"idna"}))
 DOMAIN = Layer("domain")
 USE_CASES = Layer("ports, services and probes", third_party=frozenset({"pydantic"}))
 ROUTES = Layer(
