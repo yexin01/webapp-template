@@ -11,6 +11,8 @@ import logging
 import socket
 import time
 from collections.abc import Iterator
+from email.utils import formatdate
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -40,6 +42,8 @@ from tests.llm_stubs import (
     Answer,
     AnthropicDialect,
     CompatibleDialect,
+    Dialect,
+    GeminiDialect,
     OpenAIDialect,
     Recorded,
     Reply,
@@ -49,6 +53,7 @@ from tests.llm_stubs import (
 ANTHROPIC = AnthropicDialect()
 OPENAI = OpenAIDialect()
 COMPATIBLE = CompatibleDialect()
+GEMINI = GeminiDialect()
 HELLO = ChatRequest(messages=(Message.user("Hello"),))
 GOOD = Reply(body=ANTHROPIC.whole(Answer(text="Hi.")))
 
@@ -147,6 +152,47 @@ class TestRetries:
         outcome, waits, sent = sleeps_of(refusal(status), GOOD)
         assert isinstance(outcome, DependencyUnavailableError)
         assert (waits, sent) == ([], 1)
+
+    @pytest.mark.parametrize(
+        ("dialect", "status", "error"),
+        [
+            (ANTHROPIC, 500, {"type": "overloaded_error", "message": "Overloaded"}),
+            (GEMINI, 504, {"code": 504, "status": "UNAVAILABLE", "message": "The deadline was exceeded."}),
+            (COMPATIBLE, 502, {"type": "service_unavailable_error"}),
+            (COMPATIBLE, 500, {"code": "rate_limit_exceeded"}),
+            (COMPATIBLE, 408, {"type": "rate_limit_error"}),
+            (COMPATIBLE, 529, {}),  # Anthropic's status, from a server that is not Anthropic
+        ],
+        ids=["overloaded", "unavailable", "service unavailable", "rate limit code", "rate limit type", "529"],
+    )
+    def test_the_status_alone_says_that_a_request_was_not_run(
+        self, dialect: Dialect, status: int, error: dict[str, Any]
+    ) -> None:
+        """What the body calls the error only chooses it: any other status may have run, and be billed."""
+        waits: list[float] = []
+        with provider_stub(Reply(status=status, body={"error": error})) as stub:
+            model = dialect.model(stub.url, sleep=waits.append)
+            with pytest.raises(DependencyUnavailableError):
+                model.complete(HELLO)
+        assert (waits, len(stub.requests)) == ([], 1)
+
+    def test_a_wait_in_milliseconds_is_preferred_and_a_date_is_waited_for(self) -> None:
+        in_ms = Reply(status=429, body={}, headers={"retry-after-ms": "1500", "Retry-After": "9"})
+        later = Reply(status=503, body={}, headers={"Retry-After": formatdate(time.time() + 4, usegmt=True)})
+        outcome, waits, sent = sleeps_of(in_ms, later, GOOD, answer_timeout_seconds=10.0)
+        assert (outcome.text, sent, waits[0]) == ("Hi.", 3, 1.5)
+        assert 2.0 <= waits[1] <= 4.0  # a date names whole seconds
+
+    def test_a_date_that_has_passed_is_no_wait(self) -> None:
+        past = Reply(status=503, body={}, headers={"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"})
+        outcome, waits, sent = sleeps_of(past, GOOD)
+        assert (outcome.text, waits, sent) == ("Hi.", [0.0], 2)
+
+    @pytest.mark.parametrize("value", ["soon", "-5", "nan", "inf"])
+    def test_a_wait_that_says_nothing_is_not_followed(self, value: str) -> None:
+        limited = Reply(status=429, body={}, headers={"retry-after-ms": value, "Retry-After": value})
+        outcome, waits, sent = sleeps_of(limited, GOOD)
+        assert (outcome.text, waits, sent) == ("Hi.", [0.5], 2)
 
     def test_a_connection_that_failed_before_sending_is_retried(self) -> None:
         with socket.socket() as closed:
@@ -338,6 +384,64 @@ class TestBounds:
 def unsupported(parameter: str, message: str = "") -> Reply:
     said = message or f"Unsupported parameter: '{parameter}' is not supported with this model."
     return Reply(status=400, body={"error": {"type": "invalid_request_error", "message": said, "param": parameter}})
+
+
+def dripped(start: bytes, end: bytes) -> list[bytes | float]:
+    """A body of eight pauses, each short enough for one read, and two seconds together."""
+    return [start, *[piece for _ in range(8) for piece in (0.25, b" ")], end]
+
+
+class TestTheDeadline:
+    """LLM-03: one deadline over a call, its retries included."""
+
+    def test_a_refusal_that_arrives_slowly_is_read_no_further(self) -> None:
+        started = time.monotonic()
+        outcome, waits, sent = sleeps_of(
+            Reply(status=400, chunks=dripped(b'{"error":', b"{}}")), GOOD, answer_timeout_seconds=0.5
+        )
+        assert time.monotonic() - started < 1.5
+        assert type(outcome) is ProviderRejectedError  # the status still says what happened
+        assert (waits, sent) == ([], 1)
+
+    def test_a_list_of_models_that_arrives_slowly_is_read_no_further(self) -> None:
+        listed = Reply(chunks=dripped(b'{"data": [', b'{"id": "model-x"}]}'))
+        with provider_stub(Reply(status=404, body={}), listed) as stub:
+            started = time.monotonic()
+            result = COMPATIBLE.model(stub.url, timeout_seconds=0.5).check()
+            assert time.monotonic() - started < 1.5
+        assert (result.ok, len(stub.requests)) == (False, 2)
+
+    def test_nothing_is_retried_once_the_deadline_has_passed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A wait that took longer than it was asked to, as on a loaded machine."""
+        now = [0.0]
+        monkeypatch.setattr(llm_http, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+        def overslept(_seconds: float) -> None:
+            now[0] += 100
+
+        with provider_stub(refusal(429), GOOD) as stub:
+            model = ANTHROPIC.model(stub.url, sleep=overslept)
+            with pytest.raises(DependencyUnavailableError):
+                model.complete(HELLO)
+        assert len(stub.requests) == 1
+
+    def test_no_parameter_is_left_out_of_a_request_past_the_deadline(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        now, sends = [0.0], []
+        monkeypatch.setattr(llm_http, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        recognise = llm_http.refused_part
+
+        def late(*args: Any) -> str | None:
+            now[0] += 100
+            return recognise(*args)
+
+        monkeypatch.setattr(llm_http, "refused_part", late)
+        with provider_stub(unsupported("temperature"), GOOD) as stub:
+            model = ANTHROPIC.model(stub.url)
+            send = model._send
+            monkeypatch.setattr(model, "_send", lambda *args: (sends.append(args), send(*args))[1])
+            with pytest.raises(DependencyUnavailableError):
+                model.complete(ChatRequest(messages=HELLO.messages, temperature=0.2))
+        assert len(sends) == 1
 
 
 class TestAParameterAModelRefuses:

@@ -17,7 +17,7 @@ import time
 import httpx
 
 from app.modules.llm.adapters.chat_completions import ChatCompletionsModel
-from app.modules.llm.adapters.http import BrokenAnswerError, raw_chunks
+from app.modules.llm.adapters.http import BrokenAnswerError, read_bounded
 from app.modules.llm.adapters.translate import as_dict, as_list
 
 _MAX_LIST_BYTES = 4 * 1024 * 1024
@@ -43,12 +43,8 @@ class OpenAICompatibleProvider(ChatCompletionsModel):
             with self._client.stream("GET", "/models", timeout=remaining) as response:
                 if response.status_code != 200:
                     return False
-                read = bytearray()
-                for chunk in raw_chunks(response):
-                    read += chunk
-                    if len(read) > _MAX_LIST_BYTES:
-                        return False
-            listed = {as_dict(model).get("id") for model in as_list(as_dict(json.loads(bytes(read))).get("data"))}
+                read = b"".join(read_bounded(response, deadline, _MAX_LIST_BYTES))
+            listed = {as_dict(model).get("id") for model in as_list(as_dict(json.loads(read)).get("data"))}
         except (httpx.HTTPError, BrokenAnswerError, ValueError, RecursionError):
             return False
         return self._model in listed or f"{self._model}:latest" in listed

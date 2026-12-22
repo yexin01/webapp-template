@@ -76,6 +76,7 @@ class AnthropicProvider(HttpChatModel):
     name = "anthropic"
     request_id_header = "request-id"
     default_base_url = "https://api.anthropic.com"
+    retried_statuses = frozenset({429, 503, 529})
 
     def headers(self, api_key: str) -> dict[str, str]:
         return {"x-api-key": api_key, "anthropic-version": "2023-06-01"}

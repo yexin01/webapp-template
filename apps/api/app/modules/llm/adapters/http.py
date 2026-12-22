@@ -4,26 +4,33 @@ answer. An adapter only says how its provider words a request, an answer and an 
 
 - **Retries** (LLM-03): at most two, within ``LLM_ANSWER_TIMEOUT_SECONDS``, and only when the request was surely not
   run: the connection failed before anything was sent, or the provider answered ``429`` or ``503`` (Anthropic:
-  ``529``). Its ``Retry-After`` is waited as given if it fits; without one the wait is exponential, spread by
-  jitter. Never after a read timeout, and never once a stream has begun (LLM-13).
+  also ``529``). The status alone says so; what the body calls the error only chooses it. A wait the provider names
+  (``retry-after-ms``, ``Retry-After`` in seconds or as a date) is waited as given if it fits; without one the wait
+  is exponential, spread by jitter. Never after a read timeout, and never once a stream has begun (LLM-13).
 - **A parameter a model refuses** (``temperature``, a forced tool, the newer name of the token limit, a structured
   output): the request is sent again without it, and what belongs to the model is left out from then on. This is no
   retry: the provider did not run the refused request.
 - **Errors** (LLM-02): the kernel's, and nothing of the provider's words. A log line names the provider, the HTTP
   status and the provider's error type, never its message, which can quote what was sent (LLM-07).
-- **Deadline:** one read waits at most as long as was left when the request was sent, and the deadline is checked
-  between reads, so a provider that falls silent just before it can run past it by up to that long.
+- **Deadline:** one for the answer and its retries. It is checked after every read of an answer, of a refusal and of
+  a list of models, and before a request is sent again. It cannot cut a wait short: connecting, sending, and each
+  read of the headers or of a body wait at most as long as was left when that request was sent, so a provider that
+  falls silent can hold a call for one more such wait past the deadline. Headers that arrive a few bytes at a time are
+  not held to it until they are complete (the HTTP library bounds their size).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from datetime import UTC
+from email.utils import parsedate_to_datetime
+from typing import Any, ClassVar
 
 import httpx
 
@@ -170,6 +177,8 @@ class HttpChatModel(HttpModelCheck):
     headers, and how a request, an answer, a stream and an error are worded."""
 
     default_base_url = ""
+    # The statuses that say a request was not run, the only answers after which it is sent again (LLM-03).
+    retried_statuses: ClassVar[frozenset[int]] = frozenset({429, 503})
 
     def __init__(
         self,
@@ -236,7 +245,7 @@ class HttpChatModel(HttpModelCheck):
         if response is None:
             return self._refusal()
         try:
-            body = b"".join(_bounded(response, deadline))
+            body = b"".join(read_bounded(response, deadline, MAX_ANSWER_BYTES))
             try:
                 data = json.loads(body)
             except (ValueError, RecursionError) as exc:
@@ -259,7 +268,8 @@ class HttpChatModel(HttpModelCheck):
 
     def _stream_events(self, response: httpx.Response, deadline: float) -> Iterator[ChatEvent]:
         try:
-            yield from self._events(server_sent_events(_bounded(response, deadline)))
+            chunks = read_bounded(response, deadline, MAX_ANSWER_BYTES)
+            yield from self._events(server_sent_events(chunks))
         except ReportedError as reported:
             yield Completed(self._reported(reported.error, "stream"))
         except (httpx.HTTPError, BrokenAnswerError) as exc:
@@ -273,6 +283,9 @@ class HttpChatModel(HttpModelCheck):
         without = self._refused
         attempt = 0
         while True:
+            if time.monotonic() >= deadline:  # nothing is sent with no time left to read the answer
+                self._log_failure(action, None, "timeout", None)
+                raise DependencyUnavailableError(UNAVAILABLE_WORDS)
             call = self._call(request, stream=stream, without=without)
             response: httpx.Response | None = None
             status: int | None = None
@@ -292,7 +305,7 @@ class HttpChatModel(HttpModelCheck):
                 status = response.status_code
                 if status == 200:
                     return response
-                error = _error_of_response(response)
+                error = _error_of_response(response, deadline)
                 verdict = self._verdict(error)
                 if verdict is Verdict.REJECTED and status in (400, 422):
                     part = refused_part(error, call.carries - without)
@@ -303,7 +316,7 @@ class HttpChatModel(HttpModelCheck):
                         continue
                 if verdict is Verdict.FILTERED:
                     return None
-                if verdict in (Verdict.BUSY, Verdict.OVERLOADED):
+                if status in self.retried_statuses and verdict in (Verdict.BUSY, Verdict.OVERLOADED):
                     delay = self._retry_delay(response, error, attempt)
                 failure, error_type = exception_for(verdict), error.identifier
             if delay is None or attempt == MAX_RETRIES or time.monotonic() + delay >= deadline:
@@ -329,11 +342,10 @@ class HttpChatModel(HttpModelCheck):
     def _retry_delay(self, response: httpx.Response, error: ProviderError, attempt: int) -> float | None:
         if response.headers.get("x-should-retry") == "false":
             return None
-        given = response.headers.get("retry-after", "")
-        if given.isascii() and given.isdigit():
-            return float(given)
-        asked = self._asked_delay(error)
-        return self._backoff(attempt) if asked is None else asked
+        given = _retry_after(response.headers)
+        if given is None:
+            given = self._asked_delay(error)
+        return self._backoff(attempt) if given is None else given
 
     def _refusal(self) -> ChatResult:
         return ChatResult(Message(Role.ASSISTANT, ()), StopReason.REFUSAL, Usage(), self.name, self._model)
@@ -404,6 +416,27 @@ def _encoded(body: Mapping[str, Any]) -> bytes:
         return json.dumps(body, ensure_ascii=True, separators=(",", ":")).encode()
 
 
+def _retry_after(headers: httpx.Headers) -> float | None:
+    """The wait a response names: ``retry-after-ms``, else ``Retry-After`` in seconds or as a date."""
+    try:
+        milliseconds = float(headers.get("retry-after-ms", ""))
+    except ValueError:
+        pass
+    else:
+        if math.isfinite(milliseconds) and milliseconds >= 0:
+            return milliseconds / 1000
+    given = headers.get("retry-after", "").strip()
+    if given.isascii() and given.isdigit():  # ``isdigit`` alone also takes superscripts, which are no number
+        return float(given)
+    try:
+        date = parsedate_to_datetime(given)
+        if date.tzinfo is None:  # a date without a zone is one in UTC
+            date = date.replace(tzinfo=UTC)
+        return max(date.timestamp() - time.time(), 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def raw_chunks(response: httpx.Response) -> Iterator[bytes]:
     """The body as it was sent. No compression is asked for, and an answer that is compressed anyway is not one of the
     provider's: it is never decompressed, since a small one can grow past any bound before the bound counts it."""
@@ -412,30 +445,28 @@ def raw_chunks(response: httpx.Response) -> Iterator[bytes]:
     yield from response.iter_raw()
 
 
-def _bounded(response: httpx.Response, deadline: float) -> Iterator[bytes]:
+def read_bounded(response: httpx.Response, deadline: float, max_bytes: int) -> Iterator[bytes]:
+    """The body as it arrives, for every body that is read: an answer, a refusal, a list of models. It ends past
+    ``max_bytes``, and at the first read that returns after ``deadline``."""
     total = 0
     for chunk in raw_chunks(response):
         total += len(chunk)
-        if total > MAX_ANSWER_BYTES:
+        if total > max_bytes:
             raise BrokenAnswerError("too_large")
         if time.monotonic() > deadline:
             raise BrokenAnswerError("timeout")
         yield chunk
 
 
-def _error_of_response(response: httpx.Response) -> ProviderError:
-    read = bytearray()
+def _error_of_response(response: httpx.Response, deadline: float) -> ProviderError:
     try:
-        for chunk in raw_chunks(response):
-            read += chunk
-            if len(read) >= _MAX_ERROR_BYTES:
-                break
+        read = b"".join(read_bounded(response, deadline, _MAX_ERROR_BYTES))
     except (httpx.HTTPError, BrokenAnswerError):
-        read.clear()  # the status still says what happened
+        read = b""  # the status still says what happened
     finally:
         response.close()
     try:
-        body = json.loads(bytes(read))
+        body = json.loads(read)
     except (ValueError, RecursionError):
         body = None
     return provider_error(response.status_code, body)
