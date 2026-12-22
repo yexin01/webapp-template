@@ -24,6 +24,9 @@ SURFACE = Counter(
     organization_routes=3,  # the routes that call for an organization context
     personal_routes=5,  # the routes that call for a personal context
 )
+# pack:notifications:start
+SURFACE += Counter(operations=5, secured=5, declares_401=5, pairs=33, declares_422=4, served=5)
+# pack:notifications:end
 # pack:stripe:start
 SURFACE += Counter(
     operations=9,

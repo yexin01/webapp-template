@@ -291,6 +291,31 @@ export const PACKS = [
       /(?<!\b(?:Role|Message)\.|\bdef (?=assistant\()|\ban (?=assistant message)|["'`](?=assistant["'`]))assistant(?! = "assistant")|model[ _-]?tools?\b/i,
   }),
   pack({
+    name: "notifications",
+    aliases: ["inbox"],
+    job: "Notifications inside the app: a bell, a list, preferences",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module (its table, routes, job and the adapter of the kernel's Notifier port), its migration and tests, the
+    // web feature with the bell, its page, and its guide. The port itself (app/kernel/notices.py), the adapter that
+    // tells nobody and the notices the modules send stay in every app.
+    owns: [
+      "apps/api/app/modules/notifications/",
+      "apps/api/tests/integration/test_notifications.py",
+      "apps/api/tests/integration/test_notifications_rls.py",
+      "supabase/migrations/20261222000500_notifications.sql",
+      "apps/web/src/features/notifications/",
+      "apps/web/src/app/notifications/",
+      "docs/features/notifications.md",
+    ],
+    edits: [{ file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/prune-notifications" } }],
+    // The module, the feature and its guide, the page's and the API's paths, the tables, the job, the names the web app
+    // calls and reads, and the pack by name. Never the port that every app keeps (`Notifier`, `Notice`, `notify`,
+    // `notice_kinds`), nor the word alone: MCP, Stripe and browsers have notifications of their own.
+    identifiers:
+      /modules[./]notifications\b|features\/notifications\b|(?<![\w.-])\/notifications\b|\bapp\.notification(?:s|_preferences)\b|\btest_notifications|\bprune[-_]notifications\b|\bbuild_notifications\b|\bNotifications(?:Module|Panel)\b|\bNotification(?:Bell|Page|Service|Preferences?|Repository)\b|\b(?:list|unread)Notifications\b|\bmark(?:All)?Notifications?Read\b|\b(?:set)?[nN]otificationPreferences?\b|\bno-notifications\b|`notifications`/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",

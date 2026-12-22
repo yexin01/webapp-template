@@ -28,6 +28,8 @@ type Named = { id: string; name: string };
 export function useListPanel<P extends Page & { items: readonly Named[] }>(
   list: PagedList<P>,
   remove: (item: ItemOf<P>) => Promise<unknown>,
+  /** For rows without a Delete: the element of item `id`, where focus goes when the last page brings it. */
+  rowOf?: (id: string) => HTMLElement | null | undefined,
 ) {
   const [failure, setFailure] = useState<Failure | null>(null);
   // Results for screen readers (FE-09).
@@ -56,7 +58,8 @@ export function useListPanel<P extends Page & { items: readonly Named[] }>(
           () =>
             next_cursor
               ? loadMoreRef.current
-              : (firstNew && deleteButtons.current.get(firstNew.id)) || headingRef.current,
+              : (firstNew && (deleteButtons.current.get(firstNew.id) ?? rowOf?.(firstNew.id))) ||
+                headingRef.current,
           origin,
         );
       }
