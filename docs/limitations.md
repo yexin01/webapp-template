@@ -246,12 +246,11 @@ Nine findings from the architecture review were deferred, with the reason; the l
 <!-- pack:rag:start -->
 **Knowledge base**
 
-- No embedding model and no language model has been asked (`NOT RUN`): how good search and answers are with a real one, and what `RAG_ANSWER_MIN_SIMILARITY` should be for it, is not known. With `LLM_MODE=mock` the answer quotes what it was given and cites nothing.
+- No embedding model and no language model has been asked (`NOT RUN`): how good search and answers are with a real one, and what `RAG_ANSWER_MIN_SIMILARITY` should be for it, is not known. With `LLM_MODE=mock` the answer repeats what it was sent and cites the first passage: it has read nothing.
 - The search by words needs every word of the query and knows no language: a natural question is found by meaning, and a part of a Chinese word is not found by words. At most 5,000 of the passages that hold the words are ranked.
-- A step of processing that fails is tried again by the job `drain-outbox`, once a day as shipped. What a day's budget stopped is started again by `reindex-knowledge`, also once a day.
+- A step of processing that fails is tried again by the job `drain-outbox`, once a day as shipped. A document that waits for a day's budget goes on after 00:00 UTC, at a later request with slow work or at the next drain, and one that makes no progress for three days is failed by `reindex-knowledge`.
 - After a change of the embedding model, documents are not searched until `reindex-knowledge` and `drain-outbox` have run, and reindexing spends the allowance of the person who added each document.
 - On plain PostgreSQL (not Supabase), `CREATE EXTENSION vector` needs a superuser, once.
-- The page learns that no language model is configured only when a question is asked: the API does not say so beforehand.
 - No OCR, no crawling and no reading of a page again, no reranker, no folders or tags, and no conversation: each question stands alone. More: [features/rag.md](features/rag.md#what-it-does-not-do).
 
 <!-- pack:rag:end -->

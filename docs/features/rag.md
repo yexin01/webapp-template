@@ -6,13 +6,13 @@ Documents go in, a text or a file, and out come the passages nearest a query, or
 
 ## What it does
 
-- A page, `/knowledge` ("Knowledge base" in the Tools menu): add a text or a file from those ready; watch each document's state, try it again or delete it; ask a question and open the passage behind each `[1]`; or search alone, without a language model.
+- A page, `/knowledge` ("Knowledge base" in the Tools menu): add a text or a file from those ready; watch each document's state, try it again or delete it; ask a question and open the passage behind each `[1]`, or only search. Where no language model is set up, the page offers the search alone.
 - A web page is added there too, by its address. <!-- pack:scrape -->
 - `GET` and `POST /api/v1/rag/documents`, `GET` and `DELETE /api/v1/rag/documents/{document_id}`, `POST .../retry`, `POST /api/v1/rag/search` and `POST /api/v1/rag/answer`, and all of them under `/api/v1/orgs/{org_id}` in an organization.
 - `POST /api/v1/rag/pages` (and in an organization) reads a web page and adds its text. <!-- pack:scrape -->
 - `KnowledgeService.search(ctx, query)` and `.answer(ctx, question)` for your own modules.
 - The tool `search_knowledge`, which the assistant's model uses to look in the knowledge base of the workspace it is in. <!-- pack:assistant -->
-- The daily job `reindex-knowledge`: embeds documents again after a change of embedding model, and goes on with what a day's budget stopped.
+- The daily job `reindex-knowledge`: embeds documents again after a change of embedding model, and fails a document that has not moved for three days, so that it can be tried again.
 
 A knowledge base belongs to a person or to an organization, under forced row-level security. Every member may read and add; a member deletes what they added, an admin anything.
 
@@ -24,7 +24,7 @@ The knowledge base has no mode of its own. It adds and searches when an embeddin
 
 | You want | Set |
 |---|---|
-| To try it with no account | `LLM_MODE=mock`, the default: vectors and answers come from the application itself. The mock puts texts that share words near each other; its answer quotes what it was given and cites nothing |
+| To try it with no account | `LLM_MODE=mock`, the default: vectors and answers come from the application itself. The mock puts texts that share words near each other. Its answer repeats the question (the passages too, when they are short) and cites `[1]`: it has read nothing |
 | Real search | `LLM_MODE=sandbox` or `live` and an embedding model: `LLM_EMBEDDING_PROVIDER` (`openai`, `gemini`, `mistral` or `openai_compatible`; empty means the chat provider, where it has embeddings; Anthropic has none), `LLM_EMBEDDING_MODEL`, `LLM_EMBEDDING_API_KEY`, `LLM_EMBEDDING_BASE_URL` |
 | Real answers | `LLM_MODE=sandbox` or `live` with `LLM_PROVIDER`, `LLM_API_KEY` and `LLM_MODEL` |
 
@@ -40,6 +40,8 @@ With `LLM_MODE=disabled`, adding and searching answer `503 NOT_CONFIGURED` with 
 | `RAG_MAX_CONCURRENT_PAGES` | `4` | Pages being added at once per API instance, 1 to 16 | <!-- pack:scrape -->
 
 A document is processed after the request that added it, in the outbox. A step that fails is tried again by the job `drain-outbox`, which runs **once a day** as the template ships: a document whose provider was down for a moment waits that long. Run `drain-outbox` every minute if your plan allows it ([operations](../operations.md#scheduled-jobs)).
+
+A document that finds no free place among the calls of the models, or its day's budget used up, has not failed: it is put off until a place or the budget comes back (a day's at 00:00 UTC, a provider's used-up quota after an hour), at no cost of an attempt, and goes on by itself, at a later request with slow work or at the next drain. A provider's own rate limit (`429`) is not one of these: it spends attempts, of which a step has `OUTBOX_MAX_ATTEMPTS` (10), about three hours' worth when the outbox is drained often. Many documents added at once are taken one at a time by the pass after a response, and the rest by a later request with slow work or by `drain-outbox`.
 
 ### HTTP
 
@@ -66,7 +68,7 @@ Idempotency-Key: 4f1c9a7e-release-plan
 
 Instead of `title` and `text`, give `{"file_id": "..."}` for one of your files ([`GET /api/v1/files`](../../packages/contracts/openapi.json)): only a file whose text is stored can be added, and one still being read makes the document `waiting`. `already_added` is true, and `document` the existing one, when the knowledge base holds this content or this file already.
 
-`GET /api/v1/rag/documents?limit=20` lists them newest first, with `next_cursor`, `can` (`add`, `delete`) and `available` (false while no embedding model is configured). A moment later the document above answers `status: "ready"`, `passage_count: 1`.
+`GET /api/v1/rag/documents?limit=20` lists them newest first, with `next_cursor`, `can` (`add`, `delete`), `available` (false while no embedding model is configured) and `answers` (false while no language model is: a question can be searched, not answered). A moment later the document above answers `status: "ready"`, `passage_count: 1`.
 
 ```http
 POST /api/v1/rag/search
@@ -133,30 +135,40 @@ In `app/bootstrap.py`, give your module's builder the parameter and pass `rag.se
 
 ### In the UI
 
-`KnowledgePanel` from `@/features/knowledge` is the whole page; it mounts anew when the user or the organization changes. To search from a panel of your own, call `api.searchKnowledge(orgId, {query})` or `api.askKnowledge(orgId, {question})` from `useApi()`. What a document, a page or a model wrote is rendered as text; keep it so.
+`KnowledgePanel` from `@/features/knowledge` is the whole page; it mounts anew when the user or the organization changes. To search from a panel of your own, call `api.searchKnowledge(orgId, {query, limit: 8})` or `api.askKnowledge(orgId, {question})` from `useApi()`. What a document, a page or a model wrote is rendered as text; keep it so.
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show rag --summary` lists every file and every line of the shared ones. In any other codebase, copy `apps/api/app/modules/rag/`, its migration (`supabase/migrations/*_rag.sql`), its tests (`apps/api/tests/unit/test_rag_*.py`, `apps/api/tests/integration/test_rag_*.py`, `apps/api/tests/rag_helpers.py`), the web feature with its tests and the hook that looks again at what is being processed, `apps/web/src/lib/api/use-processing-refresh.ts`, with its test beside it. It needs PostgreSQL with `vector` 0.8 or later (the search turns on iterative index scans, which that release brought), installed in the schema `public` or `extensions`: the migration stops and says what to do when it is in another.
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show rag --summary` lists every file and every line of the shared ones.
+
+In any other codebase, take what the packs `llm` and `files` do first, or clients of your own for it. Then copy these whole, and add the lines listed under the tables: the folder `apps/api/app/modules/rag/`, the migration `supabase/migrations/20261222000400_rag.sql`, the folder `apps/web/src/features/knowledge/`, `apps/web/src/app/knowledge/page.tsx` and the hook that looks again at what is being processed, `apps/web/src/lib/api/use-processing-refresh.ts`. With their tests: `apps/api/tests/unit/test_rag_*.py`, `apps/api/tests/integration/test_rag_*.py` and `apps/api/tests/rag_helpers.py`, which also use `tests/llm_fakes.py` (of the pack `llm`) and, from `tests/conftest.py`, `Harness`, `superuser_query` and the fixtures `harness`, `make_harness` and `db` (the web app's tests are in the feature's folder, and the hook's beside it).
+
+It needs PostgreSQL with `vector` 0.8 or later (the search turns on iterative index scans, which that release brought), installed in the schema `public` or `extensions`: the migration stops and says what to do when it is in another. The migration also needs what it refers to: `app.users`, `app.organizations`, `app.organization_memberships`, `app.files`, `app.outbox`, `app.ctx_user_id()`, `app.ctx_org_id()` and the roles `app_api` and `app_worker`.
 
 | File under `apps/api/app/modules/rag/` | Needs | In its place |
 |---|---|---|
-| `domain/` | The standard library; `Permission`, the error classes, `one_line` and `visible` | Your own errors and permissions |
-| `ports.py`, `adapters/repository.py` | `psycopg`; `TenantContext`; row-level security with the policies of the migration | A repository of your own (below) |
-| `service/knowledge.py`, `service/ingestion.py` | `authorize()`, the transactions of the kernel, a rate limiter, the outbox (events, retries), the files module (`FileService.get`, `read_text`, the event `FileReady`) and the llm module (`EmbeddingService`, `LanguageModelService`) | Your own: a transaction per tenant and one for system work, a queue that runs a handler again until it succeeds, and two clients for the models |
-| `routes.py` | FastAPI; `AuthDeps`, `requires`, `errors`, `StrictInput`, `OwnThreads`, idempotency keys, cursor pagination | Your authentication and errors; a thread pool of fixed size that answers `429` when full |
-| `module.py`, `settings.py`, `api.py` | `Kernel`, `Contribution`, `Job`; pydantic | Your own wiring and a scheduler |
-| `tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
+| `domain/` | The standard library; from the kernel: `Permission` and `is_allowed`, the error classes, `DomainEvent`, `TenantContext`, `one_line` and `visible` | Your own errors, permissions and events |
+| `ports.py`, `adapters/repository.py` | `psycopg`; `TenantContext`, the page cursor, the helpers of `tenant_sql`; row-level security with the policies of the migration | A repository of your own (below) |
+| `service/knowledge.py`, `service/ingestion.py` | `authorize()`, `require_member`, the transactions and clock of the kernel, a rate limiter, an audit entry, the outbox (events, retries, `PutOffError`), the files module (`FileService.get`, `read_text`, the event `FileReady`) and the llm module (`EmbeddingService`, `LanguageModelService`) | Your own: a transaction per tenant and one for system work, a queue that runs a handler again until it succeeds, and can put one off to a given time, and two clients for the models |
+| `routes.py` | FastAPI; `AuthDeps`, `requires`, `errors`, `StrictInput`, `OwnThreads`, idempotency keys, cursor pagination, the request's ID | Your authentication and errors; a thread pool of fixed size that answers `429` when full |
+| `module.py`, `settings.py`, `api.py` | `Kernel`, `Contribution`, `Subscription`, `Job`, `CoreSettings`, the reservations of threads; pydantic | Your own wiring and a scheduler |
+| `tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | If no model calls tools, delete it, its test `apps/api/tests/integration/test_rag_model_tools.py` and the lines of `module.py` marked `pack:assistant` | <!-- pack:assistant -->
 
 The web part is under `apps/web/src/`:
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `features/knowledge/` | React; `useApi`, `useResource`, `usePagedList`, `useListPanel`, `useAction`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, the state views and the generated types | Your fetch calls. Keep the rules: everything outsiders wrote is text, and only an `http(s)` address becomes a link |
+| `features/knowledge/` | React and `next/link`; `useApi`, `usePagedList` (with the resource hook it reads with), `useListPanel`, `useAction`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError` and `inputErrors`, the state views, `ApiError` and `hasCode`, `submissionKeys`, `track` and the generated types | Your fetch calls. Keep the rules: everything outsiders wrote is text, and only an `http(s)` address becomes a link |
 | `features/knowledge/knowledge.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `stack`, `notice`) | Your own styles |
 | `app/knowledge/page.tsx` | The Next.js App Router | A route that renders the panel |
-| `listKnowledgeDocuments` to `askKnowledge` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | Calls to your routes |
-| The `Knowledge base` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
+
+The lines, in files you have already (`pnpm --silent pack:show rag <path>` prints them):
+
+- `apps/web/src/lib/api/client.ts`: the calls `listKnowledgeDocuments` to `askKnowledge`. The page does not type-check without them; their types come from the API's document (`pnpm contracts`).
+- `apps/web/src/ui/tools-menu.tsx`: the `Knowledge base` line.
+- `.env.example`: the `RAG_*` lines.
+- `vercel.json`: the daily cron `/api/v1/jobs/reindex-knowledge`, or your own scheduler for the job `reindex-knowledge`, beside whatever runs `drain-outbox`.
+- API: `app/bootstrap.py` (the module's registration), `app/settings.py` (its settings and the threads it reserves) and `app/doctor.py` (what handles `rag.passages_stored`). For the tests, the `"RAG_"` line of `apps/api/tests/conftest.py`.
 
 The page lists the files of the pack `files` (`GET /api/v1/files`) and links `/files`, where they are uploaded.
 
@@ -164,7 +176,7 @@ The page lists the files of the pack `files` (`GET /api/v1/files`) and links `/f
 
 1. **Adding.** The request checks the permission and that an embedding model exists, holds the content's hash and the knowledge base's size under a lock per knowledge base, inserts a row (`processing`, or `waiting` for a file still being read) and records an event, in one transaction.
 2. **Cutting.** The outbox handler cuts the text into passages of about 1,800 characters, each but the first of a run repeating 200 of the one before, at a heading, paragraph, sentence or word, never between a letter and its mark. A passage keeps the label of its page, sheet or heading. The passages are stored without vectors and the source text is dropped.
-3. **Embedding.** Later events embed up to 256 passages each, 64 at a time, and ask for nothing more 40 seconds after they began. The vectors of each request to the provider are written before the next is made, so a failed or repeated step pays for none of them again. A document is searched only when its last vector is written.
+3. **Embedding.** Later events embed up to 256 passages each, 64 at a time, and ask for nothing more 40 seconds after they began. The vectors of each request to the provider are written before the next is made, so a failed or repeated step pays for none of them again. A document is searched only when its last vector is written. Cutting and embedding are slow events: they have places of their own, and a step that finds no free place at the provider, or no budget, is put off and spends none of its attempts.
 4. **Searching.** The query is embedded outside any transaction. Inside one, two lists are read: the passages nearest by meaning (an HNSW index, read on until enough rows pass the owner's filter) and by words (PostgreSQL full text, `simple` configuration, so quotes, `or` and `-` work; at most 5,000 matches are ranked). They are fused by rank, and neighbouring passages of one document are joined (at most three).
 5. **Answering.** With no passage that holds the words or is near enough, the answer says so and no model is called. Otherwise the passages (at most 30,000 characters) go to the model, numbered and between marks with a boundary chosen at random for the request; a passage cannot close them or write a citation. The answer keeps only the citations of passages that were given, each as `[n]`, whichever way the model wrote it; what stands in code is left alone.
 6. **The page** asks for each document that is waiting or processing again after 2 seconds, then less and less often while nothing changes, never more than every 30, not while the tab is hidden, at most ten at a time and the rest in turn. A new document is asked about after 2 seconds whatever the wait had grown to, and what one look finished is announced in one sentence.
@@ -185,9 +197,10 @@ API tests are under `apps/api/tests/`: `integration/test_rag_api.py` unless anot
 | A file that is still being read | The document waits; the file's event brings it back | `integration/test_rag_ingestion.py`: `test_a_document_waits_for_a_file_that_is_being_read`, `test_a_file_that_is_read_brings_back_only_its_own_documents` |
 | A file that could not be read | `failed` with `file_unreadable`; no retry | `integration/test_rag_ingestion.py`: `test_a_document_whose_file_could_not_be_read_says_so` |
 | An event delivered twice, a step that fails halfway, a delete while embedding | Changes nothing; goes on where it stopped; ends quietly | `integration/test_rag_ingestion.py`: `test_an_event_delivered_again_changes_nothing`, `test_a_step_that_fails_goes_on_where_it_stopped`, `test_a_document_deleted_while_it_is_embedded_ends_the_chain_quietly` |
-| A day's budget used up | The document says it waits for it; one that stopped is started again by the daily job, oldest first | `integration/test_rag_ingestion.py`: `test_a_used_up_budget_is_shown_and_waited_for`, `test_the_job_tries_again_what_a_used_up_budget_stopped_oldest_first` |
-| A provider with no free place, or that limits its rate | The document only waits; a search is asked to come back (`429`) | `integration/test_rag_ingestion.py`: `test_no_free_place_only_makes_the_document_wait`; `integration/test_rag_search.py`: `test_with_no_free_place_a_search_is_asked_to_come_back` |
-| A provider that fails to the last attempt; a missing model or refused key | `failed`, with the reason, and can be tried again | `integration/test_rag_ingestion.py`: `test_after_the_last_attempt_the_document_says_why_and_can_be_tried_again`, `test_a_missing_model_or_a_refused_key_ends_at_once` |
+| A day's budget used up, or the provider's quota | The document says it waits for it, and goes on by itself after 00:00 UTC (a provider's used-up quota: after an hour), at no cost of an attempt; after three days without progress the job fails it, saying so | `integration/test_rag_ingestion.py`: `test_a_used_up_budget_is_shown_and_waited_for`, `test_a_budget_used_up_today_is_waited_out_without_anybodys_help`, `test_a_providers_used_up_quota_is_waited_out_too`, `test_a_document_that_waits_for_a_budget_for_three_days_is_given_up_and_says_why` |
+| No free place among the calls of the models | The document is put off at no cost of an attempt; a search is asked to come back (`429`) | `integration/test_rag_ingestion.py`: `test_waiting_for_a_place_costs_a_document_no_attempt`, `test_a_document_put_off_for_a_place_all_the_time_is_still_given_up_after_three_days`; `integration/test_rag_search.py`: `test_with_no_free_place_among_the_calls_of_the_models_a_person_is_asked_to_come_back` |
+| A provider that fails, or limits its rate (`429`), to the last attempt; a missing model or refused key | `failed`, with the reason, and can be tried again | `integration/test_rag_ingestion.py`: `test_after_the_last_attempt_the_document_says_why_and_can_be_tried_again`, `test_a_missing_model_or_a_refused_key_ends_at_once` |
+| A text the model will not take as too long | `failed` with `embedding_failed` at the first attempt | `integration/test_rag_ingestion.py`: `test_a_text_the_model_will_not_take_fails_the_document_at_once` |
 | Another embedding model | Old documents are counted in `waiting_for_reindex`, not mixed in, until the job | `integration/test_rag_ingestion.py`: `test_another_model_searches_its_own_documents_and_the_job_makes_the_others_anew` |
 | Nothing has happened to a document for three days | The job fails it, so that it can be tried again | `integration/test_rag_ingestion.py`: `test_a_document_nothing_has_moved_for_days_is_failed_so_that_it_can_be_tried_again` |
 | Quotes, `or`, `-`, a NUL, hidden characters in a query | Words, or refused | `integration/test_rag_search.py`: `test_quotes_and_operators_in_a_query_are_words`, `test_a_query_with_a_nul_character_is_refused`, `test_a_query_of_nothing_but_invisible_characters_is_refused` |
@@ -198,7 +211,7 @@ API tests are under `apps/api/tests/`: `integration/test_rag_api.py` unless anot
 | A number in brackets in code | Stays, and is no citation, on the server and on the page | `unit/test_rag_answering.py`: `test_brackets_in_code_of_any_kind_are_left_as_they_are`; panel: `paragraphs.test.ts`, "leaves a number in … as text" |
 | A provider that fails halfway through a document, or is very slow | What was paid for is kept; the rest is another event's | `integration/test_rag_ingestion.py`: `test_what_was_paid_for_is_kept_when_a_later_request_fails`, `test_a_run_asks_for_nothing_more_after_forty_seconds` |
 | Nothing near enough | Said so, without asking a model | `integration/test_rag_search.py`: `test_with_nothing_near_enough_no_model_is_asked` |
-| No language model | Search works; an answer says what to set | `integration/test_rag_search.py`: `test_with_no_language_model_a_search_works_and_an_answer_does_not`; panel: "names the chat model's settings when there is none, while search still works" |
+| No language model | Search works, and the page offers it alone; an answer says what to set | `integration/test_rag_search.py`: `test_with_no_language_model_a_search_works_and_an_answer_does_not`; panel: "offers the search alone and says what to set, before anything is asked", "names both models' settings when an answer is refused for one, while search still works" |
 | No embedding model | Nothing is added or searched; delete works | `test_without_an_embedding_model_it_says_what_to_set`; panel: "names the missing embedding settings, offers no asking or adding, and keeps delete" |
 | A transaction held while a model is waited for | None is | `integration/test_rag_search.py`: `test_no_transaction_is_open_while_a_model_is_waited_for` |
 | Too many at once, or too often | `429` at once | `integration/test_rag_search.py`: `test_past_its_places_a_search_or_an_answer_is_refused_at_once`; `test_a_user_searches_and_asks_so_often_a_minute`, `test_a_knowledge_base_holds_so_many_documents` |
@@ -219,9 +232,8 @@ API tests are under `apps/api/tests/`: `integration/test_rag_api.py` unless anot
 
 The column is `vector(1024)` and every model gives 1,024 numbers: a model with fewer is filled with zeros, which changes no similarity, and needs **no change at all**. Change the size to use a model's longer vectors, or to store less.
 
-1. `EMBEDDING_DIMENSIONS` in `apps/api/app/modules/llm/domain.py`. Providers that take a size are asked for it; a longer vector than it is refused.
-2. In `apps/api/app/modules/llm/module.py`, give the mock the same size: `MockEmbeddingModel(EMBEDDING_DIMENSIONS)`. Below 1,024 the mock's vectors would otherwise be refused.
-3. A new migration (never edit an applied one):
+1. `EMBEDDING_DIMENSIONS` in `apps/api/app/modules/llm/domain.py`. Providers that take a size are asked for it, the mock gives it, a longer vector is refused, and a batch holds fewer texts where the answer to a full one would be too long to read.
+2. A new migration (never edit an applied one):
 
 ```sql
 SET LOCAL search_path = pg_catalog, public, extensions;
@@ -238,8 +250,8 @@ UPDATE app.rag_documents SET embedding_model = NULL WHERE status = 'ready';
 RESET ROLE;
 ```
 
-4. Update the tests that name the size (`tests/unit/test_language_model.py`, `tests/integration/test_rag_search.py`), and run the suite.
-5. Deploy: apply the migration, then the code, and do it while nothing is being added: between the two, searches and processing fail, because vectors of two sizes cannot be compared. Then run `uv run python -m app.cli job reindex-knowledge` and `uv run python -m app.cli job drain-outbox` in `apps/api` (or wait for the schedules): the job marks at most 100 documents a run, and `drain-outbox` embeds them. Repeat until the job reports `"reindexed": 0` and a search reports `"waiting_for_reindex": 0`. Until then those documents are not searched.
+3. Change the documents that state 1,024: this page, `docs/features/llm.md`, `docs/operations.md` and LLM-14 in the specification. No test names the size: run the suite.
+4. Deploy: apply the migration, then the code, and do it while nothing is being added: between the two, searches and processing fail, because vectors of two sizes cannot be compared. Then run `uv run python -m app.cli job reindex-knowledge` and `uv run python -m app.cli job drain-outbox` in `apps/api` (or wait for the schedules): the job marks at most 100 documents a run, and `drain-outbox` embeds them. Repeat until the job reports `"reindexed": 0` and a search reports `"waiting_for_reindex": 0`. Until then those documents are not searched.
 
 PostgreSQL's HNSW index holds at most 2,000 numbers of type `vector`. For more, the column has to be `halfvec(N)` with `halfvec_ip_ops` (up to 4,000), and the casts in `adapters/repository.py` `::halfvec`. The index was made on this server; the application was not run with it.
 
@@ -267,6 +279,7 @@ What your store must promise about tenants:
 - No reading of a page again on a schedule, and no crawling.
 - No reranker, no folders or tags, and no permission finer than the workspace.
 - Each question stands alone: no conversation and no streaming.
+- A document's words can still mislead the model: what a passage says goes into the answer, true or not, and a passage written to steer the model may do so, marks and all. Show the sources, as the page does; give an answer no rights; let no tool act on one.
 - After a change of the embedding model, reindexing spends the allowance of the person who added each document.
 - On plain PostgreSQL (not Supabase), `CREATE EXTENSION vector` in the migration needs a superuser, once.
 
@@ -274,7 +287,7 @@ For a conversation about the documents, with answers that stream, use the assist
 
 ## Evidence
 
-`mocked` and `local`: the API tests against local PostgreSQL with the mock models, the page with its test tools and axe, and one look in a real browser against the mocks (`dev-docs/evidence/`). **No model provider has been asked** (`NOT RUN`), so how good the search and the answers are with a real model has never been observed. The recipe for another vector size was run on a copy of this repository: the migration, the job, `drain-outbox` and a search, on two documents.
+`mocked` and `local`: the API tests against local PostgreSQL with the mock models, the page with its test tools and axe, and one look in a real browser against the mocks (`dev-docs/evidence/`). **No model provider has been asked** (`NOT RUN`), so how good the search and the answers are with a real model has never been observed. The recipe for another vector size was run on a copy of this repository at 1,536: the migration, the job, `drain-outbox` and a search on two documents, and the tests of the models and of the knowledge base.
 
 ```bash
 cd apps/api && uv run pytest --require-db -q tests/integration/test_rag_*.py tests/unit/test_rag_*.py
