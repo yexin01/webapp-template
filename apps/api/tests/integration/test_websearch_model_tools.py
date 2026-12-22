@@ -9,7 +9,7 @@ from urllib.parse import unquote
 import pytest
 from pydantic import ValidationError
 
-from app.kernel.errors import DomainError, NotConfiguredError, RateLimitedError
+from app.kernel.errors import BudgetExceededError, DomainError, NotConfiguredError, RateLimitedError
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
@@ -81,6 +81,15 @@ def test_a_search_of_the_assistant_counts_against_the_same_limits_as_one_of_the_
     refused = h.client.post("/api/v1/websearch", json={"query": "postgres"}, headers=h.login("user_alice"))
     assert refused.status_code == 429
     with pytest.raises(RateLimitedError):
+        the_tool(h).run(h.context("user_alice"), SearchTheWeb(query="postgres"))
+
+
+def test_a_search_of_the_assistant_counts_against_the_persons_day(make_harness: Callable[..., Harness]) -> None:
+    """WEB-03: nor around their day."""
+    h = make_harness({"websearch_searches_per_user_per_day": 1})
+    the_tool(h).run(h.context("user_alice"), SearchTheWeb(query="postgres"))
+
+    with pytest.raises(BudgetExceededError):
         the_tool(h).run(h.context("user_alice"), SearchTheWeb(query="postgres"))
 
 

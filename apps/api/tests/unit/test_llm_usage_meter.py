@@ -56,7 +56,7 @@ from app.modules.llm.domain import (
     UnansweredError,
     estimated_tokens,
 )
-from app.modules.llm.service.limits import Places
+from app.modules.llm.service.limits import CallLimits, Places
 from app.modules.llm.service.usage import UsageMeter
 from tests.frozen_clock import FrozenClock
 from tests.llm_fakes import ScriptedChatModel, Step, call, calls, says
@@ -82,7 +82,7 @@ class MemoryStore:
             raise self.fail
         self.added.append((day, caller, provider, model, usage))
 
-    def tokens(self, day: date, user_id: UUID) -> tuple[int, int]:
+    def tokens(self, day: date, user_id: UUID | None) -> tuple[int, int]:
         of_day = [row for row in self.added if row[0] == day]
         mine = sum(row[4].total_tokens for row in of_day if row[1].user_id == user_id)
         return mine, sum(row[4].total_tokens for row in of_day)
@@ -902,3 +902,24 @@ class TestPlaces:
 
 def test_what_a_provider_did_not_count_is_three_characters_a_token() -> None:
     assert [estimated_tokens(n) for n in (0, 1, 3, 4, 30)] == [0, 1, 1, 2, 10]
+
+
+class NoMinute:
+    """A rate limiter that no call of the application's own work may reach."""
+
+    def hit(self, bucket: str, limit: int, seconds: int) -> None:
+        raise AssertionError(f"counted against {bucket}")
+
+
+def test_the_applications_own_work_is_held_to_everyones_day_alone() -> None:
+    store = MemoryStore()
+    own = Caller(None, None, "rag")
+    tokens = meter(store, per_user=100, overall=1_000)
+    tokens.record(own, "mock", "mock-model", Usage(500, 0))
+
+    tokens.check(own)  # no person's budget is asked, though this is far past one
+    CallLimits(rate_limiter=NoMinute(), calls_per_user_per_minute=1).enter(own)()  # type: ignore[arg-type]
+
+    tokens.record(own, "mock", "mock-model", Usage(500, 0))
+    with pytest.raises(BudgetExceededError, match="everyone"):
+        tokens.check(own)

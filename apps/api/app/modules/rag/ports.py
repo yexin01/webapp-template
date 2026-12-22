@@ -6,7 +6,7 @@ from __future__ import annotations
 import builtins
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import NamedTuple, Protocol
 from uuid import UUID
 
 from app.kernel.pagination import PageCursor
@@ -23,6 +23,14 @@ class NewDocument:
     url: str | None = None
     source_text: str | None = None
     content_hash: bytes | None = None
+
+
+class Stored(NamedTuple):
+    """A document as system work reads it."""
+
+    document: Document
+    source_text: str | None  # until it is cut into passages
+    owner_deleted: bool  # the person, or the organization, that it belongs to is marked deleted
 
 
 class KnowledgeRepository(Protocol):
@@ -74,8 +82,8 @@ class KnowledgeRepository(Protocol):
 
     # -- Ingestion and the job (app_worker) ------------------------------------------------------------------------
 
-    def load(self, document_id: UUID) -> tuple[Document, str | None] | None:
-        """The document, locked until the transaction ends, and the text it still holds."""
+    def load(self, document_id: UUID) -> Stored | None:
+        """The document, locked until the transaction ends, the text it still holds, and whether its owner is gone."""
         ...
 
     def waiting_for_file(self, file_id: UUID) -> builtins.list[Document]:

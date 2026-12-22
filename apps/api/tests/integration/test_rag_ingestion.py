@@ -446,6 +446,12 @@ def spend(h: Harness, user: str, tokens: int) -> None:
     h.container.llm.usage.record(Caller.of(h.context(user), "chat"), "mock", "mock-model", Usage(tokens, 0))
 
 
+def day_total(harness: Harness) -> int:
+    """The tokens everyone used, whoever they are counted to."""
+    [(total,)] = superuser_query(harness.database_url, "SELECT coalesce(sum(tokens), 0)::int FROM app.llm_usage_days")
+    return total
+
+
 def usage(harness: Harness) -> list[tuple[str, str | None, str, int]]:
     """Who the calls of the models are counted to: (user, organization, feature, requests)."""
     return superuser_query(
@@ -646,18 +652,155 @@ def test_a_document_put_off_for_a_place_all_the_time_is_still_given_up_after_thr
     assert embedder.embedded_passages() == []
 
 
-def test_the_job_leaves_what_nobody_can_be_charged_for(make_harness: Callable[..., Harness]) -> None:
-    old = Embedder()
-    h = make_harness(settings_overrides=JOBS, embedding_model=old)
-    document_id = added(add_text(h, "user_alice", "Handbook", "Refunds are paid within fourteen days."))
-    superuser_query(h.database_url, "UPDATE app.rag_documents SET created_by = NULL, requested_by = NULL")
+def test_a_new_model_reaches_a_document_whose_adder_has_no_account_any_more(
+    make_harness: Callable[..., Harness],
+) -> None:
+    h = make_harness(settings_overrides=JOBS, embedding_model=Embedder())
+    two_of_acme(h)
+    document_id = added(add_text(h, "user_bob", "Ours", "Refunds are paid within fourteen days.", org=ACME))
+    superuser_query(h.database_url, "DELETE FROM app.users WHERE clerk_user_id = 'user_bob'")
 
     new = Embedder("mock-embedding-2")
     h = make_harness(settings_overrides=JOBS, embedding_model=new)
+    two_of_acme(h)
+
+    assert run_job(h) == {"reindexed": 1, "failed": 0}
+    drain(h)
+    assert document(h, "user_alice", document_id, org=ACME)["status"] == "ready"
+    assert len(new.embedded_passages()) == 1
+    assert usage(h) == []  # Bob's counts went with Bob, and the job's work is nobody's own
+
+
+def test_the_job_counts_its_work_to_everyones_day_and_to_nobodys_own(make_harness: Callable[..., Harness]) -> None:
+    """Whoever added a document may have left the organization since: its new vectors are not their spending."""
+    budget = {**JOBS, "llm_tokens_per_user_per_day": 1_000}
+    h = make_harness(settings_overrides=budget, embedding_model=Embedder())
+    two_of_acme(h)
+    document_id = added(add_text(h, "user_bob", "Ours", "Refunds are paid within fourteen days.", org=ACME))
+    superuser_query(
+        h.database_url,
+        "DELETE FROM app.organization_memberships m USING app.users u WHERE u.id = m.user_id AND u.clerk_user_id = %s",
+        ("user_bob",),
+    )
+    spend(h, "user_bob", 1_000)  # nothing is left of Bob's own day
+    counted, everyones = usage(h), day_total(h)
+
+    new = Embedder("mock-embedding-2")
+    h = make_harness(settings_overrides=budget, embedding_model=new)
+    two_of_acme(h)
+    assert run_job(h) == {"reindexed": 1, "failed": 0}
+    drain(h)
+
+    assert document(h, "user_alice", document_id, org=ACME)["status"] == "ready"
+    assert usage(h) == counted
+    assert day_total(h) > everyones
+
+
+# -- A person or an organization that is marked deleted -------------------------------------------------------------
+
+DIARY = "The surgery is on Monday."
+PLAN = "Acme opens a second office."
+
+
+def mark_person(h: Harness, user: str) -> None:
+    """The mark Clerk's ``user.deleted`` leaves (identity)."""
+    superuser_query(h.database_url, "UPDATE app.users SET deleted_at = now() WHERE clerk_user_id = %s", (user,))
+
+
+def mark_organization(h: Harness, org: str) -> None:
+    """The mark Clerk's ``organization.deleted`` leaves (identity)."""
+    superuser_query(h.database_url, "UPDATE app.organizations SET deleted_at = now() WHERE clerk_org_id = %s", (org,))
+
+
+def test_a_new_model_is_sent_nothing_of_a_deleted_person_or_organization(
+    make_harness: Callable[..., Harness],
+) -> None:
+    h = make_harness(settings_overrides=JOBS, embedding_model=Embedder())
+    two_of_acme(h)
+    added(add_text(h, "user_carol", "Diary", DIARY))
+    added(add_text(h, "user_bob", "Plan", PLAN, org=ACME))
+    added(add_text(h, "user_bob", "Handbook", "Refunds are paid."))
+    mark_person(h, "user_carol")
+    mark_organization(h, ACME)
+
+    new = Embedder("mock-embedding-2")
+    h = make_harness(settings_overrides=JOBS, embedding_model=new)
+    assert run_job(h) == {"reindexed": 1, "failed": 0}
+    drain(h)
+
+    assert new.embedded_passages() == ["Refunds are paid."]
+    assert superuser_query(
+        h.database_url, "SELECT title, status, embedding_model FROM app.rag_documents ORDER BY title"
+    ) == [
+        ("Diary", "ready", "mock/mock-embedding"),
+        ("Handbook", "ready", "mock/mock-embedding-2"),
+        ("Plan", "ready", "mock/mock-embedding"),
+    ]
+
+
+def test_an_owner_deleted_as_the_job_lists_their_documents_keeps_the_vectors(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = make_harness(settings_overrides=JOBS, embedding_model=Embedder())
+    document_id = added(add_text(h, "user_carol", "Diary", DIARY))
+    new = Embedder("mock-embedding-2")
+    h = make_harness(settings_overrides=JOBS, embedding_model=new)
+    listing = PgKnowledgeRepository.of_other_models
+
+    def listed_then_marked(repository: PgKnowledgeRepository, model: str, limit: int) -> list[UUID]:
+        found_now = listing(repository, model, limit)
+        mark_person(h, "user_carol")
+        return found_now
+
+    monkeypatch.setattr(PgKnowledgeRepository, "of_other_models", listed_then_marked)
 
     assert run_job(h) == {"reindexed": 0, "failed": 0}
-    assert vectors(h, document_id) == (1, 1)  # the old vectors stay: whoever asks again can pay for new ones
-    assert new.embedded_passages() == []
+    assert vectors(h, document_id) == (1, 1)
+
+
+def test_what_an_outage_left_is_not_sent_once_its_owner_is_deleted(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    embedder.failures = {1: DependencyUnavailableError("down"), 2: DependencyUnavailableError("down")}
+    h = make_harness(settings_overrides=JOBS, embedding_model=embedder)
+    two_of_acme(h)
+    added(add_text(h, "user_carol", "Diary", DIARY))
+    added(add_text(h, "user_bob", "Plan", PLAN, org=ACME))
+    mark_person(h, "user_carol")
+    mark_organization(h, ACME)
+
+    drain(h)
+    drain(h)
+
+    assert len(embedder.batches) == 2  # the two attempts from before the marks, and none since
+    superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
+    assert run_job(h) == {"reindexed": 0, "failed": 2}  # the job still ends what is left, after its days
+
+
+def test_a_file_read_after_its_owner_was_deleted_is_not_sent(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder, file_extractor=Extractor(failures=1))
+    two_of_acme(h)
+    file_id = upload(h, "user_bob", "plan.txt", PLAN.encode(), org=ACME)  # not read yet: tried again later
+    added(add_file(h, "user_bob", file_id, org=ACME))
+    mark_organization(h, ACME)
+
+    drain(h)
+    drain(h)
+
+    assert superuser_query(h.database_url, "SELECT status FROM app.files") == [("ready",)]
+    assert superuser_query(h.database_url, "SELECT status, chunk_count FROM app.rag_documents") == [("waiting", None)]
+    assert embedder.batches == []
+
+
+def test_no_further_batch_is_sent_once_the_owner_is_deleted(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder)
+    embedder.during = lambda _: mark_person(h, "user_carol")
+
+    added(add_text(h, "user_carol", "Long", TEXT))
+    drain(h)
+
+    assert len(embedder.batches) == 1  # the request that was under way
 
 
 def stalled_waiting_file(h: Harness) -> str:

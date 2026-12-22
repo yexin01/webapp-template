@@ -79,7 +79,7 @@ class UsageStore(Protocol):
         """One call, added to the user's row and to the day's total for everyone."""
         ...
 
-    def tokens(self, day: date, user_id: UUID) -> tuple[int, int]:
+    def tokens(self, day: date, user_id: UUID | None) -> tuple[int, int]:
         """The tokens of ``day``: the user's, and everyone's."""
         ...
 

@@ -74,7 +74,7 @@ class PgUsageRepository:
         self._conn.execute(_ADD_ROW, values)
         self._conn.execute(_ADD_DAY, values)
 
-    def tokens(self, day: date, user_id: UUID) -> tuple[int, int]:
+    def tokens(self, day: date, user_id: UUID | None) -> tuple[int, int]:
         row = self._conn.execute(_TOKENS, {"day": day, "user": user_id}).fetchone()
         if row is None:  # pragma: no cover - two sums are always one row
             raise RuntimeError("The counts were not read.")
