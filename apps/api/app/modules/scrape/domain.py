@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -24,6 +25,7 @@ _WORD = re.compile(r"[^\W_]+(?:['\u2019.-][^\W_]+)*")
 _LINK_TARGET = re.compile(r"\]\([^()\s]*\)")
 # What ``cut_markdown`` reads of a line: an escape, a run of backticks, and the two ends of a link.
 _MARKS = re.compile(r"\\.|`+|\[|\]\([^()\s]*\)")
+_RUN = re.compile(r"`+")
 
 
 def count_words(markdown: str) -> int:
@@ -44,15 +46,19 @@ def cut_markdown(markdown: str, limit: int) -> str:
     end = markdown.find("\n", limit)
     line = markdown[start : None if end < 0 else end]
     room, at, link = limit - start, 0, None
+    within, beyond = _runs(line, room)
     while (mark := _MARKS.search(line, at)) and mark.start() < room:
         at = mark.end()
         if mark[0].startswith("`"):
-            closing = re.compile(rf"(?<!`){mark[0]}(?!`)").search(line, at)
-            if closing is not None:
-                if closing.end() > room:
-                    room = mark.start()
-                    break
-                at = closing.end()
+            length = len(mark[0])
+            starts = within.get(length, [])
+            following = bisect_left(starts, at)
+            # Code ends at the next run of as many backticks; with none, the mark is plain text.
+            if following < len(starts) and starts[following] + length <= room:
+                at = starts[following] + length
+            elif following < len(starts) or length in beyond:
+                room = mark.start()
+                break
         elif mark[0] == "[":
             link = mark.start()
         elif mark[0].startswith("]"):
@@ -63,6 +69,23 @@ def cut_markdown(markdown: str, limit: int) -> str:
     if link is not None and "](" in line[link:]:
         room = min(room, link)
     return markdown[: start + room]
+
+
+def _runs(line: str, room: int) -> tuple[dict[int, list[int]], set[int]]:
+    """Where the runs of backticks of ``line`` start, by their length, and the lengths of those that start at ``room``
+    or past it, where only their being there matters.
+
+    Read once: a search for the end of each piece of code would read the rest of the line again for every mark that has
+    none.
+    """
+    within: dict[int, list[int]] = {}
+    beyond: set[int] = set()
+    for run in _RUN.finditer(line):
+        if run.start() < room:
+            within.setdefault(len(run[0]), []).append(run.start())
+        else:
+            beyond.add(len(run[0]))
+    return within, beyond
 
 
 class NoPageError(InvalidRequestError):

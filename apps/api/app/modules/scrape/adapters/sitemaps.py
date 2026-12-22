@@ -23,6 +23,7 @@ _SITEMAP_ACCEPT = "application/xml,text/xml,*/*;q=0.1"
 _NAMESPACE = "http://www.sitemaps.org/schemas/sitemap/0.9"
 _MAX_ADDRESS = 2_048
 _MAX_DEPTH = 10  # a sitemap is three elements deep, and extensions a few more
+_CHECKS_PER_LOOK = 256  # addresses checked between two looks at the clock
 
 
 class SiteReader:
@@ -42,7 +43,7 @@ class SiteReader:
         if not found:
             html = start.body.decode("utf-8", errors="replace")  # only the addresses are read from it
             document = read_html(html, start.url, deadline=deadline)
-            found, more = self._own((link.url for link in document.links), host)
+            found, more = self._own((link.url for link in document.links), host, deadline)
             more = more or document.truncated
             source = PageSource.LINKS
         return SitePages(url, source, tuple(found), more)
@@ -50,7 +51,7 @@ class SiteReader:
     def _from_sitemaps(self, site: str, host: str | None, deadline: float) -> tuple[list[str], bool]:
         """The pages the sitemaps of ``site`` name, and whether there are more than were listed or read."""
         rules = self._reader.rules(site, deadline=deadline)
-        waiting = deque(self._own(rules.sitemaps or (f"{site}/sitemap.xml",), host)[0])
+        waiting = deque(self._own(rules.sitemaps or (f"{site}/sitemap.xml",), host, deadline)[0])
         seen = set(waiting)
         pages: dict[str, None] = {}
         read, more = 0, False
@@ -63,18 +64,23 @@ class SiteReader:
             except DomainError:
                 continue  # a sitemap that cannot be read names nothing
             addresses, others = _locations(_unpacked(page.body, self._reader.max_bytes))
-            own, more = self._own(addresses, host)
+            own, more = self._own(addresses, host, deadline)
             pages.update(dict.fromkeys(own))
-            for other in self._own(others, host)[0]:
+            for other in self._own(others, host, deadline)[0]:
                 if other not in seen:
                     seen.add(other)
                     waiting.append(other)
-        return list(pages)[:MAX_SITE_PAGES], more or len(pages) > MAX_SITE_PAGES
+        # Past the deadline some addresses may have been passed over, so the list is not known to be whole.
+        more = more or len(pages) > MAX_SITE_PAGES or time.monotonic() >= deadline
+        return list(pages)[:MAX_SITE_PAGES], more
 
-    def _own(self, addresses: Iterable[str], host: str | None) -> tuple[list[str], bool]:
-        """Of ``addresses``, those of web pages on ``host``, once each; and whether there are more than can be kept."""
+    def _own(self, addresses: Iterable[str], host: str | None, deadline: float) -> tuple[list[str], bool]:
+        """Of ``addresses``, those of web pages on ``host``, once each; and whether some were left out: more than can
+        be kept, or the deadline passed. A sitemap can name a hundred thousand."""
         kept: dict[str, None] = {}
-        for address in addresses:
+        for count, address in enumerate(addresses):
+            if count % _CHECKS_PER_LOOK == 0 and time.monotonic() >= deadline:
+                return list(kept), True
             try:
                 normalized = self._reader.check_url(address)
             except InvalidRequestError:

@@ -259,6 +259,12 @@ def test_no_generated_page_writes_a_link_or_an_image_of_its_own() -> None:
         ("a\\`b", 2, "a"),
         ("first `one`\nsecond `two` end", 22, "first `one`\nsecond "),
         ("short", 50, "short"),
+        # The run that ends the code starts past the cut.
+        ("see `aaaaaaaa` x", 8, "see "),
+        ("see `a``b` x", 8, "see "),
+        # Runs without an end are plain text.
+        ("a ` b `` c ``` d", 14, "a ` b `` c ```"),
+        ("\\``xx` y", 5, "\\`"),
     ],
 )
 def test_text_is_never_cut_inside_code_or_a_link(markdown: str, limit: int, kept: str) -> None:

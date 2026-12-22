@@ -86,8 +86,9 @@ _MARKUP = str.maketrans({character: f"\\{character}" for character in "\\[]<`|"}
 # before a piece of code would break it open.
 _LINE_START = re.compile(r"(?m)^(?=#{1,6}(?: |$)|>|[-+*](?: |$)|=+ *$|:?-+:? *$|[-*_]{3}|={3}|~{3})")
 _NUMBERED = re.compile(r"(?m)^(\d{1,9})([.)])(?= |$)")
-# A pipe and the backslashes before it: in a table it parts two cells unless their number is odd, in code too.
-_PIPE = re.compile(r"(\\*)\|")
+# A pipe and the backslashes before it: in a table it parts two cells unless their number is odd, in code too. A match
+# begins only where the backslashes begin: tried from each of them, a long run with no pipe would be read over and over.
+_PIPE = re.compile(r"(?<!\\)(\\*)\|")
 # Two marks that are taken out again at the end. One stands where a link begins, so that a "!" of the page's text
 # before it cannot turn it into an image; the other at both ends of a piece of code, so that two that meet are kept
 # apart: their backticks would join. ``visible`` takes control characters out of all of the page's text, so no page can
