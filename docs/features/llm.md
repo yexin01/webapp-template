@@ -219,14 +219,102 @@ It shows "12,400 of 500,000 tokens used today", a bar, when the count starts aga
 
 ## Take it elsewhere
 
-In this repository, `pnpm --silent pack:show llm --summary` lists the files to copy whole and the shared files to merge; without `--summary` it also prints the lines to merge. What the code expects of its surroundings:
+In this repository, `pnpm --silent pack:show llm --summary` lists the files to copy whole and the shared files to merge; without `--summary` it also prints the lines to merge. In any other codebase, copy the files of this list as they are, then write what the table names. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
 
-- **Errors** (`app.kernel.errors`): the classes named above. Any classes of the same names and meanings do.
-- **Counting and limits:** `Transactions` (a context manager that yields a repository inside a transaction, as the worker or as a user), a `Clock`, and a `RateLimiter` with `hit(bucket, limit, seconds)`. `LanguageModelService(model)` and `EmbeddingService(model)` work with none of them: no budget, no limits.
-- **Database:** the migration `supabase/migrations/20261222000100_llm_usage.sql` needs `app.users`, `app.organizations`, `app.ctx_user_id()` and the roles `app_api` and `app_worker`. Apply it before the code that uses it: without it every call fails, because the budget cannot be read.
-- **The rest of the composition:** `app.kernel.wiring` (`Contribution`, `pick`), `app.kernel.jobs`, `app.kernel.http` for the routes, `app.kernel.diagnostics` for the probe, `app.kernel.infrastructure.config` for the settings, and `httpx` and `pydantic`.
+```take
+files:
+  apps/api/app/__init__.py
+  apps/api/app/kernel/__init__.py
+  apps/api/app/kernel/application/__init__.py
+  apps/api/app/kernel/application/outbox.py
+  apps/api/app/kernel/application/rate_limit.py
+  apps/api/app/kernel/authorization.py
+  apps/api/app/kernel/diagnostics.py
+  apps/api/app/kernel/errors.py
+  apps/api/app/kernel/events.py
+  apps/api/app/kernel/http/__init__.py
+  apps/api/app/kernel/http/own_threads.py
+  apps/api/app/kernel/ports.py
+  apps/api/app/kernel/strict_input.py
+  apps/api/app/kernel/tenancy.py
+  apps/api/app/modules/__init__.py
+  apps/api/app/modules/llm/__init__.py
+  apps/api/app/modules/llm/adapters/__init__.py
+  apps/api/app/modules/llm/adapters/anthropic.py
+  apps/api/app/modules/llm/adapters/chat_completions.py
+  apps/api/app/modules/llm/adapters/check.py
+  apps/api/app/modules/llm/adapters/embeddings.py
+  apps/api/app/modules/llm/adapters/errors.py
+  apps/api/app/modules/llm/adapters/gemini.py
+  apps/api/app/modules/llm/adapters/http.py
+  apps/api/app/modules/llm/adapters/mistral.py
+  apps/api/app/modules/llm/adapters/mock.py
+  apps/api/app/modules/llm/adapters/openai.py
+  apps/api/app/modules/llm/adapters/openai_compatible.py
+  apps/api/app/modules/llm/adapters/translate.py
+  apps/api/app/modules/llm/adapters/usage.py
+  apps/api/app/modules/llm/api.py
+  apps/api/app/modules/llm/domain.py
+  apps/api/app/modules/llm/ports.py
+  apps/api/app/modules/llm/probe.py
+  apps/api/app/modules/llm/service/__init__.py
+  apps/api/app/modules/llm/service/check.py
+  apps/api/app/modules/llm/service/embeddings.py
+  apps/api/app/modules/llm/service/generation.py
+  apps/api/app/modules/llm/service/limits.py
+  apps/api/app/modules/llm/service/usage.py
+tests:
+  apps/api/tests/__init__.py
+  apps/api/tests/llm_fakes.py
+  apps/api/tests/llm_stubs.py
+  apps/api/tests/stub_server.py
+  apps/api/tests/unit/__init__.py
+  apps/api/tests/unit/test_chat_model_contract.py
+  apps/api/tests/unit/test_language_model.py
+  apps/api/tests/unit/test_llm_anthropic.py
+  apps/api/tests/unit/test_llm_embeddings.py
+  apps/api/tests/unit/test_llm_gemini.py
+  apps/api/tests/unit/test_llm_http.py
+  apps/api/tests/unit/test_llm_mistral.py
+  apps/api/tests/unit/test_llm_openai.py
+  apps/api/tests/unit/test_llm_openai_compatible.py
+  apps/api/tests/unit/test_llm_service.py
+  apps/api/tests/unit/test_llm_usage_meter.py
+  apps/api/tests/unit/test_own_threads.py
+packages:
+  anyio
+  httpx>=0.28,<0.29
+  psycopg[binary]>=3.3,<3.4
+  pydantic>=2.14,<3
+  pytest>=9.1,<10
+```
 
-For text generation only, leave out `adapters/embeddings.py`, `adapters/usage.py` and `service/embeddings.py`, and delete their imports and names from `adapters/__init__.py`, `service/__init__.py` and `api.py`. `module.py` builds all three, so take out of it what makes vectors (the embedding adapters and `MockEmbeddingModel`, `_EMBEDDING_ADAPTERS`, `_embedding_model`, `embedding_model`, `EmbeddingService`) and what stores the counts (`PgUsageRepository`, `UsageMeter` and `usage=meter`, `build_usage_router`, the job `prune-llm-usage`), with the fields `embeddings` and `usage` of `LLMModule` and the imports this leaves unused. Keep `service/usage.py`: `generation.py` imports it, and a `LanguageModelService` built without a meter counts nothing, so no daily budget holds either.
+`pytest tests/unit` runs these tests with no database, no key and no fixture of the template. With the files alone, `LanguageModelService(model)` and `EmbeddingService(model)` work: no budget, no limits, nothing counted.
+
+Write or adapt these:
+
+| File | What it takes from the template | What to give it |
+|---|---|---|
+| `modules/llm/settings.py` | `CoreSettings`, `AppEnv`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key or a model in `sandbox` or `live` |
+| `modules/llm/module.py` | `Kernel`, `Contribution`, `pick`, `Job` | `model = AnthropicChatModel(api_key=…, model=…, timeout_seconds=…, max_retries=…)`, `meter = UsageMeter(PgUsageRepository(pool), clock, per_user_per_day=…, global_per_day=…)`, `LanguageModelService(model, usage=meter, limiter=limiter, requests_per_user_per_minute=…)`, `EmbeddingService(…)` the same way; close each adapter at shutdown |
+| `modules/llm/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Two routers over `meter.report(ctx)` and `check.run()`, with your authentication giving a `TenantContext` and your operator check |
+| The limiter the services ask | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, or a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` |
+| The transactions the usage counts use | `adapters/usage.py` asks a psycopg pool | A pool of connections with your roles, on a database that has the migration below |
+| `supabase/migrations/20261222000100_llm_usage.sql` | `app.users`, `app.organizations`, `app.ctx_user_id()`, the roles `app_api` and `app_worker` | Your own tables of users and organizations under those names, or the same tables written against yours. Apply it before the code that uses it: without it every call fails, because the budget cannot be read |
+
+The web part, `apps/web/src/features/llm/`, uses the template's web kit: `useApi`, the state views and the generated types. Write your own panel over the two routes.
+
+Tests that stay behind, and what to test in their place:
+
+| Test | Why it stays | Test instead |
+|---|---|---|
+| `tests/unit/test_llm_adapters.py` | Builds the template's configuration and wiring | A call is tried again within its time limit, the provider's request ID is logged, and the clients are closed at shutdown |
+| `tests/unit/test_llm_settings.py` | Builds the template's configuration | Each refusal of the table's first row |
+| `tests/integration/test_llm_*.py` | The app harness and the database | A user sees their own counts alone, a budget that is used up refuses the next call, and a deleted user's call still counts for the day |
+
+For text generation only, leave out `adapters/embeddings.py`, `adapters/usage.py` and `service/embeddings.py`, their tests (`test_llm_embeddings.py`, `test_llm_usage_meter.py`), and delete their imports and names from `adapters/__init__.py`, `service/__init__.py` and `api.py`. Keep `service/usage.py`: `generation.py` imports it, and a `LanguageModelService` built without a meter counts nothing, so no daily budget holds either.
+
+Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). The counts are in a table of users and organizations: that is where the last row applies.
 
 ## How it works
 

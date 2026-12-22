@@ -36,7 +36,6 @@ WITHOUT_BLOCK = {
     "README.md": "the index of the features, not one of them",
     "recipes.md": "combines features: each recipe names the guides, whose blocks say what to take",
     "assistant.md": "not written yet",
-    "llm.md": "not written yet",
     "notifications.md": "not written yet",
     "scrape.md": "not written yet",
     "files.md": "not written yet",
@@ -172,7 +171,9 @@ def test_a_path_under_another_folder(tmp_path: Path) -> None:
 
 
 def test_a_test_that_needs_the_harness_or_the_database(tmp_path: Path) -> None:
-    conftest = "import pytest\n@pytest.fixture\ndef db():\n    pass\n@pytest.fixture(name='harness')\ndef h():\n    pass\n"
+    conftest = (
+        "import pytest\n@pytest.fixture\ndef db():\n    pass\n@pytest.fixture(name='harness')\ndef h():\n    pass\n"
+    )
     source = (
         "import pytest\n"
         "pytestmark = pytest.mark.db\n"
@@ -300,7 +301,9 @@ def test_a_web_test_brings_the_globals_it_uses(tmp_path: Path) -> None:
     """The template's test setup makes ``describe`` and ``expect`` global; another app's may not."""
     block = listed("files", "apps/api/app/__init__.py") + listed("web tests", "apps/web/src/a.test.ts")
     block += listed("web packages", "vitest@5.0.5")
-    source = 'import { it } from "vitest";\ndescribe("a", () => {\n  it("b", () => {\n    expect(1).toBe(1);\n  });\n});\n'
+    source = (
+        'import { it } from "vitest";\ndescribe("a", () => {\n  it("b", () => {\n    expect(1).toBe(1);\n  });\n});\n'
+    )
 
     assert check(tree(tmp_path, block, {"apps/web/src/a.test.ts": source}), "pack.md", {}) == [
         "apps/web/src/a.test.ts uses describe and expect without importing them from vitest"
