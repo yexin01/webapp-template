@@ -9,6 +9,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 - **PostHog** analytics <!-- pack:posthog -->
 - **Sentry** error monitoring <!-- pack:sentry -->
 - **language models** of five providers: chat with tools and structured output, embeddings, and daily token budgets <!-- pack:llm -->
+- an **assistant**: a chat that answers from what you may read, with read-only tools <!-- pack:assistant -->
 - **Web search** through Tavily, Brave or Exa <!-- pack:websearch -->
 - **Web page reading** as Markdown, without reaching your own network <!-- pack:scrape -->
 - **in-app notifications**: a bell, a list and the user's own switches <!-- pack:notifications -->
@@ -170,6 +171,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `diagnostics`: the operators' integration report and checks
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
   - `llm`: language models, embeddings and token budgets <!-- pack:llm -->
+  - `assistant`: the chat, its conversations and the tools its model may call <!-- pack:assistant -->
   - `websearch`: web search through Tavily, Brave or Exa <!-- pack:websearch -->
   - `scrape`: a web page a user names, as Markdown <!-- pack:scrape -->
   - `notifications`: what a module tells a user inside the app <!-- pack:notifications -->
