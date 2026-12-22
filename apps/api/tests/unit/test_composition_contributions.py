@@ -51,6 +51,7 @@ from app.modules.identity.module import build_identity
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ, ProjectCreated
 from app.modules.projects.module import build_projects
+from app.modules.rag.domain import KNOWLEDGE_ADD, KNOWLEDGE_DELETE, KNOWLEDGE_READ  # pack:rag
 from app.modules.scrape.domain import SCRAPE_RUN  # pack:scrape
 from app.modules.websearch.domain import WEB_SEARCH_RUN  # pack:websearch
 from app.settings import Settings
@@ -69,14 +70,18 @@ JOBS = [
     ("prune-webhook-deliveries", "30 5 * * *"),  # pack:outgoing-webhooks
     ("reconcile-billing", "0 4 * * *"),  # pack:stripe
     ("reconcile-memberships", "30 3 * * *"),
+    ("reindex-knowledge", "50 3 * * *"),  # pack:rag
     ("sweep-files", "40 3 * * *"),  # pack:files
 ]
 HANDLERS = {
     "billing.entitlement_changed": ["billing.analytics", "billing.notify_plan_change"],  # pack:stripe
     "files.file_deleted": ["files.delete_objects"],  # pack:files
+    "files.file_ready": ["rag.file_ready"],  # pack:rag
     "files.uploaded": ["files.extract"],  # pack:files
     "identity.user_deleted": ["billing.end_deleted_users_subscription"],  # pack:stripe
     "projects.created": ["projects.analytics"],
+    "rag.document_added": ["rag.cut"],  # pack:rag
+    "rag.passages_stored": ["rag.embed"],  # pack:rag
 }
 # pack:outgoing-webhooks:start
 HANDLERS["projects.created"].append("outgoing_webhooks.fan_out")
@@ -90,6 +95,8 @@ SLOW_TYPES = [
     "files.uploaded",  # pack:files
     "identity.user_deleted",  # pack:stripe
     "outgoing_webhooks.delivery_due",  # pack:outgoing-webhooks
+    "rag.document_added",  # pack:rag
+    "rag.passages_stored",  # pack:rag
 ]
 
 
@@ -380,6 +387,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "files",  # pack:files
             "projects",
             "llm",  # pack:llm
+            "rag",  # pack:rag
             "websearch",  # pack:websearch
             "scrape",  # pack:scrape
         } <= owners.keys()
@@ -640,6 +648,7 @@ BUILDERS = [
     "build_websearch",  # pack:websearch
     "build_scrape",  # pack:scrape
     "build_llm",  # pack:llm
+    "build_rag",  # pack:rag
     "build_outgoing_webhooks",  # pack:outgoing-webhooks
 ]
 
@@ -1318,6 +1327,11 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         # pack:files:end
         WEB_SEARCH_RUN,  # pack:websearch
         SCRAPE_RUN,  # pack:scrape
+        # pack:rag:start
+        KNOWLEDGE_READ,
+        KNOWLEDGE_ADD,
+        KNOWLEDGE_DELETE,
+        # pack:rag:end
     } <= registered
     assert registered == {value for _, value in _domain_members() if isinstance(value, Permission)}
     assert UNREGISTERED not in registered

@@ -32,6 +32,7 @@ from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET
 from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
 from app.modules.mcp.settings import McpSettings, mcp_problems  # pack:mcp
+from app.modules.rag.settings import RagSettings, rag_reservations  # pack:rag
 from app.modules.scrape.settings import ScrapeSettings, scrape_problems, scrape_reservations  # pack:scrape
 from app.modules.websearch.settings import (  # pack:websearch
     WebSearchSettings,  # pack:websearch
@@ -58,6 +59,7 @@ class Settings(
     EmailSettings,  # pack:resend
     FilesSettings,  # pack:files
     LLMSettings,  # pack:llm
+    RagSettings,  # pack:rag
     WebSearchSettings,  # pack:websearch
     ScrapeSettings,  # pack:scrape
     AssistantSettings,  # pack:assistant
@@ -100,6 +102,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *identity_reservations(s),
         *email_reservations(s),  # pack:resend
         *files_reservations(s),  # pack:files
+        *rag_reservations(s),  # pack:rag
         *websearch_reservations(s),  # pack:websearch
         *scrape_reservations(s),  # pack:scrape
         *assistant_reservations(s),  # pack:assistant

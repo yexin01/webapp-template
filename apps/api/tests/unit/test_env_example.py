@@ -44,6 +44,7 @@ PACKS = (
     "files",  # pack:files
     "websearch",  # pack:websearch
     "scrape",  # pack:scrape
+    "rag",  # pack:rag
     "mcp",  # pack:mcp
     "assistant",  # pack:assistant
     "outgoing-webhooks",  # pack:outgoing-webhooks

@@ -82,6 +82,7 @@ _ENV_PREFIXES = (
     "FILES_",  # pack:files
     "MCP_",  # pack:mcp
     "SCRAPE_",  # pack:scrape
+    "RAG_",  # pack:rag
     "OUTGOING_WEBHOOKS_",  # pack:outgoing-webhooks
 )
 

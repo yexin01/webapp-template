@@ -34,6 +34,11 @@ EXEMPT: dict[tuple[str, str], str] = {}
 # pack:files:start
 EXEMPT[("files", "read")] = "the download route is a POST because it makes an address: reading is what it takes"
 # pack:files:end
+# pack:rag:start
+EXEMPT[("rag", "read")] = (
+    "search and answer are POSTs because a query is content, not an address: reading is what it takes"
+)
+# pack:rag:end
 
 
 def write_verbs(application: Any) -> dict[str, dict[str, list[str]]]:

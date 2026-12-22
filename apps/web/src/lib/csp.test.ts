@@ -256,6 +256,20 @@ describe("content security policy", () => {
     });
   });
 
+  // pack:files:start
+  // The one source the files pack adds: the store's origin, where the browser sends a file's bytes (FILE-02,
+  // T-31). It joins connect-src and nothing else.
+  it("adds the file store's origin to connect-src alone", () => {
+    const input = { clerkPublishableKey: key, isDev: false };
+    const plain = policy(buildContentSecurityPolicy(input));
+    const csp = buildContentSecurityPolicy({ ...input, filesOrigin: "https://bucket.example.com" });
+    expect(policy(csp)).toEqual({
+      ...plain,
+      "connect-src": [...(plain["connect-src"] ?? []), "https://bucket.example.com"],
+    });
+  });
+  // pack:files:end
+
   // SEC-02: a violation is reported to the API's endpoint (POST /api/v1/csp-reports), which the /api/v1 rewrite
   // reaches on the page's own origin. report-to names the endpoint that the Reporting-Endpoints header declares;
   // report-uri is for browsers without the Reporting API (those with it ignore report-uri when report-to is there).

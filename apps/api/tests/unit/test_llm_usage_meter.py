@@ -4,6 +4,7 @@ against a store kept in memory. The SQL, the roles and the route are in tests/in
 from __future__ import annotations
 
 import gc
+import json
 import logging
 import math
 from collections.abc import Iterator, Sequence
@@ -45,6 +46,7 @@ from app.modules.llm.api import (
     Usage,
 )
 from app.modules.llm.domain import (
+    EMBEDDING_DIMENSIONS,
     ChatResult,
     Counted,
     EmbeddingPurpose,
@@ -471,6 +473,76 @@ class TestWhatAStreamHadUsed:
         assert store.usages == [Usage(5000, 300, 1000)]
 
 
+def streamed(adapter: type[Any], *chunks: bytes) -> tuple[list[Any], Exception, list[Usage]]:
+    """What reading a stream of ``chunks`` passed on and raised, and what was counted."""
+    store = MemoryStore()
+    passed: list[Any] = []
+    with provider_stub(Reply(chunks=list(chunks))) as stub:
+        model = adapter(base_url=stub.url, **OPTIONS)
+        try:
+            for event in LanguageModelService(model, usage=meter(store), monotonic=still).stream(CALLER, HELLO):
+                passed.append(event)
+        except DomainError as error:
+            return passed, error, store.usages
+    raise AssertionError("the stream was read to its end")
+
+
+def _openai_failed(code: str, **said: Any) -> bytes:
+    response = {"status": "failed", "error": {"code": code, "message": "no"}, **said}
+    return sse({"type": "response.failed", "response": response}, "response.failed")
+
+
+class TestARefusalInsideAStream:
+    """A stream can end in a refusal that a status would have said before it (LLM-15). With no word passed on and no
+    figure of usage said, the provider did not run the request, and nothing is counted, as for a whole answer."""
+
+    @pytest.mark.parametrize("code", ["rate_limit_exceeded", "insufficient_quota", "context_length_exceeded"])
+    def test_openais_failed_response_counts_nothing(self, code: str) -> None:
+        created = sse({"type": "response.created", "response": {"status": "in_progress"}}, "response.created")
+        _, error, usages = streamed(OpenAIProvider, created, _openai_failed(code))
+        assert not isinstance(error, UnansweredError)
+        assert usages == []
+
+    def test_anthropics_error_event_counts_nothing(self) -> None:
+        refused = _anthropic("error", error={"type": "rate_limit_error", "message": "no"})
+        _, error, usages = streamed(AnthropicProvider, refused)
+        assert not isinstance(error, UnansweredError)
+        assert usages == []
+
+    @pytest.mark.parametrize("framed", [True, False], ids=["an event", "lines of their own"])
+    def test_geminis_error_counts_nothing(self, framed: bool) -> None:
+        refused = {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "message": "no"}}
+        _, error, usages = streamed(GeminiProvider, sse(refused) if framed else json.dumps(refused, indent=2).encode())
+        assert not isinstance(error, UnansweredError)
+        assert usages == []
+
+    @pytest.mark.parametrize("adapter", [OpenAICompatibleProvider, MistralProvider])
+    def test_the_error_chunk_of_a_chat_completion_counts_nothing(self, adapter: type[Any]) -> None:
+        _, error, usages = streamed(adapter, sse({"error": {"type": "rate_limit_error", "message": "no"}}))
+        assert not isinstance(error, UnansweredError)
+        assert usages == []
+
+    def test_after_a_word_of_the_answer_it_is_counted(self) -> None:
+        word = sse({"type": "response.output_text.delta", "delta": "Hello"}, "response.output_text.delta")
+        passed, _, usages = streamed(OpenAIProvider, word, _openai_failed("rate_limit_exceeded"))
+        assert passed == [TextDelta("Hello")]
+        assert usages == [Usage(estimated_tokens(30), estimated_tokens(5))]
+
+    def test_after_the_provider_said_what_it_used_it_is_counted(self) -> None:
+        _, _, usages = streamed(OpenAIProvider, _openai_failed("insufficient_quota", usage=SPENT))
+        assert usages == [Usage(1000, 800)]
+        started = STARTS[0][1][0]  # Anthropic says the input before the first word
+        refused = _anthropic("error", error={"type": "rate_limit_error", "message": "no"})
+        _, _, usages = streamed(AnthropicProvider, started, refused)
+        assert usages == [Usage(5000, 1, 1000)]
+
+    def test_a_failure_that_is_no_refusal_is_counted_without_either(self) -> None:
+        overloaded = _anthropic("error", error={"type": "overloaded_error", "message": "no"})
+        _, error, usages = streamed(AnthropicProvider, overloaded)
+        assert isinstance(error, UnansweredError)
+        assert usages == [Usage(estimated_tokens(30))]
+
+
 class Stopwatch:
     """``time.monotonic`` as a test sets it."""
 
@@ -668,17 +740,18 @@ class Vectors(MockEmbeddingModel):
 
 
 class TestEmbeddingVectors:
-    def test_every_vector_has_1024_numbers_and_length_1(self) -> None:
+    def test_every_vector_has_the_spaces_numbers_and_length_1(self) -> None:
         [vector] = EmbeddingService(Vectors([3.0, 4.0])).embed_documents(CALLER, ["a"])
-        assert len(vector) == 1024
+        assert len(vector) == EMBEDDING_DIMENSIONS
         assert vector[:2] == (0.6, 0.8)
         assert set(vector[2:]) == {0.0}
         assert math.isclose(math.hypot(*vector), 1.0)
 
     def test_a_longer_one_is_refused_and_the_model_named(self) -> None:
         store = MemoryStore()
-        service = EmbeddingService(Vectors([1.0] * 1025), usage=meter(store))
-        with pytest.raises(ProviderRejectedError, match="scripted/vectors-1 returns 1025"):
+        longer = EMBEDDING_DIMENSIONS + 1
+        service = EmbeddingService(Vectors([1.0] * longer), usage=meter(store))
+        with pytest.raises(ProviderRejectedError, match=f"scripted/vectors-1 returns {longer}"):
             service.embed_query(CALLER, "a")
         assert store.usages == [Usage(1)]  # it ran and is billed all the same
 
@@ -687,8 +760,8 @@ class TestEmbeddingVectors:
         with pytest.raises(DependencyUnavailableError):
             EmbeddingService(Vectors(vector)).embed_query(CALLER, "a")
 
-    def test_the_space_has_1024_dimensions_whatever_the_model_returns(self) -> None:
-        assert EmbeddingService(MockEmbeddingModel(64)).dimensions == 1024
+    def test_the_space_has_its_dimensions_whatever_the_model_returns(self) -> None:
+        assert EmbeddingService(MockEmbeddingModel(64)).dimensions == EMBEDDING_DIMENSIONS
 
 
 class TestEmbeddingCalls:

@@ -1,0 +1,307 @@
+"""Ingestion (RAG-03, RAG-06): a document is cut into passages, the passages are stored without vectors, and then
+embedded a few batches at a time, each step an event of its own. What was paid for is never paid again: a step that
+fails, is delivered again or runs out of budget leaves the vectors already written, and the next attempt goes on from
+there. A document is searched only once the last vector is written.
+
+Every handler may run twice and late. A document's ``step`` says which event of its chain is current: what an older
+one finds is left alone, and so is a document that has been deleted."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta
+from uuid import UUID
+
+from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, NotConfiguredError, RateLimitedError
+from app.kernel.events import Delivered, PutOffError, RetryLaterError
+from app.kernel.ports import Clock, Transactions, Tx
+from app.modules.files.api import FileReady, FileService
+from app.modules.llm.api import Caller, ContextTooLongError, EmbeddingService
+from app.modules.rag.domain import (
+    MAX_CHUNKS,
+    Document,
+    DocumentAdded,
+    DocumentCode,
+    DocumentSource,
+    DocumentStatus,
+    PassagesStored,
+    content_hash,
+    split_into_passages,
+)
+from app.modules.rag.ports import KnowledgeRepository
+
+logger = logging.getLogger(__name__)
+
+FEATURE = "rag"  # what the calls of the models are counted under (LLM-15)
+EMBED_BATCH = 64  # passages per call of the embedding model
+BATCHES_PER_STEP = 4  # per event, so that no handler runs for long
+# No request is made after this long. The pass after a response may start the handler 60 s after it, and a request is
+# waited for up to LLM_ANSWER_TIMEOUT_SECONDS (120 s by default): together within the 300 s a function has (ARCH-15).
+_RUN_TIME = timedelta(seconds=40)
+_GIVE_UP_AFTER_HOURS = 72  # the files module fails a stalled extraction after two days
+_PER_RUN = 100
+_CUTTABLE = frozenset({DocumentStatus.WAITING, DocumentStatus.PROCESSING})
+_EMBEDDABLE = frozenset({DocumentStatus.PROCESSING})
+
+
+class Ingestion:
+    def __init__(
+        self,
+        tx: Transactions[KnowledgeRepository],
+        files: FileService,
+        embeddings: EmbeddingService,
+        *,
+        clock: Clock,
+        outbox_max_attempts: int,
+    ) -> None:
+        self._tx = tx
+        self._files = files
+        self._embeddings = embeddings
+        self._clock = clock
+        self._max_attempts = outbox_max_attempts
+
+    # -- Cutting -------------------------------------------------------------------------------------------------
+
+    def cut(self, delivered: Delivered[DocumentAdded]) -> None:
+        """Outbox handler: cut the document into passages and store them; embedding them is the next event's. One whose
+        passages are stored already (tried again) goes straight on to the vectors it lacks."""
+        event = delivered.event
+        with self._tx.as_system() as t:
+            found = t.repo.load(event.document_id)
+            if found is None:
+                return  # deleted
+            document, source_text = found
+            if document.step != event.step or document.status not in _CUTTABLE:
+                return
+            if document.chunk_count is not None:
+                t.record(PassagesStored(document_id=document.id, step=t.repo.advance(document.id)))
+                return
+        self._attempt(
+            delivered,
+            document.id,
+            document.step,
+            lambda: self._cut(document, source_text),
+            broken=DocumentCode.PROCESSING_FAILED,
+        )
+
+    def _cut(self, document: Document, source_text: str | None) -> None:
+        if document.source is DocumentSource.FILE and document.file_id is not None:
+            text = self._files.read_text(document.file_id)
+            if text is None:
+                return  # still being read: FileReady brings this back, and the job gives up after days
+            if (text.org_id, text.owner_user_id) != (document.org_id, document.owner_user_id):
+                logger.error("rag_file_of_another_owner", extra={"document_id": str(document.id)})
+                self._fail(document.id, document.step, DocumentCode.PROCESSING_FAILED)
+                return
+            parts = [(part.label, part.text) for part in text.parts]
+        else:
+            parts = [("", source_text or "")]
+        model = self._embeddings.model
+        if model is None:
+            raise NotConfiguredError("No embedding model is configured.")
+        chunks = split_into_passages(parts)
+        if not chunks or len(chunks) > MAX_CHUNKS:
+            code = DocumentCode.TOO_LARGE if chunks else DocumentCode.NO_TEXT
+            self._fail(document.id, document.step, code)
+            return
+        with self._tx.as_system() as t:
+            current = self._current(t, document.id, document.step, _CUTTABLE)
+            if current is None or current.chunk_count is not None:
+                return
+            if not t.repo.store_passages(document.id, chunks, content_hash=content_hash(parts), model=model):
+                t.repo.fail(document.id, DocumentCode.DUPLICATE)
+                return
+            # A step further, so that this event delivered again starts no second chain.
+            t.record(PassagesStored(document_id=document.id, step=t.repo.advance(document.id)))
+
+    # -- Embedding -----------------------------------------------------------------------------------------------
+
+    def embed(self, delivered: Delivered[PassagesStored]) -> None:
+        """Outbox handler: embed some of the passages that have no vector, and record an event for the rest."""
+        event = delivered.event
+        self._attempt(
+            delivered,
+            event.document_id,
+            event.step,
+            lambda: self._embed(event.document_id, event.step),
+            broken=DocumentCode.EMBEDDING_FAILED,
+        )
+
+    def _embed(self, document_id: UUID, step: int) -> None:
+        started = self._clock.now()
+        model = self._embeddings.model
+        if model is None:
+            raise NotConfiguredError("No embedding model is configured.")
+        with self._tx.as_system() as t:
+            document = self._current(t, document_id, step, _EMBEDDABLE)
+            if document is None:
+                return
+            if document.embedding_model != model:
+                # The model changed halfway: vectors of two models cannot stand in one document. Start over.
+                t.record(PassagesStored(document_id=document_id, step=t.repo.restart_vectors(document_id, model)))
+                return
+            batch = t.repo.pending(document_id, EMBED_BATCH)
+        user_id = document.requested_by or document.created_by
+        if batch and user_id is None:
+            self._fail(document_id, step, DocumentCode.PROCESSING_FAILED)  # nobody to count it to: try it again
+            return
+        parts = () if user_id is None else self._vectors(Caller(user_id, document.org_id, FEATURE), document_id, batch)
+        for part in parts:
+            with self._tx.as_system() as t:
+                if self._current(t, document_id, step, _EMBEDDABLE) is None:
+                    return  # deleted, failed or tried again while the provider was called: ask it for nothing more
+                t.repo.write_vectors(document_id, part)
+                if not t.repo.pending(document_id, 1):
+                    t.repo.finish(document_id)
+                    return
+                if self._clock.now() - started >= _RUN_TIME:  # the rest is the next event's
+                    t.record(PassagesStored(document_id=document_id, step=t.repo.advance(document_id)))
+                    return
+        with self._tx.as_system() as t:
+            if self._current(t, document_id, step, _EMBEDDABLE) is None:
+                return
+            if t.repo.pending(document_id, 1):
+                t.record(PassagesStored(document_id=document_id, step=t.repo.advance(document_id)))
+            else:
+                t.repo.finish(document_id)
+
+    def _vectors(
+        self, caller: Caller, document_id: UUID, batch: list[tuple[int, str]]
+    ) -> Iterator[list[tuple[int, tuple[float, ...]]]]:
+        """The vectors of passages that have none, with their positions, one request to the provider at a time: for
+        ``batch`` and as many batches after it as a run takes. The provider is called outside any transaction, and only
+        when the next part is asked for."""
+        for number in range(1, BATCHES_PER_STEP + 1):
+            done = 0
+            for vectors in self._embeddings.embed_in_batches(caller, [text for _, text in batch]):
+                here = batch[done : done + len(vectors)]
+                done += len(vectors)
+                yield [(position, vector) for (position, _), vector in zip(here, vectors, strict=True)]
+            if number < BATCHES_PER_STEP:
+                with self._tx.as_system() as t:
+                    batch = t.repo.pending(document_id, EMBED_BATCH)
+                if not batch:
+                    return
+
+    # -- Files ---------------------------------------------------------------------------------------------------
+
+    def file_ready(self, delivered: Delivered[FileReady]) -> None:
+        """Outbox handler: a file's text is stored, so the documents made of it can be cut."""
+        with self._tx.as_system() as t:
+            for document in t.repo.waiting_for_file(delivered.event.file_id):
+                t.record(DocumentAdded(document_id=document.id, step=document.step))
+
+    # -- The job -------------------------------------------------------------------------------------------------
+
+    def reindex(self) -> dict[str, int]:
+        """Embed again the documents whose vectors another model made, and fail those that have waited or been
+        processed for days without progress, so that they can be tried again. A document whose cost nobody can be
+        charged is left as it is."""
+        counts = {"reindexed": 0, "failed": 0}
+        if (model := self._embeddings.model) is not None:
+            with self._tx.as_system() as t:
+                stale = t.repo.of_other_models(model, _PER_RUN)
+            for document_id in stale:
+                with self._tx.as_system() as t:  # one document a transaction: it can hold thousands of passages
+                    found = t.repo.load(document_id)
+                    if (
+                        found is None
+                        or found[0].status is not DocumentStatus.READY
+                        or found[0].embedding_model == model
+                    ):
+                        continue
+                    t.record(PassagesStored(document_id=document_id, step=t.repo.restart_vectors(document_id, model)))
+                    counts["reindexed"] += 1
+        counts["failed"] = self._give_up()
+        return counts
+
+    def _give_up(self) -> int:
+        with self._tx.as_system() as t:
+            stalled = t.repo.unchanged_for(_GIVE_UP_AFTER_HOURS, _PER_RUN)
+        failed = 0
+        for document in stalled:
+            code = document.code or DocumentCode.PROCESSING_FAILED  # one that waited for a budget says so
+            if (
+                document.status is DocumentStatus.WAITING
+                and document.file_id is not None
+                and self._files.read_text(document.file_id) is None  # outside our transaction
+            ):
+                code = DocumentCode.FILE_UNREADABLE
+            with self._tx.as_system() as t:
+                found = t.repo.load(document.id)  # locked
+                if found is None or found[0].updated_at != document.updated_at:
+                    continue  # it moved, or went, while this looked
+                t.repo.fail(document.id, code)
+                failed += 1
+        return failed
+
+    # -- When a step does not succeed ----------------------------------------------------------------------------
+
+    def _attempt(
+        self,
+        delivered: Delivered[DocumentAdded] | Delivered[PassagesStored],
+        document_id: UUID,
+        step: int,
+        work: Callable[[], None],
+        *,
+        broken: DocumentCode,
+    ) -> None:
+        """Run one step of the chain. No place free among the calls of the models, or a budget used up, means that
+        nothing was asked: the event is put off until the error says, and costs no attempt. What another system did not
+        do (the provider is down) is retried with the outbox's backoff and reported as a warning; a missing model or a
+        refused key ends the chain at once, as does a text the model will not take, since it would be refused again; any
+        other failure is an error that the outbox retries. The last attempt ends the chain, and the document says why
+        and can be tried again."""
+        last = delivered.attempts >= self._max_attempts
+        try:
+            work()
+        except RateLimitedError as error:
+            if isinstance(error, BudgetExceededError):  # a day's, or the provider's quota: the document says so
+                self._note(document_id, step, DocumentCode.BUDGET_EXCEEDED)
+            raise PutOffError("no place or budget", until=self._after(error.retry_after_seconds)) from error
+        except DependencyUnavailableError as error:
+            if last:
+                self._fail(document_id, step, DocumentCode.EMBEDDING_FAILED)
+                return
+            raise RetryLaterError("the embedding provider did not answer") from error
+        except ContextTooLongError as error:  # over LLM_MAX_INPUT_CHARACTERS, or the provider's own limit
+            logger.warning(
+                "rag_text_refused", extra={"document_id": str(document_id), "error_type": type(error).__name__}
+            )
+            self._fail(document_id, step, broken)
+        except NotConfiguredError as error:  # a refused key too (ProviderRejectedError)
+            logger.error(
+                "rag_ingestion_not_configured",
+                extra={"document_id": str(document_id), "error_type": type(error).__name__},
+            )
+            self._fail(document_id, step, DocumentCode.NOT_CONFIGURED)
+        except Exception as error:
+            if not last:
+                raise
+            logger.error(
+                "rag_ingestion_gave_up", extra={"document_id": str(document_id), "error_type": type(error).__name__}
+            )
+            self._fail(document_id, step, broken)
+
+    def _after(self, seconds: int) -> datetime:
+        return self._clock.now() + timedelta(seconds=seconds)
+
+    def _current(
+        self, t: Tx[KnowledgeRepository], document_id: UUID, step: int, statuses: frozenset[DocumentStatus]
+    ) -> Document | None:
+        """The document, locked, when the event that brought the handler here is still its current one."""
+        found = t.repo.load(document_id)
+        if found is None or found[0].step != step or found[0].status not in statuses:
+            return None
+        return found[0]
+
+    def _fail(self, document_id: UUID, step: int, code: DocumentCode) -> None:
+        with self._tx.as_system() as t:
+            if self._current(t, document_id, step, _CUTTABLE) is not None:
+                t.repo.fail(document_id, code)
+
+    def _note(self, document_id: UUID, step: int, code: DocumentCode) -> None:
+        with self._tx.as_system() as t:
+            if self._current(t, document_id, step, _EMBEDDABLE) is not None:
+                t.repo.note(document_id, code)

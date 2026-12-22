@@ -261,6 +261,75 @@ describe("web server configuration (ENV-03)", () => {
   });
   // pack:stripe:end
 
+  // pack:files:start
+  describe("NEXT_PUBLIC_FILES_ORIGIN", () => {
+    const remote = { ...base, FILES_MODE: "sandbox" };
+    const NOT_AN_ORIGIN =
+      "NEXT_PUBLIC_FILES_ORIGIN must be an origin (scheme, host, optional port; no path or credentials)";
+
+    it.each([
+      "bucket.example.com",
+      "ftp://bucket.example.com",
+      "https://bucket.example.com/files",
+      "https://bucket.example.com?canary=1",
+      "https://user:CANARY@bucket.example.com",
+      // What would widen the policy that the origin joins.
+      "https://*.example.com",
+      "https://bucket.example.com; script-src *",
+      "https://bucket.example.com https://elsewhere.example.com",
+    ])("refuses %s, which is no origin", (value) => {
+      expect(problems({ ...remote, NEXT_PUBLIC_FILES_ORIGIN: value })).toEqual([NOT_AN_ORIGIN]);
+    });
+
+    it.each(["http://bucket.example.com", "http://10.0.0.2:9000", "http://localhost.example.com"])(
+      "refuses %s: plain http off this machine",
+      (value) => {
+        expect(problems({ ...remote, NEXT_PUBLIC_FILES_ORIGIN: value })).toEqual([
+          "NEXT_PUBLIC_FILES_ORIGIN must use https (http is accepted for a store on this machine only)",
+        ]);
+      },
+    );
+
+    it.each([
+      ["https://account.r2.cloudflarestorage.com", "https://account.r2.cloudflarestorage.com"],
+      ["HTTPS://Bucket.Example.com:443/", "https://bucket.example.com"],
+      ["http://localhost:9000", "http://localhost:9000"],
+      ["http://127.0.0.1:9000", "http://127.0.0.1:9000"],
+      ["http://[::1]:9000", "http://[::1]:9000"],
+    ])("accepts %s", (value, origin) => {
+      expect(loadServerEnv({ ...remote, NEXT_PUBLIC_FILES_ORIGIN: value }, serving).filesOrigin).toBe(origin);
+    });
+
+    it.each(["sandbox", "live"])("is required when FILES_MODE is %s", (mode) => {
+      expect(problems({ ...base, FILES_MODE: mode })).toEqual([
+        "NEXT_PUBLIC_FILES_ORIGIN is required when FILES_MODE is sandbox or live",
+      ]);
+    });
+
+    it.each([undefined, "mock", "disabled"])("is left out of the policy when FILES_MODE is %s", (mode) => {
+      const env = { ...base, FILES_MODE: mode, NEXT_PUBLIC_FILES_ORIGIN: "https://bucket.example.com" };
+      expect(loadServerEnv(env, serving).filesOrigin).toBeNull();
+      expect(problems({ ...base, FILES_MODE: mode })).toEqual([]);
+    });
+
+    // In mock the browser sends a file through the app's /api/v1 rewrite, whose body limit next.config.ts raises.
+    it.each([undefined, "mock"])("knows that uploads go through the app when FILES_MODE is %s", (mode) => {
+      expect(loadServerEnv({ ...base, FILES_MODE: mode }, serving).filesThroughApp).toBe(true);
+    });
+
+    it.each(["sandbox", "live", "disabled"])("knows that none do when FILES_MODE is %s", (mode) => {
+      const env = { ...base, FILES_MODE: mode, NEXT_PUBLIC_FILES_ORIGIN: "https://bucket.example.com" };
+      expect(loadServerEnv(env, serving).filesThroughApp).toBe(false);
+    });
+
+    it("is read with FILES_MODE from the repository .env, without the store's keys", () => {
+      expect(isWebVariable("FILES_MODE")).toBe(true);
+      expect(isWebVariable("NEXT_PUBLIC_FILES_ORIGIN")).toBe(true);
+      expect(isWebVariable("FILES_S3_SECRET_ACCESS_KEY")).toBe(false);
+    });
+  });
+  // pack:files:end
+
   it("treats an empty value as unset", () => {
     expect(
       loadServerEnv(

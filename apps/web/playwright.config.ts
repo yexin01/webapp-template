@@ -87,6 +87,7 @@ export default defineConfig({
             WEBSEARCH_MODE: "mock", // pack:websearch
             SCRAPE_MODE: "mock", // pack:scrape
             EMAIL_MODE: "mock", // pack:resend
+            FILES_MODE: "mock", // pack:files
             OUTGOING_WEBHOOKS_MODE: "mock", // pack:outgoing-webhooks
             ANALYTICS_MODE: "disabled", // pack:posthog
             ERROR_REPORTING_MODE: "disabled", // pack:sentry
@@ -108,6 +109,7 @@ export default defineConfig({
           ? { APP_BASE_URL: webOrigin, CLERK_AUTHORIZED_PARTIES: webOrigin }
           : {
               APP_ENV: "test",
+              FILES_MODE: "mock", // pack:files
               ANALYTICS_MODE: "disabled", // pack:posthog
               ERROR_REPORTING_MODE: "disabled", // pack:sentry
               NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: placeholderKey,

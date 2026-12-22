@@ -26,6 +26,7 @@ for (const path of [
   "/scrape", // pack:scrape
   "/webhooks", // pack:outgoing-webhooks
   "/integrations",
+  "/files", // pack:files
 ]) {
   test(`protected page ${path} redirects signed-out visitors to sign-in`, async ({ request, baseURL }) => {
     const response = await request.get(path, { maxRedirects: 0, headers: { Accept: "application/json" } });

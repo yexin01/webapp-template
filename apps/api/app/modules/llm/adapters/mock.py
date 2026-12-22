@@ -2,8 +2,11 @@
 
 ``MockChatModel`` answers so that a feature built on the model can be used and tested end to end on the first run: it
 calls a tool the user's words name, reports what a tool returned, fills in an output schema, and otherwise says what
-it was asked. ``MockEmbeddingModel`` puts texts that share words near each other, so that a search over its vectors
-finds what a reader would expect.
+it was asked: of a long text the last paragraph, and where the system prompt shows a citation as ``[1]`` its answer
+cites ``[1]``, so that a page built on citations shows one without a key.
+
+``MockEmbeddingModel`` puts texts that share words near each other, so that a search over its vectors finds what a
+reader would expect.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from typing import Any
 from app.kernel.errors import DependencyUnavailableError
 from app.modules.llm.adapters.errors import UNAVAILABLE_WORDS
 from app.modules.llm.domain import (
+    EMBEDDING_DIMENSIONS,
     ChatEvent,
     ChatRequest,
     ChatResult,
@@ -42,6 +46,7 @@ _URL = re.compile(r"https?://[^\s<>\"')\]]+")
 # Words of a tool's name that say nothing about its subject.
 _COMMON = frozenset({"a", "an", "and", "current", "find", "get", "list", "my", "of", "read", "run", "the", "your"})
 _QUOTE = 300  # characters of the user's text an answer repeats
+_BLANK_LINES = re.compile(r"\n\s*\n")  # what ends a paragraph
 _REPORT = 600  # characters of a tool's result an answer repeats
 _CHUNK = 24  # characters of a streamed answer per event
 
@@ -101,8 +106,13 @@ class MockChatModel:
             call = _tool_call(asked, request.tools, required=request.tool_choice is ToolChoice.REQUIRED)
             if call is not None:
                 return Message(Role.ASSISTANT, (call,))
-        quoted = asked if len(asked) <= _QUOTE else asked[:_QUOTE] + "…"
-        return _said(f"This is the mock model: LLM_MODE is mock, so no provider was called. You wrote: {quoted}")
+        quoted = asked
+        if len(asked) > _QUOTE:  # a long text mostly ends with its question, after what the question is about
+            paragraph = _BLANK_LINES.split(asked.strip())[-1]
+            quoted = paragraph if len(paragraph) <= _QUOTE else paragraph[:_QUOTE] + "…"
+        cited = " [1]" if "[1]" in (request.system or "") else ""  # a prompt that shows a citation asks for them
+        said = f"You wrote: {quoted}{cited}"
+        return _said(f"This is the mock model: LLM_MODE is mock, so no provider was called. {said}")
 
 
 def _said(text: str) -> Message:
@@ -215,7 +225,7 @@ class MockEmbeddingModel:
     max_batch_texts = 256
     max_batch_characters = 1_000_000
 
-    def __init__(self, dimensions: int = 1024) -> None:
+    def __init__(self, dimensions: int = EMBEDDING_DIMENSIONS) -> None:
         self.dimensions = dimensions
 
     def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings:
