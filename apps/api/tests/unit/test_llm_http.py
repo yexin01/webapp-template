@@ -10,7 +10,7 @@ import json
 import logging
 import socket
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from email.utils import formatdate
 from types import SimpleNamespace
@@ -47,6 +47,7 @@ from app.modules.llm.domain import (
     TextDelta,
     ToolCall,
     ToolResult,
+    UnansweredError,
 )
 from tests.llm_stubs import (
     KEY,
@@ -467,6 +468,39 @@ def unsupported(parameter: str, message: str = "") -> Reply:
 def dripped(start: bytes, end: bytes) -> list[bytes | float]:
     """A body of eight pauses, each short enough for one read, and two seconds together."""
     return [start, *[piece for _ in range(8) for piece in (0.25, b" ")], end]
+
+
+def held_back(seconds: float, reply: Reply) -> Callable[[Recorded], Reply]:
+    """``reply`` once ``seconds`` have passed: not even its status has arrived until then."""
+
+    def answer(_: Recorded) -> Reply:
+        time.sleep(seconds)
+        return reply
+
+    return answer
+
+
+class TestALostAnswer:
+    """A call that was sent and whose answer did not come may have run and be billed: it is an ``UnansweredError``,
+    which is what has it counted (LLM-15). The superclass, which callers see, would not be."""
+
+    @pytest.mark.parametrize("stream", [False, True], ids=["complete", "stream"])
+    @pytest.mark.parametrize("dialect", [OPENAI, ANTHROPIC, COMPATIBLE], ids=lambda dialect: dialect.name)
+    @pytest.mark.parametrize("loss", ["nothing comes", "it breaks off", "it stalls"])
+    def test_it_is_unanswered_and_not_sent_again(self, dialect: Dialect, loss: str, stream: bool) -> None:
+        answer = Answer(text="Hello there")
+        whole = dialect.reply(answer, stream=stream)
+        first = dialect.events(answer)[0] if stream else b'{"id": '
+        reply = {
+            "nothing comes": held_back(1.0, whole),
+            "it breaks off": Reply(chunks=[first], truncated=True) if stream else replace(whole, truncated=True),
+            "it stalls": Reply(chunks=[first, 1.0]),
+        }[loss]
+        with provider_stub(reply) as stub:
+            model = dialect.model(stub.url, answer_timeout_seconds=0.4)
+            with pytest.raises(UnansweredError):
+                list(model.stream(HELLO)) if stream else model.complete(HELLO)
+            assert len(stub.requests) == 1
 
 
 class TestTheDeadline:
