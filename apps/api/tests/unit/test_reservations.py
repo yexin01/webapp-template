@@ -32,6 +32,7 @@ DEFAULT_RESERVATIONS = {
     "DATABASE_WORKER_POOL_MAX_SIZE": 3 - 1,  # pack:stripe
     "EMAIL_MAX_CONCURRENT_SENDS": 0,  # pack:resend
     "LLM_MAX_CONCURRENT_CHECKS": 4,  # pack:llm
+    "ASSISTANT_MAX_CONCURRENT_RUNS": 0,  # pack:assistant
 }
 
 

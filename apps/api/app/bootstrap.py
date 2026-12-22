@@ -62,6 +62,7 @@ from app.kernel.model_tools import ModelTool, validate_model_tools  # pack:assis
 from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
+from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
@@ -153,6 +154,15 @@ class Container:
 
     # pack:mcp:end
     # pack:assistant:start
+    @cached_property
+    def assistant(self) -> AssistantModule:
+        """Built from the modules, like the diagnostics: the assistant's model calls the tools their contributions
+        offer, besides its own. It is no field, so its own contribution is not among theirs; ``contributions()``
+        adds it."""
+        return build_assistant(
+            self.settings, self.kernel, self.identity.auth, self.llm.language_model, self.model_tools
+        )
+
     def model_tools(self) -> list[ModelTool]:
         """The tools the modules offer to the assistant, in the order of their contributions."""
         return [tool for contribution in self.module_contributions() for tool in contribution.model_tools]
@@ -163,6 +173,7 @@ class Container:
             *self.module_contributions(),
             self.diagnostics.contribution,
             self.mcp.contribution,  # pack:mcp
+            self.assistant.contribution,  # pack:assistant
         ]
 
     def close(self) -> None:
@@ -393,7 +404,9 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
             jobs.register(job)
         for subscription in contribution.subscriptions:
             handlers.subscribe(subscription.event, subscription.name, subscription.handler)
-    validate_model_tools(container.model_tools())  # pack:assistant
+    # pack:assistant:start
+    validate_model_tools([*container.model_tools(), *container.assistant.contribution.model_tools])
+    # pack:assistant:end
     # Read now, so that a permission no module registers stops startup rather than reach a request (TEN-02).
     if unregistered := _unregistered_permissions(container.contributions()):
         raise ValueError(

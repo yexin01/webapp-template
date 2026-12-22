@@ -57,6 +57,7 @@ def test_the_application_composes_several_settings_classes() -> None:
         "IdentitySettings",
         "BillingSettings",  # pack:stripe
         "LLMSettings",  # pack:llm
+        "AssistantSettings",  # pack:assistant
         "DiagnosticsSettings",
     } <= bases
 

@@ -39,6 +39,7 @@ const templates = path.join(import.meta.dirname, "templates", "module");
 
 const RESERVED = new Set([
   "api", "app", "audit", "diagnostics", "events", "identity", "jobs", "kernel", "modules",
+  "assistant", // pack:assistant
   "billing", // pack:stripe
   "llm", // pack:llm
   "notifications", // pack:notifications
@@ -281,9 +282,11 @@ const files = {
   [`${api}/service.py`]: template("api/service.py.tmpl"),
   [`${api}/adapters.py`]: template("api/adapters.py.tmpl"),
   [`${api}/routes.py`]: template("api/routes.py.tmpl"),
+  [`${api}/tools.py`]: template("api/tools.py.tmpl"), // pack:assistant
   [`${api}/module.py`]: template("api/module.py.tmpl"),
   [`supabase/migrations/${stamp}_${name}.sql`]: template("migration.sql.tmpl"),
   [`apps/api/tests/integration/test_${name}.py`]: template("test_module.py.tmpl"),
+  [`apps/api/tests/integration/test_${name}_model_tools.py`]: template("test_model_tools.py.tmpl"), // pack:assistant
   [`${feature}/index.ts`]: template("web/index.ts.tmpl"),
   [`${feature}/${tokens.__path__}-panel.tsx`]: template("web/panel.tsx.tmpl"),
   [`${feature}/${tokens.__path__}-panel.test.tsx`]: template("web/panel.test.tsx.tmpl"),
