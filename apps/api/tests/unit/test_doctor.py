@@ -604,6 +604,7 @@ def test_the_types_requests_record_are_the_declared_ones_but_the_worker_only_typ
         "identity",
         "billing",  # pack:stripe
         "files",  # pack:files
+        "rag",  # pack:rag
     }
     requests = doctor.request_event_types()
     assert requests == {t: m for t, m in declared.items() if t not in doctor.WORKER_EVENT_TYPES}
