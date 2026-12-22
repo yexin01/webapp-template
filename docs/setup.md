@@ -402,7 +402,7 @@ Transactional email, optional. The template sends no product email of its own: t
 Optional. With `LLM_MODE=mock`, the default, `/knowledge` adds, searches and answers with models that run inside the API and need no key ([features/rag.md](features/rag.md)).
 
 1. It needs PostgreSQL with `vector` 0.8 or later. The migrations install it where they may: the local database and Supabase have it. On plain PostgreSQL, a superuser runs `CREATE EXTENSION vector` once, before the migrations.
-2. For real search, set up an embedding model, and for real answers a language model, as [the guide](features/rag.md#settings) lists them. Every document's text and every question then go to that provider.
+2. For real search, set up an embedding model, and for real answers a language model, as [the guide](features/rag.md#settings) lists them. Every document's text, with its title, and every question then go to that provider.
 3. A document is processed after the request that adds it, and a step that fails is tried again by the job `drain-outbox`, once a day as shipped. Schedule it more often if your plan allows ([operations.md](operations.md#scheduled-jobs)).
 4. Check: open `/knowledge`, add a text, wait until it says Ready, and search for a word of it.
 

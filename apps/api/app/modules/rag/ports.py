@@ -95,8 +95,8 @@ class KnowledgeRepository(Protocol):
         another document of the owner holds the same content."""
         ...
 
-    def pending(self, document_id: UUID, limit: int) -> builtins.list[tuple[int, str]]:
-        """The first passages without a vector: (position, text)."""
+    def pending(self, document_id: UUID, limit: int) -> builtins.list[tuple[int, str, str]]:
+        """The first passages without a vector: (position, label, text)."""
         ...
 
     def write_vectors(self, document_id: UUID, vectors: Sequence[tuple[int, Sequence[float]]]) -> None:

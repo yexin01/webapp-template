@@ -20,6 +20,7 @@ from app.modules.rag.domain.chunking import (
     SHORT_PART_CHARACTERS,
     Chunk,
     content_hash,
+    embedded_text,
     split_into_passages,
 )
 from app.modules.rag.domain.model import (
@@ -106,6 +107,7 @@ __all__ = [
     "asked",
     "clean_query",
     "content_hash",
+    "embedded_text",
     "fused",
     "keep_citations",
     "may_delete",

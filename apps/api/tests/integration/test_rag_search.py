@@ -17,7 +17,7 @@ from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import DECLINED, NOTHING_FOUND
 from tests.conftest import Harness, superuser_query
 from tests.llm_fakes import ScriptedChatModel, says
-from tests.rag_helpers import Embedder, add_text, added, ask, found, search
+from tests.rag_helpers import Embedder, add_file, add_text, added, ask, found, passages, search, upload
 
 pytestmark = pytest.mark.db
 
@@ -102,6 +102,99 @@ def test_passages_next_to_each_other_come_as_one(h: Harness) -> None:
     assert len(passages) == 1  # two passages next to each other, joined without repeating their overlap
     assert passages[0]["text"].count("Sentence 40 is about") == 1
     assert passages[0]["document_id"] == document_id
+
+
+# -- What a passage is about ----------------------------------------------------------------------------------------
+
+# One template for three clients: only the number of days differs, so that each is a document of its own.
+CONTRACT = "Either party may end this agreement with {days} days of notice of termination."
+CLIENTS = (("Contoso", 30), ("Fabrikam", 60), ("Initech", 90))
+
+
+def titles_that_hold(harness: Harness, words: str) -> list[str]:
+    """The titles of the passages the search by words would find, from the column it looks in."""
+    rows = superuser_query(
+        harness.database_url,
+        "SELECT DISTINCT d.title FROM app.rag_chunks c JOIN app.rag_documents d ON d.id = c.document_id "
+        "WHERE c.search @@ websearch_to_tsquery('simple', %s) ORDER BY 1",
+        (words,),
+    )
+    return [title for (title,) in rows]
+
+
+def test_documents_that_differ_in_their_titles_alone_are_told_apart(make_harness: Callable[..., Harness]) -> None:
+    h = make_harness(chat_model=ScriptedChatModel(says("Thirty days [1].")))
+    for name, days in CLIENTS:
+        added(add_text(h, "user_alice", f"Services agreement {name}", CONTRACT.format(days=days)))
+
+    def first(query: str) -> str:
+        return search(h, "user_alice", query).json()["passages"][0]["title"]
+
+    assert first("Contoso") == "Services agreement Contoso"
+    assert first("Fabrikam notice of termination") == "Services agreement Fabrikam"
+    assert titles_that_hold(h, "Initech") == ["Services agreement Initech"]
+    assert ask(h, "user_alice", "Contoso").json()["found"] is True  # a title is enough to be asked about
+
+
+def test_a_word_of_a_heading_finds_the_later_passages_of_its_section(harness: Harness) -> None:
+    body = " ".join(f"Sentence {n} is about the sixteen weeks." for n in range(1, 150))
+    text = f"## Parental leave\n\n{body}\n\n## Travel\n\nBook the train where it takes under six hours."
+    added(add_text(harness, "user_alice", "Handbook", text))
+
+    matched = superuser_query(
+        harness.database_url,
+        "SELECT position FROM app.rag_chunks WHERE search @@ websearch_to_tsquery('simple', 'parental') ORDER BY 1",
+    )
+    section = superuser_query(
+        harness.database_url, "SELECT position FROM app.rag_chunks WHERE label = 'Parental leave' ORDER BY 1"
+    )
+
+    assert len(section) >= 3
+    assert matched == section  # and not only the passage that holds the heading itself
+
+
+@pytest.mark.parametrize(
+    ("title", "words"),
+    [
+        ("Fabrikam-contract_2026.pdf", "Fabrikam"),
+        ("Fabrikam-contract_2026.pdf", "contract"),
+        ("Fabrikam-contract_2026.pdf", "Fabrikam-contract_2026.pdf"),
+        ("quarterly_report.xlsx", "report"),
+        ("minutes.2026.docx", "minutes"),
+        ("Soci\u00e9t\u00e9_G\u00e9n\u00e9rale (\u00e9t\u00e9).docx", "g\u00e9n\u00e9rale"),
+        ("\u5f20\u4f1f\u5408\u540c-\u7ec8\u7248.pdf", "\u5f20\u4f1f\u5408\u540c"),
+        ("Minutes of the board", "board"),
+    ],
+    ids=["hyphen", "underscore", "whole name", "report", "dot", "accents", "chinese", "plain title"],
+)
+def test_the_words_of_a_title_find_its_passages(harness: Harness, title: str, words: str) -> None:
+    added(add_text(harness, "user_alice", title, "Nothing of the name stands in here."))
+
+    assert titles_that_hold(harness, words) == [title]
+
+
+def test_a_files_name_finds_its_passages(harness: Harness) -> None:
+    file_id = upload(harness, "user_alice", "Fabrikam-contract_2026.txt", b"Payment is due monthly.")
+    added(add_file(harness, "user_alice", file_id))
+
+    assert titles_that_hold(harness, "Fabrikam") == ["Fabrikam-contract_2026.txt"]
+    assert found(harness, "user_alice", "Fabrikam") == ["Payment is due monthly."]
+
+
+def test_a_passage_is_embedded_under_what_it_is_about_and_stored_as_it_is(
+    make_harness: Callable[..., Harness],
+) -> None:
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder)
+    leave = "## Leave\n\nSixteen weeks are paid."
+
+    handbook = added(add_text(h, "user_alice", "Handbook", leave))
+    added(add_text(h, "user_alice", "Money", REFUNDS))
+
+    assert embedder.embedded_passages() == [f"Handbook (Leave)\n\n{leave}", f"Money\n\n{REFUNDS}"]
+    assert [text for _, text, _ in passages(h, handbook)] == [leave]
+    assert found(h, "user_alice", "refunds")[0] == REFUNDS
+    assert embedder.batches[-1][1] == ["refunds"]  # a question is embedded as it is written
 
 
 # -- A filter that leaves the index few rows ------------------------------------------------------------------------

@@ -294,15 +294,15 @@ class PgKnowledgeRepository:
             )
         return True
 
-    def pending(self, document_id: UUID, limit: int) -> builtins.list[tuple[int, str]]:
+    def pending(self, document_id: UUID, limit: int) -> builtins.list[tuple[int, str, str]]:
         rows = self._rows(
             """
-            SELECT position, text FROM app.rag_chunks WHERE document_id = %s AND embedding IS NULL
+            SELECT position, label, text FROM app.rag_chunks WHERE document_id = %s AND embedding IS NULL
             ORDER BY position LIMIT %s
             """,
             (document_id, limit),
         )
-        return [(row["position"], row["text"]) for row in rows]
+        return [(row["position"], row["label"], row["text"]) for row in rows]
 
     def write_vectors(self, document_id: UUID, vectors: Sequence[tuple[int, Sequence[float]]]) -> None:
         self._conn.execute(_VECTOR_SETTINGS)

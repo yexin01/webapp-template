@@ -36,6 +36,7 @@ from app.modules.rag.domain import (
     DocumentStatus,
     PassagesStored,
     content_hash,
+    embedded_text,
     split_into_passages,
 )
 from app.modules.rag.ports import KnowledgeRepository, Stored
@@ -163,7 +164,7 @@ class Ingestion:
         if batch and user_id is None and not reindex:
             self._fail(document_id, step, DocumentCode.PROCESSING_FAILED)  # nobody to count it to: try it again
             return
-        for part in self._vectors(Caller(user_id, document.org_id, FEATURE), document_id, batch):
+        for part in self._vectors(Caller(user_id, document.org_id, FEATURE), document, batch):
             with self._tx.as_system() as t:
                 if (current := self._current(t, document_id, step, _EMBEDDABLE)) is None:
                     return  # deleted, failed or tried again while the provider was called: ask it for nothing more
@@ -186,20 +187,21 @@ class Ingestion:
         t.record(PassagesStored(document_id=document_id, step=t.repo.advance(document_id), reindex=reindex))
 
     def _vectors(
-        self, caller: Caller, document_id: UUID, batch: list[tuple[int, str]]
+        self, caller: Caller, document: Document, batch: list[tuple[int, str, str]]
     ) -> Iterator[list[tuple[int, tuple[float, ...]]]]:
         """The vectors of passages that have none, with their positions, one request to the provider at a time: for
-        ``batch`` and as many batches after it as a run takes. The provider is called outside any transaction, and only
-        when the next part is asked for."""
+        ``batch`` and as many batches after it as a run takes. Each passage is sent under the line of what it is about.
+        The provider is called outside any transaction, and only when the next part is asked for."""
         for number in range(1, BATCHES_PER_STEP + 1):
             done = 0
-            for vectors in self._embeddings.embed_in_batches(caller, [text for _, text in batch]):
+            texts = [embedded_text(document.title, label, text) for _, label, text in batch]
+            for vectors in self._embeddings.embed_in_batches(caller, texts):
                 here = batch[done : done + len(vectors)]
                 done += len(vectors)
-                yield [(position, vector) for (position, _), vector in zip(here, vectors, strict=True)]
+                yield [(position, vector) for (position, _, _), vector in zip(here, vectors, strict=True)]
             if number < BATCHES_PER_STEP:
                 with self._tx.as_system() as t:
-                    batch = t.repo.pending(document_id, EMBED_BATCH)
+                    batch = t.repo.pending(document.id, EMBED_BATCH)
                 if not batch:
                     return
 

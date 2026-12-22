@@ -696,6 +696,23 @@ def test_the_job_counts_its_work_to_everyones_day_and_to_nobodys_own(make_harnes
     assert day_total(h) > everyones
 
 
+def test_a_document_embedded_again_for_another_model_is_sent_as_it_was(
+    make_harness: Callable[..., Harness],
+) -> None:
+    old = Embedder()
+    h = make_harness(settings_overrides=JOBS, embedding_model=old)
+    added(add_text(h, "user_alice", "Handbook", f"## Leave\n\n{TEXT}"))
+
+    new = Embedder("mock-embedding-2")
+    h = make_harness(settings_overrides=JOBS, embedding_model=new)
+    assert run_job(h) == {"reindexed": 1, "failed": 0}
+    drain(h)
+
+    assert len(new.embedded_passages()) >= 10
+    assert new.embedded_passages() == old.embedded_passages()
+    assert all(text.startswith("Handbook (Leave)\n\n") for text in new.embedded_passages())
+
+
 # -- A person or an organization that is marked deleted -------------------------------------------------------------
 
 DIARY = "The surgery is on Monday."
@@ -728,7 +745,7 @@ def test_a_new_model_is_sent_nothing_of_a_deleted_person_or_organization(
     assert run_job(h) == {"reindexed": 1, "failed": 0}
     drain(h)
 
-    assert new.embedded_passages() == ["Refunds are paid."]
+    assert new.embedded_passages() == ["Handbook\n\nRefunds are paid."]
     assert superuser_query(
         h.database_url, "SELECT title, status, embedding_model FROM app.rag_documents ORDER BY title"
     ) == [

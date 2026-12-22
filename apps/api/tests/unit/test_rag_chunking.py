@@ -16,6 +16,7 @@ from app.modules.rag.domain import (
     OVERLAP_CHARACTERS,
     Chunk,
     content_hash,
+    embedded_text,
     split_into_passages,
 )
 
@@ -231,3 +232,10 @@ def test_cutting_a_megabyte_takes_no_longer_than_its_length(piece: str) -> None:
     for chunk in chunks:
         assert chunk.text.strip()  # the embedding service refuses an empty text
         assert len(chunk.text) <= CHUNK_CHARACTERS
+
+
+def test_a_passage_is_embedded_under_one_line_of_what_it_is_about() -> None:
+    assert embedded_text("Handbook", "", "Text.") == "Handbook\n\nText."
+    assert embedded_text("Handbook", "Page 2", "Text.") == "Handbook (Page 2)\n\nText."
+    line, blank, text = embedded_text("T" * 200, "L" * 200, "one\ntwo").split("\n", 2)
+    assert (len(line), blank, text) == (200, "", "one\ntwo")  # the line is bounded, the text is not touched
