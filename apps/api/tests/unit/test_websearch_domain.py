@@ -195,7 +195,7 @@ class TestAddresses:
 
     def test_a_result_cannot_be_made_with_a_bad_address(self) -> None:
         """WEB-04: an adapter cannot pass one on by building a result itself."""
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="needs an http"):
             SearchResult(title="t", url="javascript:alert(1)", snippet="", site="", published_at=None)
 
     @pytest.mark.parametrize(
@@ -242,9 +242,9 @@ class TestText:
 
     def test_it_is_cut_at_the_limit(self) -> None:
         """WEB-04: bounded length, 300 characters of title and 1,000 of snippet."""
-        assert MAX_TITLE_LENGTH == 300 and MAX_SNIPPET_LENGTH == 1_000
+        assert (MAX_TITLE_LENGTH, MAX_SNIPPET_LENGTH) == (300, 1_000)
         cut = plain_text("x" * 500, 300)
-        assert len(cut) == 300 and cut.endswith("\u2026")
+        assert (len(cut), cut[-1]) == (300, "\u2026")
         assert plain_text("x" * 300, 300) == "x" * 300
         kept = result("https://example.com", title="t" * 500, snippet="s" * 5000)
         assert (len(kept.title), len(kept.snippet)) == (300, 1_000)

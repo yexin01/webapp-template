@@ -45,4 +45,5 @@ class TavilySearch(HttpSearchEngine):
         if search.exclude_domains:
             body["exclude_domains"] = list(search.exclude_domains)
         answer = self._fetch("POST", "/search", body=body)
-        return self._results(answer.get("results"), snippet=lambda item: item.get("content"), published="published_date")
+        results = answer.get("results")
+        return self._results(results, snippet=lambda item: item.get("content"), published="published_date")

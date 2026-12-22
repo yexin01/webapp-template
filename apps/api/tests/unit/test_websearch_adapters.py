@@ -287,7 +287,6 @@ class TestBrave:
         assert answering("brave", handler, sleep=slept.append).search(WebSearch(query="x")) == ()
         assert slept == [2.0]
 
-
     @pytest.mark.parametrize(
         "body",
         [{"web": []}, {"web": "none"}, {"web": {"results": None}}],
@@ -435,9 +434,7 @@ class TestCalls:
     def test_a_redirect_is_not_followed(self) -> None:
         """A redirect would send the query, and for some providers the key, somewhere else."""
         with stub_server(lambda _r: (200, {})) as elsewhere:
-            raised, calls = fails(
-                "brave", lambda: httpx.Response(302, headers={"location": f"{elsewhere.url}/stolen"})
-            )
+            raised, calls = fails("brave", lambda: httpx.Response(302, headers={"location": f"{elsewhere.url}/stolen"}))
         assert (type(raised), calls, elsewhere.requests) == (ProviderRejectedError, 1, [])
 
     @pytest.mark.parametrize("status", [200, 429])
@@ -557,6 +554,7 @@ def test_neither_the_key_nor_the_query_reaches_a_log_or_an_error(
         shown = "".join(traceback.format_exception(exc)) + str(exc) + repr(exc)
     written = log_output() + shown + repr(WebSearch(query=QUERY))
     if outcome != "success":
-        assert shown and "websearch_request_failed" in written
+        assert shown
+        assert "websearch_request_failed" in written
     for secret in ("CANARY", "rare", "neighbour", KEY, "search.invalid/res"):
         assert secret not in written, f"{secret} was written for {provider}, {outcome}"

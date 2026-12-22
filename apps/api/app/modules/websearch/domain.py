@@ -6,6 +6,7 @@ no credentials, and its title and snippet become plain text of bounded length. S
 
 from __future__ import annotations
 
+import contextlib
 import html
 import re
 import unicodedata
@@ -268,10 +269,9 @@ def plain_text(value: object, limit: int) -> str:
     if cut:
         text = _CUT_TAG.sub("", text)
     text = _INLINE_TAG.sub("", _BLOCK_TAG.sub(" ", text))
-    try:
+    # An entity with a number of thousands of digits, which Python refuses to read, stays as text.
+    with contextlib.suppress(ValueError):
         text = html.unescape(text)
-    except ValueError:  # an entity with a number of thousands of digits, which Python refuses to read
-        pass
     text = " ".join(_visible(text).split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
 

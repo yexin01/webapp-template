@@ -88,7 +88,7 @@ def _parsed(content: bytes) -> Any:
         return None
 
 
-class _Unreadable(Exception):
+class _UnreadableError(Exception):
     """An answer that is not read: compressed although asked not to be, or larger than any search's."""
 
 
@@ -137,7 +137,7 @@ class HttpSearchEngine:
         while True:
             try:
                 status, headers, content = self._send(method, path, params, body, deadline)
-            except _Unreadable as exc:
+            except _UnreadableError as exc:
                 self._failed(reason=str(exc))
                 raise DependencyUnavailableError(UNAVAILABLE) from None
             except httpx.HTTPError as exc:
@@ -166,12 +166,12 @@ class HttpSearchEngine:
         left = max(deadline - time.monotonic(), 0.001)
         with self._client.stream(method, path, params=params, json=body, timeout=left) as response:
             if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
-                raise _Unreadable("answer_compressed")
+                raise _UnreadableError("answer_compressed")
             content = bytearray()
             for chunk in response.iter_raw():
                 content += chunk
                 if len(content) > MAX_RESPONSE_BYTES:
-                    raise _Unreadable("answer_too_large")
+                    raise _UnreadableError("answer_too_large")
                 if time.monotonic() > deadline:
                     raise httpx.ReadTimeout("the answer took too long")
             return response.status_code, response.headers, bytes(content)
