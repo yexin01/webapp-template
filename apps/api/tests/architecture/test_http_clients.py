@@ -35,6 +35,10 @@ CLIENTS: dict[str, str] = {
     "app/modules/scrape/adapters/firecrawl.py": "api.firecrawl.dev, written in the code",  # pack:scrape
     "app/modules/websearch/adapters/http.py": "api.search.brave.com, api.tavily.com or api.exa.ai, written in the code",  # pack:websearch
 }
+# A file that builds a PublicHttp of the product, by its path from ROOT: one each, with its user agent alone.
+PUBLIC_CLIENTS: dict[str, int] = {}
+PUBLIC_CLIENTS["app/modules/outgoing_webhooks/module.py"] = 1  # pack:outgoing-webhooks
+PUBLIC_CLIENTS["app/modules/scrape/module.py"] = 1  # pack:scrape
 
 # What opens a connection, or is a connection waiting to be opened.
 BUILDERS = frozenset(
@@ -214,7 +218,7 @@ def test_the_product_builds_the_public_client_with_nothing_but_its_user_agent() 
     uses = {path: public_client_uses(text) for path, text in sources().items()}
 
     assert {path: wrong for path, (_, wrong) in uses.items() if wrong} == {}
-    assert sum(built for built, _ in uses.values()) == 1  # pack:scrape
+    assert {path: built for path, (built, _) in uses.items() if built} == PUBLIC_CLIENTS
 
 
 @pytest.mark.parametrize(
