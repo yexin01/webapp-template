@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -222,6 +223,22 @@ def test_a_document_whose_text_is_nothing_anyone_sees_says_so(harness: Harness) 
 
     failed = document(harness, "user_alice", document_id)
     assert (failed["status"], failed["code"], failed["passage_count"]) == ("failed", "no_text", None)
+
+
+def test_a_file_deleted_while_it_is_added_is_not_found(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    file_id = upload(harness, "user_alice", "a.txt", b"Alpha words here.")
+    files = harness.container.files.service
+    get = files.get
+
+    def get_then_delete(*args: Any) -> Any:
+        file = get(*args)
+        superuser_query(harness.database_url, "DELETE FROM app.files WHERE id = %s", (file_id,))
+        return file
+
+    monkeypatch.setattr(files, "get", get_then_delete)
+
+    assert add_file(harness, "user_alice", file_id).status_code == 404
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.rag_documents") == [(0,)]
 
 
 def test_deleting_the_file_deletes_its_document(harness: Harness) -> None:

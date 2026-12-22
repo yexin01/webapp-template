@@ -34,7 +34,8 @@ class KnowledgeRepository(Protocol):
     def count(self, ctx: TenantContext) -> int: ...
 
     def insert(self, ctx: TenantContext, document: NewDocument) -> Document | None:
-        """The new document, or None when its content or its file is one the knowledge base already holds."""
+        """The new document, or None when its content or its file is one the knowledge base already holds, or its file
+        has been deleted meanwhile."""
         ...
 
     def by_content(self, ctx: TenantContext, content_hash: bytes) -> Document | None: ...

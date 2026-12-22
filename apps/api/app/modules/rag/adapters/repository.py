@@ -99,28 +99,34 @@ class PgKnowledgeRepository:
 
     def insert(self, ctx: TenantContext, document: NewDocument) -> Document | None:
         org_id, owner_user_id = owner_columns(ctx)
-        rows = self._rows(
-            f"""
+        query = f"""
             INSERT INTO app.rag_documents (org_id, owner_user_id, created_by, requested_by, source, file_id, url,
                                            title, source_text, status, content_hash)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT DO NOTHING
             RETURNING {_COLUMNS}
-            """,  # noqa: S608 - column list is a constant
-            (
-                org_id,
-                owner_user_id,
-                ctx.user_id,
-                ctx.user_id,
-                document.source.value,
-                document.file_id,
-                document.url,
-                document.title,
-                document.source_text,
-                document.status.value,
-                document.content_hash,
-            ),
+            """  # noqa: S608 - column list is a constant
+        values = (
+            org_id,
+            owner_user_id,
+            ctx.user_id,
+            ctx.user_id,
+            document.source.value,
+            document.file_id,
+            document.url,
+            document.title,
+            document.source_text,
+            document.status.value,
+            document.content_hash,
         )
+        try:
+            with self._conn.transaction():  # a savepoint: a refused insert leaves the transaction usable
+                rows = self._rows(query, values)
+        except (psycopg.errors.ForeignKeyViolation, psycopg.errors.InsufficientPrivilege):
+            # A file deleted since it was looked at: the policy or the foreign key no longer finds it.
+            if document.file_id is None:
+                raise
+            return None
         return _document(rows[0]) if rows else None
 
     def by_content(self, ctx: TenantContext, content_hash: bytes) -> Document | None:
