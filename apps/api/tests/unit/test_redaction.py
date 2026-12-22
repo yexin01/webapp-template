@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from app.kernel.infrastructure.observability import JsonFormatter
+from app.kernel.infrastructure.observability import JsonFormatter, configure_logging
 from app.kernel.infrastructure.redaction import MAX_TEXT_LENGTH, REDACTED, TRUNCATED, redact, redact_text
 from app.kernel.infrastructure.sentry import scrub_breadcrumb, scrub_event  # pack:sentry
 from app.kernel.request_context import request_id_var
@@ -438,6 +438,24 @@ class TestLogLinesRedactEveryValue:
         """The control: redaction changes what is secret, not what is printed."""
         line = json.loads(self.line(error=ValueError("no such project")))
         assert line["error"] == "no such project"
+
+
+class TestThirdPartyRequestLogs:
+    """OBS-02, WEB-05: the HTTP libraries name the URL or the host of each request, so they write warnings only, at
+    every log level. The adapters' own tests take this for granted, as an app that copies them has to."""
+
+    def test_the_http_libraries_write_warnings_only_even_at_debug(self) -> None:
+        loggers = [logging.getLogger(name) for name in (None, "httpx", "httpcore")]
+        before = [(logger, logger.level, logger.handlers[:]) for logger in loggers]
+        try:
+            for library in loggers[1:]:
+                library.setLevel(logging.NOTSET)  # as it is before the app has configured anything
+            configure_logging("DEBUG")
+            assert [library.getEffectiveLevel() for library in loggers[1:]] == [logging.WARNING, logging.WARNING]
+        finally:
+            for logger, level, handlers in before:
+                logger.setLevel(level)
+                logger.handlers[:] = handlers
 
 
 class TestRequestIdInLogLines:

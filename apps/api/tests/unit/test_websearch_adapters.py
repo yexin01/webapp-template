@@ -7,9 +7,7 @@ providers really answer is taken from their documentation (docs/limitations.md).
 
 from __future__ import annotations
 
-import io
 import logging
-import sys
 import traceback
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
@@ -26,7 +24,6 @@ from app.kernel.errors import (
     InvalidRequestError,
     ProviderRejectedError,
 )
-from app.kernel.infrastructure.observability import configure_logging
 from app.modules.websearch.adapters import BraveSearch, ExaSearch, MockSearch, TavilySearch
 from app.modules.websearch.adapters import http as adapter_http
 from app.modules.websearch.domain import Freshness, WebSearch
@@ -556,22 +553,16 @@ class TestMock:
 
 
 @pytest.fixture
-def log_output(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[], str]]:
-    """What the API writes with its logging configured at DEBUG, as an operator chasing a problem would have it."""
-    root = logging.getLogger()
-    handlers, level = root.handlers[:], root.level
-    others = {name: logging.getLogger(name).level for name in ("httpx", "httpcore")}
-    written = io.StringIO()
-    with monkeypatch.context() as patch:
-        patch.setattr(sys, "stdout", written)  # the API's handler writes to stdout
-        configure_logging("DEBUG")
-    try:
-        yield written.getvalue
-    finally:
-        root.handlers[:] = handlers
-        root.setLevel(level)
-        for name, previous in others.items():
-            logging.getLogger(name).setLevel(previous)
+def log_output(caplog: pytest.LogCaptureFixture) -> Callable[[], str]:
+    """Everything that is logged at DEBUG, as an operator chasing a problem would have it, but for httpx and httpcore:
+    their lines name the host of each request, so an app sets both to WARNING, as this one does when it configures its
+    logging (tests/unit/test_redaction.py)."""
+    for library in ("httpx", "httpcore"):
+        caplog.set_level(logging.WARNING, logger=library)
+    caplog.set_level(logging.DEBUG)  # last: the level of the capture itself is the one that was set last
+    formatter = logging.Formatter()
+    # The message with its traceback, and every field a log call added.
+    return lambda: "".join(f"{formatter.format(record)} {vars(record)}\n" for record in caplog.records)
 
 
 @pytest.mark.parametrize("provider", ENGINES)
@@ -599,5 +590,5 @@ def test_neither_the_key_nor_the_query_reaches_a_log_or_an_error(
     if outcome != "success":
         assert shown
         assert "websearch_request_failed" in written
-    for secret in ("CANARY", "rare", "neighbour", KEY, "search.invalid/res"):
+    for secret in ("CANARY", "rare", "neighbour", KEY, "search.invalid"):  # the host alone: each path differs
         assert secret not in written, f"{secret} was written for {provider}, {outcome}"
