@@ -35,7 +35,7 @@ OPEN_OPERATIONS = {
     ("POST", "/api/v1/csp-reports"),
 }
 # The verbs an operation ID starts with. A new kind of operation may need a new one: add it here.
-VERBS = ("get", "list", "create", "delete", "start", "open", "sync", "run", "receive")
+VERBS = ("get", "list", "create", "delete", "start", "open", "sync", "run", "receive", "mark", "set")
 OPERATION_ID = re.compile(rf"(?:{'|'.join(VERBS)})(?:_[a-z0-9]+)+")
 PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
 

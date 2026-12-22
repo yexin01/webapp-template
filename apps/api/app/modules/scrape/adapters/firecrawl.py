@@ -5,7 +5,7 @@ fetched itself: Firecrawl's Markdown is not asked for, so what a page holds cann
 From Firecrawl's documentation and public source (read 2026-12-22; never exercised against an account here): ``POST
 https://api.firecrawl.dev/v2/scrape`` with ``Authorization: Bearer fc-...``; ``formats`` asks for the page's cleaned
 HTML (scripts, styles and ``head`` removed, addresses made absolute) and its links. A scrape is one credit, HTML
-included: the billing page says "Scrape 1 credit / page ... markdown, HTML", with more only for options this adapter
+included: its page on credits says "Scrape 1 credit / page ... markdown, HTML", with more only for options this adapter
 does not ask for. ``maxAge: 0`` asks for a fresh page instead of a copy up to two days old, and ``storeInCache: false``
 keeps it out of Firecrawl's cache, not out of its activity logs. ``parsers`` asks for at most one page of a PDF, which
 is then refused by its content type: an empty list would answer the whole file and bill it by the page. The answer is
@@ -57,7 +57,7 @@ _NOT_TEXT = "This address holds no web page: only HTML and text are read."
 _TOO_LARGE = "This page is too large to read."
 _NOT_READ = "Firecrawl does not read this address."
 # Firecrawl answers addresses of these sites with data brokers' records, at 5 to 40 credits, instead of reading the page
-# (its billing page, read 2026-12-22), and no field of a request turns that off: they are never handed over.
+# (its page on credits, read 2026-12-22), and no field of a request turns that off: they are never handed over.
 _ANSWERED_BY_DATA_BROKERS = ("linkedin.com", "instagram.com", "tiktok.com", "x.com", "twitter.com")
 # The codes of an answer that say the site's page failed, not Firecrawl.
 _SITE_FAILURES = frozenset(

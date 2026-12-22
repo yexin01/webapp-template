@@ -23,12 +23,14 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
+from uuid import uuid4  # pack:assistant
 
 import httpx
 import pytest
 from svix.webhooks import Webhook
 
 from app.kernel.errors import DependencyUnavailableError
+from app.kernel.notices import Notice, NoticeKind  # pack:notifications
 from app.kernel.tenancy import Role, VerifiedIdentity
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.identity.domain import ExternalMembership
@@ -127,10 +129,37 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("POST", scrape, 200, json=page, headers=a)
         sweep("POST", f"{scrape}/pages", 200, json=page, headers=a)
     # pack:scrape:end
+    # pack:notifications:start
+    h.container.kernel.notice_kinds.register([NoticeKind("tests.happened", "Something happened")])
+    reader = h.context("user_a").user_id
+    h.container.kernel.notifier.notify(Notice(user_id=reader, kind="tests.happened", title="t", key="tests.happened:1"))
+    notice = sweep("GET", f"{api}/notifications", 200, headers=a).json()["items"][0]["id"]
+    sweep("POST", f"{api}/notifications/{notice}/read", 200, headers=a)
+    sweep("POST", f"{api}/notifications/read-all", 200, json={"up_to": notice}, headers=a)
+    sweep("GET", f"{api}/notifications/preferences", 200, headers=a)
+    sweep("PUT", f"{api}/notifications/preferences/tests.happened", 200, json={"enabled": False}, headers=a)
+    sweep("POST", f"{api}/notifications/{UNKNOWN}/read", 404, headers=a)
+    sweep("POST", f"{api}/notifications/read-all", 404, json={"up_to": UNKNOWN}, headers=a)
+    sweep("PUT", f"{api}/notifications/preferences/tests.nobody", 404, json={"enabled": True}, headers=a)
+    # pack:notifications:end
     sweep("GET", f"{api}/diagnostics/access", 200, headers=a)
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 200, headers=a)
 
+    # pack:assistant:start
+    for base, headers in ((f"{api}/assistant/conversations", a), (f"{api}/orgs/{ORG}/assistant/conversations", a)):
+        conversation = sweep("POST", base, 201, headers=headers).json()["id"]
+        sweep("GET", f"{base}?limit=1", 200, headers=headers)
+        sweep("GET", f"{base}/{conversation}", 200, headers=headers)
+        question = {"id": str(uuid4()), "text": "What is new?"}
+        sweep("POST", f"{base}/{conversation}/messages", 200, json=question, headers=headers)
+        sweep("POST", f"{base}/{conversation}/messages", 409, json=question, headers=headers)  # sent already
+        sweep("GET", f"{base}/{conversation}/messages", 200, headers=headers)
+        sweep("DELETE", f"{base}/{conversation}", 204, headers=headers)
+        sweep("GET", f"{base}/{conversation}", 404, headers=headers)
+        sweep("POST", f"{base}/{conversation}/messages", 404, json=question, headers=headers)
+
+    # pack:assistant:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 
@@ -209,6 +238,7 @@ def test_every_operation_that_needs_a_session_answers_401_as_a_problem(sweep: Sw
         if operation.template in open_routes:
             continue
         path = operation.template.replace("{org_id}", ORG).replace("{project_id}", UNKNOWN).replace("{key}", "database")
+        path = path.replace("{conversation_id}", UNKNOWN)  # pack:assistant
         response = sweep(operation.method, path, 401, json={} if operation.method == "POST" else None)
         assert response.headers["content-type"] == "application/problem+json"
         assert response.json()["code"] == "UNAUTHENTICATED"
@@ -342,13 +372,15 @@ def test_every_operation_that_needs_a_session_answers_503_while_tokens_cannot_be
 
 def test_every_operation_that_takes_input_answers_422_for_input_it_cannot_accept(sweep: Sweep) -> None:
     """Each parameter a URL can carry gets a value its schema refuses, a required header is left out, and a required
-    body is an empty object, from a caller every other check lets through."""
+    body is an empty object, from a caller every other check lets through. An operation with neither gets a header its
+    schema refuses."""
     a = sweep.harness.login("user_a")
     validated = _declaring("422")
     assert validated
     for operation in validated:
-        path, query = _path(operation, _refusals(operation, "path")), _refusals(operation, "query")
-        response = sweep(operation.method, path, 422, params=query, **_body(operation), headers=a)
+        refused, query, body = _refusals(operation, "path"), _refusals(operation, "query"), _body(operation)
+        headers = a if refused or query or body else {**a, **_refusals(operation, "header")}
+        response = sweep(operation.method, _path(operation, refused), 422, params=query, **body, headers=headers)
         assert response.json()["code"] == "VALIDATION_FAILED"
 
 

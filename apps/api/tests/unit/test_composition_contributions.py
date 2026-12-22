@@ -17,6 +17,7 @@ from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, ClassVar
+from uuid import uuid4
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
@@ -32,6 +33,11 @@ from app.kernel.infrastructure.db import API_ROLE, WORKER_ROLE, Database
 from app.kernel.infrastructure.observability import AnalyticsEvents
 from app.kernel.jobs import Job, JobRegistry
 from app.kernel.model_tools import ModelTool  # pack:assistant
+from app.kernel.notices import (
+    Notice,
+    NoticeKind,
+    NotifierOutlet,  # pack:notifications
+)
 from app.kernel.ports import Analytics
 from app.kernel.tenancy import TenantContext
 from app.kernel.wiring import Contribution, Subscription
@@ -55,11 +61,12 @@ if TYPE_CHECKING:
 JOBS = [
     ("drain-outbox", "15 2 * * *"),
     ("prune-expired", "0 5 * * *"),
+    ("prune-notifications", "30 4 * * *"),  # pack:notifications
     ("reconcile-billing", "0 4 * * *"),  # pack:stripe
     ("reconcile-memberships", "30 3 * * *"),
 ]
 HANDLERS = {
-    "billing.entitlement_changed": ["billing.analytics"],  # pack:stripe
+    "billing.entitlement_changed": ["billing.analytics", "billing.notify_plan_change"],  # pack:stripe
     "identity.user_deleted": ["billing.end_deleted_users_subscription"],  # pack:stripe
     "projects.created": ["projects.analytics"],
 }
@@ -139,6 +146,7 @@ def also_contribute(
     subscriptions: Sequence[Subscription[Any]] = (),
     probes: Sequence[IntegrationProbe] = (),
     routers: Sequence[APIRouter] = (),
+    notice_kinds: Sequence[NoticeKind] = (),
     # pack:mcp:start
     # Maps the module's own agent tools to those it contributes.
     agent_tools: Callable[[list[AgentTool]], list[AgentTool]] | None = None,
@@ -163,6 +171,7 @@ def also_contribute(
         module.contribution.subscriptions += subscriptions
         module.contribution.probes += probes
         module.contribution.routers += routers
+        module.contribution.notice_kinds += notice_kinds
         # pack:mcp:start
         if agent_tools is not None:
             module.contribution.agent_tools = agent_tools(module.contribution.agent_tools)
@@ -278,6 +287,62 @@ def note_diagnostics_close(monkeypatch: pytest.MonkeyPatch, closed: list[str]) -
     monkeypatch.setattr(bootstrap, "build_diagnostics", diagnostics)
 
 
+def test_a_notice_kind_declared_twice_stops_startup_and_closes_the_container(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NTF-03: a user turns a kind off by its name, so two modules cannot share one."""
+    kind = NoticeKind("tests.twice", "Twice")
+    closed: list[str] = []
+    also_contribute(monkeypatch, "build_identity", notice_kinds=[kind], closed=closed)
+    also_contribute(monkeypatch, "build_projects", notice_kinds=[kind], closed=closed)
+    note_database_close(monkeypatch, closed)
+    with pytest.raises(ValueError, match=r"notice kind 'tests\.twice' is declared twice"):
+        build_container(make_settings())
+    assert sorted(closed) == ["build_identity", "build_projects", "database"]
+
+
+def test_the_notifier_of_a_built_container_knows_the_kinds_the_modules_declare(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """NTF-02: whether or not anything stores notices, a module may send only a kind it declared. Nothing here
+    reaches the database: the kind is checked first."""
+    also_contribute(monkeypatch, "build_projects", notice_kinds=[NoticeKind("tests.declared", "Declared")])
+    container = build_container(make_settings())
+    try:
+        kernel = container.kernel
+        assert "tests.declared" in [kind.name for kind in kernel.notice_kinds.all()]
+        unknown = Notice(user_id=uuid4(), kind="tests.nobody", title="A title", key="tests.nobody:1")
+        with pytest.raises(ValueError, match=r"no module declared the notice kind 'tests\.nobody'"):
+            kernel.notifier.notify(unknown)
+    finally:
+        container.close()
+
+
+def test_a_test_can_put_its_own_notifier_behind_the_port() -> None:
+    class Recording:
+        def notify(self, notice: Notice) -> None:  # pragma: no cover - nothing sends here
+            return None
+
+    recording = Recording()
+    container = build_container(make_settings(), notifier=recording)
+    try:
+        assert container.kernel.notifier is recording
+    finally:
+        container.close()
+
+
+# pack:notifications:start
+def test_what_the_modules_tell_reaches_the_store_wherever_in_the_build_they_are() -> None:
+    container = build_container(make_settings())
+    try:
+        notifier = container.kernel.notifier
+        assert isinstance(notifier, NotifierOutlet)
+        assert notifier.target is container.notifications.service
+    finally:
+        container.close()
+
+
+# pack:notifications:end
 def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_order() -> None:
     container = build_container(make_settings())
     try:
@@ -288,6 +353,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
         }
         assert {
             "identity",
+            "notifications",  # pack:notifications
             "billing",  # pack:stripe
             "email",  # pack:resend
             "projects",
@@ -304,6 +370,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             *map(id, found),
             id(container.diagnostics.contribution),
             id(container.mcp.contribution),  # pack:mcp
+            id(container.assistant.contribution),  # pack:assistant
         ]
     finally:
         container.close()
@@ -435,6 +502,7 @@ def test_a_builder_registers_nothing_on_the_kernel_and_returns_what_it_contribut
             assert [(s.event, s.name, s.handler) for c in contributions for s in c.subscriptions] == [
                 # pack:stripe:start
                 (EntitlementChanged, "billing.analytics", billing.service.capture_entitlement_change),
+                (EntitlementChanged, "billing.notify_plan_change", billing.service.notify_plan_change),
                 (UserDeleted, "billing.end_deleted_users_subscription", billing.service.end_deleted_users_subscription),
                 # pack:stripe:end
                 (ProjectCreated, "projects.analytics", projects.service.capture_created),
@@ -505,6 +573,7 @@ def test_closing_a_built_container_runs_every_closer_once_in_order(monkeypatch: 
 # The module builders, in the order build_container calls them.
 BUILDERS = [
     "build_identity",
+    "build_notifications",  # pack:notifications
     "build_billing",  # pack:stripe
     "build_email",  # pack:resend
     "build_projects",
@@ -1071,6 +1140,7 @@ def test_the_dependencies_of_an_include_do_not_reach_an_application_mounted_in_t
     [
         "build_diagnostics",
         "build_mcp",  # pack:mcp
+        "build_assistant",  # pack:assistant
     ],
 )
 def test_a_route_of_a_part_built_from_the_modules_that_declares_one_stops_startup_too(

@@ -72,6 +72,12 @@ describe("site header", () => {
     ]);
   });
 
+  it("shows a signed-in user what the app adds to the account controls", () => {
+    render(<SiteHeader signedIn={<NavLink href="/inbox">Inbox</NavLink>} />);
+    expect(screen.getByRole("link", { name: "Inbox" })).toBeInTheDocument();
+    expect(within(screen.getByRole("list")).queryByRole("link", { name: "Inbox" })).toBeNull();
+  });
+
   it("marks no navigation link on the home page", () => {
     access.granted = true;
     navigation.pathname = "/";
