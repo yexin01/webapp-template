@@ -140,7 +140,8 @@ def test_after_response_dispatch_never_holds_request_threads(
 ) -> None:
     """Handlers run after the response on threads of their own, at most one fewer at a time than the
     worker pool has connections. A dispatch that finds no free slot within the connect timeout is
-    left to drain-outbox. Slow handlers never take the request threads that routes need (ADR-0003)."""
+    left, and a running one takes its events once its own are handled. Slow handlers never take the
+    request threads that routes need (ADR-0003)."""
     import logging
     import threading
     import time
@@ -192,6 +193,7 @@ def test_after_response_dispatch_never_holds_request_threads(
             started = time.monotonic()
             assert client.get("/api/v1/health").status_code == 200
             health_seconds = time.monotonic() - started
+            h.clock.advance(seconds=1)  # what a dispatch waited before it was deferred
         finally:
             release.set()
             for thread in posts:
@@ -200,12 +202,9 @@ def test_after_response_dispatch_never_holds_request_threads(
     assert peak == slots
     assert health_seconds < 0.5
     assert statuses == [201] * writes
-    rows = [(t, s) for t, s, _, _ in outbox_rows(h)]
-    assert (
-        sorted(rows)
-        == [("projects.created", "pending")] * (writes - slots) + [("projects.created", "processed")] * slots
-    )
-    assert h.container.kernel.outbox.drain().processed == writes - slots  # deferred, not lost
+    assert deferred() == writes - slots
+    # Deferred, not lost, and handled without waiting for drain-outbox.
+    assert [(t, s, a) for t, s, a, _ in outbox_rows(h)] == [("projects.created", "processed", 1)] * writes
 
 
 def test_no_event_without_the_change(harness: Harness) -> None:

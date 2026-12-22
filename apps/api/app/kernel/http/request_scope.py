@@ -11,30 +11,25 @@ until the request's next database block, which opens a new transaction.
 
 from __future__ import annotations
 
-import contextvars
 import logging
 import threading
-from collections.abc import AsyncIterator, Callable
+import time
+from collections.abc import AsyncIterator, Callable, Sequence
+from datetime import timedelta
+from functools import partial
 from uuid import UUID
 
 import anyio
 from anyio.lowlevel import RunVar
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.kernel.application.outbox import OutboxDispatcher
+from app.kernel.application.outbox import OutboxDispatcher, recorded_events
 from app.kernel.errors import DependencyUnavailableError
 from app.kernel.infrastructure.db import DATABASE_UNAVAILABLE, Database
+from app.kernel.jobs import TIME_BUDGET_SECONDS
+from app.kernel.request_context import run_unattributed
 
 logger = logging.getLogger(__name__)
-
-_recorded: contextvars.ContextVar[list[UUID] | None] = contextvars.ContextVar("recorded_events", default=None)
-
-
-def note_recorded_event(event_id: UUID) -> None:
-    """Called when an event is written to the outbox during a request."""
-    recorded = _recorded.get()
-    if recorded is not None:
-        recorded.append(event_id)
 
 
 def request_transaction(database: Database) -> Callable[[], AsyncIterator[None]]:
@@ -160,8 +155,26 @@ def request_transaction(database: Database) -> Callable[[], AsyncIterator[None]]
     return dependency
 
 
+def run_pass(
+    dispatcher: OutboxDispatcher,
+    recorded: Sequence[UUID],
+    *,
+    left_after_seconds: float,
+    time_budget_seconds: float = TIME_BUDGET_SECONDS,
+) -> None:
+    """The pass after a response (ARCH-15): the events the request ``recorded`` and what follows from them; then, for
+    what remains of the time budget, the events that others left untried for ``left_after_seconds``.
+
+    Those are not the request's, so nothing their handlers log or report names it, its user or its organization.
+    """
+    deadline = time.monotonic() + time_budget_seconds
+    dispatcher.dispatch(recorded, deadline=deadline)
+    run_unattributed(dispatcher.dispatch_left, left_after=timedelta(seconds=left_after_seconds), deadline=deadline)
+
+
 class AfterResponseDispatch:
-    """Pure ASGI middleware: dispatch the events a request recorded once its response is sent.
+    """Pure ASGI middleware: dispatch the events a request recorded once its response is sent, and what comes with
+    them (``run_pass``).
 
     It runs when the application returns, so the response has been sent,
     whether it reports a success or an error (a domain error commits the
@@ -176,7 +189,9 @@ class AfterResponseDispatch:
     ``DATABASE_WORKER_POOL_MAX_SIZE - 1`` dispatches run at once, on threads
     of their own, so one worker connection stays free for readiness and rate
     limits. A dispatch that finds no free slot within the connect timeout is
-    left to ``drain-outbox`` (``after_response_dispatch_deferred``).
+    left (``after_response_dispatch_deferred``): to a running one, which takes
+    what has waited that long once it is through with its own events, or else
+    to a later request's or to ``drain-outbox``.
     """
 
     def __init__(self, app: ASGIApp, *, dispatcher: OutboxDispatcher, database: Database) -> None:
@@ -191,12 +206,8 @@ class AfterResponseDispatch:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        recorded: list[UUID] = []
-        token = _recorded.set(recorded)
-        try:
+        with recorded_events() as recorded:
             await self.app(scope, receive, send)
-        finally:
-            _recorded.reset(token)
         if recorded:
             await self._dispatch(list(recorded))
 
@@ -210,7 +221,8 @@ class AfterResponseDispatch:
             logger.warning("after_response_dispatch_deferred", extra={"events": len(recorded)})
             return
         try:
-            await anyio.to_thread.run_sync(self._dispatcher.drain, recorded, limiter=self._threads_for_this_loop())
+            work = partial(run_pass, self._dispatcher, recorded, left_after_seconds=self._wait_seconds)
+            await anyio.to_thread.run_sync(work, limiter=self._threads_for_this_loop())
         except Exception:
             logger.exception("after_response_dispatch_failed", extra={"events": len(recorded)})
         finally:

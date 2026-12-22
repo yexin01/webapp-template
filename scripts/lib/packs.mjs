@@ -5,7 +5,8 @@
  *
  * A pack owns whole files and folders (`owns`), marked regions of shared files (the markers: pack-markers.mjs),
  * keys of JSON files (`edits`) and dependencies (`npm`, `python`). Removal only deletes: shared code is shaped so
- * that dropping a pack's lines leaves correct code.
+ * that dropping a pack's lines leaves correct code. A pack that cannot do without another names it in `requires`: an
+ * app that keeps it keeps that one too, and one that leaves that one out loses it.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,9 +27,9 @@ const TEMPLATE = "template";
 // JsonEdit: { file, op: "deleteKeys", at: string[], keys: string[] } deletes keys of the object at the JSON path
 // `at`; { file, op: "deleteWhere", at: string[], match: Record<string, string> } deletes the elements of the
 // array at `at` whose listed fields equal `match`.
-const pack = (fields) => ({ aliases: [], owns: [], npm: [], python: [], edits: [], ...fields });
+const pack = (fields) => ({ aliases: [], requires: [], owns: [], npm: [], python: [], edits: [], ...fields });
 
-/** @type {Array<{ name: string, aliases: string[], job: string, provider: string, keys: string, owns: string[], npm: Array<{ dir: string, packages: string[] }>, python: string[], edits: object[], identifiers: RegExp | null }>} */
+/** @type {Array<{ name: string, aliases: string[], job: string, provider: string, keys: string, requires: string[], owns: string[], npm: Array<{ dir: string, packages: string[] }>, python: string[], edits: object[], identifiers: RegExp | null }>} */
 export const PACKS = [
   pack({
     name: "stripe",
@@ -275,6 +276,7 @@ export const PACKS = [
     job: "An AI agent in a chat, with tools",
     provider: "The llm pack's model",
     keys: "None of its own (the llm pack's)",
+    requires: ["llm"],
     // The tools the modules offer to its model: their contract in the kernel, each module's tools.py, and their tests.
     owns: [
       "apps/api/app/kernel/model_tools.py",
@@ -321,16 +323,71 @@ export const PACKS = [
     owns: [
       "scripts/check-packs.mjs",
       "scripts/tests/check-packs.test.mjs",
+      "scripts/show-pack.mjs",
+      "scripts/tests/show-pack.test.mjs",
       "scripts/test-compose.mjs",
       "scripts/tests/compose.test.mjs",
       "llms.txt",
       "dev-docs/00-brainstorming/",
       "dev-docs/01-plans/",
     ],
-    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "test:compose"] }],
+    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "pack:show", "test:compose"] }],
     identifiers: null,
   }),
 ];
+
+// ------------------------------------------------------------------------------------------------ requirements
+
+/** A manifest entry that cannot be followed: a mistake of whoever wrote it, never of whoever runs a command. */
+export class ManifestError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "ManifestError";
+  }
+}
+
+/**
+ * What each pack of `packs` needs, by name: the packs its `requires` names, what those need, and so on. Throws
+ * `ManifestError` for a `requires` that cannot be honoured: a name no pack has, the pack itself, the template's own
+ * tooling (which an app does not get), or packs that need each other in a cycle.
+ * @returns {Map<string, Set<string>>}
+ */
+export function requirements(packs = PACKS) {
+  const byName = new Map(packs.map((p) => [p.name, p]));
+  for (const { name, requires = [] } of packs) {
+    for (const wanted of requires) {
+      if (wanted === name) throw new ManifestError(`pack "${name}": requires itself`);
+      if (wanted === TEMPLATE) throw new ManifestError(`pack "${name}": requires "${TEMPLATE}", the template's own tooling, which an app does not get`);
+      if (!byName.has(wanted)) {
+        throw new ManifestError(`pack "${name}": requires "${wanted}", which is not a pack (the packs are ${[...byName.keys()].filter((known) => known !== TEMPLATE).join(", ")})`);
+      }
+    }
+  }
+  const needs = new Map();
+  const visit = (name, trail) => {
+    if (trail.includes(name)) throw new ManifestError(`packs require each other in a cycle: ${[...trail.slice(trail.indexOf(name)), name].join(" -> ")}`);
+    if (!needs.has(name)) {
+      const found = new Set();
+      for (const wanted of byName.get(name).requires ?? []) {
+        found.add(wanted);
+        for (const further of visit(wanted, [...trail, name])) found.add(further);
+      }
+      needs.set(name, found);
+    }
+    return needs.get(name);
+  };
+  for (const name of byName.keys()) visit(name, []);
+  return needs;
+}
+
+/** The packs that need `name`, directly or through another, in manifest order. */
+export function dependentsOf(name, packs = PACKS) {
+  const needs = requirements(packs);
+  return packs.filter((p) => needs.get(p.name).has(name)).map((p) => p.name);
+}
+
+// Every script of the template reads this module: a `requires` that cannot be followed stops them all, naming it.
+requirements(PACKS);
 
 /**
  * Files in which a mention of a provider is not a footprint: history and plans, generated files, secret rules, the
@@ -366,6 +423,7 @@ export const ALLOW = [
   { path: "scripts/tests/packs.test.mjs", packs: "*", reason: "the manifest's test names every pack" },
   { path: "scripts/check-packs.mjs", packs: "*", reason: "the footprint check names every pack and documents the marker forms" },
   { path: "scripts/tests/check-packs.test.mjs", packs: "*", reason: "the footprint check's test names every pack" },
+  { path: "scripts/tests/show-pack.test.mjs", packs: "*", reason: "the test of pack:show writes marker examples in its fixtures and reads every pack" },
 ];
 
 // ------------------------------------------------------------------------------------------------ selection
@@ -377,52 +435,94 @@ export class SelectionError extends Error {
   }
 }
 
-const publicPacks = () => PACKS.filter((p) => p.name !== TEMPLATE);
+const publicPacks = (packs = PACKS) => packs.filter((p) => p.name !== TEMPLATE);
+
+/** The pack of `packs` a developer can choose that goes by `word` (its name or an alias, in any case), or undefined. */
+export function packNamed(word, packs = PACKS) {
+  const wanted = word.trim().toLowerCase();
+  return publicPacks(packs).find((p) => p.name === wanted || p.aliases.includes(wanted));
+}
+
+/** The packs a developer can choose, each with its aliases, for a message that lists what a name can be. */
+export const packChoices = (packs = PACKS) => publicPacks(packs).map((p) => (p.aliases.length ? `${p.name} (${p.aliases.join(", ")})` : p.name)).join(", ");
 
 /**
- * The selections `pnpm test:compose` runs, as `--with` takes them: the core app, each pack left out alone (the others
- * listed), and the README's example. Together they put every pair of packs in each of its four on/off states, where
- * interactions between tools hide.
+ * The selections `pnpm test:compose` runs, as `--with` takes them: the core app, each pack left out alone with the
+ * packs that need it (the others listed), and the README's example. Together they put every pair of packs in each
+ * on/off state it can be in, where interactions between tools hide: all four for packs that need nothing of each other,
+ * and three for a pack and one it needs, directly or not, as it cannot be kept while the other is left out.
  */
-export const SELECTIONS = {
-  core: "clerk",
-  ...Object.fromEntries(
-    publicPacks().map(({ name }) => [`no-${name}`, publicPacks().filter((other) => other.name !== name).map((other) => other.name).join(",")]),
-  ),
-  "readme-example": "clerk,stripe,sentry",
-};
+export function selections(packs = PACKS) {
+  const needs = requirements(packs);
+  const names = publicPacks(packs).map((p) => p.name);
+  const without = (name) => names.filter((other) => other !== name && !needs.get(other).has(name)).join(",") || "none";
+  return { core: "clerk", ...Object.fromEntries(names.map((name) => [`no-${name}`, without(name)])), "readme-example": "clerk,stripe,sentry" };
+}
+
+export const SELECTIONS = selections();
+
+/** Adds to `keep` what the packs in it need, and returns each pack that came along with the pack that needs it. */
+function keepRequired(keep, packs) {
+  const byName = new Map(packs.map((p) => [p.name, p]));
+  const added = [];
+  // The packs named, in manifest order, then each pack they brought: the list grows while it is read.
+  const needers = packs.filter((p) => keep.has(p.name));
+  for (const needer of needers) {
+    for (const name of needer.requires ?? []) {
+      if (keep.has(name)) continue;
+      keep.add(name);
+      added.push({ name, neededBy: needer.name });
+      needers.push(byName.get(name));
+    }
+  }
+  return added;
+}
 
 /**
  * Which packs `--with <spec>` keeps and which it removes, in manifest order. `undefined` keeps them all. Names are
- * trimmed and case-insensitive, an alias counts, and `none` and the core names are accepted and ignored.
- * @returns {{ keep: string[], remove: string[] }}
+ * trimmed and case-insensitive, an alias counts, and `none` and the core names are accepted and ignored. What a named
+ * pack needs is kept too, and listed in `added`, each pack with the one that needs it.
+ * @returns {{ keep: string[], remove: string[], added: Array<{ name: string, neededBy: string }> }}
  */
-export function resolveSelection(spec) {
-  const all = publicPacks();
-  if (spec === undefined) return { keep: all.map((p) => p.name), remove: [] };
+export function resolveSelection(spec, packs = PACKS) {
+  requirements(packs);
+  const all = publicPacks(packs);
+  const namesIn = (list) => list.map((p) => p.name);
+  if (spec === undefined) return { keep: namesIn(all), remove: [], added: [] };
   const words = spec.split(",").map((word) => word.trim().toLowerCase()).filter(Boolean);
-  if (words.length === 0) throw new SelectionError(`--with needs at least one name: ${choices()}.`);
+  if (words.length === 0) throw new SelectionError(`--with needs at least one name: ${choices(packs)}.`);
   const keep = new Set();
   const unknown = [];
   for (const word of words) {
-    const found = all.find((p) => p.name === word || p.aliases.includes(word));
+    const found = packNamed(word, packs);
     if (found) keep.add(found.name);
     else if (word !== "none" && !CORE_NAMES.includes(word)) unknown.push(word);
   }
-  if (unknown.length) throw new SelectionError(`--with does not know ${unknown.map((word) => `"${word}"`).join(", ")}: ${choices()}.`);
-  return { keep: all.filter((p) => keep.has(p.name)).map((p) => p.name), remove: all.filter((p) => !keep.has(p.name)).map((p) => p.name) };
+  if (unknown.length) throw new SelectionError(`--with does not know ${unknown.map((word) => `"${word}"`).join(", ")}: ${choices(packs)}.`);
+  const added = keepRequired(keep, all);
+  return { keep: namesIn(all.filter((p) => keep.has(p.name))), remove: namesIn(all.filter((p) => !keep.has(p.name))), added };
 }
 
-function choices() {
-  const names = publicPacks().map((p) => (p.aliases.length ? `${p.name} (${p.aliases.join(", ")})` : p.name));
-  return `choose from ${names.join(", ")}, or none; ${CORE_NAMES.join(", ")} are always included`;
+const choices = (packs) => `choose from ${packChoices(packs)}, or none; ${CORE_NAMES.join(", ")} are always included`;
+
+/** `a`, `a and b`, `a, b and c`. */
+const listOf = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+
+/**
+ * What `pnpm init-template --with` prints for the packs that came along (`added` of `resolveSelection`): one line for
+ * each pack that brought some, naming them in alphabetical order.
+ */
+export function addedLines(added) {
+  const byNeeder = new Map();
+  for (const { name, neededBy } of added) byNeeder.set(neededBy, [...(byNeeder.get(neededBy) ?? []), name]);
+  return [...byNeeder].map(([neededBy, names]) => `${neededBy} needs ${listOf([...names].sort())}: kept too`);
 }
 
-/** One row per public pack (name, alias, job, provider, keys), then the core line. */
-export function catalogue() {
-  const rows = publicPacks().map((p) => [p.name, p.aliases.join(", ") || "-", p.job, p.provider, p.keys]);
-  const widths = [0, 1, 2, 3].map((column) => Math.max(...rows.map((row) => row[column].length)));
-  const lines = rows.map((row) => row.map((cell, column) => (column < 4 ? cell.padEnd(widths[column]) : cell)).join("  ").trimEnd());
+/** One row per public pack (name, alias, job, provider, needs, keys), then the core line. */
+export function catalogue(packs = PACKS) {
+  const rows = publicPacks(packs).map((p) => [p.name, p.aliases.join(", ") || "-", p.job, p.provider, p.requires?.length ? `needs ${p.requires.join(", ")}` : "-", p.keys]);
+  const widths = [0, 1, 2, 3, 4].map((column) => Math.max(...rows.map((row) => row[column].length)));
+  const lines = rows.map((row) => row.map((cell, column) => (column < 5 ? cell.padEnd(widths[column]) : cell)).join("  ").trimEnd());
   return [...lines, `Always included: ${CORE_NAMES.join(", ")}`].join("\n");
 }
 
@@ -580,11 +680,18 @@ function readJson(file, text) {
  * What removing the packs `remove` changes in the repository at `root`, without changing anything: the owned paths
  * that exist, the text files (of `sourceFiles`) whose markers go (not the owned ones, not those on ALLOW), the
  * variables of `.env.example` that go, and the manifest's JSON edits. It refuses a manifest it cannot carry out (a malformed
- * `owns` entry, a JSON target that is not canonical). `packs` is the manifest, for tests.
+ * `owns` entry, a JSON target that is not canonical) and a removal that would take away a pack that a kept one needs.
+ * `packs` is the manifest, for tests.
  */
 export function planRemoval(root, remove, packs = PACKS) {
+  requirements(packs);
   const unknown = remove.filter((name) => !packs.some((p) => p.name === name));
   if (unknown.length) throw new Error(`no such pack: ${unknown.join(", ")}`);
+  // Direct needs are enough: a kept pack that needs a removed one through another keeps that other, which names it.
+  for (const kept of packs.filter((p) => !remove.includes(p.name))) {
+    const taken = (kept.requires ?? []).find((name) => remove.includes(name));
+    if (taken) throw new Error(`cannot remove ${taken} while ${kept.name} is kept: ${kept.name} requires it (remove both, or keep both)`);
+  }
   const selected = packs.filter((p) => remove.includes(p.name));
   const removed = new Set(selected.map((p) => p.name));
   const names = namesOf(packs);
@@ -629,8 +736,8 @@ function editJson(file, text, change) {
   return canonicalJson(data, eol, ascii);
 }
 
-/** Applies one JSON edit of the manifest to parsed data, as `applyRemoval` does; throws for a path or an operation it cannot follow. */
-export function jsonEdit(edit, data) {
+/** The object or array of parsed `data` that `edit` works on; throws for a path or an operation it cannot follow. */
+function editedNode(edit, data) {
   let node = data;
   for (const key of edit.at) {
     if (node === null || typeof node !== "object" || !Object.hasOwn(node, key)) throw new Error(`${edit.file}: nothing at ${edit.at.join(".")} to edit`);
@@ -638,15 +745,37 @@ export function jsonEdit(edit, data) {
   }
   if (edit.op === "deleteKeys") {
     if (node === null || typeof node !== "object" || Array.isArray(node)) throw new Error(`${edit.file}: ${edit.at.join(".")} is not an object`);
-    for (const key of edit.keys) delete node[key];
   } else if (edit.op === "deleteWhere") {
     if (!Array.isArray(node)) throw new Error(`${edit.file}: ${edit.at.join(".")} is not an array`);
-    for (let index = node.length - 1; index >= 0; index--) {
-      if (Object.entries(edit.match).every(([key, value]) => node[index]?.[key] === value)) node.splice(index, 1);
-    }
   } else {
     throw new Error(`${edit.file}: unknown edit "${edit.op}"`);
   }
+  return node;
+}
+
+/** Whether an element of an array is one that a `deleteWhere` edit names. */
+const matches = (edit, element) => Object.entries(edit.match).every(([key, value]) => element?.[key] === value);
+
+/** Applies one JSON edit of the manifest to parsed data, as `applyRemoval` does; throws for a path or an operation it cannot follow. */
+export function jsonEdit(edit, data) {
+  const node = editedNode(edit, data);
+  if (edit.op === "deleteKeys") {
+    for (const key of edit.keys) delete node[key];
+    return;
+  }
+  for (let index = node.length - 1; index >= 0; index--) {
+    if (matches(edit, node[index])) node.splice(index, 1);
+  }
+}
+
+/**
+ * The entries `edit` names, as parsed `data` holds them: the keys that are there with their values (`deleteKeys`), or
+ * the elements that match (`deleteWhere`). It changes nothing, and throws where `jsonEdit` would.
+ */
+export function jsonEntries(edit, data) {
+  const node = editedNode(edit, data);
+  if (edit.op === "deleteKeys") return Object.fromEntries(edit.keys.filter((key) => Object.hasOwn(node, key)).map((key) => [key, node[key]]));
+  return node.filter((element) => matches(edit, element));
 }
 
 export const distName = (requirement) => requirement.toLowerCase().replace(/[-_.]+/g, "-");

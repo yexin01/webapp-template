@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { PACKS, resolveSelection } from "../lib/packs.mjs";
+import { PACKS, requirements, resolveSelection } from "../lib/packs.mjs";
 import { RECORD_END, RECORD_PLACEHOLDER, currentSelection, placeRecord, recordRegions, selectionRecord } from "../lib/template.mjs";
 
 /**
@@ -111,4 +111,17 @@ test("currentSelection without a record: a pack is kept while a path it owns exi
     if (entry) files[entry.endsWith("/") ? `${entry}kept.txt` : entry.replace("*", "kept")] = "kept\n";
   }
   assert.deepEqual(currentSelection(folder(t, files)), { keep: PUBLIC, recorded: false });
+});
+
+// The names come from the manifest, so this holds for every pack and whatever each needs.
+test("the record of a --with lists the pack named and every pack it needs, and reads back as that selection", (t) => {
+  const needs = requirements();
+  for (const name of PUBLIC) {
+    const { keep, remove } = resolveSelection(name);
+    assert.deepEqual(keep, PUBLIC.filter((other) => other === name || needs.get(name).has(other)), name);
+    const record = selectionRecord({ keep, remove, origin: null, commit: null });
+    const included = record.split("\n").find((line) => line.startsWith("- Included: "));
+    for (const kept of keep) assert.ok(included.includes(tool(kept)), `${name}: ${kept} is not listed as included`);
+    assert.deepEqual(currentSelection(folder(t, { "AGENTS.md": record })), { keep, recorded: true }, name);
+  }
 });

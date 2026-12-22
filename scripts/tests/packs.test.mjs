@@ -13,16 +13,21 @@ import {
   CORE_NAMES,
   MarkerError,
   PACKS,
+  ManifestError,
   SelectionError,
+  addedLines,
   applyRemoval,
   bumpApiVersion,
   catalogue,
   contractBreaks,
+  dependentsOf,
+  jsonEntries,
   linePacks,
   ownedBy,
   parseMarkers,
   planRemoval,
   removalWrites,
+  requirements,
   resolveSelection,
   sourceFiles,
   stripPacks,
@@ -57,7 +62,7 @@ function repo(t, files) {
   return { dir, git, read: (rel) => readFileSync(path.join(dir, rel), "utf8"), has: (rel) => existsSync(path.join(dir, rel)) };
 }
 
-const pack = (fields) => ({ aliases: [], job: "", provider: "", keys: "", owns: [], npm: [], python: [], edits: [], identifiers: /x/i, ...fields });
+const pack = (fields) => ({ aliases: [], job: "", provider: "", keys: "", requires: [], owns: [], npm: [], python: [], edits: [], identifiers: /x/i, ...fields });
 
 // ---------------------------------------------------------------------------------------------------- manifest
 
@@ -92,7 +97,7 @@ test("the manifest holds the public packs in order, then the internal template p
     ],
   );
   for (const p of PACKS) {
-    for (const field of ["aliases", "owns", "npm", "python", "edits"]) assert.ok(Array.isArray(p[field]), `${p.name}.${field}`);
+    for (const field of ["aliases", "requires", "owns", "npm", "python", "edits"]) assert.ok(Array.isArray(p[field]), `${p.name}.${field}`);
     assert.equal(typeof p.job, "string");
     assert.equal(typeof p.provider, "string");
     assert.equal(typeof p.keys, "string");
@@ -674,16 +679,16 @@ test("stripe's identifiers match Stripe, billing, its plans, sessions, records a
 // ---------------------------------------------------------------------------------------------------- selection
 
 test("resolveSelection without a value keeps every public pack", () => {
-  assert.deepEqual(resolveSelection(undefined), { keep: PUBLIC, remove: [] });
+  assert.deepEqual(resolveSelection(undefined), { keep: PUBLIC, remove: [], added: [] });
 });
 
 test("resolveSelection keeps the named packs and removes the rest, in manifest order", () => {
-  assert.deepEqual(resolveSelection("clerk,stripe,sentry"), { keep: ["stripe", "sentry"], remove: allBut("stripe", "sentry") });
-  assert.deepEqual(resolveSelection("mcp,stripe"), { keep: ["stripe", "mcp"], remove: allBut("stripe", "mcp") });
+  assert.deepEqual(resolveSelection("clerk,stripe,sentry"), { keep: ["stripe", "sentry"], remove: allBut("stripe", "sentry"), added: [] });
+  assert.deepEqual(resolveSelection("mcp,stripe"), { keep: ["stripe", "mcp"], remove: allBut("stripe", "mcp"), added: [] });
 });
 
 test("resolveSelection trims, folds case, drops duplicates and accepts aliases", () => {
-  const expected = { keep: ["stripe", "sentry"], remove: allBut("stripe", "sentry") };
+  const expected = { keep: ["stripe", "sentry"], remove: allBut("stripe", "sentry"), added: [] };
   assert.deepEqual(resolveSelection(" Stripe , SENTRY,stripe "), expected);
   assert.deepEqual(resolveSelection("billing,Errors"), expected);
   assert.deepEqual(resolveSelection("billing").keep, ["stripe"]);
@@ -691,8 +696,8 @@ test("resolveSelection trims, folds case, drops duplicates and accepts aliases",
 });
 
 test("resolveSelection: none, and the core names alone, keep no pack", () => {
-  assert.deepEqual(resolveSelection("none"), { keep: [], remove: PUBLIC });
-  assert.deepEqual(resolveSelection("clerk"), { keep: [], remove: PUBLIC });
+  assert.deepEqual(resolveSelection("none"), { keep: [], remove: PUBLIC, added: [] });
+  assert.deepEqual(resolveSelection("clerk"), { keep: [], remove: PUBLIC, added: [] });
   assert.deepEqual(resolveSelection("clerk, postgres,supabase,vercel").keep, []);
 });
 
@@ -728,12 +733,102 @@ test("catalogue has a row per public pack, then the core line, and not the templ
   const row = (name) => lines[PUBLIC.indexOf(name)];
   assert.equal(lines.length, PUBLIC.length + 1);
   for (const name of PUBLIC) assert.ok(row(name).startsWith(name), row(name));
-  assert.match(row("stripe"), /^stripe\s+billing\s+Free and Pro subscriptions\s+Stripe\s+STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY$/);
-  assert.match(row("llm"), /^llm\s+-\s+LLM connectivity check\s+Anthropic or OpenAI\s+LLM_PROVIDER, LLM_API_KEY$/);
-  assert.match(row("mcp"), /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
+  assert.match(row("stripe"), /^stripe\s+billing\s+Free and Pro subscriptions\s+Stripe\s+-\s+STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY$/);
+  assert.match(row("llm"), /^llm\s+-\s+LLM connectivity check\s+Anthropic or OpenAI\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
+  assert.match(row("mcp"), /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+-\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
+  assert.match(row("assistant"), /\s+needs llm\s+None of its own/);
   assert.equal(lines.at(-1), "Always included: clerk, postgres, supabase, vercel");
   assert.doesNotMatch(catalogue(), /template/i);
   assert.ok(lines.every((line) => line === line.trimEnd()));
+});
+
+// ---------------------------------------------------------------------------------------------------- requires
+
+// A chain of three, `c` needing `b` which needs `a`, and `d` beside them, which needs nothing.
+const CHAIN = [
+  pack({ name: "a", aliases: ["first"] }),
+  pack({ name: "b", requires: ["a"] }),
+  pack({ name: "c", aliases: ["third"], requires: ["b"] }),
+  pack({ name: "d" }),
+  pack({ name: "template" }),
+];
+
+test("requirements: every pack a pack needs, directly or through another", () => {
+  const needs = Object.fromEntries([...requirements(CHAIN)].map(([name, set]) => [name, [...set].sort()]));
+  assert.deepEqual(needs, { a: [], b: ["a"], c: ["a", "b"], d: [], template: [] });
+  assert.deepEqual(dependentsOf("a", CHAIN), ["b", "c"]);
+  assert.deepEqual(dependentsOf("b", CHAIN), ["c"]);
+  assert.deepEqual(dependentsOf("d", CHAIN), []);
+  assert.doesNotThrow(() => requirements(PACKS));
+});
+
+test("a `requires` the manifest cannot honour is refused, with a message that names it", () => {
+  const cases = [
+    [[pack({ name: "a", requires: ["nowhere"] })], /pack "a": requires "nowhere", which is not a pack \(the packs are a\)/],
+    [[pack({ name: "a", requires: ["a"] })], /pack "a": requires itself/],
+    [[pack({ name: "a", requires: ["template"] }), pack({ name: "template" })], /pack "a": requires "template", the template's own tooling/],
+    [[pack({ name: "a", requires: ["b"] }), pack({ name: "b", requires: ["a"] })], /packs require each other in a cycle: a -> b -> a/],
+    [
+      [pack({ name: "z" }), pack({ name: "a", requires: ["c"] }), pack({ name: "b", requires: ["a"] }), pack({ name: "c", requires: ["z", "b"] })],
+      /packs require each other in a cycle: a -> c -> b -> a/,
+    ],
+  ];
+  for (const [manifest, message] of cases) {
+    const refused = (error) => error instanceof ManifestError && message.test(error.message);
+    assert.throws(() => requirements(manifest), refused, String(message));
+    assert.throws(() => resolveSelection("a", manifest), refused, String(message));
+    assert.throws(() => planRemoval(repoRoot, [], manifest), refused, String(message));
+  }
+});
+
+test("resolveSelection keeps what the named packs need, through an alias too, and lists what came along", () => {
+  assert.deepEqual(resolveSelection("third", CHAIN), {
+    keep: ["a", "b", "c"],
+    remove: ["d"],
+    added: [{ name: "b", neededBy: "c" }, { name: "a", neededBy: "b" }],
+  });
+  assert.deepEqual(resolveSelection("c,first", CHAIN), { keep: ["a", "b", "c"], remove: ["d"], added: [{ name: "b", neededBy: "c" }] });
+  assert.deepEqual(resolveSelection("d,clerk", CHAIN), { keep: ["d"], remove: ["a", "b", "c"], added: [] });
+  assert.deepEqual(resolveSelection(undefined, CHAIN), { keep: ["a", "b", "c", "d"], remove: [], added: [] });
+  // A pack that two need is added once, for the first of them in the manifest.
+  const shared = [pack({ name: "a" }), pack({ name: "b", requires: ["a"] }), pack({ name: "c", requires: ["a"] })];
+  assert.deepEqual(resolveSelection("c,b", shared).added, [{ name: "a", neededBy: "b" }]);
+});
+
+test("addedLines: one line for each pack that brought others along, the packs it needs in alphabetical order", () => {
+  assert.deepEqual(addedLines([]), []);
+  assert.deepEqual(addedLines([{ name: "llm", neededBy: "assistant" }]), ["assistant needs llm: kept too"]);
+  assert.deepEqual(addedLines([{ name: "llm", neededBy: "rag" }, { name: "files", neededBy: "rag" }]), ["rag needs files and llm: kept too"]);
+  assert.deepEqual(
+    addedLines([{ name: "b", neededBy: "x" }, { name: "c", neededBy: "x" }, { name: "a", neededBy: "x" }, { name: "d", neededBy: "b" }]),
+    ["x needs a, b and c: kept too", "b needs d: kept too"],
+  );
+});
+
+test("planRemoval refuses to remove a pack that a kept one needs, naming both", (t) => {
+  const { dir } = repo(t, { "a.txt": "a" });
+  assert.throws(() => planRemoval(dir, ["a"], CHAIN), /cannot remove a while b is kept: b requires it/);
+  assert.throws(() => planRemoval(dir, ["a", "b"], CHAIN), /cannot remove b while c is kept: c requires it/);
+  assert.throws(() => planRemoval(dir, ["b", "c"], CHAIN.map((p) => (p.name === "d" ? { ...p, requires: ["c"] } : p))), /cannot remove c while d is kept: d requires it/);
+  assert.deepEqual(planRemoval(dir, ["a", "b", "c"], CHAIN).remove, ["a", "b", "c"]);
+  assert.deepEqual(planRemoval(dir, ["c"], CHAIN).remove, ["c"]);
+});
+
+test("catalogue gives each row what the pack needs, `-` when it needs nothing", () => {
+  const lines = catalogue(CHAIN).split("\n");
+  assert.equal(lines.length, 5, lines.join("\n"));
+  assert.match(lines[0], /^a\s+first\s+-$/);
+  assert.match(lines[1], /^b\s+-\s+needs a$/);
+  assert.match(lines[2], /^c\s+third\s+needs b$/);
+  assert.match(lines[3], /^d\s+-\s+-$/);
+});
+
+test("jsonEntries: the entries a manifest edit names, as the file holds them", () => {
+  const data = { scripts: { one: "1", two: "2" }, crons: [{ path: "/a", at: 1 }, { path: "/b" }, { path: "/a", at: 2 }] };
+  assert.deepEqual(jsonEntries({ file: "p.json", op: "deleteKeys", at: ["scripts"], keys: ["two", "missing"] }, data), { two: "2" });
+  assert.deepEqual(jsonEntries({ file: "p.json", op: "deleteWhere", at: ["crons"], match: { path: "/a" } }, data), [{ path: "/a", at: 1 }, { path: "/a", at: 2 }]);
+  assert.deepEqual(data.scripts, { one: "1", two: "2" }, "nothing was deleted");
+  assert.throws(() => jsonEntries({ file: "p.json", op: "deleteKeys", at: ["nothing"], keys: ["x"] }, data), /nothing at nothing to edit/);
 });
 
 // ---------------------------------------------------------------------------------------------------- syntax

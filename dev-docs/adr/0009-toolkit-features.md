@@ -56,6 +56,7 @@ Rules for reading this record:
 2. No framework for agents, retrieval or model routing. The loop, the ranking and the translation between providers are small, and in this repository they are where the security rules live (F11). A developer reads one file instead of a framework's internals.
 3. The features are in the API, in Python, and not in the web server: secrets, tenancy, limits and the database are there (FE-02).
 4. Two dependencies are new: `pypdf`, to read PDF files, and the PostgreSQL extension `vector`.
+5. Text from outside (a page, a search result, a file, a model's answer) loses the characters that hide or reorder text before anyone reads it, by one function of the core (`app/kernel/text.py`). It removes more than the MCP endpoint does (DEC-016, unchanged): the blank fillers, and runs of variation selectors and joiners, which can spell out hidden data. What emoji and scripts need stays.
 
 ## F5 — The database image
 
@@ -68,6 +69,7 @@ Rules for reading this record:
 2. The order is the same everywhere: permission, input limits, a place, the user's rate limit, the day's shared budget, the provider.
 3. The defaults are in §15.3 of the specification. They are guesses that keep a mistake cheap, not measurements.
 4. Per-day limits use the shared rate limiter of the database; tokens have tables of their own, because they are also shown to the user.
+5. Slow work that the user need not wait for goes through the outbox (ARCH-15), one event per step: an upload is read, then indexed. Before, an event that a handler recorded, and one that found no free slot after its request, waited for `drain-outbox`, which runs once a day as shipped. Now the pass after a response goes on with what its handlers recorded, and then with events that others left untried for longer than a request waits for a slot, for at most 60 s in all. It leaves retries to the job, so an event that kills its worker cannot take down the instances that answer requests. The cost: a request that records an event can keep its instance busy after its response for up to a minute, and a failed step still waits for the job's next run, so an app that uses these features should run it every minute.
 
 ## F7 — Language models
 
