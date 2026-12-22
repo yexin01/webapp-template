@@ -3,7 +3,8 @@ chat adapter with one more method, so that the key's header, the address and wha
 
 - **Batches:** ``embed`` sends one batch. The service cuts a list into batches of at most ``max_batch_texts`` texts
   and ``max_batch_characters`` characters; a text is never cut, and one longer than that goes alone. No batch holds
-  more than 256 texts, whatever the provider takes: its answer has to fit what is read of an answer.
+  more than 256 texts, whatever the provider takes, nor more than an answer can be read for: the larger the vectors
+  (``EMBEDDING_DIMENSIONS``), the fewer the texts.
 - **Retries** (LLM-03): at most two, within ``LLM_ANSWER_TIMEOUT_SECONDS``, each attempt waiting at most
   ``LLM_TIMEOUT_SECONDS``. Unlike a chat call, an embedding computed twice changes nothing, so a request that timed
   out or lost its connection after it left is sent again too. Never after a refusal.
@@ -68,6 +69,13 @@ _UNAVAILABLE = "The embedding model is temporarily unavailable. Try again."
 _FILTERED = "The provider refused to embed this text."
 # Ways of saying that a text, or a request, is too long, besides those the chat calls know.
 _TOO_LONG = ("maximum input length", "too many tokens", "exceeding max")
+# An answer is read up to MAX_ANSWER_BYTES. A batch is kept to half of that with every number as long as JSON writes
+# one, about 25 bytes: an answer that cannot be read is billed each time it is tried.
+_READABLE_VECTORS = MAX_ANSWER_BYTES // 2 // (25 * EMBEDDING_DIMENSIONS + 100)  # the 100: what stands around one
+
+
+def _texts_a_batch(providers_limit: int) -> int:
+    return min(providers_limit, _READABLE_VECTORS)
 
 
 class HttpEmbeddings(HttpChatModel):
@@ -75,9 +83,7 @@ class HttpEmbeddings(HttpChatModel):
     first in the bases of its provider's chat adapter, and says where its format differs."""
 
     path = "/v1/embeddings"
-    # Fewer than OpenAI takes: an answer is read up to MAX_ANSWER_BYTES, and a vector of 1,024 numbers is up to 25 KB
-    # of JSON, so more could not be read, and would be billed each time it was tried.
-    max_batch_texts = 256
+    max_batch_texts = _texts_a_batch(256)  # fewer than OpenAI takes
     max_batch_characters = 150_000  # OpenAI takes 300,000 tokens a request; this stays under it at two a character
 
     def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings:
@@ -180,7 +186,7 @@ class OpenAIEmbeddings(HttpEmbeddings, OpenAIProvider):
 
 
 class MistralEmbeddings(HttpEmbeddings, MistralProvider):
-    max_batch_texts = 64
+    max_batch_texts = _texts_a_batch(64)
     max_batch_characters = 16_000
 
     def _size_parameter(self) -> str:
@@ -189,12 +195,12 @@ class MistralEmbeddings(HttpEmbeddings, MistralProvider):
 
 class CompatibleEmbeddings(HttpEmbeddings, OpenAICompatibleProvider):
     path = "/embeddings"  # the base URL is the API's root, as for its chat calls
-    max_batch_texts = 32
+    max_batch_texts = _texts_a_batch(32)
     max_batch_characters = 500_000
 
 
 class GeminiEmbeddings(HttpEmbeddings, GeminiProvider):
-    max_batch_texts = 100
+    max_batch_texts = _texts_a_batch(100)
     max_batch_characters = 1_000_000
 
     def _embed_call(self, texts: Sequence[str], purpose: EmbeddingPurpose, *, without: frozenset[str]) -> Call:

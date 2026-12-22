@@ -112,7 +112,7 @@ def ask(conversations: ConversationService, runs: RunService, ctx: TenantContext
     conversation = conversations.create(ctx)
     run = runs.prepare(ctx, conversation.id, uuid4(), question)  # raises what refuses it
     answer, failed = None, None
-    for event in runs.events(run, threading.Event()):  # read to the end: that gives the run's place back
+    for event in runs.events(run, threading.Event()):  # to the end: the run's place is free from the last event on
         if isinstance(event, RunCompleted):
             answer = event.message.text
         elif isinstance(event, RunFailed):
@@ -218,7 +218,7 @@ Around the files, do what the index lists under [What the template does around e
 2. The run is on a thread of its own, which feeds a queue that the response reads, so a slow model holds no request thread and no database transaction.
 3. Each step sends the model the instructions and the newest turns that fit in about 100,000 characters (tool results cut to 2,000 characters in storage), with the tools this user is offered. The model answers in words, or asks for tools.
 4. Each call goes through one gate (`service/calls.py`): the tool is offered to this user, the arguments validate, the permission still holds, and an address it opens was shown before. The tool runs the module's own use case with the user's context. Its result is cut at 20,000 characters and, when someone else wrote it (`untrusted`), handed to the model between marks with a boundary chosen for the run.
-5. The run ends in one of: an answer, a failure with its code, `cancelled` for a caller who left, or nothing when the server died, which a later read shows as `interrupted`. What was said is written before the last event. Each call of the model gets only the time the run has left, and one cut off by it ends the run `time_up`; a last step that writes nothing ends it `empty_answer`.
+5. The run ends in one of: an answer, a failure with its code, `cancelled` for a caller who left, or nothing when the server died, which a later read shows as `interrupted`. What was said is written, and the run's place given back, before the last event. Each call of the model gets only the time the run has left, and one cut off by it ends the run `time_up`; a last step that writes nothing ends it `empty_answer`.
 
 The page reads the stream through `next`'s rewrite (and Vercel's), renders text as React text through its own Markdown subset (paragraphs, lists, code, bold, links), shows pieces at most every 50 ms, and follows an answer only while the reader is at its end. To a screen reader it says that an answer is coming, and reads the answer once it is complete. An answer it does not stream itself (another tab, the page opened again) is read every 2 seconds until it has ended; if the API removes it meanwhile, it leaves the page with its question.
 

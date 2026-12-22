@@ -444,8 +444,10 @@ class _Run:
             self.pending_text.clear()
 
     def _ending(self, status: MessageStatus, code: str | None, message: str | None = None) -> Iterator[RunEvent]:
-        """Write how the run ended, then report it."""
+        """Write how the run ended, give its place back, then report it."""
         stored = self._end(status, code)
+        # Before the end is told: nothing more is asked or written, and who reads it may send again at once.
+        self.run.release()
         if stored is None:
             yield RunFailed(ErrorCode.UNAVAILABLE, _FAILURES[ErrorCode.UNAVAILABLE])
         elif status is MessageStatus.COMPLETE:

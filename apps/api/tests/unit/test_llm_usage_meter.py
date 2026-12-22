@@ -46,6 +46,7 @@ from app.modules.llm.api import (
     Usage,
 )
 from app.modules.llm.domain import (
+    EMBEDDING_DIMENSIONS,
     ChatResult,
     Counted,
     EmbeddingPurpose,
@@ -739,17 +740,18 @@ class Vectors(MockEmbeddingModel):
 
 
 class TestEmbeddingVectors:
-    def test_every_vector_has_1024_numbers_and_length_1(self) -> None:
+    def test_every_vector_has_the_spaces_numbers_and_length_1(self) -> None:
         [vector] = EmbeddingService(Vectors([3.0, 4.0])).embed_documents(CALLER, ["a"])
-        assert len(vector) == 1024
+        assert len(vector) == EMBEDDING_DIMENSIONS
         assert vector[:2] == (0.6, 0.8)
         assert set(vector[2:]) == {0.0}
         assert math.isclose(math.hypot(*vector), 1.0)
 
     def test_a_longer_one_is_refused_and_the_model_named(self) -> None:
         store = MemoryStore()
-        service = EmbeddingService(Vectors([1.0] * 1025), usage=meter(store))
-        with pytest.raises(ProviderRejectedError, match="scripted/vectors-1 returns 1025"):
+        longer = EMBEDDING_DIMENSIONS + 1
+        service = EmbeddingService(Vectors([1.0] * longer), usage=meter(store))
+        with pytest.raises(ProviderRejectedError, match=f"scripted/vectors-1 returns {longer}"):
             service.embed_query(CALLER, "a")
         assert store.usages == [Usage(1)]  # it ran and is billed all the same
 
@@ -758,8 +760,8 @@ class TestEmbeddingVectors:
         with pytest.raises(DependencyUnavailableError):
             EmbeddingService(Vectors(vector)).embed_query(CALLER, "a")
 
-    def test_the_space_has_1024_dimensions_whatever_the_model_returns(self) -> None:
-        assert EmbeddingService(MockEmbeddingModel(64)).dimensions == 1024
+    def test_the_space_has_its_dimensions_whatever_the_model_returns(self) -> None:
+        assert EmbeddingService(MockEmbeddingModel(64)).dimensions == EMBEDDING_DIMENSIONS
 
 
 class TestEmbeddingCalls:

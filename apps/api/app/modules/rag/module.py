@@ -75,14 +75,16 @@ def build_rag(
         jobs=[
             Job(
                 "reindex-knowledge",
-                "Embed again for another embedding model; go on after a used-up budget; fail stalled documents",
+                "Embed again for another embedding model, and fail documents that have stalled",
                 "50 3 * * *",
                 ingestion.reindex,
             )
         ],
         subscriptions=[
-            Subscription(DocumentAdded, "rag.cut", ingestion.cut),
-            Subscription(PassagesStored, "rag.embed", ingestion.embed),
+            # Cutting a document takes seconds and embedding it waits for the provider: both run on the places slow
+            # events have, and hold up no other module's (ARCH-15).
+            Subscription(DocumentAdded, "rag.cut", ingestion.cut, slow=True),
+            Subscription(PassagesStored, "rag.embed", ingestion.embed, slow=True),
             Subscription(FileReady, "rag.file_ready", ingestion.file_ready),
         ],
         model_tools=build_model_tools(service),  # pack:assistant

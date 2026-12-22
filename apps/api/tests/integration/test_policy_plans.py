@@ -50,6 +50,12 @@ KNOWN_PER_ROW = {
         "reads organizations by key (clerk_org_id, or id through a membership), so it runs for the rows the key "
         "selects; a statement that read every organization would pay for it per row."
     ),
+    # pack:rag:start
+    ("rag_documents", "INSERT"): (
+        "rag_documents_api_insert asks whether the caller can see the file a document is made of: which file, only the "
+        "row can say. It is one lookup by primary key, and a request inserts one document."
+    ),
+    # pack:rag:end
 }
 
 Explain = Callable[[sql.Composable], list[str]]
