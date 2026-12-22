@@ -223,7 +223,7 @@ In this repository, `pnpm --silent pack:show llm --summary` lists the files to c
 - **Database:** the migration `supabase/migrations/20261222000100_llm_usage.sql` needs `app.users`, `app.organizations`, `app.ctx_user_id()` and the roles `app_api` and `app_worker`. Apply it before the code that uses it: without it every call fails, because the budget cannot be read.
 - **The rest of the composition:** `app.kernel.wiring` (`Contribution`, `pick`), `app.kernel.jobs`, `app.kernel.http` for the routes, `app.kernel.diagnostics` for the probe, `app.kernel.infrastructure.config` for the settings, and `httpx` and `pydantic`.
 
-For text generation only, the files that matter are `domain.py`, `ports.py`, `adapters/` without `usage.py` and `embeddings.py`, and `service/generation.py` with `limits.py`.
+For text generation only, leave out `adapters/embeddings.py`, `adapters/usage.py` and `service/embeddings.py`, and delete their imports and names from `adapters/__init__.py`, `service/__init__.py` and `api.py`. Keep `service/usage.py`: `generation.py` imports it, and a `LanguageModelService` built without a meter counts nothing.
 
 ## How it works
 
