@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from app.kernel.text import HIDING
+
 MODERN_VERSION = "2026-07-28"
 # Newest first: ``initialize`` is answered with the first, unless the client asks for another one listed here.
 LEGACY_VERSIONS = ("2025-11-25", "2025-06-18")
@@ -62,33 +64,6 @@ _SENTINEL_SUFFIX = "?="
 # RFC 9110 §5.5: visible ASCII, space and horizontal tab. obs-text (bytes 0x80 and above) is not accepted.
 _HEADER_TEXT = re.compile(r"[\t\x20-\x7e]*")
 _VERSION_SHAPE = re.compile(r"[A-Za-z0-9._-]{1,64}")
-
-# What ``sanitize`` removes: C0 controls but tab and newline, DEL, C1 controls; the soft hyphen (U+00AD); U+200B
-# and U+2060 to U+2064 (zero-width space, word joiner, invisible operators) and U+FEFF; the bidi embeddings and
-# overrides (U+202A to U+202E) and isolates (U+2066 to U+2069); the deprecated format characters (U+206A to
-# U+206F), which switch shaping and digit forms; the interlinear annotation characters (U+FFF9 to U+FFFB), which
-# mark text to be shown apart or not at all; the tag characters (U+E0000 to U+E007F); and lone surrogates, which
-# are no characters and cannot be encoded.
-_REMOVED = dict.fromkeys(
-    [
-        *range(0x00, 0x09),
-        0x0B,
-        0x0C,
-        *range(0x0D, 0x20),
-        0x7F,
-        *range(0x80, 0xA0),
-        0xAD,
-        0x200B,
-        *range(0x2060, 0x2065),
-        0xFEFF,
-        *range(0x202A, 0x202F),
-        *range(0x2066, 0x206A),
-        *range(0x206A, 0x2070),
-        *range(0xFFF9, 0xFFFC),
-        *range(0xE0000, 0xE0080),
-        *range(0xD800, 0xE000),
-    ]
-)
 
 RequestId = str | int
 
@@ -340,7 +315,7 @@ def error_response(error: ProtocolError) -> dict[str, Any]:
 
 
 def sanitize(value: Any) -> Any:
-    """``value`` with every string in it, keys included, rid of the characters ``_REMOVED`` lists.
+    """``value`` with every string in it, keys included, rid of the characters ``HIDING`` lists.
 
     A tool result goes into a model's context as it is, and the data it holds (a project's name, say) may
     carry characters that hide or reorder text. Those removed are the controls but tab and newline, the bidi
@@ -354,7 +329,7 @@ def sanitize(value: Any) -> Any:
     Sanitizing narrows what a result can hide; it does not make every character visible.
     """
     if isinstance(value, str):
-        return value.translate(_REMOVED)
+        return value.translate(HIDING)
     if isinstance(value, dict):
         return {sanitize(key): sanitize(item) for key, item in value.items()}
     if isinstance(value, list):

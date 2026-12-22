@@ -13,6 +13,8 @@
 | `files` | 6, 7 | after the foundation |
 | `assistant` | 8, 9 | after the foundation (it builds on the `llm` contract and its mock) |
 | `rag` | 10, 11 | after Task 6 is merged |
+| `notifications` | 12 | when a lane of the first wave has ended |
+| `webhooks` | 13 | after Task 5 is merged |
 
 The foundation (the orchestrator): the database image, `OwnThreads`, `ModelTool` and the `tools` layer, the `llm` contract with its mock, the Tools menu, the index of features, the decisions and the specification.
 
@@ -54,7 +56,7 @@ Also: read web pages with the gstack `/browse` skill (find them with WebSearch);
 - A route that calls a provider is `async def`, awaits `OwnThreads.run(...)` and uses no request-scoped transaction (R2).
 - Every declared (operation, status) pair must be answered by a test: a full run fails otherwise.
 - Providers: raw `httpx`, no SDK. One client per adapter, closed by the module's `closers`. Redirects are not followed. Timeouts share one deadline. A provider's key is sent in a header, never in a URL. Read at most a bounded number of bytes.
-- Database: the migration file belongs to the pack alone; schema `app`; forced RLS; policies call `(SELECT app.ctx_*())`; foreign keys are indexed; no `timestamp` and no `json` columns; new outbox event types are named in a policy of the migration (`<module>_outbox_api_insert`), and worker-only ones in `WORKER_EVENT_TYPES` (`app/doctor.py`). Migration versions: `llm` `20261222000100`, `files` `20261222000200`, `assistant` `20261222000300`, `rag` `20261222000400`.
+- Database: the migration file belongs to the pack alone; schema `app`; forced RLS; policies call `(SELECT app.ctx_*())`; foreign keys are indexed; no `timestamp` and no `json` columns; new outbox event types are named in a policy of the migration (`<module>_outbox_api_insert`), and worker-only ones in `WORKER_EVENT_TYPES` (`app/doctor.py`). Migration versions: `llm` `20261222000100`, `files` `20261222000200`, `assistant` `20261222000300`, `rag` `20261222000400`, `notifications` `20261222000500`, `outgoing-webhooks` `20261222000600`.
 - Errors are the kernel's `DomainError` family; a new code also needs `API_PRESENTERS` in `apps/web/src/lib/api/errors.ts`.
 - Style: comments say why, in full sentences, as the code around them does. Line length 120.
 
@@ -286,3 +288,43 @@ Then everything the pack touches and `docs/features/assistant.md`, with a recipe
 **Goal:** `/knowledge`, and the pack finished.
 
 **Build:** the feature `src/features/knowledge`: add a file (from those that are ready, with a link to `/files`), a text, or a page (inside `pack:scrape`); the documents with their state, retry and delete; ask a question, read the answer with its citations as buttons that open the passage they name; search alone, without a model; what to set when there is no embedding model or no chat model; `UsagePanel`. Then everything the pack touches, `docs/features/rag.md` with the recipe for another vector size and for another store, and the pack's checks.
+
+### Task 12: `notifications`
+
+**Goal:** design §11: any module can tell a user something, and the user finds it under a bell.
+
+**Read first:** design §3 and §11; `app/kernel/ports.py` and `app/kernel/wiring.py` (`Analytics` and its no-op adapter are the pattern of the port); `app/modules/projects/`; `docs/architecture.md` "Domain events and the outbox", "Data access"; `apps/web/src/ui/site-header.tsx`, `apps/web/src/features/projects`.
+
+**Build**
+
+1. **The port** (core, no pack marker): `Notice`, `NoticeKind(name, label)`, `Notifier.notify(notice)` in `app/kernel/`, `NoopNotifier`, `Kernel.notifier`, `Contribution.notice_kinds`. A notice of a kind nobody declared raises, with the pack or without. Startup refuses a kind declared twice.
+2. **Migration** `20261222000500_notifications.sql`: `app.notifications` (user, organization or none, kind, title of at most 120 characters, body of at most 500, link, key, times; unique by user and key; a partial index for the unread ones) and `app.notification_preferences` (user, kind). The worker writes notifications; the user reads and marks their own.
+3. **The module** with the routes of the design, its job, and the adapter of the port: one system transaction, `ON CONFLICT DO NOTHING`, nothing for a kind the user turned off, for a deleted user (AUTH-07) or for a former member.
+4. **One producer now:** `billing` tells the user that their plan changed (from `billing.entitlement_changed`), through the port and without a marker of this pack. `files` and `rag` get theirs when both are on `toolkit`.
+5. **Web:** the feature `src/features/notifications`: the bell in the header (a link to the page, its name says how many are unread, no layout shift, silent while signed out or when the API fails), the page `/notifications` with the list, "Mark all as read" and the preferences.
+6. Everything the pack touches (Global Constraints), and `docs/features/notifications.md` with the recipe to send one from a module of your own.
+
+**Edge cases, each with a test:** design §11's list; the bell in two tabs; a count that falls while the list is open; a notice whose page is gone.
+
+**Requirement IDs:** NTF-01 to NTF-06 (§10.8).
+
+**Done when:** the pack's checks of the Global Constraints pass, an app without any producer among them (`--with notifications`).
+
+### Task 13: `outgoing-webhooks`
+
+**Goal:** design §12: a customer registers an address, picks events, and receives them signed.
+
+**Read first:** design §3 and §12; `app/kernel/infrastructure/public_http.py` (Task 5); `app/modules/projects/`; `app/modules/mcp/module.py` (a module built from what the others contribute); `docs/architecture.md` "Domain events and the outbox"; the Standard Webhooks specification.
+
+**Build**
+
+1. **`PublicHttp.send(...)`** beside `get`: a `POST` with a body and headers under the same checks, no redirect followed, the answer's body not read, a deadline. Core.
+2. **The contract** `app/kernel/public_events.py` (owned by the pack): `PublicEvent(name, description, event, data, owner)`, `Contribution.public_events`, checked at startup (names, duplicates, data that JSON can hold). `projects` offers `project.created`; `files` and `rag` offer theirs when they are on `toolkit`; `scripts/templates/module/` gives a generated module its `<name>.created`.
+3. **Migration** `20261222000600_outgoing_webhooks.sql`: `app.webhook_endpoints`, `app.webhook_deliveries`, owned as `app.projects`, forced RLS, the outbox policy.
+4. **The module** `outgoing_webhooks`: fan-out and delivery handlers, signing, the derived secrets and their rotation, turning off, the job that prunes deliveries, the routes, permission and `can` flags of the design, audit entries for create, change, delete, secret shown and rotated. Identifiers of the pack must not match the code of the *incoming* webhooks (Stripe, Clerk): say "outgoing webhook" and `webhook_endpoint` throughout.
+5. **Web:** the page `/webhooks` with what the design lists; the secret is shown on request and hidden again when the page is left.
+6. Everything the pack touches, and `docs/features/outgoing-webhooks.md` with how a receiver verifies a request (Python and TypeScript, without a library, tested against the signer), and how a module offers an event.
+
+**Edge cases, each with a test:** design §12's list, against a real server on a loopback address as in Task 5; the test vector of the Standard Webhooks specification.
+
+**Requirement IDs:** HOOK-01 to HOOK-08 (§10.9), T-34.
