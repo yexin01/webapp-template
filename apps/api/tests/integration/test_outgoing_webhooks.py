@@ -440,6 +440,20 @@ def test_a_failed_attempt_is_retried_with_the_same_id_and_a_new_timestamp(
     assert [r.getMessage() for r in caplog.records].count("outbox_handler_retry") == 1
 
 
+def test_one_endpoint_that_fails_holds_back_no_other(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    two = [register(harness, alice, receiver.url)["id"] for _ in range(2)]
+    receiver.statuses = [500]  # whichever is sent to first
+
+    make_project(harness, alice)
+    first_round = sorted(deliveries(harness, alice, endpoint)[0]["status"] for endpoint in two)
+    drain(harness)
+
+    assert first_round == ["delivered", "pending"]
+    ids = [seen.headers["webhook-id"] for seen in receiver.requests]
+    assert (len(ids), len(set(ids))) == (3, 2)  # only the one that failed is sent again
+
+
 def test_a_redirect_is_not_followed_and_counts_as_a_failure(harness: Harness, receiver: Receiver) -> None:
     alice, _ = world(harness)
     endpoint = register(harness, alice, receiver.url)["id"]

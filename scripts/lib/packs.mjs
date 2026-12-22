@@ -303,6 +303,7 @@ export const PACKS = [
       "apps/api/app/kernel/public_events.py",
       "apps/api/tests/unit/test_public_events.py",
       "apps/api/tests/unit/test_outgoing_webhooks_domain.py",
+      "apps/api/tests/unit/test_outgoing_webhooks_sender.py",
       "apps/api/tests/unit/test_outgoing_webhooks_settings.py",
       "apps/api/tests/integration/test_outgoing_webhooks.py",
       "apps/api/tests/integration/test_outgoing_webhooks_rls.py",
