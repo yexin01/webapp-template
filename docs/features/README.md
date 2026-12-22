@@ -49,22 +49,22 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
 2. **An app that was made from this template.** The app has the template's code as it was then, and a newer feature may need what the core has gained since: copied file by file, it may not even import. Instead, apply to the app what the template did since the app was made, and commit that as your own work.
 
-   Work in the app's folder, on the branch you deploy, with everything committed. `../template` is an up-to-date clone of this repository (`git clone <repository-url> ../template`). Step b makes two more, `../base` and `../update`: neither may exist yet, and you delete both at the end. You need what the [quick start](../../README.md#quick-start) needs. Run `pnpm verify` before you start and keep its table: what fails then is not the update's doing.
+   Work in the app's folder, on the branch you deploy, with everything committed. `../template` is an up-to-date clone of this repository (`git clone <repository-url> ../template`). Step b makes two more, `../base` and `../update`: neither may exist yet (where one does, use another name throughout), and you delete both at the end. You need what the [quick start](../../README.md#quick-start) needs. Run `pnpm verify` before you start and keep its table: what fails then is not the update's doing.
 
    **a. What the app is.** `AGENTS.md`, "Integrations in this app", names the features the app has (the line `<!-- packs: ... -->`) and `<commit>`, the template's commit it was made from.
 
    ```bash
    git status --short                                   # must print nothing: what is in no commit can be lost
-   git switch -c take-update
-   sed -n '/<!-- packs:/,/<!-- packs:end -->/p' AGENTS.md
+   git switch -c take-update &&
+   sed -n '/<!-- packs:/,/<!-- packs:end -->/p' AGENTS.md &&
    git -C ../template cat-file -e '<commit>^{commit}'   # must print nothing
    ```
 
-   An `AGENTS.md` without that section belongs to an app that is older than the choice of integrations, or that kept all of the template: ask your owner for the features and the commit. If the last command prints an error, the record names a commit of the app itself (GitHub's "Use this template", or commits made before `init-template`). `<commit>` is then what the first of these prints, or, where it prints nothing, the second; if neither does, ask your owner:
+   An `AGENTS.md` without that section belongs to an app that is older than the choice of integrations, or that kept all of the template: ask your owner for the features and the commit. If the last command prints an error, the record names a commit of the app itself (GitHub's "Use this template", or commits made before `init-template`). `<commit>` is then what this prints; if it prints nothing, ask your owner:
 
    ```bash
-   git fetch -q ../template HEAD && git merge-base HEAD FETCH_HEAD   # the app began as a clone
-   git -C ../template log --format='%h %T' | awk -v tree="$(git rev-parse "$(git rev-list --max-parents=0 HEAD | tail -1)^{tree}")" '$2 == tree { print $1; exit }'
+   git fetch -q ../template HEAD && git merge-base HEAD FETCH_HEAD ||   # for an app that began as a clone
+     git -C ../template log --format='%h %T' | awk -v tree="$(git rev-parse "$(git rev-list --max-parents=0 HEAD | tail -1)^{tree}")" '$2 == tree { print $1; exit }'
    ```
 
    **b. The template twice: as this app was made, and as it would be made now.** Read the options of `init-template` from the app's files:
@@ -78,7 +78,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    grep ':5432' docker-compose.yml               # --db-port: the number before :5432
    ```
 
-   Give both runs the same options: only `--with` differs, and without `--with` every feature comes in. If the app has `scripts/check-packs.mjs`, it kept the template's material: add `--keep-template-material` to both. Run this as one block, so that nothing runs after a step that failed, or in the wrong folder. Before you run it a second time, delete `../base` and `../update`.
+   Give both runs the same options: only `--with` differs, and without `--with` every feature comes in. If the app has `scripts/check-packs.mjs`, it kept the template's material: add `--keep-template-material` to both. Run this as one block, so that nothing runs after a step that failed, or in the wrong folder. If it stops, delete the folders it made, and none that was there before, then run it again. `init-template` ends by saying what comes next for a new app: that is not for these two.
 
    ```bash
    address=$(git -C ../template remote get-url origin) &&
@@ -95,9 +95,12 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    ```bash
    git fetch -q ../base HEAD && git branch -f take-base FETCH_HEAD &&
    git diff --name-status take-base HEAD
+   git diff --raw --no-abbrev --diff-filter=AM take-base HEAD | while read -r _ _ _ blob _ file; do
+     if [ -s "$file" ] && git -C ../template cat-file -e "$blob" 2>/dev/null; then echo "not yours: $file"; fi
+   done
    ```
 
-   **Read this list before you go on: nothing else finds a wrong `<commit>`.** It should hold your app's own work, and it may hold the record in `AGENTS.md`, lockfiles, generated files, and migrations that an earlier update renumbered, with the files that name them. **If it holds a file that nobody changed in this app, stop and ask your owner**: `<commit>` or a name in `--with` is wrong, and the next commands would undo work without a conflict. `git diff take-base HEAD -- <file>` shows what differs.
+   **Read this before you go on.** A line `not yours` is the template's own file from another commit: nobody wrote it here. The list should hold your app's own work, and it may hold the record in `AGENTS.md`, lockfiles, generated files, and migrations that an earlier update renumbered, with the files that name them. **On a line `not yours`, or a file that nobody changed in this app, stop and ask your owner**: `<commit>`, an option or a name in `--with` is wrong, and the next commands would undo work without a conflict. `git diff take-base HEAD -- <file>` shows what differs.
 
    ```bash
    git fetch -q ../update HEAD &&
@@ -113,7 +116,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    | `packages/contracts/openapi.json`, `apps/web/src/lib/api/schema.d.ts` | Both are generated: `git checkout --theirs <file>`. Step d writes them anew |
    | `apps/api/uv.lock`, `pnpm-lock.yaml` | `git checkout --theirs <file>`. Step d adds your own packages to it |
    | `package.json`, `apps/web/package.json`, `apps/api/pyproject.toml` | By hand: keep both sides' entries, and where both changed one version, the higher |
-   | A list that both added to, such as `apps/api/app/bootstrap.py` or `apps/web/src/lib/api/client.ts` | Keep both sides' lines. Step d formats; `(cd apps/api && uv run ruff check --fix app tests)` sorts the imports |
+   | A list that both added to, such as `apps/api/app/bootstrap.py` or `apps/web/src/lib/api/client.ts` | Keep both sides' lines. Step d formats and sorts the imports |
    | The record in `AGENTS.md`, between the `packs` lines | Take the other side's lines |
    | A text or a page you wrote where the template wrote too, such as the README | Keep your words and add the other side's about the new features |
    | A file you deleted (*deleted by us*) | `git rm <file>` |
@@ -126,17 +129,18 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    ```bash
    pnpm install && pnpm api:lock && pnpm bootstrap && pnpm format && pnpm contracts
+   (cd apps/api && uv run ruff check --fix app tests)   # sorts the imports of lists that both added to
    git show HEAD:apps/api/app/kernel/http/app.py | grep '^API_VERSION'
    grep '^API_VERSION' apps/api/app/kernel/http/app.py
    git add -A
    ```
 
-   If yours was the higher of the two versions, put it back and run `pnpm contracts` again: a client must never see the version go down. Your own packages were resolved anew: look in `git diff --cached -- pnpm-lock.yaml apps/api/uv.lock` for versions you did not mean to change.
+   If yours was the higher of the two versions, put it back and run `pnpm contracts` again: a client must never see the version go down. Your own packages were resolved anew: look in `git diff --cached -- pnpm-lock.yaml apps/api/uv.lock` for versions you did not mean to change. The template's new decision records in `dev-docs/adr/` came too: give a record of yours that now shares a number the next free one.
 
    **e. Number the new migrations after yours.** `pnpm db:migrate` refuses a file numbered before one the database has applied, and the template's are numbered by the day they were written.
 
    ```bash
-   from=main   # the branch you deploy
+   from=HEAD   # on a second run, after the commit: the branch you merged, such as main
    git ls-tree --name-only $from supabase/migrations/ | tail -1                             # its latest
    git diff --cached --no-renames --name-only --diff-filter=A $from -- supabase/migrations  # what came
    ```
@@ -144,7 +148,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    If one that came has a lower number than the latest, give all that came later numbers, in their order, before any database applies one of them. Their names also stand in `scripts/lib/packs.mjs` and in the features' guides, which change with them:
 
    ```bash
-   from=main
+   from=HEAD   # on a second run, after the commit: the branch you merged, such as main
    last=$(git ls-tree --name-only $from supabase/migrations/ | tail -1 | sed 's:.*/::; s:_.*::')
    next=$(date -u +%Y%m%d%H%M%S); [ "$next" -gt "$last" ] || next=$((last + 1))
    for file in $(git diff --cached --no-renames --name-only --diff-filter=A $from -- supabase/migrations); do
@@ -158,14 +162,15 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    If Stripe's came, one more step: the migration lint excuses its old file by name. Take the `billing_reconciliation` line out of `.squawk.toml`, and put `-- squawk-ignore prefer-bigint-over-int` above the line of `attempts` in that migration.
 
-   The new numbers are of this minute. If another branch's later migration reaches a database first, `pnpm db:migrate` refuses these: merge that branch, and run the block again.
+   The new numbers are of this minute. If another branch's later migration reaches a database first, `pnpm db:migrate` refuses these: merge that branch, run the block again and commit. Your local database has the old numbers by then: `pnpm db:reset --yes` makes it anew (it deletes local data).
 
    Your own machine may not show any of this: where `docker-compose.yml` changed the database's image and volume, as pgvector did, `pnpm db:up` starts an empty database, which takes any order. The old volume stays, with its rows (`docker volume ls`). A database that holds your data is not empty.
 
    **f. Check, then commit.**
 
    ```bash
-   git diff --cached --no-renames --name-only --diff-filter=D   # what goes: none of it may be yours
+   git diff --cached --no-renames --name-only --diff-filter=D   # what goes: nothing you wrote, and no file of a feature the app had
+   grep '<!-- packs: ' AGENTS.md                                # must name every feature the app had, and the new ones
    pnpm db:up && pnpm db:migrate
    pnpm check:setup
    pnpm verify

@@ -40,7 +40,7 @@ test("the record: the machine-readable line, the tools kept and left out, where 
   assert.ok(record.includes(`from \`https://example.invalid/acme/template.git\` at commit \`${commit}\`.`), record);
   assert.match(lines.at(-3), /^To add a tool back, copy its manifest entry .* from that commit, give its migrations later numbers than yours, then run `pnpm verify`\. /);
   // The record of an app is what its agent reads first, so it says where to read how newer features come in.
-  assert.match(lines.at(-3), / A feature newer than this app, and the template's later fixes, come in with all that the template did since instead: in a clone of the template, read "Take a feature" in `docs\/features\/README\.md`\.$/);
+  assert.match(lines.at(-3), / A feature newer than this app, and the template's later fixes, come in together with everything else that changed in the template: in a clone of the template, read "Take a feature" in `docs\/features\/README\.md`\.$/);
   assert.deepEqual(lines.slice(-2), ["", RECORD_END]);
   assert.deepEqual(recordRegions(record), [[0, lines.length - 1]]);
   assert.ok(!record.includes(RECORD_PLACEHOLDER));
