@@ -152,6 +152,47 @@ describe("api client", () => {
     expect(sentRequest(fetchMock).method).toBe("DELETE");
   });
 
+  // pack:files:start
+  it.each([
+    ["personal", null, "/api/v1/files"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/files"],
+  ])(
+    "reaches the %s files: list, declare, read, complete, download, delete",
+    async (_context, orgId, base) => {
+      const fetchMock = mockFetch(200, { items: [], next_cursor: null });
+      const api = createApiClient(async () => "t");
+      const file = { name: "plan.txt", media_type: "text/plain", size_bytes: 3 };
+      await api.listFiles(orgId, "c u");
+      await api.createFile(orgId, file, "key-12345678");
+      await api.getFile(orgId, "f/1");
+      await api.completeFile(orgId, "f/1");
+      await api.downloadFile(orgId, "f/1");
+      await api.fileText(orgId, "f/1", "20");
+      await api.deleteFile(orgId, "f/1");
+      expect(requestedUrls).toEqual([
+        `${base}?limit=20&cursor=c%20u`,
+        base,
+        `${base}/f%2F1`,
+        `${base}/f%2F1/complete`,
+        `${base}/f%2F1/download`,
+        `${base}/f%2F1/text?cursor=20`,
+        `${base}/f%2F1`,
+      ]);
+      const sent = [0, 1, 2, 3, 4, 5, 6].map((index) => sentRequest(fetchMock, index).method);
+      expect(sent).toEqual(["GET", "POST", "GET", "POST", "POST", "GET", "DELETE"]);
+      expect(sentRequest(fetchMock, 1).headers.get("Idempotency-Key")).toBe("key-12345678");
+      expect(await sentRequest(fetchMock, 1).text()).toBe(JSON.stringify(file));
+    },
+  );
+
+  it("gives completing a file, which waits on the store, the longer deadline", async () => {
+    vi.stubGlobal("fetch", fetchAnswering(80, { id: "f1" }));
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    await expect(api.completeFile(null, "f1")).resolves.toEqual({ id: "f1" });
+    await expect(api.getFile(null, "f1")).rejects.toMatchObject({ code: "TIMEOUT" });
+  });
+  // pack:files:end
+
   // pack:notifications:start
   it("asks for the notifications, marks them read, and changes a preference at their paths", async () => {
     const fetchMock = mockFetch(200, {});
@@ -1039,6 +1080,15 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"proInsight">>().toEqualTypeOf<Schemas["ProInsight"]>();
     // pack:stripe:end
     expectTypeOf<Result<"llmCheck">>().toEqualTypeOf<Schemas["LLMCheck"]>(); // pack:llm
+    // pack:files:start
+    expectTypeOf<Result<"listFiles">>().toEqualTypeOf<Schemas["FilePage"]>();
+    expectTypeOf<Result<"createFile">>().toEqualTypeOf<Schemas["CreatedFile"]>();
+    expectTypeOf<Result<"getFile">>().toEqualTypeOf<Schemas["FileOut"]>();
+    expectTypeOf<Result<"completeFile">>().toEqualTypeOf<Schemas["FileOut"]>();
+    expectTypeOf<Result<"downloadFile">>().toEqualTypeOf<Schemas["DownloadLink"]>();
+    expectTypeOf<Result<"fileText">>().toEqualTypeOf<Schemas["FileTextPage"]>();
+    expectTypeOf<Result<"deleteFile">>().toEqualTypeOf<void>();
+    // pack:files:end
     expectTypeOf<Result<"webSearch">>().toEqualTypeOf<Schemas["WebSearchResponse"]>(); // pack:websearch
     // pack:scrape:start
     expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();

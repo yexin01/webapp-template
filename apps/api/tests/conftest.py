@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import glob
 import os
+import shutil  # pack:files
+import tempfile  # pack:files
 import uuid
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -77,6 +79,7 @@ _ENV_PREFIXES = (
     "JOB_",
     "EMAIL_",  # pack:resend
     "RESEND_",  # pack:resend
+    "FILES_",  # pack:files
     "MCP_",  # pack:mcp
     "SCRAPE_",  # pack:scrape
 )
@@ -96,6 +99,18 @@ def _isolate_environment() -> Iterator[None]:
     os.environ.update(saved)
 
 
+# pack:files:start
+# Where the local file store of mock mode keeps what tests upload: a folder of this session's own, removed after it.
+TEST_FILES_DIR = Path(tempfile.gettempdir()) / f"files-tests-{uuid.uuid4().hex}"
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _remove_test_files() -> Iterator[None]:
+    yield
+    shutil.rmtree(TEST_FILES_DIR, ignore_errors=True)
+
+
+# pack:files:end
 # pack:stripe:start
 @pytest.fixture(autouse=True)
 def _stripe_retries_without_backoff(request: pytest.FixtureRequest) -> Iterator[None]:
@@ -680,6 +695,8 @@ def make_settings(**overrides: Any) -> Settings:
         "websearch_mode": "mock",  # pack:websearch
         "scrape_mode": "mock",  # pack:scrape
         "email_mode": "mock",  # pack:resend
+        "files_mode": "mock",  # pack:files
+        "files_local_dir": str(TEST_FILES_DIR),  # pack:files
         "analytics_mode": "disabled",  # pack:posthog
         "error_reporting_mode": "disabled",  # pack:sentry
     }

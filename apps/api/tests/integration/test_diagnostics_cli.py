@@ -14,7 +14,13 @@ from app.bootstrap import build_container
 from app.kernel.infrastructure.config import REPO_ROOT
 from app.kernel.infrastructure.observability import NoopAnalytics, NoopErrorReporter
 from tests.conftest import Harness
-from tests.integration.test_diagnostics import CONFIGURED, SANDBOX, SECRETS, FakeErrorReporter
+from tests.integration.test_diagnostics import (
+    CONFIGURED,
+    SANDBOX,
+    SECRETS,
+    FakeErrorReporter,
+    file_store,  # pack:files
+)
 from tests.integration.test_email_check import FakeEmailSender  # pack:resend
 
 pytestmark = pytest.mark.db
@@ -39,6 +45,7 @@ def sandbox_container_fixture(make_harness: Callable[..., Harness]) -> Callable[
     def factory(settings: dict[str, Any] | None = None, **overrides: Any) -> Harness:
         overrides.setdefault("error_reporter", FakeErrorReporter())
         overrides.setdefault("email_sender", FakeEmailSender())  # pack:resend
+        overrides.setdefault("file_store", file_store())  # pack:files
         h = make_harness({**SANDBOX, **(settings or {})}, **overrides)
         for configure in CONFIGURED:
             configure(h)
@@ -102,6 +109,7 @@ def test_sandbox_checks_pass_and_test_events_wait_for_the_flag(sandbox_container
         "PASS     Clerk",
         "PASS     Stripe",  # pack:stripe
         "PASS     LLM provider",  # pack:llm
+        "PASS     S3-compatible store",  # pack:files
         "PASS     Web search",  # pack:websearch
     ):
         assert line in text, line

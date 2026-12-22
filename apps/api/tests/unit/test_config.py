@@ -60,6 +60,7 @@ def test_production_rejects_mock_and_sandbox_modes() -> None:
     refused: list[str] = []
     refused.append("BILLING_MODE")  # pack:stripe
     refused.append("EMAIL_MODE")  # pack:resend
+    refused.append("FILES_MODE")  # pack:files
     refused.append("LLM_MODE")  # pack:llm
     refused.append("WEBSEARCH_MODE")  # pack:websearch
     refused.append("SCRAPE_MODE")  # pack:scrape

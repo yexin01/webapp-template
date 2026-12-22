@@ -6,6 +6,7 @@
     "CLERK_SECRET_KEY": "sk_test_not_a_real_secret",
     "BILLING_MODE": "mock",
     "EMAIL_MODE": "mock",
+    "FILES_MODE": "mock",
     "LLM_MODE": "mock",
     "WEBSEARCH_MODE": "mock",
     "SCRAPE_MODE": "mock",

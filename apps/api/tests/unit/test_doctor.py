@@ -197,6 +197,7 @@ def sandbox_probes() -> dict[IntegrationKey, FakeProbe]:
         IntegrationKey.BILLING: IntegrationMode.SANDBOX,  # pack:stripe
         IntegrationKey.EMAIL: IntegrationMode.SANDBOX,  # pack:resend
         IntegrationKey.LLM: IntegrationMode.SANDBOX,  # pack:llm
+        IntegrationKey.FILES: IntegrationMode.SANDBOX,  # pack:files
         IntegrationKey.WEB_SEARCH: IntegrationMode.SANDBOX,  # pack:websearch
         IntegrationKey.SCRAPE: IntegrationMode.SANDBOX,  # pack:scrape
         IntegrationKey.ANALYTICS: IntegrationMode.SANDBOX,  # pack:posthog
@@ -512,6 +513,25 @@ def test_the_resend_step_follows_the_email_mode() -> None:
 
 
 # pack:resend:end
+# pack:files:start
+def test_the_files_step_follows_the_files_mode() -> None:
+    settings = make_settings()
+
+    def files_lines(mode: IntegrationMode | None) -> list[str]:
+        rows = [] if mode is None else [(IntegrationKey.FILES, mode, Outcome.SKIPPED, "x")]
+        return [line for line in steps_for(settings, results_of(*rows)).splitlines() if line.startswith("File store")]
+
+    [mock] = files_lines(IntegrationMode.MOCK)
+    assert "FILES_MODE=sandbox" in mock
+    assert "CORS" in mock
+    assert files_lines(IntegrationMode.DISABLED) == []  # turned off on purpose: nothing to set up
+    assert files_lines(None) == []
+    [sandbox] = files_lines(IntegrationMode.SANDBOX)
+    assert "private" in sandbox
+    assert "CORS" in sandbox
+
+
+# pack:files:end
 # --- the commit in the evidence block -------------------------------------------------------------------
 
 
@@ -589,6 +609,7 @@ def test_the_types_requests_record_are_the_declared_ones_but_the_worker_only_typ
     assert {declared[event_type] for event_type in doctor.WORKER_EVENT_TYPES} == {
         "identity",
         "billing",  # pack:stripe
+        "files",  # pack:files
     }
     requests = doctor.request_event_types()
     assert requests == {t: m for t, m in declared.items() if t not in doctor.WORKER_EVENT_TYPES}
