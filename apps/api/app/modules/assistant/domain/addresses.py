@@ -12,16 +12,18 @@ already shown. Both sides are compared percent-decoded to the end, with "+" as a
 characters that show nothing (``app.kernel.text``), letters folded, punycode read, and without tabs and line breaks. A
 result's address is not learned when:
 
-* it holds a user name or a password, an empty path segment ("//") or parameter ("&&"), or more parameters than any
-  honest address;
+* it holds an empty path segment ("//") or parameter ("&&"), or more parameters than any honest address;
 * nobody showed its origin (scheme, host and port) and the model wrote its host;
 * the model wrote all of it, the first part of its path after a slash ("/docs" of "/docs/intro"), one of its query
   parameters or the value of one;
 * the model has written more than ``MAX_WRITTEN_CHARS`` characters, which is more than is searched.
 
 This refuses some honest addresses (a search for "site:example.com" does not teach example.com's pages unless the user
-named the site); the user can paste an address then. What a tool gets is the spelling of the source, with the scheme
-and host in lower case and no fragment, so that the model's own letters carry nothing.
+named the site); the user can paste an address then.
+
+Addresses are compared, and given to a tool, in the one form of ``app.kernel.web_address`` without the fragment, so
+that what was matched is exactly what is opened, and the model's own letters and spellings reach no server. What has no
+such form is no address at all, whoever wrote it: one with a user name or a password, for one.
 
 What remains: which of the addresses shown the model opens says a little to their owner (at most
 ``ASSISTANT_MAX_STEPS`` times a run), and an address the user themselves writes is opened, even one an answer asked
@@ -40,9 +42,8 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from app.kernel.text import visible
+from app.kernel.web_address import web_address
 
-# Longer than any address a browser accepts, so what is longer is not one.
-MAX_ADDRESS_CHARS = 2048
 # Each learned address is looked for in all the model wrote; past this much, results teach nothing more.
 MAX_WRITTEN_CHARS = 200_000
 # A query value this long, found in the model's words, was put there by the model: shorter ones meet by chance.
@@ -80,25 +81,20 @@ def _trimmed(url: str) -> str:
     return url
 
 
+def opened(url: str) -> str | None:
+    """``url`` as a tool gets it: its one form without the fragment, or None when it is no ``http(s)`` address."""
+    form = web_address(url)
+    return None if form is None else form.partition("#")[0]
+
+
 def normalized(url: str) -> str | None:
-    """The form two spellings of one address share, or None when ``url`` is no ``http(s)`` address: the scheme and
-    host in lower case, without the port its scheme implies, the host's final dot, a final slash or the fragment."""
-    try:
-        parts = urlsplit(url.strip())
-        port = parts.port
-    except ValueError:
+    """The form two spellings of one address share, or None when ``url`` is no address: what a tool would get, without
+    a final slash of its path."""
+    form = opened(url)
+    if form is None:
         return None
-    scheme = parts.scheme.lower()
-    host = (parts.hostname or "").rstrip(".")
-    if scheme not in ("http", "https") or not host:
-        return None
-    if ":" in host:  # an IPv6 address
-        host = f"[{host}]"
-    userinfo = parts.netloc.rpartition("@")[0]
-    at = f"{userinfo}@" if userinfo else ""
-    number = "" if port in (None, 80 if scheme == "http" else 443) else f":{port}"
-    query = f"?{parts.query}" if parts.query else ""
-    return f"{scheme}://{at}{host}{number}{parts.path.rstrip('/')}{query}"
+    parts = urlsplit(form)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), parts.query, ""))
 
 
 def urls_in(text: str, end: int | None = None) -> list[str]:
@@ -109,16 +105,14 @@ def urls_in(text: str, end: int | None = None) -> list[str]:
         url = _trimmed(match.group())
         if end is not None and match.start() + len(url) > end:
             continue
-        if len(url) <= MAX_ADDRESS_CHARS and normalized(url) is not None:
+        if normalized(url) is not None:
             found.append(url)
     return found
 
 
 def _domains_in(text: str) -> list[str]:
     """The domains ``text`` writes without a scheme, as written, with the addresses it writes with one left out."""
-    without = _URL.sub(" ", text)
-    found = (_trimmed(match.group()) for match in _DOMAIN.finditer(without))
-    return [domain for domain in found if len(domain) <= MAX_ADDRESS_CHARS]
+    return [_trimmed(match.group()) for match in _DOMAIN.finditer(_URL.sub(" ", text))]
 
 
 def urls_written_by_user(text: str) -> list[str]:
@@ -167,23 +161,14 @@ def _canonical(text: str) -> str:
     return _PUNYCODE.sub(_read_punycode, _BREAKS.sub("", folded))
 
 
-def _host(url: str) -> str:
-    return _canonical((urlsplit(url).hostname or "").rstrip("."))
+def _host(form: str) -> str:
+    return _canonical(urlsplit(form).hostname or "")
 
 
-def _origin(url: str) -> tuple[str, str, int]:
-    parts = urlsplit(url)
-    scheme = parts.scheme.lower()
-    default = 80 if scheme == "http" else 443
-    return scheme, _host(url), default if parts.port is None else parts.port
-
-
-def _spelled(url: str) -> str:
-    """``url`` as a tool gets it: the scheme and host in lower case, without the host's final dot or a fragment."""
-    parts = urlsplit(url)
-    userinfo, at, hostport = parts.netloc.rpartition("@")
-    hostport = re.sub(r"\.(?=(:\d*)?$)", "", hostport.lower())
-    return urlunsplit((parts.scheme.lower(), f"{userinfo}{at}{hostport}", parts.path, parts.query, ""))
+def _origin(form: str) -> tuple[str, str, int | None]:
+    """Of an address in its one form, which leaves out the port its scheme implies."""
+    parts = urlsplit(form)
+    return parts.scheme, _host(form), parts.port
 
 
 class Addresses:
@@ -193,7 +178,7 @@ class Addresses:
         self._exact: dict[str, str] = {}
         self._folded: dict[str, str] = {}
         self._seen: set[str] = set()
-        self._origins: set[tuple[str, str, int]] = set()
+        self._origins: set[tuple[str, str, int | None]] = set()
         self._written = ""
         self._written_chars = 0
 
@@ -203,10 +188,11 @@ class Addresses:
             self._learn(url)
 
     def learn_from_result(self, urls: Iterable[str]) -> list[str]:
-        """Learn what of ``urls`` the model could not have put there, and return it."""
-        learned = [url for url in urls if normalized(url) is not None and not self._model_could_have_put_there(url)]
-        for url in learned:
-            self._learn(url)
+        """Learn what of ``urls`` the model could not have put there, and return it as a tool would get it."""
+        forms = (form for form in map(opened, urls) if form is not None)
+        learned = list(dict.fromkeys(form for form in forms if not self._model_could_have_put_there(form)))
+        for form in learned:
+            self._learn(form)
         return learned
 
     def note_arguments(self, arguments: Mapping[str, Any]) -> None:
@@ -227,25 +213,25 @@ class Addresses:
         return next((self._folded[form.casefold()] for form in forms if form.casefold() in self._folded), None)
 
     def _learn(self, url: str) -> None:
-        form = normalized(url)
-        if form is None:
+        form, spelled = normalized(url), opened(url)
+        if form is None or spelled is None:
             return
-        spelled = _spelled(url)
         self._seen.update((url, spelled))
-        self._origins.add(_origin(url))
+        self._origins.add(_origin(spelled))
         self._exact.setdefault(form, spelled)
         self._folded.setdefault(form.casefold(), spelled)
 
-    def _model_could_have_put_there(self, url: str) -> bool:
-        parts = urlsplit(url)
+    def _model_could_have_put_there(self, spelled: str) -> bool:
+        """Of an address as a tool would get it."""
+        parts = urlsplit(spelled)
         parameters = parts.query.split("&") if parts.query else []
-        if "@" in parts.netloc or "//" in parts.path or "" in parameters or len(parameters) > _MAX_PARAMETERS:
+        if "//" in parts.path or "" in parameters or len(parameters) > _MAX_PARAMETERS:
             return True
         if self._written_chars > MAX_WRITTEN_CHARS:
             return True
-        if _origin(url) not in self._origins and _host(url) in self._written:
+        if _origin(spelled) not in self._origins and _host(spelled) in self._written:
             return True
-        if _canonical(normalized(url) or url) in self._written:
+        if _canonical(normalized(spelled) or spelled) in self._written:
             return True
         # The first part of the path: a longer start of it is written only where this one is.
         first = next((part for part in _canonical(parts.path).split("/") if part), "")

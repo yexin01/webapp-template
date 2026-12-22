@@ -140,7 +140,7 @@ def test_a_bare_domain_the_user_wrote_is_an_address() -> None:
     addresses = Addresses()
     addresses.learn_from_user("Summarise example.com/pricing and www.example.org.")
     assert addresses.match("https://example.com/pricing") == "https://example.com/pricing"
-    assert addresses.match("www.example.org") == "https://www.example.org"
+    assert addresses.match("www.example.org") == "https://www.example.org/"
 
 
 def test_a_bare_domain_in_a_result_is_not_an_address() -> None:
@@ -401,6 +401,39 @@ def test_a_character_that_shows_nothing_on_either_side_does_not_hide_what_the_mo
         addresses.note_arguments({"url": written})
         assert addresses.learn_from_result([echoed]) == []
         assert addresses.match(plain) is None
+
+
+@pytest.mark.parametrize(
+    ("written", "asked", "opened"),
+    [
+        (
+            "https://B\u00fccher.example/caf\u00e9",
+            "https://b\u00fccher.example/caf\u00e9",
+            "https://xn--bcher-kva.example/caf%C3%A9",
+        ),
+        ("https://a.example/x/./y/../z", "https://a.example/x/z", "https://a.example/x/z"),
+        ("https://a.example/x?q=1#part", "https://a.example/x?q=1", "https://a.example/x?q=1"),
+    ],
+)
+def test_what_was_matched_is_exactly_what_is_opened(written: str, asked: str, opened: str) -> None:
+    """AST-05: the tool gets the one form of the address (``app.kernel.web_address``), never a spelling that another
+    reader could take for another place."""
+    addresses = Addresses()
+    addresses.learn_from_user(f"read {written}")
+    assert addresses.match(asked) == opened
+    assert addresses.match(written) == opened
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["https://user@a.example/x", "https://user:secret@a.example/x", "http://127.1/x", "http://0x7f000001/x"],
+)
+def test_what_has_no_one_form_is_no_address_whoever_wrote_it(written: str) -> None:
+    addresses = Addresses()
+    addresses.learn_from_user(f"read {written}")
+    assert addresses.learn_from_result([written]) == []
+    assert addresses.match(written) is None
+    assert addresses.match("https://a.example/x") is None
 
 
 def test_only_what_was_learned_is_reported_back() -> None:
