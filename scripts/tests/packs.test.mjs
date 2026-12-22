@@ -660,6 +660,7 @@ test("syntaxFor classifies files by extension or name, and a .tmpl file by what 
     hash: ["a.py", "pyproject.toml", "ci.yml", "x/ci.yaml", "run.sh", "setup.cfg", ".env.example", "apps/web/.env.example", ".gitignore", "apps/api/Dockerfile", "Dockerfile", "test_module.py.tmpl", ".env.example.tmpl"],
     slash: ["a.ts", "a.tsx", "a.js", "a.mjs", "a.cjs", "a.mts", "a.cts", "eslint.guards.d.mts", "scripts/new.mjs.tmpl"],
     sql: ["a.sql", "apps/api/migrations/20260101000000_x.sql", "migration.sql.tmpl"],
+    css: ["globals.css", "apps/web/src/app/globals.css"],
     html: ["README.md", "docs/a.md", "a.html", "AGENTS.md.tmpl"],
     json: ["package.json", "apps/web/.prettierrc.json", "x.json.tmpl"],
     null: ["image.png", "Makefile", "LICENSE", ".gitattributes", "constructor", "a.py.bak", "notes.txt", "x.tmpl"],
@@ -731,6 +732,12 @@ test("stripPacks, slash syntax: // forms and the JSX forms", () => {
 test("stripPacks, sql syntax: blocks only", () => {
   const input = join(["create table a (id int);", "-- pack:stripe:start", "create table b (id int);", "-- pack:stripe:end", "-- pack:posthog:start", "create table c (id int);", "-- pack:posthog:end", ""]);
   assert.equal(stripPacks(input, "m.sql", stripe), join(["create table a (id int);", "-- pack:posthog:start", "create table c (id int);", "-- pack:posthog:end", ""]));
+});
+
+test("stripPacks, css syntax: blocks only", () => {
+  const input = join([".a { color: red }", "/* pack:stripe:start */", ".b { color: red }", "/* pack:stripe:end */", "  /* pack:posthog:start */", "  .c { color: red }", "  /* pack:posthog:end */", "/* a comment about a pack: no marker */", ""]);
+  assert.equal(stripPacks(input, "a.css", stripe), join([".a { color: red }", "  /* pack:posthog:start */", "  .c { color: red }", "  /* pack:posthog:end */", "/* a comment about a pack: no marker */", ""]));
+  assert.equal(stripPacks(input, "a.css", new Set(["sentry"])), input);
 });
 
 test("stripPacks, html syntax (markdown): blocks and line forms", () => {
@@ -824,6 +831,7 @@ test("parseMarkers refuses any marker in a JSON file", () => {
 
 test("parseMarkers refuses a line form in SQL", () => {
   refuses(join(["select 1;", "select 2; -- pack:stripe"]), "m.sql", 2, /SQL/);
+  refuses(join([".a {}", ".b {} /* pack:stripe */"]), "a.css", 2, /CSS takes block markers only/);
 });
 
 test("parseMarkers refuses a block marker that shares its line with code", () => {

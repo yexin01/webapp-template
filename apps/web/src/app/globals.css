@@ -218,11 +218,13 @@ a {
   font-weight: 600;
   border: 1px solid var(--border);
 }
+/* pack:stripe:start */
 .badge-pro {
   background: var(--primary);
   color: var(--primary-text);
   border-color: var(--primary);
 }
+/* pack:stripe:end */
 
 .inline-form label {
   display: block;
