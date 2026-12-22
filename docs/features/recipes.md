@@ -425,7 +425,7 @@ from app.modules.page_watches.domain import (
     fingerprint,
 )
 from app.modules.page_watches.ports import PageWatchesRepository
-from app.modules.scrape.api import ScrapeService
+from app.modules.scrape.api import OwnDayUsedUpError, ScrapeService
 
 
 class PageWatchesService:
@@ -484,12 +484,12 @@ class PageWatchesService:
         """The job: read the pages tried longest ago, at most ``PAGES_PER_RUN`` of them, and say what changed.
 
         It bounds its time: no page is started after ``TIME_BUDGET_SECONDS``, and each read ends within
-        ``SCRAPE_TIMEOUT_SECONDS``. A watch that is not read (its watcher's limit of a minute, everyone's limit of a
-        day, reading switched off) keeps its place, so that a later run takes it first.
+        ``SCRAPE_TIMEOUT_SECONDS``. A watch that is not read (its watcher's limit of a minute or of a day, everyone's
+        limit of a day, reading switched off) keeps its place, so that a later run takes it first.
         """
         now = self._clock.now()
         deadline = time.monotonic() + TIME_BUDGET_SECONDS
-        waiting: set[UUID] = set()  # watchers who met their limit of a minute: their other pages wait too
+        waiting: set[UUID] = set()  # watchers who met a limit of their own: their other pages wait too
         tried = changed = unreadable = 0
         while tried < PAGES_PER_RUN and time.monotonic() < deadline:
             with self._tx.as_system() as t:
@@ -503,6 +503,10 @@ class PageWatchesService:
             except NotConfiguredError:
                 self._release(due, now)
                 raise  # reading is off, or a key was refused: the pages are not to blame
+            except OwnDayUsedUpError:
+                self._release(due, now)
+                waiting.add(due.user_id)  # this watcher's pages of the day: everyone else has their own
+                continue
             except BudgetExceededError:
                 self._release(due, now)
                 break  # everyone's pages of the day are used up
@@ -1027,6 +1031,20 @@ def test_when_the_days_pages_are_used_up_the_run_stops_and_none_is_blamed(
 
     unread_or_blamed = "SELECT count(*) FROM app.page_watches WHERE content_hash IS NULL OR failures > 0"
     assert rows(harness, unread_or_blamed) == [(0,)]
+
+
+def test_a_watcher_whose_own_day_is_used_up_waits_and_the_others_are_read(
+    make_harness: Callable[..., Harness],
+) -> None:
+    harness = make_harness({"scrape_pages_per_user_per_day": 1})
+    for name in ("one", "two"):
+        watch(harness, name=name)
+    theirs = harness.container.page_watches.service.create(harness.context("user_b"), "Another's", ARTICLE)
+    # Tried before, so that both of user_a's come first: the one their day has no room for is met before user_b's.
+    tried = "UPDATE app.page_watches SET checked_at = '2000-01-01' WHERE id = %s"
+    superuser_query(harness.database_url, tried, (theirs.id,))
+
+    assert a_day_later(harness) == {"tried": 2, "changed": 0, "unreadable": 0, "left": 1}
 
 
 def test_with_reading_switched_off_the_run_fails_and_no_page_is_blamed(

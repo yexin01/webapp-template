@@ -9,7 +9,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from app.kernel.authorization import ALL_ROLES, Permission
-from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
+from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, InvalidRequestError
 from app.kernel.web_address import web_address
 
 # A page read spends the caller's and everyone's allowance, so it is a permission of its own (SCR-05).
@@ -98,6 +98,11 @@ def _runs(line: str, room: int) -> tuple[dict[int, list[int]], set[int]]:
         else:
             beyond.add(len(run[0]))
     return within, beyond
+
+
+class OwnDayUsedUpError(BudgetExceededError):
+    """The caller's own pages of the day are used up, and others still have theirs. A job that reads for many people
+    goes on with the next one; everyone's day used up is a plain ``BudgetExceededError``, which ends such a run."""
 
 
 class NoPageError(InvalidRequestError):
