@@ -10,7 +10,7 @@ import contextlib
 import json
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
 from typing import Any
 from uuid import UUID, uuid4
@@ -23,6 +23,7 @@ from app.kernel.errors import BudgetExceededError, DependencyUnavailableError
 from app.kernel.http.schemas import StrictInput
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import Role, TenantContext
+from app.modules.assistant import routes
 from app.modules.assistant.adapters import PgConversationRepository
 from app.modules.identity.domain import ExternalMembership
 from app.modules.llm.api import (
@@ -45,12 +46,16 @@ from app.modules.projects.domain import PROJECT_DELETE, PROJECT_READ
 from tests.conftest import Harness, superuser_query
 from tests.idempotency import key_in_flight, key_scope
 from tests.llm_fakes import ScriptedChatModel, call, calls, says
+from tests.lock_waits import wait_for_lock_wait
+from tests.waiting import wait_until
 
 pytestmark = pytest.mark.db
 
 ALICE = "user_alice"
 BOB = "user_bob"
 ACME = "org_acme"
+# Only a broken test waits this long: a passing one goes on as soon as what it waits for has happened.
+GIVE_UP_SECONDS = 60.0
 
 
 def harness_with(
@@ -340,22 +345,29 @@ def test_two_sends_at_once_answer_one(make_harness: Callable[..., Harness], monk
     """AST-02, AST-07: two threads send at once; the lock on the conversation lets one of them look first."""
     harness, _ = harness_with(make_harness, says("hi"))
     conversation = start(harness)
-    meet = threading.Barrier(2, timeout=1)
     lock = PgConversationRepository.lock
+    holders: list[None] = []
+    both = threading.Event()  # a second send got the lock while the first held it
+    queued: list[bool] = []
 
-    def lock_then_meet(self: PgConversationRepository, *args: Any) -> Any:
+    def lock_then_wait(self: PgConversationRepository, *args: Any) -> Any:
         found = lock(self, *args)
-        with contextlib.suppress(threading.BrokenBarrierError):
-            meet.wait()  # with the lock, the other send still waits for it, and this one goes on alone
+        holders.append(None)
+        if len(holders) > 1:
+            both.set()
+        else:  # the first goes on once the other send waits for this lock
+            wait_for_lock_wait(harness.database_url, timeout=GIVE_UP_SECONDS, or_until=both)
+            queued.append(not both.is_set())
         return found
 
-    monkeypatch.setattr(PgConversationRepository, "lock", lock_then_meet)
+    monkeypatch.setattr(PgConversationRepository, "lock", lock_then_wait)
     responses: list[Any] = []
     senders = [threading.Thread(target=lambda: responses.append(post(harness, conversation))) for _ in range(2)]
     for sender in senders:
         sender.start()
     for sender in senders:
-        sender.join(20)
+        sender.join(2 * GIVE_UP_SECONDS)
+    assert queued == [True]
     assert sorted(response.status_code for response in responses) == [200, 409]
     assert [message["status"] for message in messages(harness, conversation)] == ["complete", "complete"]
 
@@ -755,7 +767,7 @@ def test_a_client_that_disconnects_stops_the_run(
     gone = threading.Event()
 
     def wait_for_the_client_to_leave(_request: ChatRequest) -> Any:
-        assert gone.wait(5)
+        assert gone.wait(GIVE_UP_SECONDS)
         return says("too late")
 
     harness, _ = harness_with(make_harness, calls(call("current_time")), wait_for_the_client_to_leave)
@@ -781,6 +793,10 @@ def test_a_client_that_disconnects_stops_the_run(
         "server": ("testserver", 80),
     }
     sent: list[dict[str, Any]] = []
+    answer = "SELECT status FROM app.assistant_messages WHERE position = 2"
+
+    def ended() -> bool:
+        return superuser_query(harness.database_url, answer) != [("running",)]
 
     async def drive() -> None:
         requests = [{"type": "http.request", "body": body, "more_body": False}]
@@ -800,18 +816,14 @@ def test_a_client_that_disconnects_stops_the_run(
                 left.set()  # the client leaves after the first event
 
         await harness.client.app(scope, receive, send)
+        # The loop lives on, as a server's does: a run that was not told to stop would finish its answer.
+        gone.set()
+        await anyio.to_thread.run_sync(wait_until, ended, "the run never ended", GIVE_UP_SECONDS)
 
     worker = threading.Thread(target=anyio.run, args=(drive,))
     worker.start()
-    worker.join(10)
+    worker.join(2 * GIVE_UP_SECONDS)
     assert not worker.is_alive()
-    gone.set()
-    for _ in range(100):
-        if superuser_query(harness.database_url, "SELECT status FROM app.assistant_messages WHERE position = 2") != [
-            ("running",)
-        ]:
-            break
-        threading.Event().wait(0.05)
     [(status, parts)] = superuser_query(
         harness.database_url, "SELECT status, parts FROM app.assistant_messages WHERE position = 2"
     )
@@ -824,9 +836,18 @@ def test_a_stream_that_waits_sends_comments(
 ) -> None:
     """AST-07: a comment while nothing happens, so that a proxy does not close the stream."""
     monkeypatch.setattr("app.modules.assistant.routes.PING_SECONDS", 0.01)
+    pinged, frames = threading.Event(), routes._frames
+
+    async def watched(*args: Any) -> AsyncIterator[bytes]:
+        async for frame in frames(*args):
+            if frame == routes._PING:
+                pinged.set()
+            yield frame
+
+    monkeypatch.setattr(routes, "_frames", watched)
 
     def think(_request: ChatRequest) -> Any:
-        threading.Event().wait(0.1)
+        assert pinged.wait(GIVE_UP_SECONDS)  # the model thinks until a comment has gone out
         return says("done")
 
     harness, _ = harness_with(make_harness, calls(call("current_time")), think)
@@ -1002,25 +1023,27 @@ def test_a_delete_while_a_run_writes_its_end_deadlocks_nothing(
     harness, _ = harness_with(make_harness, says("done"))
     conversation = start(harness)
     written, finish = threading.Event(), PgConversationRepository.finish
+    queued: list[bool] = []
 
     def finish_then_wait(self: PgConversationRepository, *args: Any, **kwargs: Any) -> Any:
         result = finish(self, *args, **kwargs)
         written.set()
-        threading.Event().wait(0.5)  # the delete arrives while the end is being written
+        wait_for_lock_wait(harness.database_url, timeout=GIVE_UP_SECONDS)  # the delete waits for the end's locks
+        queued.append(True)
         return result
 
     monkeypatch.setattr(PgConversationRepository, "finish", finish_then_wait)
     deleted: list[int] = []
 
     def delete() -> None:
-        assert written.wait(10)
+        assert written.wait(GIVE_UP_SECONDS)
         deleted.append(harness.client.delete(f"{base()}/{conversation}", headers=harness.login(ALICE)).status_code)
 
     worker = threading.Thread(target=delete)
     worker.start()
     events = events_of(post(harness, conversation))
-    worker.join(20)
-    assert (events[-1]["type"], deleted) == ("completed", [204])
+    worker.join(2 * GIVE_UP_SECONDS)
+    assert (events[-1]["type"], deleted, queued) == ("completed", [204], [True])
 
 
 def test_a_conversation_deleted_while_a_tool_runs_asks_the_model_nothing_more(
