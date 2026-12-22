@@ -73,6 +73,15 @@ def test_the_address_asked_for_is_not_given_back(asked: str) -> None:
     assert "site.test" not in result.model_dump_json()
 
 
+def test_a_redirect_to_another_spelling_of_the_address_is_not_told() -> None:
+    """Written as a link writes it, the other spelling is the address the model asked for."""
+    reader = _Reader(content(final_url="http://site.test/p(x)", markdown="Words."))
+
+    result = run(read_tool(reader), "http://site.test/p%28x%29")
+
+    assert result.redirected_to is None
+
+
 def test_a_page_that_links_to_itself_gives_back_no_address_the_model_asked_for() -> None:
     """The result holds a link to neither the address asked for nor the one it led to (SCR-07, T-28), and the page's
     code is left as it is."""

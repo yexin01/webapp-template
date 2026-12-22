@@ -285,6 +285,32 @@ def test_a_link_to_the_page_itself_is_written_as_its_text(body: str, written: st
     assert read_html(body, PAGE_URL).markdown == written
 
 
+@pytest.mark.parametrize(
+    ("address", "href"),
+    [
+        ("http://site.test/p%28x%29", "/p(x)"),
+        ("http://site.test/p(x)", "/p%28x%29"),
+        ("http://site.test/p%28x%29#part", "/p(x)#other"),
+        ("http://site.test/p(x)#part", "http://SITE.test/p%28x%29"),
+    ],
+    ids=["escaped in the address", "escaped in the link", "a fragment, escaped", "a fragment, plain"],
+)
+def test_the_page_is_recognized_however_its_parentheses_are_written(address: str, href: str) -> None:
+    """A link writes a parenthesis as an escape, so that is the form in which it is compared: asked for or final."""
+    body = f"<p><a href='{href}'>self</a> and <a href='/q(y)'>other</a></p>"
+    written = "self and [other](http://site.test/q%28y%29)"
+
+    assert read_html(body, address).markdown == written
+    assert read_html(body, "http://site.test/end", asked=address).markdown == written  # asked for, then moved
+    assert read_html(body, address, asked="http://site.test/start").markdown == written  # where it ended up
+
+
+def test_a_link_text_that_is_the_address_in_another_spelling_is_left_out_too() -> None:
+    body = "<p>See <a href='/p(x)'>http://site.test/p%28x%29#here</a>.</p>"
+
+    assert read_html(body, "http://site.test/p(x)").markdown == "See ."
+
+
 def test_after_a_redirect_neither_address_is_linked_to() -> None:
     body = "<p><a href='/old'>old</a> <a href='/new#a'>new</a> <a href='/x'>other</a></p>"
 

@@ -10,6 +10,7 @@ from enum import StrEnum
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
+from app.kernel.web_address import web_address
 
 # A page read spends the caller's and everyone's allowance, so it is a permission of its own (SCR-05).
 SCRAPE_RUN = Permission("scrape:run", personal=True, org_roles=ALL_ROLES)
@@ -26,6 +27,17 @@ _LINK_TARGET = re.compile(r"\]\([^()\s]*\)")
 # What ``cut_markdown`` reads of a line: an escape, a run of backticks, and the two ends of a link.
 _MARKS = re.compile(r"\\.|`+|\[|\]\([^()\s]*\)")
 _RUN = re.compile(r"`+")
+
+
+def destination(address: str) -> str:
+    """A web address as the destination of a link is written, where a parenthesis could end it."""
+    return address.replace("(", "%28").replace(")", "%29")
+
+
+def page_form(address: str) -> str:
+    """The form in which two addresses are one page: an address's one form, without what follows "#", and as a link
+    writes it, so that what is compared is what a reader is shown."""
+    return destination((web_address(address) or address).partition("#")[0])
 
 
 def count_words(markdown: str) -> int:

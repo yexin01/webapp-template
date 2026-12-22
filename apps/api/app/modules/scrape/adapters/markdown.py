@@ -15,7 +15,14 @@ from dataclasses import dataclass, field
 from app.kernel.text import one_line, visible
 from app.kernel.web_address import web_address
 from app.modules.scrape.adapters.page_tree import BLOCKS, HEADINGS, SPACE, Clock, Node, Tree, measure, names, walk
-from app.modules.scrape.domain import MAX_LINKS, MAX_MARKDOWN, Link, cut_markdown
+from app.modules.scrape.domain import (
+    MAX_LINKS,
+    MAX_MARKDOWN,
+    Link,
+    cut_markdown,
+    destination,
+    page_form,
+)
 
 MAX_MARKS = 6  # levels of quote and list marks written: every level repeats its mark on every line
 _MAX_COLUMNS = 50
@@ -93,7 +100,7 @@ def read_html(html: str, url: str, *, asked: str | None = None, deadline: float 
     measure(tree.root, clock)
     if clock.late():
         return Document(*meta, "", (), truncated=True, needs_javascript=False)
-    itself = frozenset(map(_page_form, (url, asked or url)))
+    itself = frozenset(map(page_form, (url, asked or url)))
     writer = _Writer(_base(tree, url), itself, clock)
     body = next((node for node in walk(tree.root) if node.tag == "body"), tree.root)
     needs_javascript = tree.has_script and body.size < _ALMOST_NO_TEXT
@@ -127,11 +134,6 @@ def _metadata(tree: Tree) -> tuple[str, str, str]:
 def language_tag(declared: str) -> str:
     """A declared language as it is, if it looks like one (``en``, ``pt-BR``); else nothing."""
     return declared if _LANGUAGE.fullmatch(declared) else ""
-
-
-def _page_form(address: str) -> str:
-    """An address as a link to the page itself is recognized: in its one form, without what follows "#"."""
-    return (web_address(address) or address).partition("#")[0]
 
 
 def _base(tree: Tree, url: str) -> str:
@@ -170,11 +172,6 @@ def _text(text: str) -> str:
 def _cell(inline: str) -> str:
     """What stands in one cell of a table, so that the table is not parted within it."""
     return _PIPE.sub(lambda found: found[1] + ("|" if len(found[1]) % 2 else "\\|"), inline.replace("\n", " "))
-
-
-def _destination(url: str) -> str:
-    """A web address as the destination of a link, where a parenthesis could end it."""
-    return url.replace("(", "%28").replace(")", "%29")
 
 
 def _joined(blocks: list[str]) -> str:
@@ -223,7 +220,7 @@ class _LinkText:
 class _Writer:
     def __init__(self, base: str, itself: frozenset[str], clock: Clock) -> None:
         self._base = base
-        self._itself = itself  # the addresses of the page, as ``_page_form`` gives them
+        self._itself = itself  # the addresses of the page, as ``page_form`` gives them
         self._clock = clock
         self._written = 0
         self._form_limit = 0
@@ -464,9 +461,9 @@ class _Writer:
         url = None if href is None else web_address(href, self._base)
         if url is None:
             return self._children_inline(node)
-        itself = url.partition("#")[0] in self._itself
+        itself = destination(url.partition("#")[0]) in self._itself
         # Where the text is the page's own address too, neither is written: a result never tells it back.
-        if itself and _page_form(_one_line(_plain(node))) in self._itself:
+        if itself and page_form(_one_line(_plain(node))) in self._itself:
             return ""
         self._linking = True
         text = self._children_inline(node)
@@ -474,7 +471,7 @@ class _Writer:
         if itself:
             return text
         text = _tidy(text).replace("\n", " ")
-        return f"{_LINK_MARK}[{text}]({_destination(url)})" if text else ""
+        return f"{_LINK_MARK}[{text}]({destination(url)})" if text else ""
 
     def links(self, root: Node) -> tuple[Link, ...]:
         """Every web address the page links to, once, navigation included: what a reader could follow from here.

@@ -7,8 +7,7 @@ from pydantic import BaseModel, Field
 from app.kernel.http.schemas import StrictInput
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import TenantContext
-from app.kernel.web_address import web_address
-from app.modules.scrape.domain import MAX_ADDRESS, SCRAPE_RUN, cut_markdown
+from app.modules.scrape.domain import MAX_ADDRESS, SCRAPE_RUN, cut_markdown, page_form
 from app.modules.scrape.service import ScrapeService
 
 # The most of a page the model is given, so that one page cannot fill its context.
@@ -34,17 +33,12 @@ class WebPageText(BaseModel):
     needs_javascript: bool  # the page holds no text without running its scripts
 
 
-def _compared(address: str) -> str:
-    """An address as the tool compares it: in its one form, without what follows "#"."""
-    return (web_address(address) or address).partition("#")[0]
-
-
 def build_model_tools(scrape: ScrapeService) -> list[ModelTool]:
     def read_web_page(ctx: TenantContext, args: ReadWebPage) -> WebPageText:
         page = scrape.read(ctx, args.url)
         return WebPageText(
             title=page.title,
-            redirected_to=None if _compared(page.final_url) == _compared(args.url) else page.final_url,
+            redirected_to=None if page_form(page.final_url) == page_form(args.url) else page.final_url,
             markdown=cut_markdown(page.markdown, MAX_TOOL_TEXT),  # it links to neither address of the page
             truncated=page.truncated or len(page.markdown) > MAX_TOOL_TEXT,
             needs_javascript=page.needs_javascript,
