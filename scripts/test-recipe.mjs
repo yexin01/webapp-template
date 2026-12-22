@@ -44,6 +44,8 @@ const through = (start, end) => ({
     return next === null ? null : next.replace(code + end, () => code);
   },
 });
+/** From `start` to the end of the file. */
+const onwards = (start) => ({ anchor: start, put: (text, code) => (found(text, start) ? text.slice(0, text.indexOf(start)) + code : null) });
 const atEnd = { anchor: "", put: (text, code) => text + code };
 const everywhere = (anchor) => ({ anchor, put: (text, code) => (text.includes(anchor) ? text.split(anchor).join(code) : null) });
 const whole = { anchor: "", put: (_text, code) => code };
@@ -165,6 +167,8 @@ export function applyRecipe(dir, guide) {
   p(generated, createdBy("admin") + downgrade, createdBy("member") + downgrade);
   p(generated, '("page_watch:delete", "page_watch", item["id"]', '("page_watch:delete_any", "page_watch", item["id"]');
   p(generated, `org_roles=ALL_ROLES))\n${createdBy("member")}`, `org_roles=ALL_ROLES))\n${createdBy("admin")}`);
+  const longest = "def test_what_it_returns_is_never";
+  b(longest, test("integration/test_page_watches_model_tools.py"), onwards(longest));
   const listed = test("unit/test_composition_contributions.py");
   p(listed, "JOBS = [\n", 'JOBS = [\n    ("check-watched-pages", "0 6 * * *"),\n');
   p(listed, '    "projects.created": ["projects.analytics"],\n', '    "page_watches.news": ["page_watches.tell"],\n    "projects.created": ["projects.analytics"],\n');

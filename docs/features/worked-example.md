@@ -778,6 +778,19 @@ def test_a_member_deletes_their_own_watch_and_an_admin_any(harness: Harness, peo
     assert harness.client.delete(f"{IN_ORG}/{another['id']}", headers=people["admin"]).status_code == 204
 ```
 
+An app with the assistant has a generated `tests/integration/test_page_watches_model_tools.py` too. Its last test lists fifty of one person's watches, more than one person may make here. Replace that test with:
+
+```python
+def test_what_it_returns_is_never_more_than_the_assistant_keeps(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AST-04: as many as one answer lists, under the longest names. Widen it with the fields you add."""
+    monkeypatch.setattr("app.modules.page_watches.service.MAX_WATCHES_PER_USER", 50)
+    for number in range(50):
+        create(harness, "user_alice", f"{number:02d}" + '"' * 118)
+    assert_result_is_kept_whole(the_tool(harness), harness.context("user_alice"), {"limit": 50})
+```
+
 Some tests list everything the app has, so that nothing is added by accident. Add `("check-watched-pages", "0 6 * * *"),` to `JOBS`, `"page_watches.news": ["page_watches.tell"],` to `HANDLERS`, and `"page_watches.forget_user"` to the handlers of `identity.user_deleted` there (a line of its own when nothing else handles it) in `tests/unit/test_composition_contributions.py`; `"check-watched-pages",` to the job names in `tests/integration/test_outbox_jobs.py`; `"page_watches",` to the modules in `tests/unit/test_doctor.py`; and what the worker reaches to `tests/integration/test_rls.py`:
 
 ```python
