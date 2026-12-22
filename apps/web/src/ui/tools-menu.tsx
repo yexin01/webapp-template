@@ -16,7 +16,8 @@ export type Tool = {
  * marker, so that it goes with the pack.
  */
 export const TOOLS: readonly Tool[] = [
-  // In the menu's order. The comment keeps the list on its lines when an app takes none of these packs.
+  // In the order the menu shows them. The comment keeps the list on its lines when an app takes none of these packs.
+  { href: "/scrape", label: "Read a web page" }, // pack:scrape
   { href: "/webhooks", label: "Webhooks" }, // pack:outgoing-webhooks
 ];
 

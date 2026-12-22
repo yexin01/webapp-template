@@ -6,6 +6,7 @@ import { IntegrationsPanel } from "@/features/integrations";
 import { LlmCheck } from "@/features/llm"; // pack:llm
 import { WebhooksPanel } from "@/features/outgoing-webhooks"; // pack:outgoing-webhooks
 import { ProjectsPanel } from "@/features/projects";
+import { ScrapePanel } from "@/features/scrape"; // pack:scrape
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -24,6 +25,10 @@ const api = vi.hoisted(() => ({
   createProject: vi.fn(),
   deleteProject: vi.fn(),
   llmCheck: vi.fn(), // pack:llm
+  // pack:scrape:start
+  scrapePage: vi.fn(),
+  listSitePages: vi.fn(),
+  // pack:scrape:end
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
   // pack:stripe:start
@@ -135,6 +140,27 @@ const connected: Schemas["LLMCheck"] = {
 };
 
 // pack:llm:end
+// pack:scrape:start
+const webPage: Schemas["WebPage"] = {
+  url: "https://example.com/",
+  final_url: "https://example.com/",
+  title: "Example",
+  description: "A page.",
+  language: "en",
+  markdown: "# Example\n\nText.",
+  words: 2,
+  links: [{ url: "https://example.com/next", text: "Next" }],
+  truncated: true,
+  needs_javascript: false,
+  fetched_at: "2026-10-01T12:00:00Z",
+};
+const sitePages: Schemas["SitePageList"] = {
+  url: "https://example.com/",
+  source: "sitemap",
+  pages: ["https://example.com/one"],
+  truncated: false,
+};
+// pack:scrape:end
 const report: Schemas["IntegrationsReport"] = {
   environment: "local",
   integrations: [
@@ -228,6 +254,10 @@ beforeEach(() => {
     .mockImplementation(async (_orgId: string | null, name: string) => project("p9", name));
   api.deleteProject.mockReset().mockResolvedValue(undefined);
   api.llmCheck.mockReset().mockResolvedValue(connected); // pack:llm
+  // pack:scrape:start
+  api.scrapePage.mockReset().mockResolvedValue(webPage);
+  api.listSitePages.mockReset().mockResolvedValue(sitePages);
+  // pack:scrape:end
   api.integrations.mockReset().mockResolvedValue(report);
   api.runIntegrationCheck
     .mockReset()
@@ -614,6 +644,94 @@ describe("LLM check", () => {
 });
 
 // pack:llm:end
+// pack:scrape:start
+describe("read a web page", () => {
+  const sent = async (button: string) => {
+    const { container } = render(<ScrapePanel />);
+    await user().type(screen.getByLabelText("Web address"), "https://example.com/");
+    await user().click(screen.getByRole("button", { name: button }));
+    return container;
+  };
+
+  scanned([
+    ["idle", async () => render(<ScrapePanel />).container],
+    [
+      "nothing entered",
+      async () => {
+        const { container } = render(<ScrapePanel />);
+        await user().click(screen.getByRole("button", { name: "Read page" }));
+        await screen.findByText("Enter a web address.");
+        return container;
+      },
+    ],
+    [
+      "reading",
+      async () => {
+        api.scrapePage.mockReturnValue(never());
+        const container = await sent("Read page");
+        await screen.findByRole("button", { name: "Reading…" });
+        return container;
+      },
+    ],
+    [
+      "a page",
+      async () => {
+        const container = await sent("Read page");
+        await screen.findByRole("heading", { name: "Example", level: 2 });
+        await user().click(screen.getByText("Links (1)"));
+        return container;
+      },
+    ],
+    [
+      "a page that needs JavaScript",
+      async () => {
+        api.scrapePage.mockResolvedValue({ ...webPage, markdown: "", links: [], needs_javascript: true });
+        const container = await sent("Read page");
+        await screen.findByText(/SCRAPE_PROVIDER=firecrawl/);
+        return container;
+      },
+    ],
+    [
+      "a site's pages",
+      async () => {
+        const container = await sent("List the site's pages");
+        await screen.findByRole("heading", { name: "Pages of the site" });
+        return container;
+      },
+    ],
+    [
+      "a site without pages",
+      async () => {
+        api.listSitePages.mockResolvedValue({ ...sitePages, pages: [] });
+        const container = await sent("List the site's pages");
+        await screen.findByText(/The site names no pages/);
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.scrapePage.mockRejectedValue(unavailable);
+        const container = await sent("Read page");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "the card failed to render",
+      async () => {
+        // React logs what a boundary catches.
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        world.broken = new Error("render failure");
+        const { container } = render(<ScrapePanel />);
+        await screen.findByText("This part of the page failed to load. You can try again.");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:scrape:end
 // pack:outgoing-webhooks:start
 describe("webhooks panel", () => {
   const shown = async (name: string | RegExp = "https://example.com/hooks") => {
