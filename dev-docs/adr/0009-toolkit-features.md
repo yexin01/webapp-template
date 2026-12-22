@@ -136,6 +136,7 @@ Rules for reading this record:
 6. The answer streams as server-sent events, from a thread of the run's own, with a comment every 15 seconds to keep the connection open. The events are declared in the OpenAPI document, so the web client is typed.
 7. An answer is rendered with a small Markdown subset of our own: no HTML, no images, no new dependency.
 8. A last step without tools makes a run end in an answer rather than in an error.
+9. An answer shows where it comes from: beside the addresses, the titles of the documents a tool's result came from, under the tool's line without a click (AST-10). The tool says which they are, from the result the model got, so nothing is guessed from the answer's words. The line says what the tool found, not what the model used, which nobody knows.
 
 ## F12 — The knowledge base
 

@@ -12,7 +12,7 @@ How to combine features, for a coding agent that has never seen this repository.
 
 ## Chat with your documents
 
-**The user gets** a page to upload files (`/files`), a knowledge base to put them in (`/knowledge`) and a chat that looks in it and answers from what it finds (`/assistant`).
+**The user gets** a page to upload files (`/files`), a knowledge base to put them in (`/knowledge`) and a chat that looks in it and answers from what it finds (`/assistant`), naming under each search the documents it found passages in.
 
 **Keep** `--with assistant,rag`. `rag` brings `llm` and `files`.
 
@@ -24,11 +24,11 @@ How to combine features, for a coding agent that has never seen this repository.
 - With `notifications` kept, whoever uploaded a file or added a document is told "A file could not be read" (`files.file_failed`), "A document can be searched" (`rag.document_ready`) and "A document could not be added" (`rag.document_failed`).
 - With `outgoing-webhooks` kept, the endpoints are sent `file.ready`, `file.failed`, `file.deleted`, `knowledge.document_ready` and `knowledge.document_failed`, with IDs, and a failure's code ([Outgoing webhooks](outgoing-webhooks.md)).
 
-**Left to write:** your own instructions, in `ASSISTANT_INSTRUCTIONS` (who the app serves, what to help with). The assistant is asked to cite documents by their title; the numbered citations `[1]` are those of the Ask box on `/knowledge`.
+**Left to write:** your own instructions, in `ASSISTANT_INSTRUCTIONS` (who the app serves, what to help with). The assistant is asked to cite documents by their title, and the chat names the documents it searched by itself, under the search; the numbered citations `[1]` are those of the Ask box on `/knowledge`.
 
 **For real use:** an embedding model and a chat model ([Knowledge base](rag.md#settings)), a file store ([Files](files.md#set-up-a-store)), and the job `drain-outbox` every minute if your plan allows it: a step that failed waits for it ([Scheduled jobs](../operations.md#scheduled-jobs)).
 
-**Test it.** The packs bring their tests (`apps/api/tests/*/test_rag_*.py`, `test_assistant_*.py`, `test_files_*.py`). In an app that keeps `notifications` and `outgoing-webhooks` too, `apps/api/tests/integration/test_packs_together.py` goes the whole way once, with the mocks: an upload to an organization, the knowledge base, a question to the assistant, the notice, the signed webhook, the tokens counted to the member, and nothing of it for another organization. By hand with the mock: upload a file, add it on `/knowledge`, and ask the assistant "Search the knowledge base for <a word of the file>"; it calls `search_knowledge`, and the mock repeats what the tool returned.
+**Test it.** `apps/api/tests/integration/test_chat_with_documents.py` goes the whole way once, with the mocks: an upload, the knowledge base, a question to the assistant and an answer that names the file, for a person and for an organization, and nothing of it for anyone else. The packs bring their other tests (`apps/api/tests/*/test_rag_*.py`, `test_assistant_*.py`, `test_files_*.py`). In an app that keeps `notifications` and `outgoing-webhooks` too, `apps/api/tests/integration/test_packs_together.py` goes the whole way once, with the mocks: an upload to an organization, the knowledge base, a question to the assistant, the notice, the signed webhook, the tokens counted to the member, and nothing of it for another organization. By hand with the mock: upload a file, add it on `/knowledge`, and ask the assistant "Search the knowledge base for <a word of the file>"; it calls `search_knowledge`, and the mock repeats what the tool returned.
 
 ## An assistant that searches the web and reads pages
 
