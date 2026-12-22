@@ -19,8 +19,9 @@ import string
 import threading
 import time
 import zlib
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import Future
+from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
@@ -44,6 +45,12 @@ _TOO_LONG = f"The address is too long (at most {MAX_URL_LENGTH:,} characters)."
 _BAD_CERTIFICATE = "The site's certificate does not prove that it is that site."
 
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
+# The headers ``PublicHttp`` writes on every request, which a caller of ``send`` may not add to.
+_OWN_HEADERS = frozenset({"host", "user-agent", "content-length", "transfer-encoding", "connection", "accept-encoding"})
+# A header a caller of ``send`` may give (RFC 9110, section 5): a name that is a token, and a value of visible ASCII,
+# with blanks only inside it. Nothing else, a line break above all, gets as far as a connection.
+_HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+_HEADER_VALUE = re.compile(r"(?:[!-~]+(?:[ \t]+[!-~]+)*)?")
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 # The last label of a host that a resolver reads as an IPv4 address.
 _NUMBER = re.compile(r"[0-9]+|0x[0-9a-f]*")
@@ -63,6 +70,14 @@ _LOOKUPS = threading.BoundedSemaphore(32)
 
 Resolve = Callable[[str, int], list[str]]
 BeforeRequest = Callable[[str, float], None]
+
+
+class TooSlowError(DependencyUnavailableError):
+    """The deadline passed before there was an answer."""
+
+
+class CertificateError(DependencyUnavailableError):
+    """The certificate does not prove that the site is the one named."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +127,7 @@ def resolve_host(host: str, port: int) -> list[str]:
 
 
 class PublicHttp:
-    """``GET`` of a public address. Holds no connection, so one object serves every thread.
+    """``GET`` and ``POST`` of a public address. Holds no connection, so one object serves every thread.
 
     ``check``, ``resolve``, ``ports`` and ``ssl_context`` exist for tests, which serve from the loopback address; the
     product passes only ``user_agent``, and an architecture test holds it to that.
@@ -209,7 +224,7 @@ class PublicHttp:
         try:
             self._addresses(parts.hostname or "", self._ports[parts.scheme], time.monotonic() + deadline_seconds)
         except _OutOfTimeError:
-            raise DependencyUnavailableError(_TOO_SLOW) from None
+            raise TooSlowError(_TOO_SLOW) from None
         return current
 
     def get(
@@ -240,8 +255,33 @@ class PublicHttp:
                     return page
                 current = self._redirected(current, location)
         except _OutOfTimeError:
-            raise DependencyUnavailableError(_TOO_SLOW) from None
+            raise TooSlowError(_TOO_SLOW) from None
         raise InvalidRequestError("The address redirects too many times.")
+
+    def send(self, url: str, *, body: bytes, headers: Mapping[str, str], deadline_seconds: float) -> int:
+        """``POST`` ``body`` to ``url``, with ``headers`` besides those of every request, and give the status of the
+        answer.
+
+        The address is checked as ``get`` checks it, and no redirect is followed: a ``3xx`` is an answer like any
+        other, and nothing of the answer but its status is read. Looking the name up, connecting, TLS, sending and
+        waiting for the status are all within ``deadline_seconds``. ``InvalidRequestError`` means the address may not be
+        requested, ``DependencyUnavailableError`` that the site gave no answer that can be read (``TooSlowError`` and
+        ``CertificateError`` say why). Neither names the address.
+        """
+        if taken := sorted(name for name in headers if name.lower() in _OWN_HEADERS):
+            raise ValueError(f"PublicHttp writes {', '.join(taken)} itself")
+        unfit = [n for n, v in headers.items() if not (_HEADER_NAME.fullmatch(n) and _HEADER_VALUE.fullmatch(v))]
+        if unfit:  # the names alone: a value may be a secret
+            raise ValueError(f"not a header that can be sent: {', '.join(map(repr, unfit))}")
+        deadline = time.monotonic() + deadline_seconds
+        target = self.normalize_url(url)
+        given = [(name.encode("ascii"), value.encode("ascii")) for name, value in headers.items()]
+        length = (b"Content-Length", str(len(body)).encode("ascii"))
+        try:
+            with self._answer(self._request(b"POST", target, [*given, length], body), deadline) as response:
+                return response.status
+        except _OutOfTimeError:
+            raise TooSlowError(_TOO_SLOW) from None
 
     def _redirected(self, current: str, location: str) -> str:
         try:
@@ -274,7 +314,9 @@ class PublicHttp:
             raise InvalidRequestError(NOT_PUBLIC)
         return found
 
-    def _request(self, method: bytes, url: str, headers: list[tuple[bytes, bytes]]) -> httpcore.Request:
+    def _request(
+        self, method: bytes, url: str, headers: list[tuple[bytes, bytes]], content: bytes | None = None
+    ) -> httpcore.Request:
         """A request for an address that ``normalize_url`` gave.
 
         Besides ``headers`` it carries these and no others: no cookie, no credential, no referrer (SCR-02).
@@ -297,10 +339,13 @@ class PublicHttp:
                 (b"Accept-Encoding", b"gzip, deflate"),
                 (b"Connection", b"close"),
             ],
+            content=content,
         )
 
-    def _exchange(self, url: str, request: httpcore.Request, max_bytes: int, deadline: float) -> Page:
-        """One request and its answer, on a connection of its own, to an address checked as it is made."""
+    @contextmanager
+    def _answer(self, request: httpcore.Request, deadline: float) -> Iterator[httpcore.Response]:
+        """The answer to ``request``, on a connection of its own, to an address checked as it is made, which is closed
+        when the block ends. What goes wrong, while the block reads too, is raised as ``get`` and ``send`` say."""
         # A bare connection, not a pool or a client: it reads no proxy from the environment and keeps no cookie.
         connection = httpcore.HTTPConnection(
             request.url.origin,
@@ -308,7 +353,23 @@ class PublicHttp:
             network_backend=_CheckedBackend(self._addresses, deadline),
         )
         try:
-            response = connection.handle_request(request)
+            yield connection.handle_request(request)
+        except (DomainError, _OutOfTimeError):
+            raise
+        except httpcore.TimeoutException:
+            raise TooSlowError(_TOO_SLOW) from None
+        except httpcore.ConnectError as error:
+            if isinstance(error.__cause__, ssl.SSLCertVerificationError):
+                raise CertificateError(_BAD_CERTIFICATE) from None
+            raise DependencyUnavailableError(_UNREACHABLE) from None
+        except (httpcore.NetworkError, httpcore.ProtocolError, OSError):
+            raise DependencyUnavailableError(_UNREADABLE) from None
+        finally:
+            connection.close()
+
+    def _exchange(self, url: str, request: httpcore.Request, max_bytes: int, deadline: float) -> Page:
+        """One ``GET`` and its answer."""
+        with self._answer(request, deadline) as response:
             answered: dict[str, str] = {}
             for name, value in response.headers:
                 key, text = name.decode("latin-1").lower(), value.decode("latin-1")
@@ -317,17 +378,6 @@ class PublicHttp:
                 return Page(url, response.status, answered, b"", False)
             body, truncated = _read(response.iter_stream(), answered.get("content-encoding", ""), max_bytes)
             return Page(url, response.status, answered, body, truncated)
-        except (DomainError, _OutOfTimeError):
-            raise
-        except httpcore.TimeoutException:
-            raise DependencyUnavailableError(_TOO_SLOW) from None
-        except httpcore.ConnectError as error:
-            unproven = isinstance(error.__cause__, ssl.SSLCertVerificationError)
-            raise DependencyUnavailableError(_BAD_CERTIFICATE if unproven else _UNREACHABLE) from None
-        except (httpcore.NetworkError, httpcore.ProtocolError, OSError):
-            raise DependencyUnavailableError(_UNREADABLE) from None
-        finally:
-            connection.close()
 
 
 class _OutOfTimeError(Exception):

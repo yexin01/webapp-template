@@ -273,6 +273,20 @@ def test_create_records_an_event(harness: Harness, people: dict[str, Any]) -> No
     assert ("__module__.created", "processed") in rows
 
 
+# pack:outgoing-webhooks:start
+def test_a_webhook_endpoint_receives_the_created_event(harness: Harness, people: dict[str, Any]) -> None:
+    body = {"url": "https://hooks.example.com/in", "events": ["__entity__.created"]}
+    endpoint = harness.client.post("/api/v1/webhook-endpoints", json=body, headers=people["admin"])
+    assert endpoint.status_code == 201
+    created = harness.client.post(PERSONAL, json={"name": "sent"}, headers=people["admin"]).json()
+    deliveries = f"/api/v1/webhook-endpoints/{endpoint.json()['id']}/deliveries"
+    [delivery] = harness.client.get(deliveries, headers=people["admin"]).json()["items"]
+    assert (delivery["event"], delivery["status"]) == ("__entity__.created", "mocked")
+    sql = "SELECT body::json->'data'->>'__entity___id' FROM app.webhook_deliveries"
+    assert superuser_query(harness.database_url, sql) == [(created["id"],)]
+
+
+# pack:outgoing-webhooks:end
 def test_name_is_validated(harness: Harness, people: dict[str, Any]) -> None:
     for name in ("", "   ", "x" * 121):
         r = harness.client.post(PERSONAL, json={"name": name}, headers=people["admin"])
