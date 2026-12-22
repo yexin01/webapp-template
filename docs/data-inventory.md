@@ -111,6 +111,7 @@ Do not claim that deletion is complete until each system's deletion has been tes
 
 1. **Account deletion scope.** For each row above, choose delete, anonymize, or retain:
    - `users`, `audit_log` actors (including `impersonator_clerk_id`), and project names. If your policy erases the `users` row, keep its `clerk_user_id` and `deleted_at` (or erase only once every token the user held has expired: a day). Otherwise a token the user still holds provisions a new, empty user. A user deleted before the API saw them also has a row (their Clerk user ID and the mark): pseudonymous personal data of a person who left nothing else here, needed only while a token they hold or a retried event can still arrive (about a day; NOT VERIFIED against Clerk). Nothing in the template prunes it, and no runtime role may delete from `app.users`;
+   - the counts of tokens (`llm_usage`), which go with the `users` row; <!-- pack:llm -->
    - the stored Checkout Session row, which goes with the user; <!-- pack:stripe -->
    - the Stripe customer metadata; <!-- pack:stripe -->
    - the PostHog person; <!-- pack:posthog -->

@@ -234,6 +234,7 @@ For text generation only, the files that matter are `domain.py`, `ports.py`, `ad
 - **A vector** is asked at 1,024 numbers where the provider takes a size; a shorter one is filled with zeros, a longer one refused with a message that names the model; then each is scaled to length 1. Texts go in batches: OpenAI 2,048 texts and 150,000 characters, Gemini 100 and 1,000,000, Mistral 64 and 16,000, a compatible server 32 and 500,000. A server that numbers none of the vectors of an answer is taken to answer in the order asked.
 - **Keep each text under about 8,000 characters**, whatever the provider. Most refuse a text that is too long, but Ollama cuts it without a word, and Gemini may: what was cut off is then in no vector and never found by a search.
 - **The job** `prune-llm-usage` (04:45 UTC daily) deletes counts older than 400 days. By hand: `cd apps/api && uv run python -m app.cli job prune-llm-usage`.
+- **A deleted account.** The counts go with the user's row. When Clerk deletes an account the template keeps that row and marks it, so the counts stay until they are 400 days old, unless your deletion policy removes them ([data inventory](../data-inventory.md#adopter-decision-checklist)).
 
 ## Edge cases handled
 
@@ -248,7 +249,7 @@ For text generation only, the files that matter are `domain.py`, `ports.py`, `ad
 | A vector of zeros, NaN or infinity | Refused | `test_a_vector_with_no_direction_is_refused` |
 | Two calls end at once | Both counted | `test_calls_that_finish_at_once_add_up` |
 | Midnight passes during a stream | Counted on the day it ends | `test_it_is_counted_on_the_day_it_ends` |
-| A user is deleted during a call | Counted for everyone only | `test_a_user_deleted_during_a_call` |
+| The user's row is removed during a call | The call still answers; its tokens count for everyone only | `test_a_user_deleted_during_a_call` |
 | An organization is removed | The members' counts stay, without it | `test_an_organization_removed_keeps_the_users_count_and_a_user_takes_theirs_with_them` |
 | A budget lowered below what was used | The next call is refused | `test_a_budget_lowered_below_what_was_used_refuses_at_once` |
 | A stream stopped before its first word | Counted by the time it ran | `test_a_stream_stopped_before_its_first_word` |
