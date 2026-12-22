@@ -123,11 +123,12 @@ The call blocks while the site answers. In a route, run it on threads of its own
 
 ## Take it elsewhere
 
-**In a new app**, keep it when you create the app: `pnpm init-template --with scrape`.
+**In a new app**, keep it when you create the app: `pnpm init-template --with scrape`. <!-- pack:template -->
 
-**In an app made from this template**, run `pnpm --silent pack:show scrape --summary` in a clone of this repository: it lists the files to copy and the lines of shared files to merge. An app made before the pack existed also needs the core's part, which the list leaves out because every app has it: `apps/api/app/kernel/infrastructure/public_http.py`, `app/kernel/web_address.py`, `app/kernel/text.py` (with `httpcore` and `idna`) and `tests/architecture/test_http_clients.py`.
+**In an app made from this template**, run `pnpm --silent pack:show scrape --summary` in a clone of this repository: it lists the files to copy and the lines of shared files to merge. An app made before the pack existed also needs the core's part, which the list leaves out because every app has it: `apps/api/app/kernel/infrastructure/public_http.py`, `app/kernel/web_address.py`, `app/kernel/text.py` (with `httpcore` and `idna`) and `tests/architecture/test_http_clients.py`. <!-- pack:template -->
 
-**In another codebase**, copy the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+**In another codebase**, copy the files of this list as they are, then write what the tables below name.
+[The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
 files:

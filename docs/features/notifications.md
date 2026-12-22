@@ -226,11 +226,12 @@ The bell is in the header of a signed-in user, and links to `/notifications`: th
 
 ## Take it elsewhere
 
-**In a new app**, keep it when you create the app: `pnpm init-template --with notifications`.
+**In a new app**, keep it when you create the app: `pnpm init-template --with notifications`. <!-- pack:template -->
 
-**In an app made from this template**, run `pnpm --silent pack:show notifications --summary` in a clone of this repository: it lists the files to copy and the lines of shared files to merge. An app made before the port existed also needs the core's part, which the list leaves out because every app has it: `apps/api/app/kernel/notices.py` and `app/kernel/text.py`, the `notifier` and `notice_kinds` lines of `app/kernel/wiring.py` and `app/bootstrap.py`, the `signedIn` slot of `apps/web/src/ui/site-header.tsx`, and the `rowOf` argument of `apps/web/src/ui/use-list-panel.ts`.
+**In an app made from this template**, run `pnpm --silent pack:show notifications --summary` in a clone of this repository: it lists the files to copy and the lines of shared files to merge. An app made before the port existed also needs the core's part, which the list leaves out because every app has it: `apps/api/app/kernel/notices.py` and `app/kernel/text.py`, the `notifier` and `notice_kinds` lines of `app/kernel/wiring.py` and `app/bootstrap.py`, the `signedIn` slot of `apps/web/src/ui/site-header.tsx`, and the `rowOf` argument of `apps/web/src/ui/use-list-panel.ts`. <!-- pack:template -->
 
-**In another codebase**, copy the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+**In another codebase**, copy the files of this list as they are, then write what the tables below name.
+[The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
 files:
@@ -366,4 +367,5 @@ Those of how a document ended are in `apps/api/tests/integration/test_rag_notice
 
 ## Evidence
 
-`local` only: there is no provider. The runs, and what was not run: [dev-docs/evidence/2026-12-22-toolkit-notifications.md](../../dev-docs/evidence/2026-12-22-toolkit-notifications.md).
+`local` only: there is no provider. The template's evidence records the runs, and what was not run.
+In this repository: [dev-docs/evidence/2026-12-22-toolkit-notifications.md](../../dev-docs/evidence/2026-12-22-toolkit-notifications.md). <!-- pack:template -->

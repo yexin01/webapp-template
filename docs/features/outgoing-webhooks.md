@@ -252,9 +252,10 @@ An endpoint that subscribes to an event no module offers any more keeps it, so t
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show outgoing-webhooks --summary` lists every file and every line of the shared ones.
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show outgoing-webhooks --summary` lists every file and every line of the shared ones. <!-- pack:template -->
 
-In any other codebase, copy the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+In any other codebase, copy the files of this list as they are, then write what the tables below name.
+[The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
 files:

@@ -184,9 +184,10 @@ A file's name and its text were written by people: show them as text, and follow
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show files --summary` lists every file and every line of the shared ones.
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show files --summary` lists every file and every line of the shared ones. <!-- pack:template -->
 
-In any other codebase, copy the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+In any other codebase, copy the files of this list as they are, then write what the tables below name.
+[The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
 files:
@@ -273,7 +274,8 @@ Write or adapt these:
 | The limiter | `RateLimiter(tx, clock)` | A `hit(bucket, limit, window_seconds)` that raises `RateLimitedError(retry_after_seconds=…)`, or `rate_limit.py` with a store of counters your instances share |
 | `modules/files/tools.py` | `StrictInput` through `kernel/http/schemas.py` and the model tools of `kernel/model_tools.py`, which the assistant pack brings | If no model calls tools, leave it out, with its test `tests/integration/test_files_model_tools.py` and the lines of `module.py` marked `pack:assistant` | <!-- pack:assistant -->
 
-The lines to add in files you have already (`pnpm --silent pack:show files <path>` prints them):
+The lines to add in files you have already:
+(`pnpm --silent pack:show files <path>` prints them.) <!-- pack:template -->
 
 - `apps/web/src/lib/api/client.ts`: the seven calls `listFiles`, `createFile`, `getFile`, `completeFile`, `downloadFile`, `fileText` and `deleteFile`. The page does not type-check without them; their types come from the API's document (`pnpm contracts`).
 - `.env.example`: the `FILES_*` lines and `NEXT_PUBLIC_FILES_ORIGIN`.

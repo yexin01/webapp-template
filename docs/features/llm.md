@@ -222,7 +222,9 @@ It shows "12,400 of 500,000 tokens used today", a bar, when the count starts aga
 
 ## Take it elsewhere
 
-In this repository, `pnpm --silent pack:show llm --summary` lists the files to copy whole and the shared files to merge; without `--summary` it also prints the lines to merge. In any other codebase, copy the files of this list as they are, then write what the table names. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+In this repository, `pnpm --silent pack:show llm --summary` lists the files to copy whole and the shared files to merge; without `--summary` it also prints the lines to merge. <!-- pack:template -->
+In any other codebase, copy the files of this list as they are, then write what the table names.
+[The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
 files:
@@ -424,7 +426,8 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 1. Add its name to `LLMProviderName` in `settings.py`, and to `_EMBEDDING_MODELS` there if it makes vectors.
 2. Write `adapters/<name>.py`: subclass `HttpChatModel` (or `ChatCompletionsModel`, if it speaks that format) with `name`, `default_base_url`, its headers, how a request, an answer, a stream and an error are worded, and the model lookup the check uses (`mistral.py` is the short example).
 3. Export it in `adapters/__init__.py` and add it to `_ADAPTERS` in `module.py`; for vectors, a class in `embeddings.py` and an entry in `_EMBEDDING_ADAPTERS`.
-4. Add its dialect to `tests/llm_stubs.py`, so that `test_chat_model_contract.py` runs every case against it, a test file of its own for the request it sends, and its name to `PROVIDERS` in `test_llm_settings.py`. Add the file to the pack's `owns` in `scripts/lib/packs.mjs`.
+4. Add its dialect to `tests/llm_stubs.py`, so that `test_chat_model_contract.py` runs every case against it, a test file of its own for the request it sends, and its name to `PROVIDERS` in `test_llm_settings.py`.
+   Add the file to the pack's `owns` in `scripts/lib/packs.mjs`. <!-- pack:template -->
 
 **Another tool** for a model is the caller's: pass a `ToolSpec` in the request, run the tool when the answer holds a `ToolCall`, and send its `ToolResult` back in the next user message. The `raw` content of the answer goes back with it, unchanged.
 
@@ -448,4 +451,4 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 
 ## Evidence
 
-`mocked` and `local`, recorded in [`dev-docs/evidence/`](../../dev-docs/evidence/): each adapter against a loopback stub in the shape of its provider's reference, the counts and row-level security against a local PostgreSQL. No provider, no gateway and no model server was called (`NOT RUN`), and no page was seen with a signed-in user. Where a provider publishes two forms, the one of its REST reference is sent and was not tried: Gemini's size and task type go into `embedContentConfig`. To verify against a provider, set its keys and run `pnpm check:setup`, which retrieves the chat model and generates no token. It does not try the embedding settings: the first `embed_query` does.
+`mocked` and `local`, recorded with the template's evidence ([`dev-docs/evidence/`](../../dev-docs/evidence/)): each adapter against a loopback stub in the shape of its provider's reference, the counts and row-level security against a local PostgreSQL. No provider, no gateway and no model server was called (`NOT RUN`), and no page was seen with a signed-in user. Where a provider publishes two forms, the one of its REST reference is sent and was not tried: Gemini's size and task type go into `embedContentConfig`. To verify against a provider, set its keys and run `pnpm check:setup`, which retrieves the chat model and generates no token. It does not try the embedding settings: the first `embed_query` does.

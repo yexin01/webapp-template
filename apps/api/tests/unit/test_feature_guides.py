@@ -23,6 +23,7 @@ a global of the web test setup.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -43,6 +44,32 @@ WITHOUT_BLOCK = {
 @pytest.mark.parametrize("guide", sorted(page.name for page in GUIDES.glob("*.md")))
 def test_what_a_guide_says_to_copy_is_whole(guide: str) -> None:
     assert check(REPO, guide, WITHOUT_BLOCK) == []
+
+
+# -- What an app has of a guide -------------------------------------------------------------------------------------
+
+# What ``pnpm init-template`` takes away, or what is true of this repository only.
+TEMPLATE_ONLY = (
+    "pack:show",
+    "check:packs",
+    "test:compose",
+    "test:recipe",
+    "init-template --with",
+    "README.md#take-a-feature",
+    "scripts/lib/packs.mjs",
+    "dev-docs/evidence/2",
+)
+TEMPLATE_LINES = re.compile(
+    r"^<!-- pack:template:start -->$.*?^<!-- pack:template:end -->$|^.*<!-- pack:template -->$", re.M | re.S
+)
+
+
+@pytest.mark.parametrize("guide", sorted(page.name for page in GUIDES.glob("*.md") if page.name != "recipes.md"))
+def test_a_guide_in_an_initialized_app_names_nothing_that_the_app_lacks(guide: str) -> None:
+    """``recipes.md`` goes with the template; in every other page, what only the template has stands on lines marked
+    ``pack:template``, which ``init-template`` removes."""
+    kept = TEMPLATE_LINES.sub("", (GUIDES / guide).read_text(encoding="utf-8"))
+    assert [line[:100] for line in kept.splitlines() if any(said in line for said in TEMPLATE_ONLY)] == []
 
 
 # -- The check itself, on trees of its own --------------------------------------------------------------------------

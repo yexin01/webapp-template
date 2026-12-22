@@ -145,9 +145,10 @@ A customer's server can be told of the same two, as `knowledge.document_ready` a
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show rag --summary` lists every file and every line of the shared ones.
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show rag --summary` lists every file and every line of the shared ones. <!-- pack:template -->
 
-In any other codebase, copy the lists of the guides under `needs:` first, then the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+In any other codebase, copy the lists of the guides under `needs:` first, then the files of this list as they are, then write what the tables below name.
+[The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
 needs:
@@ -215,7 +216,8 @@ The web part is under `apps/web/src/`:
 | `lib/api/use-processing-refresh.ts`, a hook of the core that `/knowledge` asks with | `useApi` and `hasCode` | Your own asking again while a document is processed |
 | `app/knowledge/page.tsx` | The Next.js App Router | A route that renders the panel |
 
-The lines to add in files you have already (`pnpm --silent pack:show rag <path>` prints them):
+The lines to add in files you have already:
+(`pnpm --silent pack:show rag <path>` prints them.) <!-- pack:template -->
 
 - `apps/web/src/lib/api/client.ts`: the calls `listKnowledgeDocuments` to `askKnowledge`. The page does not type-check without them; their types come from the API's document (`pnpm contracts`).
 - `apps/web/src/ui/tools-menu.tsx`: the `Knowledge base` line.
@@ -356,7 +358,7 @@ For a conversation about the documents, with answers that stream, use the assist
 
 ## Evidence
 
-`mocked` and `local`: the API tests against local PostgreSQL with the mock models, the page with its test tools and axe, and one look in a real browser against the mocks (`dev-docs/evidence/`). **No model provider has been asked** (`NOT RUN`), so how good the search and the answers are with a real model has never been observed. The recipe for another vector size was run on a copy of this repository at 1,536: the migration, the job, `drain-outbox` and a search on two documents, and the tests of the models and of the knowledge base.
+`mocked` and `local`: the API tests against local PostgreSQL with the mock models, the page with its test tools and axe, and one look in a real browser against the mocks (recorded with the template's evidence, `dev-docs/evidence/`). **No model provider has been asked** (`NOT RUN`), so how good the search and the answers are with a real model has never been observed. The recipe for another vector size was run on a copy of this repository at 1,536: the migration, the job, `drain-outbox` and a search on two documents, and the tests of the models and of the knowledge base.
 
 ```bash
 cd apps/api && uv run pytest --require-db -q tests/integration/test_rag_*.py tests/unit/test_rag_*.py
