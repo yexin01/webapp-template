@@ -18,6 +18,7 @@ from app.kernel.errors import (
 )
 from app.modules.scrape.adapters.firecrawl import MAX_ANSWER_BYTES, FirecrawlReader
 from app.modules.scrape.adapters.robots import Robots
+from app.modules.scrape.domain import MAX_LINKS
 from tests.public_web import Names, client, reply, web_server
 from tests.stub_server import Stub, stub_server
 
@@ -276,3 +277,12 @@ def test_the_account_is_asked_for_its_credits(answer: tuple[int, Any], credits: 
 def test_a_refused_account_check_says_what_it_means(status: int, error: type[Exception]) -> None:
     with firecrawl((status, {"success": False})) as (reader, _stub, _slept), pytest.raises(error):
         reader.remaining_credits()
+
+
+def test_only_so_many_of_the_links_are_looked_at() -> None:
+    """A page decides what its links are, and each one looked at costs processor time."""
+    links = ["mailto:x@y.z"] * (20 * MAX_LINKS) + ["http://site.test/late"]
+
+    page, _stub = read((200, scraped(links=links)))
+
+    assert page.links == ()

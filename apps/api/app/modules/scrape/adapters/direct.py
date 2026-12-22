@@ -23,6 +23,7 @@ _SIGNATURES = (b"%PDF-", b"\x89PNG", b"GIF87a", b"GIF89a", b"\xff\xd8\xff", b"PK
 _BYTE_ORDER_MARKS = ((b"\xef\xbb\xbf", "utf-8"), (b"\xff\xfe", "utf-16-le"), (b"\xfe\xff", "utf-16-be"))
 _HEADER_CHARSET = re.compile(r"""(?i);\s*charset\s*=\s*["']?([^"';,\s]+)""")
 _COMMENT = re.compile(rb"<!--.*?(?:-->|\Z)", re.DOTALL)
+# Run over the first _PRESCAN bytes only: on a longer text of unended "<meta" its work would grow with the square.
 _META_CHARSET = re.compile(rb"""(?i)<meta[^>]*?\bcharset\s*=\s*["']?\s*([A-Za-z0-9_:.+-]{1,40})""")
 _PRESCAN = 4_096
 

@@ -41,6 +41,7 @@ PREVIEW: dict[str, Any] = {
     "billing_mode": "mock",  # pack:stripe
     "email_mode": "mock",  # pack:resend
     "llm_mode": "mock",  # pack:llm
+    "scrape_mode": "mock",  # pack:scrape
     "analytics_mode": "disabled",  # pack:posthog
     "error_reporting_mode": "disabled",  # pack:sentry
 }
@@ -69,6 +70,7 @@ PRODUCTION: dict[str, Any] = {
     "llm_api_key": "llm-" + "k" * 30,
     "llm_model": "test-model",
     # pack:llm:end
+    "scrape_mode": "live",  # pack:scrape
 }
 
 
@@ -258,6 +260,7 @@ MODES: list[str] = []
 MODES.append("billing_mode")  # pack:stripe
 MODES.append("email_mode")  # pack:resend
 MODES.append("llm_mode")  # pack:llm
+MODES.append("scrape_mode")  # pack:scrape
 MODES.append("analytics_mode")  # pack:posthog
 MODES.append("error_reporting_mode")  # pack:sentry
 
@@ -282,6 +285,7 @@ def test_local_development_falls_back_to_default_modes() -> None:
         billing_mode=...,  # pack:stripe
         email_mode=...,  # pack:resend
         llm_mode=...,  # pack:llm
+        scrape_mode=...,  # pack:scrape
         analytics_mode=...,  # pack:posthog
         error_reporting_mode=...,  # pack:sentry
     )

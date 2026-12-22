@@ -41,6 +41,7 @@ const SERVER_ONLY_NAMES = [
   "MIGRATION_DATABASE_URL",
   "API_DB_PASSWORD",
   "LLM_API_KEY", // pack:llm
+  "SCRAPE_API_KEY", // pack:scrape
   "RESEND_API_KEY", // pack:resend
   "OUTGOING_WEBHOOKS_SIGNING_KEY", // pack:outgoing-webhooks
   "SENTRY_AUTH_TOKEN", // pack:sentry

@@ -196,6 +196,7 @@ def sandbox_probes() -> dict[IntegrationKey, FakeProbe]:
         IntegrationKey.BILLING: IntegrationMode.SANDBOX,  # pack:stripe
         IntegrationKey.EMAIL: IntegrationMode.SANDBOX,  # pack:resend
         IntegrationKey.LLM: IntegrationMode.SANDBOX,  # pack:llm
+        IntegrationKey.SCRAPE: IntegrationMode.SANDBOX,  # pack:scrape
         IntegrationKey.ANALYTICS: IntegrationMode.SANDBOX,  # pack:posthog
         IntegrationKey.ERROR_REPORTING: IntegrationMode.SANDBOX,  # pack:sentry
     }
