@@ -285,7 +285,7 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
 
 | What | Default | Setting | Over the limit |
 |---|---|---|---|
-| Writes (`POST`, `PUT`, `PATCH`, `DELETE`) of one signed-in user on routes with no limit of their own: projects and generated modules. One count across the personal context and every organization | 60 a minute | `WRITES_PER_USER_PER_MINUTE` | `429`, `Retry-After` |
+| Writes (`POST`, `PUT`, `PATCH`, `DELETE`) of one signed-in user on every route with no limit of its own (which ones: "What counts as a write", below). One count across the personal context and every organization | 60 a minute | `WRITES_PER_USER_PER_MINUTE` | `429`, `Retry-After` |
 | Checkout sessions, portal sessions, billing re-reads, per user | 10, 20 and 30 an hour | `CHECKOUTS_PER_USER_PER_HOUR`, `PORTAL_SESSIONS_PER_USER_PER_HOUR`, `BILLING_SYNCS_PER_USER_PER_HOUR` | `429`, `Retry-After` | <!-- pack:stripe -->
 | LLM checks (operators only) | 5 a minute per user; 200 a day for everyone | `LLM_CHECKS_PER_USER_PER_MINUTE`, `LLM_CHECKS_GLOBAL_PER_DAY` | `429`; the daily budget answers code `BUDGET_EXCEEDED` | <!-- pack:llm -->
 | File uploads declared, per user | 20 a minute and 500 a day; each also counts as a write | `FILES_UPLOADS_PER_USER_PER_MINUTE`, `FILES_UPLOADS_PER_USER_PER_DAY` | `429`, `Retry-After`. The day's bound is what limits the bytes sent for files deleted before they arrived, which count in no quota: at most 500 times `FILES_MAX_BYTES` for each person and day, until `sweep-files` removes them | <!-- pack:files -->
@@ -323,6 +323,13 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
 | Requests per IP | Not set by the application | The platform rule, step D7 of [deployment.md](deployment.md#set-up-vercel) | `429` from the platform |
 
 - **Windows.** A window is a fixed minute, hour or day of the clock, so a burst across a boundary can use up to twice the limit. A refused request counts too. Counters older than two days are deleted by `prune-expired`.
+- **What counts as a write.** A request on any route that changes something and has no limit of its own: creating and deleting projects, and the records of your own modules,
+  starting an upload, completing it and deleting a file, <!-- pack:files -->
+  adding a knowledge document, trying it again and deleting it, <!-- pack:rag -->
+  creating and deleting a conversation with the assistant (a message has a limit of its own), <!-- pack:assistant -->
+  marking notifications as read and changing their preferences, <!-- pack:notifications -->
+  adding, changing and deleting a webhook endpoint, showing or rotating its secret, and a test or a redelivery (which have a second limit of their own), <!-- pack:outgoing-webhooks -->
+  and whatever a route you add with the same dependency does.
 - **Whose counter.** A write is counted for the signed-in user (by Clerk user ID), whatever its outcome. A new account has an allowance of its own, so the per-IP rule, not this limit, is what holds back a crowd of accounts.
 - **Not counted.** Reads. Diagnostics and the other routes with a limit of their own have the limits above instead, so they are not counted twice, unless their row says so.
   Checkout, the portal and the billing re-read are among them. <!-- pack:stripe -->
