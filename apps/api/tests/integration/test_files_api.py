@@ -903,11 +903,13 @@ def test_a_user_declares_at_most_the_days_number_of_uploads(new_harness: Callabl
     declare(h, h.login("user_bob"))
 
 
-def test_a_completion_counts_as_a_write_of_the_user(new_harness: Callable[..., Harness]) -> None:
+@pytest.mark.parametrize("base", [FILES, ORG_FILES], ids=["personal", "organization"])
+def test_a_completion_counts_as_a_write_of_the_user(new_harness: Callable[..., Harness], base: str) -> None:
     """FILE-05, SEC-09: completing asks the store, so it has the same bound per user as every other write."""
     h = new_harness(settings_overrides={"writes_per_user_per_minute": 2})
+    h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
     alice = h.login("user_alice")
-    file = f"{FILES}/{declare(h, alice)['file']['id']}"  # the first write
+    file = f"{base}/{declare(h, alice, base=base)['file']['id']}"  # the first write
     assert h.client.post(f"{file}/complete", headers=alice).status_code == 409  # the second: nothing has arrived
     refused = h.client.post(f"{file}/complete", headers=alice)
     assert refused.status_code == 429
