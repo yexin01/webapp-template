@@ -7,9 +7,10 @@ answer. An adapter only says how its provider words a request, an answer and an 
   also ``529``). The status alone says so; what the body calls the error only chooses it. A wait the provider names
   (``retry-after-ms``, ``Retry-After`` in seconds or as a date) is waited as given if it fits; without one the wait
   is exponential, spread by jitter. Never after a read timeout, and never once a stream has begun (LLM-13).
-- **A parameter a model refuses** (``temperature``, a forced tool, the newer name of the token limit, a structured
-  output): the request is sent again without it, and what belongs to the model is left out from then on. This is no
-  retry: the provider did not run the refused request.
+- **A parameter a model refuses** (``temperature``, a forced tool, the older name of the token limit,
+  ``stream_options``, a structured output), recognised as ``errors.py`` says: the request is sent again without it, and
+  ``llm_parameter_dropped`` names it in a log line. What belongs to the model is left out from then on, but only once
+  the request without it was answered. This is no retry: the provider did not run the refused request.
 - **Errors** (LLM-02): the kernel's, and nothing of the provider's words. A log line names the provider, the HTTP
   status and the provider's error type, never its message, which can quote what was sent (LLM-07).
 - **Deadline:** one for the answer and its retries. It is checked after every read of an answer, of a refusal and of
@@ -281,6 +282,7 @@ class HttpChatModel(HttpModelCheck):
         """The provider's ``200`` with its body unread; None when a content filter refused the request."""
         action = "stream" if stream else "answer"
         without = self._refused
+        dropped: set[str] = set()
         attempt = 0
         while True:
             if time.monotonic() >= deadline:  # nothing is sent with no time left to read the answer
@@ -304,6 +306,7 @@ class HttpChatModel(HttpModelCheck):
             else:
                 status = response.status_code
                 if status == 200:
+                    self._refused |= dropped - OF_THE_REQUEST  # the request without them was answered
                     return response
                 error = _error_of_response(response, deadline)
                 verdict = self._verdict(error)
@@ -311,8 +314,9 @@ class HttpChatModel(HttpModelCheck):
                     part = refused_part(error, call.carries - without)
                     if part is not None:
                         without |= {part}
-                        if part not in OF_THE_REQUEST:
-                            self._refused |= {part}
+                        dropped.add(part)
+                        extra = {"provider": self.name, "model": self._model, "parameter": part}
+                        logger.warning("llm_parameter_dropped", extra=extra)
                         continue
                 if verdict is Verdict.FILTERED:
                     return None

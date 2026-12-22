@@ -69,7 +69,11 @@ _STOPS = {
 # The structured output could not be enforced: the reference says to discard the answer and run none of its tools.
 _DISCARD = "schema_enforcement_failed"
 _SPEND_CODES = ("enforced_spend_limit_reached", "contract_spend_limit_reached")
-_SPEND_MESSAGE = ("You have reached your specified API usage limits", "You have reached your specified workspace API")
+_SPEND_MESSAGE = (
+    "You have reached your specified API usage limits",
+    "You have reached your specified workspace API",
+    "Your credit balance is too low",  # a 400 users report; the errors page documents only 402 for it
+)
 
 
 class AnthropicProvider(HttpChatModel):

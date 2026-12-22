@@ -256,6 +256,16 @@ class TestRefusals:
             (400, {"object": "error", "message": "Prompt too long", "code": "3059"}, ContextTooLongError),
             (400, {"error": "this model's maximum context length is 8 tokens"}, ContextTooLongError),
             (413, {}, ContextTooLongError),
+            (
+                400,
+                {"error": {"message": "The input token count (9) exceeds the maximum allowed."}},
+                ContextTooLongError,
+            ),
+            (400, {"error": {"message": "Prompt contains 9 tokens, too large for model with 8"}}, ContextTooLongError),
+            (400, {"error": {"type": "exceed_context_size_error", "message": ""}}, ContextTooLongError),
+            (400, {"error": {"message": "messages.1: 'the prompt is too long' is no name"}}, ProviderRejectedError),
+            (400, {"error": {"message": "Invalid value: 'how big is a context window?'"}}, ProviderRejectedError),
+            (400, {"error": {"message": "Invalid value: 'what is your usage policy?'"}}, ProviderRejectedError),
             (402, {}, BudgetExceededError),
             (429, {"error": {"type": "insufficient_quota"}}, BudgetExceededError),
             (429, {"error": {"code": "credit_balance_exhausted"}}, BudgetExceededError),
@@ -279,6 +289,32 @@ class TestRefusals:
         assert record.provider_request_id == "req_123"
         line = JsonFormatter().format(record)
         assert not any(secret in line for secret in (self.SECRET, "model: nope", KEY))
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "Output blocked by content filtering policy",
+            "Invalid prompt: your prompt was flagged as potentially violating our usage policy.",
+            "The response was filtered due to the prompt triggering Azure OpenAI's content management policy.",
+            "Your request was rejected as a result of our safety system.",
+        ],
+    )
+    def test_each_documented_filter_message_is_a_refusal(self, said: str) -> None:
+        with provider_stub(Reply(status=400, body={"error": {"message": said}})) as stub:
+            assert OPENAI.model(stub.url).complete(HELLO).stop_reason is StopReason.REFUSAL
+
+    def test_a_refusal_never_reads_what_the_request_said(self) -> None:
+        """A server may quote the request back in its list of problems. Nothing is made of those words: no parameter
+        is left out, and the error is neither a length nor a filter."""
+        quoted = "temperature is not supported. prompt is too long. usage policy. safety system."
+        problem = {"loc": ["body", "messages", 0, "content"], "msg": "Field required", "input": quoted}
+        request = ChatRequest(messages=HELLO.messages, temperature=0.2)
+        with (
+            provider_stub(Reply(status=422, body={"detail": [problem]}), GOOD) as stub,
+            pytest.raises(ProviderRejectedError),
+        ):
+            COMPATIBLE.model(stub.url).complete(request)
+        assert len(stub.requests) == 1
 
     def test_a_log_line_takes_only_a_bounded_name_from_the_provider(self, log: pytest.LogCaptureFixture) -> None:
         body = {"error": {"type": "x" * 65, "code": "has spaces\nand a second line"}}
@@ -506,6 +542,96 @@ class TestAParameterAModelRefuses:
         assert OPENAI.schema_sent(second) is None
         assert '"integer"' in second["instructions"]
         assert None not in (OPENAI.schema_sent(first), OPENAI.schema_sent(third))
+
+    @pytest.mark.parametrize(
+        ("said", "param"),
+        [
+            ("temperature: Input should be less than or equal to 1", ""),
+            ("Invalid value for 'temperature': it must be between 0 and 1, and more is not supported.", "temperature"),
+            ("temperature 1.5 is not supported: it must be between 0 and 1.", ""),
+            ("temperature: Field required", ""),
+            ("messages.0.content: the text 'temperature is not supported' is too odd", ""),
+            ("temperature is not supported", "messages"),  # the provider says which part it means
+        ],
+        ids=["out of range", "range by param", "range and words", "another fault", "quoted", "another part"],
+    )
+    def test_nothing_is_left_out_for_another_fault(self, said: str, param: str) -> None:
+        refused = Reply(status=400, body={"error": {"type": "invalid_request_error", "message": said, "param": param}})
+        request = ChatRequest(messages=HELLO.messages, temperature=0.2)
+        good = OPENAI.reply(Answer(text="Hi."), stream=False)
+        with provider_stub(refused, good) as stub:
+            model = OPENAI.model(stub.url)
+            with pytest.raises(ProviderRejectedError):
+                model.complete(request)
+            model.complete(request)
+        assert ["temperature" in body for body in stub.bodies] == [True, True]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"error": {"message": "temperature is not supported with this model."}},
+            {"error": {"message": "`temperature` is deprecated for this model."}},
+            {"error": {"message": "`temperature` may only be set to 1 when thinking is enabled."}},
+            {"error": {"message": "Unsupported parameter: 'temperature' is not supported with this model."}},
+            {"error": {"message": "This model does not support temperature."}},
+            {"error": {"message": "No.", "code": "unsupported_value", "param": "temperature"}},
+            {"detail": [{"loc": ["body", "temperature"], "msg": "Extra inputs are not permitted"}]},
+            {
+                "error": {
+                    "message": "Request contains an invalid argument.",
+                    "details": [
+                        {
+                            "fieldViolations": [
+                                {"field": "generation_config.temperature", "description": "Not supported here."}
+                            ]
+                        }
+                    ],
+                }
+            },
+        ],
+        ids=["words", "deprecated", "only one value", "parameter first", "the model", "a code", "a list", "Google"],
+    )
+    def test_each_way_of_saying_a_parameter_is_not_taken(self, body: dict[str, Any]) -> None:
+        request = ChatRequest(messages=HELLO.messages, temperature=0.2)
+        good = OPENAI.reply(Answer(text="Hi."), stream=False)
+        with provider_stub(Reply(status=400, body=body), good) as stub:
+            assert OPENAI.model(stub.url).complete(request).text == "Hi."
+        assert ["temperature" in sent for sent in stub.bodies] == [True, False]
+
+    def test_a_parameter_is_remembered_only_once_the_request_without_it_was_answered(self) -> None:
+        request = ChatRequest(messages=HELLO.messages, temperature=0.2)
+        good = OPENAI.reply(Answer(text="Hi."), stream=False)
+        with provider_stub(unsupported("temperature"), Reply(status=500, body={}), good) as stub:
+            model = OPENAI.model(stub.url)
+            with pytest.raises(DependencyUnavailableError):
+                model.complete(request)
+            model.complete(request)
+        assert ["temperature" in body for body in stub.bodies] == [True, False, True]
+
+    def test_each_part_left_out_writes_one_log_line(self, log: pytest.LogCaptureFixture) -> None:
+        request = ChatRequest(messages=HELLO.messages, temperature=0.2, max_output_tokens=50)
+        replies = (
+            unsupported("temperature"),
+            unsupported("max_tokens", "'max_tokens' is not supported. Use 'max_completion_tokens' instead."),
+            COMPATIBLE.reply(Answer(text="Hi."), stream=False),
+        )
+        with provider_stub(*replies) as stub:
+            model = COMPATIBLE.model(stub.url)
+            model.complete(request)
+            model.complete(request)  # both are remembered: nothing more is left out, or written
+        dropped = [r for r in log.records if r.message == "llm_parameter_dropped"]
+        assert [(r.provider, r.model, r.parameter) for r in dropped] == [
+            ("openai_compatible", "model-x", "temperature"),
+            ("openai_compatible", "model-x", "max_tokens"),
+        ]
+        assert "not supported" not in "".join(JsonFormatter().format(record) for record in dropped)
+
+    def test_a_token_limit_that_is_out_of_range_keeps_its_name(self) -> None:
+        said = "'max_tokens' or 'max_completion_tokens' is too large: 100000. This model supports at most 16384."
+        request = ChatRequest(messages=HELLO.messages, max_output_tokens=100_000)
+        with provider_stub(unsupported("max_tokens", said)) as stub, pytest.raises(ProviderRejectedError):
+            COMPATIBLE.model(stub.url).complete(request)
+        assert len(stub.requests) == 1
 
 
 class TestStreams:

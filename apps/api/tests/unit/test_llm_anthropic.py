@@ -121,6 +121,21 @@ def test_an_empty_turn_is_left_out_and_turns_of_one_role_are_one() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        'tool_choice: type "tool" and "any" are not supported for this model.',
+        "Thinking may not be enabled when tool_choice forces tool use.",
+    ],
+    ids=["a model that forces none", "with thinking"],
+)
+def test_each_refusal_of_a_forced_tool_is_recognised(said: str) -> None:
+    refused = Reply(status=400, body={"type": "error", "error": {"type": "invalid_request_error", "message": said}})
+    request = ChatRequest((Message.user("x"),), tools=TOOLS, tool_choice=ToolChoice.REQUIRED)
+    _result, [first, again] = answered(request, refused, ANTHROPIC.reply(Answer(text="Hi."), stream=False))
+    assert (first.json()["tool_choice"], again.json()["tool_choice"]) == ({"type": "any"}, {"type": "auto"})
+
+
 def test_a_forced_tool_the_model_refuses_becomes_words() -> None:
     refused = Reply(
         status=400,
@@ -288,6 +303,7 @@ class TestWhatComesBack:
         (400, {"message": "You have reached your specified workspace API usage limits."}, BudgetExceededError),
         (429, {"message": "No.", "details": {"error_code": "enforced_spend_limit_reached"}}, BudgetExceededError),
         (429, {"message": "No.", "details": {"error_code": "contract_spend_limit_reached"}}, BudgetExceededError),
+        (400, {"message": "Your credit balance is too low to access the Anthropic API."}, BudgetExceededError),
         (400, {"message": "temperature: may not be set"}, ProviderRejectedError),  # the request carried none
     ],
 )

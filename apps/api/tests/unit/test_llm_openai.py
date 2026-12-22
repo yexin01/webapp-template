@@ -205,6 +205,15 @@ class TestWhatComesBack:
         result, _ = answered(ASK, Reply(status=400, body=body), stream=stream)
         assert result.stop_reason is StopReason.REFUSAL
 
+    @pytest.mark.parametrize("code", ["bio_policy", "misalignment_policy_violation", "image_content_policy_violation"])
+    def test_each_policy_that_fails_an_answer_is_a_refusal(self, code: str) -> None:
+        failed = {
+            "type": "response.failed",
+            "response": {"status": "failed", "error": {"code": code, "message": "No."}},
+        }
+        result, _ = answered(ASK, Reply(chunks=[sse(failed, "response.failed")]), stream=True)
+        assert result.stop_reason is StopReason.REFUSAL
+
 
 class TestFailures:
     FAILED: ClassVar[dict[str, Any]] = {"code": "server_error", "message": "The server had an error."}
