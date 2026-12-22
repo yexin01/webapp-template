@@ -86,12 +86,20 @@ _DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _BAD_DOMAIN = "A domain is a host name such as example.com, without a scheme, a path or a port."
 
 
+# Characters the standard library's codec (IDNA 2003) turns into another name (a sharp s into "ss", a final sigma into
+# a plain one, a joiner into nothing) while browsers keep them (UTS 46, non-transitional).
+_DEVIATION = re.compile("[\u00df\u03c2\u200c\u200d]")
+
+
 def canonical_host(host: str) -> str | None:
     """The one spelling of a host name, by which filters, duplicates and results agree: its ASCII (IDNA) form, in
     lower case, without a final dot. ``None`` for a name with an empty or impossible label (an IPv6 address has
-    none and is kept as it is)."""
+    none and is kept as it is), and for one the codec would read as another name than a browser does."""
+    lowered = "".join(c.lower() for c in host)  # each character on its own: a capital sigma is the plain one
+    if _DEVIATION.search(lowered):
+        return None
     try:
-        name = host.encode("idna").decode("ascii").lower()
+        name = lowered.encode("idna").decode("ascii").lower()
     except UnicodeError:
         return None
     name = name.removesuffix(".")
@@ -170,7 +178,8 @@ def web_url(value: object) -> str | None:
     host = parts.hostname or ""
     if parts.scheme not in ("http", "https") or "@" in parts.netloc or not _HOST.fullmatch(host):
         return None
-    return url if canonical_host(host) is not None else None
+    # The labels must be ones a name can have: a character the codec would change counts as a letter here.
+    return url if canonical_host(_DEVIATION.sub("a", host)) is not None else None
 
 
 # -- Text ----------------------------------------------------------------------------------------------------------
@@ -184,9 +193,14 @@ _HIDDEN_END = {
 }
 
 
-def _without_hidden(text: str) -> str:
+# A tag that a cut splits: what follows it in the value closes it.
+_CUT_TAG = re.compile(r"<[a-zA-Z/!?][^<>]*\Z")
+
+
+def _without_hidden(text: str, *, cut: bool) -> str:
     """``text`` without its comments, scripts and style elements, content included. One that never ends is left as
-    text. In one pass: an end that is missing is looked for once."""
+    text, unless ``text`` was ``cut`` from a longer value: then its end may lie past the cut, and all that follows its
+    start goes. In one pass: an end that is missing is looked for once."""
     kept: list[str] = []
     done = position = 0  # what is copied, and where the next start is looked for
     missing: set[str] = set()
@@ -198,6 +212,8 @@ def _without_hidden(text: str) -> str:
         end = _HIDDEN_END[element].search(text, position)
         close = -1 if end is None else (end.end() if not element else text.find(">", end.end()) + 1)
         if close <= 0:
+            if cut:
+                return " ".join([*kept, text[done : start.start()]])
             missing.add(element)
             continue
         kept.append(text[done : start.start()])
@@ -230,7 +246,11 @@ def plain_text(value: object, limit: int) -> str:
     """
     if not isinstance(value, str):
         return ""
-    text = _without_hidden(value[: limit * _TEXT_READ_FACTOR])
+    read = limit * _TEXT_READ_FACTOR
+    cut = len(value) > read
+    text = _without_hidden(value[:read], cut=cut)
+    if cut:
+        text = _CUT_TAG.sub("", text)
     text = _INLINE_TAG.sub("", _BLOCK_TAG.sub(" ", text))
     try:
         text = html.unescape(text)
@@ -307,7 +327,8 @@ def dedupe_key(url: str) -> str:
     default_port = {"http": 80, "https": 443}.get(parts.scheme)
     port = "" if parts.port in (None, default_port) else f":{parts.port}"
     query = "&".join(p for p in parts.query.split("&") if p and not _is_tracking(p))
-    return f"{parts.scheme}://{canonical_host(parts.hostname or '')}{port}{parts.path or '/'}?{query}"
+    host = parts.hostname or ""
+    return f"{parts.scheme}://{canonical_host(host) or host}{port}{parts.path or '/'}?{query}"
 
 
 def _within(host: str, domain: str) -> bool:
@@ -316,14 +337,17 @@ def _within(host: str, domain: str) -> bool:
 
 def filter_results(results: Iterable[SearchResult], search: WebSearch) -> tuple[SearchResult, ...]:
     """The results ``search`` asks for: its domain filters applied (a provider may lack one), without duplicates,
-    and no more than ``count``. The first of two duplicates stays."""
+    and no more than ``count``. The first of two duplicates stays. A filtered search leaves out a result whose host
+    cannot be compared: it is neither known to be included nor known not to be excluded."""
+    filtered = search.include_domains or search.exclude_domains
     kept: dict[str, SearchResult] = {}
     for result in results:
-        host = canonical_host(urlsplit(result.url).hostname or "") or ""
-        if search.include_domains and not any(_within(host, d) for d in search.include_domains):
-            continue
-        if any(_within(host, d) for d in search.exclude_domains):
-            continue
+        if filtered:
+            host = canonical_host(urlsplit(result.url).hostname or "")
+            if host is None or any(_within(host, d) for d in search.exclude_domains):
+                continue
+            if search.include_domains and not any(_within(host, d) for d in search.include_domains):
+                continue
         kept.setdefault(dedupe_key(result.url), result)
         if len(kept) == search.count:
             break

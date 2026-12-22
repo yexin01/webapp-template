@@ -496,3 +496,68 @@ class TestLongInput:
     def test_a_huge_entity_number_is_not_an_error(self) -> None:
         """WEB-04: Python refuses to read a number of thousands of digits."""
         assert plain_text("a &#" + "9" * 6_000 + "; b", 10_000).startswith("a ")
+
+
+# Characters the standard library's codec (IDNA 2003) turns into another name, while a browser keeps them.
+DEVIATIONS = {
+    "sharp s": ("stra\u00dfe.test", "strasse.test"),
+    "capital sharp s": ("stra\u1e9ee.test", "strasse.test"),
+    "final sigma": ("\u03bf\u03b4\u03bf\u03c2.test", "\u03bf\u03b4\u03bf\u03c3.test"),
+    "non-joiner": ("a\u200cb.test", "ab.test"),
+    "joiner": ("a\u200db.test", "ab.test"),
+}
+
+
+class TestHostsTheCodecWouldChange:
+    """A browser opens ``straße.test``, which is not ``strasse.test``: a filter must not treat one as the other."""
+
+    @pytest.mark.parametrize("name", DEVIATIONS)
+    def test_such_a_domain_is_refused(self, name: str) -> None:
+        """WEB-02: the name cannot be compared as a browser would read it, so it is not guessed at."""
+        deviating, _ = DEVIATIONS[name]
+        for field in ("include_domains", "exclude_domains"):
+            with pytest.raises(InvalidRequestError):
+                WebSearch(query="x", **{field: (deviating,)})
+
+    @pytest.mark.parametrize("name", DEVIATIONS)
+    def test_a_result_on_such_a_host_matches_no_filter_and_a_filtered_search_leaves_it_out(self, name: str) -> None:
+        """WEB-02: fail closed. It is neither the included look-alike nor known not to be the excluded one."""
+        deviating, lookalike = DEVIATIONS[name]
+        found = SearchResult.from_provider(url=f"https://{deviating}/1", title="t", snippet="s", published=None)
+        if found is None:  # a joiner is invisible, so the address is not shown at all
+            assert name.endswith("joiner")
+            return
+        for field in ("include_domains", "exclude_domains"):
+            assert filter_results([found], WebSearch(query="x", **{field: (lookalike,)})) == ()
+        assert filter_results([found], WebSearch(query="x")) == (found,)  # no domain filter: it is a result
+
+    def test_a_capital_sigma_is_the_plain_one(self) -> None:
+        """WEB-02: a browser lower-cases it without regard to where it stands."""
+        assert normalize_domain("\u039f\u0394\u039f\u03a3.test") == normalize_domain("\u03bf\u03b4\u03bf\u03c3.test")
+
+
+class TestCutText:
+    """Only part of a very long value is read: what was hidden in it must stay hidden."""
+
+    @pytest.mark.parametrize(
+        "hidden",
+        [
+            "<!--" + "secret " * 30 + "-->",
+            "<script>" + "secret " * 30 + "</script>",
+            "<style>" + "secret " * 30 + "</style>",
+            "<script>" + "s" * 15 + "</script" + " " * 30 + ">",  # the cut falls inside the end tag
+        ],
+        ids=["comment", "script", "style", "end tag"],
+    )
+    def test_a_hidden_element_that_ends_past_the_cut_is_dropped(self, hidden: str) -> None:
+        """WEB-04, T-28."""
+        assert plain_text(f"keep {hidden} tail", 10) == "keep"
+
+    def test_a_tag_that_the_cut_splits_is_dropped(self) -> None:
+        """WEB-04."""
+        assert plain_text("keep <a href='" + "secret " * 30 + "'>x</a>", 10) == "keep"
+        assert plain_text("keep < 10" + " " * 50, 10) == "keep < 10"  # not a tag
+
+    def test_one_that_never_ends_is_text_when_all_of_it_was_read(self) -> None:
+        """WEB-04."""
+        assert plain_text("a <!-- b", 10) == "a <!-- b"
