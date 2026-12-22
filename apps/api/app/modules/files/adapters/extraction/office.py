@@ -291,8 +291,9 @@ def _column(reference: str) -> int | None:
 
 
 class _Sheet:
-    """Collects a sheet's rows while it is parsed. The character budget is checked at every cell, so that cells that
-    all name one long shared string cannot build gigabytes before the sheet ends."""
+    """Collects a sheet's rows while it is parsed. Every cell counts against the character budget as it is read,
+    whether or not its row is ever closed, so that cells that all name one long shared string can neither build
+    gigabytes nor cost more than the budget to look at."""
 
     def __init__(self, strings: list[str], budget: int) -> None:
         self.lines: list[str] = []
@@ -304,17 +305,17 @@ class _Sheet:
         self._value: list[str] = []
         self._capturing = False
         self._phonetic = 0
-        self._row_characters = 0
+        self._pending = 0  # the characters of the cell being read
 
     def start(self, name: str, attributes: dict[str, str]) -> None:
         tag = local(name)
         if tag == "row":
-            self._cells, self._column, self._row_characters = [], -1, 0
+            self._cells, self._column = [], -1
         elif tag == "c":
             column = _column(attributes.get("r", ""))
             self._column = self._column + 1 if column is None else column
             self._kind = attributes.get("t", "n")
-            self._value = []
+            self._value, self._pending = [], 0
         elif tag == "rPh":
             self._phonetic += 1
         elif tag in ("v", "t"):
@@ -322,7 +323,9 @@ class _Sheet:
 
     def data(self, text: str) -> None:
         if self._capturing:
-            self._spend(len(text))
+            self._pending += len(text)
+            if self._pending > self._budget:  # a value as it is written is never collected past the bound
+                raise UnreadableError(FileCode.TOO_LARGE)
             self._value.append(text)
 
     def end(self, name: str) -> None:
@@ -343,9 +346,9 @@ class _Sheet:
             if not 0 <= index < len(self._strings):
                 raise UnreadableError(FileCode.DAMAGED)
             value = self._strings[index]
-            self._spend(len(value))
         elif self._kind == "b" and value:
             value = "TRUE" if value == "1" else "FALSE"
+        self._spend(len(value))  # before the value is looked at: the look costs as much as the value is long
         value = value.replace("\t", " ").replace("\n", " ").replace("\r", " ")
         if value:
             self._cells.append((self._column, value))
@@ -358,13 +361,13 @@ class _Sheet:
             line += ["\t" * min(gap, _MAX_TAB_GAP), value]
             position = column
         text = "".join(line)
+        # The values were counted as their cells were read; what the row adds is its tabs (a row of two cells far
+        # apart is mostly tabs) and the end of its line.
+        self._spend(len(text) - sum(len(value) for _, value in self._cells) + 1)
         self.lines.append(text)
-        self._cells, self._row_characters = [], 0
-        self._budget -= len(text) + 1  # the tabs too: a row of two cells far apart is mostly tabs
-        if self._budget < 0:
-            raise UnreadableError(FileCode.TOO_LARGE)
+        self._cells = []
 
     def _spend(self, characters: int) -> None:
-        self._row_characters += characters
-        if self._row_characters > self._budget:
+        self._budget -= characters
+        if self._budget < 0:
             raise UnreadableError(FileCode.TOO_LARGE)
