@@ -176,6 +176,7 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     page = {"url": "https://example.com/article"}
     assert h.client.post("/api/v1/scrape", json=page, headers=headers).status_code == 200
     # pack:scrape:end
+    assert h.client.post("/api/v1/websearch", json={"query": "x"}, headers=headers).status_code == 200  # pack:websearch
     # The portal answers 409: no billing account yet.  # pack:stripe
     assert h.client.post("/api/v1/billing/portal", headers=headers).status_code == 409  # pack:stripe
     assert h.client.post("/api/v1/billing/sync", headers=headers).status_code == 200  # pack:stripe
@@ -192,6 +193,7 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     assert {
         "llm",  # pack:llm
         "scrape",  # pack:scrape
+        "websearch",  # pack:websearch
         "billing-sync",  # pack:stripe
         "diagnostics",
         "writes",
@@ -200,8 +202,15 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
 
 # -- Which routes carry the limit ---------------------------------------------------------------
 
+# pack:assistant:start
+_ANSWERS = "its own limit: ASSISTANT_RUNS_PER_USER_PER_MINUTE"
+# pack:assistant:end
 # Write routes that do not use the router dependency, and why. A new write route is limited unless it is listed here.
 NOT_COUNTED = {
+    # pack:assistant:start
+    ("POST", "/api/v1/assistant/conversations/{conversation_id}/messages"): _ANSWERS,
+    ("POST", "/api/v1/orgs/{org_id}/assistant/conversations/{conversation_id}/messages"): _ANSWERS,
+    # pack:assistant:end
     ("POST", "/api/v1/billing/checkout"): "its own limit: CHECKOUTS_PER_USER_PER_HOUR",  # pack:stripe
     ("POST", "/api/v1/billing/portal"): "its own limit: PORTAL_SESSIONS_PER_USER_PER_HOUR",  # pack:stripe
     ("POST", "/api/v1/billing/sync"): "its own limit: BILLING_SYNCS_PER_USER_PER_HOUR",  # pack:stripe
@@ -212,6 +221,12 @@ NOT_COUNTED = {
     ("POST", "/api/v1/orgs/{org_id}/scrape"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
     ("POST", "/api/v1/orgs/{org_id}/scrape/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
     # pack:scrape:end
+    # pack:websearch:start
+    **{
+        ("POST", path): "its own limit: WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE"
+        for path in ("/api/v1/websearch", "/api/v1/orgs/{org_id}/websearch")
+    },
+    # pack:websearch:end
     ("POST", "/api/v1/diagnostics/integrations/{key}/check"): "its own limit: DIAGNOSTICS_RUNS_PER_USER_PER_MINUTE",
     ("POST", "/api/v1/webhooks/stripe"): "signature on the raw body, no user",  # pack:stripe
     ("POST", "/api/v1/webhooks/clerk"): "signature on the raw body, no user",

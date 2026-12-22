@@ -2,6 +2,7 @@ import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
+import { NotificationBell } from "@/features/notifications"; // pack:notifications
 import { AnalyticsProvider } from "@/lib/analytics-provider"; // pack:posthog
 import { clerkRedirectOrigins } from "@/lib/clerk-redirects";
 import { DiagnosticsAccessProvider } from "@/lib/diagnostics-access";
@@ -36,7 +37,9 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             <a href="#main" className="skip-link">
               Skip to content
             </a>
-            <SiteHeader />
+            <SiteHeader
+              signedIn={<NotificationBell />} // pack:notifications
+            />
             <main id="main" className="container" tabIndex={-1}>
               <PageGate>{children}</PageGate>
             </main>

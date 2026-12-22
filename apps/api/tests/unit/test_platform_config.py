@@ -43,6 +43,7 @@ PREVIEW: dict[str, Any] = {
     "files_mode": "mock",  # pack:files
     "llm_mode": "mock",  # pack:llm
     "scrape_mode": "mock",  # pack:scrape
+    "websearch_mode": "mock",  # pack:websearch
     "analytics_mode": "disabled",  # pack:posthog
     "error_reporting_mode": "disabled",  # pack:sentry
 }
@@ -79,6 +80,10 @@ PRODUCTION: dict[str, Any] = {
     "llm_model": "test-model",
     # pack:llm:end
     "scrape_mode": "live",  # pack:scrape
+    # pack:websearch:start
+    "websearch_mode": "live",
+    "websearch_api_key": "search-" + "k" * 30,
+    # pack:websearch:end
 }
 
 
@@ -270,6 +275,7 @@ MODES.append("email_mode")  # pack:resend
 MODES.append("files_mode")  # pack:files
 MODES.append("llm_mode")  # pack:llm
 MODES.append("scrape_mode")  # pack:scrape
+MODES.append("websearch_mode")  # pack:websearch
 MODES.append("analytics_mode")  # pack:posthog
 MODES.append("error_reporting_mode")  # pack:sentry
 
@@ -296,6 +302,7 @@ def test_local_development_falls_back_to_default_modes() -> None:
         files_mode=...,  # pack:files
         llm_mode=...,  # pack:llm
         scrape_mode=...,  # pack:scrape
+        websearch_mode=...,  # pack:websearch
         analytics_mode=...,  # pack:posthog
         error_reporting_mode=...,  # pack:sentry
     )

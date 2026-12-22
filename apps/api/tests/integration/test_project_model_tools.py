@@ -9,6 +9,7 @@ from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
 from app.modules.projects.tools import ListProjects
 from tests.conftest import Harness
+from tests.model_tool_rules import assert_never_repeats_arguments
 
 pytestmark = pytest.mark.db
 
@@ -51,3 +52,9 @@ def test_in_an_organization_it_reads_that_organizations_projects(harness: Harnes
 
 def test_a_name_another_member_may_have_written_is_declared_untrusted(harness: Harness) -> None:
     assert the_tool(harness).untrusted
+
+
+def test_what_it_returns_repeats_no_argument(harness: Harness) -> None:
+    """AST-05: what a result contains may be opened, so an argument never comes back."""
+    create(harness, "user_alice", "first")
+    assert_never_repeats_arguments(the_tool(harness), harness.context("user_alice"), {"limit": 1})

@@ -9,6 +9,7 @@
     "FILES_MODE": "mock",
     "LLM_MODE": "mock",
     "SCRAPE_MODE": "mock",
+    "WEBSEARCH_MODE": "mock",
     "ANALYTICS_MODE": "disabled",
     "ERROR_REPORTING_MODE": "disabled"
   },

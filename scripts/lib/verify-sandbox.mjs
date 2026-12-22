@@ -75,6 +75,7 @@ const LABELS = {
   llm: "LLM", // pack:llm
   files: "files", // pack:files
   scrape: "web pages", // pack:scrape
+  websearch: "web search", // pack:websearch
   analytics: "analytics", // pack:posthog
   errors: "error reporting", // pack:sentry
 };
@@ -115,6 +116,7 @@ export function configuration(env) {
     llm: env.LLM_MODE?.trim() || "mock", // pack:llm
     files: env.FILES_MODE?.trim() || "mock", // pack:files
     scrape: env.SCRAPE_MODE?.trim() || "mock", // pack:scrape
+    websearch: env.WEBSEARCH_MODE?.trim() || "mock", // pack:websearch
     analytics: env.ANALYTICS_MODE?.trim() || "disabled", // pack:posthog
     errors: env.ERROR_REPORTING_MODE?.trim() || "disabled", // pack:sentry
   };

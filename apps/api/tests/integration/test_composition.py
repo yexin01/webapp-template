@@ -65,6 +65,7 @@ def test_a_probe_contributed_by_any_module_is_listed(
         "llm",  # pack:llm
         "files",  # pack:files
         "scrape",  # pack:scrape
+        "web_search",  # pack:websearch
         "analytics",  # pack:posthog
         "error_reporting",  # pack:sentry
     }

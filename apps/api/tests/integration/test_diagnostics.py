@@ -41,6 +41,7 @@ SECRETS = {
     "clerk_webhook_signing_secret": "whsec_" + "w" * 30,
     "stripe_secret_key": "sk_test_" + "s" * 30,  # pack:stripe
     "llm_api_key": "llm-" + "k" * 30,  # pack:llm
+    "websearch_api_key": "search-" + "k" * 30,  # pack:websearch
     "resend_api_key": "re_" + "r" * 30,  # pack:resend
     "sentry_dsn": "https://" + "d" * 32 + "@o1.ingest.sentry.invalid/2",  # pack:sentry
 }
@@ -55,6 +56,7 @@ SANDBOX = {
     "llm_mode": "sandbox",  # pack:llm
     "llm_model": "test-model",  # pack:llm
     "scrape_mode": "sandbox",  # pack:scrape
+    "websearch_mode": "sandbox",  # pack:websearch
     "analytics_mode": "sandbox",  # pack:posthog
     "posthog_project_api_key": "phc_test_only",  # pack:posthog
     "error_reporting_mode": "sandbox",  # pack:sentry
@@ -159,6 +161,7 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
         "email": "sandbox",  # pack:resend
         "llm": "sandbox",  # pack:llm
         "scrape": "sandbox",  # pack:scrape
+        "web_search": "sandbox",  # pack:websearch
         "analytics": "sandbox",  # pack:posthog
         "error_reporting": "sandbox",  # pack:sentry
     }
@@ -190,6 +193,7 @@ def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness:
     skipped.append("billing")  # pack:stripe
     skipped.append("llm")  # pack:llm
     skipped.append("scrape")  # pack:scrape
+    skipped.append("web_search")  # pack:websearch
     skipped.append("analytics")  # pack:posthog
     skipped.append("error_reporting")  # pack:sentry
     for key in skipped:

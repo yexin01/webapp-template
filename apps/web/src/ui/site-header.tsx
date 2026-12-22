@@ -1,12 +1,17 @@
 import { OrganizationSwitcher, SignInButton, SignUpButton, UserButton } from "@clerk/nextjs";
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { NavLink } from "./nav-link";
 import { OperatorOnly } from "./operator-only";
 import { SignedInOnly, SignedOutOnly, SignInUnavailable } from "./signed-in-state";
 import { ToolsMenu } from "./tools-menu";
 
-export function SiteHeader() {
+/**
+ * `signedIn`: what the app puts before the account controls of a signed-in user. The root layout composes it, since
+ * ui/ imports no feature.
+ */
+export function SiteHeader({ signedIn }: { signedIn?: ReactNode }) {
   return (
     <header className="site-header">
       <nav aria-label="Main" className="nav">
@@ -36,6 +41,7 @@ export function SiteHeader() {
         </SignedInOnly>
         <div className="nav-actions">
           <SignedInOnly>
+            {signedIn}
             <OrganizationSwitcher
               afterSelectOrganizationUrl="/dashboard"
               afterSelectPersonalUrl="/dashboard"

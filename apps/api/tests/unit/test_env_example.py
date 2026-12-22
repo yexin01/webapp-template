@@ -44,6 +44,7 @@ PACKS = (
     "files",  # pack:files
     "scrape",  # pack:scrape
     "rag",  # pack:rag
+    "websearch",  # pack:websearch
     "mcp",  # pack:mcp
     "assistant",  # pack:assistant
 )

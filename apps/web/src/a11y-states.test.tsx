@@ -5,8 +5,10 @@ import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } fr
 import { IntegrationsPanel } from "@/features/integrations";
 import { KnowledgePanel } from "@/features/knowledge"; // pack:rag
 import { LlmCheck } from "@/features/llm"; // pack:llm
+import { NotificationBell, NotificationsPanel } from "@/features/notifications"; // pack:notifications
 import { ProjectsPanel } from "@/features/projects";
 import { ScrapePanel } from "@/features/scrape"; // pack:scrape
+import { WebSearchPanel } from "@/features/websearch"; // pack:websearch
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -40,6 +42,15 @@ const api = vi.hoisted(() => ({
   listFiles: vi.fn(),
   addKnowledgePage: vi.fn(), // pack:scrape
   // pack:rag:end
+  webSearch: vi.fn(), // pack:websearch
+  // pack:notifications:start
+  listNotifications: vi.fn(),
+  unreadNotifications: vi.fn(),
+  markNotificationRead: vi.fn(),
+  markAllNotificationsRead: vi.fn(),
+  notificationPreferences: vi.fn(),
+  setNotificationPreference: vi.fn(),
+  // pack:notifications:end
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
   // pack:stripe:start
@@ -130,6 +141,27 @@ const signedOut = new ApiError(401, "UNAUTHENTICATED", "Token expired.", null);
 const forbidden = new ApiError(403, "FORBIDDEN", "You may not do this.", null);
 const needsPro = new ApiError(403, "ENTITLEMENT_REQUIRED", "This feature requires the Pro plan.", null); // pack:stripe
 
+// pack:scrape:start
+const webPage: Schemas["WebPage"] = {
+  url: "https://example.com/",
+  final_url: "https://example.com/",
+  title: "Example",
+  description: "A page.",
+  language: "en",
+  markdown: "# Example\n\nText.",
+  words: 2,
+  links: [{ url: "https://example.com/next", text: "Next" }],
+  truncated: true,
+  needs_javascript: false,
+  fetched_at: "2026-10-01T12:00:00Z",
+};
+const sitePages: Schemas["SitePageList"] = {
+  url: "https://example.com/",
+  source: "sitemap",
+  pages: ["https://example.com/one"],
+  truncated: false,
+};
+// pack:scrape:end
 // pack:rag:start
 const knowledgeDocument = (over: Partial<Schemas["DocumentOut"]> = {}): Schemas["DocumentOut"] => ({
   id: "d1",
@@ -168,6 +200,21 @@ const cited: Schemas["AnswerOut"] = {
 const searched: Schemas["SearchOut"] = { passages: [source], waiting_for_reindex: 0 };
 
 // pack:rag:end
+// pack:websearch:start
+const found: Schemas["WebSearchResponse"] = {
+  provider: "mock",
+  results: [
+    {
+      title: "Postgres indexes",
+      url: "https://example.com/a",
+      snippet: "How a B-tree index finds a row.",
+      site: "example.com",
+      published_at: "2026-01-15T00:00:00Z",
+    },
+  ],
+};
+
+// pack:websearch:end
 // pack:llm:start
 const connected: Schemas["LLMCheck"] = {
   ok: true,
@@ -178,27 +225,34 @@ const connected: Schemas["LLMCheck"] = {
 };
 
 // pack:llm:end
-// pack:scrape:start
-const webPage: Schemas["WebPage"] = {
-  url: "https://example.com/",
-  final_url: "https://example.com/",
-  title: "Example",
-  description: "A page.",
-  language: "en",
-  markdown: "# Example\n\nText.",
-  words: 2,
-  links: [{ url: "https://example.com/next", text: "Next" }],
-  truncated: true,
-  needs_javascript: false,
-  fetched_at: "2026-10-01T12:00:00Z",
+// pack:notifications:start
+const notice = (id: string, patch: Partial<Schemas["Notification"]> = {}): Schemas["Notification"] => ({
+  id,
+  kind: "tests.happened",
+  title: `Notice ${id}`,
+  body: "What happened.",
+  link: "/dashboard",
+  org_id: null,
+  created_at: "2026-12-01T10:00:00Z",
+  read_at: null,
+  ...patch,
+});
+const notices: Schemas["NotificationPage"] = {
+  items: [notice("n2"), notice("n1", { link: null, read_at: "2026-12-01T11:00:00Z" })],
+  unread: 1,
+  more_unread: false,
+  next_cursor: "c2",
 };
-const sitePages: Schemas["SitePageList"] = {
-  url: "https://example.com/",
-  source: "sitemap",
-  pages: ["https://example.com/one"],
-  truncated: false,
+const noNotices: Schemas["NotificationPage"] = {
+  items: [],
+  unread: 0,
+  more_unread: false,
+  next_cursor: null,
 };
-// pack:scrape:end
+const nothingUnread: Schemas["UnreadCount"] = { unread: 0, more_unread: false };
+const choice = { kind: "tests.happened", label: "Something happened", enabled: true };
+
+// pack:notifications:end
 const report: Schemas["IntegrationsReport"] = {
   environment: "local",
   integrations: [
@@ -287,6 +341,15 @@ beforeEach(() => {
   });
   api.addKnowledgePage.mockReset(); // pack:scrape
   // pack:rag:end
+  api.webSearch.mockReset().mockResolvedValue(found); // pack:websearch
+  // pack:notifications:start
+  api.listNotifications.mockReset().mockResolvedValue(notices);
+  api.unreadNotifications.mockReset().mockResolvedValue(notices);
+  api.markNotificationRead.mockReset().mockResolvedValue(nothingUnread);
+  api.markAllNotificationsRead.mockReset().mockResolvedValue(nothingUnread);
+  api.notificationPreferences.mockReset().mockResolvedValue({ items: [choice] });
+  api.setNotificationPreference.mockReset().mockResolvedValue({ ...choice, enabled: false });
+  // pack:notifications:end
   api.integrations.mockReset().mockResolvedValue(report);
   api.runIntegrationCheck
     .mockReset()
@@ -587,6 +650,94 @@ describe("projects panel", () => {
   });
 });
 
+// pack:scrape:start
+describe("read a web page", () => {
+  const sent = async (button: string) => {
+    const { container } = render(<ScrapePanel />);
+    await user().type(screen.getByLabelText("Web address"), "https://example.com/");
+    await user().click(screen.getByRole("button", { name: button }));
+    return container;
+  };
+
+  scanned([
+    ["idle", async () => render(<ScrapePanel />).container],
+    [
+      "nothing entered",
+      async () => {
+        const { container } = render(<ScrapePanel />);
+        await user().click(screen.getByRole("button", { name: "Read page" }));
+        await screen.findByText("Enter a web address.");
+        return container;
+      },
+    ],
+    [
+      "reading",
+      async () => {
+        api.scrapePage.mockReturnValue(never());
+        const container = await sent("Read page");
+        await screen.findByRole("button", { name: "Reading…" });
+        return container;
+      },
+    ],
+    [
+      "a page",
+      async () => {
+        const container = await sent("Read page");
+        await screen.findByRole("heading", { name: "Example", level: 2 });
+        await user().click(screen.getByText("Links (1)"));
+        return container;
+      },
+    ],
+    [
+      "a page that needs JavaScript",
+      async () => {
+        api.scrapePage.mockResolvedValue({ ...webPage, markdown: "", links: [], needs_javascript: true });
+        const container = await sent("Read page");
+        await screen.findByText(/SCRAPE_PROVIDER=firecrawl/);
+        return container;
+      },
+    ],
+    [
+      "a site's pages",
+      async () => {
+        const container = await sent("List the site's pages");
+        await screen.findByRole("heading", { name: "Pages of the site" });
+        return container;
+      },
+    ],
+    [
+      "a site without pages",
+      async () => {
+        api.listSitePages.mockResolvedValue({ ...sitePages, pages: [] });
+        const container = await sent("List the site's pages");
+        await screen.findByText(/The site names no pages/);
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.scrapePage.mockRejectedValue(unavailable);
+        const container = await sent("Read page");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "the card failed to render",
+      async () => {
+        // React logs what a boundary catches.
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        world.broken = new Error("render failure");
+        const { container } = render(<ScrapePanel />);
+        await screen.findByText("This part of the page failed to load. You can try again.");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:scrape:end
 // pack:rag:start
 describe("knowledge base", () => {
   const shows = async () => {
@@ -814,6 +965,74 @@ describe("knowledge base", () => {
   ]);
 });
 // pack:rag:end
+// pack:websearch:start
+describe("web search", () => {
+  const searched = async (query: string) => {
+    const { container } = render(<WebSearchPanel />);
+    await user().type(screen.getByRole("searchbox", { name: "Search for" }), query);
+    await user().click(screen.getByRole("button", { name: "Search" }));
+    return container;
+  };
+
+  scanned([
+    ["before a search", async () => render(<WebSearchPanel />).container],
+    [
+      "searching",
+      async () => {
+        api.webSearch.mockReturnValue(never());
+        const container = await searched("postgres");
+        await screen.findByRole("button", { name: "Searching…" });
+        return container;
+      },
+    ],
+    [
+      "results",
+      async () => {
+        const container = await searched("postgres");
+        await screen.findByRole("link", { name: "Postgres indexes" });
+        return container;
+      },
+    ],
+    [
+      "no result",
+      async () => {
+        api.webSearch.mockResolvedValue({ provider: "mock", results: [] });
+        const container = await searched("nothing");
+        await screen.findByText("No results");
+        return container;
+      },
+    ],
+    [
+      "nothing entered",
+      async () => {
+        const { container } = render(<WebSearchPanel />);
+        await user().click(screen.getByRole("button", { name: "Search" }));
+        await screen.findByText("Enter something to search for.");
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.webSearch.mockRejectedValue(unavailable);
+        const container = await searched("postgres");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "search not set up",
+      async () => {
+        api.webSearch.mockRejectedValue(new ApiError(503, "NOT_CONFIGURED", "Not configured.", null));
+        const container = await searched("postgres");
+        await screen.findByText(/Web search is not set up/);
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:websearch:end
 // pack:llm:start
 describe("LLM check", () => {
   const ran = async () => {
@@ -889,94 +1108,116 @@ describe("LLM check", () => {
 });
 
 // pack:llm:end
-// pack:scrape:start
-describe("read a web page", () => {
-  const sent = async (button: string) => {
-    const { container } = render(<ScrapePanel />);
-    await user().type(screen.getByLabelText("Web address"), "https://example.com/");
-    await user().click(screen.getByRole("button", { name: button }));
+// pack:notifications:start
+describe("notification bell", () => {
+  const rang = async (name: string) => {
+    const { container } = render(<NotificationBell />);
+    await screen.findByRole("link", { name });
     return container;
   };
 
   scanned([
-    ["idle", async () => render(<ScrapePanel />).container],
     [
-      "nothing entered",
+      "nothing unread",
       async () => {
-        const { container } = render(<ScrapePanel />);
-        await user().click(screen.getByRole("button", { name: "Read page" }));
-        await screen.findByText("Enter a web address.");
+        api.unreadNotifications.mockResolvedValue(noNotices);
+        const container = await rang("Notifications");
+        await vi.waitFor(() => expect(api.unreadNotifications).toHaveBeenCalled());
         return container;
       },
     ],
     [
-      "reading",
+      "more unread than it counts",
       async () => {
-        api.scrapePage.mockReturnValue(never());
-        const container = await sent("Read page");
-        await screen.findByRole("button", { name: "Reading…" });
-        return container;
-      },
-    ],
-    [
-      "a page",
-      async () => {
-        const container = await sent("Read page");
-        await screen.findByRole("heading", { name: "Example", level: 2 });
-        await user().click(screen.getByText("Links (1)"));
-        return container;
-      },
-    ],
-    [
-      "a page that needs JavaScript",
-      async () => {
-        api.scrapePage.mockResolvedValue({ ...webPage, markdown: "", links: [], needs_javascript: true });
-        const container = await sent("Read page");
-        await screen.findByText(/SCRAPE_PROVIDER=firecrawl/);
-        return container;
-      },
-    ],
-    [
-      "a site's pages",
-      async () => {
-        const container = await sent("List the site's pages");
-        await screen.findByRole("heading", { name: "Pages of the site" });
-        return container;
-      },
-    ],
-    [
-      "a site without pages",
-      async () => {
-        api.listSitePages.mockResolvedValue({ ...sitePages, pages: [] });
-        const container = await sent("List the site's pages");
-        await screen.findByText(/The site names no pages/);
-        return container;
-      },
-    ],
-    [
-      "the request failed",
-      async () => {
-        api.scrapePage.mockRejectedValue(unavailable);
-        const container = await sent("Read page");
-        await screen.findByText("Reference: req_503");
-        return container;
-      },
-    ],
-    [
-      "the card failed to render",
-      async () => {
-        // React logs what a boundary catches.
-        vi.spyOn(console, "error").mockImplementation(() => undefined);
-        world.broken = new Error("render failure");
-        const { container } = render(<ScrapePanel />);
-        await screen.findByText("This part of the page failed to load. You can try again.");
-        return container;
+        api.unreadNotifications.mockResolvedValue({ ...notices, unread: 99, more_unread: true });
+        return rang("Notifications, more than 99 unread");
       },
     ],
   ]);
 });
 
-// pack:scrape:end
+describe("notifications panel", () => {
+  const listed = async () => {
+    const { container } = render(<NotificationsPanel />);
+    await screen.findByText("Notice n2");
+    await screen.findByRole("checkbox", { name: "Something happened" });
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listNotifications.mockReturnValue(never());
+        api.notificationPreferences.mockReturnValue(never());
+        const { container } = render(<NotificationsPanel />);
+        await screen.findByText("Loading notifications…");
+        return container;
+      },
+    ],
+    [
+      "none yet, and no kind that could send one",
+      async () => {
+        api.listNotifications.mockResolvedValue(noNotices);
+        api.notificationPreferences.mockResolvedValue({ items: [] });
+        const { container } = render(<NotificationsPanel />);
+        await screen.findByText("No notifications yet");
+        await screen.findByText("Nothing in this app sends notifications yet.");
+        return container;
+      },
+    ],
+    ["a list with unread and read ones, and more to load", listed],
+    [
+      "neither the list nor the preferences could be loaded",
+      async () => {
+        api.listNotifications.mockRejectedValue(serverError);
+        api.notificationPreferences.mockRejectedValue(unavailable);
+        const { container } = render(<NotificationsPanel />);
+        await vi.waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+        return container;
+      },
+    ],
+    [
+      "all marked as read",
+      async () => {
+        const container = await listed();
+        await user().click(screen.getByRole("button", { name: "Mark all as read" }));
+        await screen.findByText("All notifications are marked as read.");
+        return container;
+      },
+    ],
+    [
+      "a mark that failed",
+      async () => {
+        api.markNotificationRead.mockRejectedValue(serverError);
+        const container = await listed();
+        await user().click(screen.getByRole("button", { name: "Mark as read Notice n2" }));
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+    [
+      "a preference turned off",
+      async () => {
+        const container = await listed();
+        await user().click(screen.getByRole("checkbox", { name: "Something happened" }));
+        await screen.findByText("Turned off: Something happened.");
+        return container;
+      },
+    ],
+    [
+      "a preference that could not be saved",
+      async () => {
+        api.setNotificationPreference.mockRejectedValue(unavailable);
+        const container = await listed();
+        await user().click(screen.getByRole("checkbox", { name: "Something happened" }));
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+  ]);
+});
+// pack:notifications:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);

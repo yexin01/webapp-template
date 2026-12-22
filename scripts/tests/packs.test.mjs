@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "files", "scrape", "rag", "mcp", "assistant"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "files", "scrape", "rag", "mcp", "websearch", "assistant", "notifications"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -80,7 +80,9 @@ test("the manifest holds the public packs in order, then the internal template p
       ["scrape", ["scraping", "web-scraping"], "Read a web page as Markdown", "The API's own fetcher, or Firecrawl"],
       ["rag", ["knowledge", "knowledge-base"], "A knowledge base: documents in, passages and cited answers out", "PostgreSQL with pgvector, and the llm pack's models"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
+      ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
+      ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -96,7 +98,9 @@ test("the manifest holds the public packs in order, then the internal template p
       "SCRAPE_API_KEY (Firecrawl only)",
       "None of its own (the llm pack's)",
       "MCP_ENABLED (Clerk OAuth, no new account)",
+      "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
+      "None",
       "",
     ],
   );
@@ -286,6 +290,44 @@ test("scrape's identifiers match its module, settings, names and provider, and n
   }
 });
 
+test("websearch's identifiers match its module, settings, tool and providers, and never another search", () => {
+  const websearch = PACKS.find((p) => p.name === "websearch").identifiers;
+  for (const hit of [
+    "WEBSEARCH_MODE=mock",
+    "from app.modules.websearch.module import WebSearchModule, build_websearch",
+    'import { WebSearchPanel } from "@/features/websearch";',
+    '{ href: "/web-search", label: "Web search" }',
+    '"web_search"',
+    "class MockSearch:",
+    "WEBSEARCH_PROVIDER=tavily",
+    "class TavilySearch(HttpSearchEngine):",
+    "https://api.tavily.com/search",
+    "Brave Search",
+    'WEBSEARCH_PROVIDER: "brave"',
+    "class BraveSearch(HttpSearchEngine):",
+    "https://api.search.brave.com/res/v1/web/search",
+    "Tavily, Brave or Exa",
+    "class ExaSearch(HttpSearchEngine):",
+    "https://api.exa.ai/search",
+    "--selection no-websearch",
+  ]) {
+    assert.match(hit, websearch, hit);
+  }
+  for (const miss of [
+    "const params = useSearchParams();",
+    "full-text search over the projects",
+    "FROM websearch_to_tsquery('simple', %s) AS words",
+    "Search the documents",
+    "an exact example",
+    "const hexa = 1;",
+    "research and bravery",
+    '"https://app.exa\\tmple.com/api"',
+    "https://exa mple.com/",
+  ]) {
+    assert.doesNotMatch(miss, websearch, miss);
+  }
+});
+
 test("assistant's identifiers match its module, settings and tools, and never the role of a language model's own turn", () => {
   const assistant = PACKS.find((p) => p.name === "assistant").identifiers;
   for (const hit of [
@@ -385,6 +427,44 @@ test("files' identifiers match its module, settings, tables, events and routes, 
     "FileSystemLoader",
   ]) {
     assert.doesNotMatch(miss, files, miss);
+  }
+});
+
+test("notifications' identifiers match its module, routes, tables and names, and never the port that every app keeps", () => {
+  const notifications = PACKS.find((p) => p.name === "notifications").identifiers;
+  for (const hit of [
+    "from app.modules.notifications.module import NotificationsModule, build_notifications",
+    'import { NotificationBell, NotificationsPanel } from "@/features/notifications";',
+    '{ href: "/notifications", label: "Notifications" },',
+    "const answer = await api.listNotifications(null);",
+    "api.unreadNotifications.mockResolvedValue(count);",
+    "await client.markNotificationRead(id);",
+    "await client.markAllNotificationsRead(upTo);",
+    "await client.setNotificationPreference(kind, false);",
+    'Schemas["NotificationPage"]',
+    'sweep("GET", f"{api}/notifications", 200)',
+    "CREATE TABLE app.notifications (",
+    "SELECT * FROM app.notification_preferences",
+    '"prune-notifications",',
+    "uv run pytest tests/integration/test_notifications_rls.py",
+    "--selection no-notifications",
+    "[the guide](docs/features/notifications.md)",
+    "the `notifications` pack",
+  ]) {
+    assert.match(hit, notifications, hit);
+  }
+  for (const miss of [
+    "kernel.notifier.notify(Notice(user_id=user, kind=kind, title=title, key=key))",
+    "class NoopNotifier:",
+    "notice_kinds=[NoticeKind('billing.plan_changed', 'Changes of your plan')]",
+    'Subscription(ProjectCreated, "notifications.welcome", service.on_project_created)',
+    'KNOWN_NOTIFICATIONS = frozenset({"notifications/initialized", "notifications/cancelled"})',
+    "if message.is_notification:",
+    "a JSON-RPC request, or a notification when it has no id",
+    "answers a correctly signed Thin notification with 400",
+    "Chromium reports this benign layout notification as an uncaught error.",
+  ]) {
+    assert.doesNotMatch(miss, notifications, miss);
   }
 });
 
@@ -800,6 +880,7 @@ test("catalogue has a row per public pack, then the core line, and not the templ
   assert.match(row("stripe"), /^stripe\s+billing\s+Free and Pro subscriptions\s+Stripe\s+-\s+STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY$/);
   assert.match(row("llm"), /^llm\s+-\s+LLM connectivity check\s+Anthropic or OpenAI\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
   assert.match(row("mcp"), /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+-\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
+  assert.match(row("websearch"), /^websearch\s+search, web-search\s+Search the web\s+Tavily, Brave or Exa\s+-\s+WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY$/);
   assert.match(row("assistant"), /\s+needs llm\s+None of its own/);
   assert.equal(lines.at(-1), "Always included: clerk, postgres, supabase, vercel");
   assert.doesNotMatch(catalogue(), /template/i);

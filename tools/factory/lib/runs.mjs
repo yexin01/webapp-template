@@ -156,7 +156,7 @@ function takeHead({ home, info, record, worktree, agentsEnv, env }) {
   const on = gitRead(["symbolic-ref", "--quiet", "HEAD"], { cwd: worktree, env: agentsEnv }).stdout.trim();
   if (on !== branchRefOf(record)) {
     throw new FactoryError(`the worktree ${worktree} is on ${on === "" ? "no branch" : on.replace(/^refs\/heads\//, "")}, not on the feature's branch ${record.branch}`, {
-      hint: `bring the work onto it: git -C ${worktree} checkout -B ${record.branch}`,
+      hint: `bring the work onto it, in the fence: factory exec ${record.id} -- git checkout -B ${record.branch}`,
     });
   }
   const commit = headOf(worktree, { env: agentsEnv });
