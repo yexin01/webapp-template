@@ -575,6 +575,35 @@ def test_of_the_passes_that_wait_one_takes_the_place_given_back(harness: Harness
     assert statuses(harness, Slow) == [DONE] * 6
 
 
+def test_a_place_taken_for_an_event_that_is_gone_is_given_back(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass takes a place before the event, and a run that is going can take the event in between. Four other
+    requests then find four places."""
+    take_slow, gone = _Pass.take_slow, []
+
+    def gone_once(work: _Pass) -> Any:
+        if not gone:
+            gone.append(True)
+            return None  # as when a run that is going has just taken the last
+        return take_slow(work)
+
+    monkeypatch.setattr(_Pass, "take_slow", gone_once)
+    hang, own = Hang(), seeded(harness, Slow)
+
+    def slow(event: Delivered[Slow]) -> None:
+        if event.id != own:
+            hang(event)
+
+    with server(harness, dispatcher(harness, slow=slow), hang) as app:
+        app.request((own, Slow)).result(WAIT_SECONDS)
+        waiting = busy_slow_places(harness, app, hang, SLOW_PLACES)
+        hang.release.set()
+        for other in waiting:
+            other.result(WAIT_SECONDS)
+    assert statuses(harness, Slow) == [DONE] * (SLOW_PLACES + 1)
+
+
 def test_the_event_of_a_run_that_found_no_place_is_the_next_runs_first(
     make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture
 ) -> None:
