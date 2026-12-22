@@ -93,9 +93,10 @@ Nine findings from the architecture review were deferred, with the reason; the l
 <!-- pack:notifications:start -->
 **Notifications**
 
-- Whether a user belongs to an organization is the database's mirror of Clerk's memberships. Unlike a request in an organization's context, the notifications are read in the personal one and do not re-read a membership that has grown old: a member removed in Clerk keeps seeing that organization's notifications, and can still be sent new ones, until Clerk's webhook or the daily `reconcile-memberships` job says they left ([operations.md](operations.md#scheduled-jobs)).
+- Whether a user belongs to an organization is the database's mirror of Clerk's memberships. Unlike a request in an organization's context, the notifications are read in the personal one and do not re-read a membership that has grown old: a member removed in Clerk keeps seeing that organization's notifications, and can still be sent new ones, until Clerk's webhook says they left. If the webhook was lost, the daily `reconcile-memberships` job finds it, but it checks only a batch of users a run (`MEMBERSHIP_RECONCILE_BATCH_SIZE`, 50), the longest unchecked first: with many members that can take days ([operations.md](operations.md#scheduled-jobs)).
 - A deleted user's notifications are not deleted with the account (the user row is kept): no request can read them, and `prune-notifications` removes them within a year.
 - The count and the list are of one user across every organization; there is no list per organization.
+- What was read elsewhere stops showing as unread on an open page only among its newest 20, until nothing is unread or the page is loaded again.
 - A module can send a user any number of notifications: nothing limits them.
 - The bell and the page were checked with component tests and a rendering of their states in a browser, not signed in against Clerk (NOT RUN).
 
