@@ -67,6 +67,35 @@ describe("a message the API did not keep", () => {
   });
 });
 
+describe("what a read no longer shows", () => {
+  const written = [
+    stored("u0", "user", "Before"),
+    stored("u1", "user", "Refused"),
+    fromStored(listed("a1", "assistant", "", { status: "running" })),
+  ];
+
+  it("is gone, with the whole conversation listed or only its newest page", () => {
+    expect(ids(merge(written, [listed("u0", "user", "Before")], true))).toEqual(["u0"]);
+    expect(ids(merge(written, [listed("u0", "user", "Before")]))).toEqual(["u0"]);
+    expect(merge(written.slice(1), [], true)).toEqual([]);
+  });
+
+  it("stays when it can be older than the page that was read", () => {
+    const newest = [listed("a2", "assistant", "Two"), listed("u2", "user", "Second")];
+    const current = [stored("u0", "user", "Before"), stored("u2", "user", "Second")];
+    expect(ids(merge(current, newest))).toEqual(["u0", "u2", "a2"]);
+    expect(ids(merge([stored("u0", "user", "Before")], newest))).toEqual(["u0", "u2", "a2"]);
+  });
+
+  it("stays when this page sent it", () => {
+    const sent = named(asked([], "m1", "Hello"), "m1", "a1");
+    expect(ids(merge(sent, [], true))).toEqual(["m1"]);
+    const read = merge(asked([], "m1", "Hello"), [listed("m1", "user", "Hello")], true);
+    expect(ids(merge(read, [], true))).toEqual(["m1"]);
+    expect(ids(merge(asked([], "m2", "Unsure"), [], true))).toEqual(["m2", pendingId("m2")]);
+  });
+});
+
 describe("a read of the newest messages", () => {
   it("puts what is new after the message before it, not after one sent later", () => {
     // The first message was stopped before its answer had a name; a second was sent; now a read shows both.
