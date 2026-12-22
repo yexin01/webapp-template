@@ -1,4 +1,5 @@
-"""Pure ASGI middleware: request correlation, security headers, the 500 problem, body-size limit."""
+"""Pure ASGI middleware: request correlation, security headers, the 500 problem. The body-size limit is
+``body_limit.py``."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import anyio
 from anyio.lowlevel import RunVar
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.kernel.http.problem import PayloadTooLargeError, internal_error_response, payload_too_large_response
+from app.kernel.http.problem import internal_error_response
 from app.kernel.infrastructure.sentry import tag_transaction  # pack:sentry
 from app.kernel.request_context import RequestTelemetry, request_id_var, request_telemetry_var
 
@@ -185,57 +186,3 @@ class RequestContextMiddleware:
                 logger.warning("telemetry_flush_failed")
         if scope.cancelled_caught:
             logger.warning("telemetry_flush_incomplete", extra={"budget_seconds": TELEMETRY_FLUSH_SECONDS})
-
-
-class BodySizeLimitMiddleware:
-    """Rejects bodies above ``max_bytes`` using Content-Length and a streaming count (SEC-09).
-
-    Both arms answer the same 413 problem (``payload_too_large_response``): a declared length gets it from here,
-    before the app is called; a count that passes the limit raises ``PayloadTooLargeError`` into the app, whose
-    handler sends it. The factory puts CORS around this middleware, so either way it carries the CORS headers."""
-
-    def __init__(
-        self,
-        app: ASGIApp,
-        max_bytes: int,
-        # pack:files:start
-        uploads: dict[str, int] | None = None,  # paths whose PUT may take more, and how much
-        # pack:files:end
-    ) -> None:
-        self.app = app
-        self.max_bytes = max_bytes
-        self.uploads = dict(uploads or {})  # pack:files
-
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-
-        max_bytes = self.max_bytes  # the limit of this request's body
-        # pack:files:start
-        if scope["method"] == "PUT":  # exactly the upload route's path: every other request keeps the small limit
-            max_bytes = max(max_bytes, self.uploads.get(scope["path"], 0))
-        # pack:files:end
-
-        declared = dict(scope.get("headers") or []).get(b"content-length")
-        if declared is not None:
-            try:
-                too_large = int(declared) > max_bytes
-            except ValueError:
-                too_large = True
-            if too_large:
-                await payload_too_large_response()(scope, receive, send)
-                return
-
-        received = 0
-
-        async def limited_receive() -> Message:
-            nonlocal received
-            message = await receive()
-            if message["type"] == "http.request":
-                received += len(message.get("body", b""))
-                if received > max_bytes:
-                    raise PayloadTooLargeError()
-            return message
-
-        await self.app(scope, limited_receive, send)

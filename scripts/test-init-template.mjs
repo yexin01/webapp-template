@@ -937,6 +937,10 @@ try {
     record.includes("from the template repository") && /copy its manifest entry.*then run `pnpm verify`/.test(record),
     "the record does not say where the template came from (no git here) and how to add a tool back",
   );
+  check(
+    record.includes('come in by a merge instead: in a clone of the template, read "Take a feature" in `docs/features/README.md`'),
+    "the record does not say where to read how a newer feature comes into the app",
+  );
   check(!record.includes("<!-- integrations:"), "the placeholder of the record is left in AGENTS.md");
   // The record is a region, from its line to `<!-- packs:end -->`. The footprint check, run from the template on the
   // copy as on any initialized copy, reports nothing inside it: the record names the packs kept and left out by design.

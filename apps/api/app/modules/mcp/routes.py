@@ -59,7 +59,8 @@ from app.kernel.http.agent_tools import (
     validate_agent_tools,
 )
 from app.kernel.http.auth import requires
-from app.kernel.http.problem import PayloadTooLargeError, problem
+from app.kernel.http.body_limit import PayloadTooLargeError
+from app.kernel.http.problem import problem
 from app.kernel.http.schemas import StrictInput
 from app.kernel.request_context import bind_tenant
 from app.kernel.tenancy import Role, TenantContext

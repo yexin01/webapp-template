@@ -133,9 +133,10 @@ def ask(conversations: ConversationService, runs: RunService, ctx: TenantContext
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show assistant --summary` lists every file and every line of the shared ones.
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show assistant --summary` lists every file and every line of the shared ones. <!-- pack:template -->
 
-In any other codebase, copy the files of this list as they are, on top of [the language models' list](llm.md#take-it-elsewhere), then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+In any other codebase, copy the files of this list as they are, on top of [the language models' list](llm.md#take-it-elsewhere), then write what the tables below name.
+[The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
 needs:
@@ -186,11 +187,13 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/assistant/routes.py` | `AuthDeps`, `requires`, `errors`, the idempotency dependencies, the page cursors, FastAPI with `starlette` and `anyio` | Your router: `run = runs.prepare(ctx, conversation_id, message_id, text)`, then `runs.events(run, stop)` read on a thread of its own into a queue that the response sends as server-sent events, with pings, a deadline, and `stop.set()` when the client goes |
-| `modules/assistant/module.py` | `Kernel`, `Contribution`, `AuthDeps` | `ConversationService(tx, clock, run_seconds)` and `RunService(tx, language_model, lambda: [*your_tools], limiter, clock, RunLimits(max_steps=…, run_seconds=…, runs_per_minute=…, max_concurrent=…, instructions=…))`, where `language_model` is the `LanguageModelService` of the `llm` list |
+| `modules/assistant/routes.py` | `AuthDeps`, `requires`, `errors`, the idempotency dependencies, the page cursors, FastAPI with `starlette` and `anyio` | Your router: `run = runs.prepare(ctx, conversation_id, message_id, text)`, then `runs.events(run, stop)` read on a thread of its own into a queue that the response sends as server-sent events, with pings and a deadline. `stop` is a `threading.Event`: set it when the client goes, and for every run at shutdown. If the thread never starts, call `runs.abandon(run)`, or its place stays taken and its two messages stay |
+| Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
+| `modules/assistant/module.py` | `Kernel`, `Contribution`, `AuthDeps` | `ConversationService(tx, clock, run_seconds)` and `RunService(tx, language_model, lambda: [*your_tools], limiter, clock, RunLimits(max_steps=…, run_seconds=…, runs_per_minute=…, max_concurrent=…, instructions=…))`, where `language_model` is the `LanguageModelService` of the `llm` list, [with its meter and limits](llm.md#take-it-elsewhere): one built from a model alone lets the assistant spend with no budget of a day |
 | `modules/assistant/adapters.py` with `supabase/migrations/20261222000300_assistant.sql` | psycopg, `keyset_filter` of `kernel/infrastructure/tenant_sql.py`, the template's roles and `app.ctx_*()` functions | `tx.as_tenant(ctx)` giving an object with `repo` (the methods of `ConversationRepository` in `ports.py`), `lock_my_role(org_id)` and `audit(entry)`. Each row's owner is checked in every query and by row-level security |
 | `modules/assistant/settings.py` | `CoreSettings`, `Reservation` | Your configuration with the same `assistant_*` fields |
 | `modules/assistant/tools.py` (the tool that tells the time) | `StrictInput` through `kernel/http/schemas.py` | Copy it, and import `StrictInput` from `app.kernel.strict_input` |
+| `modules/*/tools.py`, of the other modules | Each is over the service of its own module | Nothing, unless you take that module: its guide says what to give. `modules/projects/tools.py` is an example over the template's projects |
 
 The web part, under `apps/web/src/`, apart from the Markdown files of the list:
 
@@ -209,6 +212,10 @@ Tests that stay behind, and what to test in their place:
 | `tests/unit/test_assistant_stream.py` | Imports the routes | The deadline ends a run and counts from its start, a client that goes stops it, a shutdown stops the runs under way, and a run that cannot start gives its place back |
 | `tests/unit/test_assistant_settings.py` | Builds the template's configuration | Each bound, and that a value outside it stops the start |
 | `tests/integration/test_assistant_*.py` | The app harness and the database | Another user's or organization's conversation is not found, one answer runs at a time in a conversation, a repeated message ID is refused, and the events come in their order |
+| `tests/integration/test_*_model_tools.py` | Each tests the tool of another module | With that module: its tool reads what its caller may read, and no more |
+| `tests/unit/test_scrape_model_tools.py` | The same, for the tool that reads web pages | With that module | <!-- pack:scrape -->
+| `tests/integration/test_packs_together.py` | The app harness and five other packs; an app without one of them has no such file | One run through your product: a question answered from a file that the asker uploaded |
+| `features/assistant/assistant-panel.test.tsx`, `features/assistant/composer.test.tsx`, `features/assistant/sent.test.ts`, `features/assistant/answer-state.test.ts`, `lib/api/assistant-stream.test.ts`, `app/assistant/page.test.tsx` | The template's web kit and generated types | A message that the API may not have is sent again with the same ID; an answer's events are read however the bytes are cut; a lost connection is an interrupted answer; a click on Stop sends nothing; the page shows the day's tokens |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Do not put the run on your request threads or on `OwnThreads`: it has a thread of its own, which `routes.py` starts.
 

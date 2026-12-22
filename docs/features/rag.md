@@ -147,9 +147,10 @@ A customer's server can be told of the same two, as `knowledge.document_ready` a
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show rag --summary` lists every file and every line of the shared ones.
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show rag --summary` lists every file and every line of the shared ones. <!-- pack:template -->
 
-In any other codebase, copy the lists of the guides under `needs:` first, then the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+In any other codebase, copy the lists of the guides under `needs:` first, then the files of this list as they are, then write what the tables below name.
+[The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
 needs:
@@ -192,7 +193,7 @@ web packages:
 `pytest tests/unit` runs these tests with no database and no fixture of the template. `service/` asks the models and the files through `EmbeddingService`, `LanguageModelService` and `FileService`: with clients of your own, give it objects with the same methods and change those imports.
 
 <!-- pack:scrape:start -->
-Reading a web page into the knowledge base needs the pack `scrape`, in the lines marked `pack:scrape` of `service/knowledge.py` and `settings.py`: to go without it, do not copy the list of `scrape.md`, and delete those lines. Do the same with the marked lines of `module.py`, `routes.py`, `add-document.tsx` and `client.ts`, where you take those, or the import of `app.modules.scrape.api` fails.
+Reading a web page into the knowledge base needs the pack `scrape`, in the lines marked `pack:scrape` of `service/knowledge.py` and `settings.py`. Your route calls `service.add_page(ctx, url)`, on threads of its own too. To go without the pack, do not copy the list of `scrape.md`, and delete those lines. Do the same with the marked lines of `module.py`, `routes.py`, `add-document.tsx` and `client.ts`, where you take those, or the import of `app.modules.scrape.api` fails.
 <!-- pack:scrape:end -->
 
 It needs PostgreSQL with `vector` 0.8 or later (the search turns on iterative index scans, which that release brought), installed in the schema `public` or `extensions`: the migration stops and says what to do when it is in another. The migration also needs what it refers to: `app.users`, `app.organizations`, `app.organization_memberships`, `app.files`, `app.outbox`, `app.ctx_user_id()`, `app.ctx_org_id()` and the roles `app_api` and `app_worker`.
@@ -201,23 +202,25 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/rag/module.py` (under `apps/api/app/`) | `Kernel`, `Contribution`, `Subscription`, `Job`, `AuthDeps`, `OwnThreads`, `CoreSettings` | `service = KnowledgeService(tx, files, embeddings, model, limiter, KnowledgeLimits(…), clock)` and `ingestion = Ingestion(tx, files, embeddings, clock=clock, outbox_max_attempts=10)`. `notices = DocumentNotices(tx, NoopNotifier())` tells nobody how a document ended: hand in your own `notify(Notice)` of `app/kernel/notices.py` to tell. Run `ingestion.reindex` once a day |
-| `modules/rag/routes.py` | `AuthDeps`, `requires`, `errors`, `StrictInput`, the idempotency dependencies, the page cursors, the request's ID, FastAPI | Your router: `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, then `service.add_text(ctx, title, text)`, `add_file`, `documents`, `retry`, `delete`, `search(ctx, query)` and `answer(ctx, question)`. Search and answer wait for a provider: run them on `OwnThreads` |
+| `modules/rag/module.py` (under `apps/api/app/`) | `Kernel`, `Contribution`, `Subscription`, `Job`, `AuthDeps`, `OwnThreads`, `CoreSettings` | `service = KnowledgeService(tx, files, embeddings, model, limiter, KnowledgeLimits(searches_per_user_per_minute=20, max_documents_per_owner=1000, answer_min_similarity=0.2), clock)` and `ingestion = Ingestion(tx, files, embeddings, clock=clock, outbox_max_attempts=10)`. `embeddings` and `model` are the two services of [llm.md](llm.md#take-it-elsewhere), with their meter and limits: without those, what is embedded and answered has no budget of a day. `notices = DocumentNotices(tx, NoopNotifier(kinds))` tells nobody how a document ended; `kinds = NoticeKinds()` with `kinds.register([DOCUMENT_READY_NOTICE, DOCUMENT_FAILED_NOTICE])`. Hand in your own `notify(Notice)` of `app/kernel/notices.py` to tell. Run `ingestion.reindex` once a day |
+| `modules/rag/routes.py` | `AuthDeps`, `requires`, `errors`, `StrictInput`, the idempotency dependencies, the page cursors, the request's ID, FastAPI | Your router: `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, then `service.add_text(ctx, title, text)`, `service.add_file(ctx, file_id)`, `service.list(ctx, limit, after)`, `service.retry(ctx, document_id)`, `service.delete(ctx, document_id, request_id)`, `service.search(ctx, query)` and `service.answer(ctx, question)`. Search and answer wait for a provider: run them on threads of their own, `OwnThreads(8)` and `OwnThreads(4)`, so that they do not take those of the other routes |
+| Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | The queue | `tx.record(event)` and `Subscription` | A queue that records in the same transaction, runs a handler again until it succeeds and can put one off to a given time (`PutOffError`). It calls `ingestion.cut(delivered)` for `DocumentAdded`, `ingestion.embed(delivered)` for `PassagesStored`, `ingestion.file_ready(delivered)` for the files' `FileReady`, `notices.tell_ready(delivered)` for `DocumentReady` and `notices.tell_failed(delivered)` for `DocumentFailed`. The first two take seconds or wait for a provider: give them workers of their own |
 | The transactions and `supabase/migrations/20261222000400_rag.sql` | `adapters/repository.py` asks a psycopg connection and the policies of the migration | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgKnowledgeRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`, the first under row-level security as the caller. Your tables under the same rule: the owner filters every query |
-| The limiter | `RateLimiter(tx, clock)` | As for the files: your own `hit(bucket, limit, window_seconds)`, or `rate_limit.py` with a store of counters your instances share |
+| The limiter | `RateLimiter(tx, clock)` | As for the files: your own `hit(bucket, limit, window_seconds)`, or `rate_limit.py` with a store of counters your instances share, and `prune(60)` of it once a day, or the counts pile up |
 | `modules/rag/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | If no model calls tools, delete it, its test `tests/integration/test_rag_model_tools.py` and the lines of `module.py` marked `pack:assistant` | <!-- pack:assistant -->
 
 The web part is under `apps/web/src/`:
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| The rest of `features/knowledge/` | React and `next/link`; `useApi`, `usePagedList` (with the resource hook it reads with), `useListPanel`, `useAction`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError` and `inputErrors`, the state views, `ApiError` and `hasCode`, `submissionKeys`, `track` and the generated types | Your fetch calls. Keep the rules: everything outsiders wrote is text, and only an `http(s)` address becomes a link |
+| The rest of `features/knowledge/` | React and `next/link`; `useApi`, `usePagedList` (with the resource hook it reads with), `useListPanel`, `useAction`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError` and `inputErrors`, the state views, `ApiError` and `hasCode`, `submissionKeys`, `track` and the generated types | Your fetch calls. Keep the rules: everything outsiders wrote is text, and only a web address (`http` or `https`) becomes a link |
 | `features/knowledge/knowledge.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `stack`, `notice`) | Your own styles |
 | `lib/api/use-processing-refresh.ts`, a hook of the core that `/knowledge` asks with | `useApi` and `hasCode` | Your own asking again while a document is processed |
 | `app/knowledge/page.tsx` | The Next.js App Router | A route that renders the panel |
 
-The lines to add in files you have already (`pnpm --silent pack:show rag <path>` prints them):
+The lines to add in files you have already:
+(`pnpm --silent pack:show rag <path>` prints them.) <!-- pack:template -->
 
 - `apps/web/src/lib/api/client.ts`: the calls `listKnowledgeDocuments` to `askKnowledge`. The page does not type-check without them; their types come from the API's document (`pnpm contracts`).
 - `apps/web/src/ui/tools-menu.tsx`: the `Knowledge base` line.
@@ -234,7 +237,8 @@ Tests that stay behind, and what to test in their place:
 | `tests/unit/test_rag_notice_words.py` | Reads the words of the page in `apps/web/src/features/knowledge/describe.ts` | A notice says why in the words of your page |
 | `tests/unit/test_rag_page.py` | Reads `apps/web/src/lib/api/deadlines.ts` and the page's words in `results.tsx` | An answer ends before your client gives up, and your page adds nothing beside the words of an answer that never began |
 | `tests/integration/test_rag_*.py`, with `tests/rag_helpers.py` | The app harness, the database and `tests/llm_fakes.py` of the pack `llm` | Another owner's documents and passages are never read or cited; the same text or file twice is one document; a file still being read makes its document wait; a step that fails is run again; `reindex` catches up a changed embedding model; whoever asked is told once how a document ended |
-| `features/knowledge/knowledge-panel.test.tsx`, `lib/api/use-processing-refresh.test.tsx` | The template's web kit | Text from outside is shown as text; only an `http(s)` address becomes a link |
+| `tests/integration/test_packs_together.py` | The app harness and five other packs; an app without one of them has no such file | One run through your product: a file uploaded, added and asked about |
+| `features/knowledge/knowledge-panel.test.tsx`, `lib/api/use-processing-refresh.test.tsx`, `app/knowledge/page.test.tsx` | The template's web kit | Text from outside is shown as text; only a web address (`http` or `https`) becomes a link; the page shows the day's tokens |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). The documents and passages are tenant data: keep the policies of the migration.
 
@@ -368,7 +372,7 @@ For a conversation about the documents, with answers that stream, use the assist
 
 ## Evidence
 
-`mocked` and `local`: the API tests against local PostgreSQL with the mock models, the page with its test tools and axe, and one look in a real browser against the mocks (`dev-docs/evidence/`). **No model provider has been asked** (`NOT RUN`), so how good the search and the answers are with a real model has never been observed. The recipe for another vector size was run on a copy of this repository at 1,536: the migration, the job, `drain-outbox` and a search on two documents, and the tests of the models and of the knowledge base.
+`mocked` and `local`: the API tests against local PostgreSQL with the mock models, the page with its test tools and axe, and one look in a real browser against the mocks (recorded with the template's evidence, `dev-docs/evidence/`). **No model provider has been asked** (`NOT RUN`), so how good the search and the answers are with a real model has never been observed. The recipe for another vector size was run on a copy of this repository at 1,536: the migration, the job, `drain-outbox` and a search on two documents, and the tests of the models and of the knowledge base.
 
 ```bash
 cd apps/api && uv run pytest --require-db -q tests/integration/test_rag_*.py tests/unit/test_rag_*.py

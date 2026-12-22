@@ -47,6 +47,36 @@ test("a block that the replay uses nowhere is named", () => {
   assert.deepEqual(problems, [`${GUIDE}: a block of "Tell me when this page changes" is used nowhere: "unused_line = 1"`]);
 });
 
+test("a block fenced so that the replay cannot read it is named, not skipped", () => {
+  const indented = "  ```python\n  indented = 1\n  ```\n";
+  const tildes = "~~~bash\necho hi\n~~~\n";
+
+  const problems = applyRecipe(dir, `${guide}\n${indented}\n${tildes}`).problems;
+
+  const unread = `${GUIDE}: a block of "Tell me when this page changes" is not read, for how it is fenced`;
+  assert.deepEqual(problems, [`${unread}: "\`\`\`python"`, `${unread}: "~~~bash"`]);
+});
+
+test("a place found by a pattern that is gone is named, not passed over", () => {
+  const client = "apps/web/src/lib/api/client.ts";
+  const doctor = "apps/api/app/doctor.py";
+  const gone = [
+    [client, "    deletePageWatch:", "    removePageWatch:", `a step said in words: ${client} has no "createPageWatch:" before "deletePageWatch:"`],
+    [doctor, '"identity.user_deleted": ', '"identity.user_deleted" : ', `the block that starts ""page_watches.news": "the job": ${doctor} has no ""identity.user_deleted":"`],
+  ];
+  for (const [rel, there, changed, said] of gone) {
+    const file = path.join(dir, rel);
+    const text = readFileSync(file, "utf8");
+    assert.ok(text.includes(there), rel);
+    writeFileSync(file, text.replace(there, changed));
+    try {
+      assert.deepEqual(applyRecipe(dir, guide).problems, [`${GUIDE}, ${said}`], rel);
+    } finally {
+      writeFileSync(file, text);
+    }
+  }
+});
+
 test("a check that fails is named, with the end of what it printed", () => {
   const failures = runChecks(dir, [
     [".", process.execPath, ["-e", "console.log('fine')"], "one that passes"],
