@@ -1,0 +1,145 @@
+"""The pages a site names (SCR-06): those of its sitemaps (the ones ``robots.txt`` names, else ``/sitemap.xml``),
+else those its start page links to. Always the same host, at most 200, and every request goes through the direct
+reader: a public address, within the site's rules, before one deadline.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import time
+import zlib
+from collections import deque
+from collections.abc import Iterable
+from urllib.parse import urlsplit
+from xml.parsers import expat
+
+from app.kernel.errors import DomainError, InvalidRequestError
+from app.modules.scrape.adapters.direct import ACCEPT, DirectReader
+from app.modules.scrape.adapters.markdown import read_html
+from app.modules.scrape.domain import MAX_SITE_PAGES, PageSource, SitePages
+
+MAX_SITEMAPS = 10  # documents read for one listing, the index included
+_SITEMAP_ACCEPT = "application/xml,text/xml,*/*;q=0.1"
+_NAMESPACE = "http://www.sitemaps.org/schemas/sitemap/0.9"
+_MAX_ADDRESS = 2_048
+_MAX_DEPTH = 10  # a sitemap is three elements deep, and extensions a few more
+
+
+class SiteReader:
+    def __init__(self, reader: DirectReader) -> None:
+        self._reader = reader
+
+    def check_url(self, url: str) -> str:
+        return self._reader.check_url(url)
+
+    def list_pages(self, url: str) -> SitePages:
+        deadline = time.monotonic() + self._reader.timeout_seconds
+        start = self._reader.fetch(url, accept=ACCEPT, deadline=deadline)
+        site = urlsplit(start.url)
+        host = site.hostname
+        found, more = self._from_sitemaps(f"{site.scheme}://{site.netloc}", host, deadline)
+        source = PageSource.SITEMAP
+        if not found:
+            html = start.body.decode("utf-8", errors="replace")  # only the addresses are read from it
+            document = read_html(html, start.url, deadline=deadline)
+            found, more = self._own((link.url for link in document.links), host)
+            more = more or document.truncated
+            source = PageSource.LINKS
+        return SitePages(url, source, tuple(found), more)
+
+    def _from_sitemaps(self, site: str, host: str | None, deadline: float) -> tuple[list[str], bool]:
+        """The pages the sitemaps of ``site`` name, and whether there are more than were listed or read."""
+        rules = self._reader.rules(site, deadline=deadline)
+        waiting = deque(self._own(rules.sitemaps or (f"{site}/sitemap.xml",), host)[0])
+        seen = set(waiting)
+        pages: dict[str, None] = {}
+        read, more = 0, False
+        while waiting and len(pages) <= MAX_SITE_PAGES and not more:
+            if read == MAX_SITEMAPS or time.monotonic() >= deadline:
+                return list(pages)[:MAX_SITE_PAGES], True
+            read += 1
+            try:
+                page = self._reader.fetch(waiting.popleft(), accept=_SITEMAP_ACCEPT, deadline=deadline)
+            except DomainError:
+                continue  # a sitemap that cannot be read names nothing
+            addresses, others = _locations(_unpacked(page.body, self._reader.max_bytes))
+            own, more = self._own(addresses, host)
+            pages.update(dict.fromkeys(own))
+            for other in self._own(others, host)[0]:
+                if other not in seen:
+                    seen.add(other)
+                    waiting.append(other)
+        return list(pages)[:MAX_SITE_PAGES], more or len(pages) > MAX_SITE_PAGES
+
+    def _own(self, addresses: Iterable[str], host: str | None) -> tuple[list[str], bool]:
+        """Of ``addresses``, those of web pages on ``host``, once each; and whether there are more than can be kept."""
+        kept: dict[str, None] = {}
+        for address in addresses:
+            try:
+                normalized = self._reader.check_url(address)
+            except InvalidRequestError:
+                continue
+            if urlsplit(normalized).hostname == host:
+                kept[normalized] = None
+                if len(kept) > MAX_SITE_PAGES:
+                    return list(kept)[:MAX_SITE_PAGES], True
+        return list(kept), False
+
+
+def _unpacked(body: bytes, limit: int) -> bytes:
+    """A sitemap sent as a ``.gz`` file, unpacked, no further than ``limit`` bytes."""
+    if not body.startswith(b"\x1f\x8b"):
+        return body
+    try:
+        return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(body, limit)
+    except zlib.error:
+        return b""
+
+
+class _NotASitemapError(Exception):
+    pass
+
+
+def _locations(document: bytes) -> tuple[list[str], list[str]]:
+    """The pages and the further sitemaps a sitemap names; what was read before it broke off counts."""
+    pages: list[str] = []
+    sitemaps: list[str] = []
+    path: list[str] = []
+    text: list[str] = []
+    size = 0
+
+    def start(name: str, _attributes: object) -> None:
+        nonlocal size
+        namespace, _, local = name.rpartition(" ")
+        path.append(local if namespace in ("", _NAMESPACE) else "")
+        text.clear()
+        size = 0
+        if len(path) > _MAX_DEPTH:
+            raise _NotASitemapError
+
+    def data(piece: str) -> None:
+        nonlocal size
+        size += len(piece)
+        if size <= _MAX_ADDRESS:
+            text.append(piece)
+
+    def end(_name: str) -> None:
+        tail = path[-2:]
+        if tail == ["url", "loc"] or tail == ["sitemap", "loc"]:
+            address = "".join(text).strip()
+            if address and size <= _MAX_ADDRESS:
+                (pages if tail[0] == "url" else sitemaps).append(address)
+        path.pop()
+        text.clear()
+
+    def refuse(*_declaration: object) -> None:
+        raise _NotASitemapError  # a document type can declare entities that grow without limit
+
+    parser = expat.ParserCreate(namespace_separator=" ")
+    parser.StartElementHandler = start
+    parser.CharacterDataHandler = data
+    parser.EndElementHandler = end
+    parser.StartDoctypeDeclHandler = refuse
+    with contextlib.suppress(expat.ExpatError, _NotASitemapError):
+        parser.Parse(document, True)
+    return pages, sitemaps

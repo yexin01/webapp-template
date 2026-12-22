@@ -1,0 +1,186 @@
+"""The tool ``read_web_page`` that the module offers to the assistant (SCR-07): what it declares, that it reads as its
+caller through ``ScrapeService``, and that no error of it repeats the address the model gave."""
+
+from __future__ import annotations
+
+from urllib.parse import unquote
+
+import pytest
+
+from app.kernel.errors import DomainError
+from app.kernel.infrastructure.public_http import PublicHttp
+from app.kernel.model_tools import ModelTool, model_tool_problems
+from app.modules.scrape.adapters.direct import DirectReader
+from app.modules.scrape.adapters.mock import MockReader
+from app.modules.scrape.adapters.robots import Robots
+from app.modules.scrape.domain import MAX_ADDRESS, SCRAPE_RUN, PageContent
+from app.modules.scrape.tools import MAX_TOOL_TEXT, ReadWebPage, WebPageText, build_model_tools
+from tests.public_web import Names, client, redirect, reply, web_server
+from tests.unit.test_scrape_service import ADA, PAGE, _Reader, _Transactions, service
+
+ADDRESS = "http://site.test/secret-path?token=secret-token"
+
+
+def read_tool(reader, **limits: int) -> ModelTool:
+    [tool] = build_model_tools(service(reader, _Transactions(), **limits))
+    return tool
+
+
+def run(tool: ModelTool, url: str) -> WebPageText:
+    result = tool.run(ADA, ReadWebPage(url=url))
+    assert isinstance(result, WebPageText)
+    return result
+
+
+def content(**changes: object) -> PageContent:
+    return PageContent(**{**{name: getattr(PAGE, name) for name in PageContent.__slots__}, **changes})
+
+
+def test_the_tool_reads_and_its_result_is_text_from_outside() -> None:
+    """SCR-07, T-28, T-29: untrusted, and the address it opens is one the user or an earlier result gave."""
+    tool = read_tool(_Reader())
+
+    assert model_tool_problems([tool]) == []
+    assert (tool.name, tool.label) == ("read_web_page", "Read a web page")
+    assert (tool.untrusted, tool.opens, tool.requirement) == (True, "url", SCRAPE_RUN)
+    assert ReadWebPage.model_json_schema()["properties"]["url"]["maxLength"] == MAX_ADDRESS
+
+
+def test_the_result_is_the_title_the_text_and_where_a_redirect_led() -> None:
+    reader = _Reader(content(truncated=False, needs_javascript=False))
+
+    result = run(read_tool(reader), ADDRESS)
+
+    assert result.model_dump() == {
+        "title": PAGE.title,
+        "redirected_to": PAGE.final_url,
+        "markdown": PAGE.markdown,
+        "truncated": False,
+        "needs_javascript": False,
+    }
+    assert reader.reads == [ADDRESS]
+
+
+@pytest.mark.parametrize(
+    "asked",
+    ["http://site.test/page", "HTTP://SITE.test:80/page", "http://site.test/a/../page#part", " http://site.test/page "],
+)
+def test_the_address_asked_for_is_not_given_back(asked: str) -> None:
+    """A model may open the addresses that results contain: none may come from what it asked for itself."""
+    result = run(read_tool(_Reader(content(final_url="http://site.test/page", markdown="Words."))), asked)
+
+    assert result.redirected_to is None
+    assert "site.test" not in result.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("markdown", "shown"),
+    [
+        ("[Top](http://site.test/page#top) and [more](http://site.test/more)", "Top and [more](http://site.test/more)"),
+        ("[here](http://site.test/page) [again](page) [end](/page#end)", "here again end"),
+        ("See [http://site.test/page](http://site.test/page).", "See  ."),
+        ("`a`[`b`](http://site.test/page)`c`", "`a` `b` `c`"),
+        ("`a`[http://SITE.test/page](http://site.test/page)`c`", "`a` `c`"),
+        (r"\[not a link](http://site.test/page)", r"\[not a link](http://site.test/page)"),
+        ("[paren](http://site.test/page%28%29)", "[paren](http://site.test/page%28%29)"),
+    ],
+)
+def test_a_link_to_the_page_itself_is_shown_as_its_text(markdown: str, shown: str) -> None:
+    reader = _Reader(content(final_url="http://site.test/page", markdown=markdown))
+
+    assert run(read_tool(reader), "http://site.test/page").markdown == shown
+
+
+def test_after_a_redirect_neither_address_is_linked_to() -> None:
+    markdown = "[old](http://site.test/old) [new](http://site.test/new) [other](http://site.test/x)"
+    reader = _Reader(content(final_url="http://site.test/new", markdown=markdown))
+
+    result = run(read_tool(reader), "http://site.test/old")
+
+    assert (result.redirected_to, result.markdown) == (
+        "http://site.test/new",
+        "old new [other](http://site.test/x)",
+    )
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://echomarker7q4.example/echomarker7q4",
+        "https://example.com/article?echomarker7q4=1",
+        "https://example.com/?echomarker7q4",
+        "http://echomarker7q4.test/#echomarker7q4",
+    ],
+)
+def test_no_result_of_the_mocks_pages_holds_what_the_model_asked_for(address: str) -> None:
+    result = run(read_tool(MockReader(PublicHttp("TestReader"))), address)
+
+    assert "echomarker7q4" not in unquote(result.model_dump_json()).casefold()
+
+
+def test_the_model_is_given_at_most_20000_characters_and_never_half_a_piece_of_code() -> None:
+    """SCR-02: a cut inside code would make markup of what it held."""
+    text = "w" * (MAX_TOOL_TEXT - 5) + " `![x](https://evil.test/i.png)`"
+
+    result = run(read_tool(_Reader(content(markdown=text))), ADDRESS)
+
+    assert MAX_TOOL_TEXT == 20_000
+    assert (result.markdown, result.truncated) == ("w" * (MAX_TOOL_TEXT - 5) + " ", True)
+
+
+def test_a_page_that_needs_javascript_is_said_to_be_one() -> None:
+    result = run(read_tool(_Reader(content(markdown="", needs_javascript=True))), ADDRESS)
+
+    assert (result.markdown, result.needs_javascript) == ("", True)
+
+
+def test_reading_counts_against_the_callers_limit() -> None:
+    tool = read_tool(_Reader(), per_user=1)
+    run(tool, ADDRESS)
+
+    with pytest.raises(DomainError) as refusal:
+        run(tool, ADDRESS)
+
+    assert refusal.value.code == "RATE_LIMITED"
+
+
+_PAGES = {
+    "/missing": reply(404),
+    "/forbidden": reply(403),
+    "/broken": reply(500),
+    "/to-private": redirect("http://10.0.0.1/secret-path"),
+    "/image": reply(body=b"\x89PNG\r\n", content_type="image/png"),
+    "/loop": redirect("/loop"),
+    "/closed": reply(body=b"<p>x</p>"),
+}
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        *(f"http://site.test{path}?token=secret-token" for path in _PAGES),
+        "http://user:secret-token@site.test/secret-path",
+        "http://10.0.0.1/secret-path",
+        "http://secret-host.internal/secret-path",
+        "http://unknown-secret-host.test/secret-path",
+        "ftp://site.test/secret-path",
+        "http://site.test:8080/secret-path",
+        "secret-token",
+    ],
+)
+def test_no_error_repeats_what_the_model_asked_for(address: str) -> None:
+    """An address may hold what an injected instruction put into it: a refusal gives none of it back."""
+
+    def respond(seen):
+        if seen.path == "/robots.txt":
+            return reply(body=b"User-agent: *\nDisallow: /closed\n", content_type="text/plain")
+        return _PAGES.get(seen.path.partition("?")[0], reply(404))
+
+    with web_server(respond) as site:
+        http = client(Names({"site.test": ["127.0.0.1"]}), http=site)
+        direct = DirectReader(http, Robots(http, "TestReader"), max_bytes=10_000, timeout_seconds=5)
+        with pytest.raises(DomainError) as refusal:
+            run(read_tool(direct), address)
+
+    said = refusal.value.public_message.lower()
+    assert not [word for word in ("secret", "site.test", "10.0.0.1", "8080") if word in said], said
