@@ -29,15 +29,20 @@ MAX_STORED_LINKS = 200
 # The history a model is sent: about 25,000 tokens of English. The latest messages only are read from the database.
 HISTORY_CHARS = 100_000
 HISTORY_MESSAGES = 200
-# The newest links of the history that are read again for what may be opened.
-MAX_REPLAYED_LINKS = 2_000
+# What a run reads of its conversation's past for addresses that may be opened, newest first, so that the work has a
+# bound (AST-05): this many addresses of the user's messages and of results, among this many characters of the user's.
+# An older one can be opened once it is written again. Every argument is read whatever these say, up to
+# ``addresses.MAX_WRITTEN_WORDS``: it is what results may not teach.
+MAX_REPLAYED_ADDRESSES = 1_000
+REPLAYED_USER_CHARS = 200_000
 # A run's bounds beyond its settings (AST-02): calls a model may ask for in one step, and the times the same call may
 # fail before no more tools are offered.
 MAX_CALLS_PER_STEP = 8
 MAX_FAILURES_OF_A_CALL = 3
 # Deeper than the input of any real tool: past it, a call's arguments are not read, stored or sent back.
 MAX_ARGUMENT_DEPTH = 32
-# How long past ASSISTANT_RUN_SECONDS a message may stay "running" before its server is taken to have died (AST-07).
+# The margin past a run's time: its stream ends this long after ASSISTANT_RUN_SECONDS, and a message still "running"
+# after twice that time and this margin is one whose server died (AST-07, ``as_shown``).
 INTERRUPTED_AFTER_SECONDS = 60
 
 NOTE_RESULT_CUT = "\n[cut: the result was longer than {limit} characters]"
@@ -152,9 +157,9 @@ def as_shown(message: StoredMessage, now: datetime, run_seconds: int) -> StoredM
     died: it failed, and it blocks nothing (AST-07).
 
     A run looks at its time between the model's pieces, its steps and its calls. So what can be under way when the time
-    is up is one call of the model or one tool, each bounded by timeouts of its own and not by what is left of the run's
-    time; then the end is written. Twice the run's time and a minute covers that as long as neither timeout is longer
-    than the run's time and a minute."""
+    is up is one call of the model or one tool; then the end is written. A call of the model is given only the time that
+    is left, and a provider that falls silent can hold it for one more wait that long, so it is over within twice the
+    run's time. A tool has timeouts of its own, which must not be longer than the run's time and a minute."""
     longest = timedelta(seconds=2 * run_seconds + INTERRUPTED_AFTER_SECONDS)
     if message.status is MessageStatus.RUNNING and now - message.created_at > longest:
         return replace(message, status=MessageStatus.FAILED, error_code=ErrorCode.INTERRUPTED)

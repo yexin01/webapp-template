@@ -83,11 +83,14 @@ class PgFileRepository:
         owner = f"files:quota:{org_id or owner_user_id}"
         self._conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (owner,))
 
-    def pending_uploads(self, ctx: TenantContext) -> int:
+    def pending_uploads(self, ctx: TenantContext, now: datetime) -> int:
         tenant_sql, params = tenant_filter(ctx)
         rows = self._rows(
-            f"SELECT count(*) AS pending FROM app.files WHERE {tenant_sql} AND created_by = %s AND status = 'pending'",  # noqa: S608
-            [*params, ctx.user_id],
+            f"""
+            SELECT count(*) AS pending FROM app.files
+            WHERE {tenant_sql} AND created_by = %s AND status = 'pending' AND upload_expires_at > %s
+            """,  # noqa: S608
+            [*params, ctx.user_id, now],
         )
         return int(rows[0]["pending"])
 

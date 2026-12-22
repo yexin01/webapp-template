@@ -109,8 +109,8 @@ def test_sandbox_checks_pass_and_test_events_wait_for_the_flag(sandbox_container
         "PASS     Clerk",
         "PASS     Stripe",  # pack:stripe
         "PASS     LLM provider",  # pack:llm
-        "PASS     Web search",  # pack:websearch
         "PASS     S3-compatible store",  # pack:files
+        "PASS     Web search",  # pack:websearch
     ):
         assert line in text, line
     assert "SKIPPED  PostHog" in text  # pack:posthog

@@ -694,9 +694,9 @@
           "billing",
           "email",
           "llm",
+          "files",
           "web_search",
           "scrape",
-          "files",
           "analytics",
           "error_reporting"
         ],

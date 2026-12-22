@@ -31,6 +31,8 @@ class FilesSettings(BaseModel):
     files_max_bytes: int = Field(default=20_000_000, ge=1_024, le=LARGEST_FILE_BYTES)
     files_max_total_bytes_per_owner: int = Field(default=1_000_000_000, ge=1_024)
     files_uploads_per_user_per_minute: int = Field(default=20, ge=1, le=1_000)
+    # Every declaration gives an address that takes bytes, counted in the quota or not: this bounds them.
+    files_uploads_per_user_per_day: int = Field(default=500, ge=1, le=100_000)
     files_url_ttl_seconds: int = Field(default=600, ge=60, le=3_600)
     # The folder of mock mode; unset, one of this user's in the system's temporary folder.
     files_local_dir: str | None = None

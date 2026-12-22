@@ -41,10 +41,10 @@ const SERVER_ONLY_NAMES = [
   "MIGRATION_DATABASE_URL",
   "API_DB_PASSWORD",
   "LLM_API_KEY", // pack:llm
-  "WEBSEARCH_API_KEY", // pack:websearch
-  "SCRAPE_API_KEY", // pack:scrape
   "FILES_S3_ACCESS_KEY_ID", // pack:files
   "FILES_S3_SECRET_ACCESS_KEY", // pack:files
+  "WEBSEARCH_API_KEY", // pack:websearch
+  "SCRAPE_API_KEY", // pack:scrape
   "RESEND_API_KEY", // pack:resend
   "SENTRY_AUTH_TOKEN", // pack:sentry
   "CRON_SECRET",

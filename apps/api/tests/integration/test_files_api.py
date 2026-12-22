@@ -802,8 +802,8 @@ def test_two_declarations_at_once_cannot_both_take_the_last_of_it(
     name = "used_bytes" if last_of == "the quota" else "pending_uploads"
     counted = getattr(PgFileRepository, name)
 
-    def count_then_wait(repo: PgFileRepository, context: Any) -> int:
-        found = counted(repo, context)
+    def count_then_wait(repo: PgFileRepository, *args: Any) -> int:
+        found = counted(repo, *args)
         with suppress(threading.BrokenBarrierError):
             both.wait(timeout=1)  # without the lock both get here with nothing counted yet
         return found
@@ -863,6 +863,43 @@ def test_a_user_has_a_limit_of_uploads_a_minute(new_harness: Callable[..., Harne
     declare(h, alice)
     r = h.client.post(FILES, json={"name": "c.txt", "media_type": "text/plain", "size_bytes": 1}, headers=alice)
     assert r.status_code == 429
+    declare(h, h.login("user_bob"))
+
+
+def test_an_upload_whose_address_expired_is_no_longer_under_way(new_harness: Callable[..., Harness]) -> None:
+    """FILE-05: an expired address takes no bytes, so its upload holds none of the fifty places. Its declared size
+    stays in the owner's total until the job removes it."""
+    overrides = {"files_uploads_per_user_per_minute": 1_000, "files_max_total_bytes_per_owner": 1_024}
+    h = new_harness(settings_overrides=overrides)
+    alice = h.login("user_alice")
+    for _ in range(50):
+        declare(h, alice, content=b"x" * 20)
+    one = {"name": "a.txt", "media_type": "text/plain", "size_bytes": 1}
+    assert h.client.post(FILES, json=one, headers=alice).status_code == 409
+
+    h.clock.advance(seconds=601)  # past FILES_URL_TTL_SECONDS
+    alice = h.login("user_alice")
+    declare(h, alice, content=b"x")
+    full = h.client.post(FILES, json={**one, "size_bytes": 24}, headers=alice)  # 1,001 bytes are declared
+    assert full.status_code == 409
+    assert "Not enough space" in full.json()["detail"]
+
+
+def test_a_user_declares_at_most_the_days_number_of_uploads(new_harness: Callable[..., Harness]) -> None:
+    """FILE-05: each declaration gives an address that takes bytes, whether its file is kept or not. The day's bound
+    limits what declaring, deleting and then sending, over and over, can leave in the store until the job runs. A
+    declaration refused for another reason counts, as for the minute's limit."""
+    h = new_harness(settings_overrides={"files_uploads_per_user_per_minute": 1_000})
+    service, ctx = h.container.files.service, h.context("user_alice")
+    for _ in range(500):
+        with suppress(ConflictError):  # past fifty under way
+            service.create(ctx, "a.txt", "text/plain", 1)
+
+    one = {"name": "a.txt", "media_type": "text/plain", "size_bytes": 1}
+    refused = h.client.post(FILES, json=one, headers=h.login("user_alice"))
+    assert refused.status_code == 429
+    rest_of_the_day = 86_400 - int(h.clock.now().timestamp()) % 86_400  # a day's window, not a minute's
+    assert refused.headers["retry-after"] == str(rest_of_the_day)
     declare(h, h.login("user_bob"))
 
 

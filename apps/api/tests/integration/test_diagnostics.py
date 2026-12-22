@@ -45,9 +45,9 @@ SECRETS = {
     "clerk_webhook_signing_secret": "whsec_" + "w" * 30,
     "stripe_secret_key": "sk_test_" + "s" * 30,  # pack:stripe
     "llm_api_key": "llm-" + "k" * 30,  # pack:llm
-    "websearch_api_key": "search-" + "k" * 30,  # pack:websearch
     "files_s3_access_key_id": "AKIA" + "f" * 16,  # pack:files
     "files_s3_secret_access_key": "s3-" + "f" * 37,  # pack:files
+    "websearch_api_key": "search-" + "k" * 30,  # pack:websearch
     "resend_api_key": "re_" + "r" * 30,  # pack:resend
     "sentry_dsn": "https://" + "d" * 32 + "@o1.ingest.sentry.invalid/2",  # pack:sentry
 }
@@ -61,11 +61,11 @@ SANDBOX = {
     "email_from": "Example <noreply@example.com>",  # pack:resend
     "llm_mode": "sandbox",  # pack:llm
     "llm_model": "test-model",  # pack:llm
-    "websearch_mode": "sandbox",  # pack:websearch
-    "scrape_mode": "sandbox",  # pack:scrape
     "files_mode": "sandbox",  # pack:files
     "files_s3_endpoint": "https://files.invalid",  # pack:files
     "files_s3_bucket": "test-bucket",  # pack:files
+    "websearch_mode": "sandbox",  # pack:websearch
+    "scrape_mode": "sandbox",  # pack:scrape
     "analytics_mode": "sandbox",  # pack:posthog
     "posthog_project_api_key": "phc_test_only",  # pack:posthog
     "error_reporting_mode": "sandbox",  # pack:sentry
@@ -178,9 +178,9 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
         "billing": "sandbox",  # pack:stripe
         "email": "sandbox",  # pack:resend
         "llm": "sandbox",  # pack:llm
+        "files": "sandbox",  # pack:files
         "web_search": "sandbox",  # pack:websearch
         "scrape": "sandbox",  # pack:scrape
-        "files": "sandbox",  # pack:files
         "analytics": "sandbox",  # pack:posthog
         "error_reporting": "sandbox",  # pack:sentry
     }

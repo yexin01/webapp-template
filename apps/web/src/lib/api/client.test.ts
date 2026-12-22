@@ -192,6 +192,7 @@ describe("api client", () => {
     await expect(api.getFile(null, "f1")).rejects.toMatchObject({ code: "TIMEOUT" });
   });
   // pack:files:end
+
   // pack:notifications:start
   it("asks for the notifications, marks them read, and changes a preference at their paths", async () => {
     const fetchMock = mockFetch(200, {});
@@ -1079,11 +1080,6 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"proInsight">>().toEqualTypeOf<Schemas["ProInsight"]>();
     // pack:stripe:end
     expectTypeOf<Result<"llmCheck">>().toEqualTypeOf<Schemas["LLMCheck"]>(); // pack:llm
-    expectTypeOf<Result<"webSearch">>().toEqualTypeOf<Schemas["WebSearchResponse"]>(); // pack:websearch
-    // pack:scrape:start
-    expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
-    expectTypeOf<Result<"listSitePages">>().toEqualTypeOf<Schemas["SitePageList"]>();
-    // pack:scrape:end
     // pack:files:start
     expectTypeOf<Result<"listFiles">>().toEqualTypeOf<Schemas["FilePage"]>();
     expectTypeOf<Result<"createFile">>().toEqualTypeOf<Schemas["CreatedFile"]>();
@@ -1093,6 +1089,11 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"fileText">>().toEqualTypeOf<Schemas["FileTextPage"]>();
     expectTypeOf<Result<"deleteFile">>().toEqualTypeOf<void>();
     // pack:files:end
+    expectTypeOf<Result<"webSearch">>().toEqualTypeOf<Schemas["WebSearchResponse"]>(); // pack:websearch
+    // pack:scrape:start
+    expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
+    expectTypeOf<Result<"listSitePages">>().toEqualTypeOf<Schemas["SitePageList"]>();
+    // pack:scrape:end
     // pack:notifications:start
     expectTypeOf<Result<"listNotifications">>().toEqualTypeOf<Schemas["NotificationPage"]>();
     expectTypeOf<Result<"unreadNotifications">>().toEqualTypeOf<Schemas["NotificationPage"]>();

@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 
 from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode, Outcome
-from app.kernel.errors import DependencyUnavailableError, ProviderRejectedError
+from app.kernel.errors import ProviderRejectedError
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.files.adapters.extraction import extract
 from app.modules.files.adapters.extractor import ChildProcessExtractor
@@ -182,18 +182,20 @@ def test_both_faults_are_named(local: LocalFileStore, ctx: TenantContext, monkey
 
 
 @pytest.mark.parametrize("failing", ["the copy", "the object"])
-def test_a_delete_that_fails_neither_skips_the_other_nor_loses_the_verdict(
+def test_a_delete_that_fails_skips_no_other_and_says_why(
     local: LocalFileStore, ctx: TenantContext, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failing: str
 ) -> None:
+    """The refusal reaches the kernel's checks with its own message, which names the key's permissions."""
     remove = local.delete
 
     def refuse_one(key: str) -> None:
         if key.endswith("-copy") == (failing == "the copy"):
-            raise DependencyUnavailableError("down")
+            raise ProviderRejectedError("check the key's permissions on the bucket")
         remove(key)
 
     monkeypatch.setattr(local, "delete", refuse_one)
-    assert check(local, ctx) == (Outcome.FAILED, "not_deleted")
+    with pytest.raises(ProviderRejectedError, match="permissions"):
+        check(local, ctx)
     assert len(left_behind(tmp_path)) == 1  # the one that refused; the other was deleted
     monkeypatch.setattr(local, "read", lambda key, *, limit: b"")
     assert check(local, ctx) == (Outcome.FAILED, "content_differs")  # what was wrong first is what is said

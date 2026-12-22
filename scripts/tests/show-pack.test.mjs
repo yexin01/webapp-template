@@ -8,7 +8,7 @@ import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { PACKS, dependentsOf, linePacks, ownedBy, planRemoval, removalWrites, resolveSelection, syntaxFor, trackedFiles } from "../lib/packs.mjs";
+import { PACKS, PYTHON_MANIFEST, dependentsOf, linePacks, ownedBy, planRemoval, pythonDependencyLines, removalWrites, resolveSelection, syntaxFor, trackedFiles } from "../lib/packs.mjs";
 import { describePack, main, renderSummary, renderText } from "../show-pack.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
@@ -176,7 +176,7 @@ test("renderText says which files to copy whole and which to merge, and what the
   const text = renderText(describePack(dir, "mail", MANIFEST));
   assert.match(text, /^mail: Mail \(Postbox\)$/m);
   assert.match(text, /^Requires: queue$/m);
-  assert.match(text, /^Take what it requires first: pnpm --silent pack:show queue$/m);
+  assert.match(text, /^Take what it requires first: pnpm --silent pack:show queue --summary$/m);
   assert.match(text, /^Copy whole \(4\): the pack's own files$/m);
   assert.match(text, /^ {2}apps\/mail\/tools\.py \(4 lines; holds regions of queue, to leave out without them\)$/m);
   assert.match(text, /^Merge: the pack's parts of files that others share \(\.env\.example, .*vercel\.json\)$/m);
@@ -246,6 +246,7 @@ test("--summary: the header, what to copy, settings, dependencies and the shared
   for (const line of [
     /^mail: Mail \(Postbox\)$/m,
     /^Requires: queue$/m,
+    /^Take what it requires first: pnpm --silent pack:show queue --summary$/m,
     /^Copy whole \(4\): the pack's own files$/m,
     /^ {2}apps\/mail\/tools\.py \(4 lines; holds regions of queue, to leave out without them\)$/m,
     /^Migrations \(among the files to copy\)\n {2}supabase\/migrations\/20260101000000_mail\.sql$/m,
@@ -264,7 +265,12 @@ test("--summary: the header, what to copy, settings, dependencies and the shared
   assert.doesNotMatch(stdout, /queue\(send\)|For tests only|pack\(\{/);
   const data = JSON.parse(command(dir, ["mail", "--summary", "--json"]).stdout);
   assert.deepEqual(data.shared.find((each) => each.file === "src/app.ts"), { file: "src/app.ts", lines: "2-4, 5, 7-9" });
-  assert.deepEqual(data.shared.find((each) => each.file === "vercel.json"), { file: "vercel.json", lines: "" });
+  // An entry with no line says why and what to read; one with lines has no note.
+  const noted = data.shared.filter((each) => each.note !== undefined);
+  assert.deepEqual(noted, data.shared.filter((each) => each.lines === ""));
+  assert.deepEqual(noted.map((each) => each.file), ["apps/api/pyproject.toml", "apps/web/package.json", "package.json", "vercel.json"]);
+  assert.equal(noted[0].note, "No lines, as the pack marks no region of this file. The pack's part is its dependencies: see pnpm --silent pack:show mail apps/api/pyproject.toml");
+  assert.equal(noted[3].note, "No lines, as a JSON file holds no marker comments. The pack's part is its JSON entries: see pnpm --silent pack:show mail vercel.json");
   assert.deepEqual(data.env[1], { name: "MAIL_API_URL", default: "https://mail.invalid", commentedOut: true });
   assert.deepEqual([data.manifest.file, data.manifest.name], ["scripts/lib/packs.mjs", "mail"]);
   assert.match(data.manifest.note, /needs no entry and no markers/);
@@ -357,6 +363,7 @@ test("what the removal of a pack deletes and rewrites is what pack:show lists, f
   const read = (rel) => readFileSync(path.join(repoRoot, rel), "utf8");
   const sorted = (items) => [...new Set(items)].sort();
   const linesOfRegions = (regions) => regions.flatMap(({ first, last }) => Array.from({ length: last - first + 1 }, (_, i) => first + i));
+  const requirements = (text) => pythonDependencyLines(PYTHON_MANIFEST, text).map(({ index }) => /"([^"]*)"/.exec(text.split("\n")[index])[1]);
   for (const name of PUBLIC) {
     // A pack goes with the packs that need it, so what goes is what the listings of all of them name.
     const gone = [name, ...dependentsOf(name)];
@@ -366,13 +373,21 @@ test("what the removal of a pack deletes and rewrites is what pack:show lists, f
     const deleted = tracked.filter((rel) => plan.paths.some((target) => rel === target || rel.startsWith(`${target.replace(/\/$/, "")}/`)));
     assert.deepEqual(copied, sorted(deleted), `${name}: the files to copy are not the files the removal deletes`);
     // The template's own tooling is rewritten too, and no app has it.
-    const rewritten = [...removalWrites(repoRoot, plan)].filter(([rel, text]) => text !== read(rel) && !ownedBy(rel, templateOwns)).map(([rel]) => rel);
+    const writes = removalWrites(repoRoot, plan);
+    const rewritten = [...writes].filter(([rel, text]) => text !== read(rel) && !ownedBy(rel, templateOwns)).map(([rel]) => rel);
     const merged = infos.flatMap((info) => info.merge).filter((rel) => !copied.includes(rel));
     assert.deepEqual(sorted(merged), sorted(rewritten), `${name}: the files to merge are not the files the removal rewrites`);
     assert.deepEqual(
       sorted(infos.flatMap((info) => info.env.filter((variable) => !variable.commentedOut).map((variable) => variable.name))),
       sorted(plan.envNames),
       `${name}: the settings`,
+    );
+    // The removal takes a Python dependency by its name, without a marker, so no comparison of lines below sees it.
+    const kept = new Set(requirements(writes.get(PYTHON_MANIFEST) ?? read(PYTHON_MANIFEST)));
+    assert.deepEqual(
+      sorted(infos.flatMap((info) => info.python.map((dependency) => dependency.requirement))),
+      sorted(requirements(read(PYTHON_MANIFEST)).filter((requirement) => !kept.has(requirement))),
+      `${name}: the Python dependencies`,
     );
     for (const rel of rewritten.filter((each) => syntaxFor(each) !== null)) {
       const removed = linePacks(read(rel), rel).flatMap((set, i) => (gone.some((each) => set.has(each)) ? [i + 1] : []));

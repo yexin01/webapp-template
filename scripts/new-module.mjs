@@ -42,9 +42,9 @@ const RESERVED = new Set([
   "assistant", // pack:assistant
   "billing", // pack:stripe
   "llm", // pack:llm
+  "files", // pack:files
   "websearch", // pack:websearch
   "scrape", // pack:scrape
-  "files", // pack:files
   "notifications", // pack:notifications
   "organizations", "outbox", "projects", "settings", "users", "webhooks",
   "subscriptions", // pack:stripe

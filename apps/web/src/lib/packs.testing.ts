@@ -10,9 +10,9 @@ export const PACKS: readonly string[] = [
   "posthog", // pack:posthog
   "resend", // pack:resend
   "llm", // pack:llm
+  "files", // pack:files
   "websearch", // pack:websearch
   "scrape", // pack:scrape
-  "files", // pack:files
   "mcp", // pack:mcp
   "assistant", // pack:assistant
   "notifications", // pack:notifications

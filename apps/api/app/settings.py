@@ -91,9 +91,9 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *billing_reservations(s, s),  # pack:stripe
         *identity_reservations(s),
         *email_reservations(s),  # pack:resend
+        *files_reservations(s),  # pack:files
         *websearch_reservations(s),  # pack:websearch
         *scrape_reservations(s),  # pack:scrape
-        *files_reservations(s),  # pack:files
         *assistant_reservations(s),  # pack:assistant
     ]
 
