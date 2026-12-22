@@ -42,6 +42,7 @@ The web app and the API send scrubbed errors to Sentry ([integrations.md](integr
 The web app and the API send allowlisted product analytics events to PostHog ([integrations.md](integrations.md#posthog)). <!-- pack:posthog -->
 Email goes out through Resend, which the API calls from outbox handlers ([integrations.md](integrations.md#resend)). <!-- pack:resend -->
 The API calls an LLM provider, Anthropic or OpenAI, for the operators' connectivity check ([integrations.md](integrations.md#llm-provider)). <!-- pack:llm -->
+The API calls a search provider, Tavily, Brave or Exa, for a user's web search, and the provider receives the query ([integrations.md](integrations.md#web-search)). <!-- pack:websearch -->
 Browsers send a file's bytes straight to an S3-compatible store and fetch them from it by signed addresses that expire; the API reads each file there once, to extract its text ([Files](#files-upload-text-and-deletion)). <!-- pack:files -->
 The browser never talks to the database, and never to a provider with secret keys (FE-02, DEC-008).
 An MCP client (an AI agent) asks the user's consent through Clerk (OAuth) and reaches the API (`POST /api/v1/mcp`) only while `MCP_ENABLED=true`, with a Clerk OAuth access token issued for the API's MCP resource, never with a session token ([Adding an agent tool](#adding-an-agent-tool), DEC-016). <!-- pack:mcp -->
@@ -81,6 +82,8 @@ flowchart TB
 
 The `billing` module (Stripe, entitlements) takes `AuthDeps` from identity and contributes a probe to diagnostics. <!-- pack:stripe -->
 The `llm` module holds the language model behind one port: text generation and embeddings for the other modules ([Calling a language model](#calling-a-language-model)), and the operators' connectivity check, for which it takes `AuthDeps` and the operator policy and contributes a probe to diagnostics. <!-- pack:llm -->
+The `websearch` module holds web search behind one port: it takes `AuthDeps`, contributes a probe to diagnostics, and other modules search through its `api.py`. <!-- pack:websearch -->
+The `scrape` module reads a web page a user names; it takes `AuthDeps` from identity and contributes a probe to diagnostics. <!-- pack:scrape -->
 The `mcp` module, the MCP endpoint for AI agents (off by default), takes `AgentAuth` from identity and the agent tools the other modules contribute. <!-- pack:mcp -->
 Dotted arrows are contracts that the composition root passes in. No module imports another module for them:
 
@@ -101,6 +104,8 @@ Dotted arrows are contracts that the composition root passes in. No module impor
 | `projects` | Example tenant-scoped resource; the generator's reference | `/projects`, `/orgs/{org_id}/projects` | — | publishes `projects.created` |
 | `email` | Sending email through Resend: the sender port, the adapter, the mock, the sandbox recipient rule, and the check. Other modules send through its `api.py` | — | — | — (features send from their own handlers) | <!-- pack:resend -->
 | `llm` | Provider-agnostic connectivity check with cost bounds, for operators | `/llm/check` | — | — | <!-- pack:llm -->
+| `websearch` | Web search through Tavily, Brave or Exa: the port, the adapters, the mock, the limits and the cleaning of results. Other modules search through its `api.py` | `/websearch`, `/orgs/{org_id}/websearch` | — | — | <!-- pack:websearch -->
+| `scrape` | Reading a web page a user names, as Markdown: the direct fetcher, Firecrawl, `robots.txt` and sitemaps. Other modules read through its `api.py` | `/scrape`, `/scrape/pages`, and both under `/orgs/{org_id}` | — | — | <!-- pack:scrape -->
 | `files` | Uploaded files: the store port and its adapters, uploads, text extraction, downloads, deletion. Other modules read them through its `api.py` | `/files*`, `/orgs/{org_id}/files*`; `/file-store` (`mock` only, not in the document) | `sweep-files` | publishes `files.uploaded`, `files.file_ready`, `files.file_deleted`; handles `files.uploaded`, `files.file_deleted` | <!-- pack:files -->
 | `notifications` | What users are told inside the app and the kinds they turned off; the adapter of the kernel's `Notifier` port | `/notifications`, `/notifications/read-all`, `/notifications/{id}/read`, `/notifications/preferences` | `prune-notifications` | — (other modules send through the port) | <!-- pack:notifications -->
 | `diagnostics` | Operator-only integration report and checks, and the answer to "may I use them?" | `/diagnostics/*` (`/diagnostics/access` answers any signed-in caller) | — | — |
@@ -519,6 +524,10 @@ Only mechanisms that exist today:
 7. Inbound webhooks: follow identity's pattern. Read the raw body, verify the signature before any database work, keep a per-provider ledger keyed by the provider's event ID with `EventStatus`, and add a migration.
 8. `.env.example` and `docs/integrations.md`: the setup and the callback-URL table. Every setting needs a line in `.env.example` with a tag line above it (`# > apps=api kind=config need=optional scopes=all`; the legend is at the top of the file), and a secret also goes into `SERVER_ONLY_NAMES` in `scripts/check-bundle-secrets.mjs`. `tests/unit/test_env_example.py` fails, naming the variable and the fix, until both are done.
 9. In the template, make the integration a pack: an entry in `scripts/lib/packs.mjs`, its own files and its marked regions ([Packs](#packs), [Keeping the packs honest](#keeping-the-packs-honest)). <!-- pack:template -->
+
+### Requesting an address somebody else named
+
+An address that a user, a model or a document named goes through `PublicHttp` (`app/kernel/infrastructure/public_http.py`), the only client that takes one (SEC-01, SCR-01). `get(url, accept=..., max_bytes=..., deadline_seconds=...)` checks the address as written, every address its host resolves to and every redirect, connects to what it checked, decompresses no further than `max_bytes` and ends within the deadline, however slowly the bytes arrive. `verify_public(url, deadline_seconds=...)` is the same checks without the request, for an address that another service will be asked to fetch. Every other client talks to a host that its code or configuration fixes: `tests/architecture/test_http_clients.py` lists each file that builds one, with that host, and fails a new client until it is listed. Tests serve from the loopback address by passing `check`, `resolve` and `ports`, which the product never does.
 
 <!-- pack:mcp:start -->
 ### Adding an agent tool

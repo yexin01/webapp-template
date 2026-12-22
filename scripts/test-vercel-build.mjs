@@ -90,7 +90,9 @@ function canaries() {
     MIGRATION_DATABASE_URL: `postgresql://postgres.canary:${hex(12)}@pooler.invalid:5432/postgres`,
     API_DB_PASSWORD: hex(12),
     LLM_API_KEY: hex(16), // pack:llm
+    WEBSEARCH_API_KEY: hex(16), // pack:websearch
     RESEND_API_KEY: `${"re"}_${hex(16)}`, // pack:resend
+    SCRAPE_API_KEY: `${"fc"}-${hex(16)}`, // pack:scrape
     FILES_S3_ACCESS_KEY_ID: hex(10), // pack:files
     FILES_S3_SECRET_ACCESS_KEY: hex(20), // pack:files
     CRON_SECRET: hex(20),

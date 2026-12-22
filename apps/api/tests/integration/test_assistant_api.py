@@ -216,7 +216,12 @@ def test_an_answer_is_streamed_and_both_messages_are_stored(make_harness: Callab
     assert conversation_now["title"] == "What is new?"
     [request] = model.requests
     assert "assistant" in (request.system or "")
-    assert [tool.name for tool in request.tools] == ["list_projects", "current_time"]
+    assert [tool.name for tool in request.tools] == [
+        "list_projects",
+        "web_search",  # pack:websearch
+        "read_web_page",  # pack:scrape
+        "current_time",
+    ]
 
 
 def test_nothing_that_does_not_show_is_stored_sent_or_shown(make_harness: Callable[..., Harness]) -> None:

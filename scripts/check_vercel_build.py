@@ -109,7 +109,9 @@ def registered_jobs(api_dir: Path) -> dict[str, str]:
         stripe_price_pro_monthly="price_placeholder_monthly",  # pack:stripe
         stripe_price_pro_yearly="price_placeholder_yearly",  # pack:stripe
         llm_mode="mock",  # pack:llm
+        websearch_mode="mock",  # pack:websearch
         email_mode="mock",  # pack:resend
+        scrape_mode="mock",  # pack:scrape
         files_mode="mock",  # pack:files
     )
     container = build_container(

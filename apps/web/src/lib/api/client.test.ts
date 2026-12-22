@@ -241,6 +241,25 @@ describe("api client", () => {
     expect(await request.text()).toBe(JSON.stringify({ name: "Alpha" }));
   });
 
+  // pack:scrape:start
+  it.each([
+    ["personal", null, ["/api/v1/scrape", "/api/v1/scrape/pages"]],
+    ["organization", "org_1", ["/api/v1/orgs/org_1/scrape", "/api/v1/orgs/org_1/scrape/pages"]],
+  ])("sends a %s page read and site listing with the address in the body", async (_context, orgId, urls) => {
+    const fetchMock = mockFetch(200, {});
+    const client = createApiClient(async () => "t");
+    await client.scrapePage(orgId, "https://example.com/?q=secret");
+    await client.listSitePages(orgId, "https://example.com/?q=secret");
+    // Never in the URL, which servers log.
+    expect(requestedUrls).toEqual(urls);
+    for (const index of [0, 1]) {
+      const request = sentRequest(fetchMock, index);
+      expect(request.method).toBe("POST");
+      expect(await request.text()).toBe(JSON.stringify({ url: "https://example.com/?q=secret" }));
+    }
+  });
+  // pack:scrape:end
+
   // pack:stripe:start
   it("normalizes problem responses", async () => {
     mockFetch(403, {
@@ -767,6 +786,22 @@ describe("api client", () => {
   });
   // pack:stripe:end
 
+  // pack:websearch:start
+  it("sends a search of the web to the personal or the organization route, under the longer deadline", async () => {
+    const answer = { results: [], provider: "mock" };
+    const fetchMock = fetchAnswering(80, answer);
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    await expect(api.webSearch(null, { query: "postgres", count: 8 })).resolves.toEqual(answer);
+    await expect(api.webSearch("org_acme", { query: "postgres", count: 8 })).resolves.toEqual(answer);
+    const [personal, organization] = [sentRequest(fetchMock, 0), sentRequest(fetchMock, 1)];
+    expect([personal.method, new URL(personal.url).pathname]).toEqual(["POST", "/api/v1/websearch"]);
+    expect(new URL(organization.url).pathname).toBe("/api/v1/orgs/org_acme/websearch");
+    expect(new URL(personal.url).search).toBe(""); // the query is never in an address
+    await expect(personal.clone().json()).resolves.toEqual({ query: "postgres", count: 8 });
+  });
+
+  // pack:websearch:end
   it("combines the caller's signal with the deadline", async () => {
     const caller = new AbortController();
     const cancelled = withDeadline(caller.signal, 1_000);
@@ -1044,6 +1079,11 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"proInsight">>().toEqualTypeOf<Schemas["ProInsight"]>();
     // pack:stripe:end
     expectTypeOf<Result<"llmCheck">>().toEqualTypeOf<Schemas["LLMCheck"]>(); // pack:llm
+    expectTypeOf<Result<"webSearch">>().toEqualTypeOf<Schemas["WebSearchResponse"]>(); // pack:websearch
+    // pack:scrape:start
+    expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
+    expectTypeOf<Result<"listSitePages">>().toEqualTypeOf<Schemas["SitePageList"]>();
+    // pack:scrape:end
     // pack:files:start
     expectTypeOf<Result<"listFiles">>().toEqualTypeOf<Schemas["FilePage"]>();
     expectTypeOf<Result<"createFile">>().toEqualTypeOf<Schemas["CreatedFile"]>();

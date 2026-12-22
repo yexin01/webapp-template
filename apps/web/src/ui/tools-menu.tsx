@@ -16,6 +16,9 @@ export type Tool = {
  * marker, so that it goes with the pack.
  */
 export const TOOLS: readonly Tool[] = [
+  // In the order the menu shows them.
+  { href: "/web-search", label: "Web search" }, // pack:websearch
+  { href: "/scrape", label: "Read a web page" }, // pack:scrape
   { href: "/files", label: "Files" }, // pack:files
   { href: "/notifications", label: "Notifications" }, // pack:notifications
 ];

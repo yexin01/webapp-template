@@ -23,6 +23,7 @@ for (const path of [
   "/pro", // pack:stripe
   "/billing/success", // pack:stripe
   "/notifications", // pack:notifications
+  "/scrape", // pack:scrape
   "/integrations",
   "/files", // pack:files
 ]) {

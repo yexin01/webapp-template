@@ -37,7 +37,7 @@ from tests.llm_fakes import ScriptedChatModel, call, calls, says
 
 CALLER = Caller(uuid4(), None, "test")
 SEARCH = ToolSpec(
-    "web_search",
+    "search_web",
     "Search the web.",
     {"type": "object", "properties": {"query": {"type": "string", "maxLength": 40}}, "required": ["query"]},
 )
@@ -186,7 +186,7 @@ class TestTheMockModel:
     @pytest.mark.parametrize(
         ("asked", "name", "arguments"),
         [
-            ("Search the web for otters", "web_search", {"query": "Search the web for otters"}),
+            ("Search the web for otters", "search_web", {"query": "Search the web for otters"}),
             ("Read the page https://example.com/a?b=1.", "read_web_page", {"url": "https://example.com/a?b=1"}),
             ("Which project is newest?", "list_projects", {}),
         ],
@@ -205,13 +205,13 @@ class TestTheMockModel:
         none = MockChatModel().complete(asking("search the web", SEARCH, choice=ToolChoice.NONE))
         required = MockChatModel().complete(asking("hello", SEARCH, choice=ToolChoice.REQUIRED))
         assert none.tool_calls == ()
-        assert [called.name for called in required.tool_calls] == ["web_search"]
+        assert [called.name for called in required.tool_calls] == ["search_web"]
 
     @pytest.mark.parametrize(("is_error", "word"), [(False, "returned"), (True, "failed")])
     def test_it_reports_what_a_tool_answered(self, is_error: bool, word: str) -> None:
-        answered = Message(Role.USER, (ToolResult("1", "web_search", "three otters", is_error),))
+        answered = Message(Role.USER, (ToolResult("1", "search_web", "three otters", is_error),))
         result = MockChatModel().complete(ChatRequest((Message.user("search"), answered), tools=(SEARCH,)))
-        assert result.text == f"The tool web_search {word}: three otters"
+        assert result.text == f"The tool search_web {word}: three otters"
 
     def test_it_fills_in_an_output_schema(self) -> None:
         city = LanguageModelService(MockChatModel()).generate_object(CALLER, asking("a city"), City)

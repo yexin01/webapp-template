@@ -45,6 +45,7 @@ SECRETS = {
     "clerk_webhook_signing_secret": "whsec_" + "w" * 30,
     "stripe_secret_key": "sk_test_" + "s" * 30,  # pack:stripe
     "llm_api_key": "llm-" + "k" * 30,  # pack:llm
+    "websearch_api_key": "search-" + "k" * 30,  # pack:websearch
     "files_s3_access_key_id": "AKIA" + "f" * 16,  # pack:files
     "files_s3_secret_access_key": "s3-" + "f" * 37,  # pack:files
     "resend_api_key": "re_" + "r" * 30,  # pack:resend
@@ -60,6 +61,8 @@ SANDBOX = {
     "email_from": "Example <noreply@example.com>",  # pack:resend
     "llm_mode": "sandbox",  # pack:llm
     "llm_model": "test-model",  # pack:llm
+    "websearch_mode": "sandbox",  # pack:websearch
+    "scrape_mode": "sandbox",  # pack:scrape
     "files_mode": "sandbox",  # pack:files
     "files_s3_endpoint": "https://files.invalid",  # pack:files
     "files_s3_bucket": "test-bucket",  # pack:files
@@ -175,6 +178,8 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
         "billing": "sandbox",  # pack:stripe
         "email": "sandbox",  # pack:resend
         "llm": "sandbox",  # pack:llm
+        "web_search": "sandbox",  # pack:websearch
+        "scrape": "sandbox",  # pack:scrape
         "files": "sandbox",  # pack:files
         "analytics": "sandbox",  # pack:posthog
         "error_reporting": "sandbox",  # pack:sentry
@@ -206,6 +211,8 @@ def test_mock_and_disabled_integrations_are_skipped_not_passed(operator_harness:
     skipped = ["identity"]
     skipped.append("billing")  # pack:stripe
     skipped.append("llm")  # pack:llm
+    skipped.append("web_search")  # pack:websearch
+    skipped.append("scrape")  # pack:scrape
     skipped.append("analytics")  # pack:posthog
     skipped.append("error_reporting")  # pack:sentry
     for key in skipped:

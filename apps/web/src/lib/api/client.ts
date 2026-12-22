@@ -258,6 +258,15 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
       ),
     // pack:stripe:end
     llmCheck: () => send(client.POST("/api/v1/llm/check", viaProvider)), // pack:llm
+    // pack:websearch:start
+    /** One search of the web. The query goes to the search provider. */
+    webSearch: (orgId: string | null, body: Schemas["WebSearchRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/websearch", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/websearch", { body, ...viaProvider }),
+      ),
+    // pack:websearch:end
     /** Whether the signed-in user may use the operator tools. An answer for every user, never a 404. */
     diagnosticsAccess: (readOptions?: ReadOptions) =>
       send(client.GET("/api/v1/diagnostics/access", readInit(readOptions))),
@@ -277,6 +286,25 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           ...readInit(readOptions),
         }),
       ),
+    // pack:scrape:start
+    /** The page at `url` as Markdown. The server waits for the page's site, so this may take long. */
+    scrapePage: (orgId: string | null, url: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/scrape", { params: org(orgId), body: { url }, ...viaProvider })
+          : client.POST("/api/v1/scrape", { body: { url }, ...viaProvider }),
+      ),
+    listSitePages: (orgId: string | null, url: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/scrape/pages", {
+              params: org(orgId),
+              body: { url },
+              ...viaProvider,
+            })
+          : client.POST("/api/v1/scrape/pages", { body: { url }, ...viaProvider }),
+      ),
+    // pack:scrape:end
     // pack:files:start
     listFiles: (orgId: string | null, cursor?: string | null, readOptions?: ReadOptions) => {
       const query = { limit: 20, cursor: cursor || undefined };

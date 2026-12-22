@@ -63,6 +63,7 @@ def test_the_shipped_defaults_pass_the_database_and_skip_everything_else(
     skipped = ["Clerk"]
     skipped.append("Stripe")  # pack:stripe
     skipped.append("LLM provider")  # pack:llm
+    skipped.append("Web search")  # pack:websearch
     skipped.append("PostHog")  # pack:posthog
     skipped.append("Sentry")  # pack:sentry
     for name in skipped:
@@ -108,6 +109,7 @@ def test_sandbox_checks_pass_and_test_events_wait_for_the_flag(sandbox_container
         "PASS     Clerk",
         "PASS     Stripe",  # pack:stripe
         "PASS     LLM provider",  # pack:llm
+        "PASS     Web search",  # pack:websearch
         "PASS     S3-compatible store",  # pack:files
     ):
         assert line in text, line

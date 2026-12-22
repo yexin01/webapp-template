@@ -73,6 +73,8 @@ from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
 from app.modules.mcp.service import ServerInfo  # pack:mcp
 from app.modules.notifications.module import NotificationsModule, build_notifications  # pack:notifications
 from app.modules.projects.module import ProjectsModule, build_projects
+from app.modules.scrape.module import ScrapeModule, build_scrape  # pack:scrape
+from app.modules.websearch.module import WebSearchModule, build_websearch  # pack:websearch
 
 # new:module:imports (pnpm new:module adds imports above this line)
 from app.settings import Settings, load_settings, reserved_request_threads
@@ -95,6 +97,8 @@ class Container:
     files: FilesModule  # pack:files
     projects: ProjectsModule
     llm: LLMModule  # pack:llm
+    websearch: WebSearchModule  # pack:websearch
+    scrape: ScrapeModule  # pack:scrape
     # new:module:fields
     closers: list[Callable[[], None]] = field(default_factory=list)
 
@@ -368,6 +372,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     email = built.add(build_email(settings, overrides))  # pack:resend
     files = built.add(build_files(kernel, identity.auth, settings, settings, overrides))  # pack:files
     projects = built.add(build_projects(kernel, identity.auth))
+    websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
+    scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
     # new:module:build
     # pack:llm:start
     container: Container  # bound below; the checks run only once requests arrive
@@ -392,6 +398,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         files=files,  # pack:files
         projects=projects,
         llm=llm,  # pack:llm
+        websearch=websearch,  # pack:websearch
+        scrape=scrape,  # pack:scrape
         # new:module:container
         closers=closers,
     )

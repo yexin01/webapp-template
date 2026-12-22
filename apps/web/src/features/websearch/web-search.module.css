@@ -1,0 +1,19 @@
+/* Only web search uses these: the design system's own classes are in app/globals.css. */
+
+/* A query or a title without spaces wraps instead of widening the page (WCAG 1.4.10). */
+.heading {
+  overflow-wrap: anywhere;
+}
+
+.result h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.result p {
+  margin: 0.25rem 0 0;
+}
+
+.details {
+  font-size: 0.9rem;
+}

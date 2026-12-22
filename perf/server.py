@@ -365,6 +365,7 @@ def build_app(
         # the check, not a 404.
         diagnostics_operator_ids=[user_id(i) for i in range(users)],
         # pack:llm:end
+        websearch_mode="mock",  # pack:websearch
         # Generous, so the write class measures latency, not the rate limiter.
         writes_per_user_per_minute=600,
         log_level="WARNING",

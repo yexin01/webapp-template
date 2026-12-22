@@ -1,0 +1,378 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import type { Schemas } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
+import { accessibilityFindings } from "@/ui/axe.testing";
+
+import { ScrapePanel } from "./scrape-panel";
+
+const api = vi.hoisted(() => ({ scrapePage: vi.fn(), listSitePages: vi.fn() }));
+const clerk = vi.hoisted(() => ({ organization: null as { id: string; name: string } | null }));
+vi.mock("@/lib/api/use-api", () => ({ useApi: () => api }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/scrape" }));
+vi.mock("@clerk/nextjs", () => ({
+  useAuth: () => ({ isLoaded: true, userId: "user_1" }),
+  useClerk: () => ({ status: "ready" }),
+  useOrganization: () => ({ isLoaded: true, organization: clerk.organization, membership: null }),
+}));
+
+const ARTICLE: Schemas["WebPage"] = {
+  url: "https://example.com/article",
+  final_url: "https://example.com/article",
+  title: "An article",
+  description: "About something.",
+  language: "en",
+  markdown: "# An article\n\nWords of the page.",
+  words: 5,
+  links: [{ url: "https://example.com/next", text: "The next one" }],
+  truncated: false,
+  needs_javascript: false,
+  fetched_at: "2026-10-01T12:00:00Z",
+};
+const SITE: Schemas["SitePageList"] = {
+  url: "https://example.com/",
+  source: "sitemap",
+  pages: ["https://example.com/one", "https://example.com/two"],
+  truncated: false,
+};
+
+beforeEach(() => {
+  clerk.organization = null;
+  api.scrapePage.mockReset().mockResolvedValue(ARTICLE);
+  api.listSitePages.mockReset().mockResolvedValue(SITE);
+});
+
+const address = () => screen.getByLabelText("Web address");
+const announced = () => screen.getAllByRole("status").find((element) => element.tagName === "P")?.textContent;
+
+async function read(url = "https://example.com/article") {
+  const actor = userEvent.setup();
+  const view = render(<ScrapePanel />);
+  await actor.type(address(), url);
+  await actor.click(screen.getByRole("button", { name: "Read page" }));
+  return { actor, view };
+}
+
+describe("reading a page", () => {
+  it("asks for the address without the spaces around it, and shows the page as text", async () => {
+    await read("  https://example.com/article ");
+
+    expect(await screen.findByRole("heading", { name: "An article", level: 2 })).toBeInTheDocument();
+    expect(api.scrapePage).toHaveBeenCalledExactlyOnceWith(null, "https://example.com/article");
+    expect(screen.getByRole("region", { name: "Text (Markdown)" }).textContent).toBe(ARTICLE.markdown);
+    expect(screen.getByText("About something.")).toBeInTheDocument();
+    expect(announced()).toBe("Read 5 words.");
+    expect(screen.getByRole("heading", { name: "Read a web page", level: 1 })).toBeInTheDocument();
+  });
+
+  it("reads for the organization that is active", async () => {
+    clerk.organization = { id: "org_1", name: "Acme" };
+
+    await read();
+
+    await screen.findByRole("heading", { name: "An article" });
+    expect(api.scrapePage).toHaveBeenCalledExactlyOnceWith("org_1", "https://example.com/article");
+  });
+
+  it("shows markup the page holds as the characters it is (SCR-07)", async () => {
+    const markup = '<img src="https://evil.example/a" onerror="alert(1)"> ![x](https://evil.example/b)';
+    api.scrapePage.mockResolvedValue({ ...ARTICLE, title: markup, description: markup, markdown: markup });
+
+    const { view } = await read();
+
+    await screen.findByRole("region", { name: "Text (Markdown)" });
+    expect(screen.getByRole("region", { name: "Text (Markdown)" }).textContent).toBe(markup);
+    expect(view.container.querySelectorAll("img, script, iframe")).toHaveLength(0);
+  });
+
+  it("links only to web addresses, sending no referrer and vouching for none", async () => {
+    api.scrapePage.mockResolvedValue({
+      ...ARTICLE,
+      links: [
+        { url: "https://example.com/next", text: "The next one" },
+        { url: "javascript:alert(1)", text: "Not a web address" },
+        { url: "https://example.com/unnamed", text: "" },
+      ],
+    });
+    const { actor } = await read();
+
+    await actor.click(await screen.findByText("Links (3)"));
+
+    expect(screen.getByRole("link", { name: "The next one" })).toHaveAttribute(
+      "rel",
+      "noopener noreferrer nofollow",
+    );
+    expect(screen.getByRole("link", { name: "The next one" }).closest("li")).toHaveTextContent(
+      "The next one (example.com)",
+    );
+    expect(screen.getByRole("link", { name: "https://example.com/unnamed" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Not a web address" })).toBeNull();
+    expect(screen.getByText("Not a web address")).toBeInTheDocument();
+    for (const link of screen.getAllByRole("link")) {
+      expect(link.getAttribute("href")).toMatch(/^https:\/\//);
+      expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
+    }
+  });
+
+  it("says where a link leads, whatever the site calls it", async () => {
+    api.scrapePage.mockResolvedValue({
+      ...ARTICLE,
+      links: [{ url: "https://evil.example/sign-in", text: "https://bank.example/" }],
+    });
+    const { actor } = await read();
+
+    await actor.click(await screen.findByText("Links (1)"));
+
+    expect(screen.getByRole("listitem")).toHaveTextContent("https://bank.example/ (evil.example)");
+  });
+
+  it("says when the page was cut", async () => {
+    api.scrapePage.mockResolvedValue({ ...ARTICLE, truncated: true });
+
+    await read();
+
+    expect(await screen.findByText(/this is its first part only/)).toBeInTheDocument();
+  });
+
+  it("says why a page that draws itself has no text, and what reads it", async () => {
+    api.scrapePage.mockResolvedValue({ ...ARTICLE, markdown: "", words: 0, needs_javascript: true });
+
+    await read();
+
+    expect(await screen.findByText(/SCRAPE_PROVIDER=firecrawl/)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Text (Markdown)" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Copy text" })).toBeNull();
+    expect(screen.queryByText("The page has no text.")).toBeNull();
+  });
+
+  it("says when a page simply has no text", async () => {
+    api.scrapePage.mockResolvedValue({ ...ARTICLE, markdown: "", words: 0, links: [] });
+
+    await read();
+
+    const article = await screen.findByRole("article");
+    expect(within(article).getByText("The page has no text.")).toBeInTheDocument();
+    expect(screen.queryByText(/^Links/)).toBeNull();
+  });
+
+  it("copies the Markdown, and says so", async () => {
+    const { actor } = await read();
+    const copy = await screen.findByRole("button", { name: "Copy text" });
+
+    await actor.click(copy);
+
+    await waitFor(() => expect(screen.getByText("Copied.")).toHaveAttribute("role", "status"));
+    expect(await navigator.clipboard.readText()).toBe(ARTICLE.markdown);
+  });
+
+  it("says when the browser does not let it copy", async () => {
+    const { actor } = await read();
+    const copy = await screen.findByRole("button", { name: "Copy text" });
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+
+    await actor.click(copy);
+
+    expect(await screen.findByText(/Copying did not work/)).toBeInTheDocument();
+  });
+});
+
+describe("listing a site's pages", () => {
+  async function list() {
+    const actor = userEvent.setup();
+    render(<ScrapePanel />);
+    await actor.type(address(), "https://example.com/");
+    await actor.click(screen.getByRole("button", { name: "List the site's pages" }));
+    return actor;
+  }
+
+  it("shows the pages and where the list is from", async () => {
+    await list();
+
+    const card = await screen.findByRole("region", { name: "Pages of the site" });
+    expect(api.listSitePages).toHaveBeenCalledExactlyOnceWith(null, "https://example.com/");
+    expect(within(card).getByText("2 pages, from the site's sitemap.")).toBeInTheDocument();
+    expect(
+      within(card)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href")),
+    ).toEqual(SITE.pages);
+    expect(announced()).toBe("Found 2 pages.");
+    expect(api.scrapePage).not.toHaveBeenCalled();
+  });
+
+  it("says when the list is from the page's links, and is not all of them", async () => {
+    api.listSitePages.mockResolvedValue({
+      ...SITE,
+      source: "links",
+      pages: [SITE.pages[0]],
+      truncated: true,
+    });
+
+    await list();
+
+    expect(
+      await screen.findByText("1 page, from the links of the page at this address."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("There are more than are listed here.")).toBeInTheDocument();
+  });
+
+  it("says when the site names none", async () => {
+    api.listSitePages.mockResolvedValue({ ...SITE, source: "links", pages: [] });
+
+    await list();
+
+    expect(await screen.findByText(/The site names no pages/)).toBeInTheDocument();
+  });
+});
+
+describe("what goes wrong", () => {
+  it("asks for nothing without an address", async () => {
+    const actor = userEvent.setup();
+    render(<ScrapePanel />);
+    await actor.type(address(), "   ");
+    await actor.click(screen.getByRole("button", { name: "Read page" }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a web address.");
+    expect(address()).toHaveAttribute("aria-invalid", "true");
+    expect(api.scrapePage).not.toHaveBeenCalled();
+  });
+
+  it("puts what the API says about the address next to it, and keeps the address", async () => {
+    const message = "The site's rules (robots.txt) do not allow this page to be read.";
+    api.scrapePage.mockRejectedValue(new ApiError(400, "INVALID_REQUEST", message, "req1"));
+
+    await read();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(address()).toHaveAccessibleDescription(message);
+    expect(address()).toHaveValue("https://example.com/article");
+  });
+
+  it("offers to try again when the site could not answer, and starts the same request", async () => {
+    api.listSitePages.mockRejectedValueOnce(
+      new ApiError(503, "DEPENDENCY_UNAVAILABLE", "The site could not give the page just now.", "req_9"),
+    );
+    const actor = userEvent.setup();
+    render(<ScrapePanel />);
+    await actor.type(address(), "https://example.com/");
+    await actor.click(screen.getByRole("button", { name: "List the site's pages" }));
+
+    await actor.click(await screen.findByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByRole("region", { name: "Pages of the site" })).toBeInTheDocument();
+    expect(api.listSitePages).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "List the site's pages" })).toHaveFocus();
+  });
+
+  it("runs one request at a time, and clears what the last one showed when the next starts", async () => {
+    const { actor } = await read();
+    await screen.findByRole("heading", { name: "An article" });
+    api.scrapePage.mockReturnValue(new Promise(() => undefined));
+
+    await actor.click(screen.getByRole("button", { name: "Read page" }));
+
+    expect(screen.getByRole("button", { name: "Reading…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "List the site's pages" })).toBeDisabled();
+    expect(screen.queryByRole("heading", { name: "An article" })).toBeNull();
+    expect(announced()).toBe("Reading…");
+  });
+
+  it("reads the address that failed when tried again, not what has been typed since", async () => {
+    api.scrapePage.mockRejectedValueOnce(
+      new ApiError(503, "DEPENDENCY_UNAVAILABLE", "The site could not give the page just now.", "req_9"),
+    );
+    const { actor } = await read("https://example.com/one");
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    await actor.clear(address());
+    await actor.type(address(), "https://example.com/two");
+
+    await actor.click(retry);
+
+    await screen.findByRole("heading", { name: "An article" });
+    expect(api.scrapePage.mock.calls).toEqual([
+      [null, "https://example.com/one"],
+      [null, "https://example.com/one"],
+    ]);
+    expect(address()).toHaveValue("https://example.com/two");
+  });
+
+  it.each(["Read page", "List the site's pages"])(
+    "says that reading is not set up here, with nothing to try again (%s)",
+    async (button) => {
+      const off = new ApiError(503, "NOT_CONFIGURED", "Reading web pages is off.", "req_2");
+      api.scrapePage.mockRejectedValue(off);
+      api.listSitePages.mockRejectedValue(off);
+      const actor = userEvent.setup();
+      render(<ScrapePanel />);
+      await actor.type(address(), "https://example.com/");
+
+      await actor.click(screen.getByRole("button", { name: button }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Reading web pages is not set up in this deployment",
+      );
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(screen.queryByText(/Temporarily unavailable/)).toBeNull();
+      expect(announced()).toBe("");
+    },
+  );
+});
+
+describe("what a screen reader is told", () => {
+  it.each([
+    [{}, "Read 5 words."],
+    [{ words: 1 }, "Read 1 word."],
+    [{ truncated: true }, "Read 5 words, the first part only."],
+    [{ markdown: "", words: 0, needs_javascript: true }, "This page needs JavaScript, so no text was read."],
+    [{ markdown: "", words: 0 }, "The page has no text."],
+  ])("says what was read: %o", async (changes, said) => {
+    api.scrapePage.mockResolvedValue({ ...ARTICLE, ...changes });
+
+    await read();
+
+    await screen.findByRole("heading", { name: "An article" });
+    expect(announced()).toBe(said);
+  });
+
+  it.each([
+    ["sitemap", false, "Found 2 pages."],
+    ["sitemap", true, "Listed the first 2 pages only."],
+    ["links", true, "Listed the first 2 links only."],
+  ] as const)("says what was listed: %s, cut: %s", async (source, truncated, said) => {
+    api.listSitePages.mockResolvedValue({ ...SITE, source, truncated });
+    const actor = userEvent.setup();
+    render(<ScrapePanel />);
+    await actor.type(address(), "https://example.com/");
+
+    await actor.click(screen.getByRole("button", { name: "List the site's pages" }));
+
+    await screen.findByRole("region", { name: "Pages of the site" });
+    expect(announced()).toBe(said);
+  });
+
+  it("says that the pages are being listed, and nothing once the request failed", async () => {
+    let fail: (error: unknown) => void = () => undefined;
+    api.listSitePages.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+    const actor = userEvent.setup();
+    render(<ScrapePanel />);
+    await actor.type(address(), "https://example.com/");
+
+    await actor.click(screen.getByRole("button", { name: "List the site's pages" }));
+    expect(announced()).toBe("Listing…");
+    fail(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "No answer.", "req_3"));
+
+    await screen.findByRole("button", { name: "Try again" });
+    expect(announced()).toBe("");
+  });
+});
+
+describe("accessibility", () => {
+  it("has no violation with a page shown and its links open", async () => {
+    const { actor, view } = await read();
+    await actor.click(await screen.findByText("Links (1)"));
+
+    expect(await accessibilityFindings(view.container)).toEqual([]);
+  });
+});
