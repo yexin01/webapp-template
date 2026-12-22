@@ -17,9 +17,14 @@ from app.modules.rag.domain.ranking import Passage
 
 NOTHING_FOUND = "Nothing in the knowledge base answers this question."
 DECLINED = "The model declined to answer this question."
+# A model that thinks before it writes can use up its limit before the first word. Asking the same again ends the same
+# way, so this does not say "try again". The page knows these words (features/knowledge/results.tsx).
+NO_ROOM_ANSWER = "The model ran out of room before it wrote an answer. A narrower question may fit."
+# What the whole request has, the search included: the browser gives up after 90 seconds (PROVIDER_TIMEOUT_MS of the
+# web app's lib/api/deadlines.ts), and an answer nobody waits for is still paid for.
+ANSWER_SECONDS = 80.0
 # Of the passages' text, at most this much goes to the model: about 8,000 tokens.
 MAX_PASSAGE_CHARACTERS = 30_000
-MAX_ANSWER_TOKENS = 1_024
 
 _INSTRUCTIONS = """\
 You answer a question from passages of the reader's knowledge base.

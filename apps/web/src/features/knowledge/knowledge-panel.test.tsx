@@ -928,6 +928,19 @@ describe("asking", () => {
     expect(screen.getByText(/cites no passage/)).toBeInTheDocument();
   });
 
+  it("says once that the model ran out of room before it wrote a word", async () => {
+    const said = "The model ran out of room before it wrote an answer. A narrower question may fit.";
+    api.askKnowledge.mockResolvedValue(answer({ cut: true, citations: [], text: said }));
+    await renderPanel();
+    await ask("When?");
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    // No second line beside it, neither on the page nor to a reader of the screen.
+    expect(screen.queryByText(/cut short/)).toBeNull();
+    expect(screen.queryByText(/cites no passage/)).toBeNull();
+    expect(screen.getByText("No answer was written: the model ran out of room.")).toBeInTheDocument();
+    expect(screen.queryByText(/Answer ready/)).toBeNull();
+  });
+
   it("searches alone, without a language model", async () => {
     api.searchKnowledge.mockResolvedValue({
       passages: [passage("Release plan", "We ship on Friday.\nAt noon.", "Dates")],

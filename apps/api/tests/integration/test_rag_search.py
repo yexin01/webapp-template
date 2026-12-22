@@ -304,8 +304,14 @@ def test_a_passage_that_orders_the_model_about_is_data(make_harness: Callable[..
         (says("I cannot help with that.", StopReason.REFUSAL), DECLINED, False),
         (says("Refunds take [1]", StopReason.MAX_TOKENS), "Refunds take [1]", True),
         (says(""), "The model gave no answer. Try again.", False),
+        # A model that thinks can use up its limit before the first word: trying the same again ends the same way.
+        (
+            says("", StopReason.MAX_TOKENS),
+            "The model ran out of room before it wrote an answer. A narrower question may fit.",
+            True,
+        ),
     ],
-    ids=["refusal", "cut", "empty"],
+    ids=["refusal", "cut", "empty", "cut-before-a-word"],
 )
 def test_a_model_that_declines_is_cut_or_says_nothing(
     make_harness: Callable[..., Harness], result: ChatResult, text: str, cut: bool
@@ -317,6 +323,43 @@ def test_a_model_that_declines_is_cut_or_says_nothing(
 
     assert r.status_code == 200, r.text
     assert (r.json()["text"], r.json()["cut"]) == (text, cut)
+
+
+def test_an_answer_asks_for_no_token_limit_of_its_own(make_harness: Callable[..., Harness]) -> None:
+    model = ScriptedChatModel(says("Fourteen days [1]."))
+    h = make_harness({"llm_max_output_tokens": 4_321}, chat_model=model)
+    added(add_text(h, "user_alice", "Money", REFUNDS))
+
+    assert ask(h, "user_alice", "when are refunds paid?").status_code == 200
+
+    [request] = model.requests
+    assert request.max_output_tokens == 4_321  # LLM_MAX_OUTPUT_TOKENS, which a request that names no limit gets
+
+
+def test_what_the_search_took_comes_off_the_time_the_model_has(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    model = ScriptedChatModel(says("Fourteen days [1]."))
+    h = make_harness(embedding_model=embedder, chat_model=model)
+    added(add_text(h, "user_alice", "Money", REFUNDS))
+    embedder.during_query = lambda: h.clock.advance(seconds=30)
+
+    assert ask(h, "user_alice", "when are refunds paid?").status_code == 200
+
+    [request] = model.requests
+    assert request.timeout_seconds == 50.0  # of the 80 the whole request has
+
+
+def test_with_no_time_left_after_the_search_no_model_is_asked(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    model = ScriptedChatModel()  # fails the test when called
+    h = make_harness(embedding_model=embedder, chat_model=model)
+    added(add_text(h, "user_alice", "Money", REFUNDS))
+    embedder.during_query = lambda: h.clock.advance(seconds=80)
+
+    r = ask(h, "user_alice", "when are refunds paid?")
+
+    assert r.status_code == 503, r.text
+    assert model.requests == []
 
 
 @pytest.mark.parametrize(

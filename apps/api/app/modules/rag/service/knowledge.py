@@ -16,29 +16,31 @@ from app.kernel.application.tenant_writes import require_member
 from app.kernel.authorization import authorize, is_allowed
 from app.kernel.errors import (
     ConflictError,
+    DependencyUnavailableError,
     ForbiddenError,
     InvalidRequestError,
     NotConfiguredError,
     NotFoundError,
 )
 from app.kernel.pagination import PageCursor, bounded_limit
-from app.kernel.ports import AuditEntry, Transactions, Tx
+from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.kernel.text import one_line, visible
 from app.modules.files.api import FileService, FileStatus
 from app.modules.llm.api import Caller, ChatRequest, EmbeddingService, LanguageModelService, Message, StopReason
 from app.modules.rag.domain import (
+    ANSWER_SECONDS,
     CANDIDATES,
     DECLINED,
     DEFAULT_PASSAGES,
     KNOWLEDGE_ADD,
     KNOWLEDGE_DELETE,
     KNOWLEDGE_READ,
-    MAX_ANSWER_TOKENS,
     MAX_PASSAGES,
     MAX_TEXT_CHARACTERS,
     MAX_TITLE_LENGTH,
     MAX_URL_LENGTH,  # pack:scrape
+    NO_ROOM_ANSWER,
     NOTHING_FOUND,
     Answer,
     Capabilities,
@@ -71,6 +73,7 @@ _NO_EMBEDDINGS = (
 _NO_MODEL = "No language model is configured, so no answer can be written. Search still works."
 _UNREADABLE = "No text could be read from this file, so there is nothing to add."
 _EMPTY_ANSWER = "The model gave no answer. Try again."
+_NO_TIME = "The search took so long that no time was left to write an answer. Try again."
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +94,7 @@ class KnowledgeService:
         model: LanguageModelService,
         rate_limiter: RateLimiter,
         limits: KnowledgeLimits,
+        clock: Clock,
         scrape: ScrapeService | None = None,  # pack:scrape
     ) -> None:
         self._tx = tx
@@ -99,6 +103,7 @@ class KnowledgeService:
         self._model = model
         self._rate_limiter = rate_limiter
         self._limits = limits
+        self._clock = clock
         self._scrape = scrape  # pack:scrape
 
     @property
@@ -266,6 +271,7 @@ class KnowledgeService:
 
     def answer(self, ctx: TenantContext, question: str) -> Answer:
         """An answer from the passages found, citing them (RAG-07). With none near enough, no model is asked."""
+        started = self._clock.now()
         authorize(ctx, KNOWLEDGE_READ)
         question = clean_query(question)
         if not self._model.available:  # before the search spends anything
@@ -280,19 +286,25 @@ class KnowledgeService:
             return Answer(NOTHING_FOUND, (), cut=False, found=False, waiting_for_reindex=found.waiting_for_reindex)
         given = within(near)
         boundary = secrets.token_hex(8)  # the passages cannot know it, so they cannot close their marks
+        left = ANSWER_SECONDS - (self._clock.now() - started).total_seconds()
+        if left <= 0:
+            raise DependencyUnavailableError(_NO_TIME)
+        # No limit of its own on the answer's tokens: a model that thinks counts its thinking against it, so the
+        # configured one applies (LLM_MAX_OUTPUT_TOKENS), and the instructions ask for a brief answer.
         request = ChatRequest(
             system=answer_instructions(boundary),
             messages=(Message.user(asked(question, given, boundary)),),
-            max_output_tokens=MAX_ANSWER_TOKENS,
+            timeout_seconds=left,
         )
         result = self._model.generate(Caller.of(ctx, FEATURE), request)  # no transaction is open
         if result.stop_reason is StopReason.REFUSAL:
             return Answer(DECLINED, (), cut=False, found=True, waiting_for_reindex=found.waiting_for_reindex)
         text, cited = keep_citations(visible(result.text), len(given))
+        cut = result.stop_reason is StopReason.MAX_TOKENS
         return Answer(
-            text or _EMPTY_ANSWER,
+            text or (NO_ROOM_ANSWER if cut else _EMPTY_ANSWER),
             tuple(Citation(number, given[number - 1]) for number in cited),
-            cut=result.stop_reason is StopReason.MAX_TOKENS,
+            cut=cut,
             found=True,
             waiting_for_reindex=found.waiting_for_reindex,
         )
