@@ -34,17 +34,29 @@ _MAX_WORDS = 75
 _MAX_CHARACTERS = 600
 
 
+def _closed(words: str) -> str:
+    """``words`` without what would take an operator put after them as their own: a quotation mark that is never closed,
+    and a ``NOT`` or ``OR`` at the end."""
+    if words.count('"') % 2:
+        words = "".join(words.rsplit('"', 1))
+    kept = words.split()
+    while kept and kept[-1] in ("NOT", "OR"):
+        del kept[-1]
+    return " ".join(kept)
+
+
 def _query(search: WebSearch) -> str:
     """The words searched for, then the caller's domains as operators, as far as the bounds of ``q`` allow. The wanted
     domains go all together or not at all, since a part of them would leave out the rest; of the unwanted ones, as many
     as fit."""
-    query = " ".join(search.query.split()[:_MAX_WORDS])
+    typed = " ".join(search.query.split()[:_MAX_WORDS])
+    query = closed = _closed(typed)
     wanted = " OR ".join(f"site:{domain}" for domain in search.include_domains)
     for operators in [wanted, *(f"NOT site:{domain}" for domain in search.exclude_domains)]:
-        longer = f"{query} {operators}"
+        longer = f"{query} {operators}".lstrip()
         if operators and len(longer) <= _MAX_CHARACTERS and len(longer.split()) <= _MAX_WORDS:
             query = longer
-    return query
+    return typed if query == closed else query  # as typed where no operator follows
 
 
 def _resets(refusal: Refusal) -> list[str]:

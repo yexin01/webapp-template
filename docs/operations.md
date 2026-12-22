@@ -285,7 +285,7 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
 
 | What | Default | Setting | Over the limit |
 |---|---|---|---|
-| Writes (`POST`, `PUT`, `PATCH`, `DELETE`) of one signed-in user on routes with no limit of their own: projects and generated modules. One count across the personal context and every organization | 60 a minute | `WRITES_PER_USER_PER_MINUTE` | `429`, `Retry-After` |
+| Writes (`POST`, `PUT`, `PATCH`, `DELETE`) of one signed-in user on every route with no limit of its own (which ones: "What counts as a write", below). One count across the personal context and every organization | 60 a minute | `WRITES_PER_USER_PER_MINUTE` | `429`, `Retry-After` |
 | Checkout sessions, portal sessions, billing re-reads, per user | 10, 20 and 30 an hour | `CHECKOUTS_PER_USER_PER_HOUR`, `PORTAL_SESSIONS_PER_USER_PER_HOUR`, `BILLING_SYNCS_PER_USER_PER_HOUR` | `429`, `Retry-After` | <!-- pack:stripe -->
 | LLM checks (operators only) | 5 a minute per user; 200 a day for everyone | `LLM_CHECKS_PER_USER_PER_MINUTE`, `LLM_CHECKS_GLOBAL_PER_DAY` | `429`; the daily budget answers code `BUDGET_EXCEEDED` | <!-- pack:llm -->
 | File uploads declared, per user | 20 a minute and 500 a day; each also counts as a write | `FILES_UPLOADS_PER_USER_PER_MINUTE`, `FILES_UPLOADS_PER_USER_PER_DAY` | `429`, `Retry-After`. The day's bound is what limits the bytes sent for files deleted before they arrived, which count in no quota: at most 500 times `FILES_MAX_BYTES` for each person and day, until `sweep-files` removes them | <!-- pack:files -->
@@ -301,7 +301,7 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
 | Knowledge base: searches and answers per user (an answer counts as one search) | 20 a minute | `RAG_SEARCHES_PER_USER_PER_MINUTE` (1 to 600) | `429`, `Retry-After` | <!-- pack:rag -->
 | Knowledge base: searches, and answers, in flight per API instance | 8 and 4 | `RAG_MAX_CONCURRENT_SEARCHES`, `RAG_MAX_CONCURRENT_ANSWERS` (1 to 64) | `429` at once | <!-- pack:rag -->
 | Knowledge base: the time of one answer, search and model together | 80 s | A constant, under the browser's 90 s | The model gets what the search left; with nothing left it is not asked and the request is a `503` | <!-- pack:rag -->
-| Knowledge base: documents per person or organization; a text; passages per document | 1,000; 200,000 characters; 2,000 | `RAG_MAX_DOCUMENTS_PER_OWNER`; the others are constants | `409`; `400`; the document says `too_large` | <!-- pack:rag -->
+| Knowledge base: documents per person or organization; a text; passages per document | 1,000; 200,000 characters; 2,000 | `RAG_MAX_DOCUMENTS_PER_OWNER`; the others are constants | `409`; `422`; the document says `too_large` | <!-- pack:rag -->
 | Messages to the assistant | 10 a minute per user; 4 answers at once per instance; one at a time in a conversation. A conversation created or deleted is a write (the row above) | `ASSISTANT_RUNS_PER_USER_PER_MINUTE` (1 to 600), `ASSISTANT_MAX_CONCURRENT_RUNS` (1 to 16) | `429`, `Retry-After`; `409` while an answer of the conversation is written, and after a server died during one until twice `ASSISTANT_RUN_SECONDS` and a minute have passed since it began (5 minutes as shipped) | <!-- pack:assistant -->
 | One answer of the assistant | 8 calls of the model; 120 s | `ASSISTANT_MAX_STEPS` (1 to 16), `ASSISTANT_RUN_SECONDS` (10 to 600) | The last call offers no tools; past the time the answer ends `failed` (`time_up`) | <!-- pack:assistant -->
 | Web searches | 10 a minute and 200 a day per user; 1,000 a day for everyone; 4 in flight per instance | `WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE`, `WEBSEARCH_SEARCHES_PER_USER_PER_DAY`, `WEBSEARCH_SEARCHES_GLOBAL_PER_DAY`, `WEBSEARCH_MAX_CONCURRENT_SEARCHES` | `429`, `Retry-After`; a day's budget, the user's or everyone's, answers code `BUDGET_EXCEEDED` | <!-- pack:websearch -->
@@ -323,11 +323,23 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
 | Requests per IP | Not set by the application | The platform rule, step D7 of [deployment.md](deployment.md#set-up-vercel) | `429` from the platform |
 
 - **Windows.** A window is a fixed minute, hour or day of the clock, so a burst across a boundary can use up to twice the limit. A refused request counts too. Counters older than two days are deleted by `prune-expired`.
+- **What counts as a write.** A request on any route that changes something and has no limit of its own: creating and deleting projects, and the records of your own modules,
+  starting an upload, completing it and deleting a file, <!-- pack:files -->
+  adding a knowledge document, trying it again and deleting it, <!-- pack:rag -->
+  creating and deleting a conversation with the assistant (a message has a limit of its own), <!-- pack:assistant -->
+  marking notifications as read and changing their preferences, <!-- pack:notifications -->
+  adding, changing and deleting a webhook endpoint, showing or rotating its secret, and a test or a redelivery (which have a second limit of their own), <!-- pack:outgoing-webhooks -->
+  and whatever a route you add with the same dependency does.
 - **Whose counter.** A write is counted for the signed-in user (by Clerk user ID), whatever its outcome. A new account has an allowance of its own, so the per-IP rule, not this limit, is what holds back a crowd of accounts.
 - **Not counted.** Reads. Diagnostics and the other routes with a limit of their own have the limits above instead, so they are not counted twice, unless their row says so.
   Checkout, the portal and the billing re-read are among them. <!-- pack:stripe -->
   The webhooks (Clerk's, and those of the integrations) have no user and are authenticated by signature; the platform rule excludes them. CSP reports have no user and write nothing; they have the budget above instead (the per-IP platform rule needs no exclusion for them).
 - **Your own routes.** A router from `pnpm new:module` counts its writes. A write route you add to another router needs the same dependency, or a limit of its own listed in `NOT_COUNTED` in `apps/api/tests/integration/test_write_limit.py`; that test fails for any other.
+<!-- pack:rag:start -->
+<!-- pack:scrape:start -->
+- **Pages added to the knowledge base** are read on threads of their own: `RAG_MAX_CONCURRENT_PAGES` (4, 1 to 16) at once per API instance, past that `429` at once, `Retry-After: 1`. The limits of web page reading count them too.
+<!-- pack:scrape:end -->
+<!-- pack:rag:end -->
 
 ## Connection pools
 
