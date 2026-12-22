@@ -129,7 +129,7 @@ def ask(conversations: ConversationService, runs: RunService, ctx: TenantContext
 
 ### In the UI
 
-`AssistantPanel` from `@/features/assistant` is the whole page: it mounts anew when the user or the organization changes. To build your own, the API client has `listConversations`, `getConversation`, `createConversation`, `deleteConversation`, `listMessages` and `sendMessage(orgId, conversationId, {id, text}, {signal, onEvent})`, which resolves to the `completed` or `failed` event, or to `null` for an interrupted answer, and rejects with an `ApiError` for what refused the run, or with the abort.
+`AssistantPanel` from `@/features/assistant` is the whole page: it mounts anew when the user or the organization changes. Its prop `Usage` is a component shown below the conversation and told when an answer has ended (`refresh` counts them), and `app/assistant/page.tsx` hands it the `UsagePanel` of the `llm` pack, so the day's tokens are read where they are spent. To build your own, the API client has `listConversations`, `getConversation`, `createConversation`, `deleteConversation`, `listMessages` and `sendMessage(orgId, conversationId, {id, text}, {signal, onEvent})`, which resolves to the `completed` or `failed` event, or to `null` for an interrupted answer, and rejects with an `ApiError` for what refused the run, or with the abort.
 
 ## Take it elsewhere
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { type ComponentType, useId, useState } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { hasCode } from "@/lib/api/errors";
@@ -26,8 +26,12 @@ const named = (conversation: Schemas["Conversation"]) => ({
  * The assistant of the active tenant: the signed-in person's own conversations and the one that is open. What may
  * be done is the API's decision (`can`, `available`); no role is read here (ARCH-03). Mounts anew per signed-in
  * user and tenant, so nothing of another stays on screen (FE-04).
+ *
+ * `Usage` is what the page shows of the day's tokens (LLM-15). It is given a count of the answers that have ended
+ * here, to read the figure again, and it stands last, so that nothing moves when it arrives.
  */
-export function AssistantPanel() {
+export function AssistantPanel({ Usage }: { Usage?: ComponentType<{ refresh: number }> }) {
+  const [answers, setAnswers] = useState(0);
   return (
     <div className="stack">
       <h1>Assistant</h1>
@@ -37,9 +41,12 @@ export function AssistantPanel() {
       </p>
       <TenantScope loading="Loading the assistant…">
         {(orgId) => (
-          <PanelBoundary>
-            <Assistant orgId={orgId} />
-          </PanelBoundary>
+          <>
+            <PanelBoundary>
+              <Assistant orgId={orgId} onAnswerEnd={() => setAnswers((count) => count + 1)} />
+            </PanelBoundary>
+            {Usage && <Usage refresh={answers} />}
+          </>
         )}
       </TenantScope>
     </div>
@@ -55,7 +62,7 @@ const opened = (before: View | null, id: string | null): View => ({
   id,
 });
 
-function Assistant({ orgId }: { orgId: string | null }) {
+function Assistant({ orgId, onAnswerEnd }: { orgId: string | null; onAnswerEnd: () => void }) {
   const api = useApi();
   const rowId = useId();
   const list = usePagedList(`assistant:${orgId ?? "personal"}`, {
@@ -169,6 +176,7 @@ function Assistant({ orgId }: { orgId: string | null }) {
           titled={items.some((conversation) => conversation.id === view.id && conversation.title !== "")}
           available={first.data?.available}
           canUse={can?.use}
+          onAnswerEnd={onAnswerEnd}
           onConversation={(conversation) => {
             list.add(named(conversation));
             setView((current) => (current?.key === view.key ? { ...current, id: conversation.id } : current));

@@ -524,14 +524,17 @@ export const PACKS = [
       "scripts/tests/show-pack.test.mjs",
       "scripts/test-compose.mjs",
       "scripts/tests/compose.test.mjs",
+      "scripts/test-recipe.mjs",
+      "scripts/tests/recipe.test.mjs",
       // What a feature guide says to copy is checked where the guides are written, not in an app.
       "apps/api/tests/feature_guides.py",
       "apps/api/tests/unit/test_feature_guides.py",
       "llms.txt",
+      "docs/features/recipes.md",
       "dev-docs/00-brainstorming/",
       "dev-docs/01-plans/",
     ],
-    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "pack:show", "test:compose"] }],
+    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "pack:show", "test:compose", "test:recipe"] }],
     identifiers: null,
   }),
 ];

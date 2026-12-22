@@ -527,6 +527,7 @@ How a configuration is validated (ENV-09):
 7. Test it. The generated module test covers tenancy, authorization, audit, events, RLS, list query plans, and the `can` table, with the shared helpers in `apps/api/tests` (`Harness` and `make_harness` in `conftest.py`, `membership_races.py`, `query_plans.py`, `idempotency.py` (`key_scope`, `key_in_flight`, `stored_keys`: a key held as a running request holds it, and the stored keys), and `RecordingAnalytics`). Every response of a test session is checked against the OpenAPI document, so declare a route's errors on its router. The API tests need a database: run `pnpm db:up` first, because `pnpm test` fails without one. The API-role helpers for a table's policies are in `tests/database_roles.py` (`api_role`, `api_role_rolled_back`, `api_role_with_update_grant`, `one_id`), and the cleanup after each database test empties every table in schema `app`, yours included, without a list to edit (a table whose rows a migration seeds for every test goes in `KEEP_ROWS` in `tests/conftest.py`).
 
 `pnpm test:new-module` (also run in CI) generates modules in a copy of the repository and runs the whole API test suite, the API lint, types and import checks, and the web lint, types, formatting and tests on it, so a generated module cannot leave `pnpm test` or `pnpm lint` red. It then runs each generated module's own API test file and web test folder alone and requires all of their tests to pass with none skipped. It takes about as long as the API tests.
+`pnpm test:recipe` (CI's web job too) does the same for the worked example of `docs/features/recipes.md`: in a copy of the repository it generates the module, puts in every block of code of the guide, and runs the guide's tests, the tests that list what the app has, types, lint and format. <!-- pack:template -->
 
 ### Adding an error
 
@@ -721,4 +722,5 @@ The footprint check and the selection runs are the template's own tooling: an ap
 | A breaking change to the API contract raises `info.version` | `pnpm contracts:compat` |
 | Generated modules pass every gate | `pnpm test:new-module` |
 | Each pack's code and text are only where the manifest and the markers say; each supported selection of packs passes every gate | `pnpm check:packs` (`scripts/check-packs.mjs`), `pnpm test:compose` (CI's `compose` job) | <!-- pack:template -->
+| The worked example of the recipes applies to a generated module and passes its checks | `pnpm test:recipe` (CI's web job) | <!-- pack:template -->
 | Frontend feature boundaries | ESLint `import/no-restricted-paths` (`apps/web/eslint.boundaries.mjs`); `src/boundaries.test.ts` lints real snippets through the real configuration |

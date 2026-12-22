@@ -41,9 +41,18 @@ function announce(found: Found): string {
 /**
  * A question to the knowledge base: an answer that cites its passages, or the passages alone, without a language
  * model. Where no language model is set up (`answers` is false) it is the search alone. Neither the question nor what
- * comes back goes into an address, a log or an analytics event.
+ * comes back goes into an address, a log or an analytics event. `onSpent` is told each time a request has ended,
+ * answered or not: either may have spent tokens.
  */
-export function Ask({ orgId, answers }: { orgId: string | null; answers: boolean }) {
+export function Ask({
+  orgId,
+  answers,
+  onSpent,
+}: {
+  orgId: string | null;
+  answers: boolean;
+  onSpent: () => void;
+}) {
   const api = useApi();
   const titleId = useId();
   const resultId = useId();
@@ -94,12 +103,14 @@ export function Ask({ orgId, answers }: { orgId: string | null; answers: boolean
     if (kind === "answer") {
       const result = await answering.run(text);
       if (!result) return;
+      onSpent();
       if (result.ok) show({ kind, question: text, answer: result.value }, origin);
       else refuse(result.error, kind);
       return;
     }
     const result = await searching.run(text);
     if (!result) return;
+    onSpent();
     if (result.ok) show({ kind, question: text, results: result.value }, origin);
     else refuse(result.error, kind);
   }

@@ -141,7 +141,7 @@ A customer's server can be told of the same two, as `knowledge.document_ready` a
 
 ### In the UI
 
-`KnowledgePanel` from `@/features/knowledge` is the whole page; it mounts anew when the user or the organization changes. To search from a panel of your own, call `api.searchKnowledge(orgId, {query, limit: 8})` or `api.askKnowledge(orgId, {question})` from `useApi()`. What a document, a page or a model wrote is rendered as text; keep it so.
+`KnowledgePanel` from `@/features/knowledge` is the whole page; it mounts anew when the user or the organization changes. Its prop `Usage` is a component shown after the documents and told when a question, a search or the embedding of a document has ended (`refresh` counts them), and `app/knowledge/page.tsx` hands it the `UsagePanel` of the `llm` pack, so the day's tokens are read where they are spent. To search from a panel of your own, call `api.searchKnowledge(orgId, {query, limit: 8})` or `api.askKnowledge(orgId, {question})` from `useApi()`. What a document, a page or a model wrote is rendered as text; keep it so.
 
 ## Take it elsewhere
 

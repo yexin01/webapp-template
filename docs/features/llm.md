@@ -217,6 +217,9 @@ import { UsagePanel } from "@/features/llm";
 
 It shows "12,400 of 500,000 tokens used today", a bar, when the count starts again in the reader's own time zone, and a warning once the day is used up. It reads when it appears, and again whenever `refresh` changes (leave it out on a page that makes no calls): while it reads it keeps the figure it had, so nothing moves, and the new one is announced politely to a screen reader. A read asked for with Try again says, on the page and to a screen reader, that it is reading. It brings its own loading and error states.
 
+`/assistant` shows it below the conversation. <!-- pack:assistant -->
+`/knowledge` shows it after the documents. <!-- pack:rag -->
+
 ## Take it elsewhere
 
 In this repository, `pnpm --silent pack:show llm --summary` lists the files to copy whole and the shared files to merge; without `--summary` it also prints the lines to merge. In any other codebase, copy the files of this list as they are, then write what the table names. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.

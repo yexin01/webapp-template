@@ -31,11 +31,14 @@ export function useThread(
     streaming,
     onShown,
     onSettled,
+    onRechecked,
     onGone,
   }: {
     streaming: boolean;
     onShown: (ids: string[]) => void;
     onSettled: (message: Message) => void;
+    /** The first time the conversation has been asked again after `recheck`: the API has caught up. */
+    onRechecked: () => void;
     onGone: () => void;
   },
 ) {
@@ -91,6 +94,7 @@ export function useThread(
           onSettled(fromStored(message));
         }
       }
+      if (rechecks === RECHECKS) onRechecked();
       setRechecks((left) => Math.max(0, left - 1));
       setPolls((count) => count + 1);
     } catch (error) {

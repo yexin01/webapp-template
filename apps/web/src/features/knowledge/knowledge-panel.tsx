@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type ComponentType } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { hasCode } from "@/lib/api/errors";
@@ -41,8 +41,12 @@ const movedOn = (before: KnowledgeDocument, after: KnowledgeDocument) =>
  * The knowledge base of the active tenant (RAG-01 to RAG-08). What may be done comes from the API's `can`, each
  * document's `can_delete` and `available`; no role is read here (ARCH-03). Mounts anew per signed-in user and tenant,
  * so nothing the previous one added or asked stays on screen after a switch.
+ *
+ * `Usage` is what the page shows of the day's tokens (LLM-15), where the knowledge base is set up: a search embeds its
+ * words and a document is embedded, with a chat model or without one. It is given a count of the calls that have ended
+ * here, to read the figure again, and it stands last, so that nothing moves when it arrives.
  */
-export function KnowledgePanel() {
+export function KnowledgePanel({ Usage }: { Usage?: ComponentType<{ refresh: number }> }) {
   return (
     <div className="stack">
       <div className="page-heading">
@@ -51,7 +55,7 @@ export function KnowledgePanel() {
       <TenantScope loading="Loading the knowledge base…">
         {(orgId) => (
           <PanelBoundary>
-            <Knowledge orgId={orgId} />
+            <Knowledge orgId={orgId} Usage={Usage} />
           </PanelBoundary>
         )}
       </TenantScope>
@@ -65,8 +69,10 @@ function saying(document: KnowledgeDocument): string {
   return `“${document.title}”. ${line}${/[.!?]$/.test(line) ? "" : "."}`;
 }
 
-function Knowledge({ orgId }: { orgId: string | null }) {
+function Knowledge({ orgId, Usage }: { orgId: string | null; Usage?: ComponentType<{ refresh: number }> }) {
   const api = useApi();
+  const [spent, setSpent] = useState(0);
+  const spend = () => setSpent((count) => count + 1);
   const headingId = useId();
   const listRef = useRef<HTMLUListElement>(null);
   const list = usePagedList(`knowledge:${orgId ?? "personal"}`, {
@@ -124,6 +130,8 @@ function Knowledge({ orgId }: { orgId: string | null }) {
       gone,
       report: (news) => {
         const finished = news.filter((each) => each.outcome !== "gone");
+        // Embedding a document counts to whoever asked for it, in the same day's tokens as a question.
+        if (finished.length > 0) spend();
         const ready = finished.filter((each) => each.outcome === "ready").length;
         const said = news.filter((each) => each.outcome === "gone").map((each) => each.sentence);
         const [only] = finished;
@@ -171,7 +179,7 @@ function Knowledge({ orgId }: { orgId: string | null }) {
       )}
       {available && (
         <PanelBoundary>
-          <Ask orgId={orgId} answers={answers} />
+          <Ask orgId={orgId} answers={answers} onSpent={spend} />
         </PanelBoundary>
       )}
       {available && can?.add && <AddDocument orgId={orgId} onAdded={added} />}
@@ -225,6 +233,7 @@ function Knowledge({ orgId }: { orgId: string | null }) {
           </button>
         )}
       </section>
+      {available && Usage && <Usage refresh={spent} />}
     </div>
   );
 }

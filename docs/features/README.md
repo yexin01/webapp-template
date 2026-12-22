@@ -28,6 +28,12 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 A **core** feature is in every app. A **pack** can be left out, and its lines in shared files carry its marker, `pack:<name>`, so `git grep -n "pack:<name>"` shows all of it that is not in files of its own ([Packs](../architecture.md#packs)).
 
 <!-- pack:template:start -->
+## Combine features
+
+Asked for a product that needs more than one of them, such as a chat with your documents? [The recipes](recipes.md) say which to keep, what already works together, what is left to write and how to test it, with one worked example in full.
+<!-- pack:template:end -->
+
+<!-- pack:template:start -->
 ## Take a feature
 
 You are asked to "build <feature>" with this repository as the reference. Take the first way that fits:
