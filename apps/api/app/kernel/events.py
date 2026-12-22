@@ -66,8 +66,9 @@ _HANDLER_NAME = re.compile(r"^[a-z][a-z0-9_.-]{1,80}$")
 _VERSION_KEY = "_v"
 # An annotation's text that declares a ClassVar: ClassVar, ClassVar[...] or <module>.ClassVar[...].
 _CLASS_VARIABLE = re.compile(r"\s*(?:\w+\s*\.\s*)?ClassVar\b")
-# How many passes after a response handle slow events at once, per API process (``AfterResponseDispatch``). They have
-# places of their own, so that a system that answers slowly, or never, holds only these.
+# How many runs of passes after a response handle slow events at once, per API process, one request's pass having all
+# but one of them at most (``AfterResponseDispatch``). They have places of their own, so that a system that answers
+# slowly, or never, holds only these.
 SLOW_PLACES = 4
 # An event older than this is no longer put off (``PutOffError``): the round is a failed attempt, so no event lives for
 # ever.
@@ -89,9 +90,12 @@ class RetryLaterError(Exception):
 class PutOffError(Exception):
     """A handler raises it when it is not yet the event's time (an endpoint is left alone, every place is taken):
     nothing was tried, so no attempt is counted, and the event is due again at ``until``, kept between
-    ``PUT_OFF_SHORTEST`` and ``PUT_OFF_LONGEST`` from now. All the event's handlers run again then, as after a
-    failure. An event older than ``PUT_OFF_LIMIT`` is not put off any longer: the round is a failed attempt, as with
-    ``RetryLaterError``. Its reason is never logged or stored."""
+    ``PUT_OFF_SHORTEST`` and ``PUT_OFF_LONGEST`` from now. An event older than ``PUT_OFF_LIMIT`` is not put off any
+    longer: the round is a failed attempt, as with ``RetryLaterError``. Its reason is never logged or stored.
+
+    All the event's handlers run again then, those that succeeded too, as after a failure, and this can go on for
+    ``PUT_OFF_LIMIT``. So an event that may be put off has one handler, or handlers that may run many times over
+    days: an idempotency key that a provider keeps for 24 hours does not cover it."""
 
     def __init__(self, reason: str, *, until: datetime) -> None:
         # Refused here, in the handler: compared with the clock's time it would fail once every handler had run.

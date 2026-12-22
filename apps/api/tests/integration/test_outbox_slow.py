@@ -6,8 +6,10 @@ its event is slow as a whole (``app.kernel.events``).
 - The pass after a response has two parts, on places of their own. The first never starts a slow event; the second runs
   them, with what follows from them. So a server that never answers holds back no event of another module, and a busy
   first part holds back no slow one.
-- What the first part's handlers record that is slow is handed over, and starts while the first part goes on: on each
-  slow place that is free then.
+- What the first part's handlers record that is slow is handed over, and starts while the first part goes on. Each slow
+  event that waits gets one run, and one request leaves a slow place free for others.
+- A pass looks once for slow events that others left, also for a request without any of its own, while no slow run goes
+  on.
 - One deadline covers both. The second part starts no event after it, not even the request's own.
 - ``drain-outbox`` takes a slow event only when no other is due.
 - The threads of both parts together hold one worker connection fewer than the pool has, and those of the slow part one
@@ -20,6 +22,7 @@ each call of it one request (``tests/outbox_harness.py``). What a claim past wai
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import threading
@@ -37,7 +40,7 @@ import pytest
 
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.errors import DependencyUnavailableError
-from app.kernel.events import SLOW_PLACES, Delivered, DomainEvent, EventHandlers
+from app.kernel.events import SLOW_PLACES, Delivered, DomainEvent, EventHandlers, PutOffError
 from app.kernel.infrastructure import db as db_module
 from app.kernel.infrastructure.observability import JsonFormatter
 from app.kernel.jobs import Job
@@ -158,6 +161,41 @@ def busy_slow_places(harness: Harness, app: Any, hang: Hang, count: int) -> list
     return waiting
 
 
+@contextmanager
+def computing_beside(count: int) -> Iterator[None]:
+    """``count`` threads that do nothing but compute until the block ends, so that the others are often interrupted."""
+    stop = threading.Event()
+
+    def compute() -> None:
+        while not stop.is_set():
+            sum(range(5_000))
+
+    threads = [threading.Thread(target=compute, daemon=True) for _ in range(count)]
+    for thread in threads:
+        thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        for thread in threads:
+            thread.join(WAIT_SECONDS)
+
+
+def noting_each_look_at_what_was_left(outbox: OutboxDispatcher, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """A list that gets a line each time ``outbox`` looks at what others left: True for the slow kind. Each run of
+    the second part ends with such a look."""
+    looks: list[bool] = []
+    dispatch_left = outbox.dispatch_left
+
+    def noting(**kwargs: Any) -> Any:
+        report = dispatch_left(**kwargs)
+        looks.append(kwargs.get("slow", False))
+        return report
+
+    monkeypatch.setattr(outbox, "dispatch_left", noting)
+    return looks
+
+
 # -- The places ----------------------------------------------------------------------------------------------------
 
 
@@ -213,24 +251,67 @@ def test_a_slow_event_is_handled_while_every_place_of_the_first_part_is_taken(
             request.result(WAIT_SECONDS)
 
 
-def test_an_event_left_by_another_request_is_taken_by_a_request_with_events_of_its_kind(
+def test_a_request_takes_what_others_left_that_is_slow_and_quick_events_only_with_its_own(
     harness: Harness,
 ) -> None:
-    """A request with no events of one kind takes no place for that part, so it leaves what others left of that
-    kind to a request that has some, or to the job."""
+    """The first part runs only for a request with events that are not slow, so only such a request takes what others
+    left of that kind. What they left that is slow is looked for by every request that records an event."""
     outbox = dispatcher(harness)
     with server(harness, outbox) as app:
         left_quick, left_slow = left_by_another(harness, Quick), left_by_another(harness, Slow)
         app.request((seeded(harness, Quick), Quick)).result(WAIT_SECONDS)
-        assert (rows(harness)[left_quick], rows(harness)[left_slow]) == (DONE, UNTOUCHED)
+        assert (rows(harness)[left_quick], rows(harness)[left_slow]) == (DONE, DONE)
 
-        left_quick = left_by_another(harness, Quick)
+        left_quick, left_slow = left_by_another(harness, Quick), left_by_another(harness, Slow)
         app.request((seeded(harness, Slow), Slow)).result(WAIT_SECONDS)
         assert (rows(harness)[left_quick], rows(harness)[left_slow]) == (UNTOUCHED, DONE)
 
-        left_slow = left_by_another(harness, Slow)
-        app.request((seeded(harness, Quick), Quick), (seeded(harness, Slow), Slow)).result(WAIT_SECONDS)
-        assert (rows(harness)[left_quick], rows(harness)[left_slow]) == (DONE, DONE)
+
+def test_an_event_put_off_for_a_moment_is_taken_by_a_later_request_with_a_quick_event_only(harness: Harness) -> None:
+    """Its own request is over by then, and without this it would wait for a request with slow work or for the job."""
+    calls: list[UUID] = []
+
+    def slow(event: Delivered[Slow]) -> None:
+        calls.append(event.id)
+        if len(calls) == 1:
+            raise PutOffError("no place", until=harness.clock.now() + timedelta(seconds=10))
+
+    own = seeded(harness, Slow)
+    with server(harness, dispatcher(harness, slow=slow)) as app:
+        app.request((own, Slow)).result(WAIT_SECONDS)
+        assert rows(harness)[own] == UNTOUCHED
+        harness.clock.advance(seconds=10 + LEFT_AFTER + 1)
+        app.request((seeded(harness, Quick), Quick)).result(WAIT_SECONDS)
+    assert (calls, rows(harness)[own]) == ([own, own], DONE)
+
+
+def test_while_a_slow_run_goes_on_a_request_without_slow_work_looks_for_none(harness: Harness) -> None:
+    """The run that goes on looks for what was left itself. A second look would wait for the one connection the slow
+    events have, here held by a handler that works in the database."""
+    working = Working(harness)
+    outbox = dispatcher(harness, slow=working)
+    with server(harness, outbox) as app:
+        try:
+            waiting = working.start_on(harness, app, 1)
+            left, own = left_by_another(harness, Slow), seeded(harness, Quick)
+            app.request((own, Quick)).result(WAIT_SECONDS)
+            assert (rows(harness)[own], rows(harness)[left]) == (DONE, UNTOUCHED)
+        finally:
+            working.let_go()
+        for request in waiting:
+            request.result(WAIT_SECONDS)
+    assert rows(harness)[left] == DONE
+
+
+def test_an_app_without_slow_handlers_looks_for_no_slow_events(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handlers = EventHandlers()
+    handlers.subscribe(Quick, "test.quick", lambda event: None)
+    outbox = OutboxDispatcher(harness.container.kernel.store, handlers, harness.clock, max_attempts=3, lease_seconds=60)
+    looks = noting_each_look_at_what_was_left(outbox, monkeypatch)
+    one_request(harness, outbox, [(seeded(harness, Quick), Quick)])
+    assert looks == [False]
 
 
 def test_the_second_part_runs_beside_what_others_left(harness: Harness) -> None:
@@ -354,6 +435,188 @@ def test_with_no_free_place_what_is_handed_over_goes_before_what_others_left(har
         others.release.set()
         for other in waiting:
             other.result(WAIT_SECONDS)
+
+
+def test_one_quick_and_one_slow_event_start_one_run(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first part rings when it ends, which may be before the run has begun with its event. Many times over, with
+    threads that compute beside, so that the run is often late."""
+    outbox = dispatcher(harness)
+    looks = noting_each_look_at_what_was_left(outbox, monkeypatch)
+    with server(harness, outbox) as app, computing_beside(2):
+        for request in range(1, 21):
+            app.request((seeded(harness, Quick), Quick), (seeded(harness, Slow), Slow)).result(WAIT_SECONDS)
+            assert looks.count(True) == request, "a second run for one event"
+
+
+def test_the_first_part_ending_before_a_run_has_begun_starts_no_second_run(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first_part_over, second_run = threading.Event(), threading.Event()
+    outbox = dispatcher(harness)
+    dispatch_left, dispatch_slow = outbox.dispatch_left, outbox.dispatch_slow
+    looks: list[bool] = []
+    begun = threading.Lock()
+
+    def noting(**kwargs: Any) -> Any:
+        report = dispatch_left(**kwargs)
+        looks.append(kwargs.get("slow", False))
+        if not kwargs.get("slow"):
+            first_part_over.set()
+        return report
+
+    def late(ids: deque[UUID], **kwargs: Any) -> Any:
+        if begun.acquire(blocking=False):  # the first run, before it does anything
+            assert first_part_over.wait(WAIT_SECONDS)
+            second_run.wait(0.5)  # what the bell would start shows within this
+        else:
+            second_run.set()
+        return dispatch_slow(ids, **kwargs)
+
+    monkeypatch.setattr(outbox, "dispatch_left", noting)
+    monkeypatch.setattr(outbox, "dispatch_slow", late)
+    one_request(harness, outbox, [(seeded(harness, Quick), Quick), (seeded(harness, Slow), Slow)])
+    assert looks.count(True) == 1
+
+
+def test_one_request_leaves_a_slow_place_free_whatever_was_left_behind(harness: Harness) -> None:
+    """Six events that others left each lead to a delivery that hangs: the pass that takes them up holds three places,
+    and another request's slow event starts at once."""
+    hang = Hang()
+    left = [left_by_another(harness, Quick) for _ in range(6)]
+    handled: list[UUID] = []
+
+    def quick(event: Delivered[Quick]) -> None:
+        if event.id in left:
+            record(harness, Slow(step=1))
+
+    def slow(event: Delivered[Slow]) -> None:
+        if event.event.step == 1:
+            hang(event)
+        else:
+            handled.append(event.id)
+
+    with server(harness, dispatcher(harness, quick=quick, slow=slow), hang) as app:
+        first = app.request((seeded(harness, Quick), Quick))
+        hang.await_entered(SLOW_PLACES - 1)
+        assert not hang.entered.acquire(timeout=0.5), "one request holds every slow place"
+        own = seeded(harness, Slow)
+        app.request((own, Slow)).result(WAIT_SECONDS)
+        assert handled == [own]
+        hang.release.set()
+        first.result(WAIT_SECONDS)
+    assert statuses(harness, Slow) == [DONE] * 7
+
+
+def test_the_event_of_a_run_that_found_no_place_is_the_next_runs_first(
+    make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture
+) -> None:
+    h = make_harness({"database_connect_timeout_seconds": 2})
+    rest, one, first_part = Hang(), Hang(), Hang()
+    theirs, lone = [seeded(h, Slow) for _ in range(SLOW_PLACES - 1)], seeded(h, Slow)
+    left = left_by_another(h, Quick)
+    first, second = seeded(h, Slow), seeded(h, Slow)
+    handled: list[UUID | str] = []
+
+    def quick(event: Delivered[Quick]) -> None:
+        if event.id == left:
+            first_part(event)
+            record(h, Slow(step=1))
+
+    def slow(event: Delivered[Slow]) -> None:
+        if event.id == lone:
+            one(event)
+        elif event.id in theirs:
+            rest(event)
+        else:
+            handled.append("handed over" if event.event.step else event.id)
+
+    outbox = dispatcher(h, quick=quick, slow=slow)
+    with caplog.at_level(logging.WARNING), server(h, outbox, rest, one, first_part) as app:
+        waiting = [app.request((event_id, Slow)) for event_id in theirs]
+        rest.await_entered(len(theirs))
+        last = app.request((lone, Slow))
+        one.await_entered(1)
+        request = app.request((seeded(h, Quick), Quick), (first, Slow), (second, Slow))
+        wait_until(lambda: deferred(caplog) == [(True, 2)], "the run did not give up its wait")
+        one.release.set()
+        last.result(WAIT_SECONDS)
+        first_part.release.set()
+        request.result(WAIT_SECONDS)
+        assert handled == [first, second, "handed over"]
+        rest.release.set()
+        for other in waiting:
+            other.result(WAIT_SECONDS)
+
+
+def test_the_runs_of_a_pass_that_fail_together_log_one_line(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The database is gone for the second part while the first hands over three times: each hand-over gets a run, and
+    they all fail."""
+    handed_over = threading.Event()
+    runs: list[int] = []
+
+    left = [left_by_another(harness, Quick) for _ in range(3)]
+
+    def quick(event: Delivered[Quick]) -> None:
+        if event.id in left:
+            record(harness, Slow(step=1))
+
+    outbox = dispatcher(harness, quick=quick)
+    dispatch_left = outbox.dispatch_left
+
+    def noting_the_end_of_the_first_part(**kwargs: Any) -> Any:
+        report = dispatch_left(**kwargs)
+        handed_over.set()
+        return report
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        runs.append(1)
+        assert handed_over.wait(WAIT_SECONDS)
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(outbox, "dispatch_left", noting_the_end_of_the_first_part)
+    monkeypatch.setattr(outbox, "dispatch_slow", fail)
+    with caplog.at_level(logging.ERROR):
+        one_request(harness, outbox, [(seeded(harness, Quick), Quick), (seeded(harness, Slow), Slow)])
+    assert len(runs) >= 2, "only one run failed, so the case is not tried"
+    assert len(messages(caplog, "after_response_dispatch_failed")) == 1
+    assert statuses(harness, Slow) == [UNTOUCHED] * 4
+
+
+def test_a_hand_over_does_not_wait_for_a_loop_that_has_stopped(harness: Harness) -> None:
+    """A server stopped by force leaves its loop stopped and not closed: a call that waits for the loop never returns,
+    and the process does not end."""
+    running, stopped, went_on = threading.Event(), threading.Event(), threading.Event()
+    left = left_by_another(harness, Quick)
+
+    def quick(event: Delivered[Quick]) -> None:
+        if event.id == left:
+            went_on.set()  # the thread is past its hand-over
+        else:
+            running.set()
+            assert stopped.wait(WAIT_SECONDS)
+            record(harness, Slow(step=1))
+
+    middleware = middleware_for(harness, dispatcher(harness, quick=quick))
+    records = [(seeded(harness, Quick), Quick.event_type)]
+    loop = asyncio.new_event_loop()
+    request = loop.create_task(middleware({"type": "http", "records": records}, None, None))
+    serving = threading.Thread(target=loop.run_forever)
+    serving.start()
+    try:
+        assert running.wait(WAIT_SECONDS)
+        loop.call_soon_threadsafe(loop.stop)
+        serving.join(WAIT_SECONDS)
+        assert not serving.is_alive()
+        stopped.set()
+        assert went_on.wait(WAIT_SECONDS), "the thread waits for a loop that does not run"
+    finally:
+        stopped.set()
+        serving.join(WAIT_SECONDS)
+        loop.run_until_complete(request)  # lets go of a thread that does wait, and ends the pass
+        loop.close()
+    assert statuses(harness, Slow) == [DONE]
 
 
 def test_a_hand_over_as_a_run_of_the_second_part_ends_is_not_lost(
@@ -752,7 +1015,10 @@ def test_a_chain_goes_from_a_quick_event_over_a_slow_one_to_a_quick_one_in_one_p
     assert list(rows(harness).values()) == [DONE] * 3
 
 
-def test_what_follows_from_a_slow_event_starts_before_the_requests_other_slow_events(harness: Harness) -> None:
+def test_what_follows_from_a_slow_event_starts_before_the_requests_other_slow_events(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.kernel.http.request_scope.SLOW_PLACES", 1)  # one run, so that the order shows
     order: list[str] = []
 
     def slow(event: Delivered[Slow]) -> None:
@@ -848,20 +1114,23 @@ def test_an_expired_lease_is_recorded_under_nobody_in_either_part(
     assert [(line["event_id"], line.get("request_id")) for line in lines] == [(str(expired), None)]
 
 
-def test_a_request_with_five_slow_events_starts_none_once_the_first_has_spent_the_budget(
+def test_a_request_with_five_slow_events_starts_none_once_the_budget_is_spent(
     harness: Harness, stopwatch: Stopwatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Unlike the events that are not slow, the request's own wait for no more than the deadline: the four left are
-    untried, so a later request or the job takes them. Nothing is logged: no schedule is behind."""
+    """Unlike the events that are not slow, the request's own wait for no more than the deadline. Three start at once,
+    one to a place; the two left are untried, so a later request or the job takes them. Nothing is logged: no schedule
+    is behind."""
+    together = threading.Barrier(SLOW_PLACES - 1)
 
     def slow(event: Delivered[Slow]) -> None:
+        together.wait(WAIT_SECONDS)
         stopwatch.now += 60
         record(harness, Slow(step=1))  # nor is what it recorded started
 
     own = [(seeded(harness, Slow), Slow) for _ in range(5)]
     with caplog.at_level(logging.INFO):
         one_request(harness, dispatcher(harness, slow=slow), own)
-    assert statuses(harness, Slow) == [UNTOUCHED] * 5 + [DONE]
+    assert statuses(harness, Slow) == [UNTOUCHED] * 5 + [DONE] * 3
     assert [r.getMessage() for r in caplog.records if r.name.startswith("app.")] == []
 
 
@@ -876,16 +1145,18 @@ def test_what_takes_the_whole_budget_in_the_first_part_leaves_the_requests_own_s
     assert (rows(harness)[own_quick], rows(harness)[own_slow]) == (DONE, UNTOUCHED)
 
 
-def test_after_a_jobs_response_a_hundred_slow_events_run_on_one_slow_place_until_the_deadline(
+def test_after_a_jobs_response_a_hundred_slow_events_run_three_at_a_time_until_the_deadline(
     make_harness: Callable[..., Harness], stopwatch: Stopwatch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A job records them, and its response takes no place of the first part for them: the second handles them one
-    after another until the deadline, and leaves the rest to another request or the drain."""
+    """A job records them, and its response takes no place of the first part for them: the second handles them on every
+    slow place but one until the deadline, and leaves the rest to another request or the drain."""
     h = make_harness({"cron_secret": CRON_SECRET})
     kernel = h.container.kernel
+    together = threading.Barrier(SLOW_PLACES - 1)
 
     def slow(event: Delivered[Slow]) -> None:
-        stopwatch.now += 10
+        together.wait(WAIT_SECONDS)  # a fourth at once would wait for two more, which never come
+        stopwatch.now += 60
 
     kernel.handlers.subscribe(Slow, "test.slow", slow, slow=True)
 
@@ -899,7 +1170,7 @@ def test_after_a_jobs_response_a_hundred_slow_events_run_on_one_slow_place_until
     monkeypatch.setattr(kernel.outbox, "dispatch", lambda *args, **kwargs: pytest.fail("a first part ran"))
     response = h.client.get("/api/v1/jobs/record-many", headers={"Authorization": f"Bearer {CRON_SECRET}"})
     assert response.status_code == 200
-    assert statuses(h, Slow) == [UNTOUCHED] * 94 + [DONE] * 6
+    assert statuses(h, Slow) == [UNTOUCHED] * 97 + [DONE] * 3
 
 
 # -- The job's drain -----------------------------------------------------------------------------------------------

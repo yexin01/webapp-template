@@ -201,6 +201,11 @@ class OutboxDispatcher:
     def is_slow(self, event_type: str) -> bool:
         return self._handlers.is_slow(event_type)
 
+    @property
+    def has_slow(self) -> bool:
+        """Whether this app has a slow handler at all."""
+        return bool(self._handlers.slow_types())
+
     def drain(
         self,
         ids: Sequence[UUID] | None = None,
