@@ -100,7 +100,7 @@ def build_rag(
             Subscription(DocumentFailed, "rag.tell_failed", notices.tell_failed),
         ],
         notice_kinds=[DOCUMENT_READY_NOTICE, DOCUMENT_FAILED_NOTICE],
-        model_tools=build_model_tools(service),  # pack:assistant
+        model_tools=build_model_tools(service) if service.available else [],  # pack:assistant
         # pack:outgoing-webhooks:start
         public_events=[
             PublicEvent(

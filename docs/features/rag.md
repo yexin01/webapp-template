@@ -13,7 +13,7 @@ Documents go in, a text or a file, and out come the passages nearest a query, or
 - `KnowledgeService.search(ctx, query)` and `.answer(ctx, question)` for your own modules.
 - Whoever asked for a document is told when it can be searched, or why it cannot be added: a notice of the kind `rag.document_ready` ("A document can be searched") or `rag.document_failed` ("A document could not be added"), with its title, the reason in the page's words and a link to `/knowledge`. A round put off for a budget or a busy provider tells nothing, and embedding a ready document again for another model tells nobody unless it fails. A document whose file cannot be read fails with it, at once. The notices go through the kernel's `Notifier` port (`app/kernel/notices.py`), so an app that stores no notices tells nobody.
 - The events `rag.document_ready` and `rag.document_failed` for your own modules.
-- The tool `search_knowledge`, which the assistant's model uses to look in the knowledge base of the workspace it is in. <!-- pack:assistant -->
+- The tool `search_knowledge`, which the assistant's model uses to look in the knowledge base of the workspace it is in, offered while an embedding model is configured. <!-- pack:assistant -->
 - The daily job `reindex-knowledge`: embeds documents again after a change of embedding model, and fails a document that has not moved for three days, so that it can be tried again.
 
 A knowledge base belongs to a person or to an organization, under forced row-level security. Every member may read and add; a member deletes what they added, an admin anything.

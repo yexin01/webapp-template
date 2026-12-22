@@ -9,7 +9,7 @@ Read a public web page that a user names, as Markdown, or list the pages of its 
 - A page, `/scrape` ("Read a web page" in the Tools menu): an address; the page's title, text with a copy button and links, or the pages of its site.
 - `POST /api/v1/scrape` and `POST /api/v1/scrape/pages`, and both under `/api/v1/orgs/{org_id}` in an organization.
 - `ScrapeService.read(ctx, url)` and `.list_pages(ctx, url)` for your own modules.
-- The tool `read_web_page`, for the assistant's model. <!-- pack:assistant -->
+- The tool `read_web_page`, for the assistant's model, unless `SCRAPE_MODE=disabled`. <!-- pack:assistant -->
 - A check on `/integrations` and in `pnpm check:setup`: Firecrawl's key; the API's own fetcher has no account to check.
 
 A page read reads no data of a user or an organization, so anyone signed in may read (permission `scrape:run`). Nothing of a page is stored: there is no table and no history. A site's `robots.txt` rules are kept in memory for ten minutes.

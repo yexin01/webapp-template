@@ -7,6 +7,7 @@ from urllib.parse import unquote
 
 import pytest
 
+from app.bootstrap import build_container
 from app.kernel.errors import BudgetExceededError, DomainError
 from app.kernel.infrastructure.public_http import PublicHttp
 from app.kernel.model_tools import ModelTool, model_tool_problems
@@ -15,6 +16,7 @@ from app.modules.scrape.adapters.mock import MockReader
 from app.modules.scrape.adapters.robots import Robots
 from app.modules.scrape.domain import MAX_ADDRESS, SCRAPE_RUN, PageContent
 from app.modules.scrape.tools import MAX_TOOL_TEXT, ReadWebPage, WebPageText, build_model_tools
+from tests.conftest import make_settings
 from tests.model_tool_rules import MARKER, assert_never_repeats_arguments
 from tests.public_web import Names, client, redirect, reply, web_server
 from tests.unit.test_scrape_service import ADA, PAGE, _Reader, _Transactions, service
@@ -207,3 +209,16 @@ def test_the_tool_reads_within_the_persons_day() -> None:
         run(tool, ADDRESS)
 
     assert reader.reads == [ADDRESS]
+
+
+def offered(**settings: object) -> list[str]:
+    container = build_container(make_settings(**settings))  # connects to nothing
+    try:
+        return [tool.name for tool in container.model_tools()]
+    finally:
+        container.close()
+
+
+def test_with_reading_switched_off_the_assistant_is_offered_no_tool_for_it() -> None:
+    assert "read_web_page" in offered()
+    assert "read_web_page" not in offered(scrape_mode="disabled")

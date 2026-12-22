@@ -8,13 +8,14 @@ from collections.abc import Callable
 
 import pytest
 
+from app.bootstrap import build_container
 from app.kernel.errors import InvalidRequestError, NotConfiguredError, NotFoundError, RateLimitedError
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
 from app.modules.rag.domain import KNOWLEDGE_READ
-from app.modules.rag.tools import MAX_RESULT_CHARACTERS, SearchKnowledge
-from tests.conftest import Harness
+from app.modules.rag.tools import MAX_RESULT_CHARACTERS, SearchKnowledge, build_model_tools
+from tests.conftest import Harness, make_settings
 from tests.rag_helpers import add_text, added
 
 pytestmark = pytest.mark.db
@@ -25,6 +26,27 @@ ACME = "org_acme"
 def the_tool(harness: Harness) -> ModelTool:
     [tool] = [tool for tool in harness.container.model_tools() if tool.name == "search_knowledge"]
     return tool
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"llm_mode": "disabled"},
+        # A chat model and no embedding model. The key is a stand-in: offering a tool asks no provider.
+        {"llm_mode": "sandbox", "llm_provider": "anthropic", "llm_api_key": "not-a-real-key", "llm_model": "a-model"},
+    ],
+    ids=["no-model", "no-embedding-model"],
+)
+def test_without_an_embedding_model_the_assistant_is_offered_no_search(settings: dict[str, object]) -> None:
+    def offered(**settings: object) -> list[str]:
+        container = build_container(make_settings(**settings))  # connects to nothing
+        try:
+            return [tool.name for tool in container.model_tools()]
+        finally:
+            container.close()
+
+    assert "search_knowledge" in offered()
+    assert "search_knowledge" not in offered(**settings)
 
 
 def test_it_is_declared_a_read_of_others_text(harness: Harness) -> None:
@@ -82,7 +104,7 @@ def test_no_error_repeats_the_query(
     h = make_harness(settings_overrides=overrides)
     h.login("user_alice")
     ctx = h.context("user_alice")
-    tool = the_tool(h)
+    [tool] = build_model_tools(h.container.rag.service)  # without a model the assistant is not offered it
     args = SearchKnowledge(query="zebra-4481")
     if error is RateLimitedError:
         tool.run(ctx, args)
