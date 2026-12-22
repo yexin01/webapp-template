@@ -295,7 +295,7 @@ describe("a document's state, in words to act on", () => {
     expect(api.getKnowledgeDocument).toHaveBeenCalledWith(null, "d1");
     expect(screen.queryByRole("button", { name: "Try again Plan" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText("“Plan”. Ready: 3 passages")).toBeInTheDocument();
+    expect(screen.getByText("“Plan”. Ready: 3 passages.")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("heading", { level: 3, name: "Plan" })).toHaveFocus());
   });
 
@@ -785,7 +785,7 @@ describe("documents being worked on", () => {
 
     second = true;
     await act(() => vi.advanceTimersByTimeAsync(2_500));
-    expect(announced()).toContain("“T2”. Ready: 3 passages");
+    expect(announced()).toContain("“T2”. Ready: 3 passages.");
     expect(sent).toHaveLength(4);
   });
 
@@ -797,7 +797,7 @@ describe("documents being worked on", () => {
     await renderPanel();
     await act(() => vi.advanceTimersByTimeAsync(2_500));
     expect(screen.queryByRole("heading", { level: 3, name: "T0" })).toBeNull();
-    expect(announced()).toContain("“T1”. Ready: 3 passages “T0” is no longer in the knowledge base.");
+    expect(announced()).toContain("“T1”. Ready: 3 passages. “T0” is no longer in the knowledge base.");
   });
 });
 
