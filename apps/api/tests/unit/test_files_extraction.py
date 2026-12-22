@@ -9,6 +9,7 @@ import tracemalloc
 import zipfile
 from collections.abc import Callable
 
+import cryptography  # noqa: F401  # pypdf opens an AES file only with it; this project has it through pyjwt[crypto]
 import pytest
 from pypdf import PdfWriter
 
