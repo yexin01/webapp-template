@@ -147,8 +147,9 @@ export const PACKS = [
     // the browser SDK's start and checks, the pack's files, and the names only its scrubbers and tracing use. Never the
     // error-reporting port that every app keeps (`ErrorReporter`, `NoopErrorReporter`, `reportError` in
     // lib/error-reporting.ts, `report_server_error`), nor the server's instrumentation, which a lint guard names.
+    // Nor the DOM's `webkitGetAsEntry`, which holds the letters by chance.
     identifiers:
-      /sentry|error_?reporting|\bIntegrationTestError\b|instrumentation-client|\bonRouterTransitionStart\b|\bonRequestError\b|\bsendTestError\b|\bTestErrorResult\b|\bprepareReport\b|\bsourceMapUploadProblems\b|\btag_transaction\b|\btransaction_tag_failed\b|traces_?sample_?rate|\bscrub_(?:event|transaction|breadcrumb)\b/i,
+      /(?<!GetA)sentry|error_?reporting|\bIntegrationTestError\b|instrumentation-client|\bonRouterTransitionStart\b|\bonRequestError\b|\bsendTestError\b|\bTestErrorResult\b|\bprepareReport\b|\bsourceMapUploadProblems\b|\btag_transaction\b|\btransaction_tag_failed\b|traces_?sample_?rate|\bscrub_(?:event|transaction|breadcrumb)\b/i,
   }),
   pack({
     name: "posthog",
@@ -283,9 +284,9 @@ export const PACKS = [
     aliases: ["uploads", "documents"],
     job: "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)",
     provider: "Any S3-compatible store",
-    keys: "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY",
+    keys: "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY, NEXT_PUBLIC_FILES_ORIGIN",
     // The files module (the store adapters, the extraction, the routes and the tools), its tables, and their tests,
-    // with the stub that answers as an S3 store and the documents the tests make.
+    // with the stub that answers as an S3 store and the documents the tests make; the page and its documents.
     owns: [
       "apps/api/app/modules/files/",
       "apps/api/tests/files_documents.py",
@@ -301,6 +302,9 @@ export const PACKS = [
       "apps/api/tests/integration/test_files_model_tools.py",
       "apps/api/tests/integration/test_files_rls.py",
       "supabase/migrations/20261222000200_files.sql",
+      "apps/web/src/features/files/",
+      "apps/web/src/app/files/",
+      "docs/features/files.md",
     ],
     python: ["pypdf"],
     edits: [
@@ -310,9 +314,9 @@ export const PACKS = [
       { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/sweep-files" } },
     ],
     // Its settings (never LOCKFILES or ENV_FILES: the word is everywhere), its module and classes, its integration
-    // key, its tables, its events and job, its routes, and the one library only it uses. Never "files" alone.
+    // key, its tables, its events and job, its routes and page, and the one library only it uses. Never "files" alone.
     identifiers:
-      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b/i,
+      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b|(?:features|app)\/files\b|\bFilesPanel\b|["'`]\/files(?=["'`?#])/i,
   }),
   pack({
     name: "mcp",

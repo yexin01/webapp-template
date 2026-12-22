@@ -41,6 +41,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S13 | Optional: create a Resend account, verify your sending domain, and create an API key | `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_MODE=sandbox` | [Resend](#resend) | <!-- pack:resend -->
 | S14 | Optional: create a search provider key (Tavily, Brave or Exa) with a spending limit | `WEBSEARCH_API_KEY`, `WEBSEARCH_PROVIDER`, `WEBSEARCH_MODE=sandbox` | [Web search](#web-search) | <!-- pack:websearch -->
 | S15 | Optional: to read real web pages, set `SCRAPE_MODE=sandbox` (no account); for pages drawn by JavaScript, create a Firecrawl key with a spending limit | `SCRAPE_MODE`, `SCRAPE_PROVIDER`, `SCRAPE_API_KEY` | [Reading web pages](#reading-web-pages) | <!-- pack:scrape -->
+| S16 | Optional: create a private bucket of an S3-compatible store, a key for it, and a CORS rule for your web app's origin | `FILES_S3_*`, `NEXT_PUBLIC_FILES_ORIGIN`, `FILES_MODE=sandbox` | [File store](#file-store) | <!-- pack:files -->
 
 ### Needed to deploy
 
@@ -355,6 +356,26 @@ Language models for the app's features, optional ([features/llm.md](features/llm
 Optional. With `LLM_MODE=mock`, the default, it needs no account: run the app, sign in and open `/assistant` ("What time is it?" shows a call of a tool). With a provider (S11), each message goes to it with the conversation and what the tools return ([features/assistant.md](features/assistant.md)).
 
 <!-- pack:assistant:end -->
+<!-- pack:files:start -->
+### File store
+
+Optional: without it, `FILES_MODE=mock` keeps files in a folder on this machine.
+
+1. **[YOU S16]** Create a private bucket, a key that can put, get, delete and list it, and, where the store has the setting, a CORS rule that lets your web app's origin `PUT` to it: the steps for AWS, Cloudflare R2 and Supabase Storage (MinIO for local tries only) are in [features/files.md](features/files.md#set-up-a-store). Then set in `.env` (`FILES_S3_REGION`: `auto` for R2, else the bucket's region on AWS or the project's on Supabase):
+
+   ```
+   FILES_MODE=sandbox
+   FILES_S3_ENDPOINT=https://...
+   FILES_S3_REGION=auto
+   FILES_S3_BUCKET=...
+   FILES_S3_ACCESS_KEY_ID=...
+   FILES_S3_SECRET_ACCESS_KEY=...
+   NEXT_PUBLIC_FILES_ORIGIN=https://...
+   ```
+
+2. Check: **(A3)** `pnpm check:setup` writes, copies, reads and deletes one small object in the bucket, and follows a download address of it. Then upload a file on `/files` and download it: the browser must save it, not open it.
+
+<!-- pack:files:end -->
 <!-- pack:resend:start -->
 ### Resend
 
