@@ -15,8 +15,8 @@ from pydantic import BaseModel, Field
 
 from app.kernel.authorization import ALL_ROLES, Access, Permission
 from app.kernel.errors import NotFoundError
-from app.kernel.http.schemas import StrictInput
 from app.kernel.model_tools import ModelTool, model_tool_problems, validate_model_tools
+from app.kernel.strict_input import StrictInput
 from app.kernel.tenancy import ContextKind, TenantContext
 from tests.model_tool_rules import assert_never_repeats_arguments
 
