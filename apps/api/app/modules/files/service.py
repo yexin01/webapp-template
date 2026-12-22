@@ -15,9 +15,10 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from uuid import UUID, uuid4
 
-from app.kernel.application.rate_limit import RateLimiter
+from app.kernel.application.rate_limit import RateLimiter, hit_write_limit
 from app.kernel.application.tenant_writes import require_member
 from app.kernel.authorization import authorize, is_allowed
 from app.kernel.errors import (
@@ -28,7 +29,7 @@ from app.kernel.errors import (
     NotFoundError,
     ProviderRejectedError,
 )
-from app.kernel.events import Delivered, RetryLaterError
+from app.kernel.events import Delivered, PutOffError, RetryLaterError
 from app.kernel.jobs import TIME_BUDGET_SECONDS
 from app.kernel.notices import Notice, Notifier
 from app.kernel.pagination import PageCursor, bounded_limit
@@ -93,6 +94,7 @@ _SWEEP_BATCH = 500
 # What reading one upload also clears of the queue of deletions, and the time it gives to it.
 _CLEARED_PER_UPLOAD = 10
 _CLEARING_SECONDS = 5.0
+_WHILE_OFF = timedelta(hours=1)  # when an upload is looked at again while FILES_MODE=disabled
 _MINUTE, _DAY = 60, 24 * 60 * 60
 
 _NOT_ARRIVED = "The file's bytes have not arrived. Upload them to the address you were given, then complete."
@@ -122,7 +124,10 @@ class FileService:
         clock: Clock,
         limits: FileLimits,
         notifier: Notifier,
+        *,
+        available: bool = True,
     ) -> None:
+        self._available = available
         self._tx = tx
         self._store = store
         self._extractor = extractor
@@ -130,6 +135,11 @@ class FileService:
         self._clock = clock
         self._limits = limits
         self._notifier = notifier
+
+    @property
+    def available(self) -> bool:
+        """Whether a store is configured. Without one (``FILES_MODE=disabled``) no byte is uploaded or downloaded."""
+        return self._available
 
     # -- Reading -------------------------------------------------------------------------------------------------
 
@@ -240,7 +250,7 @@ class FileService:
         leaves no object behind."""
         authorize(ctx, FILE_CREATE)
         # One of the user's writes, in the window that every other one counts in (SEC-09): it asks the store.
-        self._rate_limiter.hit(f"writes:user:{ctx.external_user_id}", self._limits.writes_per_user_per_minute, 60)
+        hit_write_limit(self._rate_limiter, ctx.external_user_id, self._limits.writes_per_user_per_minute)
         stored = self._stored(ctx, file_id)
         if stored.file.status is not FileStatus.PENDING:
             return stored.file
@@ -315,7 +325,8 @@ class FileService:
         """Read the file's text (FILE-06). Delivered again, or late, it changes nothing: only a file
         that is being processed is finished. A store that is down or slow, a child process that cannot be started or
         is stopped (``RetryLaterError``), or one that fails is retried by the outbox; on its last attempt the file is
-        marked ``processing_failed``."""
+        marked ``processing_failed``. While the store is turned off nothing is tried and no attempt is counted
+        (``PutOffError``): the upload waits for a store, as a queued deletion does."""
         file_id = delivered.event.file_id
         with self._tx.as_system() as t:
             if not t.repo.begin_processing(file_id):
@@ -333,6 +344,9 @@ class FileService:
         except ObjectTooLargeError:
             result = unreadable(FileCode.TOO_LARGE, None)
         except Exception as error:
+            # Turned off, not refused: a store that refuses the key or the request is a failed attempt like any other.
+            if isinstance(error, NotConfiguredError) and not isinstance(error, ProviderRejectedError):
+                raise PutOffError("files are turned off", until=self._clock.now() + _WHILE_OFF) from None
             if delivered.attempts < self._limits.outbox_max_attempts:
                 if isinstance(error, DependencyUnavailableError):
                     raise RetryLaterError("the file store did not answer") from None

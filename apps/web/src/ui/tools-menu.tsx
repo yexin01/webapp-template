@@ -76,7 +76,15 @@ export function ToolsMenu({ tools = TOOLS }: { tools?: readonly Tool[] }) {
       <ul id={list} hidden={!open}>
         {tools.map((tool) => (
           <li key={tool.href}>
-            <NavLink href={tool.href} onClick={() => setOpen(false)}>
+            <NavLink
+              href={tool.href}
+              onClick={(event) => {
+                setOpen(false);
+                // Chosen with a key (no click was counted): the link is about to be hidden, so the focus goes to the
+                // button, as Escape does. A press of the mouse or a finger leaves it where it is.
+                if (event.detail === 0) button.current?.focus();
+              }}
+            >
               {tool.label}
             </NavLink>
           </li>

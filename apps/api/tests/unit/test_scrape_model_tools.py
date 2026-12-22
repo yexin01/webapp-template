@@ -3,6 +3,7 @@ caller through ``ScrapeService``, and that no error of it repeats the address th
 
 from __future__ import annotations
 
+import json
 from urllib.parse import unquote
 
 import pytest
@@ -14,8 +15,8 @@ from app.modules.scrape.adapters.direct import DirectReader
 from app.modules.scrape.adapters.mock import MockReader
 from app.modules.scrape.adapters.robots import Robots
 from app.modules.scrape.domain import MAX_ADDRESS, SCRAPE_RUN, PageContent
-from app.modules.scrape.tools import MAX_TOOL_TEXT, ReadWebPage, WebPageText, build_model_tools
-from tests.model_tool_rules import MARKER, assert_never_repeats_arguments
+from app.modules.scrape.tools import MAX_RESULT_CHARACTERS, ReadWebPage, WebPageText, build_model_tools
+from tests.model_tool_rules import MARKER, assert_never_repeats_arguments, assert_result_is_kept_whole
 from tests.public_web import Names, client, redirect, reply, web_server
 from tests.unit.test_scrape_service import ADA, PAGE, _Reader, _Transactions, service
 
@@ -129,14 +130,35 @@ def test_the_tool_keeps_the_rule_of_every_tool_for_the_assistant() -> None:
     assert_never_repeats_arguments(tool, ADA, {"url": f"https://{MARKER}.example/{MARKER}"})
 
 
-def test_the_model_is_given_at_most_20000_characters_and_never_half_a_piece_of_code() -> None:
-    """SCR-02: a cut inside code would make markup of what it held."""
-    text = "w" * (MAX_TOOL_TEXT - 5) + " `![x](https://evil.test/i.png)`"
+def test_the_model_is_given_what_fits_one_result_and_never_half_a_piece_of_code() -> None:
+    """SCR-02, SCR-07: a cut inside code would make markup of what it held."""
+    empty = run(read_tool(_Reader(content(markdown="", truncated=False))), ADDRESS)
+    room = MAX_RESULT_CHARACTERS - len(empty.model_dump_json())
+    text = "w" * (room - 5) + " `![x](https://evil.test/i.png)`"
 
-    result = run(read_tool(_Reader(content(markdown=text))), ADDRESS)
+    result = run(read_tool(_Reader(content(markdown=text, truncated=False))), ADDRESS)
 
-    assert MAX_TOOL_TEXT == 20_000
-    assert (result.markdown, result.truncated) == ("w" * (MAX_TOOL_TEXT - 5) + " ", True)
+    assert MAX_RESULT_CHARACTERS == 18_000
+    assert (result.markdown, result.truncated) == ("w" * (room - 5) + " ", True)
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    ['"' * 100_000, "\\\n" * 50_000, "a line of text\n" * 7_000],
+    ids=["quotes", "backslashes and line ends", "lines"],
+)
+def test_what_the_tool_returns_is_never_more_than_the_assistant_keeps(markdown: str) -> None:
+    """AST-04, SCR-07: a page as long as the module keeps one, under the longest title and after a redirect to the
+    longest address. The page is said to be cut, ahead of what was cut."""
+    page = content(title='"' * 300, final_url="http://site.test/" + "p" * 2_030, markdown=markdown, truncated=False)
+
+    written = assert_result_is_kept_whole(read_tool(_Reader(page)), ADA, {"url": ADDRESS})
+
+    result = json.loads(written)
+    assert result["truncated"] is True
+    assert markdown.startswith(result["markdown"])
+    assert 17_900 < len(written) <= MAX_RESULT_CHARACTERS
+    assert written.index('"truncated"') < written.index('"markdown"')
 
 
 def test_a_page_that_needs_javascript_is_said_to_be_one() -> None:

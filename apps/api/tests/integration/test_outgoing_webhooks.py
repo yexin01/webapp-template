@@ -24,12 +24,13 @@ import psycopg
 import pytest
 
 from app.kernel.infrastructure.public_http import PublicHttp
-from app.kernel.tenancy import Role, VerifiedIdentity
+from app.kernel.tenancy import ContextKind, Role, VerifiedIdentity
 from app.modules.identity.adapters.repository import PgIdentityRepository
 from app.modules.identity.api import UserDeleted
 from app.modules.identity.domain import ExternalMembership
 from app.modules.outgoing_webhooks import domain as webhooks_domain
 from app.modules.outgoing_webhooks import module as webhooks_module
+from app.modules.projects.domain import ProjectCreated
 from tests.conftest import Harness, superuser_query
 from tests.public_web import Authority, Names, Seen, client, reply, web_server
 
@@ -437,7 +438,8 @@ def test_a_delivery_waiting_when_its_organization_is_marked_deleted_is_not_sent(
     harness: Harness, receiver: Receiver
 ) -> None:
     """HOOK-02: nobody can act for it any more. What was asked for by hand does not go out either, what is given up
-    is not held against the endpoint, and a person's own endpoint is as before."""
+    is not held against the endpoint, an event of the organization that is handled later makes no delivery, and a
+    person's own endpoint is as before."""
     alice, _ = world(harness)
     endpoint = register(harness, alice, receiver.url, path=IN_ACME)["id"]
     register(harness, alice, receiver.url.replace("/in", "/own"))
@@ -461,6 +463,21 @@ def test_a_delivery_waiting_when_its_organization_is_marked_deleted_is_not_sent(
         (endpoint,),
     ) == [(0, None)]
 
+    # Something recorded before the mark, or by a job, may be handled after it. No request can act for the
+    # organization now, so the event is recorded as a module records one.
+    [(org_id, user_id)] = superuser_query(
+        harness.database_url, "SELECT org_id, created_by FROM app.webhook_endpoints WHERE id = %s", (endpoint,)
+    )
+    with harness.container.kernel.transactions(PgIdentityRepository).as_system() as t:
+        t.record(
+            ProjectCreated(project_id=uuid.uuid4(), user_id=user_id, org_id=org_id, context=ContextKind.ORGANIZATION)
+        )
+    drain(harness)
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.webhook_deliveries") == [(2,)]
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.outbox WHERE status <> 'processed'") == [
+        (0,)
+    ]
+
     make_project(harness, alice, "mine")
     assert [seen.target for seen in receiver.requests] == ["/in", "/in", "/own"]
 
@@ -469,11 +486,12 @@ def test_an_event_handled_twice_makes_one_delivery(harness: Harness, receiver: R
     alice, _ = world(harness)
     endpoint = register(harness, alice, receiver.url)["id"]
     make_project(harness, alice)
-    superuser_query(
+    again = superuser_query(
         harness.database_url,
-        "UPDATE app.outbox SET status = 'pending', attempts = 0, processed_at = NULL WHERE event_type = "
-        "'projects.project_created'",
+        "UPDATE app.outbox SET status = 'pending', attempts = 0, processed_at = NULL "
+        "WHERE event_type = 'projects.created' RETURNING id",
     )
+    assert len(again) == 1
     drain(harness)
     assert len(receiver.requests) == 1
     assert len(deliveries(harness, alice, endpoint)) == 1

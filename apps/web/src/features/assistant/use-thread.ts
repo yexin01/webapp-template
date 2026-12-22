@@ -64,6 +64,9 @@ export function useThread(
   const [pollError, setPollError] = useState<unknown>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [earlierError, setEarlierError] = useState<unknown>(null);
+  // The read of earlier messages under way: given up when the thread is cleared, or left.
+  const earlierRead = useRef<AbortController | null>(null);
+  useEffect(() => () => earlierRead.current?.abort(), []);
 
   // The messages as they are now, for a callback that an earlier render made.
   const now = useRef<Message[]>([]);
@@ -103,15 +106,29 @@ export function useThread(
       else setPollError(error);
     }
   });
+  // Nothing is asked while the tab is hidden; whoever comes back to it sees at once where the answer stands.
+  const [turns, setTurns] = useState(0);
+  const back = useRef(false);
   useEffect(() => {
-    if (!waiting) return;
+    const turn = () => {
+      back.current = document.visibilityState !== "hidden";
+      setTurns((count) => count + 1);
+    };
+    document.addEventListener("visibilitychange", turn);
+    return () => document.removeEventListener("visibilitychange", turn);
+  }, []);
+  useEffect(() => {
+    // Taken at the return itself: a wait that begins later keeps to the usual schedule.
+    const after = back.current ? 0 : POLL_MS;
+    back.current = false;
+    if (!waiting || document.visibilityState === "hidden") return;
     const read = new AbortController();
-    const timer = setTimeout(() => void poll(read.signal), POLL_MS);
+    const timer = setTimeout(() => void poll(read.signal), after);
     return () => {
       clearTimeout(timer);
       read.abort();
     };
-  }, [waiting, polls, conversationId]);
+  }, [waiting, polls, conversationId, turns]);
 
   return {
     /** Null until the conversation is loaded. */
@@ -146,6 +163,8 @@ export function useThread(
     /** Asks the API a little later what it kept, which a stop or a lost connection does not say. */
     recheck: () => setRechecks(RECHECKS),
     clear() {
+      earlierRead.current?.abort();
+      setLoadingEarlier(false);
       now.current = [];
       setState(EMPTY);
       setRechecks(0);
@@ -156,10 +175,14 @@ export function useThread(
     earlierError,
     async loadEarlier() {
       if (!state?.earlier || conversationId === null || loadingEarlier) return;
+      const read = new AbortController();
+      earlierRead.current = read;
       setLoadingEarlier(true);
       setEarlierError(null);
       try {
-        const page = await api.listMessages(orgId, conversationId, state.earlier);
+        const page = await api.listMessages(orgId, conversationId, state.earlier, { signal: read.signal });
+        // The answer was on its way when the read was given up.
+        if (read.signal.aborted) return;
         onShown(page.items.map((message) => message.id));
         setState((current) =>
           current
@@ -167,9 +190,9 @@ export function useThread(
             : current,
         );
       } catch (error) {
-        setEarlierError(error);
+        if (!read.signal.aborted) setEarlierError(error);
       } finally {
-        setLoadingEarlier(false);
+        if (!read.signal.aborted) setLoadingEarlier(false);
       }
     },
   };

@@ -3,7 +3,9 @@ assistant is told not to trust (WEB-06, AST-04, design R6)."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
+from datetime import UTC, datetime
 from urllib.parse import unquote
 
 import pytest
@@ -13,9 +15,10 @@ from app.kernel.errors import BudgetExceededError, DomainError, NotConfiguredErr
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
-from app.modules.websearch.domain import WEB_SEARCH_RUN, WebSearch
+from app.modules.websearch.domain import WEB_SEARCH_RUN, SearchResult, WebSearch
 from app.modules.websearch.tools import FoundPages, SearchTheWeb
 from tests.conftest import Harness
+from tests.model_tool_rules import assert_result_is_kept_whole
 
 pytestmark = pytest.mark.db
 
@@ -53,6 +56,7 @@ def test_the_tool_searches_as_the_caller_and_returns_title_address_passage_and_d
     one = the_tool(harness).run(harness.context("user_alice"), SearchTheWeb(query="postgres", count=1))
     assert isinstance(one, FoundPages)
     assert len(one.results) == 1
+    assert one.left_out == 0
 
 
 @pytest.mark.parametrize(
@@ -122,3 +126,36 @@ def test_an_error_of_the_tool_does_not_hold_the_query(make_harness: Callable[...
     with pytest.raises(DomainError) as refused:
         tool.run(ctx, SearchTheWeb(query=MARKER))
     assert MARKER not in refused.value.public_message
+
+
+class LongestResults:
+    """A provider whose every result is as long as the module keeps one."""
+
+    name = "longest"
+
+    def search(self, search: WebSearch) -> tuple[SearchResult, ...]:
+        return tuple(
+            SearchResult(
+                title='"' * 300,
+                url=f"https://example.com/{number}/" + "p" * 2_000,
+                snippet="\\" * 1_000,
+                site="example.com",
+                published_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+            for number in range(search.count)
+        )
+
+
+def test_what_the_tool_returns_is_never_more_than_the_assistant_keeps(make_harness: Callable[..., Harness]) -> None:
+    """AST-04, WEB-06: ten results as long as they come are fewer results, the first ones, not a cut one, and the model
+    is told how many were left out."""
+    h = make_harness({}, search_engine=LongestResults())
+
+    written = assert_result_is_kept_whole(the_tool(h), h.context("user_alice"), {"query": "x", "count": 10})
+
+    result = json.loads(written)
+    addresses = [page["url"].split("/")[3] for page in result["results"]]
+    assert addresses == [str(number) for number in range(len(addresses))]
+    assert 1 <= len(addresses) < 10
+    assert result["left_out"] == 10 - len(addresses)
+    assert written.index('"left_out"') < written.index('"results"')

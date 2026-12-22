@@ -10,6 +10,7 @@ apart. The read's deadline holds here too.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from app.kernel.text import one_line, visible
@@ -108,7 +109,7 @@ def read_html(html: str, url: str, *, asked: str | None = None, deadline: float 
     body = next((node for node in walk(tree.root) if node.tag == "body"), tree.root)
     needs_javascript = tree.has_script and body.size < _ALMOST_NO_TEXT
     # Once more over the whole text: what hides in two pieces of it shows nothing wrong in either (app.kernel.text).
-    markdown = "" if needs_javascript else visible(writer.page(body))
+    markdown = "" if needs_javascript else visible(writer.page(body, tree.streamed))
     links = writer.links(tree.root)
     truncated = tree.truncated or writer.cut or len(markdown) > MAX_MARKDOWN
     return Document(*meta, cut_markdown(markdown, MAX_MARKDOWN), links, truncated, needs_javascript)
@@ -246,6 +247,7 @@ class _Writer:
         self._itself = itself  # the addresses of the page, as ``page_form`` gives them
         self._clock = clock
         self._written = 0
+        self._done: set[int] = set()  # the elements already written, by identity
         self._form_limit = 0
         self._linking = False
         self.cut = False  # something of the page was left unwritten
@@ -258,16 +260,27 @@ class _Writer:
 
     # -- which part of the page ------------------------------------------------------------------------------------
 
-    def page(self, body: Node) -> str:
-        """The main content of the page: its ``main``, else its one ``article``, else its densest block."""
+    def page(self, body: Node, streamed: Sequence[Node]) -> str:
+        """The main content of the page: its ``main``, else its one ``article``, else its densest block; then what was
+        streamed late and is not in it, which its script would have put where the page waited for it."""
         self._form_limit = body.size // 2
         root = self._main(body)
         blocks = self._block(root, 0, within_content=root is not body)
+        written = set(map(id, walk(root)))  # every element of what is written
+        self._done.add(id(root))  # and the tops of it, not to be written again from within a block around them
         headings = [node for node in walk(body) if node.tag == "h1"]
-        if root is not body and len(headings) == 1 and all(node is not headings[0] for node in walk(root)):
+        if root is not body and len(headings) == 1 and id(headings[0]) not in written:
             blocks = self._block(headings[0], 0, within_content=True) + blocks
-        written = "\n\n".join(blocks).replace(_CODE_EDGE * 2, " ").replace(_CODE_EDGE, "")
-        return written.replace(f"!{_LINK_MARK}", f"\\!{_LINK_MARK}").replace(_LINK_MARK, "")
+            written.update(map(id, walk(headings[0])))
+            self._done.add(id(headings[0]))
+        seen = set(map(id, walk(body))) if streamed else set()  # not inside something hidden
+        for node in streamed:  # an outer block comes before what it holds
+            if id(node) in seen and id(node) not in written:
+                blocks += self._block(node, 0, within_content=True)
+                written.update(map(id, walk(node)))
+                self._done.add(id(node))
+        text = "\n\n".join(blocks).replace(_CODE_EDGE * 2, " ").replace(_CODE_EDGE, "")
+        return text.replace(f"!{_LINK_MARK}", f"\\!{_LINK_MARK}").replace(_LINK_MARK, "")
 
     def _main(self, body: Node) -> Node:
         content = [node for node in walk(body) if node is not body]
@@ -291,7 +304,7 @@ class _Writer:
     # -- blocks ----------------------------------------------------------------------------------------------------
 
     def _skips(self, node: Node, within_content: bool) -> bool:
-        if node.hidden or _is_chrome(node, within_content):
+        if node.hidden or id(node) in self._done or _is_chrome(node, within_content):
             return True
         # A search box or a sign-up form is not text; a form around the whole page is only a wrapper.
         return node.tag == "form" and node.size <= self._form_limit and not node.holds_content

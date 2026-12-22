@@ -88,9 +88,10 @@ describe("web search panel", () => {
     expect(resultsHeading()).toHaveFocus();
     expect(box()).toHaveValue("postgres");
     const [first, second] = screen.getAllByRole("listitem");
-    const link = within(first!).getByRole("link", { name: "Postgres indexes" });
+    const link = within(first!).getByRole("link", { name: "Postgres indexes (opens in a new tab)" });
     expect(link).toHaveAttribute("href", "https://example.com/a");
     expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
+    expect(link).toHaveAttribute("target", "_blank");
     expect(first).toHaveTextContent("How a B-tree index finds a row.");
     expect(first).toHaveTextContent("example.com");
     expect(first!.querySelector("time")).toHaveAttribute("datetime", "2026-01-15T00:00:00Z");
@@ -197,7 +198,7 @@ describe("web search panel", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent("The provider is down.");
     expect(resultsHeading()).toHaveTextContent("Results for “postgres”");
-    expect(screen.getByRole("link", { name: "Postgres indexes" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Postgres indexes (opens in a new tab)" })).toBeInTheDocument();
     expect(box()).toHaveValue("mysql");
 
     api.webSearch.mockResolvedValueOnce(answer(result("https://example.com/m", { title: "MySQL" })));
@@ -309,5 +310,20 @@ describe("web search panel", () => {
     api.webSearch.mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", "req1"));
     await search("postgres");
     expect(await accessibilityFindings(container)).toEqual([]);
+  });
+});
+
+describe("words written right to left (Hebrew, Arabic)", () => {
+  it("have their own direction: the search words, a title and a snippet", async () => {
+    api.webSearch.mockResolvedValue(
+      answer(result("https://example.com/a", { title: "אינדקס", snippet: "איך מוצאים שורה." })),
+    );
+    render(<WebSearchPanel />);
+    expect(box()).toHaveAttribute("dir", "auto");
+    await search("אינדקס?");
+    const snippet = await screen.findByText("איך מוצאים שורה.");
+    expect(snippet).toHaveAttribute("dir", "auto");
+    expect(screen.getByRole("heading", { level: 3, name: /^אינדקס/ })).toHaveAttribute("dir", "auto");
+    expect(resultsHeading().querySelector("bdi")).toHaveTextContent("אינדקס?");
   });
 });

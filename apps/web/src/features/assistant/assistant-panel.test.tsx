@@ -226,7 +226,13 @@ describe("the conversations", () => {
   it("says what to set when there is no model, and takes no message", async () => {
     api.listConversations.mockResolvedValue(conversations([], { available: false }));
     await renderPanel();
-    expect(await screen.findByText(/No language model is configured/)).toHaveTextContent("LLM_MODE=mock");
+    // The words the other pages use for it, for whoever reads them: what is wrong, then who sets what.
+    const words =
+      "No language model is set up, so nothing can be asked. Whoever runs this app sets LLM_MODE to mock, or to " +
+      "sandbox or live with LLM_PROVIDER, LLM_API_KEY and LLM_MODEL.";
+    expect(
+      await screen.findByText((_, node) => node?.tagName === "P" && node.textContent === words),
+    ).toBeInTheDocument();
     expect(box()).toBeDisabled();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   });
@@ -346,8 +352,9 @@ describe("a message and its answer", () => {
     expect(others).toHaveLength(0);
     // The address is shown beside a text that hides it, and is followed only on a click.
     expect(link).toHaveAttribute("href", "https://a.example/x");
-    expect(answer).toHaveTextContent("docs (https://a.example/x)");
+    expect(answer).toHaveTextContent("docs (opens in a new tab) (https://a.example/x)");
     expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
+    expect(link).toHaveAttribute("target", "_blank");
   });
 
   it("shows the whole host beside a link's text, however long it is", async () => {
@@ -359,7 +366,7 @@ describe("a message and its answer", () => {
       completed("a1", `Sign in at [your bank](https://${host}/${"p".repeat(300)}).`),
     );
     const answer = within(thread()).getAllByRole("listitem").at(-1)!;
-    expect(answer).toHaveTextContent(`your bank (https://${host}/…)`);
+    expect(answer).toHaveTextContent(`your bank (opens in a new tab) (https://${host}/…)`);
     // What a screen reader is told names the host too.
     expect(announced()).toContain(`https://${host}/`);
   });
@@ -420,6 +427,43 @@ describe("an answer that does not end well", () => {
     // The API had kept the message: what it stored is shown, once, and it is asked no more.
     expect(within(thread()).getAllByRole("listitem")).toHaveLength(2);
     expect(api.listMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it("says who has to fix a refusal of the provider, and offers no Try again", async () => {
+    await renderPanel();
+    const run = await ask("Hello");
+    await run.refuse(new ApiError(503, "NOT_CONFIGURED", "The language model refused the request.", "req_1"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The language model refused the request. Whoever runs this app sets LLM_MODE to mock",
+    );
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(box()).toHaveValue("Hello");
+  });
+
+  it("offers no Try again for an answer the provider refused to give, now or when it is read later", async () => {
+    await renderPanel();
+    const run = await ask("Hello");
+    await run.emit(started(run), { type: "failed", code: "NOT_CONFIGURED", message: "Refused." });
+    expect(within(thread()).getByText("Refused.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("says of a stored answer that was refused who has to act", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Titled")]));
+    api.listMessages.mockResolvedValue(
+      messages([
+        said("a1", "assistant", "", { status: "failed", error_code: "NOT_CONFIGURED" }),
+        said("u1", "user", "Hello"),
+      ]),
+    );
+    await renderPanel();
+    expect(
+      await within(thread()).findByText(
+        "No language model is configured, or the provider refused the request. Whoever runs this app has to set " +
+          "that right.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("shows an answer whose stream ends with nothing as interrupted", async () => {
@@ -578,6 +622,52 @@ describe("an answer written elsewhere: the page opened again, or another tab", (
     api.listConversations.mockResolvedValue(conversations([conversation("c1", "Still going?")]));
   });
 
+  it("is not asked about while the tab is hidden, and at once when the reader comes back", async () => {
+    fakeTimers();
+    let state: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => state);
+    const turn = (next: DocumentVisibilityState) =>
+      act(async () => {
+        state = next;
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    api.listMessages.mockResolvedValue(written);
+    await renderPanel();
+    await within(thread()).findByText(/An answer is being written/);
+
+    await turn("hidden");
+    await poll();
+    await poll();
+    expect(api.listMessages).toHaveBeenCalledTimes(1);
+
+    await turn("visible");
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(api.listMessages).toHaveBeenCalledTimes(2);
+    await poll();
+    expect(api.listMessages).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps to the usual schedule for a wait that begins after the reader came back", async () => {
+    fakeTimers();
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    api.listMessages.mockResolvedValueOnce(messages([said("u0", "user", "Earlier")]));
+    await renderPanel();
+    await screen.findByText("Earlier");
+    // Away and back while nothing was waited for.
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+
+    const run = await ask("From this tab", user);
+    api.listMessages.mockResolvedValueOnce(written).mockResolvedValue(ended);
+    await run.refuse(new ApiError(409, "CONFLICT", "An answer is still being written.", null));
+    await within(thread()).findByText(/An answer is being written/);
+    // Twice so far: the load, and the read the refusal asked for. The next is POLL_MS away, not at once.
+    await act(() => vi.advanceTimersByTimeAsync(POLL_MS / 2));
+
+    expect(api.listMessages).toHaveBeenCalledTimes(2);
+    await poll();
+    expect(api.listMessages).toHaveBeenCalledTimes(3);
+  });
+
   it("is waited for: the conversation is read again until the run has ended", async () => {
     fakeTimers();
     api.listMessages.mockResolvedValueOnce(written).mockResolvedValueOnce(written).mockResolvedValue(ended);
@@ -671,13 +761,72 @@ describe("earlier messages", () => {
     await user.click(await screen.findByRole("button", { name: "Show earlier messages" }));
     await user.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Older")).toBeInTheDocument();
-    expect(api.listMessages).toHaveBeenLastCalledWith(null, "c1", "c-older");
+    expect(api.listMessages).toHaveBeenLastCalledWith(null, "c1", "c-older", {
+      signal: expect.any(AbortSignal),
+    });
     const shown = within(thread())
       .getAllByRole("listitem")
       .map((item) => item.textContent);
     expect(shown[0]).toContain("Older");
     expect(shown[1]).toContain("Newer");
     expect(screen.queryByRole("button", { name: "Show earlier messages" })).toBeNull();
+  });
+
+  /** Opens a conversation and asks for its earlier messages, which the test gives when it chooses. */
+  async function askForEarlier(id: string) {
+    api.listConversations.mockResolvedValue(conversations([conversation(id, "Long one")]));
+    const older = later<Schemas["MessagePage"]>();
+    let signal: AbortSignal | undefined;
+    api.listMessages
+      .mockResolvedValueOnce(messages([said("u2", "user", "Newer")], "c-older"))
+      .mockImplementationOnce((_org, _id, _cursor, options: { signal: AbortSignal }) => {
+        signal = options.signal;
+        return older.promise;
+      });
+    const user = userEvent.setup();
+    const view = await renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Show earlier messages" }));
+    return { older, signal: () => signal!, user, view };
+  }
+
+  it("are given up when the page is left", async () => {
+    const { signal, view } = await askForEarlier("c1");
+    expect(signal().aborted).toBe(false);
+    view.unmount();
+    expect(signal().aborted).toBe(true);
+  });
+
+  it("are given up when the conversation turns out to be deleted, and never come back", async () => {
+    const { older, signal, user } = await askForEarlier("gone");
+    const deleted = new ApiError(404, "NOT_FOUND", "Not found.", null);
+    api.listMessages.mockRejectedValue(deleted);
+    const run = await ask("Still here?", user);
+    await run.refuse(deleted);
+    await screen.findByText(/This conversation was deleted/);
+
+    expect(signal().aborted).toBe(true);
+    await act(async () => older.resolve(messages([said("u1", "user", "Older")])));
+    expect(screen.queryByText("Older")).toBeNull();
+    expect(screen.queryByText("Newer")).toBeNull();
+  });
+});
+
+describe("a part of an answer this build does not know", () => {
+  it("is skipped, and the rest of the message shows", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Newer API")]));
+    const parts = [
+      { type: "text", text: "Before." },
+      { type: "chart", rows: [] },
+      { type: "text", text: "After." },
+    ];
+    api.listMessages.mockResolvedValue(
+      messages([said("a1", "assistant", "", { parts: parts as unknown as Schemas["Message"]["parts"] })]),
+    );
+    await renderPanel();
+    expect(await within(thread()).findByText("Before.")).toBeInTheDocument();
+    expect(within(thread()).getByText("After.")).toBeInTheDocument();
+    expect(within(thread()).queryByText("Addresses it returned")).toBeNull();
+    expect(thread().querySelector("details")).toBeNull();
   });
 });
 
@@ -1280,5 +1429,139 @@ describe("a code block", () => {
     const rule = /\.code\s*\{([^}]*)\}/.exec(css)![1];
     expect(rule).toMatch(/white-space:\s*pre-wrap;/);
     expect(rule).toMatch(/overflow-wrap:\s*anywhere;/);
+  });
+});
+
+// Below 44rem the two columns are one, and the chat stands under the list (assistant.module.css).
+describe("choosing a conversation", () => {
+  const scrolled = vi.fn();
+  const screenIsNarrow = (narrow: boolean) =>
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: narrow && query === "(max-width: 44rem)",
+    }));
+  const chosen = (name: string) => screen.getByRole("button", { name });
+  /** What was brought into view, as far as it holds the conversation. */
+  const inView = () => scrolled.mock.contexts.at(-1) as HTMLElement;
+
+  beforeEach(() => {
+    scrolled.mockReset();
+    Element.prototype.scrollIntoView = scrolled;
+    api.listConversations.mockResolvedValue(
+      conversations([conversation("c1", "One"), conversation("c2", "Two")]),
+    );
+  });
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    vi.unstubAllGlobals();
+  });
+
+  it("brings the chat into view on a narrow screen, again once its messages are there", async () => {
+    screenIsNarrow(true);
+    await renderPanel();
+    // The conversation that is open at first was chosen by nobody: the page stays where it is.
+    expect(scrolled).not.toHaveBeenCalled();
+
+    let arrive: (page: Schemas["MessagePage"]) => void = () => {};
+    api.listMessages.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
+    await userEvent.click(chosen("Two"));
+    expect(scrolled).toHaveBeenLastCalledWith({ block: "start" });
+    const before = scrolled.mock.calls.length;
+    await act(async () => arrive(messages([said("u2", "user", "Second")])));
+    expect(scrolled.mock.calls.length).toBeGreaterThan(before);
+    expect(inView()).toContainElement(thread());
+    // A tap leaves the focus: moving it to the box would raise the on-screen keyboard.
+    expect(chosen("Two")).toHaveFocus();
+  });
+
+  it("goes to the message box, once the conversation is there, when chosen with the keyboard", async () => {
+    screenIsNarrow(false);
+    await renderPanel();
+    let arrive: (page: Schemas["MessagePage"]) => void = () => {};
+    api.listMessages.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
+    chosen("Two").focus();
+    await userEvent.keyboard("{Enter}");
+    expect(chosen("Two")).toHaveFocus();
+    await act(async () => arrive(messages([])));
+    expect(box()).toHaveFocus();
+
+    chosen("New conversation").focus();
+    await userEvent.keyboard("{Enter}");
+    expect(box()).toHaveFocus();
+  });
+
+  it("changes nothing for a mouse on a wide screen", async () => {
+    screenIsNarrow(false);
+    await renderPanel();
+    await userEvent.click(chosen("Two"));
+    await screen.findByRole("region", { name: "Conversation" });
+    expect(chosen("Two")).toHaveFocus();
+    await userEvent.click(chosen("New conversation"));
+    expect(chosen("New conversation")).toHaveFocus();
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+
+  it.each(["One", "New conversation"])(
+    "brings the chat into view although what is chosen is already open: %s",
+    async (name) => {
+      screenIsNarrow(true);
+      await renderPanel();
+      await userEvent.click(chosen(name));
+      const once = scrolled.mock.calls.length;
+      await userEvent.click(chosen(name));
+      expect(scrolled.mock.calls.length).toBeGreaterThan(once);
+    },
+  );
+
+  it("moves nothing when the open conversation is deleted", async () => {
+    screenIsNarrow(true);
+    await renderPanel();
+    await userEvent.click(chosen("Two"));
+    await screen.findByRole("region", { name: "Conversation" });
+    scrolled.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Delete Two" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Two" })).toBeNull());
+    await screen.findByRole("region", { name: "Conversation" });
+    expect(scrolled).not.toHaveBeenCalled();
+    expect(box()).not.toHaveFocus();
+  });
+
+  it("gives the list a height of its own where the chat stands under it", () => {
+    const css = readFileSync(path.join(import.meta.dirname, "assistant.module.css"), "utf8");
+    const narrow = /@media \(max-width: 44rem\) \{([\s\S]*?\n)\}/.exec(css)![1];
+    expect(narrow).toMatch(/\.sidebar ul\s*\{[^}]*max-height:\s*40vh;[^}]*overflow-y:\s*auto;/);
+  });
+});
+
+describe("words written right to left (Hebrew, Arabic)", () => {
+  it("have their own direction: titles, messages, answers, links and the box", async () => {
+    const answer =
+      "תשובה\n\n- אחת `npm`\n- שתיים\n\n1. [כאן](https://example.com/a)\n2. שם\n\n- 2026\n- שלישי\n- רביעי";
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "שלום")]));
+    api.listMessages.mockResolvedValue(
+      messages([said("a1", "assistant", answer), said("u1", "user", "שאלה")]),
+    );
+    await renderPanel();
+
+    expect(await within(thread()).findByText("שאלה")).toHaveAttribute("dir", "auto");
+    expect(within(thread()).getByText("תשובה")).toHaveAttribute("dir", "auto");
+    expect(screen.getByRole("button", { name: "שלום" })).toHaveAttribute("dir", "auto");
+    expect(box()).toHaveAttribute("dir", "auto");
+
+    // A list takes its direction from its first item, which therefore has none of its own: a browser does not
+    // count the text of a descendant that has one.
+    const [first, second] = within(within(thread()).getByText("שתיים").closest("ul")!).getAllByRole(
+      "listitem",
+    );
+    expect(first!.parentElement).toHaveAttribute("dir", "auto");
+    expect(first).not.toHaveAttribute("dir");
+    expect(second).toHaveAttribute("dir", "auto");
+    expect(within(thread()).getByText("שם").closest("ol")).toHaveAttribute("dir", "auto");
+    // An item without words has no direction to take: it goes with its list, and does not set it.
+    expect(within(thread()).getByText("2026").closest("li")).not.toHaveAttribute("dir");
+    expect(within(thread()).getByText("שלישי").closest("li")).not.toHaveAttribute("dir");
+    expect(within(thread()).getByText("רביעי").closest("li")).toHaveAttribute("dir", "auto");
+    // Code and addresses read left to right inside any sentence.
+    expect(within(thread()).getByText("npm")).toHaveAttribute("dir", "ltr");
+    expect(within(thread()).getByText("(https://example.com/a)")).toHaveAttribute("dir", "ltr");
   });
 });

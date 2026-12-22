@@ -179,7 +179,8 @@ const WHY: Record<string, string> = {
   BUDGET_EXCEEDED: "The budget for the model is used up. Try again later.",
   CONTEXT_TOO_LONG: "The conversation is too long for the model. Start a new one.",
   DEPENDENCY_UNAVAILABLE: "The model did not answer. Try again.",
-  NOT_CONFIGURED: "No language model is configured, or the provider refused the request.",
+  NOT_CONFIGURED:
+    "No language model is configured, or the provider refused the request. Whoever runs this app has to set that right.",
 };
 
 export const whyNotWhole = (code: string | null) =>

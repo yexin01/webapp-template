@@ -46,6 +46,24 @@ def test_the_settings_refuse_an_unusable_files_configuration(settings: dict[str,
     assert SECRET not in str(excinfo.value)
 
 
+@pytest.mark.parametrize("value", ["two words", "line\nbreak", "tab\there", "clé-0123"])
+@pytest.mark.parametrize(
+    ("setting", "message"),
+    [
+        ("files_s3_access_key_id", "FILES_S3_ACCESS_KEY_ID must be an access key ID"),
+        ("files_s3_secret_access_key", "FILES_S3_SECRET_ACCESS_KEY must be printable ASCII"),
+    ],
+)
+def test_a_key_that_no_call_could_be_signed_with_is_refused_without_echoing_it(
+    setting: str, message: str, value: str
+) -> None:
+    """The ID goes into a header and a pasted line break makes every signature wrong: both are said at startup."""
+    with pytest.raises(ConfigError) as refused:
+        make_settings(files_mode="sandbox", **{**S3, setting: value})
+    assert message in str(refused.value)
+    assert value not in str(refused.value)
+
+
 def test_mock_and_disabled_need_nothing_and_sandbox_takes_a_store() -> None:
     assert make_settings().files_mode.value == "mock"
     assert make_settings(files_mode="disabled").files_mode.value == "disabled"

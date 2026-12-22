@@ -1909,6 +1909,11 @@ export interface components {
         };
         /** FilePage */
         FilePage: {
+            /**
+             * Available
+             * @description Whether a file store is configured: without one, no file is uploaded or downloaded.
+             */
+            available: boolean;
             can: components["schemas"]["FileCapabilities"];
             /** Items */
             items: components["schemas"]["FileOut"][];

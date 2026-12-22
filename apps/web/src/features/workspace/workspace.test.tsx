@@ -124,6 +124,13 @@ describe("workspace", () => {
   });
   // pack:llm:end
 
+  it("keeps an organization's name written right to left apart from the page's own direction", async () => {
+    clerk.organization = { id: "org_1", name: "חברה." };
+    render(<Workspace />);
+    const heading = await screen.findByRole("heading", { level: 1, name: "חברה." });
+    expect(heading.querySelector("bdi")).toHaveTextContent("חברה.");
+  });
+
   it.each([
     ["an administrator the API does not let delete", "org:admin", { create: true, delete: false }, false],
     ["a member the API lets delete", "org:member", { create: true, delete: true }, true],

@@ -64,6 +64,20 @@ const hex = randomBytes(3).toString("hex");
 const prefix = `zz${hex}`;
 const Prefix = `Zz${hex}`;
 const fresh = (suffix) => `${prefix}_${suffix}`;
+// The six random characters as capitals, for entity names.
+const capitals = [...hex].map((d) => "ABCDEFGHIJKLMNOP"[parseInt(d, 16)]).join("");
+// The most characters an entity may have in snake_case, where each capital after the first adds a "_". Without a limit
+// of its own, that is what 41 capitals make.
+let snakeMax = 81;
+// pack:outgoing-webhooks:start
+// The module's public event, "<entity>.created", has to fit an event's name.
+const eventRules = readFileSync(path.join(repo, "apps/api/app/kernel/public_events.py"), "utf8");
+const eventMax = Number(/^MAX_NAME_LENGTH = (\d+)$/m.exec(eventRules)[1]);
+snakeMax = eventMax - ".created".length;
+// An entity that fills that length with as few characters as can, being all capitals after "Za" but for the last where
+// the number is odd. One letter more is too many.
+const PACKED_ENTITY = `Za${capitals}${"Q".repeat(Math.floor((snakeMax - 2) / 2) - capitals.length)}${"q".repeat(snakeMax % 2)}`;
+// pack:outgoing-webhooks:end
 
 const dir = copyRepo("new-module-");
 try {
@@ -164,6 +178,15 @@ try {
     refusals.push([[fresh("items"), "--entity", "Response"], /"Response" would shadow a name the generated module uses/]);
   }
   if (!defined("Org")) refusals.push([[fresh("accounts"), "--entity", "Org"], /"org_id" would duplicate a field/]);
+  // pack:outgoing-webhooks:start
+  // An entity one letter too long for the event it names, and the longest that fits.
+  refusals.push([
+    [fresh("long_events"), "--entity", `${PACKED_ENTITY}q`],
+    new RegExp(`is too long: the event .* has ${eventMax + 1} characters, and an event's name may have ${eventMax}`),
+  ]);
+  const fits = gen([fresh("long_events"), "--entity", PACKED_ENTITY, "--dry-run"]);
+  check(fits.status === 0, `an entity whose event has ${eventMax} characters was refused:\n${fits.stderr}`);
+  // pack:outgoing-webhooks:end
   // A file git would ignore.
   mkdirSync(path.join(dir, ".git/info"), { recursive: true });
   appendFileSync(path.join(dir, ".git/info/exclude"), `/apps/web/src/features/${prefix}-hidden-items/\n`);
@@ -301,9 +324,10 @@ try {
     (letter) => !isModule(letter) && gen([letter, "--entity", `${Prefix}Letter`, "--dry-run"]).status === 0,
   );
   check(SHORT, "no one-letter module name is available");
-  // The longest name and entity: 30 characters, and 41 with the most capitals (the longest snake_case form).
+  // The longest name and entity: 30 characters, and 41 with as many capitals as the snake_case form has room for.
   const LONG = `${prefix}_${"x".repeat(30 - prefix.length - "__items".length)}_items`;
-  const LONG_ENTITY = `Za${[...hex].map((d) => "ABCDEFGHIJKLMNOP"[parseInt(d, 16)]).join("")}${"Q".repeat(33)}`;
+  const more = Math.min(33, snakeMax - 40 - 1 - capitals.length); // capitals beside "Z" and the random ones
+  const LONG_ENTITY = `Za${capitals}${"Q".repeat(more)}${"q".repeat(33 - more)}`;
   const modules = [
     [MAIN, []],
     [SHORT, ["--entity", `${Prefix}Letter`]],

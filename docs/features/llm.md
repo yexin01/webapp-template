@@ -215,7 +215,7 @@ import { UsagePanel } from "@/features/llm";
 <UsagePanel refresh={answers.length} />;
 ```
 
-It shows "12,400 of 500,000 tokens used today", a bar, when the count starts again in the reader's own time zone, and a warning once the day is used up. It reads when it appears, and again whenever `refresh` changes (leave it out on a page that makes no calls): while it reads it keeps the figure it had, so nothing moves, and the new one is announced politely to a screen reader. A read asked for with Try again says, on the page and to a screen reader, that it is reading. It brings its own loading and error states.
+It shows "12,400 of 500,000 tokens used today", a bar, when the count starts again in the reader's own time zone, and a warning once the day is used up. It reads when it appears, again whenever `refresh` changes (leave it out on a page that makes no calls), and once the day it shows has ended (at that time, or when a hidden tab is shown after it): while it reads it keeps the figure it had, so nothing moves, and the new one is announced politely to a screen reader. A read asked for with Try again says, on the page and to a screen reader, that it is reading. It brings its own loading and error states.
 
 `/assistant` shows it below the conversation. <!-- pack:assistant -->
 `/knowledge` shows it after the documents. <!-- pack:rag -->
@@ -342,6 +342,9 @@ def build_llm(
     if mock:
         chat, vectors, provider = MockChatModel(), MockEmbeddingModel(), MockLLMProvider()
     else:
+        needed = dict(api_key=api_key, model=model, embedding_key=embedding_key, embedding_model=embedding_model)
+        if missing := [name for name, value in needed.items() if not value]:
+            raise ValueError(f"missing: {', '.join(missing)}")
         chat = AnthropicProvider(api_key=api_key, model=model, base_url=base_url, timeout_seconds=30)
         vectors = OpenAIEmbeddings(
             api_key=embedding_key, model=embedding_model, base_url=embedding_base_url, timeout_seconds=30
@@ -401,7 +404,7 @@ Around the files, do what the index lists under [What the template does around e
 - **What is counted** is what the provider reports. Where it says nothing, about three characters are a token. A call that ends without its answer (a stream its reader closes, a timeout, a lost connection) counts as input what the provider had reported, or the estimate of what was sent when that is more, and as output the most of: what had been reported, what was written, and what the time it ran allows (100 tokens a second, at most `max_output_tokens`). A model that thinks before it writes is billed even when nothing has arrived. Anthropic and Gemini say what a stream has used while it is written, as does a server that puts `usage` into a chunk before its last; OpenAI says it only at the end, so its broken streams are counted by the estimate.
 - **Which failures count.** Those of a call that may have run: the ones above, an answer or stream that says it failed (with what it says was used), and a `502`, `504` or `520` to `524`, by which something in between says that it lost the answer of a request it had passed on. A `500`, `503` or `529` is the provider's own word that it failed or did not start, and nothing is counted, as for a request it refuses (a wrong one, a rate limit, a used-up quota). A stream may also end in such a refusal: with no word of the answer passed on and no figure of usage said by then it counts nothing, and with either it is counted as a broken stream is. A batch of embeddings with one attempt lost is counted once, whatever the later attempts say.
 - **A vector** is asked at 1,024 numbers where the provider takes a size; a shorter one is filled with zeros, a longer one refused with a message that names the model; then each is scaled to length 1. Texts go in batches: OpenAI 256 texts and 150,000 characters, Gemini 100 and 1,000,000, Mistral 64 and 16,000, a compatible server 32 and 500,000. A batch holds fewer texts where an answer for that many could not be read, which a larger `EMBEDDING_DIMENSIONS` brings about (at 1,536, OpenAI takes 217). A server that numbers none of the vectors of an answer is taken to answer in the order asked.
-- **Keep each text under about 8,000 characters**, whatever the provider. Most refuse a text that is too long, but Ollama cuts it without a word, and Gemini may: what was cut off is then in no vector and never found by a search.
+- **Keep each text under about 8,000 characters**, whatever the provider. Most refuse a text that is too long, but Ollama cuts it without a word, and Gemini may (it is asked not to; where its API says it does not take that, it is asked without it from then on): what was cut off is then in no vector and never found by a search.
 - **The job** `prune-llm-usage` (04:45 UTC daily) deletes counts older than 400 days. By hand: `cd apps/api && uv run python -m app.cli job prune-llm-usage`.
 - **A deleted account.** The counts go with the user's row. When Clerk deletes an account the template keeps that row and marks it, so the counts stay until they are 400 days old, unless your deletion policy removes them ([data inventory](../data-inventory.md#adopter-decision-checklist)).
 
@@ -449,6 +452,7 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 ## Limits and cost
 
 - **The budgets count tokens, not money**: prices differ by model, and cached input is counted like any other. Set a spending limit at the provider too.
+- **Anthropic is asked to cache what a loop of tools sends again.** A request that lets the model call a tool carries `cache_control`, so that the next step reads the conversation so far from the cache at about a tenth of the price, where writing it costs a quarter more: a loop that ends after one step pays that quarter for nothing. An endpoint that refuses the field, as Amazon Bedrock's `bedrock-runtime` does, is asked without it from then on (`llm_parameter_dropped`). Not tried against either (`NOT RUN`).
 - **Calls under way can pass a budget by their own size**, since what they use is known only when they end: up to `LLM_MAX_CONCURRENT_CALLS` per instance, answers (each at most its input and `LLM_MAX_OUTPUT_TOKENS`) and batches of embeddings together. With several instances, each has its own places.
 - **Embeddings have no limit per user and minute.** A batch takes a place among the calls in flight, as an answer does, and the day's budget is asked before each; who may make the application embed, and how often, is for the feature that embeds (a permission, the user's rate).
 - **A count can be lost** if the process stops between the call and its record, the database fails then (`llm_usage_not_recorded`), or a caller drops a stream without closing it (`llm_stream_dropped`). An embedding sent again after a lost answer is counted once, though the provider may bill each attempt. The budgets guard the bill; they do not reconcile it.

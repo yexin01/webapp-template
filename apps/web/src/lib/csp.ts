@@ -51,8 +51,10 @@ export type CspInput = {
   clerkPublishableKey: string;
   posthogHost?: string | undefined; // pack:posthog
   sentryDsn?: string | undefined; // pack:sentry
+  // pack:files:start
   /** The file store's origin, validated by env.server.ts: where the browser sends a file's bytes. */
-  filesOrigin?: string | undefined; // pack:files
+  filesOrigin?: string | undefined;
+  // pack:files:end
   isDev: boolean;
 };
 

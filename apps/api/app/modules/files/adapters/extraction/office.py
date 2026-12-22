@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import math
 import posixpath
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import NamedTuple
 from xml.etree.ElementTree import Element
 
 from app.modules.files.adapters.extraction.common import (
@@ -29,6 +33,11 @@ _NOTE_SEPARATORS = frozenset({"separator", "continuationSeparator", "continuatio
 _MAX_TAB_GAP = 50  # a cell far to the right is this many tabs on, not thousands
 _MAX_SHARED_CHARACTERS = 4 * MAX_CHARACTERS
 _MAX_SHARED_STRINGS = 2_000_000
+_MAX_CELL_STYLES = 65_536  # Excel keeps 64,000; a cell whose style is past them is read without one
+_MAX_OWN_FORMATS = 4_096  # a workbook has a few hundred number formats of its own at the most
+_MAX_FORMAT_CODE = 255  # characters of one, as Excel allows
+_MAX_NUMBER = 400  # characters of a value that is read as a number
+_NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
 
 
 def _children(element: Element, name: str) -> Iterator[Element]:
@@ -212,6 +221,150 @@ def _drawing_inline(paragraph: Element) -> Iterator[str]:
 # -- Excel ---------------------------------------------------------------------------------------------------------
 
 
+class _Format(NamedTuple):
+    """How a sheet shows the numbers of a cell, when not as they are."""
+
+    kind: str  # "date", "time", "datetime", "elapsed" (hours that go past a day) or "percent"
+    seconds: bool = False  # whether the seconds are shown
+
+
+# The formats that have a number and no code in the file, of every language version (ECMA-376 §18.8.30).
+_BUILT_IN = {
+    **dict.fromkeys((9, 10), _Format("percent")),
+    **dict.fromkeys(
+        (14, 15, 16, 17, 27, 28, 29, 30, 31, 34, 35, 36, 50, 51, 52, 53, 54, 55, 56, 57, 58), _Format("date")
+    ),
+    **dict.fromkeys((18, 20, 32, 33), _Format("time")),
+    **dict.fromkeys((19, 21, 45, 47), _Format("time", seconds=True)),
+    22: _Format("datetime"),
+    46: _Format("elapsed", seconds=True),
+}
+_LITERAL = re.compile(r'"[^"]*"|\\.|[_*].', re.DOTALL)  # what a format shows as it is, or leaves room for
+_ELAPSED = re.compile(r"\[(?:h+|m+|s+)\]")
+_BRACKETED = re.compile(r"\[[^\[\]]*\]")  # a colour, a condition, a currency or a language
+
+
+def _format_of(code: str) -> _Format | None:
+    """What a number format of the workbook's own shows: by the letters that stand for a date or a time, and ``%``."""
+    shown = _LITERAL.sub("", code).lower()
+    if "%" in _BRACKETED.sub("", shown):
+        return _Format("percent")
+    first = shown.partition(";")[0]  # the section for a positive number
+    elapsed = _ELAPSED.search(first) is not None
+    letters = set(_BRACKETED.sub("", first))
+    seconds = "s" in first
+    if elapsed:
+        return _Format("elapsed", seconds)
+    day, hour = bool(letters & {"y", "d"}), bool(letters & {"h", "s"})
+    if day and hour:
+        return _Format("datetime", seconds)
+    if hour:
+        return _Format("time", seconds)
+    return _Format("date") if day or "m" in letters else None
+
+
+def _whole_number(value: str) -> int | None:
+    return int(value) if value.isascii() and value.isdigit() and len(value) <= 9 else None
+
+
+def _cell_formats(archive: Archive) -> list[_Format | None]:
+    """For each cell style of the workbook, in the order a cell's ``s`` counts them, how it shows a number. A workbook
+    without styles, or whose styles cannot be read, has none."""
+    if "xl/styles.xml" not in archive.names:
+        return []
+    own: dict[int, str] = {}
+    styles: list[int] = []
+    section = ""  # of the two that are read: the workbook's own formats, and the styles of its cells
+
+    def start(name: str, attributes: dict[str, str]) -> None:
+        nonlocal section
+        tag = local(name)
+        if tag in ("numFmts", "cellXfs"):
+            section = tag
+        elif tag == "numFmt" and section == "numFmts" and len(own) < _MAX_OWN_FORMATS:
+            number, code = _whole_number(attributes.get("numFmtId", "")), attributes.get("formatCode", "")
+            if number is not None and len(code) <= _MAX_FORMAT_CODE:
+                own[number] = code
+        elif tag == "xf" and section == "cellXfs" and len(styles) < _MAX_CELL_STYLES:
+            styles.append(_whole_number(attributes.get("numFmtId", "0")) or 0)
+
+    def end(name: str) -> None:
+        nonlocal section
+        if local(name) == section:
+            section = ""
+
+    parser = xml_parser()
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    try:
+        feed(parser, archive.chunks("xl/styles.xml"))
+    except UnreadableError as error:
+        if error.code is not FileCode.DAMAGED:  # a bound passed, or what no document holds: as for every part
+            raise
+        return []
+    formats = _BUILT_IN | {number: _format_of(code) for number, code in own.items()}
+    return [formats.get(number) for number in styles]
+
+
+def _counts_from_1904(workbook: Element) -> bool:
+    return any(
+        local(e.tag) == "workbookPr" and (attribute(e, "date1904") or "").lower() in ("1", "true") for e in workbook
+    )
+
+
+def _plain(value: float) -> str:
+    return repr(value).removesuffix(".0")
+
+
+def _shown(value: str, shows: _Format | None, date1904: bool) -> str:
+    """A number as its sheet shows it, as far as that says what it is: a decimal to the 15 digits Excel keeps rather
+    than as binary writes it, a date, a time, a percentage. What is no number, and a number the format cannot show,
+    stays."""
+    if _NUMBER.fullmatch(value) is None:
+        return value
+    number = float(f"{float(value):.15g}")  # what a formula leaves past them is noise: 1072.1100000000001 is 1072.11
+    if not math.isfinite(number):
+        return value
+    if shows is not None:
+        if shows.kind == "percent":
+            return f"{_plain(float(Decimal(repr(number)) * 100))}%"
+        if (moment := _moment(number, shows, date1904)) is not None:
+            return moment
+    # A whole number is written out already, however long it is.
+    return value if value.lstrip("+-").isdigit() else _plain(number)
+
+
+def _moment(number: float, shows: _Format, date1904: bool) -> str | None:
+    """The date or time that ``number`` counts in days, or None when it is none."""
+    if not 0 <= number < 3_000_000:  # past the year 9999, in either calendar
+        return None
+    days, rest = divmod(round(number * 86_400_000), 86_400_000)  # to the millisecond: 23:59:59.999 is this day's
+    hours, rest = divmod(rest // 1_000, 3_600)
+    minutes, seconds = divmod(rest, 60)
+    if shows.kind == "elapsed":
+        hours += days * 24
+    clock = f"{hours:02d}:{minutes:02d}" + (f":{seconds:02d}" if shows.seconds and seconds else "")
+    if shows.kind in ("time", "elapsed"):
+        return clock
+    day = _day(days, date1904)
+    if day is None:
+        return None
+    return f"{day} {clock}" if shows.kind == "datetime" else day
+
+
+def _day(days: int, date1904: bool) -> str | None:
+    """The date of the day ``days`` in the calendar of the workbook. That of 1900 begins with day 1 and has a 29
+    February 1900, which never was (a mistake Excel keeps for Lotus 1-2-3)."""
+    if not date1904 and days < 61:
+        if days == 60:
+            return "1900-02-29"
+        return (date(1899, 12, 31) + timedelta(days)).isoformat() if days else None
+    first = date(1904, 1, 1) if date1904 else date(1899, 12, 30)
+    if days > (date.max - first).days:
+        return None
+    return (first + timedelta(days)).isoformat()
+
+
 def read_xlsx(archive: Archive, parts: Parts) -> None:
     """A part per sheet, its rows as tab-separated text. Sheets are streamed, so empty rows cost little."""
     workbook = _part_xml(archive, "xl/workbook.xml")
@@ -220,11 +373,12 @@ def read_xlsx(archive: Archive, parts: Parts) -> None:
     if len(sheets) > MAX_PAGES:
         raise UnreadableError(FileCode.TOO_LARGE)
     strings = _shared_strings(archive)
+    formats, date1904 = _cell_formats(archive), _counts_from_1904(workbook)
     for sheet in sheets:
         target = targets.get(_relationship_id(sheet) or "")
         if target is None:
             raise UnreadableError(FileCode.DAMAGED)
-        reader = _Sheet(strings, parts.remaining)
+        reader = _Sheet(strings, parts.remaining, formats, date1904)
         parser = xml_parser()
         parser.StartElementHandler = reader.start
         parser.EndElementHandler = reader.end
@@ -295,9 +449,13 @@ class _Sheet:
     whether or not its row is ever closed, so that cells that all name one long shared string can neither build
     gigabytes nor cost more than the budget to look at."""
 
-    def __init__(self, strings: list[str], budget: int) -> None:
+    def __init__(
+        self, strings: list[str], budget: int, formats: Sequence[_Format | None] = (), date1904: bool = False
+    ) -> None:
         self.lines: list[str] = []
         self._strings = strings
+        self._formats, self._date1904 = formats, date1904
+        self._shows: _Format | None = None  # how the cell being read shows a number
         self._budget = budget
         self._cells: list[tuple[int, str]] = []
         self._column = -1
@@ -315,6 +473,8 @@ class _Sheet:
             column = _column(attributes.get("r", ""))
             self._column = self._column + 1 if column is None else column
             self._kind = attributes.get("t", "n")
+            style = _whole_number(attributes.get("s", ""))
+            self._shows = self._formats[style] if style is not None and style < len(self._formats) else None
             self._value, self._pending = [], 0
         elif tag == "rPh":
             self._phonetic += 1
@@ -348,6 +508,8 @@ class _Sheet:
             value = self._strings[index]
         elif self._kind == "b" and value:
             value = "TRUE" if value == "1" else "FALSE"
+        elif self._kind == "n" and len(value) <= _MAX_NUMBER:
+            value = _shown(value, self._shows, self._date1904)
         self._spend(len(value))  # before the value is looked at: the look costs as much as the value is long
         value = value.replace("\t", " ").replace("\n", " ").replace("\r", " ")
         if value:

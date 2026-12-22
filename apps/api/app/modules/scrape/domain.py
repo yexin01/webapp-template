@@ -9,7 +9,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from app.kernel.authorization import ALL_ROLES, Permission
-from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
+from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, InvalidRequestError
 from app.kernel.web_address import web_address
 
 # A page read spends the caller's and everyone's allowance, so it is a permission of its own (SCR-05).
@@ -100,6 +100,11 @@ def _runs(line: str, room: int) -> tuple[dict[int, list[int]], set[int]]:
     return within, beyond
 
 
+class OwnDayUsedUpError(BudgetExceededError):
+    """The caller's own pages of the day are used up, and others still have theirs. A job that reads for many people
+    goes on with the next one; everyone's day used up is a plain ``BudgetExceededError``, which ends such a run."""
+
+
 class NoPageError(InvalidRequestError):
     """The site answered, and there is no page of it to read."""
 
@@ -114,6 +119,13 @@ class SiteFailedError(DependencyUnavailableError):
     def __init__(self, message: str, site_status: int | None) -> None:
         super().__init__(message)
         self.site_status = site_status
+
+
+class ProviderUnavailableError(DependencyUnavailableError):
+    """The provider that reads the pages cannot answer just now, which says nothing about the site.
+
+    Every other ``DependencyUnavailableError`` of a read is about the page asked for: its site cannot be reached or
+    fails, or no answer about it came within the time of one read."""
 
 
 @dataclass(frozen=True, slots=True)

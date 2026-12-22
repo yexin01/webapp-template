@@ -76,7 +76,7 @@ export function FileText({
     <section className="card" aria-labelledby={`${id}-title`}>
       <div className={styles.textHeading}>
         <h2 id={`${id}-title`} ref={heading} tabIndex={-1}>
-          Text of “{file.name}”
+          Text of “<bdi>{file.name}</bdi>”
         </h2>
         <button type="button" className="button button-small" onClick={onClose}>
           Close text
@@ -93,8 +93,14 @@ export function FileText({
           }}
           tabIndex={-1}
         >
-          {part.label && <h3 className={styles.label}>{part.label}</h3>}
-          <p className={styles.text}>{part.text}</p>
+          {part.label && (
+            <h3 className={styles.label} dir="auto">
+              {part.label}
+            </h3>
+          )}
+          <p className={styles.text} dir="auto">
+            {part.text}
+          </p>
         </div>
       ))}
       {failure && (

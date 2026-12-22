@@ -517,11 +517,11 @@ def test_a_readiness_flood_holds_one_thread_and_liveness_stays_fast(make_harness
     from app.kernel.infrastructure.db import REQUEST_THREADS, Database
     from tests.integration.test_request_admission import silent_database
 
-    inside = peak = 0
+    inside = peak = checks = 0
     lock = threading.Lock()
     checking = threading.Event()
     statuses: list[tuple[int, Any]] = []
-    slowest = 0.0
+    slowest = longest_check = 0.0
     connect_timeout = 1.0
     with silent_database() as url:
         database = Database(
@@ -531,17 +531,20 @@ def test_a_readiness_flood_holds_one_thread_and_liveness_stays_fast(make_harness
 
         @contextmanager
         def counted(role: str, context: Any) -> Iterator[Any]:
-            nonlocal inside, peak
+            nonlocal inside, peak, checks, longest_check
             with lock:
                 inside += 1
+                checks += 1
                 peak = max(peak, inside)
             checking.set()
+            started = time.monotonic()
             try:
                 with transaction(role, context) as conn:
                     yield conn
             finally:
                 with lock:
                     inside -= 1
+                    longest_check = max(longest_check, time.monotonic() - started)
 
         database.transaction = counted  # type: ignore[method-assign]
         h = make_harness(database=database)
@@ -571,8 +574,10 @@ def test_a_readiness_flood_holds_one_thread_and_liveness_stays_fast(make_harness
         health_seconds = anyio.run(main)
     assert health_seconds < 0.5, f"/health took {health_seconds:.2f} s"
     assert peak == 1, f"{peak} threads checked the database at once"
-    # Each caller waited for at most the check in progress, not for the checks of those ahead of it.
-    assert slowest < 2 * connect_timeout + 1, f"the slowest /ready took {slowest:.1f} s"
+    # Each caller waited for at most the check in progress, not for the checks of those ahead of it. A check takes the
+    # connect timeout, and longer on a busy machine, so the callers are measured against the checks.
+    assert checks <= 2, f"{checks} checks of the database for {REQUEST_THREADS + 5} callers"
+    assert slowest < 2 * longest_check + 1, f"the slowest /ready took {slowest:.1f} s, a check {longest_check:.1f} s"
     not_ready = {"status": "not_ready", "checks": {"database": "unavailable"}}
     assert statuses == [(503, not_ready)] * (REQUEST_THREADS + 5)
 

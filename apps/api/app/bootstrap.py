@@ -22,7 +22,7 @@ from starlette.middleware import Middleware
 
 import app.modules as module_packages
 from app.kernel.application.job_guard import JobGuard
-from app.kernel.application.outbox import OutboxDispatcher, note_recorded_event
+from app.kernel.application.outbox import OutboxDispatcher, note_recorded_event, recorded_events
 from app.kernel.application.probes import DatabaseProbe
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.authorization import Access, Permission
@@ -587,4 +587,11 @@ def _error_reporter(settings: Settings) -> ErrorReporter:
 
 
 def _drain(outbox: OutboxDispatcher) -> Callable[[], dict[str, int]]:
-    return lambda: outbox.drain(time_budget_seconds=TIME_BUDGET_SECONDS).summary()
+    def drain() -> dict[str, int]:
+        # What the handlers record is the drain's to take (it is due at once), and what it leaves when its time is up
+        # waits like any other event. Recorded for the job's request, it would have a pass after the response, with a
+        # budget of its own on top of the drain's, and the two together could outlast the function.
+        with recorded_events():
+            return outbox.drain(time_budget_seconds=TIME_BUDGET_SECONDS).summary()
+
+    return drain

@@ -10,10 +10,10 @@ from app.kernel.errors import ForbiddenError
 from app.kernel.model_tools import ModelTool, model_tool_problems
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
-from app.modules.outgoing_webhooks.domain import WEBHOOK_MANAGE
+from app.modules.outgoing_webhooks.domain import MAX_ENDPOINTS, WEBHOOK_MANAGE
 from app.modules.outgoing_webhooks.tools import WebhookEndpointArguments
 from tests.conftest import Harness, superuser_query
-from tests.model_tool_rules import assert_never_repeats_arguments
+from tests.model_tool_rules import assert_never_repeats_arguments, assert_result_is_kept_whole
 
 pytestmark = pytest.mark.db
 
@@ -89,3 +89,16 @@ def test_what_it_returns_repeats_no_argument(harness: Harness) -> None:
     register(harness, "user_alice", URL)
 
     assert_never_repeats_arguments(the_tool(harness), harness.context("user_alice"))
+
+
+def test_what_it_returns_is_never_more_than_the_assistant_keeps(harness: Harness) -> None:
+    """AST-04: as many endpoints as a workspace may have, with long host names and every event there is."""
+    headers = harness.login("user_alice")
+    offered = harness.client.get("/api/v1/webhook-endpoints", headers=headers).json()["events"]
+    events = [event["name"] for event in offered]
+    for number in range(MAX_ENDPOINTS):
+        host = ".".join([f"{number}" + "h" * 60, "h" * 63, "h" * 63, "h" * 40, "example.com"])
+        body = {"url": f"https://{host}/hooks", "events": events}
+        assert harness.client.post("/api/v1/webhook-endpoints", json=body, headers=headers).status_code == 201
+
+    assert_result_is_kept_whole(the_tool(harness), harness.context("user_alice"))

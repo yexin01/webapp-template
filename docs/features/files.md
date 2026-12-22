@@ -6,9 +6,10 @@ Upload files from a page or from your own code, straight to an S3-compatible sto
 
 ## What it does
 
-- A page, `/files`, in the Tools menu: choose or drop files, watch each upload with a progress bar (cancel, retry, retry all), see every file with its size and state, read its text, download it, delete it.
+- A page, `/files`, in the Tools menu: choose or drop files, watch each upload with a progress bar (cancel, retry, retry all), see every file with its size and state, read its text, download it, delete it. With `FILES_MODE=disabled` the page says what to set in place of the upload area, offers no download, and keeps what is stored listed.
 - An upload in three steps (declare, send the bytes to the store, complete) under `POST /api/v1/files`, and the same under `/api/v1/orgs/{org_id}/files` in an organization.
 - Text from PDF, Word, PowerPoint, Excel, HTML, text, CSV and JSON files, in labelled parts (pages, sheets, slides, sections).
+- A spreadsheet's cells read as their sheet shows them: a decimal to the 15 digits Excel keeps (`19.99`, not `19.989999999999998`; a formula's total `1072.11`, not `1072.1100000000001`), and a date, a time or a percentage by the cell's style (`2026-12-31`, `14:30`, `2.5%`), in either of Excel's calendars.
 - `FileService` and the events `files.file_ready`, `files.file_failed` and `files.file_deleted` for your own modules.
 - A file that cannot be read (`unsupported` or `failed`) tells the person who uploaded it: a notice of the kind `files.file_failed`, "A file could not be read", with the name and the reason in the page's words, that links to `/files`. A file that is read tells nobody: it takes seconds, and its page shows it. The notice goes through the kernel's `Notifier` port (`app/kernel/notices.py`), so an app that stores no notices tells nobody.
 - The tools `list_files` and `read_file` for the assistant's model. <!-- pack:assistant -->
@@ -22,7 +23,7 @@ A file belongs to a user or to an organization, and the database enforces it (ro
 
 | Variable | Default | What it is |
 |---|---|---|
-| `FILES_MODE` | `mock` | `mock` keeps files in a folder on this machine and calls nothing. `sandbox` and `live` use your store: `mock` and `sandbox` are refused in production, `live` outside it. `disabled`: uploading and downloading answer `503`; files already read can still be listed, read and deleted |
+| `FILES_MODE` | `mock` | `mock` keeps files in a folder on this machine and calls nothing. `sandbox` and `live` use your store: `mock` and `sandbox` are refused in production, `live` outside it. `disabled`: uploading and downloading answer `503`; files already read can still be listed, read and deleted, and the list says `available: false`; an upload still to be read waits, and is read if files are on again within a week |
 | `FILES_S3_ENDPOINT` | | `sandbox` and `live`: the store's address without the bucket. `https`, except on this machine |
 | `FILES_S3_REGION` | `auto` | The store's region (`auto` for R2) |
 | `FILES_S3_BUCKET` | | A private bucket |
@@ -39,7 +40,7 @@ A file belongs to a user or to an organization, and the database enforces it (ro
 
 `mock` needs no account at a provider: run `pnpm dev`, open `/files` and upload. The mock's signed addresses point at the API's own origin (through the web app's `/api/v1/…` rewrite), so no store origin is needed.
 
-**In an app as shipped, run the job `drain-outbox` every minute** (or every few minutes) if your plan allows it. Reading a file, and deleting a deleted one's object, are slow events of the outbox ([which events wait for which](../operations.md#outbox)): after a response they run when one of the four places for slow events on that instance is free. One left over is taken by a run that is going, by a later request that records an event, or by the job, which takes slow events after every other. Until then the file stays `processing`, as it does when a reading failed and waits for its retry. As shipped the job runs once a day, so a file can stay "Reading its text" for a day ([Scheduled jobs](../operations.md#scheduled-jobs)). On a laptop: `cd apps/api && uv run python -m app.cli job drain-outbox`.
+**In an app as shipped, run the job `drain-outbox` every minute** (or every few minutes) if your plan allows it. Reading a file, and deleting a deleted one's object, are slow events of the outbox ([which events wait for which](../operations.md#outbox)): after a response they run when one of the four places for slow events on that instance is free. One left over is taken by a run that is going, by a later request that records an event, or by the job, which takes slow events after every other. Until then the file stays `processing`, as it does when a reading failed and waits for its retry. As shipped the job runs once a day, so a file can stay like that for a day; from ten minutes after it was added, its row says that reading is taking longer than usual, that it is tried again by itself and that nothing has to be done ([Scheduled jobs](../operations.md#scheduled-jobs)). On a laptop: `cd apps/api && uv run python -m app.cli job drain-outbox`.
 
 ### Set up a store
 
@@ -140,7 +141,7 @@ Send the bytes to `upload.url` with `upload.method` and exactly `upload.headers`
 POST /api/v1/files/{id}/complete
 ```
 
-The answer is the file (`200`), now `processing`. Read it again until it is `ready`, `unsupported` or `failed`. The rest: `GET /files` (newest first, `limit`, `cursor`, with `can.create` and `can.delete`), `GET /files/{id}`, `GET /files/{id}/text` (parts of a ready file, `cursor`, `limit`), `POST /files/{id}/download` (answers `{url, expires_at}`), `DELETE /files/{id}`.
+The answer is the file (`200`), now `processing`. Read it again until it is `ready`, `unsupported` or `failed`. The rest: `GET /files` (newest first, `limit`, `cursor`, with `can.create`, `can.delete` and `available`, false with `FILES_MODE=disabled`), `GET /files/{id}`, `GET /files/{id}/text` (parts of a ready file, `cursor`, `limit`), `POST /files/{id}/download` (answers `{url, expires_at}`), `DELETE /files/{id}`.
 
 | Status | `code` | When |
 |---|---|---|
@@ -326,13 +327,16 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | A plain `http` endpoint of another machine | The settings stop the start, and the store given one raises `ValueError` | `unit/test_files_s3.py`: `test_the_store_sends_nothing_in_the_clear_to_another_machine` |
 | Too large a file | Refused at declaration, before a byte is sent | panel: "refuses a file that is too large before anything of it is sent"; `unit/test_files_domain.py`: `test_an_empty_or_too_large_file_is_refused` |
 | The quota, or the 50 uploads under way | The page shows the API's message for that file, and goes on with the rest | panel: "says for each file what the API refused it for"; `integration/test_files_api.py`: `test_an_owner_over_the_quota_is_refused`, `test_a_user_has_at_most_fifty_uploads_under_way` |
+| An upload refused because the session ended | The row says to sign in again, with the link there | panel: "has the way to sign in beside a file refused because the session ended" |
 | Uploads declared and never sent | They count toward the 50 only while their address takes bytes, so an expired one makes room | `integration/test_files_api.py`: `test_an_upload_whose_address_expired_is_no_longer_under_way` |
 | Files declared and deleted over and over | At most 500 declarations a user a day, so the bytes their addresses take are bounded | `integration/test_files_api.py`: `test_a_user_declares_at_most_the_days_number_of_uploads` |
 | A key on AWS without `s3:ListBucket` | The check of the store says which permission is missing, and a missing object is never taken for gone | `unit/test_files_probe.py`: `test_a_key_without_list_bucket_is_told_so`; `integration/test_files_api.py`: `test_a_key_without_list_bucket_is_named_and_nothing_is_taken_for_gone` |
 | Two declarations at once taking the last of the quota | Only one gets it | `integration/test_files_api.py`: `test_two_declarations_at_once_cannot_both_take_the_last_of_it` |
 | The same file twice | Not added while it is uploading; added again once it failed or is done | queue: "does not add the same file twice, and adds it again once it has failed or is done"; panel: "does not take the same file twice" |
 | An empty file | Not added | queue: "does not add a file that is empty" |
+| A date, a time, a percentage or a price in a spreadsheet | Read as its sheet shows it, by the cell's style (`xl/styles.xml`, read within the same bounds); without a style to go by, the number as stored, a decimal to 15 digits | `unit/test_files_extraction.py`: `test_a_number_reads_as_its_sheet_shows_it`, `test_a_total_that_a_formula_worked_out_reads_as_it_is_meant`, `test_without_a_style_to_go_by_a_number_is_read_as_it_is`, `test_more_styles_than_a_workbook_has_are_not_kept_and_the_work_grows_with_the_text` |
 | A drop of a folder, or of text | Said; the files beside a folder are taken | panel: "takes the files of a drop, and says that a folder in it cannot be uploaded" |
+| No store (`FILES_MODE=disabled`) | The page says who sets what instead of offering an upload; what is stored stays listed, with its text and Delete | panel: "says so where files would be added", "keeps what is stored listed"; `integration/test_files_api.py`: `test_disabled_refuses_what_needs_the_store_and_keeps_the_rest` |
 | A file dropped outside the zone | The browser does not open it in the page's place | panel: "keeps a file dropped beside the zone from being opened in the page's place" |
 | The connection lost in the middle | The row and its address stay; Retry sends again | panel: "keeps an upload whose connection was lost in the middle, to retry it" |
 | An address expired before the upload began | A new one is asked for | panel: "asks for a new address when the one it got had expired before the upload began" |
@@ -345,10 +349,12 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | Removed after a completion that failed | The server may have the file, so its row is listed, where it can be deleted | panel: "lists the file that a removed upload may have left behind, and says so", "lists it as it was declared when it cannot be looked up, so that it can be deleted", "lists nothing when there is no such file" |
 | The store is slow or busy (408, 429) | Said as it is; the address is kept for Retry | upload: "does not say the address expired after a %i, which keeps it" |
 | A switch of organization or user during uploads | They are aborted, nothing more is asked, and no name of the previous one stays | panel: "stops the uploads and shows no name of theirs after a switch of %s" |
+| A reading that failed once and waits for its retry | Ten minutes after the file was added, its row says that it is taking longer than usual and that nothing has to be done | panel: "says, ten minutes after it was added, that it takes longer than usual and needs nothing done" |
 | Two files of one name | Buttons are described by the size; the question before a deletion gives size and date | panel: "tells two files of one name apart, by their size on the buttons and in the question" |
 | A file name that is markup | Shown as text | panel: "names a file as text, never as markup" |
 | A name that is a path, or has control or reordering characters | Refused | `unit/test_files_domain.py`: `test_a_name_that_could_mislead_or_escape_is_refused` |
 | An upload address still valid after completion | Cannot change the file | `integration/test_files_api.py`: `test_an_upload_address_that_is_still_valid_cannot_change_a_completed_file` |
+| A file, or a list of files, longer than one result of the assistant's tools | `read_file` gives a portion of at most 18,000 characters as JSON, never cutting a letter from its marks, and says where to go on in `next_part` and `next_character`; `list_files` lists the newest that fit and says `has_more` | `integration/test_files_model_tools.py`: `test_a_file_is_read_to_its_end_with_nothing_skipped_and_nothing_twice`, `test_what_the_tools_return_is_never_more_than_the_assistant_keeps` | <!-- pack:assistant -->
 | The object replaced between the check and the copy | Not taken | `integration/test_files_api.py`: `test_an_object_replaced_between_the_check_and_the_copy_is_not_taken` |
 | Completing twice | One completion | `integration/test_files_api.py`: `test_completing_twice_is_one_completion` |
 | A hostile document: a bomb, entity expansion, a macro | `unsupported` or `failed` with a code, within the bounds | `unit/test_files_extraction.py`: `test_a_zip_bomb_stops_at_the_decompression_bound`, `test_xml_with_a_document_type_or_entities_is_refused`, `test_a_macro_document_is_unsupported` |
@@ -356,6 +362,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | The store is down | A completion answers `503`; reading and deleting are retried | `integration/test_files_api.py`: `test_a_store_that_fails_leaves_the_upload_to_be_completed_again`, `test_a_deletion_while_the_store_is_down_is_retried_soon` |
 | Another user's or organization's file | `404`, and no row is visible to the database role | `integration/test_files_api.py`: `test_one_owners_files_are_not_found_by_another`; `integration/test_files_rls.py`: `test_a_request_reads_its_own_owners_files_and_text_only` |
 | A download | An attachment with a safe name; the page follows only `http(s)` addresses | `unit/test_files_s3.py`: `test_a_download_address_downloads_and_never_displays`; panel: "follows no address that is not a web one" |
+| A download address that arrives after the page was left, another workspace chosen, or a sign-out | No download starts | panel: "starts no download whose address arrives after %s" |
 | A store that ignores what a download address asks | The object itself says `attachment`; the check of the store fails where a download is not one | `unit/test_files_s3.py`: `test_the_kept_copy_is_a_download_even_where_an_address_cannot_say_so`; `unit/test_files_probe.py`: `test_a_download_that_is_not_an_attachment_fails_the_check` |
 | Names, addresses or contents in logs | In none | `integration/test_files_api.py`: `test_names_addresses_and_contents_stay_out_of_the_logs` |
 | A file that cannot be read, also one the sweep marks | Its uploader is told why, in the page's words; a file that is read tells nobody | `integration/test_files_notices.py`: `test_an_unsupported_file_tells_its_uploader_the_reason_and_links_to_the_page`, `test_a_processing_the_sweep_marks_failed_tells_the_uploader`, `test_a_file_that_is_read_tells_nobody`; `unit/test_files_notice_words.py`: `test_a_notice_says_why_in_the_words_of_the_page` |
@@ -377,6 +384,7 @@ The defaults bound one file to 20 MB, one owner to 1 GB, and one user to 50 uplo
 ## What it does not do
 
 - It does not scan files for malware.
+- It does not write a spreadsheet's currency signs and thousands separators, and does not round a number to the decimals its format shows: `$1,234.50` reads as `1234.5`. A CSV file is read as it is written.
 - The child process that reads a file bounds time and memory and gets no secret in its environment, but it is **not a sandbox**: it runs as the same user as the API.
 - A `POST /files` answered again from the idempotency store does not sign a new address: it can have expired, and the client then asks for a new upload, as the page does.
 - Deleting an account in Clerk only marks the user deleted, as for projects (DEC-004): their files, texts and objects stay until an operator erases the row.

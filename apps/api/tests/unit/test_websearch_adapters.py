@@ -26,7 +26,7 @@ from app.kernel.errors import (
 )
 from app.modules.websearch.adapters import BraveSearch, ExaSearch, MockSearch, TavilySearch
 from app.modules.websearch.adapters import http as adapter_http
-from app.modules.websearch.domain import Freshness, WebSearch
+from app.modules.websearch.domain import Freshness, WebSearch, filter_results
 from tests.stub_server import Recorded, stub_server
 
 KEY = "canary-search-key-not-real-000"
@@ -242,6 +242,64 @@ class TestBrave:
         body = request.json()
         assert body["count"] == 20
         assert not {"include_domains", "exclude_domains", field} & set(body)
+
+    def test_the_domains_are_asked_for_in_braves_operators_too(self) -> None:
+        """WEB-02: filtering a general search's twenty results often leaves nothing of the domains wanted."""
+        search = WebSearch(query="red kites", include_domains=("a.com", "www.b.org"), exclude_domains=("c.net", "d.io"))
+        assert self.request_for(search).json()["q"] == (
+            "red kites site:a.com OR site:b.org NOT site:c.net NOT site:d.io"
+        )
+
+    def test_the_words_come_first_and_the_domains_as_far_as_q_has_room(self) -> None:
+        """WEB-02: Brave takes 75 words and 600 characters. Part of the domains wanted would leave out the others, so
+        they all go or none does; of those unwanted, as many as fit."""
+        words = [f"w{n}" for n in range(70)]
+        wanted = tuple(f"wanted{n}.com" for n in range(4))  # 7 words: they do not fit in the 5 left
+        search = WebSearch(query=" ".join(words), include_domains=wanted, exclude_domains=("x.com", "y.com", "z.com"))
+
+        assert self.request_for(search).json()["q"].split(" ") == [*words, "NOT", "site:x.com", "NOT", "site:y.com"]
+
+        long = "q" * 400
+        domains = tuple(f"{'d' * 60}{n}.example.com" for n in range(10))
+        sent = self.request_for(WebSearch(query=long, include_domains=domains[:1], exclude_domains=domains)).json()["q"]
+        assert sent.startswith(f"{long} site:{domains[0]} NOT site:{domains[0]}")
+        assert len(sent) <= 600
+        assert sent.count("NOT site:") == 1
+
+    @pytest.mark.parametrize(
+        ("typed", "sent"),
+        [
+            ("to be or NOT", "to be or site:a.com"),
+            ("TO BE OR NOT", "TO BE site:a.com"),
+            ("red kites OR", "red kites site:a.com"),
+            ('say "red kites', "say red kites site:a.com"),
+            ('"red" kites" NOT', '"red" kites site:a.com'),
+            ('red "NOT', "red site:a.com"),
+            ('the "red kite" OR "buzzard"', 'the "red kite" OR "buzzard" site:a.com'),
+            ("NOT", "site:a.com"),
+        ],
+    )
+    def test_the_users_words_do_not_take_the_operators_as_theirs(self, typed: str, sent: str) -> None:
+        """WEB-02: a ``NOT`` or ``OR`` at the end, and a quotation mark that is never closed, would turn the domain
+        wanted into the one left out, or into words of a phrase."""
+        assert self.request_for(WebSearch(query=typed, include_domains=("a.com",))).json()["q"] == sent
+
+    def test_the_users_words_go_as_typed_where_no_operator_follows_them(self) -> None:
+        """WEB-02."""
+        typed = 'say "red kites OR NOT'
+        assert self.request_for(WebSearch(query=typed)).json()["q"] == typed
+        full = " ".join([*(f"w{n}" for n in range(74)), "NOT"])  # no room for the three words of the operators
+        assert self.request_for(WebSearch(query=full, include_domains=("a.com", "b.org"))).json()["q"] == full
+
+    def test_no_word_of_the_user_widens_what_the_caller_restricted(self) -> None:
+        """WEB-02: what the user types goes into the same ``q`` as the operators, and may hold one of its own. What
+        comes back is filtered here whatever was asked."""
+        pages = [{"url": f"https://{host}/a", "title": host} for host in ("evil.org", "docs.example.com")]
+        search = WebSearch(query="x OR site:evil.org", include_domains=("example.com",))
+        with stub_server(lambda _r: (200, {"type": "search", "web": {"results": pages}})) as stub:
+            found = filter_results(engine("brave", stub.url).search(search), search)
+
+        assert [result.url for result in found] == ["https://docs.example.com/a"]
 
     @pytest.mark.parametrize(
         ("status", "code", "error", "calls"),

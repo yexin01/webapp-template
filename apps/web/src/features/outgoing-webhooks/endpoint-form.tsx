@@ -12,6 +12,9 @@ import styles from "./webhooks.module.css";
 
 type Field = "url" | "events";
 
+/** As the API takes it (apps/api outgoing_webhooks routes). */
+const MAX_ADDRESS = 2048;
+
 const NO_ERRORS: FormErrors<Field> = { fields: {}, form: null };
 
 /**
@@ -72,6 +75,10 @@ export function EndpointForm({
     const events = [...chosen].sort();
     const fields: FormErrors<Field>["fields"] = {};
     if (!address) fields.url = "Enter the address to send to.";
+    // Counted here, as the API counts it: a field that cut a paste would save another address, and say nothing.
+    else if ([...address].length > MAX_ADDRESS) {
+      fields.url = `Use at most ${MAX_ADDRESS.toLocaleString("en-US")} characters.`;
+    }
     if (events.length === 0) fields.events = "Choose at least one event.";
     setErrors({ fields, form: null });
     setFailure(undefined);
@@ -100,7 +107,6 @@ export function EndpointForm({
         onChange={setUrl}
         error={errors.fields.url}
         type="url"
-        maxLength={2048}
         autoComplete="off"
         placeholder="https://example.com/webhooks"
       />

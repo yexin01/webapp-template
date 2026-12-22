@@ -7,6 +7,11 @@ From Anthropic's API reference (read 2026-12-22; not exercised against an accoun
 refuse ``temperature``; ``input_tokens`` leaves out what was read from or written to the cache; a ``thinking`` block
 is sent back as it came, signature included, while a tool loop goes on; ``529`` means overloaded; a user-set spend
 limit is a ``400`` whose message says the usage limit was reached, a plan's is ``429`` with an ``error_code``.
+
+A top-level ``cache_control`` has the API cache the request as far as its end (automatic caching), so that the next
+request that begins the same way reads it at about a tenth of the price, where writing it costs a quarter more. Only a
+request that lets the model call a tool is followed by one that does. Amazon Bedrock's ``bedrock-runtime`` refuses the
+field (``400``): the request then goes without it, from then on.
 """
 
 from __future__ import annotations
@@ -126,6 +131,11 @@ class AnthropicProvider(HttpChatModel):
             choice, carried, _words = forced_tool(request.tool_choice, without)
             carries |= carried
             body["tool_choice"] = {"type": _CHOICES[choice]}
+            # The last step of a loop calls no tool, and its other ``tool_choice`` reads no message back from the
+            # cache: it would pay for writing what nobody reads.
+            if request.tool_choice is not ToolChoice.NONE and "cache_control" not in without:
+                body["cache_control"] = {"type": "ephemeral"}
+                carries.add("cache_control")
         if request.system:
             body["system"] = request.system
         if request.temperature is not None and "temperature" not in without:

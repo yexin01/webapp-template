@@ -1,15 +1,17 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent, type Ref } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { ApiError, type FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
+import { OutsideLink } from "@/ui/outside-link";
 import { PanelBoundary } from "@/ui/panel-boundary";
-import { ErrorState } from "@/ui/state-views";
+import { ErrorState, LoadingState } from "@/ui/state-views";
 import { TenantScope } from "@/ui/tenant-scope";
 import { FormError, inputErrors, TextField } from "@/ui/text-field";
 import { useAction } from "@/ui/use-action";
+import { useFocusAfterRender } from "@/ui/use-focus-after-render";
 
 import styles from "./scrape.module.css";
 
@@ -47,39 +49,47 @@ function Reader({ orgId }: { orgId: string | null }) {
   const api = useApi();
   const [address, setAddress] = useState("");
   const [errors, setErrors] = useState(NO_ERRORS);
-  const [outcome, setOutcome] = useState<Outcome | null>(null);
+  // The last request that was answered: it stays on screen until the next one is. `nth` makes each a new card.
+  const [outcome, setOutcome] = useState<(Outcome & { nth: number }) | null>(null);
   const [failure, setFailure] = useState<{ error: unknown; kind: Kind; url: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const readButton = useRef<HTMLButtonElement>(null);
   const listButton = useRef<HTMLButtonElement>(null);
-  // One action for both buttons: one request at a time, and starting one clears what the last one showed.
+  const heading = useRef<HTMLHeadingElement>(null);
+  // One action for both buttons: one request at a time.
   const request = useAction(async (kind: Kind, url: string): Promise<Outcome> => {
     setErrors(NO_ERRORS);
-    setOutcome(null);
     setFailure(null);
-    setAnnouncement(RUNNING[kind]);
+    // The line that says it is under way says so to a screen reader too.
+    setAnnouncement("");
     return kind === "page"
       ? { kind, page: await api.scrapePage(orgId, url) }
       : { kind, found: await api.listSitePages(orgId, url) };
   });
   const [running, setRunning] = useState<Kind>("page");
+  // Declared after useAction, whose move back to the button comes first: this one then takes focus to the result.
+  const focusAfterRender = useFocusAfterRender();
 
   async function start(kind: Kind, url = address.trim()) {
-    if (!url) {
-      setErrors({ fields: { url: "Enter a web address." }, form: null });
+    // Counted here, as the API counts it: a field that cut a paste would send another address, and say nothing.
+    const wrong = !url
+      ? "Enter a web address."
+      : [...url].length > MAX_ADDRESS && `Use at most ${MAX_ADDRESS.toLocaleString("en-US")} characters.`;
+    if (wrong) {
+      setErrors({ fields: { url: wrong }, form: null });
       return;
     }
     setRunning(kind);
+    const origin = document.activeElement;
     const result = await request.run(kind, url);
     if (!result) return;
     if (result.ok) {
-      setOutcome(result.value);
-      setAnnouncement(
-        result.value.kind === "page" ? pageSummary(result.value.page) : listSummary(result.value.found),
-      );
+      const value = result.value;
+      setOutcome((last) => ({ ...value, nth: (last?.nth ?? 0) + 1 }));
+      setAnnouncement(value.kind === "page" ? pageSummary(value.page) : listSummary(value.found));
+      if (origin) focusAfterRender(() => heading.current, origin);
       return;
     }
-    setAnnouncement("");
     // What the server said about the address goes next to it; any other failure to the shared error view. The
     // address stays in the field, so nothing is lost if the session expired (FE-04).
     const placed = inputErrors(result.error, ["url"], "url");
@@ -112,7 +122,6 @@ function Reader({ orgId }: { orgId: string | null }) {
             value={address}
             onChange={setAddress}
             error={errors.fields.url}
-            maxLength={MAX_ADDRESS}
             autoComplete="url"
           >
             <button
@@ -140,6 +149,7 @@ function Reader({ orgId }: { orgId: string | null }) {
       <p className="visually-hidden" role="status" aria-live="polite">
         {announcement}
       </p>
+      {request.pending && <LoadingState label={RUNNING[running]} />}
       {notSetUp && (
         <p className="notice notice-warning" role="alert">
           Reading web pages is not set up in this deployment: it is turned off (SCRAPE_MODE=disabled), or the
@@ -156,8 +166,10 @@ function Reader({ orgId }: { orgId: string | null }) {
           }}
         />
       )}
-      {outcome?.kind === "page" && <PageRead page={outcome.page} />}
-      {outcome?.kind === "pages" && <SitePages found={outcome.found} />}
+      {outcome?.kind === "page" && <PageRead key={outcome.nth} page={outcome.page} headingRef={heading} />}
+      {outcome?.kind === "pages" && (
+        <SitePages key={outcome.nth} found={outcome.found} headingRef={heading} />
+      )}
     </div>
   );
 }
@@ -188,16 +200,18 @@ function hostOf(url: string): string | null {
  * nothing; anything else is shown as text (SCR-07).
  */
 function ExternalLink({ url, text }: { url: string; text?: string }) {
-  if (!/^https?:\/\//.test(url)) return <span className={styles.external}>{text || url}</span>;
+  // What the site calls its link keeps its own direction, apart from the line it stands in.
+  const words = <bdi>{text || url}</bdi>;
+  if (!/^https?:\/\//.test(url)) return <span className={styles.external}>{words}</span>;
   return (
-    <a className={styles.external} href={url} rel="noopener noreferrer nofollow">
-      {text || url}
-    </a>
+    <OutsideLink className={styles.external} href={url}>
+      {words}
+    </OutsideLink>
   );
 }
 
 /** A page's text is the site's: it is shown as text, never as markup. */
-function PageRead({ page }: { page: Schemas["WebPage"] }) {
+function PageRead({ page, headingRef }: { page: Schemas["WebPage"]; headingRef: Ref<HTMLHeadingElement> }) {
   const textId = useId();
   const [copied, setCopied] = useState("");
   const copy = useAction((text: string) => navigator.clipboard.writeText(text));
@@ -210,14 +224,18 @@ function PageRead({ page }: { page: Schemas["WebPage"] }) {
 
   return (
     <article className="card" aria-labelledby={`${textId}-title`}>
-      <h2 id={`${textId}-title`} className={styles.external}>
+      <h2 id={`${textId}-title`} ref={headingRef} tabIndex={-1} className={styles.external} dir="auto">
         {page.title || "Untitled page"}
       </h2>
       <p className="muted">
         <ExternalLink url={page.final_url} /> · {count(page.words, "word")}
         {page.language && ` · ${page.language}`} · read {new Date(page.fetched_at).toLocaleString()}
       </p>
-      {page.description && <p className={styles.external}>{page.description}</p>}
+      {page.description && (
+        <p className={styles.external} dir="auto">
+          {page.description}
+        </p>
+      )}
       {page.truncated && (
         <p className="notice notice-warning">
           The page is longer than what is read: this is its first part only.
@@ -246,7 +264,7 @@ function PageRead({ page }: { page: Schemas["WebPage"] }) {
             {copied}
           </span>
           {/* A region that scrolls is reachable by keyboard. */}
-          <pre className={styles.text} tabIndex={0} role="region" aria-labelledby={textId}>
+          <pre className={styles.text} dir="auto" tabIndex={0} role="region" aria-labelledby={textId}>
             {page.markdown}
           </pre>
         </>
@@ -271,11 +289,23 @@ function PageRead({ page }: { page: Schemas["WebPage"] }) {
   );
 }
 
-function SitePages({ found }: { found: Schemas["SitePageList"] }) {
+function SitePages({
+  found,
+  headingRef,
+}: {
+  found: Schemas["SitePageList"];
+  headingRef: Ref<HTMLHeadingElement>;
+}) {
   const titleId = useId();
   return (
     <section className="card" aria-labelledby={titleId}>
-      <h2 id={titleId}>Pages of the site</h2>
+      <h2 id={titleId} ref={headingRef} tabIndex={-1}>
+        Pages of the site
+      </h2>
+      {/* The list stays while another address is asked for, so it says which one it is for. */}
+      <p className={`muted ${styles.external}`}>
+        <bdi>{found.url}</bdi>
+      </p>
       {found.pages.length === 0 ? (
         <p className="muted">
           The site names no pages, and the page at this address links to none of its own.

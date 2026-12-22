@@ -4,9 +4,17 @@
   gap: 1.5rem;
   align-items: start;
 }
+/* chat.tsx brings the chat into view at this width. */
 @media (max-width: 44rem) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* The chat stands under the list: a long list would push it far down, so it scrolls on its own. */
+  .sidebar ul {
+    max-height: 40vh;
+    overflow-y: auto;
+    /* Room for the focus ring, which the scrolling box would cut off. */
+    padding: 0.25rem;
   }
 }
 
@@ -82,7 +90,8 @@
 }
 .markdown ul,
 .markdown ol {
-  padding-inline-start: 1.5rem;
+  /* Room on both sides: an item in the other direction than its list has its marker on the other side. */
+  padding-inline: 1.5rem;
 }
 .code {
   max-width: 100%;

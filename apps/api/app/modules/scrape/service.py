@@ -21,7 +21,14 @@ from app.kernel.authorization import authorize
 from app.kernel.errors import BudgetExceededError, DomainError, NotConfiguredError, RateLimitedError
 from app.kernel.ports import Clock
 from app.kernel.tenancy import TenantContext
-from app.modules.scrape.domain import SCRAPE_RUN, PageContent, ScrapedPage, SitePages, count_words
+from app.modules.scrape.domain import (
+    SCRAPE_RUN,
+    OwnDayUsedUpError,
+    PageContent,
+    ScrapedPage,
+    SitePages,
+    count_words,
+)
 from app.modules.scrape.ports import PageReader, SiteLister
 
 _log = logging.getLogger(__name__)
@@ -112,7 +119,7 @@ class ScrapeService:
             self._rate_limiter.hit(f"scrape:user-day:{ctx.user_id}", self._per_user_day, _DAY)
         except RateLimitedError as refusal:
             message = "Your web pages for today are used up. Try again later."
-            raise BudgetExceededError(refusal.retry_after_seconds, message) from refusal
+            raise OwnDayUsedUpError(refusal.retry_after_seconds, message) from refusal
         try:
             self._rate_limiter.hit("scrape:global", self._global, _DAY)
         except RateLimitedError as refusal:

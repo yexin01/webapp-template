@@ -66,6 +66,11 @@ a {
   border-radius: 4px;
 }
 
+/* The words a link to another site has for screen readers (ui/outside-link.tsx): not part of what is copied. */
+.new-tab-words {
+  user-select: none;
+}
+
 .skip-link {
   position: absolute;
   left: -9999px;
@@ -165,6 +170,20 @@ a {
 .nav-menu > ul a {
   display: block;
   padding: 0.4rem 1rem;
+}
+/* On a narrow screen the button can stand anywhere in a wrapped row of links, and a list that began under it could end
+   beyond the screen. There the list begins at the row's left edge instead, still below the button (top: auto). */
+@media (max-width: 40rem) {
+  .nav-links {
+    position: relative;
+  }
+  .nav-menu {
+    position: static;
+  }
+  .nav-menu > ul {
+    top: auto;
+    margin-top: 0.5rem;
+  }
 }
 .nav-actions {
   margin-left: auto;
