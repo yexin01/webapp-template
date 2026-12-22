@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 
 from app.modules.assistant.domain import (
     HISTORY_CHARS,
@@ -22,14 +23,14 @@ from app.modules.assistant.domain import (
     Text,
 )
 from app.modules.assistant.domain.addresses import Addresses
-from app.modules.assistant.service.prompt import wrapped
+from app.modules.assistant.service.prompt import HeldResult
 from app.modules.llm.api import Message, Role, TextPart, ToolCall, ToolResult
 
 # What every provider accepts as a tool's name; a model may have asked for one that no tool has.
 _NOT_IN_A_NAME = re.compile(r"[^a-zA-Z0-9_-]")
 
 
-def build_history(messages: Sequence[StoredMessage], boundary: str, budget: int = HISTORY_CHARS) -> list[Message]:
+def build_history(messages: Sequence[StoredMessage], budget: int = HISTORY_CHARS) -> list[Message]:
     """``messages``, oldest first and ending with the question to answer, as turns that fit in ``budget``
     characters. The question itself is sent however long it is."""
     turns: list[list[Message]] = []
@@ -38,7 +39,7 @@ def build_history(messages: Sequence[StoredMessage], boundary: str, budget: int 
         if stored.role is MessageRole.USER:
             turns.append([Message.user(stored.text)])
         elif turns:  # an answer whose question is not in the window is dropped
-            turns[-1].extend(_replayed(stored.parts, boundary, ids))
+            turns[-1].extend(_replayed(stored.parts, ids))
     sizes = [sum(_size(message) for message in turn) for turn in turns]
     while len(turns) > 1 and sum(sizes) > budget:
         turns.pop(0)
@@ -83,12 +84,12 @@ class _Ids:
         return f"h{self._last:08d}"
 
 
-def _replayed(parts: Sequence[Part], boundary: str, ids: _Ids) -> list[Message]:
+def _replayed(parts: Sequence[Part], ids: _Ids) -> list[Message]:
     answered = {part.call_id for part in parts if isinstance(part, Result)}
     new_ids: dict[str, str] = {}
     out: list[Message] = []
     said: list[TextPart | ToolCall] = []
-    results: list[ToolResult] = []
+    results: list[HeldResult] = []
 
     def flush() -> None:
         if said:
@@ -101,8 +102,7 @@ def _replayed(parts: Sequence[Part], boundary: str, ids: _Ids) -> list[Message]:
     for part in parts:
         if isinstance(part, Result):
             if (call_id := new_ids.pop(part.call_id, None)) is not None:
-                content = wrapped(part.content, boundary) if part.untrusted else part.content
-                results.append(ToolResult(call_id, _safe(part.name), content, part.is_error))
+                results.append(HeldResult(call_id, _safe(part.name), part.content, part.is_error, part.untrusted))
             continue
         if results:
             flush()
@@ -133,7 +133,7 @@ def _size(message: Message) -> int:
 
 def _cut(part: TextPart | ToolCall | ToolResult) -> TextPart | ToolCall | ToolResult:
     if isinstance(part, ToolResult) and len(part.content) > STORED_RESULT_CHARS:
-        return ToolResult(part.call_id, part.name, part.content[:STORED_RESULT_CHARS] + "\n[cut]", part.is_error)
+        return replace(part, content=part.content[:STORED_RESULT_CHARS] + "\n[cut]")
     return part
 
 
