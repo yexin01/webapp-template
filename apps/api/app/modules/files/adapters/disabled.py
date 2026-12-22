@@ -22,6 +22,9 @@ class DisabledFileStore:
     def download_url(self, key: str, *, disposition: str, expires_in: int) -> SignedRequest:
         _refuse()
 
+    def served_disposition(self, address: SignedRequest) -> str | None:
+        _refuse()
+
     def stat(self, key: str) -> ObjectInfo | None:
         _refuse()
 

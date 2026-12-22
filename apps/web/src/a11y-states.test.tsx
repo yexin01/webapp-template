@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
 import { IntegrationsPanel } from "@/features/integrations";
 import { KnowledgePanel } from "@/features/knowledge"; // pack:rag
-import { LlmCheck } from "@/features/llm"; // pack:llm
+import { LlmCheck, UsagePanel } from "@/features/llm"; // pack:llm
 import { NotificationBell, NotificationsPanel } from "@/features/notifications"; // pack:notifications
 import { ProjectsPanel } from "@/features/projects";
 import { WebSearchPanel } from "@/features/websearch"; // pack:websearch
@@ -27,6 +27,7 @@ const api = vi.hoisted(() => ({
   createProject: vi.fn(),
   deleteProject: vi.fn(),
   llmCheck: vi.fn(), // pack:llm
+  llmUsage: vi.fn(), // pack:llm
   // pack:rag:start
   listKnowledgeDocuments: vi.fn(),
   getKnowledgeDocument: vi.fn(),
@@ -202,6 +203,13 @@ const connected: Schemas["LLMCheck"] = {
   latency_ms: 3,
   error_code: null,
 };
+const spent = (used: number): Schemas["LLMUsage"] => ({
+  day: "2026-06-01",
+  used,
+  limit: 500_000,
+  resets_at: "2026-06-02T00:00:00Z",
+  features: [],
+});
 
 // pack:llm:end
 // pack:scrape:start
@@ -308,6 +316,7 @@ beforeEach(() => {
     .mockImplementation(async (_orgId: string | null, name: string) => project("p9", name));
   api.deleteProject.mockReset().mockResolvedValue(undefined);
   api.llmCheck.mockReset().mockResolvedValue(connected); // pack:llm
+  api.llmUsage.mockReset().mockResolvedValue(spent(12_400)); // pack:llm
   // pack:rag:start
   api.listKnowledgeDocuments.mockReset().mockResolvedValue(knowledgePage([knowledgeDocument()]));
   api.getKnowledgeDocument.mockReset().mockReturnValue(never());
@@ -1014,6 +1023,48 @@ describe("LLM check", () => {
         const { container } = render(<LlmCheck />);
         await screen.findByText("This part of the page failed to load. You can try again.");
         return container;
+      },
+    ],
+  ]);
+});
+
+describe("usage panel", () => {
+  const shown = async (text: string | RegExp) => {
+    const { container } = render(<UsagePanel />);
+    await screen.findByText(text);
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.llmUsage.mockReturnValue(never());
+        return shown("Loading token usage…");
+      },
+    ],
+    ["part of the day used", () => shown("12,400 of 500,000 tokens used today")],
+    [
+      "the day used up",
+      async () => {
+        api.llmUsage.mockResolvedValue(spent(500_000));
+        return shown(/Today's tokens are used up/);
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.llmUsage.mockRejectedValue(unavailable);
+        return shown("Reference: req_503");
+      },
+    ],
+    [
+      "the card failed to render",
+      async () => {
+        // React logs what a boundary catches.
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        world.broken = new Error("render failure");
+        return shown("This part of the page failed to load. You can try again.");
       },
     ],
   ]);

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -35,6 +36,15 @@ class ObjectTooLargeError(Exception):
     """The object is larger than what the caller reads."""
 
 
+class ExtractionError(Exception):
+    """The file's text could not be read this time: the outbox tries again."""
+
+
+class ExtractionPostponedError(ExtractionError):
+    """Nothing of the file was the reason: the process that reads it could not be started, or was stopped. The outbox
+    tries again, with a warning rather than an error."""
+
+
 class FileStore(Protocol):
     """An object store. Every method may raise ``DependencyUnavailableError`` (the store cannot be reached or did not
     answer in time) or ``ProviderRejectedError`` (it refuses the keys or the request); neither names a key, an
@@ -48,12 +58,17 @@ class FileStore(Protocol):
         """An address that answers the object as a download, ``application/octet-stream``, until it expires."""
         ...
 
+    def served_disposition(self, address: SignedRequest) -> str | None:
+        """The ``Content-Disposition`` a download address is answered with, followed as a browser follows it."""
+        ...
+
     def stat(self, key: str) -> ObjectInfo | None: ...
 
     def copy(self, source: str, target: str, *, etag: str, media_type: str) -> None:
         """Copy the object under ``source`` to ``target`` only while its ETag is ``etag``; ``ObjectChangedError``
-        when it is not, ``ObjectMissingError`` when it is gone. The copy's only header of its own is ``media_type``:
-        an upload's address signs no more than the type and the size, and a store keeps whatever else was sent."""
+        when it is not, ``ObjectMissingError`` when it is gone. The copy's headers of its own are ``media_type`` and
+        ``Content-Disposition: attachment``, and nothing of the upload's: an upload's address signs no more than the
+        type and the size, and a store keeps whatever else was sent."""
         ...
 
     def read(self, key: str, *, limit: int) -> bytes:
@@ -104,6 +119,10 @@ class FileRepository(Protocol):
         """Until the transaction ends, no other create of the same owner reads or adds to their total."""
         ...
 
+    def pending_uploads(self, ctx: TenantContext, now: datetime) -> int:
+        """The caller's own uploads that are declared and not completed, whose address still takes bytes at ``now``."""
+        ...
+
     def used_bytes(self, ctx: TenantContext) -> int:
         """What the owner's files declare, in every status."""
         ...
@@ -126,7 +145,7 @@ class FileRepository(Protocol):
 
     def delete(self, ctx: TenantContext, file_id: UUID) -> bool: ...
 
-    def parts(self, ctx: TenantContext, file_id: UUID, after: int, limit: int) -> list[FilePart]: ...
+    def parts(self, ctx: TenantContext, file_id: UUID, after: int, limit: int) -> builtins.list[FilePart]: ...
 
     def queue_deletion(
         self, file_id: UUID, object_key: str, *, not_before: datetime | None = None, delay_seconds: int = 0
@@ -163,7 +182,7 @@ class FileRepository(Protocol):
 
     def ready_text(self, file_id: UUID) -> FileText | None: ...
 
-    def due_deletions(self, limit: int, file_id: UUID | None = None) -> list[tuple[UUID, str]]: ...
+    def due_deletions(self, limit: int, file_id: UUID | None = None) -> builtins.list[tuple[UUID, str]]: ...
 
     def forget_deletion(self, entry_id: UUID) -> None: ...
 
@@ -178,5 +197,5 @@ class FileRepository(Protocol):
 
 class Extractor(Protocol):
     def extract(self, data: bytes, declared_type: str) -> Extraction:
-        """The text of ``data``, or why there is none. Raises only when the extraction could not run."""
+        """The text of ``data``, or why there is none. Raises ``ExtractionError`` when the extraction could not run."""
         ...

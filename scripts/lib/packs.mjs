@@ -216,8 +216,8 @@ export const PACKS = [
   }),
   pack({
     name: "llm",
-    job: "LLM connectivity check",
-    provider: "Anthropic or OpenAI",
+    job: "Language models: text, tools, embeddings",
+    provider: "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server",
     keys: "LLM_PROVIDER, LLM_API_KEY",
     owns: [
       "apps/api/app/modules/llm/",
@@ -227,6 +227,7 @@ export const PACKS = [
       "apps/api/tests/unit/test_language_model.py",
       "apps/api/tests/unit/test_llm_adapters.py",
       "apps/api/tests/unit/test_llm_anthropic.py",
+      "apps/api/tests/unit/test_llm_embeddings.py",
       "apps/api/tests/unit/test_llm_gemini.py",
       "apps/api/tests/unit/test_llm_http.py",
       "apps/api/tests/unit/test_llm_mistral.py",
@@ -234,18 +235,48 @@ export const PACKS = [
       "apps/api/tests/unit/test_llm_openai_compatible.py",
       "apps/api/tests/unit/test_llm_service.py",
       "apps/api/tests/unit/test_llm_settings.py",
+      "apps/api/tests/unit/test_llm_usage_meter.py",
       "apps/api/tests/integration/test_llm_access.py",
       "apps/api/tests/integration/test_llm_disabled.py",
       "apps/api/tests/integration/test_llm_limits.py",
+      "apps/api/tests/integration/test_llm_usage.py",
       "apps/web/src/features/llm/",
+      "supabase/migrations/20261222000100_llm_usage.sql",
+      "docs/features/llm.md",
     ],
     // Every case runs with LLM_MODE set: a deployment must name each mode, and the API refuses one it lacks.
-    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["LLM_MODE"] }],
+    edits: [
+      { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["LLM_MODE"] },
+      // The prune-llm-usage job's schedule: the root vercel.json lists the registered jobs.
+      { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/prune-llm-usage" } },
+    ],
     // `llm` at the start of a word or after an underscore (`build_llm`, `INCLUDE_LLM`), never inside one
     // (`fullmatch`, `restoreAllMocks`), the providers by name, and what other modules use of it: the services and ports
     // for a chat, an embedding or a language model, and the error for a text that is too long for one.
     identifiers:
       /(?<![a-z0-9])llm|anthropic|openai|gemini|mistral|(?:chat|embedding|language)[ _]?model|\bEmbeddingService\b|Context_?Too_?Long/i,
+  }),
+  pack({
+    name: "scrape",
+    aliases: ["scraping", "web-scraping"],
+    job: "Read a web page as Markdown",
+    provider: "The API's own fetcher, or Firecrawl",
+    keys: "SCRAPE_API_KEY (Firecrawl only)",
+    // The module and its adapters, the page /scrape, their tests and the feature's page. `public_http`, the one way to
+    // request an address somebody else named, and its tests are the kernel's: every app keeps them.
+    owns: [
+      "apps/api/app/modules/scrape/",
+      "apps/api/tests/unit/test_scrape_*.py",
+      "apps/api/tests/integration/test_scrape_routes.py",
+      "apps/web/src/features/scrape/",
+      "apps/web/src/app/scrape/",
+      "docs/features/scrape.md",
+    ],
+    // Every case runs with SCRAPE_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["SCRAPE_MODE"] }],
+    // Scraping by name, in any form of the word and in any name that starts with it (SCRAPE_MODE, ScrapeService,
+    // scrapePage), and the provider. Never a word that only ends like it (`skyscraper`) or plain `scrap`.
+    identifiers: /(?<![a-z])scrap(?:e|ing)|firecrawl/i,
   }),
   pack({
     name: "files",
@@ -282,28 +313,6 @@ export const PACKS = [
     // key, its tables, its events and job, its routes, and the one library only it uses. Never "files" alone.
     identifiers:
       /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b/i,
-  }),
-  pack({
-    name: "scrape",
-    aliases: ["scraping", "web-scraping"],
-    job: "Read a web page as Markdown",
-    provider: "The API's own fetcher, or Firecrawl",
-    keys: "SCRAPE_API_KEY (Firecrawl only)",
-    // The module and its adapters, the page /scrape, their tests and the feature's page. `public_http`, the one way to
-    // request an address somebody else named, and its tests are the kernel's: every app keeps them.
-    owns: [
-      "apps/api/app/modules/scrape/",
-      "apps/api/tests/unit/test_scrape_*.py",
-      "apps/api/tests/integration/test_scrape_routes.py",
-      "apps/web/src/features/scrape/",
-      "apps/web/src/app/scrape/",
-      "docs/features/scrape.md",
-    ],
-    // Every case runs with SCRAPE_MODE set: a deployment must name each mode, and the API refuses one it lacks.
-    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["SCRAPE_MODE"] }],
-    // Scraping by name, in any form of the word and in any name that starts with it (SCRAPE_MODE, ScrapeService,
-    // scrapePage), and the provider. Never a word that only ends like it (`skyscraper`) or plain `scrap`.
-    identifiers: /(?<![a-z])scrap(?:e|ing)|firecrawl/i,
   }),
   pack({
     name: "rag",

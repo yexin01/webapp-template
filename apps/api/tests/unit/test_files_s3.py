@@ -6,9 +6,11 @@ No store is contacted."""
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import logging
 import time
+import tracemalloc
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
@@ -188,6 +190,45 @@ def test_a_download_address_downloads_and_never_displays(stub: S3Stub) -> None:
     assert httpx.get(signed.url.replace("octet-stream", "html")).status_code == 403
 
 
+def test_the_kept_copy_is_a_download_even_where_an_address_cannot_say_so(stub: S3Stub) -> None:
+    """FILE-07: not every store follows ``response-content-disposition``, so the object itself says attachment."""
+    stub.overrides = False
+    files = store(stub)
+    stub.objects[SOURCE] = StoredObject(b"<script>alert(1)</script>", "text/html")
+    files.copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="application/octet-stream")
+    signed = files.download_url(KEY, disposition=safe_disposition("page.html"), expires_in=60)
+    answered = httpx.get(signed.url)
+    assert answered.headers["content-disposition"] == "attachment"  # no name: that stays in the signed address
+    assert answered.headers["content-type"] == "application/octet-stream"
+    assert files.served_disposition(signed) == "attachment"
+
+
+def test_a_download_address_is_followed_as_a_browser_follows_it(stub: S3Stub) -> None:
+    files = store(stub)
+    stub.objects[KEY] = StoredObject(b"text", "text/plain")
+    signed = files.download_url(KEY, disposition=safe_disposition("a.txt"), expires_in=60)
+    assert files.served_disposition(signed) == "attachment; filename=\"a.txt\"; filename*=UTF-8''a.txt"
+    assert "authorization" not in stub.requests[-1][2]
+    del stub.objects[KEY]
+    with pytest.raises(ObjectMissingError):
+        files.served_disposition(signed)
+
+
+def test_without_list_bucket_a_missing_object_points_to_the_keys_permissions(stub: S3Stub) -> None:
+    """AWS answers 403 for a missing object to a key without s3:ListBucket. That is no proof that it is gone."""
+    stub.list_bucket = False
+    files = store(stub)
+    for call in (
+        lambda: files.stat(KEY),
+        lambda: files.read(KEY, limit=10),
+        lambda: files.copy(SOURCE, KEY, etag='"0"', media_type="text/plain"),
+    ):
+        with pytest.raises(ProviderRejectedError) as refused:
+            call()
+        assert "permissions" in str(refused.value)
+        assert "s3:ListBucket" in str(refused.value)
+
+
 def test_stat_reads_size_etag_and_type_and_a_missing_object_is_none(stub: S3Stub) -> None:
     files = store(stub)
     assert files.stat(KEY) is None
@@ -230,6 +271,62 @@ def test_a_copy_that_fails_inside_a_200_answer_is_an_error(stub: S3Stub) -> None
     with pytest.raises(DependencyUnavailableError):
         store(stub).copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="text/plain")
     assert KEY not in stub.objects
+
+
+@pytest.mark.parametrize("answer", [b"", b"<html>a proxy's own page</html>"], ids=["empty", "another answer"])
+def test_a_copy_counts_only_when_the_answer_says_it_was_made(stub: S3Stub, answer: bytes) -> None:
+    stub.objects[SOURCE] = StoredObject(b"first", "text/plain")
+    stub.faults.append(Fault("PUT", status=200, body=answer, times=9))
+    with pytest.raises(DependencyUnavailableError):
+        store(stub).copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="text/plain")
+
+
+@pytest.mark.parametrize(("method", "status"), [("GET", 403), ("PUT", 200)], ids=["an error", "a copy's answer"])
+def test_an_answer_of_the_store_is_never_unpacked_and_never_read_without_end(
+    stub: S3Stub, method: str, status: int
+) -> None:
+    """A few hundred kilobytes that a Content-Encoding would make a hundred megabytes of stay as they are, and no
+    more of them is kept than an answer needs."""
+    bomb = gzip.compress(b"<CopyObjectResult>" + b" " * 100_000_000)
+    stub.objects[SOURCE] = StoredObject(b"first", "text/plain")
+    stub.faults.append(Fault(method, status=status, body=bomb, headers={"Content-Encoding": "gzip"}, times=9))
+    files = store(stub)
+
+    def call() -> None:
+        if method == "GET":
+            files.read(SOURCE, limit=100)
+        else:
+            files.copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="text/plain")
+
+    tracemalloc.start()
+    try:
+        with pytest.raises((ProviderRejectedError, DependencyUnavailableError)):
+            call()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 5_000_000
+
+
+@pytest.mark.parametrize(("method", "status"), [("DELETE", 403), ("PUT", 200)], ids=["an error", "a copy's answer"])
+def test_an_answer_that_trickles_is_given_up_on_at_the_deadline(stub: S3Stub, method: str, status: int) -> None:
+    """A timeout between two bytes never passes; the deadline of the call does."""
+    stub.objects[SOURCE] = StoredObject(b"first", "text/plain")
+    answer = b"<CopyObjectResult></CopyObjectResult>"
+    stub.faults.append(Fault(method, status=status, body=answer, drip=0.1, times=9))
+    files = store(stub, timeout_seconds=0.5, read_timeout_seconds=0.5)
+    etag = stub.objects[SOURCE].etag
+
+    def call() -> None:
+        if method == "DELETE":
+            files.delete(SOURCE)
+        else:
+            files.copy(SOURCE, KEY, etag=etag, media_type="text/plain")
+
+    started = time.monotonic()
+    with pytest.raises(DependencyUnavailableError):
+        call()
+    assert time.monotonic() - started < 2.5
 
 
 def test_read_returns_the_bytes_up_to_the_limit(stub: S3Stub) -> None:

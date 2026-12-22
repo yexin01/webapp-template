@@ -27,7 +27,8 @@
  * The container is named after this process (or SUPABASE_TEST_CONTAINER),
  * listens on a free port (or SUPABASE_TEST_PORT) of 127.0.0.1 only, uses a
  * random password, and is removed on PASS, on FAIL, and after SIGINT, SIGTERM,
- * or SIGHUP. Needs Docker, uv, and Node (some tests
+ * or SIGHUP. An image that is not on this machine is downloaded first, with
+ * more tries when the registry refuses. Needs Docker, uv, and Node (some tests
  * run Node scripts); run `pnpm api:sync` first. Exit status: 0 on PASS, 1 on
  * FAIL, 2 when Docker is unavailable.
  *
@@ -41,6 +42,8 @@ import { randomBytes } from "node:crypto";
 import { createServer } from "node:net";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+
+import { ensureImage } from "./lib/docker-image.mjs";
 
 const IMAGE = process.env.SUPABASE_POSTGRES_IMAGE || "public.ecr.aws/supabase/postgres:17.6.1.106";
 const root = path.resolve(import.meta.dirname, "..");
@@ -139,12 +142,13 @@ try {
     console.error("Docker is not available.");
     process.exit(2);
   }
+  await ensureImage(IMAGE, { run, signal: abort.signal });
   const port = Number(process.env.SUPABASE_TEST_PORT) || (await freePort());
   console.log(`Starting ${IMAGE} as ${NAME} on 127.0.0.1:${port}`);
   started = true; // set first, so cleanup removes the container even if this step fails after creating it
   await run(
     "docker",
-    ["run", "--detach", "--pull", "missing", "--name", NAME, "--env", "POSTGRES_PASSWORD", "--publish", `127.0.0.1:${port}:5432`, IMAGE],
+    ["run", "--detach", "--pull", "never", "--name", NAME, "--env", "POSTGRES_PASSWORD", "--publish", `127.0.0.1:${port}:5432`, IMAGE],
     { env: { POSTGRES_PASSWORD: password }, uninterruptible: true },
   );
   await waitUntilReady();

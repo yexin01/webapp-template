@@ -14,17 +14,18 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import timedelta
-from functools import partial
 from uuid import UUID
 
 import anyio
 from anyio.lowlevel import RunVar
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.kernel.application.outbox import OutboxDispatcher, recorded_events
+from app.kernel.application.outbox import OutboxDispatcher, RecordedEvent, recorded_events
 from app.kernel.errors import DependencyUnavailableError
+from app.kernel.events import SLOW_PLACES
 from app.kernel.infrastructure.db import DATABASE_UNAVAILABLE, Database
 from app.kernel.jobs import TIME_BUDGET_SECONDS
 from app.kernel.request_context import run_unattributed
@@ -155,6 +156,59 @@ def request_transaction(database: Database) -> Callable[[], AsyncIterator[None]]
     return dependency
 
 
+class _Pass:
+    """One pass after a response (ARCH-15), as the steps of its two parts.
+
+    The first part, ``own`` and then ``left``, never starts a slow event. The second, ``slow``, handles the slow ones.
+    What the first part's handlers record that is slow is handed to the second, which may be running meanwhile, on
+    another thread: it takes them one by one from a queue. One deadline covers all of them.
+
+    Events that others left are not the request's, so nothing their handlers log or report names it, its user or its
+    organization; nor does what follows from them.
+    """
+
+    def __init__(
+        self,
+        dispatcher: OutboxDispatcher,
+        own: Sequence[UUID],
+        own_slow: Sequence[UUID],
+        *,
+        left_after: timedelta,
+        deadline: float,
+    ) -> None:
+        self._dispatcher = dispatcher
+        self._left_after = left_after
+        self.own_events = own
+        self.deadline = deadline
+        # The slow events to handle: those of the request and of its chain, and those of other requests' chains, apart
+        # so that the second are logged under nobody's ID.
+        self._slow_of_the_request: deque[UUID] = deque(own_slow)
+        self._slow_of_others: deque[UUID] = deque()
+
+    @property
+    def slow_waiting(self) -> int:
+        return len(self._slow_of_the_request) + len(self._slow_of_others)
+
+    def own(self) -> None:
+        """The request's own events that are not slow, whatever time they take, and what follows from them."""
+        self._dispatcher.dispatch(self.own_events, deadline=self.deadline, slow_to=self._slow_of_the_request)
+
+    def left(self) -> None:
+        """What others left that is not slow."""
+        run_unattributed(
+            self._dispatcher.dispatch_left,
+            left_after=self._left_after,
+            deadline=self.deadline,
+            slow_to=self._slow_of_others,
+        )
+
+    def slow(self) -> None:
+        """The second part: the slow events handed to it, then the slow ones that others left."""
+        self._dispatcher.dispatch_slow(self._slow_of_the_request, deadline=self.deadline)
+        run_unattributed(self._dispatcher.dispatch_slow, self._slow_of_others, deadline=self.deadline)
+        run_unattributed(self._dispatcher.dispatch_left, slow=True, left_after=self._left_after, deadline=self.deadline)
+
+
 def run_pass(
     dispatcher: OutboxDispatcher,
     recorded: Sequence[UUID],
@@ -162,71 +216,60 @@ def run_pass(
     left_after_seconds: float,
     time_budget_seconds: float = TIME_BUDGET_SECONDS,
 ) -> None:
-    """The pass after a response (ARCH-15): the events the request ``recorded`` and what follows from them; then, for
-    what remains of the time budget, the events that others left untried for ``left_after_seconds``.
+    """The pass after a response, on the calling thread: the steps ``AfterResponseDispatch`` runs on its places, in
+    the order it starts them (it runs the second part beside what others left).
 
-    Those are not the request's, so nothing their handlers log or report names it, its user or its organization.
+    Every event of ``recorded`` is handed to both parts; each takes only its kind.
     """
-    deadline = time.monotonic() + time_budget_seconds
-    dispatcher.dispatch(recorded, deadline=deadline)
-    run_unattributed(dispatcher.dispatch_left, left_after=timedelta(seconds=left_after_seconds), deadline=deadline)
+    work = _Pass(
+        dispatcher,
+        recorded,
+        recorded,
+        left_after=timedelta(seconds=left_after_seconds),
+        deadline=time.monotonic() + time_budget_seconds,
+    )
+    work.own()
+    work.slow()
+    work.left()
+    work.slow()  # what the handlers of the others' events recorded that is slow
 
 
-class AfterResponseDispatch:
-    """Pure ASGI middleware: dispatch the events a request recorded once its response is sent, and what comes with
-    them (``run_pass``).
+class _Places:
+    """The dispatches of one kind of part that may run at once, per event loop, and the threads they run on."""
 
-    It runs when the application returns, so the response has been sent,
-    whether it reports a success or an error (a domain error commits the
-    request's writes and events). An unhandled error propagates through it
-    before any response exists, so it dispatches nothing then, and the 500
-    never waits: the request transaction rolls back, and an event that a
-    route committed outside it is left to ``drain-outbox``. Failures here
-    never affect the response, and anything left over is picked up by the
-    ``drain-outbox`` job.
-
-    Dispatch never takes the request threads: per event loop, at most
-    ``DATABASE_WORKER_POOL_MAX_SIZE - 1`` dispatches run at once, on threads
-    of their own, so one worker connection stays free for readiness and rate
-    limits. A dispatch that finds no free slot within the connect timeout is
-    left (``after_response_dispatch_deferred``): to a running one, which takes
-    what has waited that long once it is through with its own events, or else
-    to a later request's or to ``drain-outbox``.
-    """
-
-    def __init__(self, app: ASGIApp, *, dispatcher: OutboxDispatcher, database: Database) -> None:
-        self.app = app
-        self._dispatcher = dispatcher
-        self._wait_seconds = database.connect_timeout
-        self._size = max(1, database.worker_pool_size - 1)
+    def __init__(self, size: int, *, database: Database, wait_seconds: float, slow: bool) -> None:
+        self._size = size
+        self._database = database
+        self._wait_seconds = wait_seconds
+        self._slow = slow
         self._slots: RunVar[anyio.Semaphore] = RunVar(f"dispatch_slots_{id(self)}")
         self._threads: RunVar[anyio.CapacityLimiter] = RunVar(f"dispatch_threads_{id(self)}")
 
-    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http":
-            await self.app(scope, receive, send)
-            return
-        with recorded_events() as recorded:
-            await self.app(scope, receive, send)
-        if recorded:
-            await self._dispatch(list(recorded))
+    async def run(self, work: Callable[[], None], *, events: int) -> bool:
+        """Run ``work`` on a thread of these places, once one is free; False if none is within the wait.
 
-    async def _dispatch(self, recorded: list[UUID]) -> None:
+        ``events`` is what a log line says was to be handled. A failure of ``work`` is logged, never raised: it
+        affects no response, and no other part.
+        """
         slots = self._slots_for_this_loop()
         acquired = False
         with anyio.move_on_after(self._wait_seconds):
             await slots.acquire()
             acquired = True
         if not acquired:
-            logger.warning("after_response_dispatch_deferred", extra={"events": len(recorded)})
-            return
+            logger.warning("after_response_dispatch_deferred", extra={"events": events, "slow": self._slow})
+            return False
         try:
-            work = partial(run_pass, self._dispatcher, recorded, left_after_seconds=self._wait_seconds)
-            await anyio.to_thread.run_sync(work, limiter=self._threads_for_this_loop())
+            await anyio.to_thread.run_sync(self._on_thread, work, limiter=self._threads_for_this_loop())
         except Exception:
-            logger.exception("after_response_dispatch_failed", extra={"events": len(recorded)})
+            logger.exception("after_response_dispatch_failed", extra={"events": events, "slow": self._slow})
         finally:
             slots.release()
+        return True
+
+    def _on_thread(self, work: Callable[[], None]) -> None:
+        with self._database.keeping_a_worker_connection_free():
+            work()
 
     def _slots_for_this_loop(self) -> anyio.Semaphore:
         try:
@@ -243,3 +286,94 @@ class AfterResponseDispatch:
             created = anyio.CapacityLimiter(self._size)
             self._threads.set(created)
             return created
+
+
+class AfterResponseDispatch:
+    """Pure ASGI middleware: dispatch the events a request recorded once its response is sent, and what comes with
+    them (``_Pass``).
+
+    It runs when the application returns, so the response has been sent,
+    whether it reports a success or an error (a domain error commits the
+    request's writes and events). An unhandled error propagates through it
+    before any response exists, so it dispatches nothing then, and the 500
+    never waits: the request transaction rolls back, and an event that a
+    route committed outside it is left to ``drain-outbox``. Failures here
+    never affect the response, and anything left over is picked up by the
+    ``drain-outbox`` job.
+
+    Dispatch never takes the request threads, and its two parts never take
+    each other's. Per event loop, at most ``DATABASE_WORKER_POOL_MAX_SIZE - 1``
+    first parts (the events that are not slow) and at most ``SLOW_PLACES``
+    second parts (the slow ones) run at once, on threads of their own, so a
+    system that answers slowly, or never, holds back no event of another
+    module. Together their system transactions hold at most
+    ``DATABASE_WORKER_POOL_MAX_SIZE - 1`` worker connections
+    (``Database.keeping_a_worker_connection_free``), so one stays free for
+    readiness and rate limits.
+
+    A part that finds no free place within the connect timeout is left
+    (``after_response_dispatch_deferred``), and does not stop the other: to a
+    running one, which takes what has waited that long once it is through with
+    its own events, or else to a later request's or to ``drain-outbox``. A
+    request with no events of one kind takes no place for that part.
+    """
+
+    def __init__(self, app: ASGIApp, *, dispatcher: OutboxDispatcher, database: Database) -> None:
+        self.app = app
+        self._dispatcher = dispatcher
+        self._wait_seconds = database.connect_timeout
+        self._first = _Places(
+            max(1, database.worker_pool_size - 1), database=database, wait_seconds=self._wait_seconds, slow=False
+        )
+        self._second = _Places(SLOW_PLACES, database=database, wait_seconds=self._wait_seconds, slow=True)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        with recorded_events() as recorded:
+            await self.app(scope, receive, send)
+        if recorded:
+            await self._dispatch(list(recorded))
+
+    async def _dispatch(self, recorded: list[RecordedEvent]) -> None:
+        own: list[UUID] = []
+        own_slow: list[UUID] = []
+        for event in recorded:
+            (own_slow if self._dispatcher.is_slow(event.event_type) else own).append(event.id)
+        work = _Pass(
+            self._dispatcher,
+            own,
+            own_slow,
+            left_after=timedelta(seconds=self._wait_seconds),
+            deadline=time.monotonic() + TIME_BUDGET_SECONDS,
+        )
+        # The second part starts once the first has handled the request's own events, whose handlers may record slow
+        # ones, and runs beside what others left, so that neither waits for the other's backlog.
+        own_done = anyio.Event()
+        async with anyio.create_task_group() as parts:
+            if own:
+                parts.start_soon(self._first_part, work, own_done)
+                await own_done.wait()
+            placed = await self._second_part(work)
+        if placed:
+            await self._second_part(work)  # what the first part recorded after the second had ended
+
+    async def _first_part(self, work: _Pass, own_done: anyio.Event) -> None:
+        def on_thread() -> None:
+            try:
+                work.own()
+            finally:
+                anyio.from_thread.run_sync(own_done.set)
+            work.left()
+
+        try:
+            await self._first.run(on_thread, events=len(work.own_events))
+        finally:
+            own_done.set()  # also when no place came free
+
+    async def _second_part(self, work: _Pass) -> bool:
+        """Run the second part if a slow event waits and time is left; False if it found no place."""
+        if not work.slow_waiting or time.monotonic() >= work.deadline:
+            return True
+        return await self._second.run(work.slow, events=work.slow_waiting)

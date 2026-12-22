@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "files", "scrape", "rag", "mcp", "websearch", "assistant", "notifications"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -75,9 +75,9 @@ test("the manifest holds the public packs in order, then the internal template p
       ["sentry", ["errors"], "Error monitoring", "Sentry"],
       ["posthog", ["analytics"], "Product analytics", "PostHog"],
       ["resend", ["email"], "Transactional email", "Resend"],
-      ["llm", [], "LLM connectivity check", "Anthropic or OpenAI"],
-      ["files", ["uploads", "documents"], "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)", "Any S3-compatible store"],
+      ["llm", [], "Language models: text, tools, embeddings", "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server"],
       ["scrape", ["scraping", "web-scraping"], "Read a web page as Markdown", "The API's own fetcher, or Firecrawl"],
+      ["files", ["uploads", "documents"], "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)", "Any S3-compatible store"],
       ["rag", ["knowledge", "knowledge-base"], "A knowledge base: documents in, passages and cited answers out", "PostgreSQL with pgvector, and the llm pack's models"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
@@ -94,8 +94,8 @@ test("the manifest holds the public packs in order, then the internal template p
       "NEXT_PUBLIC_POSTHOG_KEY, NEXT_PUBLIC_POSTHOG_HOST",
       "RESEND_API_KEY, EMAIL_FROM",
       "LLM_PROVIDER, LLM_API_KEY",
-      "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY",
       "SCRAPE_API_KEY (Firecrawl only)",
+      "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY",
       "None of its own (the llm pack's)",
       "MCP_ENABLED (Clerk OAuth, no new account)",
       "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
@@ -263,33 +263,6 @@ test("llm's identifiers match its module, settings, names and providers, and nev
   }
 });
 
-test("scrape's identifiers match its module, settings, names and provider, and never a word that only ends like it", () => {
-  const scrape = PACKS.find((p) => p.name === "scrape").identifiers;
-  for (const hit of [
-    "SCRAPE_MODE=mock",
-    "SCRAPE_API_KEY=",
-    "s.scrape_provider",
-    "from app.modules.scrape.module import ScrapeModule, build_scrape",
-    "apps/api/app/modules/scrape/adapters/firecrawl.py",
-    'import { ScrapePanel } from "@/features/scrape";',
-    '{ href: "/scrape", label: "Read a web page" }',
-    "api.scrapePage(orgId, url)",
-    "IntegrationKey.SCRAPE",
-    "POST /api/v1/scrape/pages",
-    "SCRAPE_RUN",
-    '"scrape_page_read"',
-    "ScrapeService",
-    "the scraping of web pages",
-    "FirecrawlReader",
-    "--selection no-scrape",
-  ]) {
-    assert.match(hit, scrape, hit);
-  }
-  for (const miss of ["a skyscraper", "scrap the file", "a scrapbook", "public_http", "read a web page", "def run(request)"]) {
-    assert.doesNotMatch(miss, scrape, miss);
-  }
-});
-
 test("websearch's identifiers match its module, settings, tool and providers, and never another search", () => {
   const websearch = PACKS.find((p) => p.name === "websearch").identifiers;
   for (const hit of [
@@ -328,6 +301,33 @@ test("websearch's identifiers match its module, settings, tool and providers, an
   }
 });
 
+test("scrape's identifiers match its module, settings, names and provider, and never a word that only ends like it", () => {
+  const scrape = PACKS.find((p) => p.name === "scrape").identifiers;
+  for (const hit of [
+    "SCRAPE_MODE=mock",
+    "SCRAPE_API_KEY=",
+    "s.scrape_provider",
+    "from app.modules.scrape.module import ScrapeModule, build_scrape",
+    "apps/api/app/modules/scrape/adapters/firecrawl.py",
+    'import { ScrapePanel } from "@/features/scrape";',
+    '{ href: "/scrape", label: "Read a web page" }',
+    "api.scrapePage(orgId, url)",
+    "IntegrationKey.SCRAPE",
+    "POST /api/v1/scrape/pages",
+    "SCRAPE_RUN",
+    '"scrape_page_read"',
+    "ScrapeService",
+    "the scraping of web pages",
+    "FirecrawlReader",
+    "--selection no-scrape",
+  ]) {
+    assert.match(hit, scrape, hit);
+  }
+  for (const miss of ["a skyscraper", "scrap the file", "a scrapbook", "public_http", "read a web page", "def run(request)"]) {
+    assert.doesNotMatch(miss, scrape, miss);
+  }
+});
+
 test("assistant's identifiers match its module, settings and tools, and never the role of a language model's own turn", () => {
   const assistant = PACKS.find((p) => p.name === "assistant").identifiers;
   for (const hit of [
@@ -356,36 +356,6 @@ test("assistant's identifiers match its module, settings and tools, and never th
     "the models and tools a provider lists",
   ]) {
     assert.doesNotMatch(miss, assistant, miss);
-  }
-});
-
-test("rag's identifiers match its module, settings, tables, events and routes, and never the word knowledge in prose", () => {
-  const rag = PACKS.find((p) => p.name === "rag").identifiers;
-  for (const hit of [
-    "RAG_SEARCHES_PER_USER_PER_MINUTE=20",
-    "rag_max_documents_per_owner: int = 1000",
-    "*rag_reservations(s),",
-    "from app.modules.rag.module import RagModule, build_rag",
-    "from tests.rag_helpers import drain",
-    "service: KnowledgeService",
-    "SELECT * FROM app.rag_chunks",
-    "authorize(ctx, KNOWLEDGE_READ)",
-    '"knowledge:add"',
-    '"rag.passages_stored": "the ingestion handlers"',
-    'client.post("/api/v1/rag/search")',
-    "`/api/v1/orgs/{org_id}/rag/documents`",
-    "/api/v1/jobs/reindex-knowledge",
-    'assert name == "search_knowledge"',
-    "cited answers (RAG-06)",
-    'href: "/knowledge", label: "Knowledge base"',
-    "api.searchKnowledge(orgId, { query })",
-    "await api.listKnowledgeDocuments(orgId)",
-    'import { KnowledgePanel } from "@/features/knowledge";',
-  ]) {
-    assert.match(hit, rag, hit);
-  }
-  for (const miss of ["a knowledge base", "to the best of our knowledge", "drag_over", "storage_key", "def brag()", "the RAGged edge", "rags"]) {
-    assert.doesNotMatch(miss, rag, miss);
   }
 });
 
@@ -427,6 +397,36 @@ test("files' identifiers match its module, settings, tables, events and routes, 
     "FileSystemLoader",
   ]) {
     assert.doesNotMatch(miss, files, miss);
+  }
+});
+
+test("rag's identifiers match its module, settings, tables, events and routes, and never the word knowledge in prose", () => {
+  const rag = PACKS.find((p) => p.name === "rag").identifiers;
+  for (const hit of [
+    "RAG_SEARCHES_PER_USER_PER_MINUTE=20",
+    "rag_max_documents_per_owner: int = 1000",
+    "*rag_reservations(s),",
+    "from app.modules.rag.module import RagModule, build_rag",
+    "from tests.rag_helpers import drain",
+    "service: KnowledgeService",
+    "SELECT * FROM app.rag_chunks",
+    "authorize(ctx, KNOWLEDGE_READ)",
+    '"knowledge:add"',
+    '"rag.passages_stored": "the ingestion handlers"',
+    'client.post("/api/v1/rag/search")',
+    "`/api/v1/orgs/{org_id}/rag/documents`",
+    "/api/v1/jobs/reindex-knowledge",
+    'assert name == "search_knowledge"',
+    "cited answers (RAG-06)",
+    'href: "/knowledge", label: "Knowledge base"',
+    "api.searchKnowledge(orgId, { query })",
+    "await api.listKnowledgeDocuments(orgId)",
+    'import { KnowledgePanel } from "@/features/knowledge";',
+  ]) {
+    assert.match(hit, rag, hit);
+  }
+  for (const miss of ["a knowledge base", "to the best of our knowledge", "drag_over", "storage_key", "def brag()", "the RAGged edge", "rags"]) {
+    assert.doesNotMatch(miss, rag, miss);
   }
 });
 
@@ -878,7 +878,7 @@ test("catalogue has a row per public pack, then the core line, and not the templ
   assert.equal(lines.length, PUBLIC.length + 1);
   for (const name of PUBLIC) assert.ok(row(name).startsWith(name), row(name));
   assert.match(row("stripe"), /^stripe\s+billing\s+Free and Pro subscriptions\s+Stripe\s+-\s+STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY$/);
-  assert.match(row("llm"), /^llm\s+-\s+LLM connectivity check\s+Anthropic or OpenAI\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
+  assert.match(row("llm"), /^llm\s+-\s+Language models: text, tools, embeddings\s+Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
   assert.match(row("mcp"), /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+-\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
   assert.match(row("websearch"), /^websearch\s+search, web-search\s+Search the web\s+Tavily, Brave or Exa\s+-\s+WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY$/);
   assert.match(row("assistant"), /\s+needs llm\s+None of its own/);

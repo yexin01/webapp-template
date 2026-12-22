@@ -192,6 +192,7 @@ describe("api client", () => {
     await expect(api.getFile(null, "f1")).rejects.toMatchObject({ code: "TIMEOUT" });
   });
   // pack:files:end
+
   // pack:rag:start
   it.each([
     ["personal", null, "/api/v1/rag"],
@@ -901,6 +902,7 @@ describe("api client", () => {
       ["billingStatus", (api, readOptions) => api.billingStatus(readOptions)], // pack:stripe
       ["proInsight", (api, readOptions) => api.proInsight(null, readOptions)], // pack:stripe
       ["proInsight of an organization", (api, readOptions) => api.proInsight("org_1", readOptions)], // pack:stripe
+      ["llmUsage", (api, readOptions) => api.llmUsage(readOptions)], // pack:llm
       ["diagnosticsAccess", (api, readOptions) => api.diagnosticsAccess(readOptions)],
       ["integrations", (api, readOptions) => api.integrations(readOptions)],
       // pack:notifications:start
@@ -1156,6 +1158,7 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"fileText">>().toEqualTypeOf<Schemas["FileTextPage"]>();
     expectTypeOf<Result<"deleteFile">>().toEqualTypeOf<void>();
     // pack:files:end
+    expectTypeOf<Result<"llmUsage">>().toEqualTypeOf<Schemas["LLMUsage"]>(); // pack:llm
     // pack:rag:start
     expectTypeOf<Result<"listKnowledgeDocuments">>().toEqualTypeOf<Schemas["DocumentPage"]>();
     expectTypeOf<Result<"getKnowledgeDocument">>().toEqualTypeOf<Schemas["DocumentOut"]>();
@@ -1197,6 +1200,7 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Args<"billingStatus">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"proInsight">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>();
     // pack:stripe:end
+    expectTypeOf<Args<"llmUsage">>().toEqualTypeOf<[readOptions?: ReadOptions]>(); // pack:llm
     expectTypeOf<Args<"diagnosticsAccess">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"integrations">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     // pack:notifications:start

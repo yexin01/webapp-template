@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any, TypeVar
+from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter
@@ -49,7 +50,7 @@ class Kernel:
     handlers: EventHandlers
     jobs: JobRegistry
     outbox: OutboxDispatcher
-    on_record: Callable[[Any], None]
+    on_record: Callable[[UUID, str], None]
     # FastAPI dependency for routers that opt in to a request-scoped transaction.
     request_transaction: Any
     # POST, PUT, PATCH and DELETE requests per user per minute (WRITES_PER_USER_PER_MINUTE).
@@ -79,11 +80,17 @@ class Subscription[E: DomainEvent]:
     ``handler`` takes a ``Delivered[E]``; one that takes a ``StoredEvent`` fits too. Registration raises
     ``ValueError`` for a malformed or a repeated ``name`` and ``TypeError`` for an event field of a type a payload
     cannot hold (``EventHandlers.subscribe``), and the application does not start.
+
+    ``slow`` says that the handler waits for a system that is not ours or a user's, or works for seconds. The event's
+    type is then slow as a whole: its events run on places of their own after a response (``SLOW_PLACES``), and after
+    every other due event in a drain, so they never hold back an event of another module. A slow handler holds no
+    database connection while it waits.
     """
 
     event: type[E]
     name: str
     handler: Callable[[Delivered[E]], None]
+    slow: bool = False
 
 
 @dataclass

@@ -19,8 +19,10 @@ import re
 import secrets
 import stat
 import tempfile
+from collections.abc import Mapping
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from app.kernel.ports import Clock
 from app.modules.files.domain import ObjectInfo, SignedRequest
@@ -53,8 +55,12 @@ class LocalFileStore:
         grant = {"m": "GET", "k": self._checked(key), "d": disposition}
         return self._signed("GET", grant, expires_in, headers=())
 
+    def served_disposition(self, address: SignedRequest) -> str | None:
+        grant = self.granted("GET", parse_qs(urlsplit(address.url).query)["token"][0])
+        return grant.disposition if grant else None  # the route answers the disposition that was signed
+
     def _signed(
-        self, method: str, grant: dict[str, object], expires_in: int, *, headers: tuple[tuple[str, str], ...]
+        self, method: str, grant: Mapping[str, object], expires_in: int, *, headers: tuple[tuple[str, str], ...]
     ) -> SignedRequest:
         expires_at = self._clock.now().replace(microsecond=0) + timedelta(seconds=expires_in)
         payload = _encode(json.dumps({**grant, "e": int(expires_at.timestamp())}).encode())

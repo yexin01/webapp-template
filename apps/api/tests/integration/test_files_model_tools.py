@@ -17,6 +17,7 @@ from app.modules.files.tools import MAX_TOOL_CHARACTERS, ListFiles, ReadFile
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
 from tests.files_documents import pdf
+from tests.model_tool_rules import assert_never_repeats_arguments
 
 pytestmark = pytest.mark.db
 
@@ -161,11 +162,15 @@ def test_a_file_of_another_is_not_found(harness: Harness) -> None:
 
 
 def test_the_tools_repeat_no_argument(harness: Harness) -> None:
-    """An identifier a page made the model write must not come back as something that a result showed."""
+    """An identifier a page made the model write must not come back as something that a result showed. No argument
+    of these tools is free text, so beside the shared rule the identifier itself is looked for."""
     file_id = upload(harness, "user_alice", "mine.txt", b"mine")
     ctx = harness.context("user_alice")
+    assert_never_repeats_arguments(the_tool(harness, "list_files"), ctx, {"limit": 1})
+    assert_never_repeats_arguments(the_tool(harness, "read_file"), ctx, {"file_id": file_id})
     assert file_id not in str(read(harness, ctx, file_id))
     made_up = str(uuid4())
+    assert_never_repeats_arguments(the_tool(harness, "read_file"), ctx, {"file_id": made_up})
     with pytest.raises(NotFoundError) as refused:
         read(harness, ctx, made_up)
     assert made_up not in str(refused.value)

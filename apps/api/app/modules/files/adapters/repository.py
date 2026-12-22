@@ -9,6 +9,7 @@ sweep compares come from the database's clock.
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -82,6 +83,17 @@ class PgFileRepository:
         owner = f"files:quota:{org_id or owner_user_id}"
         self._conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (owner,))
 
+    def pending_uploads(self, ctx: TenantContext, now: datetime) -> int:
+        tenant_sql, params = tenant_filter(ctx)
+        rows = self._rows(
+            f"""
+            SELECT count(*) AS pending FROM app.files
+            WHERE {tenant_sql} AND created_by = %s AND status = 'pending' AND upload_expires_at > %s
+            """,  # noqa: S608
+            [*params, ctx.user_id, now],
+        )
+        return int(rows[0]["pending"])
+
     def used_bytes(self, ctx: TenantContext) -> int:
         tenant_sql, params = tenant_filter(ctx)
         rows = self._rows(
@@ -133,7 +145,7 @@ class PgFileRepository:
         )
         return deleted.rowcount == 1
 
-    def parts(self, ctx: TenantContext, file_id: UUID, after: int, limit: int) -> list[FilePart]:
+    def parts(self, ctx: TenantContext, file_id: UUID, after: int, limit: int) -> builtins.list[FilePart]:
         tenant_sql, params = tenant_filter(ctx)
         rows = self._rows(
             f"""
@@ -222,7 +234,7 @@ class PgFileRepository:
             parts=tuple(FilePart(row["position"], row["label"], row["text"]) for row in rows),
         )
 
-    def due_deletions(self, limit: int, file_id: UUID | None = None) -> list[tuple[UUID, str]]:
+    def due_deletions(self, limit: int, file_id: UUID | None = None) -> builtins.list[tuple[UUID, str]]:
         only = "" if file_id is None else "AND file_id = %s"
         rows = self._rows(
             f"""
@@ -268,7 +280,7 @@ class PgFileRepository:
         )
         return failed.rowcount
 
-    def _rows(self, sql: str, params: Sequence[object]) -> list[dict[str, Any]]:
+    def _rows(self, sql: str, params: Sequence[object]) -> builtins.list[dict[str, Any]]:
         with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(sql, params)
             return cur.fetchall()

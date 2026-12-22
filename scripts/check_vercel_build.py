@@ -111,8 +111,8 @@ def registered_jobs(api_dir: Path) -> dict[str, str]:
         llm_mode="mock",  # pack:llm
         websearch_mode="mock",  # pack:websearch
         email_mode="mock",  # pack:resend
-        files_mode="mock",  # pack:files
         scrape_mode="mock",  # pack:scrape
+        files_mode="mock",  # pack:files
     )
     container = build_container(
         settings,

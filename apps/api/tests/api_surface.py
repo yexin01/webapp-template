@@ -53,9 +53,6 @@ SURFACE += Counter(
     personal_routes=7,
 )
 # pack:files:end
-# pack:llm:start
-SURFACE += Counter(operations=1, secured=1, declares_401=1, pairs=6, permissions=1, served=1, personal_routes=1)
-# pack:llm:end
 # pack:rag:start
 SURFACE += Counter(
     operations=14,
@@ -96,7 +93,7 @@ SURFACE += Counter(
 )
 # pack:websearch:end
 # pack:llm:start
-SURFACE += Counter(operations=1, secured=1, declares_401=1, pairs=6, permissions=1, served=1, personal_routes=1)
+SURFACE += Counter(operations=2, secured=2, declares_401=2, pairs=10, permissions=1, served=2, personal_routes=2)
 # pack:llm:end
 # pack:scrape:start
 SURFACE += Counter(

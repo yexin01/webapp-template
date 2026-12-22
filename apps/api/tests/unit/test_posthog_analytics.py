@@ -16,6 +16,7 @@ import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
+from app.kernel.events import SLOW_PLACES
 from app.kernel.http.app import build_fastapi
 from app.kernel.infrastructure.config import CoreSettings
 from app.kernel.infrastructure.observability import AnalyticsEvents, flush_telemetry
@@ -330,10 +331,10 @@ def test_a_send_still_waiting_for_a_thread_when_its_handler_gives_up_is_never_ma
 
 
 def test_every_handler_that_can_run_at_once_sends_at_once() -> None:
-    """Per process, up to DATABASE_WORKER_POOL_MAX_SIZE - 1 after-response dispatches and a
-    drain-outbox run can each be sending an event. None waits for another's send to finish, so
-    none is given up while PostHog answers in time."""
-    dispatches = largest_worker_pool() - 1
+    """Per process, up to DATABASE_WORKER_POOL_MAX_SIZE - 1 after-response dispatches of events that are not slow,
+    SLOW_PLACES of slow ones, and a drain-outbox run can each be sending an event. None waits for another's send to
+    finish, so none is given up while PostHog answers in time."""
+    dispatches = largest_worker_pool() - 1 + SLOW_PLACES
     at_once = dispatches + 1
     together = threading.Barrier(at_once)
 

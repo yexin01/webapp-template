@@ -5,7 +5,9 @@ stub on the loopback address (``mocked``)."""
 from __future__ import annotations
 
 import logging
+import subprocess
 import threading
+import time
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
@@ -19,6 +21,7 @@ import pytest
 
 from app.kernel.errors import ConflictError, DependencyUnavailableError, NotFoundError, ProviderRejectedError
 from app.kernel.tenancy import Role
+from app.modules.files import service as service_module
 from app.modules.files.adapters.local import LocalFileStore
 from app.modules.files.adapters.repository import PgFileRepository
 from app.modules.files.domain import ObjectInfo
@@ -277,6 +280,83 @@ def test_an_object_replaced_between_the_check_and_the_copy_is_not_taken(
     assert follow(h, link["url"]).content == TEXT.upper()
 
 
+def after_the_copy(monkeypatch: pytest.MonkeyPatch, happens: Callable[[], object]) -> None:
+    """Run ``happens`` between a completion's copy and the transaction that would keep it."""
+    copy = LocalFileStore.copy
+
+    def copy_then(store: LocalFileStore, source: str, target: str, *, etag: str, media_type: str) -> None:
+        copy(store, source, target, etag=etag, media_type=media_type)
+        happens()
+
+    monkeypatch.setattr(LocalFileStore, "copy", copy_then)
+
+
+def kept(tmp_path: Path) -> list[str]:
+    return [key for key in stored(tmp_path) if key.startswith("files/")]
+
+
+def test_two_completions_at_once_are_one(
+    h: Harness, alice: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FILE-03: both have copied before either commits. One row, one event, and one object stays."""
+    created = declare(h, alice)
+    file_id = UUID(created["file"]["id"])
+    assert send(h, created["upload"], TEXT).status_code == 200
+    ctx = h.context("user_alice")
+    both = threading.Barrier(2)
+    after_the_copy(monkeypatch, lambda: both.wait(timeout=10))
+    service = h.container.files.service
+    outcomes: list[str] = []
+    threads = [threading.Thread(target=lambda: outcomes.append(service.complete(ctx, file_id).status)) for _ in "ab"]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert outcomes == ["processing", "processing"]
+    assert len(events(h, "files.uploaded")) == 1
+    assert kept(tmp_path) == [key_of(h, str(file_id))]
+    sweep_everything_queued(h)
+    assert stored(tmp_path) == [key_of(h, str(file_id))]
+    assert queued(h) == []
+
+
+def test_a_delete_between_the_copy_and_the_commit_leaves_nothing(
+    h: Harness, alice: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FILE-03, FILE-08: the completion answers that there is no file, and takes its copy with it."""
+    created = declare(h, alice)
+    file_id = UUID(created["file"]["id"])
+    assert send(h, created["upload"], TEXT).status_code == 200
+    ctx = h.context("user_alice")
+    after_the_copy(monkeypatch, lambda: h.container.files.service.delete(ctx, file_id, "req"))
+    assert h.client.post(f"{FILES}/{file_id}/complete", headers=alice).status_code == 404
+    assert count(h, "files") == 0
+    assert events(h, "files.uploaded") == []
+    assert stored(tmp_path) == []
+    sweep_everything_queued(h)
+    assert queued(h) == []
+
+
+def test_a_member_removed_during_the_completion_leaves_no_copy(
+    h: Harness, acme: dict[str, dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FILE-03, TEN-07: membership is read again, under a lock, in the transaction that would keep the file."""
+    bob = acme["bob"]
+    created = declare(h, bob, base=ORG_FILES)
+    file_id = created["file"]["id"]
+    assert send(h, created["upload"], TEXT).status_code == 200
+    remove = (
+        "DELETE FROM app.organization_memberships WHERE user_id = "
+        "(SELECT id FROM app.users WHERE clerk_user_id = 'user_bob')"
+    )
+    after_the_copy(monkeypatch, lambda: superuser_query(h.database_url, remove))
+    assert h.client.post(f"{ORG_FILES}/{file_id}/complete", headers=bob).status_code == 404
+    assert superuser_query(h.database_url, "SELECT status FROM app.files")[0][0] == "pending"
+    assert events(h, "files.uploaded") == []
+    sweep_everything_queued(h)  # the key the copy went to was queued before the copy
+    assert kept(tmp_path) == []
+
+
 def test_a_completion_before_the_bytes_arrive_changes_nothing(h: Harness, alice: dict[str, str]) -> None:
     """FILE-03: completed before its bytes arrived, and after the address expired."""
     file_id = declare(h, alice)["file"]["id"]
@@ -339,6 +419,17 @@ def test_a_download_address_expires(h: Harness, alice: dict[str, str]) -> None:
     assert follow(h, link["url"]).status_code == 403
 
 
+def test_a_file_larger_than_todays_limit_is_still_downloaded_in_mock(new_harness: Callable[..., Harness]) -> None:
+    """FILE-07: a lower FILES_MAX_BYTES bounds new uploads, not what is already kept."""
+    content = b"x" * 4_000
+    before = new_harness()
+    file_id = put_file(before, before.login("user_alice"), content=content)["id"]
+    h = new_harness(settings_overrides={"files_max_bytes": 1_024})
+    link = h.client.post(f"{FILES}/{file_id}/download", headers=h.login("user_alice"))
+    assert link.status_code == 200
+    assert follow(h, link.json()["url"]).content == content
+
+
 def test_the_body_limit_is_raised_for_uploads_only(new_harness: Callable[..., Harness]) -> None:
     """FILE-05: the local route takes up to FILES_MAX_BYTES, past the 1 MB that every other request has."""
     h = new_harness(settings_overrides={"files_max_bytes": 2_000_000})
@@ -396,11 +487,27 @@ def test_in_sandbox_the_browser_talks_to_the_store_and_the_api_sees_no_file(
     assert got.headers["content-type"] == "application/octet-stream"
     assert got.headers["content-disposition"].startswith("attachment;")
     assert list(stub.objects) == [key_of(h, file_id)]
+    kept = stub.objects[key_of(h, file_id)]  # as stored, for a store that answers what it stored
+    assert (kept.media_type, kept.content_disposition) == ("application/octet-stream", "attachment")
     assert h.client.put("/api/v1/file-store?token=x", content=TEXT).status_code == 404
 
     assert h.client.delete(f"{FILES}/{file_id}", headers=alice).status_code == 204
     assert stub.objects == {}
     assert [k for k in queued(h) if k.startswith("files/")] == []  # the staging key waits for its address to expire
+
+
+def test_a_key_without_list_bucket_is_named_and_nothing_is_taken_for_gone(
+    new_harness: Callable[..., Harness], stub: S3Stub
+) -> None:
+    """FILE-03 (mocked): on AWS such a key gets 403 for bytes that have not arrived. The upload stays as it is."""
+    stub.list_bucket = False
+    h = sandbox(new_harness, stub)
+    alice = h.login("user_alice")
+    file_id = declare(h, alice)["file"]["id"]
+    refused = h.client.post(f"{FILES}/{file_id}/complete", headers=alice)
+    assert refused.status_code == 503
+    assert "s3:ListBucket" in refused.json()["detail"]
+    assert status_of(h, alice, file_id) == ("pending", None)
 
 
 @pytest.mark.parametrize(
@@ -575,6 +682,29 @@ def test_an_extraction_that_keeps_failing_is_retried_and_then_marked_failed(
     assert events(h, "files.file_ready") == []
 
 
+def test_where_no_child_can_be_started_the_file_waits_and_is_then_marked_failed(
+    new_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """FILE-06, T-31: nothing is parsed in the API's process. The outbox tries again, and the last attempt says
+    processing_failed."""
+    h = new_harness(settings_overrides={"outbox_max_attempts": 2})
+    alice = h.login("user_alice")
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise OSError("fork not permitted")
+
+    monkeypatch.setattr(subprocess, "run", refuse)
+    file = put_file(h, alice)
+    assert status_of(h, alice, file["id"]) == ("processing", None)
+    assert logged(caplog) >= {"files_extraction_no_child", "outbox_handler_retry"}
+    assert "outbox_handler_failed" not in logged(caplog)
+    h.clock.advance(seconds=3_600)
+    run_job(h, "drain-outbox")
+    assert status_of(h, alice, file["id"]) == ("failed", "processing_failed")
+    assert count(h, "file_parts") == 0
+    assert events(h, "files.file_ready") == []
+
+
 def test_a_processing_that_died_is_marked_failed_by_the_sweep(
     h: Harness, alice: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -658,22 +788,27 @@ def test_an_owner_over_the_quota_is_refused(new_harness: Callable[..., Harness])
     declare(h, h.login("user_bob"), content=b"x" * 1_500)  # another owner's room is their own
 
 
-def test_two_declarations_at_once_cannot_both_take_the_last_of_the_quota(
-    new_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("last_of", ["the quota", "the uploads under way"])
+def test_two_declarations_at_once_cannot_both_take_the_last_of_it(
+    new_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch, last_of: str
 ) -> None:
-    """FILE-05: the quota is counted under a lock of the owner's."""
-    h = new_harness(settings_overrides={"files_max_total_bytes_per_owner": 1_500, "files_max_bytes": 1_500})
+    """FILE-05: the quota and the uploads under way are counted under a lock of the owner's."""
+    quota = 1_500 if last_of == "the quota" else 1_000_000
+    h = new_harness(settings_overrides={"files_max_total_bytes_per_owner": quota, "files_max_bytes": 1_500})
     ctx = h.context("user_alice")
     both = threading.Barrier(2)
-    counted = PgFileRepository.used_bytes
+    if last_of == "the uploads under way":
+        monkeypatch.setattr(service_module, "MAX_PENDING_UPLOADS", 1)
+    name = "used_bytes" if last_of == "the quota" else "pending_uploads"
+    counted = getattr(PgFileRepository, name)
 
-    def count_then_wait(repo: PgFileRepository, context: Any) -> int:
-        used = counted(repo, context)
+    def count_then_wait(repo: PgFileRepository, *args: Any) -> int:
+        found = counted(repo, *args)
         with suppress(threading.BrokenBarrierError):
             both.wait(timeout=1)  # without the lock both get here with nothing counted yet
-        return used
+        return found
 
-    monkeypatch.setattr(PgFileRepository, "used_bytes", count_then_wait)
+    monkeypatch.setattr(PgFileRepository, name, count_then_wait)
     service = h.container.files.service
     outcomes: list[str] = []
 
@@ -693,6 +828,33 @@ def test_two_declarations_at_once_cannot_both_take_the_last_of_the_quota(
     assert count(h, "files") == 1
 
 
+def test_a_user_has_at_most_fifty_uploads_under_way(new_harness: Callable[..., Harness]) -> None:
+    """FILE-05: declarations of bytes that never come cannot pile up, whatever their size. A finished or deleted
+    upload makes room."""
+    h = new_harness(settings_overrides={"files_uploads_per_user_per_minute": 1_000})
+    h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
+    h.directory.set("user_bob", [ExternalMembership(ACME, Role.MEMBER)])
+    alice, bob = h.login("user_alice"), h.login("user_bob")
+    first = declare(h, alice, base=ORG_FILES, content=b"x")
+    second = declare(h, alice, base=ORG_FILES, content=b"x")["file"]["id"]
+    for _ in range(48):
+        declare(h, alice, base=ORG_FILES, content=b"x")
+
+    one = {"name": "a.txt", "media_type": "text/plain", "size_bytes": 1}
+    refused = h.client.post(ORG_FILES, json=one, headers=alice)
+    assert refused.status_code == 409
+    assert "50 uploads under way" in refused.json()["detail"]
+    assert count(h, "files") == 50
+
+    declare(h, bob, base=ORG_FILES)  # a user's own uploads, not the organization's
+    assert h.client.delete(f"{ORG_FILES}/{second}", headers=alice).status_code == 204
+    declare(h, alice, base=ORG_FILES, content=b"x")
+    assert h.client.post(ORG_FILES, json=one, headers=alice).status_code == 409
+    assert send(h, first["upload"], b"x").status_code == 200
+    assert h.client.post(f"{ORG_FILES}/{first['file']['id']}/complete", headers=alice).status_code == 200
+    declare(h, alice, base=ORG_FILES, content=b"x")  # a completed upload is not under way
+
+
 def test_a_user_has_a_limit_of_uploads_a_minute(new_harness: Callable[..., Harness]) -> None:
     """FILE-05: uploads per user per minute, across their organizations and personal space."""
     h = new_harness(settings_overrides={"files_uploads_per_user_per_minute": 2})
@@ -701,6 +863,43 @@ def test_a_user_has_a_limit_of_uploads_a_minute(new_harness: Callable[..., Harne
     declare(h, alice)
     r = h.client.post(FILES, json={"name": "c.txt", "media_type": "text/plain", "size_bytes": 1}, headers=alice)
     assert r.status_code == 429
+    declare(h, h.login("user_bob"))
+
+
+def test_an_upload_whose_address_expired_is_no_longer_under_way(new_harness: Callable[..., Harness]) -> None:
+    """FILE-05: an expired address takes no bytes, so its upload holds none of the fifty places. Its declared size
+    stays in the owner's total until the job removes it."""
+    overrides = {"files_uploads_per_user_per_minute": 1_000, "files_max_total_bytes_per_owner": 1_024}
+    h = new_harness(settings_overrides=overrides)
+    alice = h.login("user_alice")
+    for _ in range(50):
+        declare(h, alice, content=b"x" * 20)
+    one = {"name": "a.txt", "media_type": "text/plain", "size_bytes": 1}
+    assert h.client.post(FILES, json=one, headers=alice).status_code == 409
+
+    h.clock.advance(seconds=601)  # past FILES_URL_TTL_SECONDS
+    alice = h.login("user_alice")
+    declare(h, alice, content=b"x")
+    full = h.client.post(FILES, json={**one, "size_bytes": 24}, headers=alice)  # 1,001 bytes are declared
+    assert full.status_code == 409
+    assert "Not enough space" in full.json()["detail"]
+
+
+def test_a_user_declares_at_most_the_days_number_of_uploads(new_harness: Callable[..., Harness]) -> None:
+    """FILE-05: each declaration gives an address that takes bytes, whether its file is kept or not. The day's bound
+    limits what declaring, deleting and then sending, over and over, can leave in the store until the job runs. A
+    declaration refused for another reason counts, as for the minute's limit."""
+    h = new_harness(settings_overrides={"files_uploads_per_user_per_minute": 1_000})
+    service, ctx = h.container.files.service, h.context("user_alice")
+    for _ in range(500):
+        with suppress(ConflictError):  # past fifty under way
+            service.create(ctx, "a.txt", "text/plain", 1)
+
+    one = {"name": "a.txt", "media_type": "text/plain", "size_bytes": 1}
+    refused = h.client.post(FILES, json=one, headers=h.login("user_alice"))
+    assert refused.status_code == 429
+    rest_of_the_day = 86_400 - int(h.clock.now().timestamp()) % 86_400  # a day's window, not a minute's
+    assert refused.headers["retry-after"] == str(rest_of_the_day)
     declare(h, h.login("user_bob"))
 
 
@@ -921,6 +1120,92 @@ def test_an_upload_never_completed_goes_after_a_day(h: Harness, alice: dict[str,
     assert summary["objects_deleted"] == 1
     assert stored(tmp_path) == []
     assert [item["id"] for item in h.client.get(FILES, headers=alice).json()["items"]] == [kept]
+
+
+@pytest.mark.parametrize("budget", [60.0, 0.0], ids=["time left", "no time left"])
+def test_the_sweep_takes_batch_after_batch_until_its_time_is_up(
+    h: Harness, alice: dict[str, str], monkeypatch: pytest.MonkeyPatch, budget: float
+) -> None:
+    """FILE-08: one batch a day would fall behind for good. With no time left, each kind still gets one batch."""
+    for _ in range(6):
+        declare(h, alice)
+    old = "now() - interval '3 days'"
+    superuser_query(h.database_url, f"UPDATE app.files SET created_at = {old}")
+    superuser_query(
+        h.database_url,
+        f"UPDATE app.files SET status = 'processing', completed_at = {old}, "
+        "object_key = 'files/user/' || owner_user_id::text || '/' || id::text "
+        "WHERE id IN (SELECT id FROM app.files ORDER BY id LIMIT 3)",
+    )
+    monkeypatch.setattr(service_module, "_SWEEP_BATCH", 1)
+    monkeypatch.setattr(service_module, "TIME_BUDGET_SECONDS", budget)
+    summary = run_job(h, "sweep-files")
+    batches = 3 if budget else 1
+    assert (summary["uploads_abandoned"], summary["files_stalled"]) == (batches, batches)
+
+
+def queue_due(h: Harness, number: int) -> None:
+    for _ in range(number):
+        superuser_query(
+            h.database_url,
+            "INSERT INTO app.file_deletions (file_id, object_key, not_before) "
+            "VALUES (%s, %s, now() - interval '1 hour')",
+            (uuid4(), f"files/user/{uuid4()}/{uuid4()}"),
+        )
+
+
+def due(h: Harness) -> int:
+    rows = superuser_query(h.database_url, "SELECT count(*) FROM app.file_deletions WHERE not_before <= now()")
+    return int(rows[0][0])
+
+
+def test_reading_an_upload_clears_a_few_of_the_deletions_that_are_due(h: Harness, alice: dict[str, str]) -> None:
+    """FILE-08: the queue shrinks while the feature is used, ten at a time, so the daily job has only the tail."""
+    queue_due(h, 15)
+    file = put_file(h, alice)
+    assert status_of(h, alice, file["id"]) == ("ready", None)
+    assert due(h) == 5
+
+
+def test_clearing_deletions_has_a_time_bound(
+    h: Harness, alice: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    queue_due(h, 6)
+    remove = LocalFileStore.delete
+
+    def slow(store: LocalFileStore, key: str) -> None:
+        if key.startswith("files/user/"):
+            time.sleep(0.2)
+        remove(store, key)
+
+    monkeypatch.setattr(LocalFileStore, "delete", slow)
+    monkeypatch.setattr(service_module, "_CLEARING_SECONDS", 0.3)
+    put_file(h, alice)
+    assert due(h) in (4, 5)
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("broken"), DependencyUnavailableError("down")], ids=["a bug", "down"])
+def test_a_failure_to_clear_deletions_never_fails_the_reading(
+    h: Harness,
+    alice: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failure: Exception,
+) -> None:
+    queue_due(h, 2)
+    remove = LocalFileStore.delete
+
+    def fail(store: LocalFileStore, key: str) -> None:
+        if not key.startswith("staging/"):
+            raise failure
+        remove(store, key)
+
+    monkeypatch.setattr(LocalFileStore, "delete", fail)
+    file = put_file(h, alice)
+    assert status_of(h, alice, file["id"]) == ("ready", None)
+    assert [r["status"] for r in outbox_of(h, "files.uploaded")] == ["processed"]
+    assert len([key for key in queued(h) if key.startswith("files/user/")]) >= 2
+    assert not {"outbox_handler_failed", "outbox_handler_retry"} & logged(caplog)
 
 
 def test_an_object_that_cannot_be_deleted_is_tried_again_later(

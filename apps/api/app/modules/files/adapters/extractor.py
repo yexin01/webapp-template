@@ -1,8 +1,9 @@
 """The ``Extractor``: ``extraction`` in a child process of the same interpreter (FILE-06, T-31).
 
-A hostile file meets a process that is killed after ``FILES_EXTRACT_SECONDS``, holds no setting or secret of the API,
-and takes its memory limit and its crashes with it. Where no process can be started, the file is read in the handler,
-still within the bounds on its size and content, and a warning says so once.
+A hostile file meets a process that is killed after ``FILES_EXTRACT_SECONDS``, gets no setting or secret of the API in
+its environment, and takes its memory limit and its crashes with it. It bounds time and memory and no more: the child
+is not a sandbox, it runs as the same user. A file is never read in the API's process: where no child can be started,
+or SIGTERM or SIGINT stops one, the outbox tries again.
 """
 
 from __future__ import annotations
@@ -15,8 +16,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from app.modules.files.adapters.extraction import extract
 from app.modules.files.domain import Extraction, FileCode, FileStatus, unreadable
+from app.modules.files.ports import ExtractionError, ExtractionPostponedError
 
 logger = logging.getLogger(__name__)
 
@@ -25,16 +26,11 @@ MEMORY_BYTES = 1024 * 1024 * 1024
 _APPLICATION = Path(__file__).resolve().parents[4]  # the folder that holds ``app``
 
 
-class ExtractionError(Exception):
-    """The child did not answer: the outbox tries again."""
-
-
 class ChildProcessExtractor:
     def __init__(self, *, timeout_seconds: float, memory_bytes: int = MEMORY_BYTES) -> None:
         self._timeout = timeout_seconds
         self.command = [sys.executable, "-P", "-m", "app.modules.files.adapters.child"]
         self._memory = memory_bytes
-        self._warned = False
 
     def environment(self) -> dict[str, str]:
         """What the child needs to import this application and its libraries, and nothing else."""
@@ -54,11 +50,13 @@ class ChildProcessExtractor:
             )
         except subprocess.TimeoutExpired:
             return unreadable(FileCode.TOO_SLOW, None)
-        except OSError:
-            if not self._warned:
-                self._warned = True
-                logger.warning("files_extraction_in_process", extra={"reason": "no child process could be started"})
-            return extract(data, declared_type)
+        except OSError as error:
+            logger.warning(
+                "files_extraction_no_child", extra={"error_type": type(error).__name__, "errno": error.errno}
+            )
+            raise ExtractionPostponedError("no child process could be started to read the file") from None
+        if -done.returncode in (signal.SIGTERM, signal.SIGINT):  # a shutdown, which says nothing about the file
+            raise ExtractionPostponedError("the extraction process was stopped")
         if done.returncode < 0:  # killed: for its memory, or by what the file broke
             crashed = -done.returncode in (signal.SIGSEGV, signal.SIGBUS, signal.SIGILL)
             return unreadable(FileCode.DAMAGED if crashed else FileCode.TOO_LARGE, None)

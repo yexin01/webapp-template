@@ -32,7 +32,7 @@ from app.modules.files.routes import (
     build_router,
 )
 from app.modules.files.service import FileLimits, FileService
-from app.modules.files.settings import FilesSettings
+from app.modules.files.settings import LARGEST_FILE_BYTES, FilesSettings
 from app.modules.files.tools import build_model_tools  # pack:assistant
 
 
@@ -61,6 +61,7 @@ def build_files(
             max_bytes=settings.files_max_bytes,
             max_total_bytes_per_owner=settings.files_max_total_bytes_per_owner,
             uploads_per_user_per_minute=settings.files_uploads_per_user_per_minute,
+            uploads_per_user_per_day=settings.files_uploads_per_user_per_day,
             writes_per_user_per_minute=core.writes_per_user_per_minute,
             url_ttl_seconds=settings.files_url_ttl_seconds,
             outbox_max_attempts=core.outbox_max_attempts,
@@ -73,11 +74,11 @@ def build_files(
     ]
     upload_limits = {}
     if isinstance(store, LocalFileStore):  # mock only: no other mode has the route
-        routers.append(build_local_router(store, max_bytes=settings.files_max_bytes))
+        routers.append(build_local_router(store, largest=LARGEST_FILE_BYTES))
         upload_limits[LOCAL_STORE_PATH] = settings.files_max_bytes
     contribution = Contribution(
         routers=routers,
-        probes=[FilesProbe(describe(settings), store)],
+        probes=[FilesProbe(describe(settings), store, extractor)],
         closers=[store.close] if isinstance(store, S3FileStore) else [],
         jobs=[
             Job(

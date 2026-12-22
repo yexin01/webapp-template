@@ -7,6 +7,7 @@ import json
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime  # pack:files
 from typing import Any
 
 import psycopg
@@ -19,12 +20,15 @@ from app.kernel.ports import ConnectionDescription
 from app.kernel.tenancy import Role
 from app.modules.billing.domain import PortalConfiguration  # pack:stripe
 from app.modules.billing.ports import PriceDescription  # pack:stripe
+from app.modules.files.adapters.local import LocalFileStore  # pack:files
 from app.modules.identity.domain import ExternalMembership
 from app.settings import Settings
 from tests.conftest import (
     PRICE_MONTHLY,  # pack:stripe
     PRICE_YEARLY,  # pack:stripe
     PRODUCT_PRO,  # pack:stripe
+    TEST_FILES_DIR,  # pack:files
+    FrozenClock,  # pack:files
     Harness,
     grant_to_administrator,
     superuser_query,
@@ -41,6 +45,8 @@ SECRETS = {
     "clerk_webhook_signing_secret": "whsec_" + "w" * 30,
     "stripe_secret_key": "sk_test_" + "s" * 30,  # pack:stripe
     "llm_api_key": "llm-" + "k" * 30,  # pack:llm
+    "files_s3_access_key_id": "AKIA" + "f" * 16,  # pack:files
+    "files_s3_secret_access_key": "s3-" + "f" * 37,  # pack:files
     "websearch_api_key": "search-" + "k" * 30,  # pack:websearch
     "resend_api_key": "re_" + "r" * 30,  # pack:resend
     "sentry_dsn": "https://" + "d" * 32 + "@o1.ingest.sentry.invalid/2",  # pack:sentry
@@ -55,6 +61,9 @@ SANDBOX = {
     "email_from": "Example <noreply@example.com>",  # pack:resend
     "llm_mode": "sandbox",  # pack:llm
     "llm_model": "test-model",  # pack:llm
+    "files_mode": "sandbox",  # pack:files
+    "files_s3_endpoint": "https://files.invalid",  # pack:files
+    "files_s3_bucket": "test-bucket",  # pack:files
     "websearch_mode": "sandbox",  # pack:websearch
     "scrape_mode": "sandbox",  # pack:scrape
     "analytics_mode": "sandbox",  # pack:posthog
@@ -64,6 +73,14 @@ SANDBOX = {
 }
 
 
+# pack:files:start
+def file_store() -> LocalFileStore:
+    """A store that answers the checks as a working one does, without a network."""
+    now = datetime.now(UTC)
+    return LocalFileStore(directory=TEST_FILES_DIR, public_url="http://localhost/files", clock=FrozenClock(now))
+
+
+# pack:files:end
 class FakeErrorReporter:
     def __init__(self, event_id: str | None = "0123456789abcdef0123456789abcdef") -> None:
         self.event_id = event_id
@@ -122,6 +139,7 @@ def sandbox_fixture(make_harness: Callable[..., Harness]) -> Callable[..., Harne
     def factory(settings: dict[str, Any] | None = None, **overrides: Any) -> Harness:
         overrides.setdefault("error_reporter", FakeErrorReporter())
         overrides.setdefault("email_sender", FakeEmailSender())  # pack:resend
+        overrides.setdefault("file_store", file_store())  # pack:files
         h = make_harness({**SANDBOX, **(settings or {})}, **overrides)
         for configure in CONFIGURED:
             configure(h)
@@ -160,6 +178,7 @@ def test_report_lists_every_integration_without_secrets(sandbox: Callable[..., H
         "billing": "sandbox",  # pack:stripe
         "email": "sandbox",  # pack:resend
         "llm": "sandbox",  # pack:llm
+        "files": "sandbox",  # pack:files
         "web_search": "sandbox",  # pack:websearch
         "scrape": "sandbox",  # pack:scrape
         "analytics": "sandbox",  # pack:posthog

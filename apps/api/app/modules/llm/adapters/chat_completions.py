@@ -41,11 +41,12 @@ from app.modules.llm.adapters.translate import (
     whole_characters,
 )
 from app.modules.llm.domain import (
-    ChatEvent,
     ChatRequest,
     ChatResult,
     Completed,
+    Counted,
     Message,
+    ModelEvent,
     Role,
     StopReason,
     TextDelta,
@@ -213,7 +214,7 @@ class ChatCompletionsModel(HttpChatModel):
             content=raw if raw.get("content") or raw_calls else None,
         )
 
-    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ChatEvent]:
+    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ModelEvent]:
         text, grown = Text(), Growing()
         message: dict[str, Any] = {"role": "assistant"}
         chunks: list[dict[str, Any]] = []  # content sent as a list, as Mistral's reasoning models do
@@ -244,7 +245,9 @@ class ChatCompletionsModel(HttpChatModel):
             data = event_data(event)
             if data.get("error") or data.get("object") == "error":
                 raise ReportedError(provider_error(None, data), _usage(usage))
-            usage = as_dict(data.get("usage")) or usage
+            if said := as_dict(data.get("usage")):  # some servers say it with every chunk, most at the end only
+                usage = said
+                yield Counted(_usage(usage))  # before the words of this chunk: its reader may stop at any of them
             choice = as_dict(next(iter(as_list(data.get("choices"))), None))
             delta = as_dict(choice.get("delta"))
             content = delta.get("content")

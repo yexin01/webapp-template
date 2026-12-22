@@ -43,11 +43,12 @@ from app.modules.llm.adapters.translate import (
     whole_characters,
 )
 from app.modules.llm.domain import (
-    ChatEvent,
     ChatRequest,
     ChatResult,
     Completed,
+    Counted,
     Message,
+    ModelEvent,
     StopReason,
     TextDelta,
     TextPart,
@@ -177,7 +178,7 @@ class AnthropicProvider(HttpChatModel):
             text=whole_characters("".join(text)), calls=calls, reason=reason, usage=_usage(usage), content=content
         )
 
-    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ChatEvent]:
+    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ModelEvent]:
         blocks: dict[int, dict[str, Any]] = {}
         pieces: dict[int, list[str]] = {}
         usage: dict[str, Any] = {}
@@ -189,6 +190,8 @@ class AnthropicProvider(HttpChatModel):
             index = index if isinstance(index, int) else 0
             if kind == "message_start":
                 usage.update(as_dict(as_dict(data.get("message")).get("usage")))
+                if usage:  # said before any word of the answer: what a stream stopped early is counted by
+                    yield Counted(_usage(usage))
             elif kind == "content_block_start":
                 blocks[index] = dict(as_dict(data.get("content_block")))
                 if blocks[index].get("type") == "tool_use":
@@ -209,7 +212,9 @@ class AnthropicProvider(HttpChatModel):
                     grown.add(block, "signature", as_str(delta.get("signature")))
             elif kind == "message_delta":
                 stop = as_str(as_dict(data.get("delta")).get("stop_reason")) or stop
-                usage.update({k: v for k, v in as_dict(data.get("usage")).items() if v is not None})
+                if said := {k: v for k, v in as_dict(data.get("usage")).items() if v is not None}:
+                    usage.update(said)
+                    yield Counted(_usage(usage))
             elif kind == "message_stop":
                 if not stop:
                     raise BrokenAnswerError("no_stop_reason")
