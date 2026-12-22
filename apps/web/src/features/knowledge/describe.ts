@@ -8,7 +8,7 @@ const CODES: Record<Code, string> = {
   no_text: "No text was found in it. A scanned page holds only a picture: add its text instead.",
   too_large: "It is too long: it would make more than 2,000 passages. Split it and add the parts.",
   duplicate: "Another document already holds the same content. Delete this one.",
-  budget_exceeded: "Today's allowance of model tokens is used up. Try again tomorrow.",
+  budget_exceeded: "A day's allowance of model tokens was used up. It goes on tomorrow by itself.",
   not_configured:
     "No embedding model is set up, or its provider refused the server's key. Ask whoever runs this app, then try again.",
   embedding_failed: "The embedding provider kept failing. Try again later.",

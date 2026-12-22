@@ -210,7 +210,7 @@ describe("a document's state, in words to act on", () => {
     ["too_large", "Split it and add the parts", false],
     ["duplicate", "Delete this one", false],
     ["file_unreadable", "add a file that holds text", false],
-    ["budget_exceeded", "Try again tomorrow", true],
+    ["budget_exceeded", "goes on tomorrow by itself", true],
     ["not_configured", "Ask whoever runs this app", true],
     ["embedding_failed", "Try again later", true],
     ["processing_failed", "Try again", true],

@@ -259,7 +259,13 @@ What your store must promise about tenants:
 
 ## What it does not do
 
-No OCR, so a scanned PDF has no text. No reading of a page again on a schedule, and no crawling. No reranker, no folders or tags, and no permission finer than the workspace. Each question stands alone: no conversation and no streaming. Words are matched as written, without stemming, and text without spaces between words is found by meaning.
+- **The search by words knows no language** and needs every word of the query (PostgreSQL's `simple` configuration): a natural question is found by meaning, not by words, and a part of a Chinese word is not found by words.
+- No OCR, so a scanned PDF has no text.
+- No reading of a page again on a schedule, and no crawling.
+- No reranker, no folders or tags, and no permission finer than the workspace.
+- Each question stands alone: no conversation and no streaming.
+- After a change of the embedding model, reindexing spends the allowance of the person who added each document.
+- On plain PostgreSQL (not Supabase), `CREATE EXTENSION vector` in the migration needs a superuser, once.
 
 For a conversation about the documents, with answers that stream, use the assistant, which searches them with `search_knowledge`. <!-- pack:assistant -->
 
