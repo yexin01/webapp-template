@@ -13,6 +13,7 @@ from httpx import Response  # pack:scrape
 
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
+from app.modules.scrape.service import ScrapeService  # pack:scrape
 from tests.conftest import Harness, superuser_query
 from tests.llm_fakes import ScriptedChatModel, says
 from tests.rag_helpers import (
@@ -435,12 +436,14 @@ def test_an_organizations_routes_refuse_what_the_personal_ones_refuse(make_harne
     assert add_text(h, "user_alice", "Blank", "\u200b", org=ACME).status_code == 400
     assert search(h, "user_alice", "\u200b", org=ACME).status_code == 400
     assert ask(h, "user_alice", "\u200b", org=ACME).status_code == 400
+    # pack:scrape:start
+    assert add_page(h, "user_alice", "http://127.0.0.1/", org=ACME).status_code == 400  # while there is room
+    # pack:scrape:end
     one = added(add_text(h, "user_alice", "First", "One.", org=ACME))
     assert add_text(h, "user_alice", "Second", "Two.", org=ACME).status_code == 409
     retry = h.client.post(f"{ORG_DOCUMENTS}/{one}/retry", headers=h.login("user_alice"))
     assert retry.status_code == 409
     # pack:scrape:start
-    assert add_page(h, "user_alice", "http://127.0.0.1/", org=ACME).status_code == 400
     assert add_page(h, "user_alice", ARTICLE, org=ACME).status_code == 409
     # pack:scrape:end
 
@@ -497,7 +500,7 @@ def test_a_page_that_cannot_be_added_adds_nothing(harness: Harness, url: str) ->
 
 
 def test_a_page_counts_against_the_limits_of_reading(make_harness: Callable[..., Harness]) -> None:
-    h = make_harness(settings_overrides={"scrape_pages_per_user_per_minute": 1, "rag_max_documents_per_owner": 1})
+    h = make_harness(settings_overrides={"scrape_pages_per_user_per_minute": 1})
     assert add_page(h, "user_alice", ARTICLE).status_code == 201
 
     assert add_page(h, "user_alice", "https://example.org/other").status_code == 429
@@ -505,11 +508,16 @@ def test_a_page_counts_against_the_limits_of_reading(make_harness: Callable[...,
     assert add_page(h, "user_alice", "https://example.org/second").status_code == 429
 
 
-def test_a_full_knowledge_base_takes_no_page(make_harness: Callable[..., Harness]) -> None:
+def test_a_full_knowledge_base_reads_no_page(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
     h = make_harness(settings_overrides={"rag_max_documents_per_owner": 1})
     added(add_text(h, "user_alice", "First", "One."))
+    read: list[str] = []  # reading a page is paid for
+    monkeypatch.setattr(ScrapeService, "read", lambda _self, _ctx, url: read.append(url))
 
     assert add_page(h, "user_alice", ARTICLE).status_code == 409
+    assert read == []
 
 
 def test_with_reading_off_a_page_is_refused(make_harness: Callable[..., Harness]) -> None:
