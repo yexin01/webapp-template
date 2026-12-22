@@ -119,7 +119,7 @@ The call blocks while the site answers. In a route, run it on threads of its own
 
 ### In the UI
 
-`ScrapePanel` from `@/features/scrape` is the whole page: it mounts anew when the user or the organization changes. To read from a panel of your own, call `api.scrapePage(orgId, url)` or `api.listSitePages(orgId, url)` from `useApi()`.
+`ScrapePanel` from `@/features/scrape` is the whole page: it mounts anew when the user or the organization changes. The last result stays until the next request is answered, and the keyboard goes to the new one. To read from a panel of your own, call `api.scrapePage(orgId, url)` or `api.listSitePages(orgId, url)` from `useApi()`.
 
 ## Take it elsewhere
 
@@ -274,6 +274,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_public
 | The address or the page in a log line | Never | `unit/test_scrape_service.py`: `test_one_line_is_logged_for_each_read_without_the_address_or_the_page` |
 | A new HTTP client that takes an address from a user | The build fails until it is listed with its fixed host | `architecture/test_http_clients.py`: `test_every_file_that_builds_an_http_client_says_which_host_it_talks_to` |
 | On `/scrape`: a pasted address longer than 2,048 characters | All of it stays in the field, which says the limit; nothing is sent | panel: "refuses an address longer than the API takes" |
+| On `/scrape`: another request while a result is shown | The result stays until the new one is there (also when the request fails), a line says what is under way, one request runs at a time, and the keyboard goes to the new result | panel: "keeps what the last one showed until the next is answered", "keeps the last result when the next request fails", "takes the keyboard to what was read", "starts each result afresh", "says whose pages a list is" |
 | On `/scrape`: a screen reader, reading that is turned off, "Try again" after the field changed, a link named after another site | What happened is announced; said to be not set up; the address that failed is read; the host is shown | panel: "says what was read", "says that reading is not set up here, with nothing to try again", "reads the address that failed when tried again, not what has been typed since", "says where a link leads, whatever the site calls it" |
 | A page's markup on `/scrape`, and links that are not web addresses | Shown as characters; not linked | panel: "shows markup the page holds as the characters it is (SCR-07)", "links only to web addresses, sending no referrer and vouching for none" |
 | A model asks for an address so that a result names it | The tool gives nothing of the address back | `unit/test_scrape_model_tools.py`: `test_the_address_asked_for_is_not_given_back` | <!-- pack:assistant -->

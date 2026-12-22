@@ -45,6 +45,9 @@ beforeEach(() => {
 
 const address = () => screen.getByLabelText("Web address");
 const announced = () => screen.getAllByRole("status").find((element) => element.tagName === "P")?.textContent;
+/** The line that says a request is under way; absent when none is. */
+const loading = () =>
+  screen.queryAllByRole("status").find((element) => element.classList.contains("state"))?.textContent;
 
 async function read(url = "https://example.com/article") {
   const actor = userEvent.setup();
@@ -281,20 +284,74 @@ describe("what goes wrong", () => {
     expect(await screen.findByRole("region", { name: "Pages of the site" })).toBeInTheDocument();
     expect(api.listSitePages).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("button", { name: "List the site's pages" })).toHaveFocus();
+    // Try again went away with its error: the keyboard is at what came back (FE-09).
+    expect(screen.getByRole("heading", { name: "Pages of the site" })).toHaveFocus();
   });
 
-  it("runs one request at a time, and clears what the last one showed when the next starts", async () => {
+  it("runs one request at a time, and keeps what the last one showed until the next is answered", async () => {
     const { actor } = await read();
     await screen.findByRole("heading", { name: "An article" });
-    api.scrapePage.mockReturnValue(new Promise(() => undefined));
+    let answer: (page: Schemas["WebPage"]) => void = () => undefined;
+    api.scrapePage.mockReturnValue(new Promise((resolve) => (answer = resolve)));
 
     await actor.click(screen.getByRole("button", { name: "Read page" }));
 
     expect(screen.getByRole("button", { name: "Reading…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "List the site's pages" })).toBeDisabled();
+    expect(screen.getByRole("heading", { name: "An article" })).toBeInTheDocument();
+    expect(loading()).toBe("Reading…");
+
+    answer({ ...ARTICLE, title: "The next article" });
+
+    expect(await screen.findByRole("heading", { name: "The next article" })).toHaveFocus();
     expect(screen.queryByRole("heading", { name: "An article" })).toBeNull();
-    expect(announced()).toBe("Reading…");
+    expect(loading()).toBeUndefined();
+    expect(announced()).toBe("Read 5 words.");
+  });
+
+  it("keeps the last result when the next request fails", async () => {
+    const { actor } = await read();
+    await screen.findByRole("heading", { name: "An article" });
+    api.scrapePage.mockRejectedValue(
+      new ApiError(503, "DEPENDENCY_UNAVAILABLE", "The site could not give the page just now.", "req_9"),
+    );
+
+    await actor.click(screen.getByRole("button", { name: "Read page" }));
+
+    await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByRole("heading", { name: "An article" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Read page" })).toHaveFocus();
+  });
+
+  it("takes the keyboard to what was read when it was asked for with Enter", async () => {
+    const actor = userEvent.setup();
+    render(<ScrapePanel />);
+
+    await actor.type(address(), "https://example.com/{Enter}");
+
+    expect(await screen.findByRole("heading", { name: "An article" })).toHaveFocus();
+  });
+
+  it("starts each result afresh: nothing of the one before is said about it", async () => {
+    const { actor } = await read();
+    await actor.click(await screen.findByRole("button", { name: "Copy text" }));
+    await screen.findByText("Copied.");
+
+    await actor.click(screen.getByRole("button", { name: "Read page" }));
+
+    await waitFor(() => expect(screen.queryByText("Copied.")).toBeNull());
+    expect(api.scrapePage).toHaveBeenCalledTimes(2);
+  });
+
+  it("says whose pages a list is, which stays while another address is asked for", async () => {
+    const actor = userEvent.setup();
+    render(<ScrapePanel />);
+    await actor.type(address(), "https://example.com/");
+    await actor.click(screen.getByRole("button", { name: "List the site's pages" }));
+
+    const card = await screen.findByRole("region", { name: "Pages of the site" });
+
+    expect(within(card).getByText(SITE.url)).toBeInTheDocument();
   });
 
   it("reads the address that failed when tried again, not what has been typed since", async () => {
@@ -378,10 +435,11 @@ describe("what a screen reader is told", () => {
     await actor.type(address(), "https://example.com/");
 
     await actor.click(screen.getByRole("button", { name: "List the site's pages" }));
-    expect(announced()).toBe("Listing…");
+    expect(loading()).toBe("Listing…");
     fail(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "No answer.", "req_3"));
 
     await screen.findByRole("button", { name: "Try again" });
+    expect(loading()).toBeUndefined();
     expect(announced()).toBe("");
   });
 });
