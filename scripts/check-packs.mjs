@@ -20,13 +20,16 @@
  *   3  every `owns` entry matches at least one tracked path;
  *   4  a pack's identifiers appear only in the files it owns, in ALLOW, and inside its own markers (a match in another
  *      pack's region is a match outside its own); the lines of pyproject.toml's `dependencies` list that name one of
- *      the pack's `python` packages are covered, and a marker on such a line is a problem (the removal would not find it);
+ *      the pack's `python` packages are covered, and a marker on such a line is a problem (the removal would not find it).
+ *      The files, regions, dependency lines and JSON entries of a pack that `requires` it, directly or not, may name
+ *      them too: removing it removes that pack as well, so nothing is left. Nothing else is relaxed, and not --absent;
  *   5  every .env.example variable that matches a pack carries `pack=<that pack>` in its tag line;
  *   6  a JSON file with a match is one of the pack's `edits` (or the package.json of one of its `npm` dirs), and then it
  *      is checked after the edits: the pack's edits and npm removals are applied to the parsed file in memory, and every
  *      match they leave is a problem naming its JSON path and its line in the file as it is;
  *   7  every ALLOW entry has a reason (else the check throws) and matches a tracked file.
- * The manifest itself is validated too: `owns` entries are normalised, a `deleteWhere` has a match, an `npm` dir is `.`
+ * The manifest itself is validated too: `requires` names packs that exist, never the pack itself, the template's own
+ * tooling or a cycle (else the check throws), `owns` entries are normalised, a `deleteWhere` has a match, an `npm` dir is `.`
  * or `apps/web`, no edited file lies inside the pack's own folders, an edited JSON file is in the canonical form, every
  * edit applies, and every `npm` and `python` package is in the file the removal takes it from.
  *
@@ -50,6 +53,7 @@ import { parseArgs } from "node:util";
 import { MarkerError, linePacks, parseMarkers } from "./lib/pack-markers.mjs";
 import {
   ALLOW,
+  ManifestError,
   PACKS,
   PYTHON_MANIFEST,
   distName,
@@ -59,6 +63,7 @@ import {
   packageJsonOf,
   pythonDependencyLines,
   removeNpmDependencies,
+  requirements,
   syntaxFor,
   trackedFiles,
 } from "./lib/packs.mjs";
@@ -301,14 +306,17 @@ function locate(data) {
 /**
  * The matches of a pack's identifiers that its edits and npm removals leave in a JSON file (a key or a string value),
  * each once, with the JSON path (`scripts.billing:reconcile`, `crons[1].path`) and its line in the file as it is.
+ * `lenders` are the packs that need it: their edits and npm removals are made too.
  * @returns {Array<{ line: number, message: string }>}
  */
-function leftAfterEdits(pack, rel, text) {
+function leftAfterEdits(pack, lenders, rel, text) {
   if (jsonEditProblem(text) !== null) return []; // reported with the pack's tree problems
   const data = JSON.parse(text);
   if (data === null || typeof data !== "object") return [];
   const positions = locate(data);
-  applyEdits(pack, rel, data); // what cannot be applied is a manifest problem, reported once with the pack's other tree checks
+  // Removing the pack removes the packs that need it, so their entries go too. What cannot be applied is a manifest
+  // problem, reported once with each pack's other tree checks.
+  for (const removed of [pack, ...lenders]) applyEdits(removed, rel, data);
   const left = [];
   const walk = (node, trail) => {
     const array = Array.isArray(node);
@@ -336,12 +344,20 @@ function leftAfterEdits(pack, rel, text) {
 /**
  * Checks the tree at `root` (a git repository). `options.packs` limits rules 3 to 6 to the named packs, `options.absent`
  * names packs that must be gone, `options.manifest` (`{ packs, allow }`, for tests) replaces `PACKS` and `ALLOW`.
- * Throws `FootprintError` for an unknown pack name or an ALLOW entry without a reason.
+ * Throws `FootprintError` for an unknown pack name, a `requires` that cannot be honoured, or an ALLOW entry without a
+ * reason.
  * @returns {{ problems: Array<{ file: string, line: number, pack: string | null, message: string }>, files: number, markers: number }}
  */
 export function footprintReport(root, options = {}) {
   const { packs: manifest, allow } = options.manifest ?? { packs: PACKS, allow: ALLOW };
   const names = new Set(manifest.map((pack) => pack.name));
+  let needs;
+  try {
+    needs = requirements(manifest);
+  } catch (error) {
+    if (error instanceof ManifestError) throw new FootprintError(error.message);
+    throw error;
+  }
   checkAllow(allow, names);
   for (const given of [options.packs ?? [], options.absent ?? []]) {
     const unknown = given.filter((name) => !names.has(name));
@@ -361,7 +377,9 @@ export function footprintReport(root, options = {}) {
   const live = audited.filter((pack) => !absent.has(pack.name));
   const gone = manifest.filter((pack) => absent.has(pack.name));
   const templateOwns = manifest.find((pack) => pack.name === TEMPLATE)?.owns ?? [];
-  const edited = new Map(live.map((pack) => [pack.name, new Set(editTargets(pack))]));
+  // The packs whose lines may name a pack: those that need it, so that they go whenever it does.
+  const lendersOf = new Map(live.map((pack) => [pack.name, manifest.filter((other) => needs.get(other.name).has(pack.name))]));
+  const edited = new Map(live.map((pack) => [pack.name, new Set([pack, ...lendersOf.get(pack.name)].flatMap(editTargets))]));
 
   const problems = [];
   const add = (file, line, pack, message) => problems.push({ file, line, pack, message });
@@ -428,7 +446,8 @@ export function footprintReport(root, options = {}) {
     const isEnv = path.posix.basename(rel) === ".env.example";
 
     for (const pack of live) {
-      if (allowed.packs.has(pack.name) || ownedBy(rel, pack.owns)) continue;
+      const lenders = lendersOf.get(pack.name);
+      if (allowed.packs.has(pack.name) || [pack, ...lenders].some((owner) => ownedBy(rel, owner.owns))) continue;
       // The lines the removal deletes from pyproject.toml are the pack's own; a marker on one would strip it first.
       const dependency = pythonLines(pack, rel, text);
       for (const [index, dist] of dependency) {
@@ -436,12 +455,14 @@ export function footprintReport(root, options = {}) {
       }
       if (!pack.identifiers) continue;
       if (syntax === "json" && edited.get(pack.name).has(rel)) {
-        for (const { line, message } of leftAfterEdits(pack, rel, text)) add(rel, line, pack.name, message);
+        for (const { line, message } of leftAfterEdits(pack, lenders, rel, text)) add(rel, line, pack.name, message);
         continue;
       }
+      const lent = new Set(lenders.flatMap((lender) => [...pythonLines(lender, rel, text).keys()]));
+      const marked = (index) => [pack, ...lenders].some((owner) => sets?.[index].has(owner.name));
       lines.forEach((raw, index) => {
         const hit = pack.identifiers.exec(raw);
-        if (!hit || dependency.has(index) || sets?.[index].has(pack.name) || inTemplate(index) || flagged.has(index + 1) || recorded.has(index)) return;
+        if (!hit || dependency.has(index) || lent.has(index) || marked(index) || inTemplate(index) || flagged.has(index + 1) || recorded.has(index)) return;
         const variable = isEnv ? ENV_VARIABLE.exec(raw) : null;
         const token = tokenAround(raw, hit);
         let message = `"${token}" outside the pack's paths and markers: ${regionHint(syntax, pack.name)}`;

@@ -30,7 +30,7 @@ function repo(t, files) {
   return dir;
 }
 
-const pack = (fields) => ({ aliases: [], job: "", provider: "", keys: "", owns: [], npm: [], python: [], edits: [], identifiers: null, ...fields });
+const pack = (fields) => ({ aliases: [], job: "", provider: "", keys: "", requires: [], owns: [], npm: [], python: [], edits: [], identifiers: null, ...fields });
 const stripe = (fields) => pack({ name: "stripe", identifiers: /stripe/i, ...fields });
 const posthog = (fields) => pack({ name: "posthog", identifiers: /posthog/i, ...fields });
 const template = (fields) => pack({ name: "template", identifiers: null, ...fields });
@@ -806,6 +806,105 @@ test("template regions in a file on ALLOW exempt nothing either", (t) => {
   ]);
 });
 
+// ---------------------------------------------------------------------------------------------------- packs that need others
+
+// posthog needs stripe, resend needs posthog (and so stripe), and sentry needs nothing and is needed by none.
+const sentry = (fields) => pack({ name: "sentry", identifiers: /sentry/i, ...fields });
+const resend = (fields) => pack({ name: "resend", identifiers: /resend/i, ...fields });
+const needing = (more = {}) => [
+  stripe(),
+  posthog({ requires: ["stripe"], ...more.posthog }),
+  resend({ requires: ["posthog"], ...more.resend }),
+  sentry(),
+];
+
+test("a line inside the region or a file of a pack may name the identifiers of what it needs, directly or not", (t) => {
+  const dir = repo(t, {
+    "src/analytics/events.ts": "export const paid = stripe;\n",
+    "src/mail/send.ts": "export const paid = [stripe, posthog];\n",
+    "src/app.ts": join([
+      "// pack:posthog:start",
+      "const a = stripe;",
+      "// pack:posthog:end",
+      "const b = stripe; // pack:posthog",
+      "// pack:resend:start",
+      "const c = [stripe, posthog];",
+      "// pack:resend:end",
+      "// pack:sentry:start",
+      "// pack:posthog:start",
+      "const d = [stripe, sentry];",
+      "// pack:posthog:end",
+      "// pack:sentry:end",
+      "",
+    ]),
+    ".env.example": join(["# > apps=api kind=secret pack=posthog", "STRIPE_SHARED_KEY=", ""]),
+  });
+  const packs = needing({ posthog: { owns: ["src/analytics/"] }, resend: { owns: ["src/mail/"] } });
+  assert.deepEqual(run(dir, packs), []);
+});
+
+test("nothing else is relaxed: an unrelated pack's identifiers, and the pack that needs, are still problems", (t) => {
+  const dir = repo(t, {
+    "src/analytics/events.ts": "export const error = sentry;\n",
+    "src/app.ts": join([
+      "// pack:posthog:start",
+      "const a = sentry;",
+      "const b = resend;",
+      "// pack:posthog:end",
+      "// pack:stripe:start",
+      "const c = posthog;",
+      "// pack:stripe:end",
+      "const d = stripe;",
+      "",
+    ]),
+  });
+  const packs = needing({ posthog: { owns: ["src/analytics/"] } });
+  assert.deepEqual(where(run(dir, packs)), [
+    ["src/analytics/events.ts", 1, "sentry"],
+    ["src/app.ts", 2, "sentry"],
+    ["src/app.ts", 3, "resend"],
+    ["src/app.ts", 6, "posthog"],
+    ["src/app.ts", 8, "stripe"],
+  ]);
+});
+
+test("what a pack needs is relaxed in its JSON entries and its python dependency lines, and only there", (t) => {
+  const files = {
+    "package.json": json({ name: "demo", scripts: { "events:send": "stripe-events", keep: "x" } }),
+    "apps/api/pyproject.toml": join(["[project]", "dependencies = [", '  "stripe-events>=1",', "]", ""]),
+  };
+  const packs = needing({
+    posthog: {
+      edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["events:send"] }],
+      python: ["stripe-events"],
+    },
+  });
+  assert.deepEqual(run(repo(t, files), packs), []);
+  // What the pack's edits leave is still a leftover, named after the edits.
+  const left = run(repo(t, { ...files, "package.json": json({ name: "demo", scripts: { "events:send": "stripe-events", keep: "stripe" } }) }), packs);
+  assert.deepEqual(where(left), [["package.json", 5, "stripe"]]);
+  assert.match(left[0].message, /^"stripe" is left at scripts\.keep after the pack's edits/);
+  // A dependency of a pack that needs nothing is not covered.
+  const unrelated = needing({ posthog: { edits: packs[1].edits, python: ["stripe-events"] } }).map((entry) => (entry.name === "posthog" ? { ...entry, requires: [] } : entry));
+  assert.ok(where(run(repo(t, files), unrelated)).some(([file, , name]) => file === "apps/api/pyproject.toml" && name === "stripe"));
+});
+
+test("--absent is not relaxed: what a removed pack leaves in the lines of a pack that needed it is a problem", (t) => {
+  const dir = repo(t, { "src/app.ts": join(["// pack:posthog:start", "const a = stripe;", "// pack:posthog:end", ""]) });
+  const problems = run(dir, needing(), { absent: ["stripe"] });
+  assert.deepEqual(where(problems), [["src/app.ts", 2, "stripe"]]);
+  assert.match(problems[0].message, /is left in a tree that does not keep the pack/);
+});
+
+test("a manifest whose `requires` cannot be honoured stops the check with exit 2, naming it", (t) => {
+  const dir = repo(t, { "src/app.ts": "const a = 1;\n" });
+  const manifest = { packs: [stripe({ requires: ["nothing"] })], allow: [] };
+  assert.throws(() => footprint(dir, { manifest }), /requires "nothing", which is not a pack/);
+  const out = [];
+  assert.equal(main(["--root", dir], { manifest, log: () => {}, error: (text) => out.push(text) }), 2);
+  assert.match(out.join("\n"), /^packs: pack "stripe": requires "nothing"/);
+});
+
 // ---------------------------------------------------------------------------------------------------- this repository
 
 test("the manifest allows the footprint check and its test, and the template pack owns them with the package.json script", () => {
@@ -838,16 +937,16 @@ test("README catalogue matches PACKS", () => {
   const at = section.findIndex((line) => line.startsWith("| Name |"));
   assert.ok(at >= 0, `the section of ${rel} has no table whose first column is Name`);
   const columns = cells(section[at]);
-  for (const column of ["Name", "Alias", "Job", "Provider", "Keys"]) assert.ok(columns.includes(column), `the catalogue has no ${column} column`);
+  for (const column of ["Name", "Alias", "Job", "Provider", "Needs", "Keys"]) assert.ok(columns.includes(column), `the catalogue has no ${column} column`);
   const rows = [];
   for (let index = at + 2; section[index]?.startsWith("|"); index += 1) {
     const row = Object.fromEntries(cells(section[index]).map((cell, column) => [columns[column], cell]));
-    rows.push([row.Name, row.Alias ? row.Alias.split(", ") : [], row.Job, row.Provider, row.Keys]);
+    rows.push([row.Name, row.Alias ? row.Alias.split(", ") : [], row.Job, row.Provider, row.Needs === "-" ? [] : row.Needs.split(", "), row.Keys]);
   }
   assert.deepEqual(
     rows,
-    PACKS.filter((p) => p.name !== "template").map((p) => [p.name, p.aliases, p.job, p.provider, p.keys]),
-    "the README's catalogue (names, aliases, jobs, providers, keys) differs from the manifest",
+    PACKS.filter((p) => p.name !== "template").map((p) => [p.name, p.aliases, p.job, p.provider, p.requires, p.keys]),
+    "the README's catalogue (names, aliases, jobs, providers, needs, keys) differs from the manifest",
   );
   // The heading and every line of the table go when init removes the template pack.
   const packsOf = linePacks(text, rel);

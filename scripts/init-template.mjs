@@ -41,10 +41,10 @@
  * initializing is not touched again, so the adopter's later edits stay.
  *
  * The optional integrations are the packs of scripts/lib/packs.mjs. They are
- * picked on the first run only (REPO-13): --with keeps the named ones and
- * removes the others (the files each owns, its marked regions in shared files,
- * its variables in .env.example, its dependencies), and without --with all are
- * kept. The first run also removes the template's own tooling (the internal
+ * picked on the first run only (REPO-13): --with keeps the named ones, and what
+ * they need (a line says which came along), and removes the others (the files
+ * each owns, its marked regions in shared files, its variables in .env.example,
+ * its dependencies), and without --with all are kept. The first run also removes the template's own tooling (the internal
  * pack: its design notes, plans and footprint check) unless
  * --keep-template-material, and the new AGENTS.md records the selection
  * (with --keep-template-material, a run that removes integrations appends the
@@ -81,6 +81,7 @@ import {
   PACKS,
   PYTHON_MANIFEST,
   SelectionError,
+  addedLines,
   bumpApiVersion,
   catalogue,
   contractBreaks,
@@ -293,8 +294,9 @@ if (chosen && picked && (chosen.keep.length !== current.keep.length || chosen.ke
 const lost = chosen && !picked ? chosen.keep.filter((pack) => !current.keep.includes(pack)) : [];
 if (lost.length) {
   const [it, its] = lost.length === 1 ? ["it", "its"] : ["them", "their"];
+  const needed = chosen.added.filter((entry) => lost.includes(entry.name)).map((entry) => ` ${entry.neededBy} needs ${entry.name}.`);
   usage(
-    `--with: ${lost.join(", ")} cannot be kept: the files ${lost.length === 1 ? "it owns are" : "they own are"} gone from this copy, and init-template does not bring them back. Leave ${it} out of --with, or restore ${its} files from the template first.`,
+    `--with: ${lost.join(", ")} cannot be kept: the files ${lost.length === 1 ? "it owns are" : "they own are"} gone from this copy, and init-template does not bring them back. Leave ${it} out of --with, or restore ${its} files from the template first.${needed.join("")}`,
   );
 }
 const selection = chosen ?? { keep: current.keep, remove: PUBLIC.filter((pack) => !current.keep.includes(pack)) };
@@ -510,8 +512,11 @@ if (!dryRun) {
 }
 
 const changes = new Set(pending.keys());
+// What the named packs needed, which --with keeps with them.
+const added = chosen?.added ?? [];
 const packs = {
   kept: selection.keep,
+  added,
   removed: plan.remove,
   paths: plan.paths,
   // The files whose marked regions went and that stay: not those of a folder the run deletes.
@@ -522,6 +527,7 @@ const packs = {
 console.log(
   JSON.stringify({ dryRun, updated: [...changes].sort(), removed: [...new Set(removals)].sort(), envCreated, packs }, null, 2),
 );
+for (const line of addedLines(added)) console.log(line);
 if (!envCreated && dbPort && changes.has(".env.example")) {
   console.log(`Your existing .env was not changed: update the port in DATABASE_URL to ${dbPort} yourself.`);
 }

@@ -76,7 +76,7 @@ import path from "node:path";
 
 import { judgeVersions } from "./check-contract-compat.mjs";
 import { brokenLinks, slugOf } from "./lib/doc-links.mjs";
-import { PACKS, catalogue, ownedBy, resolveSelection, stripPacks } from "./lib/packs.mjs";
+import { PACKS, addedLines, catalogue, ownedBy, resolveSelection, stripPacks } from "./lib/packs.mjs";
 import {
   ORIGINAL_NAME,
   ORIGINAL_SLUG,
@@ -872,6 +872,28 @@ try {
     }
   }
   check(sameFiles(snapshot(pick), template) && !existsSync(path.join(pick, ".env")), "--list, a refused --with or a dry run changed files");
+
+  // 11a bis. A pack that needs others brings them along: a line says which, the dry run shows the selection, and so does
+  // the record of a real run.
+  const needing = PUBLIC.find((name) => packNamed(name).requires.length > 0);
+  if (needing) {
+    const brought = resolveSelection(needing);
+    const lines = addedLines(brought.added);
+    check(lines.length > 0, `${needing} needs packs, and resolveSelection added none`);
+    const says = (result) => lines.every((line) => result.stdout.split("\n").includes(line));
+    const dry = init(pick, [...IDENTITY, "--with", needing, "--dry-run"]);
+    check(
+      dry.status === 0 && says(dry) && JSON.stringify(report(dry)?.packs.kept) === JSON.stringify(brought.keep),
+      `the dry run of --with ${needing} does not keep ${brought.keep.join(", ")} and say so: ${dry.stdout}${dry.stderr}`,
+    );
+    const along = copyTrackedFiles();
+    dirs.push(along);
+    const real = init(along, [...IDENTITY, "--with", needing, "--no-install"], OFFLINE);
+    check(
+      real.status === 0 && says(real) && (textIn(along, "AGENTS.md") ?? "").split("\n").includes(`<!-- packs: ${brought.keep.join(",")} -->`),
+      `--with ${needing} did not record ${brought.keep.join(", ")} and say which came along (exit ${real.status}): ${real.stderr.trim()}`,
+    );
+  }
 
   // A consistency step whose command cannot be started (pnpm and uv not on PATH) is named with the reason, and the run
   // stops with the commands that finish it.
