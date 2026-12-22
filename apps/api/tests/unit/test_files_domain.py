@@ -28,6 +28,7 @@ from app.modules.files.domain import (
     safe_disposition,
     staging_key,
     unreadable,
+    why_unreadable,
 )
 
 FILE = UUID("00000000-0000-4000-8000-00000000f11e")
@@ -232,3 +233,20 @@ def test_the_characters_of_an_extraction_are_those_of_its_parts() -> None:
     """FILE-06."""
     extraction = Extraction(FileStatus.READY, None, "text/plain", (("a", "xyz"), ("b", "é")))
     assert extraction.characters == 4
+
+
+@pytest.mark.parametrize(
+    ("name", "shown"),
+    [
+        ("plan.txt", "plan.txt"),
+        ("n" * 255, "n" * 199 + "\u2026"),
+        ("a\u202eb\nc.txt", "ab c.txt"),
+    ],
+    ids=["a name", "a long name", "hidden characters and two lines"],
+)
+def test_the_body_of_a_notice_is_the_name_on_one_line_and_the_reason(name: str, shown: str) -> None:
+    assert why_unreadable(name, FileCode.ENCRYPTED) == f"{shown}: it is protected by a password."
+
+
+def test_a_code_without_words_is_told_as_a_failure() -> None:
+    assert why_unreadable("a.txt", None) == "a.txt: reading it failed."

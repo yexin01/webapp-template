@@ -155,10 +155,16 @@ export function useProcessingRefresh<T, News>(
   useEffect(() => follow.current(), [key]);
 }
 
-/** One sentence for a look that finished several items: "3 documents are ready, 1 failed." */
-export function severalFinished(noun: string, ready: number, failed: number): string {
-  const counted = (count: number) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-  const are = `${ready === 1 ? "is" : "are"} ready`;
-  if (ready === 0) return `${counted(failed)} failed.`;
-  return failed === 0 ? `${counted(ready)} ${are}.` : `${counted(ready)} ${are}, ${failed} failed.`;
+/** One sentence for a look that finished several items: "1 file is ready, 2 have no text, 1 failed." */
+export function severalFinished(noun: string, ready: number, failed: number, withoutText = 0): string {
+  const parts = [
+    { count: ready, says: ready === 1 ? "is ready" : "are ready" },
+    { count: withoutText, says: withoutText === 1 ? "has no text" : "have no text" },
+    { count: failed, says: "failed" },
+  ].filter(({ count }) => count > 0);
+  // The first count names what is counted.
+  const said = parts.map(({ count, says }, at) =>
+    at === 0 ? `${count} ${noun}${count === 1 ? "" : "s"} ${says}` : `${count} ${says}`,
+  );
+  return `${said.join(", ")}.`;
 }

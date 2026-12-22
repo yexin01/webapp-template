@@ -4,7 +4,10 @@ fails, is delivered again or runs out of budget leaves the vectors already writt
 there. A document is searched only once the last vector is written.
 
 Every handler may run twice and late. A document's ``step`` says which event of its chain is current: what an older
-one finds is left alone, and so is a document that has been deleted."""
+one finds is left alone, and so is a document that has been deleted.
+
+A document that ends, ready or failed, records an event of its own in that transaction (NTF-02), which its notice is
+sent from. A round that is put off ends nothing, and records none."""
 
 from __future__ import annotations
 
@@ -23,6 +26,8 @@ from app.modules.rag.domain import (
     Document,
     DocumentAdded,
     DocumentCode,
+    DocumentFailed,
+    DocumentReady,
     DocumentSource,
     DocumentStatus,
     PassagesStored,
@@ -110,7 +115,7 @@ class Ingestion:
             if current is None or current.chunk_count is not None:
                 return
             if not t.repo.store_passages(document.id, chunks, content_hash=content_hash(parts), model=model):
-                t.repo.fail(document.id, DocumentCode.DUPLICATE)
+                self._failed(t, current, DocumentCode.DUPLICATE)
                 return
             # A step further, so that this event delivered again starts no second chain.
             t.record(PassagesStored(document_id=document.id, step=t.repo.advance(document.id)))
@@ -124,11 +129,11 @@ class Ingestion:
             delivered,
             event.document_id,
             event.step,
-            lambda: self._embed(event.document_id, event.step),
+            lambda: self._embed(event.document_id, event.step, event.reindex),
             broken=DocumentCode.EMBEDDING_FAILED,
         )
 
-    def _embed(self, document_id: UUID, step: int) -> None:
+    def _embed(self, document_id: UUID, step: int, reindex: bool) -> None:
         started = self._clock.now()
         model = self._embeddings.model
         if model is None:
@@ -139,7 +144,8 @@ class Ingestion:
                 return
             if document.embedding_model != model:
                 # The model changed halfway: vectors of two models cannot stand in one document. Start over.
-                t.record(PassagesStored(document_id=document_id, step=t.repo.restart_vectors(document_id, model)))
+                restarted = t.repo.restart_vectors(document_id, model)
+                t.record(PassagesStored(document_id=document_id, step=restarted, reindex=reindex))
                 return
             batch = t.repo.pending(document_id, EMBED_BATCH)
         user_id = document.requested_by or document.created_by
@@ -149,22 +155,25 @@ class Ingestion:
         parts = () if user_id is None else self._vectors(Caller(user_id, document.org_id, FEATURE), document_id, batch)
         for part in parts:
             with self._tx.as_system() as t:
-                if self._current(t, document_id, step, _EMBEDDABLE) is None:
+                if (current := self._current(t, document_id, step, _EMBEDDABLE)) is None:
                     return  # deleted, failed or tried again while the provider was called: ask it for nothing more
                 t.repo.write_vectors(document_id, part)
                 if not t.repo.pending(document_id, 1):
-                    t.repo.finish(document_id)
+                    self._finished(t, current, reindex)
                     return
                 if self._clock.now() - started >= _RUN_TIME:  # the rest is the next event's
-                    t.record(PassagesStored(document_id=document_id, step=t.repo.advance(document_id)))
+                    self._go_on(t, document_id, reindex)
                     return
         with self._tx.as_system() as t:
-            if self._current(t, document_id, step, _EMBEDDABLE) is None:
+            if (current := self._current(t, document_id, step, _EMBEDDABLE)) is None:
                 return
             if t.repo.pending(document_id, 1):
-                t.record(PassagesStored(document_id=document_id, step=t.repo.advance(document_id)))
+                self._go_on(t, document_id, reindex)
             else:
-                t.repo.finish(document_id)
+                self._finished(t, current, reindex)
+
+    def _go_on(self, t: Tx[KnowledgeRepository], document_id: UUID, reindex: bool) -> None:
+        t.record(PassagesStored(document_id=document_id, step=t.repo.advance(document_id), reindex=reindex))
 
     def _vectors(
         self, caller: Caller, document_id: UUID, batch: list[tuple[int, str]]
@@ -211,7 +220,8 @@ class Ingestion:
                         or found[0].embedding_model == model
                     ):
                         continue
-                    t.record(PassagesStored(document_id=document_id, step=t.repo.restart_vectors(document_id, model)))
+                    restarted = t.repo.restart_vectors(document_id, model)
+                    t.record(PassagesStored(document_id=document_id, step=restarted, reindex=True))
                     counts["reindexed"] += 1
         counts["failed"] = self._give_up()
         return counts
@@ -232,7 +242,7 @@ class Ingestion:
                     continue  # it moved, or went, while this looked
                 # The locked row's code: a note of a used-up budget moves no date, so the listing may not have it.
                 noted = found[0].code or DocumentCode.PROCESSING_FAILED
-                t.repo.fail(document.id, DocumentCode.FILE_UNREADABLE if unreadable else noted)
+                self._failed(t, found[0], DocumentCode.FILE_UNREADABLE if unreadable else noted)
                 failed += 1
         return failed
 
@@ -298,8 +308,21 @@ class Ingestion:
 
     def _fail(self, document_id: UUID, step: int, code: DocumentCode) -> None:
         with self._tx.as_system() as t:
-            if self._current(t, document_id, step, _CUTTABLE) is not None:
-                t.repo.fail(document_id, code)
+            if (current := self._current(t, document_id, step, _CUTTABLE)) is not None:
+                self._failed(t, current, code)
+
+    # -- How a document ends -------------------------------------------------------------------------------------
+
+    def _finished(self, t: Tx[KnowledgeRepository], document: Document, reindex: bool) -> None:
+        t.repo.finish(document.id)
+        if not reindex:  # nobody asked for the job's work, so its success is told to nobody
+            t.record(DocumentReady(document_id=document.id, user_id=document.requested_by, org_id=document.org_id))
+
+    def _failed(self, t: Tx[KnowledgeRepository], document: Document, code: DocumentCode) -> None:
+        t.repo.fail(document.id, code)
+        t.record(
+            DocumentFailed(document_id=document.id, user_id=document.requested_by, org_id=document.org_id, code=code)
+        )
 
     def _note(self, document_id: UUID, step: int, code: DocumentCode) -> None:
         with self._tx.as_system() as t:

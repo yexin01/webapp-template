@@ -267,18 +267,19 @@ class PgFileRepository:
         )
         return deleted.rowcount
 
-    def fail_stalled(self, older_than_seconds: int, limit: int) -> int:
-        failed = self._conn.execute(
-            """
+    def fail_stalled(self, older_than_seconds: int, limit: int) -> builtins.list[File]:
+        rows = self._rows(
+            f"""
             UPDATE app.files SET status = 'failed', code = 'processing_failed', processed_at = now() WHERE id IN (
               SELECT id FROM app.files
               WHERE status = 'processing' AND coalesce(processing_at, completed_at) < now() - make_interval(secs => %s)
               ORDER BY created_at LIMIT %s FOR UPDATE SKIP LOCKED
             )
-            """,
+            RETURNING {_COLUMNS}
+            """,  # noqa: S608 - column list is a constant
             (older_than_seconds, limit),
         )
-        return failed.rowcount
+        return [_file(row) for row in rows]
 
     def _rows(self, sql: str, params: Sequence[object]) -> builtins.list[dict[str, Any]]:
         with self._conn.cursor(row_factory=dict_row) as cur:

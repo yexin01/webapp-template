@@ -240,7 +240,7 @@ describe("a document's state, in words to act on", () => {
     ],
     [
       { status: "processing", code: "budget_exceeded" },
-      "Waiting: today's allowance of model tokens is used up. It goes on by itself once there is room again.",
+      "Waiting: the allowance of model tokens is used up. It goes on by itself when there is some again.",
     ],
     [{ status: "ready", passage_count: 1 }, "Ready: 1 passage"],
   ] as const)("shows %o as %s", async (over, line) => {
@@ -295,7 +295,7 @@ describe("a document's state, in words to act on", () => {
     expect(api.getKnowledgeDocument).toHaveBeenCalledWith(null, "d1");
     expect(screen.queryByRole("button", { name: "Try again Plan" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByText("“Plan”. Ready: 3 passages")).toBeInTheDocument();
+    expect(screen.getByText("“Plan”. Ready: 3 passages.")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("heading", { level: 3, name: "Plan" })).toHaveFocus());
   });
 
@@ -535,6 +535,59 @@ describe("adding a file", () => {
     await waitFor(() => expect(select).toHaveFocus());
   });
 
+  const choose = (kind: string) => userEvent.click(screen.getByRole("radio", { name: kind }));
+  const offered = () =>
+    within(screen.getByLabelText("File"))
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+
+  it("reads the files again when a file is wanted again, so that one read since is offered", async () => {
+    api.listFiles
+      .mockResolvedValueOnce(filePage([file("f1", "report.pdf", "processing")]))
+      .mockResolvedValue(filePage([file("f1", "report.pdf")]));
+    await chooseFiles();
+    expect(await screen.findByText("No file is ready to add.")).toBeInTheDocument();
+    await choose("A text");
+    await choose("A file");
+
+    expect(await screen.findByLabelText("File")).toBeInTheDocument();
+    expect(offered()).toEqual(["Choose a file…", "report.pdf"]);
+    expect(screen.queryByText("No file is ready to add.")).toBeNull();
+    expect(api.listFiles).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps what is chosen while the files are read again", async () => {
+    let answer: (page: Schemas["FilePage"]) => void = () => undefined;
+    api.listFiles
+      .mockResolvedValueOnce(filePage([file("f1", "report.pdf")]))
+      .mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await chooseFiles();
+    await userEvent.selectOptions(await screen.findByLabelText("File"), "f1");
+    await choose("A text");
+    await choose("A file");
+
+    expect(screen.getByLabelText("File")).toHaveValue("f1");
+    await act(async () => answer(filePage([file("f2", "notes.txt"), file("f1", "report.pdf")])));
+    expect(offered()).toEqual(["Choose a file…", "notes.txt", "report.pdf"]);
+    expect(screen.getByLabelText("File")).toHaveValue("f1");
+  });
+
+  it("keeps one chosen from a later page, which the first page read again does not hold", async () => {
+    api.listFiles
+      .mockResolvedValueOnce(filePage([file("f1", "report.pdf")], "c2"))
+      .mockResolvedValueOnce(filePage([file("f2", "old.txt")]))
+      .mockResolvedValue(filePage([file("f1", "report.pdf")], "c2"));
+    await chooseFiles();
+    await userEvent.click(await screen.findByRole("button", { name: "More files" }));
+    await userEvent.selectOptions(screen.getByLabelText("File"), "f2");
+    await choose("A text");
+    await choose("A file");
+
+    await waitFor(() => expect(api.listFiles).toHaveBeenCalledTimes(3));
+    expect(await screen.findByRole("button", { name: "More files" })).toBeInTheDocument();
+    expect(screen.getByLabelText("File")).toHaveValue("f2");
+  });
+
   it("shows a failed list of files with a way to try again", async () => {
     api.listFiles
       .mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", null))
@@ -614,6 +667,14 @@ describe("another kind chosen while one is being added", () => {
     expect(screen.getByText("Added “report.pdf”. Its progress is shown under Documents.")).toBeVisible();
     await choose("A file");
     expect(screen.getByLabelText("File")).toHaveValue("");
+  });
+
+  it("does not read the files again while one is being added", async () => {
+    api.createKnowledgeDocument.mockReturnValue(new Promise(() => undefined));
+    await addFile();
+    await choose("A text");
+    await choose("A file");
+    expect(screen.getByRole("button", { name: "Adding…" })).toBeDisabled();
     expect(api.listFiles).toHaveBeenCalledOnce();
   });
 
@@ -724,7 +785,7 @@ describe("documents being worked on", () => {
 
     second = true;
     await act(() => vi.advanceTimersByTimeAsync(2_500));
-    expect(announced()).toContain("“T2”. Ready: 3 passages");
+    expect(announced()).toContain("“T2”. Ready: 3 passages.");
     expect(sent).toHaveLength(4);
   });
 
@@ -736,7 +797,7 @@ describe("documents being worked on", () => {
     await renderPanel();
     await act(() => vi.advanceTimersByTimeAsync(2_500));
     expect(screen.queryByRole("heading", { level: 3, name: "T0" })).toBeNull();
-    expect(announced()).toContain("“T1”. Ready: 3 passages “T0” is no longer in the knowledge base.");
+    expect(announced()).toContain("“T1”. Ready: 3 passages. “T0” is no longer in the knowledge base.");
   });
 });
 

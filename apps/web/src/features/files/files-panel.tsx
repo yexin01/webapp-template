@@ -106,17 +106,22 @@ function Files({ orgId }: { orgId: string | null }) {
         setLooked((previous) => new Map(previous).set(file.id, file));
         if (file.status === "processing") return "same";
         const sentence = `“${file.name}”: ${statusLabel(file)}.`;
-        return { news: { ready: file.status === "ready", sentence } };
+        // A stored file that no text could be read from is not a failed one: it can be downloaded.
+        return { news: { outcome: file.status, sentence } };
       },
       gone: (id) => {
         list.remove(id);
         return undefined;
       },
       report: (news) => {
-        const ready = news.filter((each) => each.ready).length;
+        const count = (outcome: Schemas["FileStatus"]) =>
+          news.filter((each) => each.outcome === outcome).length;
+        const ready = count("ready");
+        const withoutText = count("unsupported");
+        const failed = news.length - ready - withoutText;
         const [only] = news;
         panel.announce(
-          news.length === 1 && only ? only.sentence : severalFinished("file", ready, news.length - ready),
+          news.length === 1 && only ? only.sentence : severalFinished("file", ready, failed, withoutText),
         );
       },
     },

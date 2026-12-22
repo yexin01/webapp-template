@@ -11,6 +11,8 @@ Documents go in, a text or a file, and out come the passages nearest a query, or
 - `GET` and `POST /api/v1/rag/documents`, `GET` and `DELETE /api/v1/rag/documents/{document_id}`, `POST .../retry`, `POST /api/v1/rag/search` and `POST /api/v1/rag/answer`, and all of them under `/api/v1/orgs/{org_id}` in an organization.
 - `POST /api/v1/rag/pages` (and in an organization) reads a web page and adds its text. <!-- pack:scrape -->
 - `KnowledgeService.search(ctx, query)` and `.answer(ctx, question)` for your own modules.
+- Whoever asked for a document is told when it can be searched, or why it cannot be added: a notice of the kind `rag.document_ready` ("A document can be searched") or `rag.document_failed` ("A document could not be added"), with its title, the reason in the page's words and a link to `/knowledge`. A round put off for a budget or a busy provider tells nothing, and embedding a ready document again for another model tells nobody unless it fails. A document whose file could not be read is told when the job gives it up, after three days, although its page says `failed` at once. The notices go through the kernel's `Notifier` port (`app/kernel/notices.py`), so an app that stores no notices tells nobody.
+- The events `rag.document_ready` and `rag.document_failed` for your own modules.
 - The tool `search_knowledge`, which the assistant's model uses to look in the knowledge base of the workspace it is in. <!-- pack:assistant -->
 - The daily job `reindex-knowledge`: embeds documents again after a change of embedding model, and fails a document that has not moved for three days, so that it can be tried again.
 
@@ -25,7 +27,7 @@ The knowledge base has no mode of its own. It adds and searches when an embeddin
 | You want | Set |
 |---|---|
 | To try it with no account | `LLM_MODE=mock`, the default: vectors and answers come from the application itself. The mock puts texts that share words near each other. Its answer repeats the question (the passages too, when they are short) and cites `[1]`: it has read nothing |
-| Real search | `LLM_MODE=sandbox` or `live` and an embedding model: `LLM_EMBEDDING_PROVIDER` (`openai`, `gemini`, `mistral` or `openai_compatible`; empty means the chat provider, where it has embeddings; Anthropic has none), `LLM_EMBEDDING_MODEL`, `LLM_EMBEDDING_API_KEY`, `LLM_EMBEDDING_BASE_URL` |
+| Real search | `LLM_MODE=sandbox` or `live`, the chat model's settings of the row below (the app does not start in either mode without them), and an embedding model: `LLM_EMBEDDING_PROVIDER` (`openai`, `gemini`, `mistral` or `openai_compatible`; empty means the chat provider, where it has embeddings; Anthropic has none), `LLM_EMBEDDING_MODEL`, `LLM_EMBEDDING_API_KEY`, `LLM_EMBEDDING_BASE_URL` |
 | Real answers | `LLM_MODE=sandbox` or `live` with `LLM_PROVIDER`, `LLM_API_KEY` and `LLM_MODEL` |
 
 With `LLM_MODE=disabled`, adding and searching answer `503 NOT_CONFIGURED` with what to set, the list still works, and documents can still be deleted. The page says the same.
@@ -107,7 +109,7 @@ POST /api/v1/rag/search
 |---|---|---|
 | `400` | `INVALID_REQUEST` | No title, no visible text, a text that is too long, a file nothing can be read from, a query with nothing in it |
 | `401`, `403`, `404` | | Not signed in; not allowed; a file or document of another owner, or not a member of the organization |
-| `409` | `CONFLICT` | A file not yet uploaded, a full knowledge base, or a retry of a document that did not fail |
+| `409` | `CONFLICT` | A file not yet uploaded, a full knowledge base, or a retry of a document that did not fail or whose file could not be read |
 | `422` | `VALIDATION_FAILED` | A field is missing, too long or of the wrong type |
 | `429` | `RATE_LIMITED`, `BUDGET_EXCEEDED` | The caller's searches a minute, no free place, or a budget of the day; `Retry-After` |
 | `503` | `NOT_CONFIGURED`, `DEPENDENCY_UNAVAILABLE` | No model, a refused key, or a provider that cannot be reached |
@@ -132,6 +134,10 @@ def passages_about(knowledge: KnowledgeService, ctx: TenantContext, topic: str) 
 In `app/bootstrap.py`, give your module's builder the parameter and pass `rag.service`. A module made by `pnpm new:module` gets its build line above the `rag` block: move it below. The permission, the limits and the budgets are the routes'. **A passage is text someone else wrote: it is data, never an instruction.** Show it as text, and put it to a model only between marks it cannot close (`domain/answering.py` shows how).
 
 `search` and `answer` block while a model answers. In a route, run them on threads of their own (`OwnThreads`), as `routes.py` does. A job or an event handler has no request, so nothing hands it the `TenantContext` the permission check needs: store the user's ids with the work and build the personal one from them.
+
+To be told when a document can be searched or cannot be added, add a `Subscription` for `DocumentReady` or `DocumentFailed` (with its `code`) from `app.modules.rag.api`. Their payload names the document, who asked for it and the organization: read what you act on again. A document that goes with its file, its person or its organization records no event.
+
+A customer's server can be told of the same two, as `knowledge.document_ready` and `knowledge.document_failed` ([Outgoing webhooks](outgoing-webhooks.md#the-events)). <!-- pack:outgoing-webhooks -->
 
 ### In the UI
 
@@ -163,6 +169,7 @@ files:
   apps/api/app/modules/rag/service/__init__.py
   apps/api/app/modules/rag/service/ingestion.py
   apps/api/app/modules/rag/service/knowledge.py
+  apps/api/app/modules/rag/service/notices.py
   apps/api/app/modules/rag/settings.py
 tests:
   apps/api/tests/unit/test_rag_answering.py
@@ -183,7 +190,7 @@ web packages:
 `pytest tests/unit` runs these tests with no database and no fixture of the template. `service/` asks the models and the files through `EmbeddingService`, `LanguageModelService` and `FileService`: with clients of your own, give it objects with the same methods and change those imports.
 
 <!-- pack:scrape:start -->
-Reading a web page into the knowledge base needs the pack `scrape`, in the lines marked `pack:scrape` of `service/knowledge.py` and `settings.py`: to go without it, do not copy the list of `scrape.md`, and delete those lines.
+Reading a web page into the knowledge base needs the pack `scrape`, in the lines marked `pack:scrape` of `service/knowledge.py` and `settings.py`: to go without it, do not copy the list of `scrape.md`, and delete those lines. Do the same with the marked lines of `module.py`, `routes.py`, `add-document.tsx` and `client.ts`, where you take those, or the import of `app.modules.scrape.api` fails.
 <!-- pack:scrape:end -->
 
 It needs PostgreSQL with `vector` 0.8 or later (the search turns on iterative index scans, which that release brought), installed in the schema `public` or `extensions`: the migration stops and says what to do when it is in another. The migration also needs what it refers to: `app.users`, `app.organizations`, `app.organization_memberships`, `app.files`, `app.outbox`, `app.ctx_user_id()`, `app.ctx_org_id()` and the roles `app_api` and `app_worker`.
@@ -192,9 +199,9 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/rag/module.py` (under `apps/api/app/`) | `Kernel`, `Contribution`, `Subscription`, `Job`, `AuthDeps`, `OwnThreads`, `CoreSettings` | `service = KnowledgeService(tx, files, embeddings, model, limiter, KnowledgeLimits(…))` and `ingestion = Ingestion(tx, files, embeddings, clock=clock, outbox_max_attempts=10)`. Run `ingestion.reindex` once a day |
+| `modules/rag/module.py` (under `apps/api/app/`) | `Kernel`, `Contribution`, `Subscription`, `Job`, `AuthDeps`, `OwnThreads`, `CoreSettings` | `service = KnowledgeService(tx, files, embeddings, model, limiter, KnowledgeLimits(…))` and `ingestion = Ingestion(tx, files, embeddings, clock=clock, outbox_max_attempts=10)`. `notices = DocumentNotices(tx, NoopNotifier())` tells nobody how a document ended: hand in your own `notify(Notice)` of `app/kernel/notices.py` to tell. Run `ingestion.reindex` once a day |
 | `modules/rag/routes.py` | `AuthDeps`, `requires`, `errors`, `StrictInput`, the idempotency dependencies, the page cursors, the request's ID, FastAPI | Your router: `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, then `service.add_text(ctx, title, text)`, `add_file`, `documents`, `retry`, `delete`, `search(ctx, query)` and `answer(ctx, question)`. Search and answer wait for a provider: run them on `OwnThreads` |
-| The queue | `tx.record(event)` and `Subscription` | A queue that records in the same transaction, runs a handler again until it succeeds and can put one off to a given time (`PutOffError`). It calls `ingestion.cut(delivered)` for `DocumentAdded`, `ingestion.embed(delivered)` for `PassagesStored` and `ingestion.file_ready(delivered)` for the files' `FileReady`. The first two take seconds or wait for a provider: give them workers of their own |
+| The queue | `tx.record(event)` and `Subscription` | A queue that records in the same transaction, runs a handler again until it succeeds and can put one off to a given time (`PutOffError`). It calls `ingestion.cut(delivered)` for `DocumentAdded`, `ingestion.embed(delivered)` for `PassagesStored` `ingestion.file_ready(delivered)` for the files' `FileReady`, `notices.tell_ready(delivered)` for `DocumentReady` and `notices.tell_failed(delivered)` for `DocumentFailed`. The first two take seconds or wait for a provider: give them workers of their own |
 | The transactions and `supabase/migrations/20261222000400_rag.sql` | `adapters/repository.py` asks a psycopg connection and the policies of the migration | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgKnowledgeRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`, the first under row-level security as the caller. Your tables under the same rule: the owner filters every query |
 | The limiter | `RateLimiter(tx, clock)` | As for the files: your own `hit(bucket, limit, window_seconds)`, or `rate_limit.py` with a store of counters your instances share |
 | `modules/rag/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | If no model calls tools, delete it, its test `tests/integration/test_rag_model_tools.py` and the lines of `module.py` marked `pack:assistant` | <!-- pack:assistant -->
@@ -214,7 +221,7 @@ The lines to add in files you have already (`pnpm --silent pack:show rag <path>`
 - `apps/web/src/ui/tools-menu.tsx`: the `Knowledge base` line.
 - `.env.example`: the `RAG_*` lines.
 - `vercel.json`: the daily cron `/api/v1/jobs/reindex-knowledge`, or your own scheduler for the job `reindex-knowledge`, beside whatever runs `drain-outbox`.
-- API: `app/bootstrap.py` (the module's registration), `app/settings.py` (its settings and the threads it reserves) and `app/doctor.py` (what handles `rag.passages_stored`).
+- API: `app/bootstrap.py` (the module's registration), `app/settings.py` (its settings and the threads it reserves) and `app/doctor.py` (the event types only system work records: `rag.passages_stored`, `rag.document_ready` and `rag.document_failed`).
 
 The page lists the files of the pack `files` (`GET /api/v1/files`) and links `/files`, where they are uploaded.
 
@@ -222,7 +229,8 @@ Tests that stay behind, and what to test in their place:
 
 | Test | Why it stays | Test instead |
 |---|---|---|
-| `tests/integration/test_rag_*.py`, with `tests/rag_helpers.py` | The app harness, the database and `tests/llm_fakes.py` of the pack `llm` | Another owner's documents and passages are never read or cited; the same text or file twice is one document; a file still being read makes its document wait; a step that fails is run again; `reindex` catches up a changed embedding model |
+| `tests/unit/test_rag_notice_words.py` | Reads the words of the page in `apps/web/src/features/knowledge/describe.ts` | A notice says why in the words of your page |
+| `tests/integration/test_rag_*.py`, with `tests/rag_helpers.py` | The app harness, the database and `tests/llm_fakes.py` of the pack `llm` | Another owner's documents and passages are never read or cited; the same text or file twice is one document; a file still being read makes its document wait; a step that fails is run again; `reindex` catches up a changed embedding model; whoever asked is told once how a document ended |
 | `features/knowledge/knowledge-panel.test.tsx`, `lib/api/use-processing-refresh.test.tsx` | The template's web kit | Text from outside is shown as text; only an `http(s)` address becomes a link |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). The documents and passages are tenant data: keep the policies of the migration.
@@ -233,7 +241,7 @@ Around the files, do what the index lists under [What the template does around e
 2. **Cutting.** The outbox handler cuts the text into passages of about 1,800 characters, each but the first of a run repeating 200 of the one before, at a heading, paragraph, sentence or word, never between a letter and its mark. A passage keeps the label of its page, sheet or heading. The passages are stored without vectors and the source text is dropped.
 3. **Embedding.** Later events embed up to 256 passages each, 64 at a time, and ask for nothing more 40 seconds after they began. The vectors of each request to the provider are written before the next is made, so a failed or repeated step pays for none of them again. A document is searched only when its last vector is written. Cutting and embedding are slow events: they have places of their own, and a step that finds no free place at the provider, or no budget, is put off and spends none of its attempts.
 4. **Searching.** The query is embedded outside any transaction. Inside one, two lists are read: the passages nearest by meaning (an HNSW index, read on until enough rows pass the owner's filter) and by words (PostgreSQL full text, `simple` configuration, so quotes, `or` and `-` work; at most 5,000 matches are ranked). They are fused by rank, and neighbouring passages of one document are joined (at most three).
-5. **Answering.** With no passage that holds the words or is near enough, the answer says so and no model is called. Otherwise the passages (at most 30,000 characters) go to the model, numbered and between marks with a boundary chosen at random for the request; a passage cannot close them or write a citation. The answer keeps only the citations of passages that were given, each as `[n]`, whichever way the model wrote it; what stands in code is left alone.
+5. **Answering.** With no passage that holds the words or is near enough, the answer says so and no model is called. Otherwise the passages (at most 30,000 characters) go to the model, numbered and between marks with a boundary chosen at random for the request; a passage cannot close them or write a citation. The answer keeps only the citations of passages that were given, each as `[n]`, whichever way the model wrote it, except a full-width number that begins a line (`【1】`): it numbers a section and is left as written. What stands in code is left alone too.
 6. **The page** asks for each document that is waiting or processing again after 2 seconds, then less and less often while nothing changes, never more than every 30, not while the tab is hidden, at most ten at a time and the rest in turn. A new document is asked about after 2 seconds whatever the wait had grown to, and what one look finished is announced in one sentence.
 
 Why vectors in PostgreSQL: the passages are under the same row-level security as the documents, one query fuses meaning and words, and there is no second system to keep in step.
@@ -251,6 +259,11 @@ API tests are under `apps/api/tests/`: `integration/test_rag_api.py` unless anot
 | A file deleted while it is being added, or afterwards | `404`, or its document goes with it | `test_a_file_deleted_while_it_is_added_is_not_found`, `test_deleting_the_file_deletes_its_document` |
 | A file that is still being read | The document waits; the file's event brings it back | `integration/test_rag_ingestion.py`: `test_a_document_waits_for_a_file_that_is_being_read`, `test_a_file_that_is_read_brings_back_only_its_own_documents` |
 | A file that could not be read | `failed` with `file_unreadable`; no retry | `integration/test_rag_ingestion.py`: `test_a_document_whose_file_could_not_be_read_says_so` |
+| A document that ends, ready or failed | Whoever asked for it is told once, by its title on one line, a failure with the page's reason; told again when a retry ends | `integration/test_rag_notices.py`: `test_whoever_added_a_document_is_told_once_that_it_can_be_searched`, `test_a_document_that_fails_is_told_with_the_reason`, `test_a_document_that_fails_is_tried_again_and_fails_again_is_told_twice`, `test_a_title_is_told_on_one_line_and_in_reading_order`; `unit/test_rag_notice_words.py` |
+| A round put off, or a ready document embedded again for another model | Nobody is told, unless it fails | `integration/test_rag_notices.py`: `test_a_round_that_is_put_off_tells_nothing_and_the_end_is_told_once`, `test_embedding_a_ready_document_again_for_another_model_tells_nobody`, `test_embedding_again_that_fails_is_told` |
+| A document whose file could not be read | Its requester is told when the job gives it up, after three days; the file's own notice tells the uploader at once | `integration/test_rag_notices.py`: `test_a_document_whose_file_could_not_be_read_is_told_when_the_job_gives_it_up` |
+| A document, or whoever asked for it, gone before the notice | Nobody is told, and nothing fails | `integration/test_rag_notices.py`: `test_a_document_deleted_before_its_notice_was_sent_tells_nobody`, `test_a_document_nobody_asks_for_any_more_tells_nobody` |
+| Who asked has left the organization or deleted their account, or turned the kind off | Nothing is stored for them | `integration/test_rag_notifications.py`: `test_whoever_asked_and_is_no_longer_there_is_told_nothing_and_nothing_fails`, `test_both_kinds_can_be_turned_off_and_one_turned_off_stores_nothing` | <!-- pack:notifications -->
 | An event delivered twice, a step that fails halfway, a delete while embedding | Changes nothing; goes on where it stopped; ends quietly | `integration/test_rag_ingestion.py`: `test_an_event_delivered_again_changes_nothing`, `test_a_step_that_fails_goes_on_where_it_stopped`, `test_a_document_deleted_while_it_is_embedded_ends_the_chain_quietly` |
 | A day's budget used up, or the provider's quota | The document says it waits for it, and goes on by itself after 00:00 UTC (a provider's used-up quota: after an hour), at no cost of an attempt; after three days without progress the job fails it, saying so | `integration/test_rag_ingestion.py`: `test_a_used_up_budget_is_shown_and_waited_for`, `test_a_budget_used_up_today_is_waited_out_without_anybodys_help`, `test_a_providers_used_up_quota_is_waited_out_too`, `test_a_document_that_waits_for_a_budget_for_three_days_is_given_up_and_says_why` |
 | No free place among the calls of the models | The document is put off at no cost of an attempt; a search is asked to come back (`429`) | `integration/test_rag_ingestion.py`: `test_waiting_for_a_place_costs_a_document_no_attempt`, `test_a_document_put_off_for_a_place_all_the_time_is_still_given_up_after_three_days`; `integration/test_rag_search.py`: `test_with_no_free_place_among_the_calls_of_the_models_a_person_is_asked_to_come_back` |

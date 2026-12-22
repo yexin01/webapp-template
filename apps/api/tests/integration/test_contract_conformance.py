@@ -159,6 +159,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("POST", endpoint, 409, json={**subscription, "revision": 2}, headers=a)
         sweep("POST", f"{endpoint}/secret", 200, headers=a)
         sweep("POST", f"{endpoint}/rotate-secret", 200, json={"version": 1}, headers=a)
+        sweep("POST", f"{endpoint}/rotate-secret", 409, json={"version": 1}, headers=a)  # the second of two who saw 1
         unreadable = {**a, "Content-Type": "application/json"}
         sweep("POST", f"{endpoint}/rotate-secret", 400, content=b'{"version": "\xff"}', headers=unreadable)
         delivery = sweep("POST", f"{endpoint}/test", 200, headers=a).json()["id"]
@@ -175,9 +176,11 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         declared = {"name": "a.txt", "media_type": "text/plain", "size_bytes": 5}
         created = sweep("POST", f"{base}/files", 201, json=declared, headers=a).json()
         upload = created["upload"]
+        file = f"{base}/files/{created['file']['id']}"
+        sweep("POST", f"{file}/complete", 409, headers=a)  # the bytes have not arrived
+        sweep("POST", f"{file}/download", 409, headers=a)  # nor is the upload completed
         address = urlparse(upload["url"])  # the local store's signed route, which is outside the document
         assert h.client.put(f"{address.path}?{address.query}", content=b"hello", headers=upload["headers"]).is_success
-        file = f"{base}/files/{created['file']['id']}"
         sweep("POST", f"{file}/complete", 200, headers=a)
         sweep("GET", f"{base}/files", 200, headers=a)
         sweep("GET", file, 200, headers=a)

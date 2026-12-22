@@ -9,7 +9,8 @@ Upload files from a page or from your own code, straight to an S3-compatible sto
 - A page, `/files`, in the Tools menu: choose or drop files, watch each upload with a progress bar (cancel, retry, retry all), see every file with its size and state, read its text, download it, delete it.
 - An upload in three steps (declare, send the bytes to the store, complete) under `POST /api/v1/files`, and the same under `/api/v1/orgs/{org_id}/files` in an organization.
 - Text from PDF, Word, PowerPoint, Excel, HTML, text, CSV and JSON files, in labelled parts (pages, sheets, slides, sections).
-- `FileService` and the events `files.file_ready` and `files.file_deleted` for your own modules.
+- `FileService` and the events `files.file_ready`, `files.file_failed` and `files.file_deleted` for your own modules.
+- A file that cannot be read (`unsupported` or `failed`) tells the person who uploaded it: a notice of the kind `files.file_failed`, "A file could not be read", with the name and the reason in the page's words, that links to `/files`. A file that is read tells nobody: it takes seconds, and its page shows it. The notice goes through the kernel's `Notifier` port (`app/kernel/notices.py`), so an app that stores no notices tells nobody.
 - The tools `list_files` and `read_file` for the assistant's model. <!-- pack:assistant -->
 - A check on `/integrations` and in `pnpm check:setup`.
 
@@ -169,7 +170,9 @@ def what_a_file_says(files: FileService, ctx: TenantContext, file_id: UUID) -> s
     return "" if text is None else "\n".join(part.text for part in text.parts)
 ```
 
-In `app/bootstrap.py`, give your module's builder the parameter and pass the files service. To be told when a file is ready or deleted, add a `Subscription` for `FileReady` or `FileDeleted` (their payload names the file and its owner; read what you act on again). A table that refers to a file does so with a foreign key to `app.files` that cascades, because a file that goes with its user or organization records no event.
+In `app/bootstrap.py`, give your module's builder the parameter and pass the files service. To be told when a file is ready, cannot be read or is deleted, add a `Subscription` for `FileReady`, `FileFailed` (with its `code`) or `FileDeleted` (their payload names the file and its owner; read what you act on again). A table that refers to a file does so with a foreign key to `app.files` that cascades, because a file that goes with its user or organization records no event.
+
+A customer's server can be told of the same three, as `file.ready`, `file.failed` and `file.deleted` ([Outgoing webhooks](outgoing-webhooks.md#the-events)). <!-- pack:outgoing-webhooks -->
 
 `files.file_deleted` is a slow event, because the pack's own handler waits for the store: every handler of it, yours too, waits for a place for slow events, so do not expect it to run at once.
 
@@ -202,6 +205,7 @@ files:
   apps/api/app/kernel/infrastructure/__init__.py
   apps/api/app/kernel/infrastructure/tenant_sql.py
   apps/api/app/kernel/jobs.py
+  apps/api/app/kernel/notices.py
   apps/api/app/kernel/pagination.py
   apps/api/app/kernel/ports.py
   apps/api/app/kernel/strict_input.py
@@ -262,9 +266,9 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `modules/files/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without the endpoint, bucket and keys in `sandbox` or `live` |
-| `modules/files/module.py` | `Kernel`, `Contribution`, `pick`, `Job`, `Subscription`, `AuthDeps`, `API_PREFIX` | `store = S3FileStore(endpoint=…, region=…, bucket=…, access_key_id=…, secret_access_key=…, clock=clock)` (`LocalFileStore(directory=…, public_url=…, clock=clock)` for `mock`, `DisabledFileStore()`), then `FileService(tx, store, ChildProcessExtractor(timeout_seconds=…), limiter, clock, FileLimits(…))`. Run `service.sweep` once a day and close the S3 store at shutdown |
+| `modules/files/module.py` | `Kernel`, `Contribution`, `pick`, `Job`, `Subscription`, `AuthDeps`, `API_PREFIX` | `store = S3FileStore(endpoint=…, region=…, bucket=…, access_key_id=…, secret_access_key=…, clock=clock)` (`LocalFileStore(directory=…, public_url=…, clock=clock)` for `mock`, `DisabledFileStore()`), then `FileService(tx, store, ChildProcessExtractor(timeout_seconds=…), limiter, clock, FileLimits(…), NoopNotifier())`. `NoopNotifier`, of `app/kernel/notices.py`, tells nobody: hand in your own `notify(Notice)` to tell an uploader of a file that cannot be read. Run `service.sweep` once a day and close the S3 store at shutdown |
 | `modules/files/routes.py` | `AuthDeps`, `errors`, the idempotency dependencies, the page cursors, `request_context`, FastAPI and `anyio` | Your router. A completion waits for the store, so run it on `OwnThreads`, as `build_completion_router` does. For `mock` the router also takes the upload, up to `FILES_MAX_BYTES` |
-| The queue | `tx.record(event)` and a `Subscription` | A queue that retries and calls `service.extract(delivered)` for each `FileUploaded` and `service.delete_objects(delivered)` for each `FileDeleted`, where `delivered.event` is that event and `delivered.attempts` counts the tries. Both wait for the store: keep them off your request threads |
+| The queue | `tx.record(event)` and a `Subscription` | A queue that retries and calls `service.extract(delivered)` for each `FileUploaded` `service.delete_objects(delivered)` for each `FileDeleted` and `service.tell_failed(delivered)` for each `FileFailed`, where `delivered.event` is that event and `delivered.attempts` counts the tries. Both wait for the store: keep them off your request threads |
 | The transactions and `supabase/migrations/20261222000200_files.sql` | `adapters/repository.py` asks a psycopg connection; the migration names the template's users, organizations, roles and `app.ctx_*()` functions | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgFileRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`, the first under row-level security as the caller. Your tables under the same rule: the owner filters every query |
 | The limiter | `RateLimiter(tx, clock)` | A `hit(bucket, limit, window_seconds)` that raises `RateLimitedError(retry_after_seconds=…)`, or `rate_limit.py` with a store of counters your instances share |
 | `modules/files/tools.py` | `StrictInput` through `kernel/http/schemas.py` and the model tools of `kernel/model_tools.py`, which the assistant pack brings | If no model calls tools, leave it out, with its test `tests/integration/test_files_model_tools.py` and the lines of `module.py` marked `pack:assistant` | <!-- pack:assistant -->
@@ -290,7 +294,8 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `tests/unit/test_files_settings.py` | Builds the template's configuration | Each refusal of the settings row |
-| `tests/integration/test_files_api.py`, `test_files_rls.py` | The app harness and the database | The quota and the limit of uploads under way, two declarations at once, a completion twice, an upload address that cannot change a completed file, and another owner's file that is not found |
+| `tests/unit/test_files_notice_words.py` | Reads the words of the page in `apps/web/src/features/files/describe.ts` | The notice says why in the words of your page |
+| `tests/integration/test_files_*.py` | The app harness and the database | The quota and the limit of uploads under way, two declarations at once, a completion twice, an upload address that cannot change a completed file, another owner's file that is not found, and an uploader told once of a file that cannot be read |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Two rows are different here: the limit on a request body has one exception, the mock store's upload route; and nothing may log a signed address, which lets its holder use it until it expires.
 
@@ -300,7 +305,8 @@ Around the files, do what the index lists under [What the template does around e
 2. The browser sends the bytes to the store. They never pass through the API: the platform limits a request body to 4.5 MB.
 3. `POST /files/{id}/complete` compares what arrived with what was declared and copies exactly that object, conditional on its ETag, to a new final key that no signed address can write, as `application/octet-stream` with `Content-Disposition: attachment` (the declared type stays in the row). An address still valid cannot change the file, and two completions make one file.
 4. The completion records `files.uploaded`; its handler reads the file in a child process (no settings or secrets in its environment, killed after `FILES_EXTRACT_SECONDS`, memory-limited where the system can) and stores the text in parts. The type comes from the bytes. Where no child can be started the file is retried and ends as `processing_failed`: it stays stored and can be downloaded.
-5. Deleting a row, by a cascade too, queues the object's deletion in the same transaction. A handler deletes it after the response, on a place for slow events; reading an upload clears a few deletions that are due; and the daily job `sweep-files` deletes what is left, batch after batch, with the uploads nobody completed.
+5. A file that ends as `unsupported` or `failed`, by the reader or because the sweep found its processing dead, records `files.file_failed` in the same transaction, so that a crash loses neither the state nor the telling of it. That handler reads the row again and tells the uploader, with the event's ID in the notice's key. A file deleted by then, or whose uploader's account is deleted, tells nobody.
+6. Deleting a row, by a cascade too, queues the object's deletion in the same transaction. A handler deletes it after the response, on a place for slow events; reading an upload clears a few deletions that are due; and the daily job `sweep-files` deletes what is left, batch after batch, with the uploads nobody completed.
 
 The page: a queue (`upload-queue.ts`, no React) declares, sends and completes each file, three at once at most, and knows what a failure leaves behind: a lost connection keeps the row and its address for a retry, an expired address is replaced, a lost completion answer only completes again, and an upload removed after a failed completion has its row listed, because the server may have the file. The list polls the files still being read, not while the tab is hidden.
 
@@ -346,6 +352,10 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | A download | An attachment with a safe name; the page follows only `http(s)` addresses | `unit/test_files_s3.py`: `test_a_download_address_downloads_and_never_displays`; panel: "follows no address that is not a web one" |
 | A store that ignores what a download address asks | The object itself says `attachment`; the check of the store fails where a download is not one | `unit/test_files_s3.py`: `test_the_kept_copy_is_a_download_even_where_an_address_cannot_say_so`; `unit/test_files_probe.py`: `test_a_download_that_is_not_an_attachment_fails_the_check` |
 | Names, addresses or contents in logs | In none | `integration/test_files_api.py`: `test_names_addresses_and_contents_stay_out_of_the_logs` |
+| A file that cannot be read, also one the sweep marks | Its uploader is told why, in the page's words; a file that is read tells nobody | `integration/test_files_notices.py`: `test_an_unsupported_file_tells_its_uploader_the_reason_and_links_to_the_page`, `test_a_processing_the_sweep_marks_failed_tells_the_uploader`, `test_a_file_that_is_read_tells_nobody`; `unit/test_files_notice_words.py`: `test_a_notice_says_why_in_the_words_of_the_page` |
+| Deleted before its notice, or its uploader's account deleted | Nobody is told, and nothing fails | `integration/test_files_notices.py`: `test_a_file_deleted_before_its_notice_is_told_of_nothing`, `test_a_file_whose_uploaders_account_is_deleted_tells_nobody`, `test_a_file_deleted_with_its_account_tells_nobody_and_raises_nothing` |
+| The uploader left the organization | Not told about its file, and nothing fails; the notice handled twice is one | `integration/test_files_notifications.py`: `test_an_uploader_who_is_no_longer_there_is_told_nothing_and_nothing_fails`, `test_the_notice_run_twice_is_one_notification` | <!-- pack:notifications -->
+| A name longer than a notice has room for, or with characters that reorder text | On one line, without them, cut so that the reason still shows | `integration/test_files_notices.py`: `test_a_name_is_shown_on_one_line_without_hidden_characters_and_leaves_room_for_the_reason` |
 
 ## Extend it
 
@@ -371,4 +381,4 @@ The defaults bound one file to 20 MB, one owner to 1 GB, and one user to 50 uplo
 
 ## Evidence
 
-On 2026-12-22, on one machine: the API's tests and the web app's tests of the feature (`local`; the S3 adapter `mocked`, against a loopback stub that checks its signatures and AWS's published examples). The page was exercised in a browser against the mock store (`local`). **No store was called** (a live check is `NOT RUN`): AWS, R2, Supabase Storage and MinIO are **NOT VERIFIED**, their CORS rules included.
+On 2026-12-22, on one machine: the API's tests and the web app's tests of the feature (`local`; the S3 adapter `mocked`, against a loopback stub that checks its signatures and AWS's published examples). The notice of a file that cannot be read: `local`, with the port stood in for in `test_files_notices.py`. The page was exercised in a browser against the mock store (`local`). **No store was called** (a live check is `NOT RUN`): AWS, R2, Supabase Storage and MinIO are **NOT VERIFIED**, their CORS rules included.
