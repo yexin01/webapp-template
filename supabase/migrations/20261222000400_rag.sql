@@ -11,20 +11,22 @@
 -- MIG-02: additive. It creates an extension, two tables, a function and policies, and changes nothing existing.
 
 -- The vector type lives where the database keeps its extensions: Supabase's schema "extensions" when there is one,
--- else "public". The runtime roles need to use that schema, and the statements below to name the type without it.
+-- else "public". The runtime roles need to use that schema, and the statements below and the API's searches to name the
+-- type without it. In any other schema neither would find it, so the migration stops there and says what to do.
 SET LOCAL search_path = pg_catalog, public, extensions;
 DO $$
 DECLARE
   home name;
 BEGIN
-  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'extensions') THEN
-    CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions;
-  ELSE
-    CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
-  END IF;
-  -- It may already have been installed elsewhere, so grant on the schema that holds it.
-  SELECT n.nspname INTO STRICT home
+  SELECT n.nspname INTO home
   FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector';
+  IF home IS NULL THEN
+    home := CASE WHEN EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'extensions')
+                 THEN 'extensions' ELSE 'public' END;
+    EXECUTE format('CREATE EXTENSION vector WITH SCHEMA %I', home);
+  ELSIF home NOT IN ('public', 'extensions') THEN
+    RAISE EXCEPTION 'The extension vector is installed in the schema "%", where the knowledge base cannot use it. Move it with ALTER EXTENSION vector SET SCHEMA public (or extensions), after checking that nothing else names it by its schema, then run the migrations again.', home;
+  END IF;
   IF home <> 'public' THEN
     EXECUTE format('GRANT USAGE ON SCHEMA %I TO app_api, app_worker', home);
   END IF;
