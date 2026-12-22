@@ -18,17 +18,17 @@ How to combine features, for a coding agent that has never seen this repository.
 
 **Wired already:**
 
-- The assistant has the tools `search_knowledge` (the passages of the workspace it is in that are nearest the question, each with its document's title), `list_files` and `read_file` ([Assistant](assistant.md), `rag.md`, [Files](files.md)).
+- The assistant has the tools `search_knowledge` (the passages of the workspace it is in that are nearest the question, each with its document's title), `list_files` and `read_file` ([Assistant](assistant.md), [Knowledge base](rag.md), [Files](files.md)).
 - A file is read in the background after its upload, and a document added while its file is still being read waits, then goes on by itself.
 - Files and documents belong to a person or an organization, and the database enforces it. Conversations belong to one person.
-- With `notifications` kept, a user is told "A file could not be read" (`files.file_failed`), "A document can be searched" (`rag.document_ready`) and "A document could not be added" (`rag.document_failed`).
+- With `notifications` kept, whoever uploaded a file or added a document is told "A file could not be read" (`files.file_failed`), "A document can be searched" (`rag.document_ready`) and "A document could not be added" (`rag.document_failed`).
 - With `outgoing-webhooks` kept, the endpoints are sent `file.ready`, `file.failed`, `file.deleted`, `knowledge.document_ready` and `knowledge.document_failed`, with IDs, and a failure's code ([Outgoing webhooks](outgoing-webhooks.md)).
 
 **Left to write:** your own instructions, in `ASSISTANT_INSTRUCTIONS` (who the app serves, what to help with). The assistant is asked to cite documents by their title; the numbered citations `[1]` are those of the Ask box on `/knowledge`.
 
-**For real use:** an embedding model and a chat model (`rag.md`, "Settings"), a file store ([Files](files.md#set-up-a-store)), and the job `drain-outbox` every minute if your plan allows it: a step that failed waits for it ([Scheduled jobs](../operations.md#scheduled-jobs)).
+**For real use:** an embedding model and a chat model ([Knowledge base](rag.md#settings)), a file store ([Files](files.md#set-up-a-store)), and the job `drain-outbox` every minute if your plan allows it: a step that failed waits for it ([Scheduled jobs](../operations.md#scheduled-jobs)).
 
-**Test it.** The packs bring their tests (`apps/api/tests/*/test_rag_*.py`, `test_assistant_*.py`, `test_files_*.py`). In an app that keeps every pack, `apps/api/tests/integration/test_packs_together.py` goes the whole way: upload, add, ask, told, and nothing of it for another organization. By hand with the mock: upload a file, add it on `/knowledge`, and ask the assistant "Search the knowledge base for <a word of the file>"; it calls `search_knowledge`, and the mock repeats what the tool returned.
+**Test it.** The packs bring their tests (`apps/api/tests/*/test_rag_*.py`, `test_assistant_*.py`, `test_files_*.py`). In an app that keeps `notifications` and `outgoing-webhooks` too, `apps/api/tests/integration/test_packs_together.py` goes the whole way once, with the mocks: an upload to an organization, the knowledge base, a question to the assistant, the notice, the signed webhook, the tokens counted to the member, and nothing of it for another organization. By hand with the mock: upload a file, add it on `/knowledge`, and ask the assistant "Search the knowledge base for <a word of the file>"; it calls `search_knowledge`, and the mock repeats what the tool returned.
 
 ## An assistant that searches the web and reads pages
 
@@ -92,7 +92,7 @@ def test_the_assistant_searches_and_then_reads_a_page_it_found(make_harness: Cal
 
 **Keep** `--with rag,scrape` (`rag` brings `llm` and `files`).
 
-**Wired already:** `/knowledge` adds a web page by its address, and so does `POST /api/v1/rag/pages` with `{"url": "https://..."}` (`rag.md`, "HTTP"). The page is fetched under the protections and limits of [page reading](scrape.md): no request to your own network, `robots.txt`, the user's pages a minute. A page that shows almost nothing without scripts, or holds no text, is refused.
+**Wired already:** `/knowledge` adds a web page by its address, and so does `POST /api/v1/rag/pages` with `{"url": "https://..."}` ([Knowledge base](rag.md#http)). The page is fetched under the protections and limits of [page reading](scrape.md): no request to your own network, `robots.txt`, the user's pages a minute. A page that shows almost nothing without scripts, or holds no text, is refused.
 
 **Left to write:** a whole site. `ScrapeService.list_pages(ctx, url)` gives the addresses a site names, and `KnowledgeService.add_page(ctx, url)` adds one. Each waits for the site and counts against the user's pages a minute, so add them from a job or a `slow=True` outbox handler, a few at a time, never in the request. That works for a person's own knowledge base, whose context a job can build from the user alone. For an organization's it needs the member's role as it is now, read from the membership, and nothing offers that outside a request today ([Assistant](assistant.md#from-another-module-or-a-job), "From another module, or a job"): never build an organization's context with a role you chose yourself, as that passes the permission checks for somebody who may have been removed. A page added again with the same text is found, not added twice; a changed page is added as a new document, so delete the old one. Nothing reads a page again by itself: to do it on a schedule, start from [the recipe below](#tell-me-when-this-page-changes).
 
