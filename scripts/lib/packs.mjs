@@ -290,6 +290,8 @@ export const PACKS = [
       "supabase/migrations/20261222000300_assistant.sql",
       "apps/web/src/lib/api/assistant-stream.ts",
       "apps/web/src/lib/api/assistant-stream.test.ts",
+      "apps/web/src/features/assistant/",
+      "apps/web/src/app/assistant/",
       "scripts/templates/module/api/tools.py.tmpl",
       "scripts/templates/module/test_model_tools.py.tmpl",
     ],

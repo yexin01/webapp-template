@@ -13,7 +13,8 @@ function bodyOf(pieces: (string | Uint8Array)[], { open = false } = {}) {
   const cancelled = vi.fn();
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
-      for (const piece of pieces) controller.enqueue(typeof piece === "string" ? encoder.encode(piece) : piece);
+      for (const piece of pieces)
+        controller.enqueue(typeof piece === "string" ? encoder.encode(piece) : piece);
       if (!open) controller.close();
     },
     cancel: cancelled,
@@ -139,6 +140,8 @@ describe("the events of an answer", () => {
       name: "AbortError",
     });
     expect(onEvent).not.toHaveBeenCalled();
+    // The connection is closed all the same: the run behind it stops.
+    expect(cancelled).toHaveBeenCalled();
   });
 
   it("are an interrupted answer after a silence longer than the pings allow", async () => {
@@ -261,7 +264,9 @@ describe("sending a message", () => {
 
   it("sends the message once more with a new token after a 401, and the same message", async () => {
     const [first, second] = [sessionToken({ sid: "s1", n: 1 }), sessionToken({ sid: "s1", n: 2 })];
-    const getToken = vi.fn(async (options?: { skipCache?: boolean }) => (options?.skipCache ? second : first));
+    const getToken = vi.fn(async (options?: { skipCache?: boolean }) =>
+      options?.skipCache ? second : first,
+    );
     const fetch = fetchAnswering(
       problem(401, "UNAUTHENTICATED", "Expired."),
       eventStreamResponse([sse(completed)]),
@@ -341,7 +346,10 @@ describe("sending a message", () => {
     fetchAnswering(new Response(body, { headers: { "Content-Type": "text/event-stream" } }));
     const stop = new AbortController();
     const api = createApiClient(async () => "t");
-    const reading = api.sendMessage(null, "c1", message, { signal: stop.signal, onEvent: () => stop.abort() });
+    const reading = api.sendMessage(null, "c1", message, {
+      signal: stop.signal,
+      onEvent: () => stop.abort(),
+    });
     await expect(reading).rejects.toMatchObject({ name: "AbortError" });
     expect(cancelled).toHaveBeenCalled();
   });

@@ -1,0 +1,144 @@
+.layout {
+  display: grid;
+  grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+@media (max-width: 44rem) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.sidebar h2 {
+  margin-top: 0;
+  font-size: 1.15rem;
+}
+.conversation {
+  gap: 0.5rem;
+}
+/* A conversation to open: a button that reads as a line of the list, not as a command. */
+.open {
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.open[aria-current="true"] {
+  font-weight: 700;
+}
+
+.chat {
+  min-width: 0;
+}
+.thread {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.messages {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.messages > li + li {
+  margin-top: 1rem;
+}
+.question,
+.answer {
+  /* Words without spaces (an address, a key) wrap instead of widening the page (WCAG 1.4.10). */
+  overflow-wrap: anywhere;
+}
+.question {
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.who {
+  margin: 0 0 0.25rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.text {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.markdown > * {
+  margin: 0.5rem 0;
+}
+.markdown p {
+  white-space: pre-wrap;
+}
+.markdown ul,
+.markdown ol {
+  padding-inline-start: 1.5rem;
+}
+.code {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  white-space: pre;
+  overflow-wrap: normal;
+}
+/* The address a link leads to, beside a text that does not show it. */
+.address {
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.tool {
+  margin: 0.5rem 0;
+  padding: 0.4rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.tool summary {
+  cursor: pointer;
+}
+.arguments {
+  margin: 0.5rem 0;
+}
+.arguments code {
+  white-space: pre-wrap;
+}
+.working {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.5rem 0 0;
+  color: var(--muted);
+}
+
+.composer label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-weight: 600;
+}
+.composer textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+.composer textarea[aria-invalid="true"] {
+  border-color: var(--danger-text);
+}
+.hint {
+  margin: 0.25rem 0 0.75rem;
+  font-size: 0.9rem;
+}

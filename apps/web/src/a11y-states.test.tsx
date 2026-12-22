@@ -1,6 +1,7 @@
 import { configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { AssistantPanel } from "@/features/assistant"; // pack:assistant
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
 import { IntegrationsPanel } from "@/features/integrations";
 import { LlmCheck } from "@/features/llm"; // pack:llm
@@ -23,6 +24,14 @@ const api = vi.hoisted(() => ({
   createProject: vi.fn(),
   deleteProject: vi.fn(),
   llmCheck: vi.fn(), // pack:llm
+  // pack:assistant:start
+  listConversations: vi.fn(),
+  getConversation: vi.fn(),
+  createConversation: vi.fn(),
+  deleteConversation: vi.fn(),
+  listMessages: vi.fn(),
+  sendMessage: vi.fn(),
+  // pack:assistant:end
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
   // pack:stripe:start
@@ -123,6 +132,62 @@ const connected: Schemas["LLMCheck"] = {
 };
 
 // pack:llm:end
+// pack:assistant:start
+const conversation = (id: string, title: string): Schemas["Conversation"] => ({
+  id,
+  title,
+  created_at: "2026-12-22T10:00:00Z",
+  updated_at: "2026-12-22T10:00:00Z",
+});
+const conversations = (
+  items: Schemas["Conversation"][],
+  next: string | null = null,
+  available = true,
+): Schemas["ConversationPage"] => ({ items, next_cursor: next, can: { use: true }, available });
+const message = (
+  id: string,
+  role: "user" | "assistant",
+  parts: Schemas["Message"]["parts"],
+  more: Partial<Schemas["Message"]> = {},
+): Schemas["Message"] => ({
+  id,
+  role,
+  parts,
+  status: "complete",
+  error_code: null,
+  usage: { input_tokens: 1, output_tokens: 1, cached_input_tokens: 0 },
+  created_at: "2026-12-22T10:00:00Z",
+  completed_at: "2026-12-22T10:00:00Z",
+  ...more,
+});
+const words = (text: string) => ({ type: "text" as const, text });
+const tool: Schemas["ToolPart"] = {
+  type: "tool",
+  call_id: "t1",
+  name: "search",
+  label: "Search the web",
+  arguments: '{"query":"trains"}',
+  ok: true,
+  sources: ["https://example.com/trains"],
+};
+/** Two questions, newest first: one answered with a tool, a list, code and a link, one that failed. */
+const exchange = () => [
+  message("a2", "assistant", [], { status: "failed", error_code: "time_up" }),
+  message("u2", "user", [words("And back?")]),
+  message("a1", "assistant", [
+    tool,
+    words(
+      "Two trains:\n\n- **early**, `07:10`\n- late, see [the table](https://example.com/table)\n\n```\nA1\n```",
+    ),
+  ]),
+  message("u1", "user", [words("When do trains go?")]),
+];
+const messages = (items: Schemas["Message"][], next: string | null = null): Schemas["MessagePage"] => ({
+  items,
+  next_cursor: next,
+  can: { use: true },
+});
+// pack:assistant:end
 const report: Schemas["IntegrationsReport"] = {
   environment: "local",
   integrations: [
@@ -178,6 +243,14 @@ beforeEach(() => {
     .mockImplementation(async (_orgId: string | null, name: string) => project("p9", name));
   api.deleteProject.mockReset().mockResolvedValue(undefined);
   api.llmCheck.mockReset().mockResolvedValue(connected); // pack:llm
+  // pack:assistant:start
+  api.listConversations.mockReset().mockResolvedValue(conversations([conversation("c1", "Trip")], "c2"));
+  api.getConversation.mockReset().mockResolvedValue(conversation("c1", "Trip"));
+  api.createConversation.mockReset().mockResolvedValue(conversation("c1", ""));
+  api.deleteConversation.mockReset().mockResolvedValue(undefined);
+  api.listMessages.mockReset().mockResolvedValue(messages(exchange(), "m2"));
+  api.sendMessage.mockReset().mockReturnValue(never());
+  // pack:assistant:end
   api.integrations.mockReset().mockResolvedValue(report);
   api.runIntegrationCheck
     .mockReset()
@@ -477,6 +550,102 @@ describe("projects panel", () => {
     ]);
   });
 });
+
+// pack:assistant:start
+describe("assistant", () => {
+  const opened = async () => {
+    const { container } = render(<AssistantPanel />);
+    await screen.findByRole("button", { name: "Send" });
+    await screen.findByText("And back?");
+    return container;
+  };
+  const empty = async () => {
+    api.listConversations.mockResolvedValue(conversations([]));
+    const { container } = render(<AssistantPanel />);
+    await screen.findByText("No messages yet");
+    return container;
+  };
+  /** A message sent, its answer not yet begun. */
+  const asked = async () => {
+    const container = await empty();
+    await user().type(screen.getByLabelText("Message"), "Hello{Enter}");
+    await screen.findByText("Working…");
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listConversations.mockReturnValue(never());
+        return render(<AssistantPanel />).container;
+      },
+    ],
+    ["no conversations yet", empty],
+    ["a conversation with tools, Markdown and a failed answer", opened],
+    [
+      "a tool line opened",
+      async () => {
+        const container = await opened();
+        await user().click(screen.getByText("Search the web"));
+        return container;
+      },
+    ],
+    ["an answer that is awaited", asked],
+    [
+      "an answer written elsewhere",
+      async () => {
+        api.listMessages.mockResolvedValue(
+          messages([
+            message("a1", "assistant", [], { status: "running" }),
+            message("u1", "user", [words("Hi")]),
+          ]),
+        );
+        const { container } = render(<AssistantPanel />);
+        await screen.findByText(/An answer is being written/);
+        return container;
+      },
+    ],
+    [
+      "a message refused",
+      async () => {
+        api.sendMessage.mockRejectedValue(unavailable);
+        const container = await empty();
+        await user().type(screen.getByLabelText("Message"), "Hello{Enter}");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "an empty message",
+      async () => {
+        const container = await empty();
+        await user().click(screen.getByRole("button", { name: "Send" }));
+        await screen.findByText("Write a message first.");
+        return container;
+      },
+    ],
+    [
+      "no model configured",
+      async () => {
+        api.listConversations.mockResolvedValue(conversations([], null, false));
+        const { container } = render(<AssistantPanel />);
+        await screen.findByText(/No language model is configured/);
+        return container;
+      },
+    ],
+    [
+      "the list failed",
+      async () => {
+        api.listConversations.mockRejectedValue(unavailable);
+        const { container } = render(<AssistantPanel />);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+// pack:assistant:end
 
 // pack:llm:start
 describe("LLM check", () => {
