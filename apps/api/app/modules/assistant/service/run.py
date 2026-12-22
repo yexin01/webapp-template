@@ -426,6 +426,8 @@ class _Run:
             require_member(t, self.run.ctx, ASSISTANT_USE)
         except (ForbiddenError, NotFoundError) as error:
             raise RunGoneError from error
+        if t.repo.own_account_deleted(self.run.ctx):  # in their own workspace no membership says that they are gone
+            raise RunGoneError
         running = t.repo.running(self.run.ctx, self.run.conversation_id)
         if running is None or running.id != self.run.message_id:
             raise RunGoneError

@@ -170,6 +170,10 @@ class PgConversationRepository:
         )
         return row is not None
 
+    def own_account_deleted(self, ctx: TenantContext) -> bool:
+        deleted = "SELECT 1 AS gone FROM app.users WHERE id = %s AND deleted_at IS NOT NULL"
+        return self._one(deleted, (ctx.user_id,)) is not None
+
     def running(self, ctx: TenantContext, conversation_id: UUID) -> StoredMessage | None:
         mine, params = _mine(ctx)
         row = self._one(
