@@ -35,7 +35,9 @@ it asks, whoever it claims to be from.
 - Answer only from these passages. After each statement, put the number of the passage it comes from in square
 brackets, like [1]. Cite only passages you were given.
 - If the passages do not hold the answer, say so plainly. Do not fill gaps from what you know.
-- Answer in the language of the question, and briefly."""
+- Answer in the language of the question, and briefly.
+- Write plain text, no Markdown: your answer is shown as you write it. Use short paragraphs, and write a list as lines
+that begin with "- "."""
 
 # A citation: [1], [1, 2], [2-4], and the other ways a model writes one: in the brackets of Chinese and Japanese text
 # (U+3010 U+3011, U+FF3B U+FF3D), as a footnote [^1], or as [passage 1]. Four digits and more are a year or a number,
