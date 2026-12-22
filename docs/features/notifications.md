@@ -120,7 +120,7 @@ The rules of a `Notice`, which hold where it is built, so a mistake shows in eve
 
 | Field | Rule |
 |---|---|
-| `title` | Required. One line of plain text; control and bidirectional formatting characters are dropped; past 120 characters it is cut with "…" |
+| `title` | Required. One line of plain text: `one_line` of `app/kernel/text.py` takes out the characters that hide or reorder text; past 120 characters it is cut with "…" |
 | `body` | Optional. The same, to 500 characters |
 | `link` | Optional. A path of this application (`/reports`, `/reports?tab=new`): never a host, a scheme, a backslash, `//`, or a `.` or `..` segment; at most 500 characters. Anything else raises `ValueError` |
 | `key` | Required. 1 to 200 visible ASCII characters. Build it from what happened, such as the event's id: the same key for the same user is one notification |
@@ -128,6 +128,7 @@ The rules of a `Notice`, which hold where it is built, so a mistake shows in eve
 
 Nothing is stored for a user who has turned the kind off, who is deleted, or who is not a member of the organization it names. Those are not errors: `notify` returns.
 
+- **When it arrives.** An outbox handler runs in the pass after the response that recorded its event, the next steps of a chain too, so the bell shows the notice at its next poll. A retry of a failed handler waits for `drain-outbox`, daily in the shipped schedule: an app that relies on notices should run it every minute where its plan allows ([operations.md](../operations.md#scheduled-jobs)).
 - **Trust the event, or read again.** A request can record only the event types the database lets it record, and a subscriber of one does not trust a user ID in its payload ([What a subscriber trusts](../architecture.md#domain-events-and-the-outbox)): read what you act on, scoped to its organization, and tell its real owner.
 - **Test it** by building the app with your own notifier: `build_container(settings, notifier=recording)` (`tests/integration/test_billing_outbox.py` does). <!-- pack:stripe -->
 
@@ -139,13 +140,15 @@ The bell is in the header of a signed-in user, and links to `/notifications`: th
 
 ## Take it elsewhere
 
-**In an app made from this template**, keep it when you create the app (`pnpm init-template --with notifications`), or copy its files: every file and region of this pack is listed in `scripts/lib/packs.mjs`, and `git grep -n "pack:notifications"` shows its lines in shared files.
+**In a new app**, keep it when you create the app: `pnpm init-template --with notifications`.
+
+**In an app made from this template**, run `pnpm --silent pack:show notifications --summary` in a clone of this repository: it lists the files to copy and the lines of shared files to merge. An app made before the port existed also needs the core's part, which the list leaves out because every app has it: `apps/api/app/kernel/notices.py` and `app/kernel/text.py`, the `notifier` and `notice_kinds` lines of `app/kernel/wiring.py` and `app/bootstrap.py`, and the `signedIn` slot of `apps/web/src/ui/site-header.tsx`.
 
 **In another codebase**, the parts are:
 
 | Part | Files | What it expects |
 |---|---|---|
-| The port | `apps/api/app/kernel/notices.py` | Only the Python standard library |
+| The port | `apps/api/app/kernel/notices.py` | `one_line` of `apps/api/app/kernel/text.py`, and the Python standard library |
 | The module | `apps/api/app/modules/notifications/` (`domain.py`, `ports.py`, `service.py`, `adapters.py`, `routes.py`, `module.py`) | The template's kernel: transactions per caller and for the system, a clock, keyset pagination (`app.kernel.pagination`), the authentication dependencies and the write limit, `Job`, and `Contribution` |
 | The tables | `supabase/migrations/20261222000500_notifications.sql` | PostgreSQL; `app.users` (with `deleted_at`), `app.organizations`, `app.organization_memberships`; the roles `app_api` and `app_worker` and the function `app.ctx_user_id()` |
 | The web feature | `apps/web/src/features/notifications/`, `apps/web/src/app/notifications/page.tsx` | React and Next.js; the typed API client (six methods in `src/lib/api/client.ts`); the hooks `useApi`, `usePagedList`, `useResource`, `useAction`, `useListPanel`; the state views, `NavLink` and the classes of `globals.css` |

@@ -27,10 +27,11 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+/* It starts past the icon's middle and grows to the right, so that "99+" leaves the bell in sight. */
 .count {
   position: absolute;
-  top: 0.1rem;
-  right: 0;
+  top: 0;
+  left: 1.3rem;
   min-width: 1.15rem;
   padding: 0 0.25rem;
   border-radius: 999px;

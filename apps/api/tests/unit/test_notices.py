@@ -40,9 +40,16 @@ def test_a_notice_has_no_body_no_link_and_no_organization_unless_it_says_so() ->
 @pytest.mark.parametrize("field", ["title", "body"])
 def test_title_and_body_are_one_line_of_plain_text(field: str) -> None:
     """Line breaks and runs of white space become one space; control characters, unpaired surrogates and the
-    bidirectional formatting characters, which can make text read other than it is stored, are dropped."""
+    characters that reorder text, which can make it read other than it is stored, are dropped."""
     said = " a\n\nline\t\tand\u00a0another\x00\x1b\u202eevil\ud800 "
     assert getattr(notice(**{field: said}), field) == "a line and anotherevil"
+
+
+@pytest.mark.parametrize("field", ["title", "body"])
+def test_title_and_body_hold_nothing_that_shows_as_nothing(field: str) -> None:
+    """A notice often holds a file's name or a page's title: what it hides would be stored and shown with it."""
+    said = "in\u200bvoice\u00ad \U000e0041\ufeffready\u2028now"
+    assert getattr(notice(**{field: said}), field) == "invoice ready now"
 
 
 def test_markup_is_kept_as_the_text_it_is() -> None:

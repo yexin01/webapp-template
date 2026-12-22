@@ -11,11 +11,12 @@ The rules of a notice are here, not in what stores it, so that a module that bre
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
+
+from app.kernel.text import one_line
 
 MAX_TITLE_LENGTH = 120
 MAX_BODY_LENGTH = 500
@@ -27,22 +28,11 @@ _KEY = re.compile(r"[!-~]{1,200}")
 # A path of this application: one "/" first, never two (that names another host), and visible ASCII without "\",
 # which browsers read as "/".
 _PATH = re.compile(r"/(?!/)[!-\[\]-~]*")
-# The bidirectional formatting characters (marks, embeddings, overrides, isolates): they can reorder the text around
-# them, so it reads other than it is stored.
-_BIDI_CONTROLS = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
 def _check_kind(name: str) -> None:
     if not _KIND.fullmatch(name):
         raise ValueError(f"notice kind {name!r} is not of the form <module>.<fact>")
-
-
-def _plain(text: str, limit: int) -> str:
-    """``text`` as one line of plain text of at most ``limit`` characters, cut with "…" when it is longer."""
-    words = " ".join(text.split())
-    clean = "".join(c for c in words if unicodedata.category(c) not in ("Cc", "Cs") and c not in _BIDI_CONTROLS)
-    clean = " ".join(clean.split())
-    return clean if len(clean) <= limit else clean[: limit - 1].rstrip() + "…"
 
 
 def _is_path(link: str) -> bool:
@@ -62,7 +52,7 @@ class NoticeKind:
 
     def __post_init__(self) -> None:
         _check_kind(self.name)
-        if not self.label or _plain(self.label, MAX_LABEL_LENGTH) != self.label:
+        if not self.label or one_line(self.label, MAX_LABEL_LENGTH) != self.label:
             raise ValueError(f"the label of {self.name!r} is not 1 to {MAX_LABEL_LENGTH} characters on one line")
 
 
@@ -87,8 +77,8 @@ class Notice:
 
     def __post_init__(self) -> None:
         _check_kind(self.kind)
-        object.__setattr__(self, "title", _plain(self.title, MAX_TITLE_LENGTH))
-        object.__setattr__(self, "body", _plain(self.body, MAX_BODY_LENGTH))
+        object.__setattr__(self, "title", one_line(self.title, MAX_TITLE_LENGTH))
+        object.__setattr__(self, "body", one_line(self.body, MAX_BODY_LENGTH))
         if not self.title:
             raise ValueError(f"a notice of {self.kind!r} needs a title")
         if not _KEY.fullmatch(self.key):
