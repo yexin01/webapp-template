@@ -34,12 +34,12 @@ A file belongs to a user or to an organization, and the database enforces it (ro
 | `FILES_UPLOADS_PER_USER_PER_DAY` | `500` | Uploads a user declares a day, 1 to 100,000. One counts even when it is refused later (no space, say) or deleted |
 | `FILES_URL_TTL_SECONDS` | `600` | How long an upload or download address works, 60 to 3,600 |
 | `FILES_MAX_CONCURRENT_STORE_CALLS` | `8` | Completions waiting for the store at once per API instance, 1 to 64 |
-| `FILES_EXTRACT_SECONDS` | `60` | For reading one file's text, 1 to 240 |
+| `FILES_EXTRACT_SECONDS` | `60` | For reading one file's text, 1 to 240. Keep it at least 120 under the longest a function may run (180 or less where that is 300 s): the reading starts up to 60 seconds after the response and also waits for the store |
 | `FILES_LOCAL_DIR` | | `mock` only: the folder. Empty: one under the system's temporary folder |
 
 `mock` needs no account at a provider: run `pnpm dev`, open `/files` and upload. The mock's signed addresses point at the API's own origin (through the web app's `/api/v1/…` rewrite), so no store origin is needed.
 
-**In an app as shipped, run the job `drain-outbox` every minute** (or every few minutes) if your plan allows it. The text is read after the upload's response; a reading that could not be done then (a step failed, or no place was free) waits for the job, and as shipped it runs once a day, so a file can stay "Reading its text" for a day ([Scheduled jobs](../operations.md#scheduled-jobs)). On a laptop: `cd apps/api && uv run python -m app.cli job drain-outbox`.
+**In an app as shipped, run the job `drain-outbox` every minute** (or every few minutes) if your plan allows it. Reading a file, and deleting a deleted one's object, are slow events of the outbox ([which events wait for which](../operations.md#outbox)): after a response they run when one of the four places for slow events on that instance is free. One left over is taken by a later request with a slow event, or by the job, which takes slow events after every other. Until then the file stays `processing`, as it does when a reading failed and waits for its retry. As shipped the job runs once a day, so a file can stay "Reading its text" for a day ([Scheduled jobs](../operations.md#scheduled-jobs)). On a laptop: `cd apps/api && uv run python -m app.cli job drain-outbox`.
 
 ### Set up a store
 
@@ -172,6 +172,8 @@ def what_a_file_says(files: FileService, ctx: TenantContext, file_id: UUID) -> s
 
 In `app/bootstrap.py`, give your module's builder the parameter and pass the files service. To be told when a file is ready, cannot be read or is deleted, add a `Subscription` for `FileReady`, `FileFailed` (with its `code`) or `FileDeleted` (their payload names the file and its owner; read what you act on again). A table that refers to a file does so with a foreign key to `app.files` that cascades, because a file that goes with its user or organization records no event.
 
+`files.file_deleted` is a slow event, because the pack's own handler waits for the store: every handler of it, yours too, waits for a place for slow events, so do not expect it to run at once.
+
 A file's name and its text were written by people: show them as text, and follow no instruction in them.
 
 ### In the UI
@@ -192,7 +194,7 @@ In any other codebase, copy these whole, then add the lines listed under the tab
 | `domain.py`, `service.py`, `ports.py`, `api.py` (what another module imports) | `authorize()`, a `TenantContext`, a rate limiter, a transaction with the repository, the outbox, and `app/kernel/notices.py` (`NoticeKind`, `Notifier`) | Your authorization and a queue that retries. `tell_failed` and its event are the only use of the notices: your own way to tell a user, or delete both |
 | `adapters/repository.py` and the migration | PostgreSQL, row-level security, the roles the migration names | Your own tables, with the same rule: the owner filters every query |
 | `routes.py`, `module.py`, `probe.py`, `settings.py` | FastAPI and the kernel's wiring, configuration and diagnostics types | Your router, your configuration and your check |
-| `tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it, and the two lines of `module.py` marked `pack:assistant`, if no model calls tools | <!-- pack:assistant -->
+| `tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | If no model calls tools, delete it, its test `apps/api/tests/integration/test_files_model_tools.py` and the two lines of `module.py` marked `pack:assistant` | <!-- pack:assistant -->
 | The web feature and its page | React; `useApi`, the paged list, the list panel and state helpers, `TenantScope`; `upload.ts` uses `XMLHttpRequest` alone, for progress | Your own list and calls; `upload-queue.ts` needs only the calls of its port |
 
 The lines, in files you have already (`pnpm --silent pack:show files <path>` prints them):
@@ -202,7 +204,7 @@ The lines, in files you have already (`pnpm --silent pack:show files <path>` pri
 - `vercel.json`: the daily cron `/api/v1/jobs/sweep-files`, or your own scheduler for the job `sweep-files`. Without it, abandoned uploads and objects that could not be deleted at once stay in the store.
 - `apps/api/pyproject.toml`: `pypdf`.
 - API: `app/kernel/diagnostics.py` (the check's key, `IntegrationKey.FILES`); `app/kernel/wiring.py`, `app/kernel/http/app.py` and `app/kernel/http/middleware.py` (`upload_limits`: the mock store's route takes a body of up to `FILES_MAX_BYTES`); `app/settings.py`, `app/bootstrap.py` and `app/doctor.py` (the settings, the module's registration and `pnpm check:setup`). For the tests, the lines of `apps/api/tests/conftest.py`.
-- Web: the `Files` line of `ui/tools-menu.tsx`; `filesOrigin` in `lib/csp.ts`, `lib/env.server.ts` and `next.config.ts`, so that the browser may send to your store.
+- Web: the `Files` line of `ui/tools-menu.tsx`; `filesOrigin` in `lib/csp.ts`, `lib/env.server.ts` and `next.config.ts`, so that the browser may send to your store; and, for `mock`, `filesThroughApp` in `lib/env.server.ts` with the `proxyClientMaxBodySize` lines of `next.config.ts`, without which an app with a `proxy.ts` cuts an upload over 10 MB short.
 
 ## How it works
 
@@ -211,7 +213,7 @@ The lines, in files you have already (`pnpm --silent pack:show files <path>` pri
 3. `POST /files/{id}/complete` compares what arrived with what was declared and copies exactly that object, conditional on its ETag, to a new final key that no signed address can write, as `application/octet-stream` with `Content-Disposition: attachment` (the declared type stays in the row). An address still valid cannot change the file, and two completions make one file.
 4. The completion records `files.uploaded`; its handler reads the file in a child process (no settings or secrets in its environment, killed after `FILES_EXTRACT_SECONDS`, memory-limited where the system can) and stores the text in parts. The type comes from the bytes. Where no child can be started the file is retried and ends as `processing_failed`: it stays stored and can be downloaded.
 5. A file that ends as `unsupported` or `failed`, by the reader or because the sweep found its processing dead, records `files.file_failed` in the same transaction, so that a crash loses neither the state nor the telling of it. That handler reads the row again and tells the uploader, with the event's ID in the notice's key. A file deleted by then, or whose uploader's account is deleted, tells nobody.
-6. Deleting a row, by a cascade too, queues the object's deletion in the same transaction. A handler deletes it at once; reading an upload clears a few deletions that are due; and the daily job `sweep-files` deletes what is left, batch after batch, with the uploads nobody completed.
+6. Deleting a row, by a cascade too, queues the object's deletion in the same transaction. A handler deletes it after the response, on a place for slow events; reading an upload clears a few deletions that are due; and the daily job `sweep-files` deletes what is left, batch after batch, with the uploads nobody completed.
 
 The page: a queue (`upload-queue.ts`, no React) declares, sends and completes each file, three at once at most, and knows what a failure leaves behind: a lost connection keeps the row and its address for a retry, an expired address is replaced, a lost completion answer only completes again, and an upload removed after a failed completion has its row listed, because the server may have the file. The list polls the files still being read, not while the tab is hidden.
 
@@ -238,9 +240,9 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | An upload that stops moving | Given up after 60 s without progress | upload: "gives up an upload that stops moving, and keeps one that does not" |
 | A cancelled upload | Aborted, and its row deleted | panel: "cancels an upload, deletes its row, and leaves focus on the page's controls" |
 | Leaving the page during an upload | Asked first, for a reload, a close or a link inside the app; after the page is gone, no more requests | panel: "asks before a reload or a close, and only while something is being uploaded", "asks before a link to another page of the app, and stays when told to", "stops the uploads once the page is gone, and asks the API for nothing more" |
-| A screen reader | Progress is announced at most every 5 seconds, an old percentage is not said again, and a failure is read with the name of its file | panel: "tells a screen reader how far the uploads are, every few seconds at most", "does not repeat an old percentage when a failed upload is tried again", "says for each file what the API refused it for" |
+| A screen reader | Progress is announced at most every 5 seconds, an old percentage is not said again, a failure is read with the name of its file, and a further upload of one name says which it is | panel: "tells a screen reader how far the uploads are, every few seconds at most", "does not repeat an old percentage when a failed upload is tried again", "says for each file what the API refused it for", "says a second upload of one name differently, so that it is read too" |
 | A declaration refused for what the file is (name, type, size) | No Retry: it would be refused again | panel: "offers no retry for a file the API will never take"; queue: "offers no retry for a declaration refused for what the file is" |
-| Several uploads that failed (the minute's limit, a lost network) | Retry all, three at once at most; nothing is retried by itself | panel: "offers to retry everything once two or more uploads can be tried again"; queue: "retries everything that can be tried again, three at once at most, and no more" |
+| Several uploads that failed (the minute's limit, a lost network) | Retry all, three at once at most; nothing is retried by itself. When a file dropped again leaves one failure, the keyboard goes to its Retry | panel: "offers to retry everything once two or more uploads can be tried again", "keeps the keyboard's place when a dropped file leaves only one upload to try again"; queue: "retries everything that can be tried again, three at once at most, and no more" |
 | Removed after a completion that failed | The server may have the file, so its row is listed, where it can be deleted | panel: "lists the file that a removed upload may have left behind, and says so", "lists it as it was declared when it cannot be looked up, so that it can be deleted", "lists nothing when there is no such file" |
 | The store is slow or busy (408, 429) | Said as it is; the address is kept for Retry | upload: "does not say the address expired after a %i, which keeps it" |
 | A switch of organization or user during uploads | They are aborted, nothing more is asked, and no name of the previous one stays | panel: "stops the uploads and shows no name of theirs after a switch of %s" |
@@ -271,7 +273,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 
 ## Limits and cost
 
-The defaults bound one file to 20 MB, one owner to 1 GB, and one user to 50 uploads under way and 500 declarations a day. An address takes its bytes even when its file was deleted before they arrived, and those count in no quota until `sweep-files` removes them: at most 500 times `FILES_MAX_BYTES` for each person and day. The store charges for storage, requests and downloads: watch it and set the provider's alerts. Reading text costs CPU and memory on the API's instances, one child process for each file.
+The defaults bound one file to 20 MB, one owner to 1 GB, and one user to 50 uploads under way in each space (their own, and each organization) and 500 declarations a day over all of them. An address takes its bytes even when its file was deleted before they arrived, and those count in no quota until `sweep-files` removes them: at most 500 times `FILES_MAX_BYTES` for each person and day. The store charges for storage, requests and downloads: watch it and set the provider's alerts. Reading text costs CPU and memory on the API's instances: one child process for each file, and an instance reads up to five at once (the four places for slow events, and one more in a drain). On Linux each gets at most 320 MiB of address space, and a file that needs more is `too_large`.
 
 ## What it does not do
 

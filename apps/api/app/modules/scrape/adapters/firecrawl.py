@@ -1,6 +1,7 @@
 """The ``firecrawl`` provider: Firecrawl loads the page in a browser of its own and gives its HTML, so a page that
 draws itself with scripts is read too. The Markdown is written here, by the pack's own converter, as for a page the API
-fetched itself: Firecrawl's Markdown is not asked for, so what a page holds cannot become markup by way of it.
+fetched itself: Firecrawl's Markdown is not asked for, so what a page holds cannot become markup by way of it. A text
+file is one block of code here too, chosen by the content type the answer names.
 
 From Firecrawl's documentation and public source (read 2026-12-22; never exercised against an account here): ``POST
 https://api.firecrawl.dev/v2/scrape`` with ``Authorization: Bearer fc-...``; ``formats`` asks for the page's cleaned
@@ -40,8 +41,8 @@ from app.kernel.errors import (
 from app.kernel.infrastructure.public_http import PublicHttp
 from app.kernel.text import one_line
 from app.kernel.web_address import web_address
-from app.modules.scrape.adapters.direct import is_text_type, require_success
-from app.modules.scrape.adapters.markdown import language_tag, read_html
+from app.modules.scrape.adapters.direct import is_page, is_text_type, require_success
+from app.modules.scrape.adapters.markdown import fenced_text, language_tag, read_html
 from app.modules.scrape.adapters.robots import Robots
 from app.modules.scrape.domain import MAX_LINKS, Link, NoPageError, PageContent, SiteFailedError
 
@@ -126,7 +127,8 @@ class FirecrawlReader:
         status = metadata.get("statusCode")
         status = status if isinstance(status, int) else 200
         require_success(status)
-        if not is_text_type(_first(metadata.get("contentType"))):
+        content_type = _first(metadata.get("contentType"))
+        if not is_text_type(content_type):
             raise NoPageError(_NOT_TEXT, status)
         final_url = url
         ended_at = _first(metadata.get("url"))
@@ -135,15 +137,22 @@ class FirecrawlReader:
         html = data.get("html")
         if not isinstance(html, str):
             raise DependencyUnavailableError(_UNAVAILABLE)
-        written = read_html(html, final_url, asked=url, deadline=deadline)
+        if is_page(content_type, html):
+            written = read_html(html, final_url, asked=url, deadline=deadline)
+            markdown, cut = written.markdown, written.truncated
+            links = _links(data.get("links"), final_url)
+        else:
+            # A text file, shown as what it says. What ``html`` holds for one is unobserved: it is taken for the file's
+            # text. Should Firecrawl wrap that in tags, the block of code shows them too, and draws none of them.
+            (markdown, cut), links = fenced_text(html), ()
         return PageContent(
             final_url=final_url,
             title=one_line(_first(metadata.get("title")), 300),
             description=one_line(_first(metadata.get("description")), 1_000),
             language=language_tag(_first(metadata.get("language"))),
-            markdown=written.markdown,
-            links=_links(data.get("links"), final_url),
-            truncated=written.truncated or metadata.get("partial") is True,
+            markdown=markdown,
+            links=links,
+            truncated=cut or metadata.get("partial") is True,
             needs_javascript=False,
             status=status,
             received=received,
