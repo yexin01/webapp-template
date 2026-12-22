@@ -529,6 +529,8 @@ def cell(stored: str, number_format: int | str = 0, *, date1904: bool = False) -
         ("46387.999999965279", 22, "2026-12-31 23:59"),
         ("46387.999999965279", 21, "23:59:59"),
         ("46387", 30, "2026-12-31"),
+        # A time written with few decimals is a hair short of its minute: 15:30, not 15:29.
+        ("46387.6458333", 22, "2026-12-31 15:30"),
         # The workbook's own formats.
         ("46387", "yyyy\\-mm\\-dd", "2026-12-31"),
         ("46387", "[$-409]d\\-mmm\\-yy", "2026-12-31"),
