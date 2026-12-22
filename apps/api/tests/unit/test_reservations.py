@@ -31,6 +31,7 @@ DEFAULT_RESERVATIONS = {
     "BILLING_MAX_CONCURRENT_STRIPE_CALLS": 4,  # pack:stripe
     "DATABASE_WORKER_POOL_MAX_SIZE": 3 - 1,  # pack:stripe
     "EMAIL_MAX_CONCURRENT_SENDS": 0,  # pack:resend
+    "FILES_MAX_CONCURRENT_STORE_CALLS": 0,  # pack:files
     "LLM_MAX_CONCURRENT_CHECKS": 4,  # pack:llm
 }
 

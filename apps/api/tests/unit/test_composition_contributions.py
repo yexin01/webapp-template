@@ -38,6 +38,8 @@ from app.kernel.wiring import Contribution, Subscription
 from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE, EntitlementChanged  # pack:stripe
 from app.modules.billing.module import build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule
+from app.modules.files.domain import FILE_CREATE, FILE_DELETE, FILE_READ, FileDeleted, FileUploaded  # pack:files
+from app.modules.files.module import build_files  # pack:files
 from app.modules.identity.domain import UserDeleted  # pack:stripe
 from app.modules.identity.module import build_identity
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
@@ -56,9 +58,12 @@ JOBS = [
     ("prune-expired", "0 5 * * *"),
     ("reconcile-billing", "0 4 * * *"),  # pack:stripe
     ("reconcile-memberships", "30 3 * * *"),
+    ("sweep-files", "40 3 * * *"),  # pack:files
 ]
 HANDLERS = {
     "billing.entitlement_changed": ["billing.analytics"],  # pack:stripe
+    "files.file_deleted": ["files.delete_objects"],  # pack:files
+    "files.uploaded": ["files.extract"],  # pack:files
     "identity.user_deleted": ["billing.end_deleted_users_subscription"],  # pack:stripe
     "projects.created": ["projects.analytics"],
 }
@@ -289,6 +294,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "identity",
             "billing",  # pack:stripe
             "email",  # pack:resend
+            "files",  # pack:files
             "projects",
             "llm",  # pack:llm
         } <= owners.keys()
@@ -416,10 +422,12 @@ def test_a_builder_registers_nothing_on_the_kernel_and_returns_what_it_contribut
         kernel = dataclasses.replace(built.kernel, handlers=EventHandlers(), jobs=JobRegistry())
         identity = build_identity(settings, settings, kernel, {})
         billing = build_billing(settings, settings, kernel, identity.auth, {})  # pack:stripe
+        files = build_files(kernel, identity.auth, settings, settings, {})  # pack:files
         projects = build_projects(kernel, identity.auth)
         contributions = [
             identity.contribution,
             billing.contribution,  # pack:stripe
+            files.contribution,  # pack:files
             projects.contribution,
         ]
         try:
@@ -428,6 +436,7 @@ def test_a_builder_registers_nothing_on_the_kernel_and_returns_what_it_contribut
             assert [registered.name for c in contributions for registered in c.jobs] == [
                 "reconcile-memberships",
                 "reconcile-billing",  # pack:stripe
+                "sweep-files",  # pack:files
             ]
             assert identity.contribution.jobs[0].run == identity.reconciler.run
             assert [(s.event, s.name, s.handler) for c in contributions for s in c.subscriptions] == [
@@ -435,6 +444,10 @@ def test_a_builder_registers_nothing_on_the_kernel_and_returns_what_it_contribut
                 (EntitlementChanged, "billing.analytics", billing.service.capture_entitlement_change),
                 (UserDeleted, "billing.end_deleted_users_subscription", billing.service.end_deleted_users_subscription),
                 # pack:stripe:end
+                # pack:files:start
+                (FileUploaded, "files.extract", files.service.extract),
+                (FileDeleted, "files.delete_objects", files.service.delete_objects),
+                # pack:files:end
                 (ProjectCreated, "projects.analytics", projects.service.capture_created),
             ]
         finally:
@@ -505,6 +518,7 @@ BUILDERS = [
     "build_identity",
     "build_billing",  # pack:stripe
     "build_email",  # pack:resend
+    "build_files",  # pack:files
     "build_projects",
     "build_llm",  # pack:llm
 ]
@@ -1175,6 +1189,11 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         BILLING_MANAGE,  # pack:stripe
         PRO_FEATURE_USE,  # pack:stripe
         LLM_CHECK,  # pack:llm
+        # pack:files:start
+        FILE_READ,
+        FILE_CREATE,
+        FILE_DELETE,
+        # pack:files:end
     } <= registered
     assert registered == {value for _, value in _domain_members() if isinstance(value, Permission)}
     assert UNREGISTERED not in registered
