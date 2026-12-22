@@ -23,7 +23,7 @@ from app.kernel.errors import (
     ProviderRejectedError,
 )
 from app.modules.llm.adapters.translate import as_dict, as_list, as_str
-from app.modules.llm.domain import ContextTooLongError, Usage
+from app.modules.llm.domain import BusyError, ContextTooLongError, Usage
 
 _QUOTA_RETRY_SECONDS = 3_600  # when to try again after a used-up quota: nothing says when it returns
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
@@ -247,6 +247,9 @@ def refused_part(error: ProviderError, carried: frozenset[str]) -> str | None:
     ``param`` (or its like), that decides; else its words do, at the start of its message or as a documented phrase.
     Either way they must say that the part is not taken: a value out of range, or any other fault, leaves it in."""
     said, param = _said(error.message), _named(error.param)
+    # Caching changes what an answer costs and not what it says: however the field is refused, the request goes without.
+    if "cache_control" in carried and "cache_control" in f"{param} {said}":
+        return "cache_control"
     code = error.code in _UNSUPPORTED_CODES
     ranged = not code and _OUT_OF_RANGE.search(said) is not None
     for part, names in _NAMES.items():
@@ -262,14 +265,21 @@ def refused_part(error: ProviderError, carried: frozenset[str]) -> str | None:
     return None
 
 
+def says_not_taken(said: str) -> bool:
+    """Whether words, in lower case, say that something of a request is not taken."""
+    return re.search(_NOT_TAKEN, said) is not None
+
+
 def _said(message: str) -> str:
     """A message as it is matched: in lower case, without the path Google's messages start with."""
     return re.sub(r"^[\s*]*(?:generatecontentrequest\.)?(?:generation_?config\.)?", "", message.lower())
 
 
 def _named(param: str) -> str:
-    """A field's name as it is matched, without the body and request it is in."""
-    return re.sub(r"^(?:body\.|generatecontentrequest\.)*(?:generation_?config\.)?", "", param.lower())
+    """A field's name as it is matched, without the body and request it is in. The configuration alone is no name:
+    Google names it whichever of its fields is meant, and says which in its words."""
+    name = re.sub(r"^(?:body\.|generate_?content_?request\.)*", "", param.lower())
+    return re.sub(r"^generation_?config(?:\.|$)", "", name)
 
 
 def _starts_by_refusing(said: str, part: str, names: str) -> bool:
@@ -298,15 +308,16 @@ def may_have_run(error: ProviderError) -> bool:
     return error.status in _ANSWER_LOST or error.unfinished
 
 
-def exception_for(verdict: Verdict) -> DomainError:
-    """The kernel's error for ``verdict``."""
+def exception_for(verdict: Verdict, retry_after: float | None = None) -> DomainError:
+    """The kernel's error for ``verdict``; ``retry_after`` is the wait the provider asked for, which the error of a busy
+    one passes on."""
     match verdict:
         case Verdict.QUOTA:
             return BudgetExceededError(_QUOTA_RETRY_SECONDS)
         case Verdict.TOO_LONG:
             return ContextTooLongError()
         case Verdict.BUSY:
-            return DependencyUnavailableError(_BUSY)
+            return BusyError(_BUSY, retry_after_seconds=retry_after)
         case Verdict.REJECTED:
             return ProviderRejectedError(_REJECTED)
         case _:

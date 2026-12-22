@@ -10,6 +10,15 @@ import { paragraphsOf } from "./paragraphs";
 
 type Passage = Schemas["PassageOut"];
 
+/**
+ * The API's words for an answer that was cut before it had one (apps/api rag domain). The contract types the text as a
+ * string, so apps/api/tests/unit/test_rag_page.py reads this line and fails if the two differ.
+ */
+const NO_ROOM = "The model ran out of room before it wrote an answer. A narrower question may fit.";
+
+/** Whether there is no answer to speak of: the words that say so stand alone, with nothing beside them. */
+export const ranOutOfRoom = ({ cut, text }: Schemas["AnswerOut"]) => cut && text === NO_ROOM;
+
 /** The document a passage comes from, and its place in it: everything here was written by whoever wrote the document. */
 const placeOf = ({ title, label }: Passage) => (label ? `${title} · ${label}` : title);
 
@@ -98,10 +107,10 @@ export function AnswerView({ answer }: { answer: Schemas["AnswerOut"] }) {
           </p>
         ))}
       </div>
-      {answer.cut && (
+      {answer.cut && !ranOutOfRoom(answer) && (
         <p className="notice notice-warning">The answer was cut short: the model ran out of room.</p>
       )}
-      {answer.citations.length === 0 && (
+      {answer.citations.length === 0 && !ranOutOfRoom(answer) && (
         <p className="muted">This answer cites no passage. Check it with “Search only”.</p>
       )}
       {answer.citations.length > 0 && (

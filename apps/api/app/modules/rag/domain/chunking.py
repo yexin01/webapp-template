@@ -7,6 +7,10 @@ reader of several neighbours takes them out again.
 A passage keeps the label of its place (a page, a sheet, a heading). Parts with different labels share a passage only
 when both are short.
 
+A passage is embedded under a line that says what it is about, its document's title and its place in it
+(``embedded_text``): a passage seldom says that itself. The passage as it is stored, returned and given to a model is
+its own text.
+
 A document's text is from outside, so cutting it takes no longer than in proportion to its length, whatever it holds:
 a pattern begins a match only where a run begins and gives nothing back, a search looks a bounded way, and lengths
 are counted as pieces are added, never by joining them again."""
@@ -28,6 +32,7 @@ SHORT_PART_CHARACTERS = 600
 MAX_CHUNKS = 2_000
 _MAX_LABEL = 200
 _MAX_HEADING = 100
+_MAX_ABOUT = 200  # the line above a passage as it is embedded
 # The longest piece that fits beside the repeated end of the passage before it and a paragraph break.
 _PIECE = CHUNK_CHARACTERS - OVERLAP_CHARACTERS - 2
 # How far back a cut through characters looks for a place that does not split a letter from its marks.
@@ -128,6 +133,14 @@ def split_into_passages(parts: Iterable[tuple[str, str]]) -> list[Chunk]:
     if filling.units:
         chunks.append(filling.chunk())
     return chunks[: MAX_CHUNKS + 1]
+
+
+def embedded_text(title: str, label: str, text: str) -> str:
+    """What the embedding model is sent for a passage (RAG-04, RAG-05): one line with the document's ``title`` and,
+    where there is one, the passage's ``label``, then the text. Three contracts from one template can then be told apart
+    by whom they are with."""
+    about = f"{title} ({label})" if label else title
+    return f"{one_line(about, _MAX_ABOUT)}\n\n{text}"
 
 
 def content_hash(parts: Iterable[tuple[str, str]]) -> bytes:

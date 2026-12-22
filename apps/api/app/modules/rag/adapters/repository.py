@@ -22,7 +22,7 @@ from app.kernel.infrastructure.tenant_sql import KEYSET_ORDER, keyset_filter, ow
 from app.kernel.pagination import PageCursor
 from app.kernel.tenancy import TenantContext
 from app.modules.rag.domain import Candidate, Chunk, Document, DocumentCode, DocumentSource, DocumentStatus
-from app.modules.rag.ports import NewDocument
+from app.modules.rag.ports import NewDocument, Stored
 
 _COLUMNS = (
     "id, org_id, owner_user_id, created_by, requested_by, source, file_id, url, title, status, code, "
@@ -41,6 +41,11 @@ _VECTOR_SETTINGS = f"""
            set_config('hnsw.ef_search', '{_EF_SEARCH}', true),
            set_config('hnsw.max_scan_tuples', '{_MAX_SCAN_TUPLES}', true)
 """
+# Whether whoever owns the document d is marked deleted (identity): the person of their own, or the organization.
+_OWNER_DELETED = (
+    "(EXISTS (SELECT 1 FROM app.users u WHERE u.id = d.owner_user_id AND u.deleted_at IS NOT NULL) "
+    "OR EXISTS (SELECT 1 FROM app.organizations o WHERE o.id = d.org_id AND o.deleted_at IS NOT NULL))"
+)
 # The documents as a search reads them: without their owner columns, so that the tenant filter is the passages'.
 _SEARCHED = "(SELECT id, title, status, embedding_model FROM app.rag_documents) d ON d.id = c.document_id"
 
@@ -250,12 +255,13 @@ class PgKnowledgeRepository:
 
     # -- Ingestion and the job -------------------------------------------------------------------------------------
 
-    def load(self, document_id: UUID) -> tuple[Document, str | None] | None:
+    def load(self, document_id: UUID) -> Stored | None:
         rows = self._rows(
-            f"SELECT {_COLUMNS}, source_text FROM app.rag_documents WHERE id = %s FOR UPDATE",  # noqa: S608
+            f"SELECT {_COLUMNS}, source_text, {_OWNER_DELETED} AS owner_deleted "  # noqa: S608
+            "FROM app.rag_documents d WHERE id = %s FOR UPDATE",
             (document_id,),
         )
-        return (_document(rows[0]), rows[0]["source_text"]) if rows else None
+        return Stored(_document(rows[0]), rows[0]["source_text"], rows[0]["owner_deleted"]) if rows else None
 
     def waiting_for_file(self, file_id: UUID) -> builtins.list[Document]:
         rows = self._rows(
@@ -288,15 +294,15 @@ class PgKnowledgeRepository:
             )
         return True
 
-    def pending(self, document_id: UUID, limit: int) -> builtins.list[tuple[int, str]]:
+    def pending(self, document_id: UUID, limit: int) -> builtins.list[tuple[int, str, str]]:
         rows = self._rows(
             """
-            SELECT position, text FROM app.rag_chunks WHERE document_id = %s AND embedding IS NULL
+            SELECT position, label, text FROM app.rag_chunks WHERE document_id = %s AND embedding IS NULL
             ORDER BY position LIMIT %s
             """,
             (document_id, limit),
         )
-        return [(row["position"], row["text"]) for row in rows]
+        return [(row["position"], row["label"], row["text"]) for row in rows]
 
     def write_vectors(self, document_id: UUID, vectors: Sequence[tuple[int, Sequence[float]]]) -> None:
         self._conn.execute(_VECTOR_SETTINGS)
@@ -366,11 +372,11 @@ class PgKnowledgeRepository:
 
     def of_other_models(self, model: str, limit: int) -> builtins.list[UUID]:
         rows = self._rows(
-            """
-            SELECT id FROM app.rag_documents WHERE status = 'ready' AND embedding_model IS DISTINCT FROM %s
-              AND COALESCE(requested_by, created_by) IS NOT NULL
+            f"""
+            SELECT id FROM app.rag_documents d WHERE status = 'ready' AND embedding_model IS DISTINCT FROM %s
+              AND NOT {_OWNER_DELETED}
             ORDER BY updated_at, id LIMIT %s
-            """,
+            """,  # noqa: S608
             (model, limit),
         )
         return [row["id"] for row in rows]

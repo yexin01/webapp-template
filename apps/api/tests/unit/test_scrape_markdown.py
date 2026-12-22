@@ -585,6 +585,75 @@ def test_an_empty_page_is_empty() -> None:
     assert (document.markdown, document.title, document.links, document.truncated) == ("", "", (), False)
 
 
+# ------------------------------------------------------------------------------------------ pages streamed by React
+
+
+def streamed(late: str, *, shell: str = "<h1>Refund policy</h1>") -> str:
+    """A page React sent in pieces, as a reader without scripts gets it: what stood in while waiting, and after the
+    page what came late, hidden until a script moves it into that place."""
+    return (
+        f'<body>{shell}<main><!--$?--><template id="B:0"></template><p>Loading…</p><!--/$--></main><footer>Co</footer>'
+        f'<script>self.__next_f=[]</script>{late}<script>$RC("B:0","S:0")</script></body>'
+    )
+
+
+def test_what_react_streamed_is_read() -> None:
+    """A browser shows it; its text is in the page as it was sent."""
+    late = f'<div hidden id="S:0"><article><h2>How long it takes</h2><p>{FILLER}</p></article></div>'
+    late += '<div hidden id="S:1a"><p>And <a href="/forms">the form</a>.</p></div>'
+
+    document = read_html(streamed(late), URL)
+
+    assert document.needs_javascript is False
+    assert "## How long it takes" in document.markdown
+    assert document.markdown.count(FILLER.strip()) == 1
+    assert "[the form](https://site.test/forms)" in document.markdown
+    assert [link.text for link in document.links] == ["the form"]
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        '<div hidden id="S:x">Secret.</div>',
+        '<div hidden id="secret">Secret.</div>',
+        '<div hidden id="S:0 more">Secret.</div>',
+        '<span hidden id="S:0">Secret.</span>',
+        '<div hidden id="S:0" style="display: none">Secret.</div>',
+        '<div hidden id="S:0" aria-hidden="true">Secret.</div>',
+        '<div hidden><div id="S:0">Secret.</div></div>',
+    ],
+)
+def test_nothing_else_that_is_hidden_is_read(block: str) -> None:
+    assert "Secret" not in read_html(f"<body><p>{FILLER}</p>{block}</body>", URL).markdown
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        '<body><div hidden id="S:0"><p>{text}</p></div></body>',
+        '<body><main><div hidden id="S:0"><p>{text}</p></div></main></body>',
+        '<body><div><div hidden id="S:0"><div hidden id="S:1"><p>{text}</p></div></div></div></body>',
+        '<body><main><p>Kept.</p></main><div hidden id="S:0"><h1>Title</h1><p>{text}</p></div></body>',
+    ],
+    ids=["no main", "within the main", "one within another", "with the only heading"],
+)
+def test_what_react_streamed_is_written_once(page: str) -> None:
+    written = read_html(page.format(text=FILLER), URL).markdown
+
+    assert written.count(FILLER.strip()) == 1
+    assert written.count("Title") <= 1
+
+
+def test_many_streamed_pieces_are_read_in_time_that_grows_with_the_page() -> None:
+    page = "<body><main><p>Kept.</p></main>" + '<div hidden id="S:0"><p>x</p></div>' * 30_000 + "</body>"
+    started = time.thread_time()
+
+    document = read_html(page, URL)
+
+    assert time.thread_time() - started < 10
+    assert document.markdown.startswith("Kept.")
+
+
 # --------------------------------------------------------------------------------------- broken, deep and huge pages
 
 

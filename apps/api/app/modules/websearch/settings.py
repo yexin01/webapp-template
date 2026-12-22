@@ -24,6 +24,7 @@ class WebSearchSettings(BaseModel):
     # bounded by the time left, not their sum (adapters/http.py).
     websearch_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
     websearch_searches_per_user_per_minute: int = Field(default=10, ge=1, le=600)
+    websearch_searches_per_user_per_day: int = Field(default=200, ge=1, le=1_000_000)
     websearch_searches_global_per_day: int = Field(default=1_000, ge=1, le=1_000_000)
     # Calls to the provider in flight at once per API instance, on threads of their own.
     websearch_max_concurrent_searches: int = Field(default=4, ge=1, le=16)

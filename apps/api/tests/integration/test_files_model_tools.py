@@ -3,6 +3,9 @@ portion at a time, and declared untrusted: whoever wrote a file wrote what it sa
 
 from __future__ import annotations
 
+import json
+import unicodedata
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
@@ -12,12 +15,13 @@ import pytest
 from app.kernel.errors import NotFoundError
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import Role
+from app.kernel.text import visible
 from app.modules.files.domain import FILE_READ
-from app.modules.files.tools import MAX_TOOL_CHARACTERS, ListFiles, ReadFile
+from app.modules.files.tools import MAX_RESULT_CHARACTERS, ListFiles, ReadFile, ReadText
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
 from tests.files_documents import pdf
-from tests.model_tool_rules import assert_never_repeats_arguments
+from tests.model_tool_rules import assert_never_repeats_arguments, assert_result_is_kept_whole
 
 pytestmark = pytest.mark.db
 
@@ -114,7 +118,7 @@ def test_read_file_reads_the_labelled_parts(harness: Harness) -> None:
 def test_a_long_file_is_read_a_portion_at_a_time(harness: Harness) -> None:
     """Every character once, however the parts fall."""
     file_id = upload(harness, "user_alice", "long.txt", b"x")
-    with_parts(harness, file_id, ["a" * 45_000, "b" * (MAX_TOOL_CHARACTERS - 5_000), "c" * 3, "d" * 7])
+    with_parts(harness, file_id, ["a" * 45_000, "b" * 15_000, "c" * 3, "d" * 7])
     ctx = harness.context("user_alice")
     read_back = ""
     at: dict[str, int] = {}
@@ -122,14 +126,64 @@ def test_a_long_file_is_read_a_portion_at_a_time(harness: Harness) -> None:
     while True:
         found = read(harness, ctx, file_id, **at)
         calls += 1
-        text = "".join(p["text"] for p in found["parts"])
-        assert len(text) <= MAX_TOOL_CHARACTERS
-        read_back += text
+        assert len(ReadText.model_validate(found).model_dump_json()) <= MAX_RESULT_CHARACTERS
+        read_back += "".join(p["text"] for p in found["parts"])
         if found["next_part"] is None:
             break
         at = {"part": found["next_part"], "character": found["next_character"]}
     assert read_back == "a" * 45_000 + "b" * 15_000 + "c" * 3 + "d" * 7
     assert calls == 4
+
+
+@pytest.mark.parametrize(
+    "piece",
+    [
+        "Plain words. ",
+        'She said "no",\nand left.\n\t',
+        "a\u0301\u0302\u0303\u0304\u0305\u0306\u0307",  # a letter and its marks: never cut off it
+        '\u2602\ufe0f"\u2602\ufe0f ',  # a sign and the selector that chooses its form
+    ],
+    ids=["words", "quotes and line ends", "a letter with marks", "a selector"],
+)
+def test_a_file_is_read_to_its_end_with_nothing_skipped_and_nothing_twice(harness: Harness, piece: str) -> None:
+    """FILE-09: by ``next_part`` and ``next_character``, in answers the assistant keeps whole."""
+    texts = [piece * (40_000 // len(piece)), piece * 300]
+    file_id = upload(harness, "user_alice", "long.txt", b"x")
+    with_parts(harness, file_id, texts)
+    tool, ctx = the_tool(harness, "read_file"), harness.context("user_alice")
+    read_back = ["", ""]
+    at: dict[str, int] = {}
+    for _ in range(20):
+        found = tool.run(ctx, ReadFile(file_id=UUID(file_id), **at))
+        written = found.model_dump_json()
+        assert len(written) <= MAX_RESULT_CHARACTERS
+        assert visible(written) == written  # what the assistant takes out of a result takes nothing out of this one
+        assert written.index('"next_part"') < written.index('"next_character"') < written.index('"parts"')
+        for part in found.parts:
+            assert not unicodedata.category(part.text[:1] or " ").startswith("M")  # a mark stays with its letter
+            read_back[part.part - 1] += part.text
+        if found.next_part is None:
+            break
+        at = {"part": found.next_part, "character": found.next_character}
+    assert read_back == texts
+
+
+def test_what_the_tools_return_is_never_more_than_the_assistant_keeps(make_harness: Callable[..., Harness]) -> None:
+    """AST-04, FILE-09: with as many files as a list holds, under the longest names, and a file of much text."""
+    harness = make_harness({"files_uploads_per_user_per_minute": 60})
+    file_id = upload(harness, "user_alice", "long.txt", b"x")
+    with_parts(harness, file_id, ['"\n' * 30_000])
+    for index in range(50):  # as many as may be waiting for their bytes, and as many as one answer lists
+        upload(harness, "user_alice", f"{index:02d}" + '"' * 249 + ".txt", b"x", complete=False)
+    ctx = harness.context("user_alice")
+    listed = assert_result_is_kept_whole(the_tool(harness, "list_files"), ctx, {"limit": 50})
+    files = json.loads(listed)["files"]
+    assert json.loads(listed)["has_more"] is True  # those left out are not said to be all there are
+    assert 0 < len(files) < 50
+    assert files[0]["name"].startswith("49")
+    assert listed.index('"has_more"') < listed.index('"files"')
+
+    assert_result_is_kept_whole(the_tool(harness, "read_file"), ctx, {"file_id": file_id})
 
 
 def test_more_parts_than_a_page_are_all_reached(harness: Harness) -> None:

@@ -9,6 +9,7 @@ Upload files from a page or from your own code, straight to an S3-compatible sto
 - A page, `/files`, in the Tools menu: choose or drop files, watch each upload with a progress bar (cancel, retry, retry all), see every file with its size and state, read its text, download it, delete it. With `FILES_MODE=disabled` the page says what to set in place of the upload area, offers no download, and keeps what is stored listed.
 - An upload in three steps (declare, send the bytes to the store, complete) under `POST /api/v1/files`, and the same under `/api/v1/orgs/{org_id}/files` in an organization.
 - Text from PDF, Word, PowerPoint, Excel, HTML, text, CSV and JSON files, in labelled parts (pages, sheets, slides, sections).
+- A spreadsheet's cells read as their sheet shows them: a decimal as it was typed (`19.99`, not `19.989999999999998`), and a date, a time or a percentage by the cell's style (`2026-12-31`, `14:30`, `2.5%`), in either of Excel's calendars.
 - `FileService` and the events `files.file_ready`, `files.file_failed` and `files.file_deleted` for your own modules.
 - A file that cannot be read (`unsupported` or `failed`) tells the person who uploaded it: a notice of the kind `files.file_failed`, "A file could not be read", with the name and the reason in the page's words, that links to `/files`. A file that is read tells nobody: it takes seconds, and its page shows it. The notice goes through the kernel's `Notifier` port (`app/kernel/notices.py`), so an app that stores no notices tells nobody.
 - The tools `list_files` and `read_file` for the assistant's model. <!-- pack:assistant -->
@@ -333,6 +334,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | Two declarations at once taking the last of the quota | Only one gets it | `integration/test_files_api.py`: `test_two_declarations_at_once_cannot_both_take_the_last_of_it` |
 | The same file twice | Not added while it is uploading; added again once it failed or is done | queue: "does not add the same file twice, and adds it again once it has failed or is done"; panel: "does not take the same file twice" |
 | An empty file | Not added | queue: "does not add a file that is empty" |
+| A date, a time, a percentage or a price in a spreadsheet | Read as its sheet shows it, by the cell's style (`xl/styles.xml`, read within the same bounds); without a style to go by, the number as stored, a decimal shortened to what was typed | `unit/test_files_extraction.py`: `test_a_number_reads_as_its_sheet_shows_it`, `test_without_a_style_to_go_by_a_number_is_read_as_it_is`, `test_more_styles_than_a_workbook_has_are_not_kept_and_the_work_grows_with_the_text` |
 | A drop of a folder, or of text | Said; the files beside a folder are taken | panel: "takes the files of a drop, and says that a folder in it cannot be uploaded" |
 | No store (`FILES_MODE=disabled`) | The page says who sets what instead of offering an upload; what is stored stays listed, with its text and Delete | panel: "says so where files would be added", "keeps what is stored listed"; `integration/test_files_api.py`: `test_disabled_refuses_what_needs_the_store_and_keeps_the_rest` |
 | A file dropped outside the zone | The browser does not open it in the page's place | panel: "keeps a file dropped beside the zone from being opened in the page's place" |
@@ -352,6 +354,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | A file name that is markup | Shown as text | panel: "names a file as text, never as markup" |
 | A name that is a path, or has control or reordering characters | Refused | `unit/test_files_domain.py`: `test_a_name_that_could_mislead_or_escape_is_refused` |
 | An upload address still valid after completion | Cannot change the file | `integration/test_files_api.py`: `test_an_upload_address_that_is_still_valid_cannot_change_a_completed_file` |
+| A file, or a list of files, longer than one result of the assistant's tools | `read_file` gives a portion of at most 18,000 characters as JSON, never cutting a letter from its marks, and says where to go on in `next_part` and `next_character`; `list_files` lists the newest that fit and says `has_more` | `integration/test_files_model_tools.py`: `test_a_file_is_read_to_its_end_with_nothing_skipped_and_nothing_twice`, `test_what_the_tools_return_is_never_more_than_the_assistant_keeps` | <!-- pack:assistant -->
 | The object replaced between the check and the copy | Not taken | `integration/test_files_api.py`: `test_an_object_replaced_between_the_check_and_the_copy_is_not_taken` |
 | Completing twice | One completion | `integration/test_files_api.py`: `test_completing_twice_is_one_completion` |
 | A hostile document: a bomb, entity expansion, a macro | `unsupported` or `failed` with a code, within the bounds | `unit/test_files_extraction.py`: `test_a_zip_bomb_stops_at_the_decompression_bound`, `test_xml_with_a_document_type_or_entities_is_refused`, `test_a_macro_document_is_unsupported` |
@@ -381,6 +384,7 @@ The defaults bound one file to 20 MB, one owner to 1 GB, and one user to 50 uplo
 ## What it does not do
 
 - It does not scan files for malware.
+- It does not write a spreadsheet's currency signs and thousands separators, and does not round a number to the decimals its format shows: `$1,234.50` reads as `1234.5`. A CSV file is read as it is written.
 - The child process that reads a file bounds time and memory and gets no secret in its environment, but it is **not a sandbox**: it runs as the same user as the API.
 - A `POST /files` answered again from the idempotency store does not sign a new address: it can have expired, and the client then asks for a new upload, as the page does.
 - Deleting an account in Clerk only marks the user deleted, as for projects (DEC-004): their files, texts and objects stay until an operator erases the row.

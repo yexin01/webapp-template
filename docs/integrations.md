@@ -476,7 +476,7 @@ A user's search of the web. API: `apps/api/app/modules/websearch` (the `SearchEn
 | `WEBSEARCH_MODE` | api | `mock` (the default: made-up results, no call), `sandbox`, `live` (production only; production refuses `mock` and `sandbox`), `disabled` (every search answers `503 NOT_CONFIGURED`) |
 | `WEBSEARCH_PROVIDER` | api | `tavily` (the default), `brave` or `exa` |
 | `WEBSEARCH_API_KEY` | api | Required with `sandbox` and `live`. Set a spending limit at the provider |
-| `WEBSEARCH_TIMEOUT_SECONDS`, `WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE`, `WEBSEARCH_SEARCHES_GLOBAL_PER_DAY`, `WEBSEARCH_MAX_CONCURRENT_SEARCHES` | api | Limits, in [`.env.example`](../.env.example) |
+| `WEBSEARCH_TIMEOUT_SECONDS`, `WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE`, `WEBSEARCH_SEARCHES_PER_USER_PER_DAY`, `WEBSEARCH_SEARCHES_GLOBAL_PER_DAY`, `WEBSEARCH_MAX_CONCURRENT_SEARCHES` | api | Limits, in [`.env.example`](../.env.example) |
 
 **The provider receives every query** of every user, and the domain filters with it (Brave: the filters are applied by the API instead). What it keeps of them, and for how long, is its terms': read them before real users search. The API logs no query, and sends it to each provider in the body of a request, not in its address. What their terms say about keeping results: [the feature's guide](features/websearch.md#what-the-providers-terms-say-about-keeping-results).
 
@@ -485,7 +485,7 @@ The adapters' facts come from the providers' documentation, read on 2026-12-22, 
 | What you see | Why | What to do |
 |---|---|---|
 | "Web search is not set up in this deployment" (`not_configured`) | `WEBSEARCH_MODE=disabled`, or the provider refused the key or the request (Brave also: a plan without web search) | Check `websearch_request_failed` in the logs (`http_status`, `reason`), then the key and its plan |
-| `BUDGET_EXCEEDED` | Everyone's searches today (`WEBSEARCH_SEARCHES_GLOBAL_PER_DAY`), or the provider's plan | Wait for `Retry-After`, or raise the limit or the plan |
+| `BUDGET_EXCEEDED` | The user's searches today (`WEBSEARCH_SEARCHES_PER_USER_PER_DAY`), everyone's (`WEBSEARCH_SEARCHES_GLOBAL_PER_DAY`, `websearch_budget_exhausted` in the log), or the provider's plan | Wait for `Retry-After`, or raise the limit or the plan |
 | `DEPENDENCY_UNAVAILABLE` | The provider did not answer in time, failed, or answered something that is not a search's answer | `reason` in the log line says which |
 
 <!-- pack:websearch:end -->
@@ -500,7 +500,7 @@ A page a user names, as Markdown (`POST /api/v1/scrape`), or the pages of its si
 | `SCRAPE_PROVIDER` | api | `direct` (the default, the API's own fetcher, no account) or `firecrawl` (pages that draw themselves with JavaScript) |
 | `SCRAPE_API_KEY` | api | Firecrawl's key; set a spending limit there |
 | `SCRAPE_USER_AGENT` | api | What sites see and what their `robots.txt` rules are matched by |
-| `SCRAPE_TIMEOUT_SECONDS`, `SCRAPE_MAX_BYTES`, `SCRAPE_PAGES_PER_USER_PER_MINUTE`, `SCRAPE_PAGES_GLOBAL_PER_DAY`, `SCRAPE_MAX_CONCURRENT_PAGES` | api | Limits, in [`.env.example`](../.env.example) |
+| `SCRAPE_TIMEOUT_SECONDS`, `SCRAPE_MAX_BYTES`, `SCRAPE_PAGES_PER_USER_PER_MINUTE`, `SCRAPE_PAGES_PER_USER_PER_DAY`, `SCRAPE_PAGES_GLOBAL_PER_DAY`, `SCRAPE_MAX_CONCURRENT_PAGES` | api | Limits, in [`.env.example`](../.env.example) |
 
 **Firecrawl.** The API's adapter (`adapters/firecrawl.py`) calls `POST https://api.firecrawl.dev/v2/scrape` with the key in the `Authorization` header and asks for the page's cleaned HTML and links (`formats: ["html","links"]`, `onlyMainContent`), a fresh page (`maxAge: 0`), no cached copy (`storeInCache: false`; Firecrawl still logs the request and its result) and at most one page of a PDF (`parsers: [{"type":"pdf","maxPages":1}]`), which is then refused. The pack's converter writes the Markdown, as for a page the API fetched itself. The API checks the address and reads the site's `robots.txt` before it hands it over, and checks the address Firecrawl ended at before anything of its answer is used. LinkedIn, Instagram, TikTok and X addresses are refused: Firecrawl answers them with data brokers' records at 5 to 40 credits. A request is repeated only when Firecrawl provably did not accept it (nothing was sent, or a `429` or `503` with a short wait), at most twice. An answer above 8 MB is not read. What the adapter takes from Firecrawl's documentation and public source was never observed against an account: [limitations.md](limitations.md).
 

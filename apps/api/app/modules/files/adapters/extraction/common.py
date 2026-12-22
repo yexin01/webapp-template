@@ -11,7 +11,7 @@ from xml.etree.ElementTree import Element, TreeBuilder
 from xml.parsers import expat
 
 from app.kernel.text import one_line, visible
-from app.modules.files.domain import FileCode
+from app.modules.files.domain import NO_PLACE_LABEL, FileCode
 
 MAX_PAGES = 2_000  # pages, slides, sheets
 MAX_ZIP_ENTRIES = 10_000
@@ -56,7 +56,7 @@ class Parts:
         self.characters += len(text)
         if self.characters > MAX_CHARACTERS:
             raise UnreadableError(FileCode.TOO_LARGE)
-        label = one_line(label, MAX_LABEL_CHARACTERS - 10) or "Document"
+        label = one_line(label, MAX_LABEL_CHARACTERS - 10) or NO_PLACE_LABEL
         for number, chunk in enumerate(_chunks(text), start=1):
             self.found.append((label if number == 1 else f"{label} ({number})", chunk))
             if len(self.found) > MAX_PARTS:

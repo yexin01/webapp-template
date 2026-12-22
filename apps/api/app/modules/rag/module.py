@@ -62,6 +62,7 @@ def build_rag(
             max_documents_per_owner=settings.rag_max_documents_per_owner,
             answer_min_similarity=settings.rag_answer_min_similarity,
         ),
+        kernel.clock,
         scrape=scrape,  # pack:scrape
     )
     ingestion = Ingestion(tx, files, embeddings, clock=kernel.clock, outbox_max_attempts=core.outbox_max_attempts)

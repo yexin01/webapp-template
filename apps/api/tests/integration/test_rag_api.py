@@ -519,6 +519,16 @@ def test_a_page_counts_against_the_limits_of_reading(make_harness: Callable[...,
     assert add_page(h, "user_alice", "https://example.org/second").status_code == 429
 
 
+def test_a_page_counts_against_the_persons_day_of_reading(make_harness: Callable[..., Harness]) -> None:
+    h = make_harness(settings_overrides={"scrape_pages_per_user_per_day": 1})
+    assert add_page(h, "user_alice", ARTICLE).status_code == 201
+
+    refused = add_page(h, "user_alice", "https://example.org/other")
+
+    assert (refused.status_code, refused.json()["code"]) == (429, "BUDGET_EXCEEDED")
+    assert add_page(h, "user_bob", "https://example.org/other").status_code == 201
+
+
 def test_a_full_knowledge_base_reads_no_page(
     make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
 ) -> None:

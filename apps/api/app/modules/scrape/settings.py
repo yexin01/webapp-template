@@ -29,6 +29,7 @@ class ScrapeSettings(BaseModel):
     # Of a page, after decompression; more is cut and the answer says so.
     scrape_max_bytes: int = Field(default=2_000_000, ge=10_000, le=10_000_000)
     scrape_pages_per_user_per_minute: int = Field(default=20, ge=1, le=600)
+    scrape_pages_per_user_per_day: int = Field(default=1_000, ge=1, le=1_000_000)
     scrape_pages_global_per_day: int = Field(default=5_000, ge=1, le=1_000_000)
     # Reads in flight at once per API instance. Each holds a thread of its own.
     scrape_max_concurrent_pages: int = Field(default=4, ge=1, le=16)

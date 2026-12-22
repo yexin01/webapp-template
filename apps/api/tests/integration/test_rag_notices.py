@@ -315,7 +315,7 @@ def test_a_document_the_job_gives_up_is_told(new_harness: Callable[..., Harness]
     drain(h)
 
     assert [(n.kind, n.body) for n in told.notices] == [
-        ("rag.document_failed", "Handbook: Something went wrong while processing it. Try again.")
+        ("rag.document_failed", "Handbook: The embedding provider kept failing. Try again later.")
     ]
 
 
@@ -673,7 +673,8 @@ def test_a_document_fails_and_records_its_event_in_one_transaction(
         refuse(refusing, DocumentFailed)
         with pytest.raises(RuntimeError, match="no event can be recorded"):
             job.run()
-    assert superuser_query(h.database_url, "SELECT status, code FROM app.rag_documents") == [("processing", None)]
+    unmoved = [("processing", "embedding_failed")]  # as the job found it, waiting for the provider
+    assert superuser_query(h.database_url, "SELECT status, code FROM app.rag_documents") == unmoved
 
     job.run()
 

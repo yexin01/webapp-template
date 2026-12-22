@@ -1752,7 +1752,7 @@ export interface components {
         DisabledReason: "owner" | "gone" | "failing";
         /**
          * DocumentCode
-         * @description Why a document failed.
+         * @description Why a document failed, or what one still being processed waits for.
          * @enum {string}
          */
         DocumentCode: "no_text" | "too_large" | "duplicate" | "budget_exceeded" | "not_configured" | "embedding_failed" | "file_unreadable" | "processing_failed";

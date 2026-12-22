@@ -9,7 +9,7 @@ Requirements: LLM-01 to LLM-17 ([specification §10](../../dev-docs/engineering-
 - A feature asks in one vocabulary, whatever the provider: a whole answer, an answer as it is written, a tool call, an object that fits a schema.
 - It turns texts into vectors of 1,024 numbers and length 1, for search.
 - Every call that reaches a provider is counted: per day (UTC), user, organization, feature, provider and model, in tokens, with no text.
-- A user has an allowance of tokens a day, and everyone together has one. Past either, a call is refused before the provider is asked.
+- A user has an allowance of tokens a day, and everyone together has one. Past either, a call is refused before the provider is asked. The application's own work, which no person asked for, counts to everyone's day alone.
 - The signed-in user reads their own use (`GET /api/v1/llm/usage`, and `UsagePanel` in the web app).
 - Operators check that the provider answers, without generating a token (`POST /api/v1/llm/check`).
 
@@ -30,7 +30,7 @@ LLM_MODEL=a-model-your-key-can-use
 
 `mock` and `sandbox` are refused in production, which takes `live` or `disabled`. `disabled` needs no key: a call raises `NotConfiguredError` and the app runs without it. **Set a spending limit at the provider**: the budgets below count tokens, not money.
 
-The mock's plain answer repeats what you wrote (of a text over 300 characters, its last paragraph), and ends with `[1]` where the system prompt shows a citation as `[1]`, so that a page of citations can be tried without a key.
+The mock's plain answer repeats what you wrote (of a text of several paragraphs, the last one, and at most 300 characters of it), and ends with `[1]` where the system prompt shows a citation as `[1]`, so that a page of citations can be tried without a key.
 
 | Provider (`LLM_PROVIDER`) | Text, streaming, tools | Structured output | Embeddings (model if none is named) |
 |---|---|---|---|
@@ -55,7 +55,7 @@ The chat's key is sent to the chat's address only. If `LLM_EMBEDDING_PROVIDER` i
 
 **Vectors of two models cannot be compared.** After a change of embedding model, embed again what you stored; `EmbeddingService.model` names the model, so store it beside each vector.
 
-**The budgets.** `LLM_TOKENS_PER_USER_PER_DAY` (500000) and `LLM_TOKENS_GLOBAL_PER_DAY` (5000000), input and output together, a day being a day in UTC.
+**The budgets.** `LLM_TOKENS_PER_USER_PER_DAY` (500000) and `LLM_TOKENS_GLOBAL_PER_DAY` (5000000), input and output together, a day being a day in UTC. A job that calls a model for no one person passes `Caller(None, org_id, feature)`: the call counts to everyone's day, and no person's budget or calls a minute are asked.
 
 **The other limits**, each in `.env.example`: `LLM_MAX_INPUT_CHARACTERS` (400000), `LLM_MAX_OUTPUT_TOKENS` (8192), `LLM_CALLS_PER_USER_PER_MINUTE` (60), `LLM_MAX_CONCURRENT_CALLS` (8 answers or batches of embeddings at once, per instance), `LLM_ANSWER_TIMEOUT_SECONDS` (120), and for the check `LLM_TIMEOUT_SECONDS` (30, also one attempt of an embedding call), `LLM_CHECKS_PER_USER_PER_MINUTE` (5), `LLM_CHECKS_GLOBAL_PER_DAY` (200) and `LLM_MAX_CONCURRENT_CHECKS` (4).
 
@@ -193,7 +193,7 @@ def build_router(service: DigestsService, auth: AuthDeps, write_limit: Any) -> A
 
 Wire it in `module.py` (`build_router(service, auth, kernel.limit_writes(auth))`) and in `app/bootstrap.py`, after the lines that build `llm`: hand `llm.language_model` and `llm.embeddings` to your builder. In the mock mode this answers without a key. A module from `pnpm new:module` runs its routes inside a request transaction: take the call out of it, as above, and declare the threads as a `Reservation` of 0 request threads ([architecture.md](../architecture.md#calling-a-language-model)).
 
-What a caller sees when a call fails: `NotConfiguredError` (`503 NOT_CONFIGURED`: nothing configured, or the provider refused the key or the model), `DependencyUnavailableError` (`503`: down, busy or unreadable), `BudgetExceededError` (`429 BUDGET_EXCEEDED` with `Retry-After`: the day's tokens, or the provider's own quota), `RateLimitedError` (`429`: too many calls this minute, or too many in flight), `ContextTooLongError` (`400 CONTEXT_TOO_LONG`: a caller that can shorten what it sends catches it and tries again).
+What a caller sees when a call fails: `NotConfiguredError` (`503 NOT_CONFIGURED`: nothing configured, or the provider refused the key or the model), `DependencyUnavailableError` (`503`: down, busy or unreadable; a provider that is still busy after the retries is its subclass `BusyError`, with `retry_after_seconds` when the provider named a time, for work that can come back later: nothing ran), `BudgetExceededError` (`429 BUDGET_EXCEEDED` with `Retry-After`: the day's tokens, or the provider's own quota), `RateLimitedError` (`429`: too many calls this minute, or too many in flight), `ContextTooLongError` (`400 CONTEXT_TOO_LONG`: a caller that can shorten what it sends catches it and tries again).
 
 **Do not call the model from an [agent tool](../architecture.md#adding-an-agent-tool) over MCP.** Its transactions are read-only, so the count could not be written: the call is refused, before the provider is asked, with `ReadOnlyTransactionError`. <!-- pack:mcp -->
 
@@ -401,7 +401,7 @@ Around the files, do what the index lists under [What the template does around e
 - **What is counted** is what the provider reports. Where it says nothing, about three characters are a token. A call that ends without its answer (a stream its reader closes, a timeout, a lost connection) counts as input what the provider had reported, or the estimate of what was sent when that is more, and as output the most of: what had been reported, what was written, and what the time it ran allows (100 tokens a second, at most `max_output_tokens`). A model that thinks before it writes is billed even when nothing has arrived. Anthropic and Gemini say what a stream has used while it is written, as does a server that puts `usage` into a chunk before its last; OpenAI says it only at the end, so its broken streams are counted by the estimate.
 - **Which failures count.** Those of a call that may have run: the ones above, an answer or stream that says it failed (with what it says was used), and a `502`, `504` or `520` to `524`, by which something in between says that it lost the answer of a request it had passed on. A `500`, `503` or `529` is the provider's own word that it failed or did not start, and nothing is counted, as for a request it refuses (a wrong one, a rate limit, a used-up quota). A stream may also end in such a refusal: with no word of the answer passed on and no figure of usage said by then it counts nothing, and with either it is counted as a broken stream is. A batch of embeddings with one attempt lost is counted once, whatever the later attempts say.
 - **A vector** is asked at 1,024 numbers where the provider takes a size; a shorter one is filled with zeros, a longer one refused with a message that names the model; then each is scaled to length 1. Texts go in batches: OpenAI 256 texts and 150,000 characters, Gemini 100 and 1,000,000, Mistral 64 and 16,000, a compatible server 32 and 500,000. A batch holds fewer texts where an answer for that many could not be read, which a larger `EMBEDDING_DIMENSIONS` brings about (at 1,536, OpenAI takes 217). A server that numbers none of the vectors of an answer is taken to answer in the order asked.
-- **Keep each text under about 8,000 characters**, whatever the provider. Most refuse a text that is too long, but Ollama cuts it without a word, and Gemini may: what was cut off is then in no vector and never found by a search.
+- **Keep each text under about 8,000 characters**, whatever the provider. Most refuse a text that is too long, but Ollama cuts it without a word, and Gemini may (it is asked not to; where its API says it does not take that, it is asked without it from then on): what was cut off is then in no vector and never found by a search.
 - **The job** `prune-llm-usage` (04:45 UTC daily) deletes counts older than 400 days. By hand: `cd apps/api && uv run python -m app.cli job prune-llm-usage`.
 - **A deleted account.** The counts go with the user's row. When Clerk deletes an account the template keeps that row and marks it, so the counts stay until they are 400 days old, unless your deletion policy removes them ([data inventory](../data-inventory.md#adopter-decision-checklist)).
 
@@ -449,6 +449,7 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 ## Limits and cost
 
 - **The budgets count tokens, not money**: prices differ by model, and cached input is counted like any other. Set a spending limit at the provider too.
+- **Anthropic is asked to cache what a loop of tools sends again.** A request that lets the model call a tool carries `cache_control`, so that the next step reads the conversation so far from the cache at about a tenth of the price, where writing it costs a quarter more: a loop that ends after one step pays that quarter for nothing. An endpoint that refuses the field, as Amazon Bedrock's `bedrock-runtime` does, is asked without it from then on (`llm_parameter_dropped`). Not tried against either (`NOT RUN`).
 - **Calls under way can pass a budget by their own size**, since what they use is known only when they end: up to `LLM_MAX_CONCURRENT_CALLS` per instance, answers (each at most its input and `LLM_MAX_OUTPUT_TOKENS`) and batches of embeddings together. With several instances, each has its own places.
 - **Embeddings have no limit per user and minute.** A batch takes a place among the calls in flight, as an answer does, and the day's budget is asked before each; who may make the application embed, and how often, is for the feature that embeds (a permission, the user's rate).
 - **A count can be lost** if the process stops between the call and its record, the database fails then (`llm_usage_not_recorded`), or a caller drops a stream without closing it (`llm_stream_dropped`). An embedding sent again after a lost answer is counted once, though the provider may bill each attempt. The budgets guard the bill; they do not reconcile it.

@@ -25,6 +25,7 @@ from app.modules.llm.adapters.embeddings import (
 from app.modules.llm.adapters.http import MAX_ANSWER_BYTES
 from app.modules.llm.domain import (
     EMBEDDING_DIMENSIONS,
+    BusyError,
     ContextTooLongError,
     EmbeddingPurpose,
     UnansweredError,
@@ -254,6 +255,31 @@ class TestRetries:
             built(OpenAIEmbeddings, stub.url, answer_timeout_seconds=10.0).embed(["a"], QUERY)
         assert len(stub.requests) == 1
 
+    @pytest.mark.parametrize(
+        ("headers", "asked"), [({"retry-after": "120"}, 120.0), ({}, None)], ids=["it says how long", "it does not"]
+    )
+    def test_a_provider_that_stays_busy_says_so_and_for_how_long(
+        self, headers: dict[str, str], asked: float | None
+    ) -> None:
+        with provider_stub(Reply(status=429, body={}, headers=headers)) as stub, pytest.raises(BusyError) as failure:
+            built(OpenAIEmbeddings, stub.url, answer_timeout_seconds=10.0).embed(["a"], DOCUMENT)
+        assert failure.value.retry_after_seconds == asked
+        assert not isinstance(failure.value, UnansweredError)  # nothing ran: nothing to count
+
+    def test_a_wait_the_error_itself_names_is_passed_on_too(self) -> None:
+        retry = {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "90s"}
+        error = {"code": 429, "message": "Slow down.", "status": "RESOURCE_EXHAUSTED", "details": [retry]}
+        with provider_stub(Reply(status=429, body={"error": error})) as stub, pytest.raises(BusyError) as failure:
+            built(GeminiEmbeddings, stub.url, answer_timeout_seconds=10.0).embed(["a"], DOCUMENT)
+        assert failure.value.retry_after_seconds == 90.0
+
+    def test_a_busy_answer_after_a_lost_attempt_is_still_an_unanswered_call(self) -> None:
+        cut = Reply(body=openai_answer((1.0,)), truncated=True)
+        busy = Reply(status=429, body={}, headers={"retry-after": "60"})
+        with provider_stub(cut, busy) as stub, pytest.raises(UnansweredError):
+            built(OpenAIEmbeddings, stub.url, answer_timeout_seconds=10.0).embed(["a"], DOCUMENT)
+        assert len(stub.requests) == 2
+
     def test_a_redirect_is_not_followed(self) -> None:
         moved = Reply(status=302, body={}, headers={"location": "http://127.0.0.1:1/"})
         with provider_stub(moved) as stub, pytest.raises(ProviderRejectedError):
@@ -326,6 +352,48 @@ class TestRefusals:
                 model.embed(["a"], DOCUMENT)
             model.embed(["b"], DOCUMENT)
         assert ["dimensions" in body for body in stub.bodies] == [True, False, True]
+
+
+def unknown_auto_truncate() -> str:
+    return "Invalid JSON payload received. Unknown name \"autoTruncate\" at 'requests[0].embed_content_config'."
+
+
+@pytest.mark.parametrize(
+    "said",
+    [unknown_auto_truncate(), "auto_truncate parameter is not supported in Gemini API."],
+    ids=["an unknown field", "as Google's SDK says it"],
+)
+def test_the_field_that_asks_gemini_not_to_cut_is_left_out_where_the_api_does_not_take_it(
+    said: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Every embedding would fail otherwise."""
+
+    def respond(sent: Recorded) -> Reply:
+        if "autoTruncate" in sent.json()["requests"][0].get("embedContentConfig", {}):
+            return Reply(status=400, body={"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": said}})
+        return Reply(body=gemini_answer((1.0,)))
+
+    with provider_stub(respond) as stub, caplog.at_level(logging.WARNING, logger="app.modules.llm"):
+        model = built(GeminiEmbeddings, stub.url, model="gemini-embedding-2")
+        assert model.embed(["a"], DOCUMENT).vectors == ((1.0,),)
+        model.embed(["b"], DOCUMENT)
+    asked = ["autoTruncate" in body["requests"][0]["embedContentConfig"] for body in stub.bodies]
+    assert asked == [True, False, False]
+    assert stub.bodies[1]["requests"][0]["embedContentConfig"] == {"outputDimensionality": EMBEDDING_DIMENSIONS}
+    [record] = [r for r in caplog.records if r.getMessage() == "llm_parameter_dropped"]
+    assert record.__dict__["parameter"] == "autoTruncate"
+
+
+def test_a_refusal_that_only_speaks_of_cutting_leaves_the_field_in() -> None:
+    """A text too long is what the field is for: asking again without it would cut the text, and from then on."""
+    said = "The input is longer than the model reads, and autoTruncate is false."
+    refused = Reply(status=400, body={"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": said}})
+    with provider_stub(refused, Reply(body=gemini_answer((1.0,)))) as stub:
+        model = built(GeminiEmbeddings, stub.url)
+        with pytest.raises(ProviderRejectedError):
+            model.embed(["a"], DOCUMENT)
+        model.embed(["b"], DOCUMENT)
+    assert ["autoTruncate" in body["requests"][0]["embedContentConfig"] for body in stub.bodies] == [True, True]
 
 
 # How many texts each provider takes in one request, and how many characters.

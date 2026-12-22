@@ -25,6 +25,7 @@ A search reads no data of a user or an organization, so anyone signed in may sea
 | `WEBSEARCH_API_KEY` | | The provider's key. `sandbox` and `live` refuse to start without it |
 | `WEBSEARCH_TIMEOUT_SECONDS` | `10` | For one search with its retries, above 0, up to 30. Waits to connect and for the answer's headers can pass it ([How it works](#how-it-works)) |
 | `WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE` | `10` | 1 to 600 |
+| `WEBSEARCH_SEARCHES_PER_USER_PER_DAY` | `200` | One user's, in every workspace together, 1 to 1,000,000. A day ends at 00:00 UTC |
 | `WEBSEARCH_SEARCHES_GLOBAL_PER_DAY` | `1000` | Everyone together, 1 to 1,000,000 |
 | `WEBSEARCH_MAX_CONCURRENT_SEARCHES` | `4` | In flight at once per API instance, 1 to 16 |
 
@@ -48,7 +49,7 @@ Content-Type: application/json
 
 `query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space. `count` is 1 to 20 (default 8). `freshness` is optional: `day`, `week`, `month` or `year`. `include_domains` and `exclude_domains` take up to 10 host names each, such as `example.com`, which also covers its subdomains.
 
-A leading `www.` in a domain is ignored, so `www.example.com` covers `docs.example.com` too. `freshness` is asked of the provider and nothing is filtered by date here. Tavily is also asked to leave out pages that have no date, continuously updated ones (prices, weather) among them; with the other providers a result can still come without one (the mock ignores `freshness`). Brave takes at most 75 words, so it is sent the first 75 of a longer query.
+A leading `www.` in a domain is ignored, so `www.example.com` covers `docs.example.com` too. `freshness` is asked of the provider and nothing is filtered by date here. Tavily is also asked to leave out pages that have no date, continuously updated ones (prices, weather) among them; with the other providers a result can still come without one (the mock ignores `freshness`). Brave takes at most 75 words and 600 characters, so it is sent the first 75 of a longer query, and in the room that is left your domains as its search operators (`site:`, `OR`, `NOT`): the wanted ones all together or not at all, the unwanted ones as many as fit.
 
 The mock answers:
 
@@ -82,7 +83,7 @@ A search may return fewer results than asked for: the provider found fewer, or s
 | `401`, `403`, `404` | | Not signed in; not allowed; not a member of the organization |
 | `422` | `VALIDATION_FAILED` | A field outside its bounds. The answer does not repeat the query |
 | `429` | `RATE_LIMITED` | The caller's searches a minute, or no free place; `Retry-After` |
-| `429` | `BUDGET_EXCEEDED` | Everyone's searches a day, or the provider's plan is used up; `Retry-After` |
+| `429` | `BUDGET_EXCEEDED` | The caller's searches of the day, everyone's, or the provider's plan is used up; `Retry-After` |
 | `503` | `NOT_CONFIGURED` | `WEBSEARCH_MODE=disabled`, or the provider refused the server's key or request |
 | `503` | `DEPENDENCY_UNAVAILABLE` | The provider did not answer, or not as a search does |
 
@@ -170,7 +171,7 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `modules/websearch/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `websearch_mode` (`mock`, `sandbox`, `live`, `disabled`), `websearch_provider`, `websearch_api_key: SecretStr \| None`, the timeout and the three bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key in `sandbox` or `live`. Refuse a key that is not printable ASCII without spaces: it goes into a header, and the error would quote it |
-| `modules/websearch/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `engine = TavilySearch(api_key=key, timeout_seconds=10.0)` (or `BraveSearch`, `ExaSearch`, `MockSearch()`, `None` for `disabled`), then `WebSearchService(engine, limiter, searches_per_user_per_minute=10, searches_global_per_day=1000, max_concurrent_searches=4)`. Call `engine.close()` at shutdown (`MockSearch` and `None` have none) |
+| `modules/websearch/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `engine = TavilySearch(api_key=key, timeout_seconds=10.0)` (or `BraveSearch`, `ExaSearch`, `MockSearch()`, `None` for `disabled`), then `WebSearchService(engine, limiter, searches_per_user_per_minute=10, searches_per_user_per_day=200, searches_global_per_day=1000, max_concurrent_searches=4)`. Call `engine.close()` at shutdown (`MockSearch` and `None` have none) |
 | `modules/websearch/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, a request model that inherits `StrictInput`, and `await OwnThreads(4).run(lambda: service.search(ctx, WebSearch(query=body.query, count=body.count)))`. `WebSearch`, of `domain.py`, checks and normalizes what it is given |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
@@ -202,7 +203,7 @@ Around the files, do what the index lists under [What the template does around e
 ## How it works
 
 1. The route checks the session, the permission and the request's bounds, then gives the search to one of `WEBSEARCH_MAX_CONCURRENT_SEARCHES` threads of its own, so that a slow provider holds no request thread and no database transaction.
-2. `WebSearchService` checks, in this order: the permission, that search is enabled, a free place, the caller's searches this minute, everyone's searches today. Only then is the provider called. A search the provider refused still counts.
+2. `WebSearchService` checks, in this order: the permission, that search is enabled, a free place, the caller's searches this minute and today, everyone's searches today. Only then is the provider called. A search the provider refused still counts. The log says `websearch_budget_exhausted` once on a day whose searches for everyone are used up.
 3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429` or `5xx`, and waits no more than 5 seconds. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline does not bound the sum of the waits to connect and for the answer's headers (each is bounded by the time left), so a provider that answers in trickles can hold a call past it.
 4. Each item becomes a `SearchResult` or is dropped (`SearchResult.from_provider`), then `filter_results` applies the domain filters, drops duplicates and cuts to `count`.
 
@@ -210,7 +211,7 @@ Around the files, do what the index lists under [What the template does around e
 |---|---|---|---|
 | Request | `POST /search`, key as `Bearer` | `POST /res/v1/web/search`, `X-Subscription-Token` | `POST /search`, `x-api-key` |
 | Freshness | `time_range`, with `filter_by_published_date` | `freshness`: `pd`, `pw`, `pm`, `py` | `startPublishedDate` |
-| Domain filters | its own | applied here, after asking for 20 results | its own |
+| Domain filters | its own | `site:` operators in `q`, as far as it has room, then applied here, after asking for 20 results | its own |
 | A used-up plan | `432`, `433` | `429 QUOTA_LIMITED`, `402` | `402` |
 
 Each adapter's docstring holds the facts it relies on, with the page they were read on and the date. What was never observed is in [limitations](../limitations.md).
@@ -235,10 +236,12 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | A host spelled another way (capitals, a final dot, another script) | The filters and duplicates see the name a browser opens | `TestOneSpellingOfAHost`, `TestHostsAsABrowserReadsThem` |
 | A query of more than 75 words, which Brave does not take | Its first 75 are searched | `unit/test_websearch_adapters.py`: `test_it_sends_the_first_75_words` |
 | A Brave plan that does not cover the call (`400 OPTION_NOT_IN_PLAN`) | `503 NOT_CONFIGURED`, logged for the operator, not blamed on the query | `TestBrave`: `test_what_each_answer_means` |
-| A domain filter the provider lacks | Applied to what it returned; fewer results may remain | `unit/test_websearch_adapters.py`: `test_it_asks_for_the_most_results_when_the_domains_are_filtered_here` |
+| A domain filter the provider lacks | Brave is asked with its `site:` operators, and what it returns is filtered here all the same; fewer results may remain | `unit/test_websearch_adapters.py`: `test_it_asks_for_the_most_results_when_the_domains_are_filtered_here`, `test_the_domains_are_asked_for_in_braves_operators_too`, `test_the_words_come_first_and_the_domains_as_far_as_q_has_room`, `test_no_word_of_the_user_widens_what_the_caller_restricted` |
 | Nothing found | An empty list, and the page says so | `test_nothing_in_gives_nothing_out`, `test_a_search_that_found_nothing_is_empty`; panel: "says so when nothing was found" |
 | A `200` that is not a search's answer, such as an error | `503 DEPENDENCY_UNAVAILABLE`, never "nothing found" | `test_an_answer_of_another_shape_is_an_outage`, `test_an_answer_that_is_not_a_search_is_an_outage` |
 | The provider's plan is used up | `429 BUDGET_EXCEEDED`, not an outage | `TestTavily`, `TestBrave`, `TestExa` |
+| One person searching all day | They stop at their own number for the day, and the others go on | `integration/test_websearch_routes.py`: `test_a_persons_day_is_their_own_and_comes_back_with_the_next_one` |
+| Everyone's searches of the day used up | `429 BUDGET_EXCEEDED`, and one warning in the log | `integration/test_websearch_routes.py`: `test_everyones_used_up_day_is_said_in_the_log_once_a_day` |
 | A limit reached, or no free place | The provider is not called | `unit/test_websearch_service.py`: `test_past_a_limit_nothing_is_called`; `integration/test_websearch_routes.py`: `test_a_search_with_no_free_place_is_refused_and_uses_no_quota` |
 | A compressed, huge or redirected answer | Refused without being unpacked or followed | `test_a_compressed_answer_is_refused_without_being_read`, `test_an_answer_too_large_is_not_read_whole`, `test_a_redirect_is_not_followed` |
 | The key or the query in a log or an error | Never; every provider gets the query in a request's body, not in its address | `test_neither_the_key_nor_the_query_reaches_a_log_or_an_error`, `test_what_is_sent` |
@@ -246,6 +249,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | A query the page or the server refuses, after a search | The last results stay, and they are not announced again | panel: "announces only what the latest submit found" |
 | A search fails on the page | The last results and what you typed stay | panel: "keeps the last results, and the new query, when a search fails" |
 | A model writes an address into its query | The tool gives nothing of the query back | `integration/test_websearch_model_tools.py`: `test_the_tool_gives_back_nothing_of_the_query` | <!-- pack:assistant -->
+| Results longer than one result of the assistant's tool | The first ones that fit 18,000 characters as JSON are given, none of them cut | `integration/test_websearch_model_tools.py`: `test_what_the_tool_returns_is_never_more_than_the_assistant_keeps` | <!-- pack:assistant -->
 
 ## Extend it
 

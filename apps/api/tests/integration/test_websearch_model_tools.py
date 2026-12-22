@@ -3,19 +3,22 @@ assistant is told not to trust (WEB-06, AST-04, design R6)."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
+from datetime import UTC, datetime
 from urllib.parse import unquote
 
 import pytest
 from pydantic import ValidationError
 
-from app.kernel.errors import DomainError, NotConfiguredError, RateLimitedError
+from app.kernel.errors import BudgetExceededError, DomainError, NotConfiguredError, RateLimitedError
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
-from app.modules.websearch.domain import WEB_SEARCH_RUN, WebSearch
+from app.modules.websearch.domain import WEB_SEARCH_RUN, SearchResult, WebSearch
 from app.modules.websearch.tools import FoundPages, SearchTheWeb
 from tests.conftest import Harness
+from tests.model_tool_rules import assert_result_is_kept_whole
 
 pytestmark = pytest.mark.db
 
@@ -84,6 +87,15 @@ def test_a_search_of_the_assistant_counts_against_the_same_limits_as_one_of_the_
         the_tool(h).run(h.context("user_alice"), SearchTheWeb(query="postgres"))
 
 
+def test_a_search_of_the_assistant_counts_against_the_persons_day(make_harness: Callable[..., Harness]) -> None:
+    """WEB-03: nor around their day."""
+    h = make_harness({"websearch_searches_per_user_per_day": 1})
+    the_tool(h).run(h.context("user_alice"), SearchTheWeb(query="postgres"))
+
+    with pytest.raises(BudgetExceededError):
+        the_tool(h).run(h.context("user_alice"), SearchTheWeb(query="postgres"))
+
+
 def test_a_disabled_search_offers_the_assistant_no_tool(make_harness: Callable[..., Harness]) -> None:
     """WEB-06, ENV-02: a model is not offered what can only answer "not configured"."""
     h = make_harness({"websearch_mode": "disabled"}, search_engine=None)
@@ -113,3 +125,32 @@ def test_an_error_of_the_tool_does_not_hold_the_query(make_harness: Callable[...
     with pytest.raises(DomainError) as refused:
         tool.run(ctx, SearchTheWeb(query=MARKER))
     assert MARKER not in refused.value.public_message
+
+
+class LongestResults:
+    """A provider whose every result is as long as the module keeps one."""
+
+    name = "longest"
+
+    def search(self, search: WebSearch) -> tuple[SearchResult, ...]:
+        return tuple(
+            SearchResult(
+                title='"' * 300,
+                url=f"https://example.com/{number}/" + "p" * 2_000,
+                snippet="\\" * 1_000,
+                site="example.com",
+                published_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+            for number in range(search.count)
+        )
+
+
+def test_what_the_tool_returns_is_never_more_than_the_assistant_keeps(make_harness: Callable[..., Harness]) -> None:
+    """AST-04, WEB-06: ten results as long as they come are fewer results, the first ones, not a cut one."""
+    h = make_harness({}, search_engine=LongestResults())
+
+    written = assert_result_is_kept_whole(the_tool(h), h.context("user_alice"), {"query": "x", "count": 10})
+
+    addresses = [page["url"].split("/")[3] for page in json.loads(written)["results"]]
+    assert addresses == [str(number) for number in range(len(addresses))]
+    assert 1 <= len(addresses) < 10

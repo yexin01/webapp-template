@@ -55,7 +55,8 @@ def adapted(model: Any, events: Sequence[dict[str, Any] | str]) -> tuple[ChatRes
 class Reply:
     """One response: ``body`` as JSON (or ``text`` as it is), or ``chunks`` written one by one, where a number is a
     pause in seconds, after which the connection closes. ``truncated`` announces more bytes than are sent, so the
-    client loses the connection in the middle of the body."""
+    client loses the connection in the middle of the body. ``hang_up`` closes it once the request is read, with no
+    answer at all."""
 
     status: int = 200
     body: Any = None
@@ -63,6 +64,7 @@ class Reply:
     chunks: Sequence[bytes | float] | None = None
     headers: Mapping[str, str] = field(default_factory=dict)
     truncated: bool = False
+    hang_up: bool = False
 
 
 @dataclass
@@ -102,6 +104,8 @@ def provider_stub(*replies: Respond) -> Iterator[Stub]:
                 self._write(reply)
 
         def _write(self, reply: Reply) -> None:
+            if reply.hang_up:  # the handler speaks HTTP/1.0: returning closes the connection
+                return
             self.send_response(reply.status)
             for name, value in reply.headers.items():
                 self.send_header(name, value)

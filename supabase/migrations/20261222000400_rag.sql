@@ -95,8 +95,9 @@ CREATE TABLE app.rag_chunks (
   overlap       bigint NOT NULL CHECK (overlap >= 0),  -- its first characters repeat the passage before it
   starts_run    boolean NOT NULL DEFAULT false,  -- nothing before goes on into it: joined, a blank line between
   embedding     vector(1024),  -- NULL until a step of the ingestion writes it (LLM-14)
-  -- 'simple': the language of a text is not known, so words are matched as they are written.
-  search        tsvector GENERATED ALWAYS AS (to_tsvector('simple', text)) STORED,
+  -- What a search by words looks in: the document's title, the passage's label and its text, filled by the trigger
+  -- below. 'simple': the language of a text is not known, so words are matched as they are written.
+  search        tsvector NOT NULL,
   PRIMARY KEY (document_id, position),
   CONSTRAINT rag_chunks_single_tenant CHECK ((org_id IS NULL) <> (owner_user_id IS NULL))
 );
@@ -112,11 +113,27 @@ CREATE INDEX rag_chunks_pending_idx ON app.rag_chunks (document_id, position) WH
 ALTER TABLE app.rag_chunks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.rag_chunks FORCE ROW LEVEL SECURITY;
 
+-- A passage gets from its document what it does not bring: the owner, and the title among the words it is found by.
+-- A title stands on its document from the insert on, since neither runtime role may change it, so no other trigger is
+-- needed to keep the words true.
 CREATE FUNCTION app.own_rag_chunk() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+  title text;
+  -- The title with what joins the words of a file's name replaced by spaces: PostgreSQL reads
+  -- "Fabrikam-contract_2026.pdf" as one word. translate, not a character class such as [[:alnum:]], whose meaning
+  -- depends on the database's locale.
+  spaced text;
 BEGIN
-  SELECT d.org_id, d.owner_user_id INTO STRICT NEW.org_id, NEW.owner_user_id
+  SELECT d.org_id, d.owner_user_id, d.title INTO STRICT NEW.org_id, NEW.owner_user_id, title
   FROM app.rag_documents d WHERE d.id = NEW.document_id;
+  spaced := translate(title, '-_./()[]{}<>', repeat(' ', 12));
+  -- No weights: a title makes a passage findable, it does not outrank a text. Each part is read by itself, so that an
+  -- unclosed "<" in one does not swallow the next.
+  NEW.search := to_tsvector('simple', title)
+                || to_tsvector('simple', CASE WHEN spaced = title THEN '' ELSE spaced END)
+                || to_tsvector('simple', NEW.label)
+                || to_tsvector('simple', NEW.text);
   RETURN NEW;
 END
 $$;

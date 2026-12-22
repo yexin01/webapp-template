@@ -84,7 +84,8 @@ class RateLimitedError(DomainError):
 
 
 class BudgetExceededError(RateLimitedError):
-    """A budget that every caller shares is used up, as opposed to the caller's own limit."""
+    """A day's or a shared budget is used up, the caller's own or everyone's, as opposed to a rate that a short wait
+    ends."""
 
     code = "BUDGET_EXCEEDED"
     default_message = "The usage budget for this feature is used up. Try again later."

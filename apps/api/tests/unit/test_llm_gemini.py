@@ -111,6 +111,33 @@ def test_a_schema_is_the_response_format() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    "field", ["generation_config", "generationConfig", "generate_content_request.generation_config"]
+)
+def test_a_schema_refused_under_the_name_of_all_the_configuration_is_said_in_words(field: str) -> None:
+    """Google's usual form names the configuration the field is in, and says which field in its words."""
+    said = f"Invalid JSON payload received. Unknown name \"responseFormat\" at '{field}': Cannot find field."
+    violations = [{"field": field, "description": said}]
+    refused = Reply(
+        status=400,
+        body={
+            "error": {
+                "code": 400,
+                "status": "INVALID_ARGUMENT",
+                "message": said,
+                "details": [{"@type": "type.googleapis.com/google.rpc.BadRequest", "fieldViolations": violations}],
+            }
+        },
+    )
+    request = ChatRequest(ASK.messages, output_schema=CITY)
+
+    _result, [first, second] = answered(request, refused, GEMINI.reply(Answer(text='{"city": "Turin"}'), stream=False))
+
+    assert "responseFormat" in first.json()["generationConfig"]
+    assert "generationConfig" not in second.json()
+    assert '"city"' in second.json()["systemInstruction"]["parts"][0]["text"]
+
+
 class TestCallsWithoutAnId:
     """An ID is made for the application, and Gemini is never told it."""
 

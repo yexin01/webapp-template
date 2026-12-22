@@ -15,9 +15,12 @@ from pypdf import PdfWriter
 
 from app.modules.files.adapters.extraction import common, extract, office
 from app.modules.files.adapters.extraction.common import Parts, UnreadableError, feed, xml_parser
-from app.modules.files.domain import DOCX, PPTX, XLSX, Extraction, FileCode, FileStatus
+from app.modules.files.domain import DOCX, PPTX, XLSX, Extraction, FileCode, FileStatus, names_no_place
 from tests.files_documents import (
+    R,
+    S,
     archive,
+    cell_styles,
     docx,
     drawing_paragraph,
     number_cell,
@@ -26,6 +29,7 @@ from tests.files_documents import (
     pptx,
     raw_pdf,
     shared_cell,
+    styled_cell,
     table,
     text_box,
     word_xml,
@@ -289,6 +293,13 @@ def test_long_text_is_cut_into_parts_at_line_ends() -> None:
     assert "\n".join(text for _, text in result.parts) == lines.strip()
 
 
+def test_the_label_for_no_place_is_known_on_every_piece_of_a_long_text() -> None:
+    pieces = [label for label, _ in extract(("a word\n" * 60_000).encode(), "text/plain").parts]
+    assert len(pieces) > 1
+    assert all(map(names_no_place, pieces))
+    assert not any(map(names_no_place, ["", "Page 1", "Documents", "Document two", "The Document (2)"]))
+
+
 def test_control_characters_and_lone_surrogates_never_reach_the_database() -> None:
     text = ready(extract(docx(paragraph("a&#x9;b")), DOCX))["Document"]
     assert text == "a&#x9;b"  # escaped text stays text
@@ -468,6 +479,147 @@ def test_nothing_of_a_files_content_is_logged(caplog: pytest.LogCaptureFixture) 
     extract(broken, "application/pdf")
     assert "SECRET" not in caplog.text
     assert not [r for r in caplog.records if r.name.startswith("pypdf")]
+
+
+# -- What a cell of a sheet shows ------------------------------------------------------------------------------------
+
+
+def cell(stored: str, number_format: int | str = 0, *, date1904: bool = False) -> str:
+    """What a cell holding ``stored`` reads as, under a number format given by its number or as the workbook's own."""
+    own = {164: number_format} if isinstance(number_format, str) else {}
+    extra = {"xl/styles.xml": cell_styles([0, 164 if own else number_format], own)}
+    if date1904:
+        extra["xl/workbook.xml"] = (
+            f'<workbook xmlns="{S}" xmlns:r="{R}"><workbookPr date1904="1"/>'
+            '<sheets><sheet name="One" sheetId="1" r:id="rId1"/></sheets></workbook>'
+        )
+    data = xlsx([("One", f"<row>{styled_cell('A1', stored, 1)}</row>")], extra=extra)
+    return ready(extract(data, XLSX))["Sheet One"]
+
+
+@pytest.mark.parametrize(
+    ("stored", "number_format", "shown"),
+    [
+        # Numbers as they were typed, not as binary writes them.
+        ("19.989999999999998", 0, "19.99"),
+        ("2.5000000000000001E-2", 0, "0.025"),
+        ("-7.0", 0, "-7"),
+        ("1E+22", 0, "1e+22"),
+        ("46387", 0, "46387"),
+        ("123456789012345678901234567890", 0, "123456789012345678901234567890"),
+        ("1E+999", 0, "1E+999"),
+        ("n/a.", 0, "n/a."),
+        # Built-in date and time formats.
+        ("46387", 14, "2026-12-31"),
+        ("46387.604166666664", 22, "2026-12-31 14:30"),
+        ("0.60416666666666663", 20, "14:30"),
+        ("46387.604166666664", 18, "14:30"),
+        ("0.6041782407", 21, "14:30:01"),
+        ("0.60416666666666663", 21, "14:30"),
+        ("1.5208333333333333", 46, "36:30"),
+        ("0.99999999", 20, "00:00"),
+        ("46387", 30, "2026-12-31"),
+        # The workbook's own formats.
+        ("46387", "yyyy\\-mm\\-dd", "2026-12-31"),
+        ("46387", "[$-409]d\\-mmm\\-yy", "2026-12-31"),
+        ("46387", "mmm yy", "2026-12-31"),
+        ("46387.5", "dd/mm/yyyy hh:mm", "2026-12-31 12:00"),
+        ("0.5", "h:mm AM/PM", "12:00"),
+        ("2.5", "[h]:mm:ss", "60:00"),
+        ("0.0007523148148148148", "mm:ss", "00:01:05"),
+        ("3.5", '0.00" days"', "3.5"),
+        ("5", "[Red]0.00;[Blue]-0.00", "5"),
+        ("46387", "General", "46387"),
+        ("46387", "#,##0\\ \\h", "46387"),
+        # Percentages.
+        ("0.25", 9, "25%"),
+        ("2.5000000000000001E-2", 10, "2.5%"),
+        ("0.07", "0.0%", "7%"),
+        ("-0.125", "0.0 %;[Red]-0.0 %", "-12.5%"),
+        ("5", '0"%"', "5"),
+        ("5", "0\\%", "5"),
+        # The calendar of 1900, with the 29 February it has and the world did not.
+        ("1", 14, "1900-01-01"),
+        ("59", 14, "1900-02-28"),
+        ("60", 14, "1900-02-29"),
+        ("61", 14, "1900-03-01"),
+        ("2958465", 14, "9999-12-31"),
+        # What is no date in that calendar stays a number.
+        ("2958466", 14, "2958466"),
+        ("0", 14, "0"),
+        ("0.5", 14, "0.5"),
+        ("-1", 14, "-1"),
+        ("-1.5", 20, "-1.5"),
+        ("1E+300", 14, "1e+300"),
+    ],
+)
+def test_a_number_reads_as_its_sheet_shows_it(stored: str, number_format: int | str, shown: str) -> None:
+    """FILE-06: a date, a time, a percentage and a price as a person sees them, not as the file stores them."""
+    assert cell(stored, number_format) == shown
+
+
+def test_a_workbook_that_counts_its_days_from_1904_gives_the_same_dates() -> None:
+    assert cell("44925", 14, date1904=True) == "2026-12-31"
+    assert cell("0", 14, date1904=True) == "1904-01-01"
+    assert cell("44925.5", 22, date1904=True) == "2026-12-31 12:00"
+    assert cell("2957004", 14, date1904=True) == "2957004"
+
+
+def test_only_numbers_are_read_by_their_style() -> None:
+    rows = (
+        f'<row>{shared_cell("A1", 0)}<c r="B1" t="b" s="1"><v>1</v></c><c r="C1" t="str" s="1"><v>1.50</v></c>'
+        '<c r="D1" t="inlineStr" s="1"><is><t>46387</t></is></c></row>'
+    )
+    data = xlsx([("One", rows)], strings=["46387"], extra={"xl/styles.xml": cell_styles([0, 14])})
+    assert ready(extract(data, XLSX)) == {"Sheet One": "46387\tTRUE\t1.50\t46387"}
+
+
+@pytest.mark.parametrize(
+    ("styles", "style"),
+    [
+        (None, 1),
+        ("<styleSheet><cellXfs><xf", 1),
+        (cell_styles([0, 14]), 2),
+        (cell_styles([0, 14]), "one"),
+        (cell_styles([0, 14]), "²"),
+        (cell_styles([0, 999]), 1),
+        (cell_styles([0, 164], {164: "y" * 300}), 1),
+    ],
+    ids=["none", "damaged", "past the end", "no number", "a superscript", "an unknown format", "an endless format"],
+)
+def test_without_a_style_to_go_by_a_number_is_read_as_it_is(styles: str | None, style: int | str) -> None:
+    data = xlsx(
+        [("One", f"<row>{styled_cell('A1', '46387', style)}{styled_cell('B1', '19.989999999999998', style)}</row>")],
+        extra={} if styles is None else {"xl/styles.xml": styles},
+    )
+    assert ready(extract(data, XLSX)) == {"Sheet One": "46387\t19.99"}
+
+
+def test_styles_are_read_as_guardedly_as_every_part() -> None:
+    bomb = f'<!DOCTYPE s [<!ENTITY a "aaaa">]><styleSheet xmlns="{S}"><cellXfs/></styleSheet>'
+    data = xlsx([("One", f"<row>{number_cell('A1', '1')}</row>")], extra={"xl/styles.xml": bomb})
+    refused(extract(data, XLSX), FileCode.UNSAFE_XML)
+
+
+def test_more_styles_than_a_workbook_has_are_not_kept_and_the_work_grows_with_the_text() -> None:
+    """T-31: a hundred thousand styles, formats as long as the file, and as many cells as the text's bound allows."""
+    own = {164 + n: "yyyy-mm-dd" for n in range(100_000)} | {10**8: "[" * 1_000_000}
+    styles = cell_styles([0, *([14] * 100_000)], own)
+    rows = "".join(f"<row>{styled_cell('A1', '46387.5', 1)}</row>" for _ in range(200_000))
+    data = xlsx([("One", rows)], extra={"xl/styles.xml": styles})
+    started = time.thread_time()
+
+    result = extract(data, XLSX)
+
+    assert time.thread_time() - started < 15
+    assert result.code is None, result.code
+    assert "".join(text for _, text in result.parts).count("2026-12-31") == 200_000
+
+
+def test_a_style_past_those_that_are_kept_says_nothing() -> None:
+    rows = f"<row>{styled_cell('A1', '46387', 100_000)}</row>"
+    data = xlsx([("One", rows)], extra={"xl/styles.xml": cell_styles([14] * 100_001)})
+    assert ready(extract(data, XLSX)) == {"Sheet One": "46387"}
 
 
 # -- The largest inputs each reader takes ------------------------------------------------------------------------------

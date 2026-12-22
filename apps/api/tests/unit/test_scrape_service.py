@@ -112,6 +112,7 @@ def service(reader: _Reader | None, tx: _Transactions, **limits: int) -> ScrapeS
         RateLimiter(tx, _Clock()),  # type: ignore[arg-type]
         _Clock(),
         pages_per_user_per_minute=limits.get("per_user", 3),
+        pages_per_user_per_day=limits.get("per_user_day", 1_000),
         pages_global_per_day=limits.get("overall", 100),
         max_concurrent_pages=limits.get("concurrent", 2),
     )

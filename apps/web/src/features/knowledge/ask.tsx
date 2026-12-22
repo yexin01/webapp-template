@@ -12,7 +12,7 @@ import { useFocusAfterRender } from "@/ui/use-focus-after-render";
 
 import styles from "./knowledge.module.css";
 import { NotSetUp } from "./not-set-up";
-import { AnswerView, PassageList } from "./results";
+import { AnswerView, PassageList, ranOutOfRoom } from "./results";
 
 /** As the API counts them: code points, once each run of whitespace is one space. */
 const MAX_QUESTION = 1_000;
@@ -34,6 +34,7 @@ function announce(found: Found): string {
   }
   const { found: anything, citations } = found.answer;
   if (!anything) return "Nothing in the knowledge base answers this.";
+  if (ranOutOfRoom(found.answer)) return "No answer was written: the model ran out of room.";
   const count = citations.length;
   return `Answer ready, with ${count} ${count === 1 ? "source" : "sources"}.`;
 }

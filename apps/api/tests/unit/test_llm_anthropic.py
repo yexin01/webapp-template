@@ -3,6 +3,7 @@ LLM-13, LLM-16). ``test_llm_http.py`` holds what every adapter shares."""
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, ClassVar
 
@@ -95,7 +96,54 @@ def test_the_request() -> None:
             {"name": "time", "description": "The time.", "input_schema": {"type": "object"}},
         ],
         "tool_choice": {"type": "auto"},
+        "cache_control": {"type": "ephemeral"},
     }
+
+
+@pytest.mark.parametrize(
+    ("request_of", "cached"),
+    [
+        (ChatRequest(CONVERSATION, tools=TOOLS), True),
+        (ChatRequest((Message.user("x"),), tools=TOOLS, tool_choice=ToolChoice.REQUIRED), True),
+        (ChatRequest((Message.user("x"),), system="S."), False),
+        (ChatRequest(CONVERSATION, tools=TOOLS, tool_choice=ToolChoice.NONE), False),
+    ],
+    ids=["a step of a loop", "a forced tool", "no tools", "the last step of a loop"],
+)
+def test_what_is_written_to_the_cache_is_what_a_next_step_reads(request_of: ChatRequest, cached: bool) -> None:
+    """Writing to the cache costs a quarter more than the input it is. A loop of tools sends everything again at
+    each step, so it asks for it; a request with no tool to call, the last step of a loop among them (whose change of
+    ``tool_choice`` reads none of the messages back), would pay for what nobody reads."""
+    _result, [sent] = answered(request_of)
+    assert ("cache_control" in sent.json()) is cached
+    if cached:
+        assert sent.json()["cache_control"] == {"type": "ephemeral"}
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "cache_control: Extra inputs are not permitted",
+        "Malformed input request: extraneous key [cache_control] is not permitted, please reformat your input.",
+    ],
+    ids=["a server's validation", "as Bedrock has said it"],
+)
+def test_an_endpoint_that_refuses_to_cache_is_asked_without_from_then_on(
+    said: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Amazon Bedrock's runtime answers ``400`` to the field, and LLM_BASE_URL may lead to such an endpoint."""
+    refused = Reply(status=400, body={"type": "error", "error": {"type": "invalid_request_error", "message": said}})
+    request = ChatRequest((Message.user("x"),), tools=TOOLS)
+    with provider_stub(refused, ANTHROPIC.reply(Answer(text="Hi."), stream=False)) as stub:
+        model = ANTHROPIC.model(stub.url)
+        with caplog.at_level(logging.WARNING, logger="app.modules.llm"):
+            assert model.complete(request).text == "Hi."
+        model.complete(request)
+    first, second, third = stub.bodies
+    assert second == {key: value for key, value in first.items() if key != "cache_control"}
+    assert third == second  # remembered
+    [record] = [r for r in caplog.records if r.getMessage() == "llm_parameter_dropped"]
+    assert record.__dict__["parameter"] == "cache_control"
 
 
 @pytest.mark.parametrize(("choice", "sent_as"), [(ToolChoice.NONE, "none"), (ToolChoice.REQUIRED, "any")])
@@ -356,6 +404,13 @@ class TestWhatComesBack:
             ChatRequest((Message.user("x"),)), answer_with([{"type": "text", "text": "a"}], "end_turn", usage)
         )
         assert result.usage == Usage(23, 3, 11)
+
+    def test_what_the_cache_read_and_wrote_is_counted_in_a_stream_too(self) -> None:
+        answer = Answer(text="Hi.", input_tokens=30, cached_tokens=11, output_tokens=3)
+        events = ANTHROPIC.events(answer)
+        events[0] = events[0].replace(b'"cache_creation_input_tokens": 0', b'"cache_creation_input_tokens": 7')
+        result, _ = answered(ChatRequest((Message.user("x"),), tools=TOOLS), Reply(chunks=events), stream=True)
+        assert result.usage == Usage(37, 3, 11)
 
     @pytest.mark.parametrize(
         ("stop", "reason"),
