@@ -27,7 +27,7 @@ from app.modules.files.api import FileCode, FileFailed
 from app.modules.files.domain import Extraction, FileStatus
 from app.modules.files.service import FileService
 from app.modules.identity.domain import ExternalMembership
-from app.modules.llm.domain import Caller, ContextTooLongError, Usage
+from app.modules.llm.domain import BusyError, Caller, ContextTooLongError, Usage
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import Document, DocumentAdded, DocumentCode, PassagesStored
 from app.modules.rag.service import ingestion
@@ -261,15 +261,19 @@ def test_a_cut_delivered_again_while_the_vectors_are_missing_starts_no_second_ch
 
 
 @pytest.mark.parametrize(
-    ("error", "logged"),
+    ("error", "logged", "noted"),
     [
-        (DependencyUnavailableError("the provider is down"), logging.WARNING),
-        (RuntimeError("a bug"), logging.ERROR),
+        (DependencyUnavailableError("the provider is down"), logging.WARNING, "embedding_failed"),
+        (RuntimeError("a bug"), logging.ERROR, None),
     ],
     ids=["down", "bug"],
 )
 def test_a_step_that_fails_goes_on_where_it_stopped(
-    make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture, error: Exception, logged: int
+    make_harness: Callable[..., Harness],
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    logged: int,
+    noted: str | None,
 ) -> None:
     embedder = Embedder()
     embedder.failures = {3: error}  # after the first event's two batches
@@ -280,7 +284,7 @@ def test_a_step_that_fails_goes_on_where_it_stopped(
 
     stopped = document(h, "user_alice", document_id)
     total = stopped["passage_count"]
-    assert (stopped["status"], stopped["code"], stopped["embedded_count"]) == ("processing", None, 4)
+    assert (stopped["status"], stopped["code"], stopped["embedded_count"]) == ("processing", noted, 4)
     assert vectors(h, document_id) == (4, total)
     assert found(h, "user_alice", "item1") == []  # searched only once complete
     name = "outbox_handler_retry" if logged == logging.WARNING else "outbox_handler_failed"
@@ -350,16 +354,64 @@ def test_a_providers_used_up_quota_is_waited_out_too(make_harness: Callable[...,
     assert document(h, "user_alice", document_id)["status"] == "ready"
 
 
-def test_a_document_that_moves_again_no_longer_says_it_waits(make_harness: Callable[..., Harness]) -> None:
+@pytest.mark.parametrize(
+    ("first", "noted"),
+    [
+        (BudgetExceededError(3600), "budget_exceeded"),
+        (DependencyUnavailableError("down"), "embedding_failed"),
+        (BusyError(), "embedding_failed"),
+    ],
+    ids=["budget", "down", "busy"],
+)
+def test_a_document_that_moves_again_no_longer_says_it_waits(
+    make_harness: Callable[..., Harness], first: Exception, noted: str
+) -> None:
     embedder = Embedder()
-    embedder.failures = {1: BudgetExceededError(3600), 3: DependencyUnavailableError("down")}
+    embedder.failures = {1: first, 3: RuntimeError("a bug stops it halfway")}
     h = make_harness(embedding_model=embedder)
     document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    assert document(h, "user_alice", document_id)["code"] == noted
 
     drain(h)  # one request is answered, the next fails
 
     waiting = document(h, "user_alice", document_id)
     assert (waiting["status"], waiting["code"]) == ("processing", None)
+    assert vectors(h, document_id)[0] == 2  # it moved: that is what took the line away
+
+
+def test_a_busy_provider_costs_a_document_no_attempt(make_harness: Callable[..., Harness]) -> None:
+    """A 429 after the adapter's own retries did nothing: the step is put off, as for a place, even at what would be
+    the last attempt, and the document says whom it waits for."""
+    embedder = Embedder()
+    embedder.failures = {1: DependencyUnavailableError("down"), **{n: BusyError() for n in range(2, 12)}}
+    h = make_harness(embedding_model=embedder, settings_overrides={"outbox_max_attempts": 2})
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    for _ in range(10):
+        drain(h)
+
+    waiting = document(h, "user_alice", document_id)
+    assert (waiting["status"], waiting["code"]) == ("processing", "embedding_failed")
+    assert events(h, "rag.passages_stored") == [("pending", 1)]  # the one the provider did not answer
+    assert len(embedder.batches) == 11
+
+    drain(h)
+
+    assert document(h, "user_alice", document_id)["status"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("asked", "waited"),
+    [(None, 60), (5.0, 60), (90.5, 91), (600.0, 600), (float("inf"), 86_400)],
+    ids=["did not say", "less than a minute", "not a whole second", "ten minutes", "for ever"],
+)
+def test_a_busy_provider_is_left_alone_for_a_minute_or_as_long_as_it_asked(
+    make_harness: Callable[..., Harness], asked: float | None, waited: int
+) -> None:
+    embedder = Embedder()
+    embedder.failures = {1: BusyError(retry_after_seconds=asked)}
+    h = make_harness(embedding_model=embedder)
+    added(add_text(h, "user_alice", "Long", TEXT))
+    assert due_in(h, "rag.passages_stored") == timedelta(seconds=waited)
 
 
 @pytest.mark.parametrize(
@@ -444,6 +496,12 @@ def test_a_text_the_model_will_not_take_fails_the_document_at_once(
 def spend(h: Harness, user: str, tokens: int) -> None:
     """The user's tokens of today, used by another feature and counted as any call is (LLM-15)."""
     h.container.llm.usage.record(Caller.of(h.context(user), "chat"), "mock", "mock-model", Usage(tokens, 0))
+
+
+def day_total(harness: Harness) -> int:
+    """The tokens everyone used, whoever they are counted to."""
+    [(total,)] = superuser_query(harness.database_url, "SELECT coalesce(sum(tokens), 0)::int FROM app.llm_usage_days")
+    return total
 
 
 def usage(harness: Harness) -> list[tuple[str, str | None, str, int]]:
@@ -600,7 +658,7 @@ def test_a_document_nothing_has_moved_for_days_is_failed_so_that_it_can_be_tried
     assert run_job(h) == {"reindexed": 0, "failed": 1}
 
     failed = document(h, "user_alice", document_id)
-    assert (failed["status"], failed["code"]) == ("failed", "processing_failed")
+    assert (failed["status"], failed["code"]) == ("failed", "embedding_failed")  # what it last waited for
     drain(h)  # the event still on its way is left alone
     assert document(h, "user_alice", document_id)["status"] == "failed"
 
@@ -646,18 +704,190 @@ def test_a_document_put_off_for_a_place_all_the_time_is_still_given_up_after_thr
     assert embedder.embedded_passages() == []
 
 
-def test_the_job_leaves_what_nobody_can_be_charged_for(make_harness: Callable[..., Harness]) -> None:
-    old = Embedder()
-    h = make_harness(settings_overrides=JOBS, embedding_model=old)
-    document_id = added(add_text(h, "user_alice", "Handbook", "Refunds are paid within fourteen days."))
-    superuser_query(h.database_url, "UPDATE app.rag_documents SET created_by = NULL, requested_by = NULL")
+def test_a_document_that_only_waits_for_a_busy_provider_is_still_given_up_after_three_days(
+    make_harness: Callable[..., Harness],
+) -> None:
+    embedder = Embedder()
+    embedder.failures = {n: BusyError() for n in (1, 2)}
+    h = make_harness(embedding_model=embedder, settings_overrides=JOBS)
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
+    drain(h)  # put off once more, which is no progress
+    assert run_job(h) == {"reindexed": 0, "failed": 1}
+
+    failed = document(h, "user_alice", document_id)
+    assert (failed["status"], failed["code"]) == ("failed", "embedding_failed")
+    drain(h)  # the event still on its way finds its step gone
+    assert len(embedder.batches) == 2
+    assert events(h, "rag.passages_stored") == [("processed", 1)]  # of all those rounds, one counted
+
+
+def test_a_new_model_reaches_a_document_whose_adder_has_no_account_any_more(
+    make_harness: Callable[..., Harness],
+) -> None:
+    h = make_harness(settings_overrides=JOBS, embedding_model=Embedder())
+    two_of_acme(h)
+    document_id = added(add_text(h, "user_bob", "Ours", "Refunds are paid within fourteen days.", org=ACME))
+    superuser_query(h.database_url, "DELETE FROM app.users WHERE clerk_user_id = 'user_bob'")
 
     new = Embedder("mock-embedding-2")
     h = make_harness(settings_overrides=JOBS, embedding_model=new)
+    two_of_acme(h)
+
+    assert run_job(h) == {"reindexed": 1, "failed": 0}
+    drain(h)
+    assert document(h, "user_alice", document_id, org=ACME)["status"] == "ready"
+    assert len(new.embedded_passages()) == 1
+    assert usage(h) == []  # Bob's counts went with Bob, and the job's work is nobody's own
+
+
+def test_the_job_counts_its_work_to_everyones_day_and_to_nobodys_own(make_harness: Callable[..., Harness]) -> None:
+    """Whoever added a document may have left the organization since: its new vectors are not their spending."""
+    budget = {**JOBS, "llm_tokens_per_user_per_day": 1_000}
+    h = make_harness(settings_overrides=budget, embedding_model=Embedder())
+    two_of_acme(h)
+    document_id = added(add_text(h, "user_bob", "Ours", "Refunds are paid within fourteen days.", org=ACME))
+    superuser_query(
+        h.database_url,
+        "DELETE FROM app.organization_memberships m USING app.users u WHERE u.id = m.user_id AND u.clerk_user_id = %s",
+        ("user_bob",),
+    )
+    spend(h, "user_bob", 1_000)  # nothing is left of Bob's own day
+    counted, everyones = usage(h), day_total(h)
+
+    new = Embedder("mock-embedding-2")
+    h = make_harness(settings_overrides=budget, embedding_model=new)
+    two_of_acme(h)
+    assert run_job(h) == {"reindexed": 1, "failed": 0}
+    drain(h)
+
+    assert document(h, "user_alice", document_id, org=ACME)["status"] == "ready"
+    assert usage(h) == counted
+    assert day_total(h) > everyones
+
+
+def test_a_document_embedded_again_for_another_model_is_sent_as_it_was(
+    make_harness: Callable[..., Harness],
+) -> None:
+    old = Embedder()
+    h = make_harness(settings_overrides=JOBS, embedding_model=old)
+    added(add_text(h, "user_alice", "Handbook", f"## Leave\n\n{TEXT}"))
+
+    new = Embedder("mock-embedding-2")
+    h = make_harness(settings_overrides=JOBS, embedding_model=new)
+    assert run_job(h) == {"reindexed": 1, "failed": 0}
+    drain(h)
+
+    assert len(new.embedded_passages()) >= 10
+    assert new.embedded_passages() == old.embedded_passages()
+    assert all(text.startswith("Handbook (Leave)\n\n") for text in new.embedded_passages())
+
+
+# -- A person or an organization that is marked deleted -------------------------------------------------------------
+
+DIARY = "The surgery is on Monday."
+PLAN = "Acme opens a second office."
+
+
+def mark_person(h: Harness, user: str) -> None:
+    """The mark Clerk's ``user.deleted`` leaves (identity)."""
+    superuser_query(h.database_url, "UPDATE app.users SET deleted_at = now() WHERE clerk_user_id = %s", (user,))
+
+
+def mark_organization(h: Harness, org: str) -> None:
+    """The mark Clerk's ``organization.deleted`` leaves (identity)."""
+    superuser_query(h.database_url, "UPDATE app.organizations SET deleted_at = now() WHERE clerk_org_id = %s", (org,))
+
+
+def test_a_new_model_is_sent_nothing_of_a_deleted_person_or_organization(
+    make_harness: Callable[..., Harness],
+) -> None:
+    h = make_harness(settings_overrides=JOBS, embedding_model=Embedder())
+    two_of_acme(h)
+    added(add_text(h, "user_carol", "Diary", DIARY))
+    added(add_text(h, "user_bob", "Plan", PLAN, org=ACME))
+    added(add_text(h, "user_bob", "Handbook", "Refunds are paid."))
+    mark_person(h, "user_carol")
+    mark_organization(h, ACME)
+
+    new = Embedder("mock-embedding-2")
+    h = make_harness(settings_overrides=JOBS, embedding_model=new)
+    assert run_job(h) == {"reindexed": 1, "failed": 0}
+    drain(h)
+
+    assert new.embedded_passages() == ["Handbook\n\nRefunds are paid."]
+    assert superuser_query(
+        h.database_url, "SELECT title, status, embedding_model FROM app.rag_documents ORDER BY title"
+    ) == [
+        ("Diary", "ready", "mock/mock-embedding"),
+        ("Handbook", "ready", "mock/mock-embedding-2"),
+        ("Plan", "ready", "mock/mock-embedding"),
+    ]
+
+
+def test_an_owner_deleted_as_the_job_lists_their_documents_keeps_the_vectors(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = make_harness(settings_overrides=JOBS, embedding_model=Embedder())
+    document_id = added(add_text(h, "user_carol", "Diary", DIARY))
+    new = Embedder("mock-embedding-2")
+    h = make_harness(settings_overrides=JOBS, embedding_model=new)
+    listing = PgKnowledgeRepository.of_other_models
+
+    def listed_then_marked(repository: PgKnowledgeRepository, model: str, limit: int) -> list[UUID]:
+        found_now = listing(repository, model, limit)
+        mark_person(h, "user_carol")
+        return found_now
+
+    monkeypatch.setattr(PgKnowledgeRepository, "of_other_models", listed_then_marked)
 
     assert run_job(h) == {"reindexed": 0, "failed": 0}
-    assert vectors(h, document_id) == (1, 1)  # the old vectors stay: whoever asks again can pay for new ones
-    assert new.embedded_passages() == []
+    assert vectors(h, document_id) == (1, 1)
+
+
+def test_what_an_outage_left_is_not_sent_once_its_owner_is_deleted(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    embedder.failures = {1: DependencyUnavailableError("down"), 2: DependencyUnavailableError("down")}
+    h = make_harness(settings_overrides=JOBS, embedding_model=embedder)
+    two_of_acme(h)
+    added(add_text(h, "user_carol", "Diary", DIARY))
+    added(add_text(h, "user_bob", "Plan", PLAN, org=ACME))
+    mark_person(h, "user_carol")
+    mark_organization(h, ACME)
+
+    drain(h)
+    drain(h)
+
+    assert len(embedder.batches) == 2  # the two attempts from before the marks, and none since
+    superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
+    assert run_job(h) == {"reindexed": 0, "failed": 2}  # the job still ends what is left, after its days
+
+
+def test_a_file_read_after_its_owner_was_deleted_is_not_sent(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder, file_extractor=Extractor(failures=1))
+    two_of_acme(h)
+    file_id = upload(h, "user_bob", "plan.txt", PLAN.encode(), org=ACME)  # not read yet: tried again later
+    added(add_file(h, "user_bob", file_id, org=ACME))
+    mark_organization(h, ACME)
+
+    drain(h)
+    drain(h)
+
+    assert superuser_query(h.database_url, "SELECT status FROM app.files") == [("ready",)]
+    assert superuser_query(h.database_url, "SELECT status, chunk_count FROM app.rag_documents") == [("waiting", None)]
+    assert embedder.batches == []
+
+
+def test_no_further_batch_is_sent_once_the_owner_is_deleted(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder)
+    embedder.during = lambda _: mark_person(h, "user_carol")
+
+    added(add_text(h, "user_carol", "Long", TEXT))
+    drain(h)
+
+    assert len(embedder.batches) == 1  # the request that was under way
 
 
 def stalled_waiting_file(h: Harness) -> str:

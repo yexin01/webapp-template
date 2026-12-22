@@ -37,6 +37,7 @@ from app.modules.llm.adapters.http import (
 )
 from app.modules.llm.api import Caller, LanguageModelService
 from app.modules.llm.domain import (
+    BusyError,
     ChatRequest,
     Completed,
     ContextTooLongError,
@@ -165,6 +166,12 @@ class TestRetries:
         assert isinstance(outcome, DependencyUnavailableError)
         assert "busy" in outcome.public_message
         assert (len(waits), sent) == (2, 3)
+
+    def test_a_chat_call_that_stays_busy_says_for_how_long_too(self) -> None:
+        outcome, _, _ = sleeps_of(Reply(status=429, body={}, headers={"Retry-After": "600"}))
+        assert isinstance(outcome, BusyError)
+        assert outcome.retry_after_seconds == 600.0
+        assert (outcome.status, outcome.code) == (503, "DEPENDENCY_UNAVAILABLE")  # what a caller saw before
 
     def test_the_providers_retry_after_is_waited_as_given(self) -> None:
         limited = Reply(status=429, body={}, headers={"Retry-After": "3"})

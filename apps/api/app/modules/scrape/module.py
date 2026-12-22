@@ -45,6 +45,7 @@ def build_scrape(
         kernel.rate_limiter,
         kernel.clock,
         pages_per_user_per_minute=settings.scrape_pages_per_user_per_minute,
+        pages_per_user_per_day=settings.scrape_pages_per_user_per_day,
         pages_global_per_day=settings.scrape_pages_global_per_day,
         max_concurrent_pages=settings.scrape_max_concurrent_pages,
     )

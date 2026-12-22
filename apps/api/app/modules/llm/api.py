@@ -1,6 +1,7 @@
 """What other modules may use of the LLM integration: generation, embeddings, and the vocabulary of both (ADR-0003)."""
 
 from app.modules.llm.domain import (
+    BusyError,
     Caller,
     ChatEvent,
     ChatRequest,
@@ -22,6 +23,7 @@ from app.modules.llm.domain import (
 from app.modules.llm.service import EmbeddingService, LanguageModelService
 
 __all__ = [
+    "BusyError",
     "Caller",
     "ChatEvent",
     "ChatRequest",

@@ -2,8 +2,8 @@
 
 ``MockChatModel`` answers so that a feature built on the model can be used and tested end to end on the first run: it
 calls a tool the user's words name, reports what a tool returned, fills in an output schema, and otherwise says what
-it was asked: of a long text the last paragraph, and where the system prompt shows a citation as ``[1]`` its answer
-cites ``[1]``, so that a page built on citations shows one without a key.
+it was asked: of a text of several paragraphs the last one, and where the system prompt shows a citation as ``[1]`` its
+answer cites ``[1]``, so that a page built on citations shows one without a key.
 
 ``MockEmbeddingModel`` puts texts that share words near each other, so that a search over its vectors finds what a
 reader would expect.
@@ -106,10 +106,10 @@ class MockChatModel:
             call = _tool_call(asked, request.tools, required=request.tool_choice is ToolChoice.REQUIRED)
             if call is not None:
                 return Message(Role.ASSISTANT, (call,))
-        quoted = asked
-        if len(asked) > _QUOTE:  # a long text mostly ends with its question, after what the question is about
-            paragraph = _BLANK_LINES.split(asked.strip())[-1]
-            quoted = paragraph if len(paragraph) <= _QUOTE else paragraph[:_QUOTE] + "…"
+        # A prompt built of parts ends with its question, after what the question is about, which may be marks and text
+        # that nobody typed: only that end is said back.
+        paragraph = _BLANK_LINES.split(asked.strip())[-1]
+        quoted = paragraph if len(paragraph) <= _QUOTE else paragraph[:_QUOTE] + "…"
         cited = " [1]" if "[1]" in (request.system or "") else ""  # a prompt that shows a citation asks for them
         said = f"You wrote: {quoted}{cited}"
         return _said(f"This is the mock model: LLM_MODE is mock, so no provider was called. {said}")

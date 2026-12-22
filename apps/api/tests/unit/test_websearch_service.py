@@ -65,6 +65,7 @@ def service(engine: Engine | None, limiter: Limiter | None = None, places: int =
         engine,
         limiter or Limiter(),  # type: ignore[arg-type]
         searches_per_user_per_minute=3,
+        searches_per_user_per_day=4,
         searches_global_per_day=5,
         max_concurrent_searches=places,
     )
@@ -75,14 +76,23 @@ def test_the_users_limit_and_the_days_budget_come_before_the_provider() -> None:
     limiter = Limiter()
     found = service(Engine(), limiter).search(context(), WebSearch(query="x", count=2))
     assert [r.url for r in found] == ["https://a.test/1", "https://a.test/2"]
-    assert limiter.hits == [(f"websearch:user:{USER}", 3, 60), ("websearch:global", 5, 86_400)]
+    assert limiter.hits == [
+        (f"websearch:user:{USER}", 3, 60),
+        (f"websearch:user-day:{USER}", 4, 86_400),
+        ("websearch:global", 5, 86_400),
+    ]
 
 
 @pytest.mark.parametrize(
-    ("used_up", "error"), [("websearch:user", RateLimitedError), ("websearch:global", BudgetExceededError)]
+    ("used_up", "error"),
+    [
+        ("websearch:user", RateLimitedError),
+        ("websearch:user-day", BudgetExceededError),
+        ("websearch:global", BudgetExceededError),
+    ],
 )
 def test_past_a_limit_nothing_is_called(used_up: str, error: type[RateLimitedError]) -> None:
-    """WEB-03: the user's limit is the user's (429 RATE_LIMITED), the day's is everyone's (BUDGET_EXCEEDED)."""
+    """WEB-03: past the minute it is RATE_LIMITED; past a day, their own or everyone's, BUDGET_EXCEEDED."""
     engine = Engine()
     with pytest.raises(error) as raised:
         service(engine, Limiter(used_up)).search(context(), WebSearch(query="x"))
@@ -98,6 +108,14 @@ def test_a_user_past_their_limit_spends_none_of_the_days() -> None:
     assert [bucket.split(":")[1] for bucket, *_ in limiter.hits] == ["user"]
 
 
+def test_a_user_past_their_day_spends_none_of_everyones() -> None:
+    """WEB-03."""
+    limiter = Limiter("websearch:user-day")
+    with pytest.raises(BudgetExceededError):
+        service(Engine(), limiter).search(context(), WebSearch(query="x"))
+    assert [bucket.split(":")[1] for bucket, *_ in limiter.hits] == ["user", "user-day"]
+
+
 def test_a_call_in_flight_takes_a_place_and_a_taken_place_uses_no_quota() -> None:
     """WEB-03: at most WEBSEARCH_MAX_CONCURRENT_SEARCHES calls at once, whoever makes them."""
     limiter = Limiter()
@@ -111,7 +129,7 @@ def test_a_call_in_flight_takes_a_place_and_a_taken_place_uses_no_quota() -> Non
 
     assert searching.search(context(), WebSearch(query="x"))
     assert [r.retry_after_seconds for r in refused] == [1]
-    assert len(limiter.hits) == 2  # the first search's own
+    assert len(limiter.hits) == 3  # the first search's own
 
 
 @pytest.mark.parametrize(
@@ -125,7 +143,7 @@ def test_a_search_the_provider_refused_counted_and_gives_its_place_back(failure:
     for _ in range(2):
         with pytest.raises(type(failure)):
             searching.search(context(), WebSearch(query="x"))
-    assert (len(engine.searches), len(limiter.hits)) == (2, 4)
+    assert (len(engine.searches), len(limiter.hits)) == (2, 6)
 
 
 def test_the_permission_comes_first(monkeypatch: pytest.MonkeyPatch) -> None:

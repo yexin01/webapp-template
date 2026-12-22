@@ -165,6 +165,11 @@ def test_the_instructions_say_that_passages_are_data_and_how_to_cite() -> None:
     assert "[1]" in told
 
 
+def test_the_model_is_told_that_its_answer_is_shown_as_plain_text() -> None:
+    """The page shows an answer as it is, so bold and headings would appear as the characters that write them."""
+    assert "no Markdown" in answer_instructions("b0")
+
+
 @pytest.mark.parametrize(
     "answer",
     [

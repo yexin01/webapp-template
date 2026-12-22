@@ -7,7 +7,7 @@ import re
 from html.parser import HTMLParser
 
 from app.modules.files.adapters.extraction.common import Parts, UnreadableError
-from app.modules.files.domain import FileCode
+from app.modules.files.domain import NO_PLACE_LABEL, FileCode
 
 _MARKS = (  # UTF-32 before UTF-16: its mark begins with UTF-16's
     (codecs.BOM_UTF32_LE, "utf-32"),
@@ -79,9 +79,9 @@ def read_text(data: bytes, declared_type: str, parts: Parts) -> str:
         reader = _Html()
         reader.feed(text)
         reader.close()
-        parts.add("Document", "\n".join(reader.lines))
+        parts.add(NO_PLACE_LABEL, "\n".join(reader.lines))
         return "text/html"
-    parts.add("Document", text)
+    parts.add(NO_PLACE_LABEL, text)
     return _FLAVOURS.get(declared_type, "text/plain")
 
 

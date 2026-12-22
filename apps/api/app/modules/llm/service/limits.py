@@ -66,7 +66,7 @@ class CallLimits:
         is safe to call more than once; raises ``RateLimitedError``, or ``BudgetExceededError``."""
         release = self._places.take()
         try:
-            if self._rate_limiter is not None and self._per_minute is not None:
+            if self._rate_limiter is not None and self._per_minute is not None and caller.user_id is not None:
                 self._rate_limiter.hit(f"llm:calls:{caller.user_id}", self._per_minute, 60)
             if self._budgets is not None:  # the day's tokens (LLM-15): last, just before the provider
                 self._budgets(caller)

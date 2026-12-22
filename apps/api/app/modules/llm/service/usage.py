@@ -84,7 +84,7 @@ class UsageMeter:
             mine, everyones = t.repo.tokens(today, caller.user_id)
         if everyones >= self._overall:
             scope, whose = "global", "The language model's allowance for everyone is used up today."
-        elif mine >= self._per_user:
+        elif caller.user_id is not None and mine >= self._per_user:
             scope, whose = "user", "Today's allowance of the language model is used up."
         else:
             return

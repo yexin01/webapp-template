@@ -8,20 +8,24 @@ one finds is left alone, and so is a document that has been deleted.
 
 A document that ends, ready or failed, records an event of its own in that transaction (NTF-02), which its notice is
 sent from. A round that is put off ends nothing, and records none. A document waiting for a file that cannot be read
-ends as soon as that is known."""
+ends as soon as that is known.
+
+A person or an organization that is marked deleted can read their documents no more, and no step is given one of them:
+nothing of it is sent to a provider. The job ends what waited, after its days."""
 
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from uuid import UUID
 
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, NotConfiguredError, RateLimitedError
-from app.kernel.events import Delivered, PutOffError, RetryLaterError
+from app.kernel.events import PUT_OFF_LONGEST, Delivered, PutOffError, RetryLaterError
 from app.kernel.ports import Clock, Transactions, Tx
-from app.modules.files.api import FileFailed, FileReady, FileService
-from app.modules.llm.api import Caller, ContextTooLongError, EmbeddingService
+from app.modules.files.api import FileFailed, FileReady, FileService, names_no_place
+from app.modules.llm.api import BusyError, Caller, ContextTooLongError, EmbeddingService
 from app.modules.rag.domain import (
     MAX_CHUNKS,
     Document,
@@ -33,9 +37,10 @@ from app.modules.rag.domain import (
     DocumentStatus,
     PassagesStored,
     content_hash,
+    embedded_text,
     split_into_passages,
 )
-from app.modules.rag.ports import KnowledgeRepository
+from app.modules.rag.ports import KnowledgeRepository, Stored
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +50,7 @@ BATCHES_PER_STEP = 4  # per event, so that no handler runs for long
 # Without a place, not before this: hundreds of waiting documents then come round less often than one lap through them
 # takes, so other slow events get their turn.
 _PLACE_WAIT_SECONDS = 10
+_BUSY_WAIT_SECONDS = 60  # a provider that says it is busy is not asked again sooner, and later if it named a time
 # No request is made after this long. The pass after a response may start the handler 60 s after it, and a request is
 # waited for up to LLM_ANSWER_TIMEOUT_SECONDS (120 s by default): together within the 300 s a function has (ARCH-15).
 _RUN_TIME = timedelta(seconds=40)
@@ -77,12 +83,10 @@ class Ingestion:
         passages are stored already (tried again) goes straight on to the vectors it lacks."""
         event = delivered.event
         with self._tx.as_system() as t:
-            found = t.repo.load(event.document_id)
+            found = self._stored(t, event.document_id, event.step, _CUTTABLE)
             if found is None:
-                return  # deleted
-            document, source_text = found
-            if document.step != event.step or document.status not in _CUTTABLE:
                 return
+            document, source_text, _ = found
             if document.chunk_count is not None:
                 t.record(PassagesStored(document_id=document.id, step=t.repo.advance(document.id)))
                 return
@@ -107,7 +111,8 @@ class Ingestion:
                 logger.error("rag_file_of_another_owner", extra={"document_id": str(document.id)})
                 self._fail(document.id, document.step, DocumentCode.PROCESSING_FAILED)
                 return
-            parts = [(part.label, part.text) for part in text.parts]
+            # A label that names no place counts as none: a passage then has the heading it stands under.
+            parts = [("" if names_no_place(part.label) else part.label, part.text) for part in text.parts]
         else:
             parts = [("", source_text or "")]
         model = self._embeddings.model
@@ -156,12 +161,13 @@ class Ingestion:
                 t.record(PassagesStored(document_id=document_id, step=restarted, reindex=reindex))
                 return
             batch = t.repo.pending(document_id, EMBED_BATCH)
-        user_id = document.requested_by or document.created_by
-        if batch and user_id is None:
+        # The job's work is the application's own, counted to nobody: whoever added the document may have left its
+        # organization since, or may have no account any more.
+        user_id = None if reindex else document.requested_by or document.created_by
+        if batch and user_id is None and not reindex:
             self._fail(document_id, step, DocumentCode.PROCESSING_FAILED)  # nobody to count it to: try it again
             return
-        parts = () if user_id is None else self._vectors(Caller(user_id, document.org_id, FEATURE), document_id, batch)
-        for part in parts:
+        for part in self._vectors(Caller(user_id, document.org_id, FEATURE), document, batch):
             with self._tx.as_system() as t:
                 if (current := self._current(t, document_id, step, _EMBEDDABLE)) is None:
                     return  # deleted, failed or tried again while the provider was called: ask it for nothing more
@@ -184,20 +190,21 @@ class Ingestion:
         t.record(PassagesStored(document_id=document_id, step=t.repo.advance(document_id), reindex=reindex))
 
     def _vectors(
-        self, caller: Caller, document_id: UUID, batch: list[tuple[int, str]]
+        self, caller: Caller, document: Document, batch: list[tuple[int, str, str]]
     ) -> Iterator[list[tuple[int, tuple[float, ...]]]]:
         """The vectors of passages that have none, with their positions, one request to the provider at a time: for
-        ``batch`` and as many batches after it as a run takes. The provider is called outside any transaction, and only
-        when the next part is asked for."""
+        ``batch`` and as many batches after it as a run takes. Each passage is sent under the line of what it is about.
+        The provider is called outside any transaction, and only when the next part is asked for."""
         for number in range(1, BATCHES_PER_STEP + 1):
             done = 0
-            for vectors in self._embeddings.embed_in_batches(caller, [text for _, text in batch]):
+            texts = [embedded_text(document.title, label, text) for _, label, text in batch]
+            for vectors in self._embeddings.embed_in_batches(caller, texts):
                 here = batch[done : done + len(vectors)]
                 done += len(vectors)
-                yield [(position, vector) for (position, _), vector in zip(here, vectors, strict=True)]
+                yield [(position, vector) for (position, _, _), vector in zip(here, vectors, strict=True)]
             if number < BATCHES_PER_STEP:
                 with self._tx.as_system() as t:
-                    batch = t.repo.pending(document_id, EMBED_BATCH)
+                    batch = t.repo.pending(document.id, EMBED_BATCH)
                 if not batch:
                     return
 
@@ -219,8 +226,8 @@ class Ingestion:
 
     def reindex(self) -> dict[str, int]:
         """Embed again the documents whose vectors another model made, and fail those that have waited or been
-        processed for days without progress, so that they can be tried again. A document whose cost nobody can be
-        charged is left as it is."""
+        processed for days without progress, so that they can be tried again. The new vectors count to everyone's day
+        alone; the documents of a deleted person or organization keep the old ones."""
         counts = {"reindexed": 0, "failed": 0}
         if (model := self._embeddings.model) is not None:
             with self._tx.as_system() as t:
@@ -230,8 +237,9 @@ class Ingestion:
                     found = t.repo.load(document_id)
                     if (
                         found is None
-                        or found[0].status is not DocumentStatus.READY
-                        or found[0].embedding_model == model
+                        or found.owner_deleted
+                        or found.document.status is not DocumentStatus.READY
+                        or found.document.embedding_model == model
                     ):
                         continue
                     restarted = t.repo.restart_vectors(document_id, model)
@@ -273,10 +281,12 @@ class Ingestion:
     ) -> None:
         """Run one step of the chain. No place free among the calls of the models, or a budget used up, means that
         nothing was asked: the event is put off until the error says, for a place at least ``_PLACE_WAIT_SECONDS``, and
-        costs no attempt. What another system did not do (the provider is down) is retried with the outbox's backoff and
-        reported as a warning; a missing model or a refused key ends the chain at once, as does a text the model will
-        not take, since it would be refused again; any other failure is an error that the outbox retries. The last
-        attempt ends the chain, and the document says why and can be tried again."""
+        costs no attempt. So does a provider that says it is busy (a ``429``), which did nothing: at least
+        ``_BUSY_WAIT_SECONDS``, or as long as it asked. What another system did not do otherwise (the provider is down)
+        is retried with the outbox's backoff and reported as a warning; a missing model or a refused key ends the chain
+        at once, as does a text the model will not take, since it would be refused again; any other failure is an error
+        that the outbox retries. The last attempt ends the chain, and the document says why and can be tried again.
+        Until then it says whom it waits for, a budget or the provider."""
         last = delivered.attempts >= self._max_attempts
         try:
             work()
@@ -287,10 +297,16 @@ class Ingestion:
             else:  # no place: a person is told a second, a step in the background waits longer
                 seconds = max(seconds, _PLACE_WAIT_SECONDS)
             raise PutOffError("no place or budget", until=self._after(seconds)) from error
+        except BusyError as error:
+            self._note(document_id, step, DocumentCode.EMBEDDING_FAILED)
+            asked = max(error.retry_after_seconds or 0.0, _BUSY_WAIT_SECONDS)
+            seconds = math.ceil(min(asked, PUT_OFF_LONGEST.total_seconds()))  # a provider may name any number
+            raise PutOffError("the embedding provider is busy", until=self._after(seconds)) from error
         except DependencyUnavailableError as error:
             if last:
                 self._fail(document_id, step, DocumentCode.EMBEDDING_FAILED)
                 return
+            self._note(document_id, step, DocumentCode.EMBEDDING_FAILED)
             raise RetryLaterError("the embedding provider did not answer") from error
         except ContextTooLongError as error:  # over LLM_MAX_INPUT_CHARACTERS, or the provider's own limit
             logger.warning(
@@ -317,11 +333,21 @@ class Ingestion:
     def _current(
         self, t: Tx[KnowledgeRepository], document_id: UUID, step: int, statuses: frozenset[DocumentStatus]
     ) -> Document | None:
-        """The document, locked, when the event that brought the handler here is still its current one."""
+        """The document of ``_stored``, when there is one."""
+        found = self._stored(t, document_id, step, statuses)
+        return None if found is None else found.document
+
+    def _stored(
+        self, t: Tx[KnowledgeRepository], document_id: UUID, step: int, statuses: frozenset[DocumentStatus]
+    ) -> Stored | None:
+        """The document, locked, when the event that brought the handler here is still its current one and its owner
+        is not marked deleted."""
         found = t.repo.load(document_id)
-        if found is None or found[0].step != step or found[0].status not in statuses:
+        if found is None or found.owner_deleted:
             return None
-        return found[0]
+        if found.document.step != step or found.document.status not in statuses:
+            return None
+        return found
 
     def _fail(self, document_id: UUID, step: int, code: DocumentCode) -> None:
         with self._tx.as_system() as t:

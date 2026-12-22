@@ -4,6 +4,7 @@ called here (the adapters have their own tests against a stub server)."""
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -168,6 +169,44 @@ def test_the_callers_minute_and_then_everyones_day_bound_the_searches(make_harne
     assert len(engine.asked) == 3  # nothing past a limit reached the provider
     h.clock.advance(days=1)
     assert ask(h, a).status_code == 200
+
+
+def test_a_persons_day_is_their_own_and_comes_back_with_the_next_one(make_harness: Callable[..., Harness]) -> None:
+    """WEB-03: one person cannot use up everyone's searches."""
+    h = make_harness({"websearch_searches_per_user_per_day": 1})
+    assert ask(h, h.login("user_alice")).status_code == 200
+
+    refused = ask(h, h.login("user_alice"))
+
+    assert (refused.status_code, refused.json()["code"]) == (429, "BUDGET_EXCEEDED")
+    assert refused.json()["detail"] == "Your web searches for today are used up. Try again later."
+    assert int(refused.headers["retry-after"]) == 86_400 - int(h.clock.now().timestamp()) % 86_400  # until the day ends
+    assert ask(h, h.login("user_bob")).status_code == 200  # theirs is their own
+    h.clock.advance(days=1)
+    assert ask(h, h.login("user_alice")).status_code == 200
+
+
+def test_everyones_used_up_day_is_said_in_the_log_once_a_day(
+    make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture
+) -> None:
+    """WEB-03: whoever runs the app hears that nobody can search any more, and not once a request."""
+    h = make_harness({"websearch_searches_global_per_day": 1})
+
+    def lines() -> list[tuple[str, str]]:
+        said = [r for r in caplog.records if r.getMessage() == "websearch_budget_exhausted"]
+        return [(r.levelname, getattr(r, "scope", "")) for r in said]
+
+    with caplog.at_level(logging.WARNING):
+        assert ask(h, h.login("user_alice")).status_code == 200
+        assert lines() == []
+        assert ask(h, h.login("user_bob")).status_code == 429
+        assert ask(h, h.login("user_carol")).status_code == 429
+        assert lines() == [("WARNING", "global")]
+
+        h.clock.advance(days=1)
+        assert ask(h, h.login("user_alice")).status_code == 200
+        assert ask(h, h.login("user_bob")).status_code == 429
+        assert lines() == [("WARNING", "global")] * 2
 
 
 def test_the_limits_are_one_per_user_across_the_personal_and_organization_routes(

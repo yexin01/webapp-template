@@ -192,9 +192,17 @@ class TestTheMockModel:
         text = MockChatModel().complete(asking(f"A note first.\n \n{paragraph}")).text
         assert text.endswith(f"You wrote: {paragraph[:300]}…")
 
-    def test_a_text_that_is_not_long_or_has_one_paragraph_is_repeated_from_its_start(self) -> None:
+    def test_of_several_paragraphs_it_repeats_the_last_however_short_the_text(self) -> None:
+        """A prompt built of parts ends with its question, and what is before it may be marks nobody wrote."""
         short = "Read this.\n\nThen say that."
-        assert MockChatModel().complete(asking(short)).text.endswith(f"You wrote: {short}")
+        assert MockChatModel().complete(asking(short)).text.endswith("You wrote: Then say that.")
+
+    def test_a_text_of_one_paragraph_is_repeated_from_its_start(self) -> None:
+        assert (
+            MockChatModel()
+            .complete(asking("Read this,\nthen say that."))
+            .text.endswith("You wrote: Read this,\nthen say that.")
+        )
         assert MockChatModel().complete(asking("x" * 400)).text.endswith(f"You wrote: {'x' * 300}…")
 
     def test_its_stream_is_its_answer_in_pieces(self) -> None:

@@ -43,6 +43,7 @@ def build_websearch(
         engine,
         kernel.rate_limiter,
         searches_per_user_per_minute=settings.websearch_searches_per_user_per_minute,
+        searches_per_user_per_day=settings.websearch_searches_per_user_per_day,
         searches_global_per_day=settings.websearch_searches_global_per_day,
         max_concurrent_searches=settings.websearch_max_concurrent_searches,
     )
@@ -72,7 +73,8 @@ def describe(settings: WebSearchSettings) -> IntegrationInfo:
         return IntegrationInfo(IntegrationKey.WEB_SEARCH, "Web search", mode, ("Disabled: no provider is called",))
     target = "Mock provider" if mode is IntegrationMode.MOCK else f"Provider: {settings.websearch_provider.value}"
     limits = (
-        f"Limits: {settings.websearch_searches_per_user_per_minute}/min per user, "
+        f"Limits: {settings.websearch_searches_per_user_per_minute}/min and "
+        f"{settings.websearch_searches_per_user_per_day}/day per user, "
         f"{settings.websearch_searches_global_per_day}/day overall"
     )
     return IntegrationInfo(IntegrationKey.WEB_SEARCH, "Web search", mode, (target, limits))

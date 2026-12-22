@@ -51,14 +51,14 @@ class DocumentStatus(StrEnum):
 
 
 class DocumentCode(StrEnum):
-    """Why a document failed."""
+    """Why a document failed, or what one still being processed waits for."""
 
     NO_TEXT = "no_text"
     TOO_LARGE = "too_large"  # more passages than a document may have
     DUPLICATE = "duplicate"  # another document holds the same content
     BUDGET_EXCEEDED = "budget_exceeded"  # the user's or everyone's tokens of the day are used up
     NOT_CONFIGURED = "not_configured"  # no embedding model, or the provider refuses its configuration
-    EMBEDDING_FAILED = "embedding_failed"  # the provider kept failing
+    EMBEDDING_FAILED = "embedding_failed"  # the provider kept failing, or has not answered yet
     FILE_UNREADABLE = "file_unreadable"  # no text could be read from its file
     PROCESSING_FAILED = "processing_failed"
 

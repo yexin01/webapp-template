@@ -25,6 +25,7 @@ from app.modules.llm.adapters.embeddings import (
 from app.modules.llm.adapters.http import MAX_ANSWER_BYTES
 from app.modules.llm.domain import (
     EMBEDDING_DIMENSIONS,
+    BusyError,
     ContextTooLongError,
     EmbeddingPurpose,
     UnansweredError,
@@ -253,6 +254,31 @@ class TestRetries:
         with provider_stub(busy) as stub, pytest.raises(DependencyUnavailableError):
             built(OpenAIEmbeddings, stub.url, answer_timeout_seconds=10.0).embed(["a"], QUERY)
         assert len(stub.requests) == 1
+
+    @pytest.mark.parametrize(
+        ("headers", "asked"), [({"retry-after": "120"}, 120.0), ({}, None)], ids=["it says how long", "it does not"]
+    )
+    def test_a_provider_that_stays_busy_says_so_and_for_how_long(
+        self, headers: dict[str, str], asked: float | None
+    ) -> None:
+        with provider_stub(Reply(status=429, body={}, headers=headers)) as stub, pytest.raises(BusyError) as failure:
+            built(OpenAIEmbeddings, stub.url, answer_timeout_seconds=10.0).embed(["a"], DOCUMENT)
+        assert failure.value.retry_after_seconds == asked
+        assert not isinstance(failure.value, UnansweredError)  # nothing ran: nothing to count
+
+    def test_a_wait_the_error_itself_names_is_passed_on_too(self) -> None:
+        retry = {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "90s"}
+        error = {"code": 429, "message": "Slow down.", "status": "RESOURCE_EXHAUSTED", "details": [retry]}
+        with provider_stub(Reply(status=429, body={"error": error})) as stub, pytest.raises(BusyError) as failure:
+            built(GeminiEmbeddings, stub.url, answer_timeout_seconds=10.0).embed(["a"], DOCUMENT)
+        assert failure.value.retry_after_seconds == 90.0
+
+    def test_a_busy_answer_after_a_lost_attempt_is_still_an_unanswered_call(self) -> None:
+        cut = Reply(body=openai_answer((1.0,)), truncated=True)
+        busy = Reply(status=429, body={}, headers={"retry-after": "60"})
+        with provider_stub(cut, busy) as stub, pytest.raises(UnansweredError):
+            built(OpenAIEmbeddings, stub.url, answer_timeout_seconds=10.0).embed(["a"], DOCUMENT)
+        assert len(stub.requests) == 2
 
     def test_a_redirect_is_not_followed(self) -> None:
         moved = Reply(status=302, body={}, headers={"location": "http://127.0.0.1:1/"})

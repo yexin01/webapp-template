@@ -137,7 +137,7 @@ Rules for reading this record:
 
 1. pgvector in the application's own database, and no vector service: row-level security holds for passages as it does for projects, a deletion is a deletion, and an app has nothing more to run.
 2. A person adds each document. Uploading a file does not add it, so nobody makes a private file searchable for an organization by accident.
-3. Search joins vectors (HNSW, inner product, with iterative scans so that the owner's filter cannot empty a result) and full text by reciprocal rank (k = 60). Full text uses the configuration `simple`, because the language of a document is not known.
+3. Search joins vectors (HNSW, inner product, with iterative scans so that the owner's filter cannot empty a result) and full text by reciprocal rank (k = 60). Full text uses the configuration `simple`, because the language of a document is not known. A passage is embedded under one line of its document's title and its label, and its words column holds the title, the label and the text (added after the final review: a title alone could not tell three contracts of one template apart, and doing this later means embedding everything again).
 4. Every vector is labelled with its model. After a change of model, old documents are left out of the search, counted in the answer, and embedded again by a job.
 5. An answer comes only from the passages found and cites them. When nothing is near enough, it says so without asking a model.
 

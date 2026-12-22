@@ -88,6 +88,15 @@ def test_the_mock_embeddings_are_counted_too(make_harness: Callable[..., Harness
     assert [row[3:] for row in rows(h)] == [("library", "mock", "mock-embedding", 1, 2, 0, 0)]
 
 
+def test_the_applications_own_work_is_on_the_days_total_and_on_no_persons_row(
+    make_harness: Callable[..., Harness],
+) -> None:
+    h = make_harness()
+    h.container.llm.embeddings.embed_documents(Caller(None, None, "library"), ["one two", "three"])
+    assert rows(h) == []
+    assert everyone(h) == 2
+
+
 def test_calls_that_finish_at_once_add_up(make_harness: Callable[..., Harness]) -> None:
     h = make_harness()
     who, embeddings = caller(h, "user_a"), h.container.llm.embeddings

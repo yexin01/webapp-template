@@ -23,7 +23,7 @@ from app.kernel.errors import (
     ProviderRejectedError,
 )
 from app.modules.llm.adapters.translate import as_dict, as_list, as_str
-from app.modules.llm.domain import ContextTooLongError, Usage
+from app.modules.llm.domain import BusyError, ContextTooLongError, Usage
 
 _QUOTA_RETRY_SECONDS = 3_600  # when to try again after a used-up quota: nothing says when it returns
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
@@ -308,15 +308,16 @@ def may_have_run(error: ProviderError) -> bool:
     return error.status in _ANSWER_LOST or error.unfinished
 
 
-def exception_for(verdict: Verdict) -> DomainError:
-    """The kernel's error for ``verdict``."""
+def exception_for(verdict: Verdict, retry_after: float | None = None) -> DomainError:
+    """The kernel's error for ``verdict``; ``retry_after`` is the wait the provider asked for, which the error of a busy
+    one passes on."""
     match verdict:
         case Verdict.QUOTA:
             return BudgetExceededError(_QUOTA_RETRY_SECONDS)
         case Verdict.TOO_LONG:
             return ContextTooLongError()
         case Verdict.BUSY:
-            return DependencyUnavailableError(_BUSY)
+            return BusyError(_BUSY, retry_after_seconds=retry_after)
         case Verdict.REJECTED:
             return ProviderRejectedError(_REJECTED)
         case _:

@@ -15,7 +15,7 @@ from pypdf import PdfWriter
 
 from app.modules.files.adapters.extraction import common, extract, office
 from app.modules.files.adapters.extraction.common import Parts, UnreadableError, feed, xml_parser
-from app.modules.files.domain import DOCX, PPTX, XLSX, Extraction, FileCode, FileStatus
+from app.modules.files.domain import DOCX, PPTX, XLSX, Extraction, FileCode, FileStatus, names_no_place
 from tests.files_documents import (
     R,
     S,
@@ -291,6 +291,13 @@ def test_long_text_is_cut_into_parts_at_line_ends() -> None:
     assert [label for label, _ in result.parts] == ["Document", "Document (2)", "Document (3)", "Document (4)"]
     assert all(len(text) <= 100_000 for _, text in result.parts)
     assert "\n".join(text for _, text in result.parts) == lines.strip()
+
+
+def test_the_label_for_no_place_is_known_on_every_piece_of_a_long_text() -> None:
+    pieces = [label for label, _ in extract(("a word\n" * 60_000).encode(), "text/plain").parts]
+    assert len(pieces) > 1
+    assert all(map(names_no_place, pieces))
+    assert not any(map(names_no_place, ["", "Page 1", "Documents", "Document two", "The Document (2)"]))
 
 
 def test_control_characters_and_lone_surrogates_never_reach_the_database() -> None:

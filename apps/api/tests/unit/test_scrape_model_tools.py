@@ -8,7 +8,7 @@ from urllib.parse import unquote
 
 import pytest
 
-from app.kernel.errors import DomainError
+from app.kernel.errors import BudgetExceededError, DomainError
 from app.kernel.infrastructure.public_http import PublicHttp
 from app.kernel.model_tools import ModelTool, model_tool_problems
 from app.modules.scrape.adapters.direct import DirectReader
@@ -217,3 +217,15 @@ def test_no_error_repeats_what_the_model_asked_for(address: str) -> None:
 
     said = refusal.value.public_message.lower()
     assert not [word for word in ("secret", "site.test", "10.0.0.1", "8080") if word in said], said
+
+
+def test_the_tool_reads_within_the_persons_day() -> None:
+    """SCR-05: a model that keeps reading spends its person's pages, and then nothing."""
+    reader = _Reader()
+    tool = read_tool(reader, per_user_day=1)
+    run(tool, ADDRESS)
+
+    with pytest.raises(BudgetExceededError):
+        run(tool, ADDRESS)
+
+    assert reader.reads == [ADDRESS]

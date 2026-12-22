@@ -25,6 +25,7 @@ A search reads no data of a user or an organization, so anyone signed in may sea
 | `WEBSEARCH_API_KEY` | | The provider's key. `sandbox` and `live` refuse to start without it |
 | `WEBSEARCH_TIMEOUT_SECONDS` | `10` | For one search with its retries, above 0, up to 30. Waits to connect and for the answer's headers can pass it ([How it works](#how-it-works)) |
 | `WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE` | `10` | 1 to 600 |
+| `WEBSEARCH_SEARCHES_PER_USER_PER_DAY` | `200` | One user's, in every workspace together, 1 to 1,000,000. A day ends at 00:00 UTC |
 | `WEBSEARCH_SEARCHES_GLOBAL_PER_DAY` | `1000` | Everyone together, 1 to 1,000,000 |
 | `WEBSEARCH_MAX_CONCURRENT_SEARCHES` | `4` | In flight at once per API instance, 1 to 16 |
 
@@ -82,7 +83,7 @@ A search may return fewer results than asked for: the provider found fewer, or s
 | `401`, `403`, `404` | | Not signed in; not allowed; not a member of the organization |
 | `422` | `VALIDATION_FAILED` | A field outside its bounds. The answer does not repeat the query |
 | `429` | `RATE_LIMITED` | The caller's searches a minute, or no free place; `Retry-After` |
-| `429` | `BUDGET_EXCEEDED` | Everyone's searches a day, or the provider's plan is used up; `Retry-After` |
+| `429` | `BUDGET_EXCEEDED` | The caller's searches of the day, everyone's, or the provider's plan is used up; `Retry-After` |
 | `503` | `NOT_CONFIGURED` | `WEBSEARCH_MODE=disabled`, or the provider refused the server's key or request |
 | `503` | `DEPENDENCY_UNAVAILABLE` | The provider did not answer, or not as a search does |
 
@@ -170,7 +171,7 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `modules/websearch/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `websearch_mode` (`mock`, `sandbox`, `live`, `disabled`), `websearch_provider`, `websearch_api_key: SecretStr \| None`, the timeout and the three bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key in `sandbox` or `live`. Refuse a key that is not printable ASCII without spaces: it goes into a header, and the error would quote it |
-| `modules/websearch/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `engine = TavilySearch(api_key=key, timeout_seconds=10.0)` (or `BraveSearch`, `ExaSearch`, `MockSearch()`, `None` for `disabled`), then `WebSearchService(engine, limiter, searches_per_user_per_minute=10, searches_global_per_day=1000, max_concurrent_searches=4)`. Call `engine.close()` at shutdown (`MockSearch` and `None` have none) |
+| `modules/websearch/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `engine = TavilySearch(api_key=key, timeout_seconds=10.0)` (or `BraveSearch`, `ExaSearch`, `MockSearch()`, `None` for `disabled`), then `WebSearchService(engine, limiter, searches_per_user_per_minute=10, searches_per_user_per_day=200, searches_global_per_day=1000, max_concurrent_searches=4)`. Call `engine.close()` at shutdown (`MockSearch` and `None` have none) |
 | `modules/websearch/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, a request model that inherits `StrictInput`, and `await OwnThreads(4).run(lambda: service.search(ctx, WebSearch(query=body.query, count=body.count)))`. `WebSearch`, of `domain.py`, checks and normalizes what it is given |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
@@ -202,7 +203,7 @@ Around the files, do what the index lists under [What the template does around e
 ## How it works
 
 1. The route checks the session, the permission and the request's bounds, then gives the search to one of `WEBSEARCH_MAX_CONCURRENT_SEARCHES` threads of its own, so that a slow provider holds no request thread and no database transaction.
-2. `WebSearchService` checks, in this order: the permission, that search is enabled, a free place, the caller's searches this minute, everyone's searches today. Only then is the provider called. A search the provider refused still counts.
+2. `WebSearchService` checks, in this order: the permission, that search is enabled, a free place, the caller's searches this minute and today, everyone's searches today. Only then is the provider called. A search the provider refused still counts. The log says `websearch_budget_exhausted` once on a day whose searches for everyone are used up.
 3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429` or `5xx`, and waits no more than 5 seconds. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline does not bound the sum of the waits to connect and for the answer's headers (each is bounded by the time left), so a provider that answers in trickles can hold a call past it.
 4. Each item becomes a `SearchResult` or is dropped (`SearchResult.from_provider`), then `filter_results` applies the domain filters, drops duplicates and cuts to `count`.
 
@@ -239,6 +240,8 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | Nothing found | An empty list, and the page says so | `test_nothing_in_gives_nothing_out`, `test_a_search_that_found_nothing_is_empty`; panel: "says so when nothing was found" |
 | A `200` that is not a search's answer, such as an error | `503 DEPENDENCY_UNAVAILABLE`, never "nothing found" | `test_an_answer_of_another_shape_is_an_outage`, `test_an_answer_that_is_not_a_search_is_an_outage` |
 | The provider's plan is used up | `429 BUDGET_EXCEEDED`, not an outage | `TestTavily`, `TestBrave`, `TestExa` |
+| One person searching all day | They stop at their own number for the day, and the others go on | `integration/test_websearch_routes.py`: `test_a_persons_day_is_their_own_and_comes_back_with_the_next_one` |
+| Everyone's searches of the day used up | `429 BUDGET_EXCEEDED`, and one warning in the log | `integration/test_websearch_routes.py`: `test_everyones_used_up_day_is_said_in_the_log_once_a_day` |
 | A limit reached, or no free place | The provider is not called | `unit/test_websearch_service.py`: `test_past_a_limit_nothing_is_called`; `integration/test_websearch_routes.py`: `test_a_search_with_no_free_place_is_refused_and_uses_no_quota` |
 | A compressed, huge or redirected answer | Refused without being unpacked or followed | `test_a_compressed_answer_is_refused_without_being_read`, `test_an_answer_too_large_is_not_read_whole`, `test_a_redirect_is_not_followed` |
 | The key or the query in a log or an error | Never; every provider gets the query in a request's body, not in its address | `test_neither_the_key_nor_the_query_reaches_a_log_or_an_error`, `test_what_is_sent` |

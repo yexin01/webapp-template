@@ -32,10 +32,13 @@ export function statusLine({
 }: Document): string {
   if (status === "ready") return count === null ? "Ready" : `Ready: ${passages(count)}`;
   if (status === "failed") return `Failed: ${code ? explain(code) : "It could not be processed."}`;
-  // Still being worked on: only a budget used up is a reason to say, and it goes on by itself once there is room.
+  // Still being worked on: what it waits for is said when that is not the reader's to mend. It goes on by itself.
   if (code === "budget_exceeded") {
     // A day's budget, or the provider's quota, which comes back sooner: true for both.
     return "Waiting: the allowance of model tokens is used up. It goes on by itself when there is some again.";
+  }
+  if (code === "embedding_failed") {
+    return "Waiting: the embedding provider does not answer at the moment. It is tried again by itself.";
   }
   if (status === "waiting") return "Waiting for the text of its file to be read";
   return count === null ? "Being processed" : `Being processed: ${embedded} of ${passages(count)} ready`;

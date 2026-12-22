@@ -246,6 +246,10 @@ describe("a document's state, in words to act on", () => {
       { status: "processing", code: "budget_exceeded" },
       "Waiting: the allowance of model tokens is used up. It goes on by itself when there is some again.",
     ],
+    [
+      { status: "processing", code: "embedding_failed", passage_count: 3, embedded_count: 0 },
+      "Waiting: the embedding provider does not answer at the moment. It is tried again by itself.",
+    ],
     [{ status: "ready", passage_count: 1 }, "Ready: 1 passage"],
   ] as const)("shows %o as %s", async (over, line) => {
     api.listKnowledgeDocuments.mockResolvedValue(listing([doc("d1", "Plan", over)]));
@@ -806,7 +810,7 @@ describe("documents being worked on", () => {
 });
 
 describe("asking the mock model (LLM_MODE=mock)", () => {
-  // A short prompt comes back whole, marks and all, and a prompt that shows a citation is answered with [1].
+  // An answer may hold anything: here the marks of a prompt and Markdown's, with the one citation the mock model adds.
   const text =
     "This is the mock model: LLM_MODE is mock, so no provider was called. You wrote: <<passage 1 ab12>>\n" +
     "From: Release plan (Dates)\n\n# Release\n\nThe release goes out on Friday.\n<<end of passage 1 ab12>>\n\n" +
@@ -926,6 +930,19 @@ describe("asking", () => {
     await ask("When?");
     expect(await screen.findByText(/cut short/)).toBeInTheDocument();
     expect(screen.getByText(/cites no passage/)).toBeInTheDocument();
+  });
+
+  it("says once that the model ran out of room before it wrote a word", async () => {
+    const said = "The model ran out of room before it wrote an answer. A narrower question may fit.";
+    api.askKnowledge.mockResolvedValue(answer({ cut: true, citations: [], text: said }));
+    await renderPanel();
+    await ask("When?");
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    // No second line beside it, neither on the page nor to a reader of the screen.
+    expect(screen.queryByText(/cut short/)).toBeNull();
+    expect(screen.queryByText(/cites no passage/)).toBeNull();
+    expect(screen.getByText("No answer was written: the model ran out of room.")).toBeInTheDocument();
+    expect(screen.queryByText(/Answer ready/)).toBeNull();
   });
 
   it("searches alone, without a language model", async () => {

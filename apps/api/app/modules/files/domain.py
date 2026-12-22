@@ -38,6 +38,10 @@ MAX_PENDING_UPLOADS = 50
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+# The label of a part that stands for no place in its file: a text, Markdown or HTML file, read as one, and what stands
+# before a Word document's first heading. A long one is cut, and its later pieces are numbered ("Document (2)").
+NO_PLACE_LABEL = "Document"
+_NO_PLACE = re.compile(rf"{NO_PLACE_LABEL}(?: \([0-9]+\))?")
 # What a browser may call a file that text can be read from. The type that decides how it is read comes from the
 # bytes (FILE-06); this only refuses at once what no text can come out of, macro-enabled documents among them.
 DECLARED_TYPES = frozenset(
@@ -150,6 +154,11 @@ class SignedRequest:
     url: str
     headers: tuple[tuple[str, str], ...]  # what the request must carry besides what the browser adds
     expires_at: datetime
+
+
+def names_no_place(label: str) -> bool:
+    """Whether a part's ``label`` names no place in its file, so that whoever shows places has none to show for it."""
+    return _NO_PLACE.fullmatch(label) is not None
 
 
 @dataclass(frozen=True, slots=True)

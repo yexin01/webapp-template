@@ -378,7 +378,7 @@ class HttpChatModel(HttpModelCheck):
                     return None
                 if status in self.retried_statuses and verdict in (Verdict.BUSY, Verdict.OVERLOADED):
                     delay = self._retry_delay(response, error, attempt)
-                failure, error_type = exception_for(verdict), error.identifier
+                failure, error_type = exception_for(verdict, self._named_wait(response, error)), error.identifier
                 if may_have_run(error):
                     failure = UnansweredError(UNAVAILABLE_WORDS)
             if delay is None or attempt == MAX_RETRIES or time.monotonic() + delay >= deadline:
@@ -404,10 +404,13 @@ class HttpChatModel(HttpModelCheck):
     def _retry_delay(self, response: httpx.Response, error: ProviderError, attempt: int) -> float | None:
         if response.headers.get("x-should-retry") == "false":
             return None
-        given = _retry_after(response.headers)
-        if given is None:
-            given = self._asked_delay(error)
+        given = self._named_wait(response, error)
         return self._backoff(attempt) if given is None else given
+
+    def _named_wait(self, response: httpx.Response, error: ProviderError) -> float | None:
+        """The wait the provider asked for: in a header, else in the error itself."""
+        given = _retry_after(response.headers)
+        return self._asked_delay(error) if given is None else given
 
     def _refusal(self, text: str = "", usage: Usage | None = None) -> ChatResult:
         parts = (TextPart(text),) if text else ()

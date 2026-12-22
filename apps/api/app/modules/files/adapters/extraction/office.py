@@ -23,7 +23,7 @@ from app.modules.files.adapters.extraction.common import (
     parse_xml,
     xml_parser,
 )
-from app.modules.files.domain import FileCode
+from app.modules.files.domain import NO_PLACE_LABEL, FileCode
 
 _HEADING_NAME = re.compile(r"heading [1-9]|title")
 _HEADING_ID = re.compile(r"(?i)heading[1-9]")
@@ -82,7 +82,7 @@ def read_docx(archive: Archive, parts: Parts) -> None:
     heading_styles = _heading_styles(archive)
     root = _part_xml(archive, "word/document.xml")
     body = next((child for child in root if local(child.tag) == "body"), root)
-    label, characters = "Document", 0
+    label, characters = NO_PLACE_LABEL, 0
     lines: list[str] = []
     for text, style, outline in _blocks(body):
         if not text.strip():
