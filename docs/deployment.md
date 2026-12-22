@@ -402,6 +402,7 @@ Go-live is a sequence of steps that need your accounts. Do them in this order; t
 ### Language model production
 
 **[YOU D21]** If the app calls a model, create a key for Production, with a spending limit where the provider has one, and set `LLM_MODE=live`, `LLM_PROVIDER`, `LLM_API_KEY` and the model in the Production scope ([settings](features/llm.md#settings)); the day's budgets count tokens, not money ([limits and cost](features/llm.md#limits-and-cost)). Else set `LLM_MODE=disabled`.
+A knowledge base also needs an embedding model, or it can neither add nor search. `openai`, `gemini` and `mistral` bring one as `LLM_PROVIDER`; with `anthropic`, the default, set `LLM_EMBEDDING_PROVIDER` to one of the three and `LLM_EMBEDDING_API_KEY` to its key ([settings](features/rag.md#settings)). <!-- pack:rag -->
 
 <!-- pack:llm:end -->
 <!-- pack:websearch:start -->
@@ -423,6 +424,11 @@ After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=tru
 - the Clerk check on `/integrations`
 - the Stripe check on `/integrations` <!-- pack:stripe -->
 - the Resend check, with email on: one email to `delivered@resend.dev` <!-- pack:resend -->
+- the S3-compatible store check on `/integrations`, with uploads on: it writes, copies, reads and deletes a small object; it does not try the CORS rule, so upload one file on `/files` too <!-- pack:files -->
+- the LLM provider check on `/integrations`, with a model on: it reads the chat model's metadata and generates nothing <!-- pack:llm -->
+- with a knowledge base, one document added on `/knowledge`: no check tries the embedding settings <!-- pack:rag -->
+- the Web search check on `/integrations`, with search on: one search for `example`, which your plan counts <!-- pack:websearch -->
+- the Firecrawl check on `/integrations`, with `SCRAPE_PROVIDER=firecrawl`: it asks for the account's credits and reads no page <!-- pack:scrape -->
 - the membership-removal procedure ([integrations.md](integrations.md#checking-an-integration))
 
 ## Rollback
