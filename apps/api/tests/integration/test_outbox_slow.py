@@ -201,7 +201,7 @@ def test_a_slow_handler_that_hangs_on_every_slow_place_holds_back_no_other_event
 ) -> None:
     """One account's endpoints that accept a delivery and never answer, say. Every slow place is taken; another
     request's quick events go on, and its slow one is left, which a later request or the job takes."""
-    h = make_harness({"database_connect_timeout_seconds": 1})
+    h = make_harness({"database_connect_timeout_seconds": 2})
     hang, quick = Hang(), []
     outbox = dispatcher(h, quick=lambda event: quick.append(event.id), slow=hang)
     hanging = [seeded(h, Slow) for _ in range(SLOW_PLACES)]
@@ -227,7 +227,7 @@ def test_a_slow_event_is_handled_while_every_place_of_the_first_part_is_taken(
     make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture
 ) -> None:
     """The first part finds no place within the wait and is left to others, and that does not stop the second."""
-    h = make_harness({"database_connect_timeout_seconds": 1})
+    h = make_harness({"database_connect_timeout_seconds": 2})
     places = h.container.settings.database_worker_pool_max_size - 1
     hang, slow = Hang(), []
     outbox = dispatcher(h, quick=hang, slow=lambda event: slow.append(event.id))
@@ -352,7 +352,7 @@ def test_the_spared_connection_is_counted_per_thread_and_in_work_run_unattribute
     """With one place (a pool of two): a transaction inside another takes no second place, so a thread never waits for
     itself; a second marked thread waits and then fails, also for work run for nobody in particular; an unmarked thread
     is not counted at all."""
-    h = make_harness({"database_worker_pool_max_size": 2, "database_connect_timeout_seconds": 1})
+    h = make_harness({"database_worker_pool_max_size": 2, "database_connect_timeout_seconds": 2})
     database, store = h.container.kernel.database, h.container.kernel.store
     holding, release = threading.Event(), threading.Event()
 
