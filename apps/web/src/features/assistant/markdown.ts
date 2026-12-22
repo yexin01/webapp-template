@@ -27,7 +27,9 @@ const MAX_ADDRESS = 2048;
 /** An address shown beside a link's text is cut after about this many characters, never inside its origin. */
 const MAX_SHOWN_ADDRESS = 120;
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+// What follows the mark is taken whatever it holds: with `.`, which stops at some line ends, a long mark that ends in
+// one of them is tried again from each of its characters.
+const FENCE = /^ {0,3}(`{3,}|~{3,})([\s\S]*)$/;
 const ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
 /** An item that begins a list, at the margin. */
 const FIRST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]+\S|[ \t]*$)/;
@@ -330,12 +332,15 @@ function spoken(nodes: Inline[]): string {
 }
 
 function spokenList(lists: List[]): string {
-  return lists
+  const said = lists
     .flatMap(({ items }) =>
       items.map((item) => `${spoken(parseInline(item.lines.join("\n")))}\n${spokenList(item.lists)}`),
     )
-    .join("")
-    .replace(/\n+$/, "\n");
+    .join("");
+  // Line ends at the end become one. A pattern for that would try every run of them in the text from each place.
+  let end = said.length;
+  while (end > 0 && said[end - 1] === "\n") end--;
+  return end === said.length ? said : `${said.slice(0, end)}\n`;
 }
 
 /** The text as it reads, without the marks: what is announced once an answer is complete. */

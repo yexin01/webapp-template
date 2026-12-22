@@ -101,7 +101,10 @@ function sameSession(sent: string, fresh: string): boolean {
   return session !== null && session === sessionOf(fresh);
 }
 
-/** What a transport makes of the response: by default it reads the whole body, under the same deadline. */
+/**
+ * What a transport makes of the response, under the request's deadline: `wholeBody`, unless a caller reads it another
+ * way, as one must for a body that arrives over time.
+ */
 type Read = (response: Response) => Promise<Response>;
 
 /** A body is read whole here, so that the deadline covers it, and a success without JSON is an error. */

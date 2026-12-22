@@ -49,6 +49,11 @@ describe("blocks", () => {
     ["a line at the margin ends the list", "- a\nafter", [list("- a"), paragraph("after")]],
     ["a rule of dashes is no list", "---", [paragraph("---")]],
     ["nothing", "", []],
+    [
+      "a fence whose lines end in a carriage return and a line feed",
+      "```\r\ncode\r\n```\r\nafter",
+      [fenced("code\r"), paragraph("after")],
+    ],
   ])("%s", (_label, source, blocks) => {
     expect(splitBlocks(source)).toEqual(blocks);
   });
@@ -259,6 +264,8 @@ const HOSTILE: [string, string][] = [
   ["combining marks", "́".repeat(100_000)],
   ["emoji", "👨‍👩‍👧".repeat(12_000)],
   ["one long line", "a".repeat(1_000_000)],
+  ["empty items before one with text", `${"- \n".repeat(100_000)}- a`],
+  ["a long fence line ending in a line separator", `${"`".repeat(100_000)}\u2028`],
 ];
 
 describe("work that grows no faster than the text", () => {
