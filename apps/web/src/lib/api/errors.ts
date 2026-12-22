@@ -248,6 +248,7 @@ const API_PRESENTERS: Record<ErrorCode, Presenter> = {
   // The current state does not allow it, for example the item already exists.
   CONFLICT: (error) => ({ title: "Could not complete this", message: error.message, action: "retry" }),
   INVALID_REQUEST: (error) => ({ title: "Request not accepted", message: error.message, action: "retry" }),
+  CONTEXT_TOO_LONG: (error) => ({ title: "Too long", message: error.message, action: "none" }), // pack:llm
   // The first attempt of the same submission is still running (API-05): sending it again shortly gets its result.
   IDEMPOTENCY_KEY_IN_USE: () => ({
     title: "Still in progress",

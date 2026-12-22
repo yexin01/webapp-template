@@ -2,6 +2,7 @@
 
 This document describes how the template is built and how to extend it. The decisions behind it are in [ADR-0001](../dev-docs/adr/0001-approved-recommendations.md) (stack, data access, tenancy, and the policies of the integrations) and [ADR-0003](../dev-docs/adr/0003-modular-architecture.md) (modular monolith, transactions, events, jobs, generator). [ADR-0004](../dev-docs/adr/0004-cycle-1-adopted-decisions.md) records the later decisions that agents adopted by delegation and the owner has not yet confirmed: the Vercel topology, the database login role, page protection, capability flags, and configuration. [ADR-0005](../dev-docs/adr/0005-improvement-round-adopted-decisions.md) records those of the December 2026 improvement round, which the owner confirmed on 2026-12-12.
 The MCP surface for AI agents is among them (DEC-016). <!-- pack:mcp -->
+What the template can already do, feature by feature, with how to use, extend or copy each: [features/README.md](features/README.md).
 Requirements are in the [engineering specification](../dev-docs/engineering-implementation-plan.md).
 
 Paths that start with `app/` or `tests/` are under `apps/api`, and paths that start with `src/` or `e2e/` are under `apps/web`.
@@ -78,7 +79,7 @@ flowchart TB
 ```
 
 The `billing` module (Stripe, entitlements) takes `AuthDeps` from identity and contributes a probe to diagnostics. <!-- pack:stripe -->
-The `llm` module, the operators' LLM connectivity check, takes `AuthDeps` and the operator policy, and contributes a probe to diagnostics. <!-- pack:llm -->
+The `llm` module holds the language model behind one port: text generation and embeddings for the other modules ([Calling a language model](#calling-a-language-model)), and the operators' connectivity check, for which it takes `AuthDeps` and the operator policy and contributes a probe to diagnostics. <!-- pack:llm -->
 The `mcp` module, the MCP endpoint for AI agents (off by default), takes `AgentAuth` from identity and the agent tools the other modules contribute. <!-- pack:mcp -->
 Dotted arrows are contracts that the composition root passes in. No module imports another module for them:
 
@@ -88,6 +89,7 @@ Dotted arrows are contracts that the composition root passes in. No module impor
 - **Events:** modules publish to the outbox and subscribe to the event types they care about.
 - **`AgentAuth`** (kernel contract in `app/kernel/http/agent_tools.py`, implemented by identity): verifies an MCP client's Clerk OAuth access token and resolves the personal or organization context of an agent's call. <!-- pack:mcp -->
 - **Agent tools:** a module offers read-only operations to AI agents as `AgentTool`s in its `Contribution`, and the `mcp` module serves them ([Adding an agent tool](#adding-an-agent-tool)). <!-- pack:mcp -->
+- **Tools for the assistant:** a module offers read-only operations to the assistant's model as `ModelTool`s in its `Contribution` ([Adding a tool for the assistant](#adding-a-tool-for-the-assistant)). <!-- pack:assistant -->
 
 ### Module catalogue
 
@@ -112,16 +114,20 @@ Every module has the same files, which is what lets `pnpm new:module` generate o
 | Settings | `settings.py` (optional) | kernel config (`app.kernel.infrastructure.config`, and `app.kernel.infrastructure.reservations` for its `Reservation`s) | anything else in the module or the kernel |
 | Public API | `api.py` (optional) | lower layers | — |
 | HTTP | `routes.py` | service, domain, kernel HTTP contracts | adapters, SDKs, kernel infrastructure |
+| Tools for the assistant | `tools.py` (optional) | service, domain, Pydantic, the kernel's `model_tools` and `http.schemas` | `routes.py`, adapters, SDKs, kernel infrastructure | <!-- pack:assistant -->
 | Adapters | `adapters.py` or `adapters/` | ports, domain, drivers and SDKs, the kernel (`tenant_sql` holds the tenant predicates) | any other file of the module: service, routes, probe, settings, `module.py`, `api.py` |
 | Probe | `probe.py` (optional) | service, ports, domain | frameworks, adapters |
 | Use cases | `service.py` | ports, domain, kernel ports | frameworks, SDKs, adapters, kernel infrastructure |
 | Ports | `ports.py` (optional) | domain | everything above |
 | Domain | `domain.py` | kernel core only | frameworks, Pydantic, SDKs, everything above |
 
+A layer that outgrows one file becomes a package of the same name (`service/`, `adapters/`), whose `__init__.py` exports its public names.
+
 No module file imports the composition root (`app.settings`, `app.bootstrap`, `app.cli`, `app.doctor`). `app.settings` composes every module's settings, so a module that imported it could read the others'. `tests/architecture/test_layer_imports.py` checks the adapters and settings rows and this rule. The `layers` contract cannot check them, because it lets a layer import every layer below it.
 
 `module.py` returns a `Contribution`: routers, integration probes, the analytics events the module sends, closers, jobs, and outbox subscriptions. The composition root collects the contribution of every module the container holds, so a module that adds a probe, an event, a job or a handler edits no shared file.
 A `Contribution` also holds the module's agent tools, and a module that adds one edits no shared file either. <!-- pack:mcp -->
+So it is with the tools a module offers to the assistant. <!-- pack:assistant -->
 `domain.py` of a module that lists a resource also declares `Capabilities`, what the caller may do with it ([Capability flags](#frontend)).
 
 Rules between modules:
@@ -221,6 +227,7 @@ A repository scopes every statement with `app/kernel/infrastructure/tenant_sql.p
     MCP requests have a gate of their own of the same size, because they hold no request scope, and an MCP request keeps its place while the resolver waits on Clerk for memberships, so a slow Clerk delays only other MCP requests. <!-- pack:mcp -->
     Everything else that uses the API pool (unscoped routes such as diagnostics) waits for a connection on a pool thread instead. A request that released and waits to be admitted again waits on its thread too, and counts against the same bound. At most `REQUEST_THREADS − DATABASE_POOL_MAX_SIZE` threads may wait at once; past that, the call fails at once with a 503 and holds no thread. So threads waiting for API connections plus admitted scoped requests never exceed `REQUEST_THREADS`, and a scoped holder always finds a thread for its next hop once running work finishes. Running work includes slow external calls, which hold threads too, so those calls must stay bounded by their own timeouts and concurrency limits;
   - the commit runs on its own thread limiter;
+  - a call that waits seconds for someone else's server belongs on a thread of its own, not on a request thread: the route is `async def`, awaits `OwnThreads.run(...)` (`app/kernel/http/own_threads.py`) and holds no request transaction. A module's `OwnThreads` has as many places as its `*_MAX_CONCURRENT_*` setting says, and a request that finds none gets a `429` at once;
   - nested blocks inside a request transaction are refused.
 
   Under local stress with a 5-connection pool, this took the API from 3% failures and 55 s worst-case latency to no failures and a 1.6 s worst case.
@@ -421,6 +428,7 @@ How a configuration is validated (ENV-09):
   The LLM check wraps itself in `PanelBoundary` too. <!-- pack:llm -->
 - **Operator tools.** The header's Integrations link and the home page's check button render through `OperatorOnly`, which asks `GET /api/v1/diagnostics/access` once per page load for a signed-in user.
   The dashboard's LLM card does too. <!-- pack:llm -->
+- **Tools menu.** A feature with a page of its own is listed in the header's Tools menu: one line of `TOOLS` in `src/ui/tools-menu.tsx`, marked with its pack. The menu is not there while the list is empty.
 - **The server is the authority.** The UI renders the API's decisions (role, `can`) and never re-derives them.
   The same holds for billing's plan and entitlement. <!-- pack:stripe -->
 
@@ -465,12 +473,12 @@ Then run `pnpm contracts`: the new `code` joins the document's `ErrorCode` enum,
 
 Only mechanisms that exist today:
 
-1. Settings: `app/modules/<name>/settings.py` with a settings class and a `<name>_problems(s, core)` function (`mode_problems("<NAME>_MODE", ...)`); inherit the class and call the function in `app/settings.py`. `apps/api/tests/architecture/test_settings.py` fails a colliding variable or an uncalled `*_problems`. If a call holds a request thread until the provider answers:
+1. Settings: `app/modules/<name>/settings.py` with a settings class and a `<name>_problems(s, core)` function (`mode_problems("<NAME>_MODE", ...)`); inherit the class and call the function in `app/settings.py`. `apps/api/tests/architecture/test_settings.py` fails a colliding variable or an uncalled `*_problems`. A slow call made for a user runs on a thread of its own ([Data access](#data-access), Admission and threads). Either way its number is bounded:
    1. Cap it with a `<NAME>_MAX_CONCURRENT_<WHAT>` setting.
    2. Declare that cap as a `Reservation(setting, threads, reason)` (`app/kernel/infrastructure/reservations.py`) in a `<name>_reservations(s)` function in the module's `settings.py`.
    3. Call that function in `request_thread_reservations` in `app/settings.py`.
 
-   `tests/architecture/test_settings.py` fails a `*_reservations` function that nothing calls, and a `*_max_concurrent_*` setting that no reservation names. A bound that holds no request thread is declared with 0 threads and a reason.
+   `tests/architecture/test_settings.py` fails a `*_reservations` function that nothing calls, and a `*_max_concurrent_*` setting that no reservation names. A bound that holds no request thread, as that of an `OwnThreads`, is declared with 0 threads and a reason.
 2. Port, real adapter, and fake: the port in `ports.py`, the SDK only in `adapters/`, chosen with `pick(overrides, "<key>", factory)` in `module.py`.
 3. Probe: `probe.py` and a `describe()`, returned in the module's `Contribution(probes=[...])`. Add the key to `IntegrationKey` (`app/kernel/diagnostics.py`), then run `pnpm contracts`.
 4. Errors: an adapter raises `DependencyUnavailableError` (503: the error handler logs it and reports it as a server error) for an outage or a rejected credential, and a 4xx error for a request the provider refused.
@@ -499,6 +507,37 @@ A tool exposes a use case to MCP clients with the route's authorization. Only re
 5. The tool manifest in `apps/api/tests/integration/test_mcp.py` checks every contributed tool: its requirement is a `Permission` a module registers (the list startup checks: `registered_permissions` in `app/bootstrap.py`) or an `Access` kind, it needs its scopes and serves its caller alone and in an organization, and calling it changes no table but the identity mirror and the request counters (the database stops a write as well: a tool's transactions are read-only, and a tool that writes answers `500` with `unhandled_exception` `ReadOnlyTransactionError` in the log). Add a test of your tool's result and of its refusals; the generated module's test file has an MCP case to copy (`test_an_agent_lists_what_the_list_routes_list`).
 
 <!-- pack:mcp:end -->
+<!-- pack:llm:start -->
+### Calling a language model
+
+A module that needs a model takes the `llm` module's services in its builder, and never a provider's SDK or address. `app/modules/llm/api.py` exports them with the vocabulary they share (`Message`, `ToolSpec`, `ChatRequest`, …), which no provider's name appears in:
+
+- `LanguageModelService`: `generate(caller, request)` returns the whole answer, `stream(caller, request)` its text as it is written and then the whole answer, and `generate_object(caller, request, Schema)` a validated Pydantic object (an answer that does not fit goes back once, with what is wrong).
+- `EmbeddingService`: `embed_documents(caller, texts)` and `embed_query(caller, text)` return vectors of length 1, in the order of the texts. Store `embeddings.model` beside a vector: vectors of two models are not comparable.
+
+`Caller.of(ctx, "<module>")` says for whom a call is made. `available` is false while `LLM_MODE=disabled`: check it before you offer the feature, since a call then raises `NotConfiguredError`. A call takes seconds, so a route makes it on a thread of its own ([Data access](#data-access), Admission and threads); an outbox handler or a job makes it directly.
+
+Tests write the model's answers: `make_harness(chat_model=ScriptedChatModel(says("…")))` (`tests/llm_fakes.py`) plays them and keeps every request the model was sent. With `LLM_MODE=mock`, the default, a mock answers without a key: it calls a tool the user's words name, reports what the tool returned, and fills in an output schema.
+
+<!-- pack:llm:end -->
+<!-- pack:assistant:start -->
+### Adding a tool for the assistant
+
+The assistant's model answers with what the modules let it read. A tool calls the same use case as a route, for the user who asks, so it can do nothing that user could not do. Tools only read.
+
+1. In the module's `tools.py`, write `build_model_tools(service) -> list[ModelTool]`. Each `ModelTool` (`app/kernel/model_tools.py`) has:
+   - a name (lower case, `[a-z][a-z0-9_]*`, at most 64 characters), a label the user sees while it runs, and a description written for the model: what it returns and when to use it;
+   - a `StrictInput` model for its arguments; a field's `description` reaches the model;
+   - exactly one requirement: the route's `Permission`, or an `Access` kind other than `OPERATOR`. A caller who does not meet it is not offered the tool;
+   - `run(ctx, args)`, which returns a Pydantic model or a string. A `DomainError` it raises reaches the model as the tool's error, with its public message;
+   - `untrusted=True` when the result holds text someone else wrote (a page, a file, another member's project name): the model then gets it as data;
+   - `opens="<argument>"` when an argument is an address the tool will request: the assistant accepts only an address the user wrote or an earlier result contained, so that a page cannot make the model send out what it has read.
+2. In `module.py`, pass `model_tools=build_model_tools(service)` in the module's `Contribution`.
+3. Test what it returns, that another tenant's rows are not in it, and that it refuses a caller without the permission (`tests/integration/test_project_model_tools.py`; `Harness.context` gives a test the caller's context).
+
+`model_tool_problems` checks these rules when the application is composed, and startup refuses a tool that breaks one or whose `Permission` no module's `domain.py` defines.
+
+<!-- pack:assistant:end -->
 ### Adding an analytics event
 
 API: return the event in the module's contribution, `Contribution(routers=[...], analytics_events={"report_exported": frozenset({"format"})})`, and capture it from a use case through the `Analytics` port: in a request, `analytics.capture(user_id, "report_exported", {"format": "csv"})` (queued, flushed after the response); from an outbox handler, with `event_id=` and `occurred_at=` (sent and confirmed, retried by the outbox). Names and properties are lower-case snake case. Registration stops startup for a property with a personal-data word in its name, the name split on `_`: `user_email`, `first_name`, `ip_address` and `phone_number` are refused, `recipe` is not (`PERSONAL_DATA_WORDS` in `app/kernel/infrastructure/observability.py` lists the words: contact and identity words, credentials, and what a user wrote). That stops the obvious mistake. It does not recognize personal data under another name, so a property never holds an email, a name, a token or a prompt, whatever it is called. Add the event to `docs/data-inventory.md`. In a test, build the container with `RecordingAnalytics`, which filters by the container's registry.
@@ -589,6 +628,7 @@ The footprint check and the selection runs are the template's own tooling: an ap
 | The login role cannot skip row-level security | `tests/integration/test_login_role.py`, `tests/integration/test_runtime_roles.py` |
 | A list's `can` equals what its routes allow, and covers every write route's permission | `tests/integration/test_project_capabilities.py`, `tests/integration/test_capabilities_convention.py`, and the generated module's test |
 | Every agent tool declares one requirement and its scopes, and is read-only (startup); a tool's declared permission is a registered one (startup, and the tool manifest), a call is held to it as a route is, and a call to each tool changes no table but the identity mirror and the request counters (tool manifest) | `apps/api/app/kernel/http/agent_tools.py` (`agent_tool_problems`), `apps/api/app/bootstrap.py` (`registered_permissions`), `tests/unit/test_composition_contributions.py`, `tests/integration/test_mcp.py` | <!-- pack:mcp -->
+| Every tool a module offers to the assistant declares one requirement, a registered permission or an access kind, and an `opens` names one of its arguments (startup) | `apps/api/app/kernel/model_tools.py` (`model_tool_problems`), `tests/unit/test_model_tools.py`, `tests/unit/test_composition_contributions.py` | <!-- pack:assistant -->
 | The UI shows server decisions and reads no Clerk role | `apps/web/src/no-client-roles.test.ts` |
 | A new page is gated by being created | `apps/web/src/lib/page-access.test.ts`, `apps/web/src/app/layout.test.tsx` |
 | Route files stay static Server Components: no Route Handler, Server Action, server-side Clerk import, or request-time API in `src/app` | `apps/web/src/rendering-baseline.test.ts` |

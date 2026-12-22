@@ -13,6 +13,7 @@ from app.modules.projects.routes import (
     build_tools,  # pack:mcp
 )
 from app.modules.projects.service import ProjectService
+from app.modules.projects.tools import build_model_tools  # pack:assistant
 
 
 @dataclass
@@ -31,5 +32,6 @@ def build_projects(kernel: Kernel, auth: AuthDeps) -> ProjectsModule:
         ],
         subscriptions=[Subscription(ProjectCreated, "projects.analytics", service.capture_created)],
         agent_tools=build_tools(service),  # pack:mcp
+        model_tools=build_model_tools(service),  # pack:assistant
     )
     return ProjectsModule(service, contribution)

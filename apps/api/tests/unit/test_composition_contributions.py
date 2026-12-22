@@ -31,6 +31,7 @@ from app.kernel.http.auth import requires
 from app.kernel.infrastructure.db import API_ROLE, WORKER_ROLE, Database
 from app.kernel.infrastructure.observability import AnalyticsEvents
 from app.kernel.jobs import Job, JobRegistry
+from app.kernel.model_tools import ModelTool  # pack:assistant
 from app.kernel.ports import Analytics
 from app.kernel.tenancy import TenantContext
 from app.kernel.wiring import Contribution, Subscription
@@ -141,6 +142,10 @@ def also_contribute(
     # Maps the module's own agent tools to those it contributes.
     agent_tools: Callable[[list[AgentTool]], list[AgentTool]] | None = None,
     # pack:mcp:end
+    # pack:assistant:start
+    # Maps the module's own tools for the assistant to those it contributes.
+    model_tools: Callable[[list[ModelTool]], list[ModelTool]] | None = None,
+    # pack:assistant:end
     closed: list[str] | None = None,
     note: str | None = None,
 ) -> list[str]:
@@ -161,6 +166,10 @@ def also_contribute(
         if agent_tools is not None:
             module.contribution.agent_tools = agent_tools(module.contribution.agent_tools)
         # pack:mcp:end
+        # pack:assistant:start
+        if model_tools is not None:
+            module.contribution.model_tools = model_tools(module.contribution.model_tools)
+        # pack:assistant:end
         module.contribution.closers.append(lambda: closed.append(noted))
         return module
 
@@ -1097,6 +1106,39 @@ def test_an_agent_tool_that_declares_a_permission_no_module_registers_stops_star
 
 
 # pack:mcp:end
+# pack:assistant:start
+def with_a_model_tool(**changes: Any) -> Callable[[list[ModelTool]], list[ModelTool]]:
+    def tools(own: list[ModelTool]) -> list[ModelTool]:
+        [listing] = [tool for tool in own if tool.name == "list_projects"]
+        return [*own, dataclasses.replace(listing, **changes)]
+
+    return tools
+
+
+@pytest.mark.parametrize("requirement", [UNREGISTERED, REDEFINED], ids=["made-up", "registered-name"])
+def test_a_model_tool_that_declares_a_permission_no_module_registers_stops_startup_and_closes_the_container(
+    monkeypatch: pytest.MonkeyPatch, requirement: Permission
+) -> None:
+    tools = with_a_model_tool(name="declaring_probe", requirement=requirement)
+    closed = also_contribute(monkeypatch, "build_projects", model_tools=tools)
+    note_database_close(monkeypatch, closed)
+    with pytest.raises(ValueError, match="no module registers") as caught:
+        build_container(make_settings())
+    assert str(caught.value).startswith(f"{REFUSAL}model tool 'declaring_probe' declares {requirement.name}. ")
+    assert closed == ["build_projects", "database"]
+
+
+def test_a_model_tool_that_breaks_a_rule_stops_startup_and_closes_the_container(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = also_contribute(monkeypatch, "build_projects", model_tools=with_a_model_tool(opens="address"))
+    note_database_close(monkeypatch, closed)
+    with pytest.raises(ValueError, match=r"invalid model tools: .*the same name.*opens names"):
+        build_container(make_settings())
+    assert closed == ["build_projects", "database"]
+
+
+# pack:assistant:end
 def test_the_refusal_names_every_declaration_of_one_in_the_order_of_the_contributions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1106,11 +1148,13 @@ def test_the_refusal_names_every_declaration_of_one_in_the_order_of_the_contribu
         "build_projects",
         routers=[router_declaring(UNREGISTERED, "/second-probe")],
         agent_tools=with_a_tool_declaring(UNREGISTERED),  # pack:mcp
+        model_tools=with_a_model_tool(name="reading_probe", requirement=UNREGISTERED),  # pack:assistant
     )
     refused = [
         "GET /api/v1/first-probe declares project:read",
         "GET /api/v1/second-probe declares thing:do",
         "agent tool 'declaring_probe' declares thing:do",  # pack:mcp
+        "model tool 'reading_probe' declares thing:do",  # pack:assistant
     ]
     with pytest.raises(ValueError, match="no module registers") as caught:
         build_container(make_settings())

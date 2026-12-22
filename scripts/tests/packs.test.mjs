@@ -36,7 +36,9 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "mcp"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "mcp", "assistant"];
+/** The public packs but these, in manifest order. */
+const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
 const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
 
@@ -64,7 +66,7 @@ const pack = (fields) => ({ aliases: [], job: "", provider: "", keys: "", requir
 
 // ---------------------------------------------------------------------------------------------------- manifest
 
-test("the manifest holds the six public packs in order, then the internal template pack", () => {
+test("the manifest holds the public packs in order, then the internal template pack", () => {
   assert.deepEqual(CORE_NAMES, ["clerk", "postgres", "supabase", "vercel"]);
   assert.deepEqual(
     PACKS.map((p) => [p.name, p.aliases, p.job, p.provider]),
@@ -75,6 +77,7 @@ test("the manifest holds the six public packs in order, then the internal templa
       ["resend", ["email"], "Transactional email", "Resend"],
       ["llm", [], "LLM connectivity check", "Anthropic or OpenAI"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
+      ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -87,6 +90,7 @@ test("the manifest holds the six public packs in order, then the internal templa
       "RESEND_API_KEY, EMAIL_FROM",
       "LLM_PROVIDER, LLM_API_KEY",
       "MCP_ENABLED (Clerk OAuth, no new account)",
+      "None of its own (the llm pack's)",
       "",
     ],
   );
@@ -226,6 +230,13 @@ test("llm's identifiers match its module, settings, names and providers, and nev
     "/\\bsk-ant-[A-Za-z0-9_-]{20,}/, // Anthropic API keys",
     "https://api.openai.com/v1/models/model-x",
     "--selection no-llm",
+    "LLM_PROVIDER=gemini",
+    "https://api.mistral.ai/v1",
+    "make_harness(chat_model=ScriptedChatModel())",
+    "class EmbeddingService:",
+    "language_model: LanguageModelService,",
+    "CONTEXT_TOO_LONG: (error) => ({",
+    "raise ContextTooLongError()",
   ]) {
     assert.match(hit, llm, hit);
   }
@@ -239,6 +250,37 @@ test("llm's identifiers match its module, settings, names and providers, and nev
     ".claude/settings.local.json",
   ]) {
     assert.doesNotMatch(miss, llm, miss);
+  }
+});
+
+test("assistant's identifiers match its module, settings and tools, and never the role of a language model's own turn", () => {
+  const assistant = PACKS.find((p) => p.name === "assistant").identifiers;
+  for (const hit of [
+    "ASSISTANT_MAX_STEPS=8",
+    "from app.modules.assistant.module import AssistantModule, build_assistant",
+    'import { AssistantPanel } from "@/features/assistant";',
+    '{ href: "/assistant", label: "Assistant" }',
+    "CREATE TABLE app.assistant_conversations (",
+    '"assistant_run_completed": frozenset({"steps"}),',
+    "what the projects module offers to the assistant",
+    "from app.kernel.model_tools import ModelTool",
+    "model_tools=build_model_tools(service),",
+    "model tool 'list_projects' declares project:read",
+    "--selection no-assistant",
+  ]) {
+    assert.match(hit, assistant, hit);
+  }
+  for (const miss of [
+    'ASSISTANT = "assistant"',
+    "Message(Role.ASSISTANT, (TextPart(text),))",
+    'Message.assistant("yes")',
+    "def assistant(cls, text: str) -> Self:",
+    '{"role": "assistant", "content": text}',
+    "an assistant message holds text and tool calls",
+    "agent_tools=build_tools(service),",
+    "the models and tools a provider lists",
+  ]) {
+    assert.doesNotMatch(miss, assistant, miss);
   }
 });
 
@@ -601,12 +643,12 @@ test("resolveSelection without a value keeps every public pack", () => {
 });
 
 test("resolveSelection keeps the named packs and removes the rest, in manifest order", () => {
-  assert.deepEqual(resolveSelection("clerk,stripe,sentry"), { keep: ["stripe", "sentry"], remove: ["posthog", "resend", "llm", "mcp"], added: [] });
-  assert.deepEqual(resolveSelection("mcp,stripe"), { keep: ["stripe", "mcp"], remove: ["sentry", "posthog", "resend", "llm"], added: [] });
+  assert.deepEqual(resolveSelection("clerk,stripe,sentry"), { keep: ["stripe", "sentry"], remove: allBut("stripe", "sentry"), added: [] });
+  assert.deepEqual(resolveSelection("mcp,stripe"), { keep: ["stripe", "mcp"], remove: allBut("stripe", "mcp"), added: [] });
 });
 
 test("resolveSelection trims, folds case, drops duplicates and accepts aliases", () => {
-  const expected = { keep: ["stripe", "sentry"], remove: ["posthog", "resend", "llm", "mcp"], added: [] };
+  const expected = { keep: ["stripe", "sentry"], remove: allBut("stripe", "sentry"), added: [] };
   assert.deepEqual(resolveSelection(" Stripe , SENTRY,stripe "), expected);
   assert.deepEqual(resolveSelection("billing,Errors"), expected);
   assert.deepEqual(resolveSelection("billing").keep, ["stripe"]);
@@ -648,12 +690,14 @@ test("resolveSelection never returns the template pack and refuses it like an un
 
 test("catalogue has a row per public pack, then the core line, and not the template pack", () => {
   const lines = catalogue().split("\n");
-  assert.equal(lines.length, 7);
-  PUBLIC.forEach((name, i) => assert.ok(lines[i].startsWith(name), lines[i]));
-  assert.match(lines[0], /^stripe\s+billing\s+Free and Pro subscriptions\s+Stripe\s+-\s+STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY$/);
-  assert.match(lines[4], /^llm\s+-\s+LLM connectivity check\s+Anthropic or OpenAI\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
-  assert.match(lines[5], /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+-\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
-  assert.equal(lines[6], "Always included: clerk, postgres, supabase, vercel");
+  const row = (name) => lines[PUBLIC.indexOf(name)];
+  assert.equal(lines.length, PUBLIC.length + 1);
+  for (const name of PUBLIC) assert.ok(row(name).startsWith(name), row(name));
+  assert.match(row("stripe"), /^stripe\s+billing\s+Free and Pro subscriptions\s+Stripe\s+-\s+STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY$/);
+  assert.match(row("llm"), /^llm\s+-\s+LLM connectivity check\s+Anthropic or OpenAI\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
+  assert.match(row("mcp"), /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+-\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
+  assert.match(row("assistant"), /\s+needs llm\s+None of its own/);
+  assert.equal(lines.at(-1), "Always included: clerk, postgres, supabase, vercel");
   assert.doesNotMatch(catalogue(), /template/i);
   assert.ok(lines.every((line) => line === line.trimEnd()));
 });

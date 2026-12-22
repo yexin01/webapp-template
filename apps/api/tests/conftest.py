@@ -30,7 +30,7 @@ from app.bootstrap import Container, build_container, create_app
 from app.kernel.errors import AuthenticationError
 from app.kernel.infrastructure import migrations
 from app.kernel.infrastructure.observability import AnalyticsEvents
-from app.kernel.tenancy import VerifiedIdentity
+from app.kernel.tenancy import TenantContext, VerifiedIdentity
 from app.modules.billing.adapters.fakes import InMemoryBillingProvider  # pack:stripe
 from app.modules.billing.adapters.stripe import StripeWebhookVerifier  # pack:stripe
 from app.modules.email.adapters import MockEmailSender  # pack:resend
@@ -694,6 +694,12 @@ class Harness:
 
     def login(self, external_user_id: str, actor: str | None = None) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.verifier.issue(external_user_id, actor)}"}
+
+    def context(self, external_user_id: str, org_id: str | None = None) -> TenantContext:
+        """The context a route gets for this user, for a test that calls a use case or a tool without HTTP: the
+        personal one, or that of the Clerk organization ``org_id``."""
+        auth, identity = self.container.identity.auth, VerifiedIdentity(external_user_id)
+        return auth.personal(identity) if org_id is None else auth.organization(identity, org_id)
 
 
 @pytest.fixture

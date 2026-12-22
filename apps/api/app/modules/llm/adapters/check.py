@@ -190,16 +190,3 @@ class OpenAIProvider(HttpModelCheck):
 
     def _path(self) -> str:
         return f"/v1/models/{self._model}"
-
-
-class MockLLMProvider:
-    """Deterministic provider for tests and mock mode (LLM-08)."""
-
-    name = "mock"
-
-    def __init__(self, *, ok: bool = True, error_code: str | None = None) -> None:
-        self._ok = ok
-        self._error = error_code
-
-    def check(self) -> LLMCheckResult:
-        return LLMCheckResult(ok=self._ok, provider=self.name, model="mock-model", latency_ms=0, error_code=self._error)

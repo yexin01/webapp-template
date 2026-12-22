@@ -56,6 +56,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `resend` | `email` | Transactional email | Resend | - | The email module: its port, the Resend adapter, the mock and the check | `RESEND_API_KEY`, `EMAIL_FROM` |
 | `llm` | | LLM connectivity check | Anthropic or OpenAI | - | The llm module and its dashboard card | `LLM_PROVIDER`, `LLM_API_KEY` |
 | `mcp` | `agents` | Read-only access for AI agents | MCP with Clerk OAuth | - | The mcp module, Clerk access-token verification, and the agent tools of the modules and of the module generator | `MCP_ENABLED` (Clerk OAuth, no new account) |
+| `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -67,6 +68,7 @@ How packs work, and how to change or add one: [docs/architecture.md](docs/archit
 
 **Coding agents:** asked to build an app from this repository with some of these tools, run the quick start with `--with` and their names, then set up only the chosen integrations as [docs/setup.md](docs/setup.md) describes.
 To add one of them to an app that already exists, run `pnpm --silent pack:show <name> --json` in a clone of this repository: it lists the pack's own files, its regions of shared files with their text, its settings, dependencies and JSON entries, and what it needs.
+Asked to build one feature with this repository as the reference, start at [docs/features/README.md](docs/features/README.md): it lists every feature with its guide, and says how to take one into a new app, into an app made from this template, or into any other codebase.
 <!-- pack:template:end -->
 
 ## Commands
@@ -181,6 +183,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | [docs/deployment.md](docs/deployment.md) | Vercel, GitHub and production: the variable map, previews, rollback, and what to decide before launch |
 | [docs/operations.md](docs/operations.md) | Key rotation, migrations, jobs, incidents, backups, outages |
 | [docs/limitations.md](docs/limitations.md) | What is not verified, what was deferred, and what the template deliberately does not do |
+| [docs/features/README.md](docs/features/README.md) | Every feature: where it is, how to use it from code, and its guide |
 | [docs/architecture.md](docs/architecture.md) | Architecture, module anatomy, how to add a feature |
 | [docs/data-inventory.md](docs/data-inventory.md) | The personal data the template handles, and the retention and deletion checklist |
 | [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) | Rules for agents and contributors, and how to report a vulnerability |

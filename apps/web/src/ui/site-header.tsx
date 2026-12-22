@@ -4,6 +4,7 @@ import Link from "next/link";
 import { NavLink } from "./nav-link";
 import { OperatorOnly } from "./operator-only";
 import { SignedInOnly, SignedOutOnly, SignInUnavailable } from "./signed-in-state";
+import { ToolsMenu } from "./tools-menu";
 
 export function SiteHeader() {
   return (
@@ -25,6 +26,7 @@ export function SiteHeader() {
               <NavLink href="/billing">Billing</NavLink>
             </li>
             {/* pack:stripe:end */}
+            <ToolsMenu />
             <OperatorOnly>
               <li>
                 <NavLink href="/integrations">Integrations</NavLink>

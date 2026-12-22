@@ -1,0 +1,51 @@
+# Features
+
+What this code can already do. Each row is finished work: its rules, API, page, settings, tests and documentation. Every feature runs on a laptop without an account, because each provider has a mock.
+
+| Feature | Where | In the app | Reach it from code | Guide |
+|---|---|---|---|---|
+| Sign-in, organizations and roles, with Clerk | core | `/sign-in`, `/sign-up`, the header | `AuthDeps` and `TenantContext` in a route, `authorize()` in a use case | [Clerk](../integrations.md#clerk), [Request lifecycle](../architecture.md#request-lifecycle) |
+| Data that belongs to a user or an organization, isolated by the database too | core | `/dashboard`: projects, the example | `pnpm new:module <name>` generates the API, the migration, the page and their tests | [Adding a feature](../architecture.md#adding-a-feature) |
+| Work after a request, retried until it succeeds | core | | `tx.record(event)` and a `Subscription` in the module's `Contribution` | [Domain events and the outbox](../architecture.md#domain-events-and-the-outbox) |
+| Scheduled jobs | core | | a `Job` in the module's `Contribution` | [Jobs](../architecture.md#jobs) |
+| Rate limits, daily budgets, creates that can be repeated safely | core | | `kernel.rate_limiter.hit(...)`, `kernel.limit_writes(auth)`, `kernel.idempotent_creates` | [API conventions](../architecture.md#api-conventions) |
+| A page that shows every integration's state and tests it live | core | `/integrations` | an `IntegrationProbe` in the module's `Contribution` | [Checking an integration](../integrations.md#checking-an-integration) |
+| Subscriptions, a customer portal and a paywall, with Stripe | pack `stripe` | `/billing`, `/pro` | `BillingService.require_feature(ctx, feature)`, `<Paywall>` | [Stripe](../integrations.md#stripe) | <!-- pack:stripe -->
+| Error monitoring, with Sentry | pack `sentry` | | the `ErrorReporter` port, `reportError()` | [Sentry](../integrations.md#sentry) | <!-- pack:sentry -->
+| Product analytics, with PostHog | pack `posthog` | | the `Analytics` port, `track()` | [PostHog](../integrations.md#posthog) | <!-- pack:posthog -->
+| Transactional email, with Resend | pack `resend` | | `EmailService.send(message, idempotency_key=...)` | [Resend](../integrations.md#resend) | <!-- pack:resend -->
+| Read-only access for AI agents outside the app, over MCP | pack `mcp` | `POST /api/v1/mcp` | an `AgentTool` in the module's `Contribution` | [MCP clients](../integrations.md#mcp-clients-optional) | <!-- pack:mcp -->
+
+A **core** feature is in every app. A **pack** can be left out, and its lines in shared files carry its marker, `pack:<name>`, so `git grep -n "pack:<name>"` shows all of it that is not in files of its own ([Packs](../architecture.md#packs)).
+
+<!-- pack:template:start -->
+## Take a feature
+
+You are asked to "build <feature>" with this repository as the reference. Take the first way that fits:
+
+1. **A new app.** Keep the features you want when you create it; what they need comes with them:
+
+   ```bash
+   git clone <this repository> your-product && cd your-product
+   pnpm init-template --name "Your Product" --slug your-product --with <names>
+   ```
+
+   The command removes every trace of the rest. The full command, and what comes after it: [README.md](../../README.md#quick-start).
+
+2. **An app that was made from this template.** In a clone of this repository, let the feature describe itself, then copy it:
+
+   ```bash
+   pnpm --silent pack:show <name>          # for a person
+   pnpm --silent pack:show <name> --json   # for an agent
+   ```
+
+   It lists the feature's own files (copy them whole), its regions of shared files with their text (merge them), its settings, dependencies, JSON entries and migrations, and the packs it needs, which come first. Then regenerate the lockfiles and the contract (`pnpm install`, `pnpm api:lock`, `pnpm contracts`) and run `pnpm verify`: the tests came along with the feature.
+
+3. **Any other codebase.** Read the feature's guide in this folder. Its section *Take it elsewhere* names the files that are plain Python or TypeScript, what they expect around them, and what to put in its place. Copy the tests with the code: they are where the edge cases are written down.
+
+Whichever way you take, keep what makes the feature safe: its limits, its row-level security, its checks of what comes from outside. The guide's *Edge cases handled* lists them, each with its test.
+
+## Write a guide
+
+A new feature's guide is `docs/features/<pack>.md`, written for a coding agent that has never seen this repository, with these sections: **What it does**; **Use it** (settings, HTTP, from another module, in the UI); **Take it elsewhere**; **How it works**; **Edge cases handled**, each with its test; **Extend it**; **Limits and cost**; **What it does not do**; **Evidence**. The pack owns the file, and adds its row to the table above. How to make the pack: [Keeping the packs honest](../architecture.md#keeping-the-packs-honest).
+<!-- pack:template:end -->

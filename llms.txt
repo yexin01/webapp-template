@@ -1,0 +1,26 @@
+# SaaS Template
+
+> An open-source, modular SaaS toolkit: a Next.js (TypeScript, strict) web app and a FastAPI (Python) API on PostgreSQL. Each feature is finished code with its page, tests, settings, a mock provider that needs no account, and a guide. Keep the features you want in a new app, or copy one into your own.
+
+If you were asked to build a feature with this repository as the reference, read docs/features/README.md first: it lists every feature and the three ways to take one. Then read only the guide of the feature you need.
+
+- `pnpm init-template --list` prints the optional features (packs), and `pnpm init-template --with <names>` makes an app that has only those.
+- `pnpm --silent pack:show <name> --json` prints everything one feature consists of: its files, its regions of shared files, its settings, dependencies and migrations.
+
+## Features
+
+- [Every feature, with how to take one](docs/features/README.md): the index; start here
+- [The integrations and their settings](docs/integrations.md): Clerk, Stripe, Supabase, PostHog, Sentry, language models, Resend, MCP
+
+## Architecture and rules
+
+- [Architecture](docs/architecture.md): modules, layers, tenancy, events, jobs, adding a feature, packs
+- [Rules for coding agents](AGENTS.md): what never to do, and how to verify before claiming that something works
+- [Setup](docs/setup.md): from clone to a running app
+- [Operations](docs/operations.md): limits, jobs, log lines, incidents
+- [Limitations](docs/limitations.md): what is not verified and what is deliberately not built
+
+## Optional
+
+- [Specification](dev-docs/engineering-implementation-plan.md): every requirement with its ID, threats, and the tests that prove it
+- [Decisions](dev-docs/adr/): the decision records

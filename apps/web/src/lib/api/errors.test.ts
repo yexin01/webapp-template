@@ -35,6 +35,7 @@ const TABLE: [number, ApiErrorCode, ErrorPresentation][] = [
   [422, "VALIDATION_FAILED", { title: "Check your input", message: SERVER, action: "none" }],
   [409, "CONFLICT", { title: "Could not complete this", message: SERVER, action: "retry" }],
   [400, "INVALID_REQUEST", { title: "Request not accepted", message: SERVER, action: "retry" }],
+  [400, "CONTEXT_TOO_LONG", { title: "Too long", message: SERVER, action: "none" }], // pack:llm
   [
     401,
     "UNAUTHENTICATED",

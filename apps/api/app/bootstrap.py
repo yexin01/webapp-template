@@ -58,6 +58,7 @@ from app.kernel.infrastructure.sentry import (  # pack:sentry
 )  # pack:sentry
 from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.jobs import TIME_BUDGET_SECONDS, Job, JobRegistry
+from app.kernel.model_tools import ModelTool, validate_model_tools  # pack:assistant
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
@@ -148,6 +149,12 @@ class Container:
         )
 
     # pack:mcp:end
+    # pack:assistant:start
+    def model_tools(self) -> list[ModelTool]:
+        """The tools the modules offer to the assistant, in the order of their contributions."""
+        return [tool for contribution in self.module_contributions() for tool in contribution.model_tools]
+
+    # pack:assistant:end
     def contributions(self) -> list[Contribution]:
         return [
             *self.module_contributions(),
@@ -372,6 +379,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
             jobs.register(job)
         for subscription in contribution.subscriptions:
             handlers.subscribe(subscription.event, subscription.name, subscription.handler)
+    validate_model_tools(container.model_tools())  # pack:assistant
     # Read now, so that a permission no module registers stops startup rather than reach a request (TEN-02).
     if unregistered := _unregistered_permissions(container.contributions()):
         raise ValueError(
@@ -407,6 +415,9 @@ def declarations(contributions: Iterable[Contribution]) -> list[tuple[str, Permi
     for contribution in contributions:
         found += route_requirements([route for router in contribution.routers for route in router.routes], API_PREFIX)
         found += [(f"agent tool {tool.name!r}", tool.requirement) for tool in contribution.agent_tools]  # pack:mcp
+        # pack:assistant:start
+        found += [(f"model tool {tool.name!r}", tool.requirement) for tool in contribution.model_tools]
+        # pack:assistant:end
     return found
 
 

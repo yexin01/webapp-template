@@ -16,6 +16,7 @@ Instructions for AI coding agents and for contributors. Add this project's own c
 ## Where things are
 
 - Architecture and module boundaries: [`docs/architecture.md`](docs/architecture.md) and the ADRs in [`dev-docs/adr/`](dev-docs/adr/) (ADR-0003: modular monolith). Add a feature module with `pnpm new:module <name>`; never hand-wire a module differently.
+- Features this app has, with how to use or extend each: [`docs/features/README.md`](docs/features/README.md).
 - Optional integrations (packs): this app's are listed under [Integrations in this app](#integrations-in-this-app); how a pack's files and `pack:<name>` markers work, and how to add one back: [`docs/architecture.md`](docs/architecture.md#packs).
 - Integrations: [`docs/integrations.md`](docs/integrations.md). Operations: [`docs/operations.md`](docs/operations.md). Personal data: [`docs/data-inventory.md`](docs/data-inventory.md).
 - Inherited reference: [`dev-docs/engineering-implementation-plan.md`](dev-docs/engineering-implementation-plan.md) is the specification this code was built against. Requirement IDs in code and tests (for example `ENV-02`) refer to it. Its open-decisions register, phase plan, and status describe the template's own history: they do not block work here.

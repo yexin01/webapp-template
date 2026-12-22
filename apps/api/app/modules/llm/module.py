@@ -11,17 +11,26 @@ from app.kernel.http.auth import AuthDeps
 from app.kernel.infrastructure.config import Mode
 from app.kernel.tenancy import TenantContext
 from app.kernel.wiring import Contribution, Kernel, pick
-from app.modules.llm.adapters import AnthropicProvider, HttpModelCheck, MockLLMProvider, OpenAIProvider
-from app.modules.llm.ports import LLMProvider
+from app.modules.llm.adapters import (
+    AnthropicProvider,
+    HttpModelCheck,
+    MockChatModel,
+    MockEmbeddingModel,
+    MockLLMProvider,
+    OpenAIProvider,
+)
+from app.modules.llm.ports import ChatModel, EmbeddingModel, LLMProvider
 from app.modules.llm.probe import LLMProbe
 from app.modules.llm.routes import build_router
-from app.modules.llm.service import LLMService
+from app.modules.llm.service import EmbeddingService, LanguageModelService, LLMService
 from app.modules.llm.settings import LLMProviderName, LLMSettings
 
 
 @dataclass
 class LLMModule:
     service: LLMService
+    language_model: LanguageModelService
+    embeddings: EmbeddingService
     contribution: Contribution
 
 
@@ -47,12 +56,14 @@ def build_llm(
         checks_global_per_day=settings.llm_checks_global_per_day,
         max_concurrent_checks=settings.llm_max_concurrent_checks,
     )
+    chat_model: ChatModel | None = pick(overrides, "chat_model", lambda: _chat_model(settings))
+    embedding_model: EmbeddingModel | None = pick(overrides, "embedding_model", lambda: _embedding_model(settings))
     contribution = Contribution(
         routers=[build_router(service, auth, may_use_operator_tools)],
         probes=[LLMProbe(describe(settings), service)],
         closers=closers,
     )
-    return LLMModule(service, contribution)
+    return LLMModule(service, LanguageModelService(chat_model), EmbeddingService(embedding_model), contribution)
 
 
 def _provider(settings: LLMSettings) -> LLMProvider | None:
@@ -66,6 +77,14 @@ def _provider(settings: LLMSettings) -> LLMProvider | None:
         model=settings.llm_model,
         timeout_seconds=settings.llm_timeout_seconds,
     )
+
+
+def _chat_model(settings: LLMSettings) -> ChatModel | None:
+    return MockChatModel() if settings.llm_mode is Mode.MOCK else None
+
+
+def _embedding_model(settings: LLMSettings) -> EmbeddingModel | None:
+    return MockEmbeddingModel() if settings.llm_mode is Mode.MOCK else None
 
 
 def describe(settings: LLMSettings) -> IntegrationInfo:

@@ -1,10 +1,20 @@
-"""LLM rules and results."""
+"""LLM rules and results: the connectivity check, and one vocabulary for text generation and embeddings.
+
+Every provider is translated to and from the types below by its adapter (LLM-02, LLM-11), so a feature built on them
+works with any provider and changes provider by a setting.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any, Self
+from uuid import UUID
 
 from app.kernel.authorization import ALL_ROLES, Permission
+from app.kernel.errors import InvalidRequestError
+from app.kernel.tenancy import TenantContext
 
 LLM_CHECK = Permission("llm:check", personal=True, org_roles=ALL_ROLES)
 
@@ -19,3 +29,210 @@ class LLMCheckResult:
     model: str
     latency_ms: int
     error_code: str | None = None
+
+
+class ContextTooLongError(InvalidRequestError):
+    """The conversation, or the text to embed, is longer than the model reads at once. A caller that can shorten what
+    it sends catches this and tries again; a user is told to send less."""
+
+    code = "CONTEXT_TOO_LONG"
+    default_message = "This is too long for the model to read at once. Shorten it, or start again."
+
+
+# --------------------------------------------------------------------------------------------------- what is sent
+
+
+class Role(StrEnum):
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+@dataclass(frozen=True, slots=True)
+class TextPart:
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    """The model asks for a tool. ``malformed`` marks arguments that were not a JSON object; ``arguments`` is then
+    empty, and the tool must not run."""
+
+    id: str
+    name: str
+    arguments: Mapping[str, Any]
+    malformed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResult:
+    """What a tool answered to the call ``call_id``; sent back in a user message."""
+
+    call_id: str
+    name: str
+    content: str
+    is_error: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderContent:
+    """An answer as the provider sent it (JSON data): its reasoning, signatures and item IDs, which it needs back
+    unchanged while a tool loop goes on. Only the adapter of the same provider and model reads it."""
+
+    provider: str
+    model: str
+    content: Any
+
+
+@dataclass(frozen=True, slots=True)
+class Message:
+    """One turn. A user message holds text and tool results; an assistant message holds text and tool calls."""
+
+    role: Role
+    parts: tuple[TextPart | ToolCall | ToolResult, ...]
+    raw: ProviderContent | None = field(default=None, repr=False)
+
+    @classmethod
+    def user(cls, text: str) -> Self:
+        return cls(Role.USER, (TextPart(text),))
+
+    @classmethod
+    def assistant(cls, text: str) -> Self:
+        return cls(Role.ASSISTANT, (TextPart(text),))
+
+    @property
+    def text(self) -> str:
+        return "".join(part.text for part in self.parts if isinstance(part, TextPart))
+
+    @property
+    def tool_calls(self) -> tuple[ToolCall, ...]:
+        return tuple(part for part in self.parts if isinstance(part, ToolCall))
+
+
+@dataclass(frozen=True, slots=True)
+class ToolSpec:
+    """A tool as the model sees it. ``input_schema`` is the JSON Schema of an object."""
+
+    name: str
+    description: str
+    input_schema: Mapping[str, Any]
+
+
+class ToolChoice(StrEnum):
+    AUTO = "auto"
+    NONE = "none"
+    REQUIRED = "required"
+
+
+@dataclass(frozen=True, slots=True)
+class ChatRequest:
+    """A conversation to continue. ``messages`` starts and ends with a user message.
+
+    ``output_schema`` asks for an answer that is one JSON object of that schema; a provider that cannot promise it is
+    told to try, so a caller validates what comes back (``LanguageModelService.generate_object`` does).
+    ``max_output_tokens`` left out means the configured limit, which also caps a higher one; it counts what a
+    reasoning model thinks, too.
+    """
+
+    messages: tuple[Message, ...]
+    system: str | None = None
+    tools: tuple[ToolSpec, ...] = ()
+    tool_choice: ToolChoice = ToolChoice.AUTO
+    output_schema: Mapping[str, Any] | None = None
+    max_output_tokens: int | None = None
+    temperature: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Caller:
+    """Who a call is made for and counted against (LLM-15). ``feature`` is the name of the module that makes it."""
+
+    user_id: UUID
+    org_id: UUID | None
+    feature: str
+
+    @classmethod
+    def of(cls, ctx: TenantContext, feature: str) -> Self:
+        return cls(ctx.user_id, ctx.org_id, feature)
+
+
+# --------------------------------------------------------------------------------------------- what comes back
+
+
+class StopReason(StrEnum):
+    END = "end"
+    MAX_TOKENS = "max_tokens"  # the answer is cut
+    TOOL_USE = "tool_use"
+    REFUSAL = "refusal"  # the model or the provider declined
+    OTHER = "other"
+
+
+@dataclass(frozen=True, slots=True)
+class Usage:
+    """Tokens of one call or of several. ``cached_input_tokens`` are among ``input_tokens``, and a reasoning model's
+    thinking is among ``output_tokens``."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_input_tokens: int = 0
+
+    @property
+    def total_tokens(self) -> int:
+        return self.input_tokens + self.output_tokens
+
+    def __add__(self, other: Usage) -> Usage:
+        return Usage(
+            self.input_tokens + other.input_tokens,
+            self.output_tokens + other.output_tokens,
+            self.cached_input_tokens + other.cached_input_tokens,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ChatResult:
+    message: Message
+    stop_reason: StopReason
+    usage: Usage
+    provider: str
+    model: str
+
+    @property
+    def text(self) -> str:
+        return self.message.text
+
+    @property
+    def tool_calls(self) -> tuple[ToolCall, ...]:
+        return self.message.tool_calls
+
+
+@dataclass(frozen=True, slots=True)
+class TextDelta:
+    """The next piece of a streamed answer's text."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Completed:
+    """The last event of a stream: the whole answer, as ``generate`` would have returned it."""
+
+    result: ChatResult
+
+
+ChatEvent = TextDelta | Completed
+
+
+class EmbeddingPurpose(StrEnum):
+    """What a text is embedded for: some models embed a question and the text that answers it differently."""
+
+    DOCUMENT = "document"
+    QUERY = "query"
+
+
+@dataclass(frozen=True, slots=True)
+class Embeddings:
+    """One vector per text, in the order of the texts, each of length 1: their dot product is their similarity."""
+
+    vectors: tuple[tuple[float, ...], ...]
+    usage: Usage
+    provider: str
+    model: str

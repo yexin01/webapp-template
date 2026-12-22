@@ -305,6 +305,8 @@ Size them so that the maximum number of concurrent instances times both pool siz
 Startup refuses settings that leave fewer than 8 waiter places and names the variables. Each module declares what it reserves (`<module>_reservations` in its `settings.py`). Past the waiter places, a request gets a `503` at once (logged as `database_waiters_exhausted`). Not counted, because no limit caps them though they hold threads while they run: operator diagnostics, and Clerk key-set lookups while no usable key set is cached.
 An email send made from a request is capped by `EMAIL_MAX_CONCURRENT_SENDS`, but the thread it holds is not counted either (the email module reserves 0): sends belong in outbox handlers, which run on threads of their own. <!-- pack:resend -->
 
+Slow calls made for a user on threads of their own (`OwnThreads` in `app/kernel/http/own_threads.py`) hold no request thread and reserve none. Each kind is bounded by its module's `*_MAX_CONCURRENT_*` setting, per instance; past it a request gets `429` with `Retry-After: 1`.
+
 <!-- pack:mcp:start -->
 MCP requests (only while `MCP_ENABLED=true`) reserve no threads. They are admitted through a gate of their own, of `DATABASE_POOL_MAX_SIZE` places per process, and an admitted MCP request holds at most one thread, which holds a connection, waits for one within the waiter places, or waits on Clerk within `CLERK_MAX_CONCURRENT_READS`; its key-set lookups share the session verifier's key set. A request that finds no place within `DATABASE_CONNECT_TIMEOUT_SECONDS` gets `503 DEPENDENCY_UNAVAILABLE` ("The server is busy with other MCP requests. Try again shortly."), and the API logs the WARNING `mcp_admission_timeout` with `limit`.
 <!-- pack:mcp:end -->

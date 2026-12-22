@@ -59,8 +59,10 @@ def test_modules_use_each_other_only_through_their_api() -> None:
 @pytest.mark.parametrize("module", MODULES)
 def test_every_module_has_the_required_shape(module: str) -> None:
     root = MODULES_DIR / module
-    for required in ("__init__.py", "domain.py", "service.py", "module.py"):
-        assert (root / required).exists(), f"{module} is missing {required}"
+    for required in ("domain", "service", "module"):
+        # A layer that outgrows one file is a package of the same name.
+        found = (root / f"{required}.py").exists() or (root / required / "__init__.py").exists()
+        assert found, f"{module} is missing {required}.py"
     package = importlib.import_module(f"app.modules.{module}")
     assert package.__doc__, f"app.modules.{module} needs a docstring stating its purpose"
     wiring = ast.parse((root / "module.py").read_text())
