@@ -192,7 +192,6 @@ describe("api client", () => {
     await expect(api.getFile(null, "f1")).rejects.toMatchObject({ code: "TIMEOUT" });
   });
   // pack:files:end
-
   // pack:rag:start
   it.each([
     ["personal", null, "/api/v1/rag"],
@@ -246,7 +245,6 @@ describe("api client", () => {
     await expect(api.listKnowledgeDocuments(null)).rejects.toMatchObject({ code: "TIMEOUT" });
   });
   // pack:rag:end
-
   // pack:scrape:start
   // pack:rag:start
   it.each([
@@ -262,7 +260,6 @@ describe("api client", () => {
   });
   // pack:rag:end
   // pack:scrape:end
-
   // pack:stripe:start
   it("sends an idempotency key on checkout", async () => {
     const fetchMock = mockFetch(200, { url: "https://checkout.stripe.com/x" });

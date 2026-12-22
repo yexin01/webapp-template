@@ -208,6 +208,18 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A log line holds a hash of the host name, which whoever guesses the name can confirm.
 
 <!-- pack:scrape:end -->
+<!-- pack:rag:start -->
+**Knowledge base**
+
+- No embedding model and no language model has been asked (`NOT RUN`): how good search and answers are with a real one, and what `RAG_ANSWER_MIN_SIMILARITY` should be for it, is not known. With `LLM_MODE=mock` the answer quotes what it was given and cites nothing.
+- The search by words needs every word of the query and knows no language: a natural question is found by meaning, and a part of a Chinese word is not found by words. At most 5,000 of the passages that hold the words are ranked.
+- A step of processing that fails is tried again by the job `drain-outbox`, once a day as shipped.
+- After a change of the embedding model, documents are not searched until `reindex-knowledge` and `drain-outbox` have run, and reindexing spends the allowance of the person who added each document.
+- On plain PostgreSQL (not Supabase), `CREATE EXTENSION vector` needs a superuser, once.
+- The page learns that no language model is configured only when a question is asked: the API does not say so beforehand.
+- No OCR, no crawling and no reading of a page again, no reranker, no folders or tags, and no conversation: each question stands alone. More: [features/rag.md](features/rag.md#what-it-does-not-do).
+
+<!-- pack:rag:end -->
 **Setup and tooling**
 
 - `pnpm dev` is macOS and Linux only (WSL on Windows). Its API health probe is fixed to `127.0.0.1:8000` with a 60 s limit (`API_START_TIMEOUT_MS` in `scripts/dev.mjs`).

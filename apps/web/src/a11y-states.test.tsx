@@ -814,7 +814,6 @@ describe("knowledge base", () => {
   ]);
 });
 // pack:rag:end
-
 // pack:llm:start
 describe("LLM check", () => {
   const ran = async () => {

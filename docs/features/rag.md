@@ -137,7 +137,7 @@ In `app/bootstrap.py`, give your module's builder the parameter and pass `rag.se
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show rag --summary` lists every file and every line of the shared ones. In any other codebase, copy `apps/api/app/modules/rag/`, its migration (`supabase/migrations/*_rag.sql`), its tests (`apps/api/tests/unit/test_rag_*.py`, `apps/api/tests/integration/test_rag_*.py`, `apps/api/tests/rag_helpers.py`) and the web feature with its tests. It needs PostgreSQL with `vector` 0.8 or later (the search turns on iterative index scans, which that release brought).
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show rag --summary` lists every file and every line of the shared ones. In any other codebase, copy `apps/api/app/modules/rag/`, its migration (`supabase/migrations/*_rag.sql`), its tests (`apps/api/tests/unit/test_rag_*.py`, `apps/api/tests/integration/test_rag_*.py`, `apps/api/tests/rag_helpers.py`) and the web feature with its tests. It needs PostgreSQL with `vector` 0.8 or later (the search turns on iterative index scans, which that release brought), installed in the schema `public` or `extensions`: the migration stops and says what to do when it is in another.
 
 | File under `apps/api/app/modules/rag/` | Needs | In its place |
 |---|---|---|
@@ -164,9 +164,9 @@ The page lists the files of the pack `files` (`GET /api/v1/files`) and links `/f
 
 1. **Adding.** The request checks the permission and that an embedding model exists, holds the content's hash and the knowledge base's size under a lock per knowledge base, inserts a row (`processing`, or `waiting` for a file still being read) and records an event, in one transaction.
 2. **Cutting.** The outbox handler cuts the text into passages of about 1,800 characters, each but the first of a run repeating 200 of the one before, at a heading, paragraph, sentence or word, never between a letter and its mark. A passage keeps the label of its page, sheet or heading. The passages are stored without vectors and the source text is dropped.
-3. **Embedding.** Later events embed 64 passages at a time, four batches per event. What a failed or repeated step had written stays, so nothing is paid for twice. A document is searched only when its last vector is written.
-4. **Searching.** The query is embedded outside any transaction. Inside one, two lists are read: the passages nearest by meaning (an HNSW index, read on until enough rows pass the owner's filter) and by words (PostgreSQL full text, `simple` configuration, so quotes, `or` and `-` work). They are fused by rank, and neighbouring passages of one document are joined (at most three).
-5. **Answering.** With no passage that holds the words or is near enough, the answer says so and no model is called. Otherwise the passages (at most 30,000 characters) go to the model, numbered and between marks with a boundary chosen at random for the request; a passage cannot close them or write a citation. The answer keeps only the citations of passages that were given.
+3. **Embedding.** Later events embed up to 256 passages each, 64 at a time, and ask for nothing more 40 seconds after they began. The vectors of each request to the provider are written before the next is made, so a failed or repeated step pays for none of them again. A document is searched only when its last vector is written.
+4. **Searching.** The query is embedded outside any transaction. Inside one, two lists are read: the passages nearest by meaning (an HNSW index, read on until enough rows pass the owner's filter) and by words (PostgreSQL full text, `simple` configuration, so quotes, `or` and `-` work; at most 5,000 matches are ranked). They are fused by rank, and neighbouring passages of one document are joined (at most three).
+5. **Answering.** With no passage that holds the words or is near enough, the answer says so and no model is called. Otherwise the passages (at most 30,000 characters) go to the model, numbered and between marks with a boundary chosen at random for the request; a passage cannot close them or write a citation. The answer keeps only the citations of passages that were given, each as `[n]`, whichever way the model wrote it; what stands in code is left alone.
 6. **The page** asks for each document that is waiting or processing again after 2 seconds, then less and less often, never more than every 30, not while the tab is hidden, and at most ten at a time.
 
 Why vectors in PostgreSQL: the passages are under the same row-level security as the documents, one query fuses meaning and words, and there is no second system to keep in step.
@@ -193,7 +193,9 @@ API tests are under `apps/api/tests/`: `integration/test_rag_api.py` unless anot
 | A small knowledge base beside a huge one | Gets all its passages | `integration/test_rag_search.py`: `test_a_tenant_with_three_passages_beside_thousands_gets_all_three` |
 | Text without spaces (Chinese, Thai), one huge word, one huge paragraph | Cut at full stops, or anywhere, never between a letter and its mark | `unit/test_rag_chunking.py` |
 | A passage that orders the model about, or writes `[1]` | It is data between marks; its `[1]` becomes `(1)` | `integration/test_rag_search.py`: `test_a_passage_that_orders_the_model_about_is_data`; `unit/test_rag_answering.py`: `test_a_passage_cannot_close_its_marks_or_write_a_citation` |
-| A citation that names no passage | Removed; `rows[9]` in code stays | `integration/test_rag_search.py`: `test_a_citation_that_names_no_passage_is_removed`; `unit/test_rag_answering.py`: `test_brackets_in_code_are_not_citations` |
+| A citation that names no passage, or one written another way | Removed; read as `[n]` | `integration/test_rag_search.py`: `test_a_citation_that_names_no_passage_is_removed`; `unit/test_rag_answering.py`: `test_a_citation_written_another_way_is_read_the_same` |
+| A number in brackets in code | Stays, and is no citation, on the server and on the page | `unit/test_rag_answering.py`: `test_brackets_in_code_of_any_kind_are_left_as_they_are`; panel: `paragraphs.test.ts`, "leaves a number in … as text" |
+| A provider that fails halfway through a document, or is very slow | What was paid for is kept; the rest is another event's | `integration/test_rag_ingestion.py`: `test_what_was_paid_for_is_kept_when_a_later_request_fails`, `test_a_run_asks_for_nothing_more_after_forty_seconds` |
 | Nothing near enough | Said so, without asking a model | `integration/test_rag_search.py`: `test_with_nothing_near_enough_no_model_is_asked` |
 | No language model | Search works; an answer says what to set | `integration/test_rag_search.py`: `test_with_no_language_model_a_search_works_and_an_answer_does_not`; panel: "names the chat model's settings when there is none, while search still works" |
 | No embedding model | Nothing is added or searched; delete works | `test_without_an_embedding_model_it_says_what_to_set`; panel: "names the missing embedding settings, offers no asking or adding, and keeps delete" |
@@ -259,7 +261,7 @@ What your store must promise about tenants:
 
 ## What it does not do
 
-- **The search by words knows no language** and needs every word of the query (PostgreSQL's `simple` configuration): a natural question is found by meaning, not by words, and a part of a Chinese word is not found by words.
+- **The search by words knows no language** and needs every word of the query (PostgreSQL's `simple` configuration): a natural question is found by meaning, not by words, and a part of a Chinese word is not found by words. Of the passages that hold the words, at most 5,000 are ranked: in a very large knowledge base a common word finds some of them, not the best of all.
 - No OCR, so a scanned PDF has no text.
 - No reading of a page again on a schedule, and no crawling.
 - No reranker, no folders or tags, and no permission finer than the workspace.
