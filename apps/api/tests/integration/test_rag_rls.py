@@ -13,6 +13,7 @@ import psycopg
 import pytest
 
 from app.kernel.infrastructure import migrations
+from app.modules.llm.domain import EMBEDDING_DIMENSIONS
 from tests.conftest import superuser_query
 
 pytestmark = pytest.mark.db
@@ -31,7 +32,7 @@ _DOCUMENT = """
                                    embedding_model, chunk_count, embedded_count)
     VALUES (%s, %s, %s, %s, %s, 'text', 'Document', %s, %s, 'mock/mock-embedding', 1, 1)
 """
-_VECTOR = "[1" + ",0" * 1023 + "]"
+_VECTOR = "[1" + ",0" * (EMBEDDING_DIMENSIONS - 1) + "]"
 
 
 @pytest.fixture(name="seeded")
