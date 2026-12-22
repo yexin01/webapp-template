@@ -110,8 +110,8 @@ A worked example, with all its code: a user gives the address of a page and a na
 - A member deletes the watches they made, an administrator of the organization anyone's.
 - A run reads at most 25 pages (`PAGES_PER_RUN`), those tried longest ago first. With the job once a day, watching more than 25 pages in the whole app means each is read less than daily: raise the number, or run the job more often. The job's summary counts what a run left unread (`left`).
 - The first reading tells nobody: there is nothing to differ from.
-- A page that cannot be read, or that shows almost nothing without its scripts, keeps what was read last. After three failures in a row its watcher is told, once.
-- A reading that failed on the way is not one of them: the provider is down or has no room, or the site cannot be connected to, which the job cannot tell apart. The watch waits its turn behind the others. The price: **a site whose server is gone for good is never reported.**
+- A page that cannot be read, its site gone or too slow included, or that shows almost nothing without its scripts, keeps what was read last. After three failures in a row its watcher is told, once. The price: an outage of the app's own network, or a Firecrawl that hangs instead of refusing, counts against the pages.
+- A provider that cannot answer (`ProviderUnavailableError`) is not the page's failure: the run ends and counts nothing. The watch keeps its place, as one refused for a limit does, unless it was the first this run tried: then it waits its turn behind the others, so that one page the provider always fails on cannot end every run.
 - Each reading counts against the watcher's own page limit of a minute, and the day's limit of everyone. A page refused for a limit is not lost: it keeps its place and a later run takes it first, and the watcher's other pages wait with it.
 - Two runs at once are safe: one change is told once.
 - When an account is deleted, its own watches go. Those it made for an organization stay, unread, until an administrator deletes them.
@@ -396,7 +396,6 @@ from app.kernel.application.tenant_writes import guarded_write, require_member
 from app.kernel.authorization import authorize, is_allowed
 from app.kernel.errors import (
     BudgetExceededError,
-    DependencyUnavailableError,
     DomainError,
     NotConfiguredError,
     NotFoundError,
@@ -430,7 +429,7 @@ from app.modules.page_watches.domain import (
     fingerprint,
 )
 from app.modules.page_watches.ports import PageWatchesRepository
-from app.modules.scrape.api import OwnDayUsedUpError, ScrapeService
+from app.modules.scrape.api import OwnDayUsedUpError, ProviderUnavailableError, ScrapeService
 
 
 class PageWatchesService:
@@ -490,8 +489,8 @@ class PageWatchesService:
 
         It bounds its time: no page is started after ``TIME_BUDGET_SECONDS``, and each read ends within
         ``SCRAPE_TIMEOUT_SECONDS``. A watch that is not read (its watcher's limit of a minute or of a day, everyone's
-        limit of a day, reading switched off) keeps its place, so that a later run takes it first. One whose reading
-        failed on the way is not blamed, and waits its turn behind the others.
+        limit of a day, reading switched off, the provider down) keeps its place, so that a later run takes it first.
+        Any other page that cannot be read, its site gone or too slow included, counts against its watch.
         """
         now = self._clock.now()
         deadline = time.monotonic() + TIME_BUDGET_SECONDS
@@ -520,14 +519,13 @@ class PageWatchesService:
                 self._release(due, now)
                 waiting.add(due.user_id)
                 continue
-            except DependencyUnavailableError as error:
-                if type(error) is DependencyUnavailableError:
-                    # The provider is down or has no room, or the site cannot be connected to: the two read the same,
-                    # so neither counts against the page. It keeps its mark of this run, and so its next turn comes
-                    # after the others': one that never answers holds nobody up.
-                    tried += 1
-                    continue
-                page = None  # a kind of its own is about the site: it failed, its certificate, no answer in time
+            except ProviderUnavailableError:
+                # No page can be read just now: the run ends, and the watch is given back. Not when it is the first
+                # this run tried: a page that itself makes the provider fail would then be first at every run and end
+                # it, so it keeps its mark of this run, and its next turn comes after the others'.
+                if tried:
+                    self._release(due, now)
+                break
             except DomainError:
                 page = None
             tried += 1
@@ -898,7 +896,7 @@ from app.kernel.tenancy import Role, TenantContext
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.identity.domain import ExternalMembership
 from app.modules.page_watches import service
-from app.modules.scrape.api import ScrapedPage
+from app.modules.scrape.api import ProviderUnavailableError, ScrapedPage
 from app.modules.scrape.domain import SiteFailedError
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_platform import SVIX_SECRET, clerk_send
@@ -1135,21 +1133,65 @@ def test_a_run_that_gives_a_watch_back_leaves_a_later_runs_mark(
     assert rows(harness, "SELECT checked_at IS NULL FROM app.page_watches") == [(False,)]
 
 
-def test_what_fails_on_the_way_to_a_page_is_not_counted_against_it(
+def test_a_provider_that_cannot_answer_is_not_counted_against_the_page(
     harness: Harness, told: Told, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     watch(harness)
 
     def down(ctx: TenantContext, url: str) -> ScrapedPage:
-        raise DependencyUnavailableError()  # the plain error: the provider is down or has no room
+        raise ProviderUnavailableError()
 
     monkeypatch.setattr(harness.container.scrape.service, "read", down)
 
     for _ in range(3):
-        assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 0}
+        assert a_day_later(harness) == {"tried": 0, "changed": 0, "unreadable": 0, "left": 0}
 
     assert told.notices == []
     assert rows(harness, "SELECT failures FROM app.page_watches") == [(0,)]
+
+
+def test_a_provider_that_fails_in_mid_run_ends_it_and_the_watch_is_given_back(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    second, third = "https://example.com/second", "https://example.com/third"
+    watch(harness)
+    watch(harness, second, "Second")
+    watch(harness, third, "Third")
+    # The article was never tried, so it is first; the two others follow in this order.
+    for url, tried_on in ((second, "2000-01-01"), (third, "2000-01-02")):
+        rows(harness, "UPDATE app.page_watches SET checked_at = %s WHERE url = %s RETURNING id", tried_on, url)
+    reader = harness.container.scrape.service
+    read = reader.read
+    asked: list[str] = []
+
+    def down_after_the_first(ctx: TenantContext, url: str) -> ScrapedPage:
+        asked.append(url)
+        if url == ARTICLE:
+            return read(ctx, url)
+        raise ProviderUnavailableError()
+
+    monkeypatch.setattr(reader, "read", down_after_the_first)
+
+    assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 2}
+    assert asked == [ARTICLE, second]  # the third is not asked for
+    given_back = "SELECT checked_at = '2000-01-01' FROM app.page_watches WHERE url = %s"
+    assert rows(harness, given_back, second) == [(True,)]
+
+
+def test_a_site_that_is_gone_is_counted_and_its_watcher_told(
+    harness: Harness, told: Told, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watch(harness)
+
+    def gone(ctx: TenantContext, url: str) -> ScrapedPage:
+        raise DependencyUnavailableError()  # what a refused connection raises: it is not the provider's
+
+    monkeypatch.setattr(harness.container.scrape.service, "read", gone)
+
+    for _ in range(3):
+        assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 1, "left": 0}
+
+    assert [n.kind for n in told.notices] == ["page_watches.unreadable"]
 
 
 def test_a_site_that_cannot_give_its_page_is_counted_against_it(
@@ -1168,8 +1210,9 @@ def test_a_site_that_cannot_give_its_page_is_counted_against_it(
     assert [n.kind for n in told.notices] == ["page_watches.unreadable"]
 
 
+@pytest.mark.parametrize("error", [DependencyUnavailableError, ProviderUnavailableError])
 def test_a_page_that_is_never_answered_does_not_hold_up_the_others(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
 ) -> None:
     monkeypatch.setattr(service, "PAGES_PER_RUN", 1)
     silent = "https://example.com/silent"
@@ -1182,7 +1225,7 @@ def test_a_page_that_is_never_answered_does_not_hold_up_the_others(
 
     def silent_for_one(ctx: TenantContext, url: str) -> ScrapedPage:
         if url == silent:
-            raise DependencyUnavailableError()
+            raise error()
         return read(ctx, url)
 
     monkeypatch.setattr(reader, "read", silent_for_one)

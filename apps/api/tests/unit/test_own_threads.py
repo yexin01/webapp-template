@@ -10,7 +10,7 @@ import anyio.to_thread
 import pytest
 
 from app.kernel.errors import NotFoundError, RateLimitedError
-from app.kernel.http.own_threads import OwnThreads
+from app.kernel.http.own_threads import OwnThreads, off_the_request_threads
 
 marker: ContextVar[str] = ContextVar("marker", default="unset")
 
@@ -45,6 +45,31 @@ def test_work_takes_no_request_thread() -> None:
         return borrowed
 
     assert anyio.run(main) == 0
+
+
+def marked() -> bool:
+    """Whether this thread is said to be no request thread, as the database reads it."""
+    return getattr(threading.current_thread(), "takes_no_request_thread", False)
+
+
+def test_the_thread_is_said_to_be_no_request_thread_for_the_work_and_no_longer() -> None:
+    """anyio lends the same threads to requests later, so the mark goes with the work, also when it raises."""
+
+    async def main() -> bool:
+        return await OwnThreads(1).run(marked)
+
+    def fails_after_a_block_inside_its_own() -> None:
+        with off_the_request_threads():
+            with off_the_request_threads():
+                assert marked()
+            assert marked()  # still the outer block's
+            raise NotFoundError()
+
+    assert anyio.run(main)
+    assert not marked()
+    with pytest.raises(NotFoundError):
+        fails_after_a_block_inside_its_own()
+    assert not marked()
 
 
 def test_past_the_bound_the_caller_is_refused_at_once_and_a_place_comes_back() -> None:

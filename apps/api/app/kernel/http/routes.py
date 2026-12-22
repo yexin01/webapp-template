@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from app.kernel.application.job_guard import JobGuard
 from app.kernel.errors import AuthenticationError, DependencyUnavailableError, NotFoundError
+from app.kernel.http.own_threads import off_the_request_threads
 from app.kernel.http.schemas import Health, Readiness, errors
 from app.kernel.jobs import JobRegistry
 from app.kernel.ports import KernelStore, Transactions
@@ -45,7 +46,8 @@ def build_health_router(tx: Transactions[KernelStore]) -> APIRouter:
 
     def database_ready() -> bool:
         try:
-            with tx.as_system() as t:
+            # On a thread of its own, so it takes no request thread's place to wait for the connection.
+            with off_the_request_threads(), tx.as_system() as t:
                 t.repo.ping()
         except DependencyUnavailableError:
             return False

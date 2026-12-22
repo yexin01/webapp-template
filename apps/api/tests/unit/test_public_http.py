@@ -10,6 +10,7 @@ import gzip
 import ipaddress
 import random
 import socket
+import threading
 import time
 import tracemalloc
 import zlib
@@ -21,6 +22,7 @@ from app.kernel.infrastructure.public_http import (
     MAX_REDIRECTS,
     MAX_URL_LENGTH,
     PublicHttp,
+    TooSlowError,
     is_public_address,
     resolve_host,
 )
@@ -29,6 +31,7 @@ from tests.public_web import (
     USER_AGENT,
     Authority,
     Names,
+    Site,
     client,
     drip,
     loopback_allowed,
@@ -724,6 +727,28 @@ def test_a_tls_handshake_that_never_comes_is_cut_by_the_deadline() -> None:
         started = time.monotonic()
         with pytest.raises(DependencyUnavailableError, match="in time"):
             get(http, "https://site.test/", deadline=0.3)
+
+    assert time.monotonic() - started < 2
+
+
+def test_a_body_that_the_site_takes_a_little_at_a_time_is_cut_by_the_deadline() -> None:
+    """SCR-02: the one deadline holds for what is sent, too, however often the site takes a few bytes of it."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+
+        def take_slowly() -> None:
+            connection, _address = listener.accept()
+            with connection:
+                for _ in range(80):  # four seconds, far past the deadline
+                    if not connection.recv(200_000):
+                        return
+                    time.sleep(0.05)
+
+        threading.Thread(target=take_slowly, daemon=True).start()
+        started = time.monotonic()
+        with pytest.raises(TooSlowError):
+            known(Site(port=listener.getsockname()[1])).send(
+                "http://site.test/", body=b"a" * 20_000_000, headers={}, deadline_seconds=0.4
+            )
 
     assert time.monotonic() - started < 2
 

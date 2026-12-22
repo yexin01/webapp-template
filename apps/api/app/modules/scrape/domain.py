@@ -121,6 +121,13 @@ class SiteFailedError(DependencyUnavailableError):
         self.site_status = site_status
 
 
+class ProviderUnavailableError(DependencyUnavailableError):
+    """The provider that reads the pages cannot answer just now, which says nothing about the site.
+
+    Every other ``DependencyUnavailableError`` of a read is about the page asked for: its site cannot be reached or
+    fails, or no answer about it came within the time of one read."""
+
+
 @dataclass(frozen=True, slots=True)
 class Link:
     url: str

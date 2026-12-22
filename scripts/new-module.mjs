@@ -13,9 +13,10 @@
  *
  * <name> is snake_case and plural: notes, time_entries. The entity name is
  * derived from it only for clear, regular plurals; otherwise pass --entity.
- * The generated code follows the projects module. Names that would collide
- * with existing code, or whose files git would ignore, are refused before
- * anything is written, and a failed write is rolled back.
+ * The generated code follows the projects module. A name has at most 30
+ * characters and an entity 41. Names that would collide with existing code, are
+ * too long for what is made of them, or whose files git would ignore, are
+ * refused before anything is written, and a failed write is rolled back.
  * `pnpm test:new-module` checks this generator end to end.
  */
 import { spawnSync } from "node:child_process";
@@ -216,6 +217,25 @@ const tokens = {
 const render = (text) => Object.entries(tokens).reduce((out, [token, value]) => out.replaceAll(token, value), text);
 const raw = (rel) => readFileSync(path.join(templates, rel), "utf8");
 const template = (rel) => render(raw(rel));
+// pack:outgoing-webhooks:start
+
+// -- Lengths ----------------------------------------------------------------------
+// The module offers its customers an event named from the entity, and the application refuses to start when an event's
+// name is too long. Both the name and the limit are read where they are declared, so neither can drift from here.
+const offered = /PublicEvent\(\s*"([^"]+)"/.exec(template("api/module.py.tmpl"))?.[1];
+const longest = Number(/^MAX_NAME_LENGTH = (\d+)$/m.exec(read("apps/api/app/kernel/public_events.py"))?.[1]);
+if (!offered || !longest) {
+  fail("Cannot check the event's length: the event in the module template, or MAX_NAME_LENGTH in apps/api/app/kernel/public_events.py, is not found.");
+}
+if (offered.length > longest) {
+  const room = longest - (offered.length - tokens.__entity__.length);
+  fail(
+    `--entity ${Entity} is too long: the event "${offered}", which customers subscribe to, has ${offered.length} characters, ` +
+      `and an event's name may have ${longest} (MAX_NAME_LENGTH, apps/api/app/kernel/public_events.py). ` +
+      `Pass a shorter --entity: in snake_case, where each capital after the first adds a "_", it may have ${room} characters.`,
+  );
+}
+// pack:outgoing-webhooks:end
 
 // -- Collisions -------------------------------------------------------------------
 // Generated names must be new. Otherwise bootstrap.py shadows a local, field,
