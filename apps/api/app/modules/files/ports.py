@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -126,7 +127,7 @@ class FileRepository(Protocol):
 
     def delete(self, ctx: TenantContext, file_id: UUID) -> bool: ...
 
-    def parts(self, ctx: TenantContext, file_id: UUID, after: int, limit: int) -> list[FilePart]: ...
+    def parts(self, ctx: TenantContext, file_id: UUID, after: int, limit: int) -> builtins.list[FilePart]: ...
 
     def queue_deletion(
         self, file_id: UUID, object_key: str, *, not_before: datetime | None = None, delay_seconds: int = 0
@@ -163,7 +164,7 @@ class FileRepository(Protocol):
 
     def ready_text(self, file_id: UUID) -> FileText | None: ...
 
-    def due_deletions(self, limit: int, file_id: UUID | None = None) -> list[tuple[UUID, str]]: ...
+    def due_deletions(self, limit: int, file_id: UUID | None = None) -> builtins.list[tuple[UUID, str]]: ...
 
     def forget_deletion(self, entry_id: UUID) -> None: ...
 

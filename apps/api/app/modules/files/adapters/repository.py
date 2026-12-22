@@ -9,6 +9,7 @@ sweep compares come from the database's clock.
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -133,7 +134,7 @@ class PgFileRepository:
         )
         return deleted.rowcount == 1
 
-    def parts(self, ctx: TenantContext, file_id: UUID, after: int, limit: int) -> list[FilePart]:
+    def parts(self, ctx: TenantContext, file_id: UUID, after: int, limit: int) -> builtins.list[FilePart]:
         tenant_sql, params = tenant_filter(ctx)
         rows = self._rows(
             f"""
@@ -222,7 +223,7 @@ class PgFileRepository:
             parts=tuple(FilePart(row["position"], row["label"], row["text"]) for row in rows),
         )
 
-    def due_deletions(self, limit: int, file_id: UUID | None = None) -> list[tuple[UUID, str]]:
+    def due_deletions(self, limit: int, file_id: UUID | None = None) -> builtins.list[tuple[UUID, str]]:
         only = "" if file_id is None else "AND file_id = %s"
         rows = self._rows(
             f"""
@@ -268,7 +269,7 @@ class PgFileRepository:
         )
         return failed.rowcount
 
-    def _rows(self, sql: str, params: Sequence[object]) -> list[dict[str, Any]]:
+    def _rows(self, sql: str, params: Sequence[object]) -> builtins.list[dict[str, Any]]:
         with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(sql, params)
             return cur.fetchall()

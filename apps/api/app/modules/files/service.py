@@ -8,6 +8,7 @@ address writes, and only then does the row point at it (FILE-03). ``extract``, a
 
 from __future__ import annotations
 
+import builtins
 import contextlib
 import hashlib
 import logging
@@ -127,7 +128,9 @@ class FileService:
         authorize(ctx, FILE_READ)
         return self._stored(ctx, file_id).file
 
-    def text(self, ctx: TenantContext, file_id: UUID, after: int, limit: int) -> tuple[list[FilePart], int | None]:
+    def text(
+        self, ctx: TenantContext, file_id: UUID, after: int, limit: int
+    ) -> tuple[builtins.list[FilePart], int | None]:
         """A page of the file's labelled parts after position ``after``, and the position to continue after, if more
         follow. A file that is not ready has none."""
         authorize(ctx, FILE_READ)

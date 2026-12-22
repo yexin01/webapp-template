@@ -73,7 +73,8 @@ def read_docx(archive: Archive, parts: Parts) -> None:
     heading_styles = _heading_styles(archive)
     root = _part_xml(archive, "word/document.xml")
     body = next((child for child in root if local(child.tag) == "body"), root)
-    label, lines, characters = "Document", [], 0
+    label, characters = "Document", 0
+    lines: list[str] = []
     for text, style, outline in _blocks(body):
         if not text.strip():
             continue
