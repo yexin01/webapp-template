@@ -58,11 +58,21 @@ _TOO_LONG_STARTS = (
 # Openings that hold a number, matched at the start of the message like the ones above.
 _TOO_LONG_PATTERN = re.compile(
     r"prompt contains \d+ tokens.{0,80}?too large for model"  # Mistral
-    # vLLM, when the input and the output limit do not fit together (``serving_engine.py`` of v0.12.0, read 2026-12-22).
-    # It names the output limit that was asked for, and the model's context length.
-    r"|'max_tokens' or 'max_completion_tokens' is too large: (?P<asked>\d{1,12})\."
-    r" this model's maximum context length is (?P<context>\d{1,12})(?!\d)",
+    # vLLM, when the input and the output limit do not fit together (``serving_engine.py`` of v0.12.0, read 2026-12-22)
+    r"|'max_tokens' or 'max_completion_tokens' is too large: \d+\. this model's maximum context length is",
     re.S,
+)
+# The sentences that name both the output limit that was asked for and the model's context length, as they start. Where
+# the first is at least the second, no text would be short enough: the setup is wrong, not the user's text.
+_ASKED_AND_CONTEXT = (
+    re.compile(  # vLLM's, as above
+        r"'max_tokens' or 'max_completion_tokens' is too large: (?P<asked>\d{1,12})\."
+        r" this model's maximum context length is (?P<context>\d{1,12})(?!\d)"
+    ),
+    re.compile(  # the older one of OpenAI's format: "(A in the messages, B in the completion)"
+        r"this model's maximum context length is (?P<context>\d{1,12}) tokens\b"
+        r"[^()]{0,120}\([^()]{0,120}?\b(?P<asked>\d{1,12}) in the completion\)"
+    ),
 )
 _FILTER_CODES = frozenset(
     {"content_filter", "content_policy_violation", "bio_policy", "misalignment_policy_violation"}
@@ -206,11 +216,13 @@ def verdict_of(error: ProviderError) -> Verdict:
         return Verdict.UNAVAILABLE
     if status == 402 or error.code in _QUOTA_CODES or error.kind in _QUOTA_CODES:
         return Verdict.QUOTA
+    if refusal and _leaves_no_room(said):  # before the codes, which say "too long" of this too
+        return Verdict.REJECTED
     if (
         status == 413
         or error.code in _TOO_LONG_CODES
         or error.kind in _TOO_LONG_KINDS
-        or (refusal and _says_too_long(said))
+        or (refusal and (said.startswith(_TOO_LONG_STARTS) or _TOO_LONG_PATTERN.match(said)))
     ):
         return Verdict.TOO_LONG
     if error.code in _FILTER_CODES or error.kind in _FILTER_CODES or (refusal and said.startswith(_FILTER_STARTS)):
@@ -224,16 +236,10 @@ def verdict_of(error: ProviderError) -> Verdict:
     return Verdict.UNAVAILABLE
 
 
-def _says_too_long(said: str) -> bool:
-    """Whether a message opens by saying that the model cannot read this much. Where it also names an output limit of
-    at least the model's whole context, no text would be short enough: the setup is wrong, not the user's text."""
-    if said.startswith(_TOO_LONG_STARTS):
-        return True
-    opening = _TOO_LONG_PATTERN.match(said)
-    if opening is None:
-        return False
-    asked = opening["asked"]  # None for a wording that names no output limit
-    return asked is None or int(asked) < int(opening["context"])
+def _leaves_no_room(said: str) -> bool:
+    """Whether a message says that the output limit alone takes the model's whole context."""
+    named = (sentence.match(said) for sentence in _ASKED_AND_CONTEXT)
+    return any(found is not None and int(found["asked"]) >= int(found["context"]) for found in named)
 
 
 def refused_part(error: ProviderError, carried: frozenset[str]) -> str | None:

@@ -470,6 +470,27 @@ def test_vllms_overflow_is_the_users_text_only_where_a_shorter_one_would_fit(
     assert len(stub.requests) == 1
 
 
+@pytest.mark.parametrize(
+    ("parts", "asked", "raised"),
+    [
+        ("5000 in the messages", 8191, ContextTooLongError),
+        ("5000 in the messages", 8192, ProviderRejectedError),
+        ("4000 in the messages, 1000 in the functions", 16384, ProviderRejectedError),
+    ],
+    ids=["below the context", "the whole context", "above it, with tools"],
+)
+def test_the_older_sentence_of_an_overflow_says_the_same(parts: str, asked: int, raised: type[Exception]) -> None:
+    """LLM-02: as OpenAI's format words it. Its code says "too long" whatever was asked for the answer."""
+    said = (
+        f"This model's maximum context length is 8192 tokens. However, you requested {5000 + asked} tokens ({parts},"
+        f" {asked} in the completion). Please reduce the length of the messages or completion."
+    )
+    body = {"error": {"message": said, "type": "invalid_request_error", "code": "context_length_exceeded"}}
+    with provider_stub(Reply(status=400, body=body)) as stub, pytest.raises(raised):
+        COMPATIBLE.model(stub.url).complete(ChatRequest((Message.user("x"),), max_output_tokens=asked))
+    assert len(stub.requests) == 1
+
+
 def test_a_list_of_allowed_values_is_no_range() -> None:
     """LLM-02: a server that takes only some tool choices says so with a list, and is then asked in words."""
     said = "tool_choice 'required' is not supported, it must be in ['auto', 'none']."
