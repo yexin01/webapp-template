@@ -139,11 +139,14 @@ export function Chat({
 
   const ready = thread.messages !== null || thread.error !== undefined;
   const arrived = useRef(0);
+  const left = useRef<{ count: number; at: number } | null>(null);
   useEffect(() => {
     if (!arrival || arrived.current === arrival.count) return;
     // Under the list, the chat is out of sight and choosing would seem to do nothing. Once more when its messages are
-    // there: until then the page can be too short to bring it up.
-    if (window.matchMedia?.(STACKED).matches) chat.current?.scrollIntoView({ block: "start" });
+    // there: until then the page can be too short to bring it up. Not for somebody who has scrolled on meanwhile.
+    const moved = left.current?.count === arrival.count && left.current.at !== window.scrollY;
+    if (!moved && window.matchMedia?.(STACKED).matches) chat.current?.scrollIntoView({ block: "start" });
+    left.current = { count: arrival.count, at: window.scrollY };
     if (!ready) return;
     arrived.current = arrival.count;
     const active = document.activeElement;

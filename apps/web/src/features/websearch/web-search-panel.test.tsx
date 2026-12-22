@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Schemas } from "@/lib/api/client";
@@ -88,7 +88,7 @@ describe("web search panel", () => {
     expect(resultsHeading()).toHaveFocus();
     expect(box()).toHaveValue("postgres");
     const [first, second] = screen.getAllByRole("listitem");
-    const link = within(first!).getByRole("link", { name: "Postgres indexes (opens in a new tab)" });
+    const link = within(first!).getByRole("link", { name: "Postgres indexes, opens in a new tab" });
     expect(link).toHaveAttribute("href", "https://example.com/a");
     expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
     expect(link).toHaveAttribute("target", "_blank");
@@ -198,7 +198,7 @@ describe("web search panel", () => {
 
     expect(screen.getByRole("alert")).toHaveTextContent("The provider is down.");
     expect(resultsHeading()).toHaveTextContent("Results for “postgres”");
-    expect(screen.getByRole("link", { name: "Postgres indexes (opens in a new tab)" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Postgres indexes, opens in a new tab" })).toBeInTheDocument();
     expect(box()).toHaveValue("mysql");
 
     api.webSearch.mockResolvedValueOnce(answer(result("https://example.com/m", { title: "MySQL" })));
@@ -310,6 +310,22 @@ describe("web search panel", () => {
     api.webSearch.mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", "req1"));
     await search("postgres");
     expect(await accessibilityFindings(container)).toEqual([]);
+  });
+});
+
+describe("typing on while a search is under way", () => {
+  it("leaves the keyboard in the box", async () => {
+    const answered = deferred<Schemas["WebSearchResponse"]>();
+    api.webSearch.mockReturnValue(answered.promise);
+    render(<WebSearchPanel />);
+    await userEvent.type(box(), "postgres{Enter}");
+
+    await userEvent.type(box(), " indexes");
+    await act(async () => answered.resolve(answer(result("https://example.com/a"))));
+
+    expect(resultsHeading()).toBeInTheDocument();
+    expect(box()).toHaveFocus();
+    expect(box()).toHaveValue("postgres indexes");
   });
 });
 

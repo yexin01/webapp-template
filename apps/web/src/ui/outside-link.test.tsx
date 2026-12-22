@@ -9,11 +9,11 @@ import { OutsideLink } from "./outside-link";
 describe("a link that leads out of the app", () => {
   it("opens another tab, tells the other site nothing of this one, and says to a screen reader that it does", async () => {
     const { container } = render(<OutsideLink href="https://example.com/a">The page</OutsideLink>);
-    const link = screen.getByRole("link", { name: "The page (opens in a new tab)" });
+    const link = screen.getByRole("link", { name: "The page, opens in a new tab" });
     expect(link).toHaveAttribute("href", "https://example.com/a");
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
-    expect(screen.getByText("(opens in a new tab)")).toHaveClass("visually-hidden");
+    expect(screen.getByText(", opens in a new tab")).toHaveClass("visually-hidden");
     expect(await accessibilityFindings(container)).toEqual([]);
   });
 

@@ -11,7 +11,7 @@ import { ErrorState, LoadingState } from "@/ui/state-views";
 import { TenantScope } from "@/ui/tenant-scope";
 import { FormError, inputErrors, TextField } from "@/ui/text-field";
 import { useAction } from "@/ui/use-action";
-import { useFocusAfterRender } from "@/ui/use-focus-after-render";
+import { typedOn, useFocusAfterRender } from "@/ui/use-focus-after-render";
 
 import styles from "./scrape.module.css";
 
@@ -81,13 +81,14 @@ function Reader({ orgId }: { orgId: string | null }) {
     }
     setRunning(kind);
     const origin = document.activeElement;
+    const typed = typedOn(origin);
     const result = await request.run(kind, url);
     if (!result) return;
     if (result.ok) {
       const value = result.value;
       setOutcome((last) => ({ ...value, nth: (last?.nth ?? 0) + 1 }));
       setAnnouncement(value.kind === "page" ? pageSummary(value.page) : listSummary(value.found));
-      if (origin) focusAfterRender(() => heading.current, origin);
+      if (origin && !typed()) focusAfterRender(() => heading.current, origin);
       return;
     }
     // What the server said about the address goes next to it; any other failure to the shared error view. The

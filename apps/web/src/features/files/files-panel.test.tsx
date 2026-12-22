@@ -936,6 +936,17 @@ describe("a deployment with no file store (FILES_MODE=disabled)", () => {
     expect(screen.queryByRole("button", { name: "Download a.txt" })).toBeNull();
   });
 
+  it("says of a file still to be read what would get it read, and does not ask about it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    api.listFiles.mockResolvedValue(
+      off([fileOut("f1", "a.pdf", { status: "processing", characters: null })]),
+    );
+    await renderPanel();
+    expect(screen.getByText("Its text is read once files are turned on again.")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(api.getFile).not.toHaveBeenCalled();
+  });
+
   it("says nothing of it where there is a store", async () => {
     api.listFiles.mockResolvedValue(listing([fileOut("f1", "a.txt")]));
     await renderPanel();

@@ -16,8 +16,9 @@ export function OutsideLink({
 }) {
   return (
     <a className={className} href={href} rel="noopener noreferrer nofollow" target="_blank">
-      {/* The space stands outside the hidden words, so that the name keeps it. */}
-      {children} <span className="visually-hidden new-tab-words">(opens in a new tab)</span>
+      {children}
+      {/* No space comes before them: it would show, underlined, and be copied. */}
+      <span className="visually-hidden new-tab-words">, opens in a new tab</span>
     </a>
   );
 }

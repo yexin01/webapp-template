@@ -8,7 +8,7 @@ import { useApi } from "@/lib/api/use-api";
 import { ErrorState, LoadingState } from "@/ui/state-views";
 import { FormError, inputErrors, TextField } from "@/ui/text-field";
 import { useAction } from "@/ui/use-action";
-import { useFocusAfterRender } from "@/ui/use-focus-after-render";
+import { typedOn, useFocusAfterRender } from "@/ui/use-focus-after-render";
 
 import styles from "./knowledge.module.css";
 import { NotSetUp } from "./not-set-up";
@@ -101,18 +101,19 @@ export function Ask({
     if (!text) return setFieldError(answers ? "Type a question." : "Type what to search for.");
     if ([...text].length > MAX_QUESTION) return setFieldError(`Use at most ${MAX_QUESTION} characters.`);
     const origin = document.activeElement;
+    const typed = typedOn(origin);
     if (kind === "answer") {
       const result = await answering.run(text);
       if (!result) return;
       onSpent();
-      if (result.ok) show({ kind, question: text, answer: result.value }, origin);
+      if (result.ok) show({ kind, question: text, answer: result.value }, typed() ? null : origin);
       else refuse(result.error, kind);
       return;
     }
     const result = await searching.run(text);
     if (!result) return;
     onSpent();
-    if (result.ok) show({ kind, question: text, results: result.value }, origin);
+    if (result.ok) show({ kind, question: text, results: result.value }, typed() ? null : origin);
     else refuse(result.error, kind);
   }
 

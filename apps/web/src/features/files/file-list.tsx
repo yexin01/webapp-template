@@ -81,7 +81,7 @@ export function FileRow({
       <span id={size} className="muted">
         {formatBytes(file.size_bytes)}
       </span>
-      <span className="muted">{statusLabel(file)}</span>
+      <span className="muted">{statusLabel(file, stored)}</span>
       {/* Buttons are named through aria-labelledby: error reports copy aria-label, never text. */}
       <span className="button-row">
         {file.status === "ready" && (

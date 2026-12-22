@@ -108,9 +108,11 @@ function Files({ orgId }: { orgId: string | null }) {
   const files = list.items
     .filter((file) => !uploading.has(file.id))
     .map((file) => newest(file, looked.get(file.id)));
+  // False where the deployment has no store: what is stored stays listed, no byte moves and nothing is read.
+  const stored = list.first.data?.available !== false;
   useProcessingRefresh(
     orgId,
-    files.filter((file) => file.status === "processing").map((file) => file.id),
+    stored ? files.filter((file) => file.status === "processing").map((file) => file.id) : [],
     {
       slowestMs: SLOWEST_LOOK_MS,
       read: (id, signal) => api.getFile(orgId, id, { signal }),
@@ -164,8 +166,6 @@ function Files({ orgId }: { orgId: string | null }) {
 
   const { first } = list;
   const can = first.data?.can;
-  // False where the deployment has no store: what is stored stays listed, and no byte moves.
-  const stored = first.data?.available !== false;
   const canUpload = stored && (can?.create ?? false);
   // Closes by itself once its file is gone.
   const open = files.find((file) => file.id === reading?.id);

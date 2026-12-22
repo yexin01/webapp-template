@@ -39,3 +39,13 @@ export function focusIn(...elements: (Element | null | undefined)[]): Element | 
   const active = document.activeElement;
   return active && elements.some((element) => element?.contains(active)) ? active : null;
 }
+
+/**
+ * For an action started from a text box, which keeps the focus while it runs. Call it as the action starts; what it
+ * returns says afterwards whether somebody has typed on there, so that a result does not take the keyboard from them
+ * in mid-word.
+ */
+export function typedOn(origin: Element | null): () => boolean {
+  const sent = origin instanceof HTMLInputElement ? origin.value : null;
+  return () => origin instanceof HTMLInputElement && origin.value !== sent;
+}

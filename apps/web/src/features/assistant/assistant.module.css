@@ -4,17 +4,21 @@
   gap: 1.5rem;
   align-items: start;
 }
+/* A long list scrolls on its own: beside it or under it, the chat stays where it can be seen. */
+.conversations {
+  max-height: 60vh;
+  overflow-y: auto;
+  /* Room for the focus ring, which the scrolling box would cut off. */
+  padding: 0.25rem;
+}
 /* chat.tsx brings the chat into view at this width. */
 @media (max-width: 44rem) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
   }
-  /* The chat stands under the list: a long list would push it far down, so it scrolls on its own. */
-  .sidebar ul {
+  /* The chat stands under the list. */
+  .conversations {
     max-height: 40vh;
-    overflow-y: auto;
-    /* Room for the focus ring, which the scrolling box would cut off. */
-    padding: 0.25rem;
   }
 }
 

@@ -70,6 +70,10 @@ a {
 .new-tab-words {
   user-select: none;
 }
+/* They are placed in their link: in a box that scrolls they would otherwise lie outside it, and lengthen the page. */
+a:has(> .new-tab-words) {
+  position: relative;
+}
 
 .skip-link {
   position: absolute;

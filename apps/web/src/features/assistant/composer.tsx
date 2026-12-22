@@ -1,11 +1,21 @@
 "use client";
 
-import { useId, type FormEvent, type KeyboardEvent, type Ref } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type Ref,
+} from "react";
 
 import styles from "./assistant.module.css";
 
 /** As the API counts a message: code points. */
 export const MAX_MESSAGE = 20_000;
+/** The second tap of a double tap comes within this time. */
+const DOUBLE_TAP_MS = 400;
 
 /**
  * The box a message is typed in. Enter sends and Shift+Enter starts a new line; while an input method is choosing
@@ -39,6 +49,18 @@ export function Composer({
   const id = useId();
   const errorId = `${id}-error`;
   const hintId = `${id}-hint`;
+
+  // Send and Stop take each other's place, so the second press of a double click or a double tap lands on the other one.
+  // A browser counts clicks (`detail`), but WebKit and Firefox count every tap as a first one: there the time tells.
+  // A key counts none (0) and goes through at once, also right after a tap.
+  const touched = useRef(false);
+  const swapped = useRef({ streaming, at: -Infinity });
+  useLayoutEffect(() => {
+    if (swapped.current.streaming !== streaming) swapped.current = { streaming, at: performance.now() };
+  }, [streaming]);
+  const second = (event: MouseEvent) =>
+    event.detail > 1 ||
+    (event.detail === 1 && touched.current && performance.now() - swapped.current.at < DOUBLE_TAP_MS);
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -76,33 +98,34 @@ export function Composer({
       <p className={`muted ${styles.hint}`} id={hintId}>
         Enter sends. Shift+Enter starts a new line.
       </p>
-      <div className="button-row">
+      <div
+        className="button-row"
+        onPointerDown={(event) => {
+          touched.current = event.pointerType === "touch";
+        }}
+      >
         {/* Keyed, so Send is never Stop's element under another type: the answer can end while Stop is pressed,
             and the press would then submit the form. */}
         {streaming ? (
-          // Stop can stand where Send stood by the second click of a double click, which a browser counts as the
-          // second one (`detail`): it takes a click of its own, or a key.
           <button
             key="stop"
             ref={stopRef}
             type="button"
             className="button"
             onClick={(event) => {
-              if (event.detail <= 1) onStop();
+              if (!second(event)) onStop();
             }}
           >
             Stop
           </button>
         ) : (
-          // The same the other way round: a double click on Stop leaves its second click on Send, and would send
-          // the draft.
           <button
             key="send"
             type="submit"
             className="button button-primary"
             disabled={disabled || waiting}
             onClick={(event) => {
-              if (event.detail > 1) event.preventDefault();
+              if (second(event)) event.preventDefault();
             }}
           >
             Send

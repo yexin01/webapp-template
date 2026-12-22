@@ -32,10 +32,18 @@ const WHY: Record<Schemas["FileCode"], string> = {
 /** Reading takes from a second to a minute. After this long, one went wrong and waits for its retry. */
 const LONGER_THAN_USUAL_MS = 10 * 60_000;
 
-/** `now` is read at the render that asks: the words change at the next look, with no timer of their own. */
-export function statusLabel({ status, code, created_at }: Schemas["FileOut"], now = Date.now()): string {
+/**
+ * `stored` is false where the deployment has no store (FILES_MODE=disabled): nothing is read there. `now` is read at
+ * the render that asks: the words change at the next look, with no timer of their own.
+ */
+export function statusLabel(
+  { status, code, created_at }: Schemas["FileOut"],
+  stored = true,
+  now = Date.now(),
+): string {
   if (status === "pending") return "Upload not finished";
   if (status === "processing") {
+    if (!stored) return "Its text is read once files are turned on again.";
     if (now - Date.parse(created_at) <= LONGER_THAN_USUAL_MS) return "Reading its text…";
     return "Reading its text is taking longer than usual. It is tried again by itself: nothing has to be done.";
   }

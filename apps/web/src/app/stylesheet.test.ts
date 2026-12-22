@@ -124,6 +124,12 @@ describe("the stylesheet, beyond color (FE-01)", () => {
     expect(values(narrow, ".nav-menu > ul", "margin-top")).toEqual(["0.5rem"]);
   });
 
+  // The words are placed absolutely. A link that is not positioned lets them be placed in a box further out, and below
+  // the visible part of a box that scrolls they then lengthen the page. Measured in a browser: jsdom lays nothing out.
+  it("keeps the hidden words of a link to another site inside their link", () => {
+    expect(values(always, "a:has(> .new-tab-words)", "position")).toEqual(["relative"]);
+  });
+
   it.each(PLACEHOLDER_HEADINGS)(
     "keeps %s, %s, the size of the text it is, at every width",
     (selector, _heading, expected) => {

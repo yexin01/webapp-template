@@ -353,7 +353,7 @@ describe("a message and its answer", () => {
     expect(others).toHaveLength(0);
     // The address is shown beside a text that hides it, and is followed only on a click.
     expect(link).toHaveAttribute("href", "https://a.example/x");
-    expect(answer).toHaveTextContent("docs (opens in a new tab) (https://a.example/x)");
+    expect(answer).toHaveTextContent("docs, opens in a new tab (https://a.example/x)");
     expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
     expect(link).toHaveAttribute("target", "_blank");
   });
@@ -367,7 +367,7 @@ describe("a message and its answer", () => {
       completed("a1", `Sign in at [your bank](https://${host}/${"p".repeat(300)}).`),
     );
     const answer = within(thread()).getAllByRole("listitem").at(-1)!;
-    expect(answer).toHaveTextContent(`your bank (opens in a new tab) (https://${host}/…)`);
+    expect(answer).toHaveTextContent(`your bank, opens in a new tab (https://${host}/…)`);
     // What a screen reader is told names the host too.
     expect(announced()).toContain(`https://${host}/`);
   });
@@ -1605,6 +1605,31 @@ describe("choosing a conversation", () => {
     expect(chosen("Two")).toHaveFocus();
   });
 
+  it("does not pull back somebody who scrolled on while the messages were on their way", async () => {
+    screenIsNarrow(true);
+    let at = 0;
+    vi.spyOn(window, "scrollY", "get").mockImplementation(() => at);
+    await renderPanel();
+    let arrive: (page: Schemas["MessagePage"]) => void = () => {};
+    api.listMessages.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
+    await userEvent.click(chosen("Two"));
+    const before = scrolled.mock.calls.length;
+    at = 600;
+    await act(async () => arrive(messages([said("u2", "user", "Second")])));
+    expect(scrolled.mock.calls.length).toBe(before);
+  });
+
+  // The list scrolls on its own: what brings more of it is where the rows are, not out of sight below them.
+  it("has Load more as the last line of the list that scrolls", async () => {
+    api.listConversations.mockResolvedValue(
+      conversations([conversation("c1", "One")], { next_cursor: "c2" }),
+    );
+    await renderPanel();
+    const scrolls = screen.getByRole("button", { name: "Load more" }).parentElement!;
+    expect(scrolls).toContainElement(chosen("One"));
+    expect(scrolls).not.toContainElement(screen.getByRole("heading", { name: "Conversations" }));
+  });
+
   it("goes to the message box, once the conversation is there, when chosen with the keyboard", async () => {
     screenIsNarrow(false);
     await renderPanel();
@@ -1660,7 +1685,8 @@ describe("choosing a conversation", () => {
   it("gives the list a height of its own where the chat stands under it", () => {
     const css = readFileSync(path.join(import.meta.dirname, "assistant.module.css"), "utf8");
     const narrow = /@media \(max-width: 44rem\) \{([\s\S]*?\n)\}/.exec(css)![1];
-    expect(narrow).toMatch(/\.sidebar ul\s*\{[^}]*max-height:\s*40vh;[^}]*overflow-y:\s*auto;/);
+    expect(narrow).toMatch(/\.conversations\s*\{[^}]*max-height:\s*40vh;/);
+    expect(css).toMatch(/\n\.conversations\s*\{[^}]*max-height:\s*60vh;[^}]*overflow-y:\s*auto;/);
   });
 });
 

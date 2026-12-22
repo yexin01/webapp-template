@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { flushSync } from "react-dom";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Composer } from "./composer";
 
@@ -105,6 +105,92 @@ describe("a double click on Stop", () => {
 
     fireEvent.click(send, { detail: 1 }); // one click of a pointer
     fireEvent.click(send, { detail: 0 }); // Enter or Space
+    expect(onSend).toHaveBeenCalledTimes(2);
+  });
+});
+
+/**
+ * WebKit and Firefox count every tap as a first click, so for a finger the time tells: Send and Stop take each other's
+ * place, and the second tap of a double tap lands on the other one.
+ */
+describe("a double tap, where a browser counts each tap as a first one", () => {
+  let now = 1_000;
+  beforeEach(() => {
+    now = 1_000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const press = (name: "Send" | "Stop", pointerType: "touch" | "mouse" | null, detail = 1) => {
+    const button = screen.getByRole("button", { name });
+    if (pointerType) fireEvent.pointerDown(button, { pointerType });
+    fireEvent.click(button, { detail });
+  };
+
+  /** A composer with a draft: Send starts an answer, Stop ends it. */
+  function Both({ onSend, onStop }: { onSend: () => void; onStop: () => void }) {
+    const [streaming, setStreaming] = useState(false);
+    return (
+      <Composer
+        value="a draft"
+        onChange={() => undefined}
+        onSend={() => {
+          onSend();
+          setStreaming(true);
+        }}
+        onStop={() => {
+          onStop();
+          setStreaming(false);
+        }}
+        streaming={streaming}
+        waiting={false}
+        disabled={false}
+        error={undefined}
+        inputRef={null}
+        stopRef={null}
+      />
+    );
+  }
+  const composer = () => {
+    const onSend = vi.fn();
+    const onStop = vi.fn();
+    render(<Both onSend={onSend} onStop={onStop} />);
+    return { onSend, onStop };
+  };
+
+  it("on Send does not stop the answer, and on Stop does not send the draft", () => {
+    const { onSend, onStop } = composer();
+    press("Send", "touch");
+    now += 200;
+    press("Stop", "touch");
+    expect(onStop).not.toHaveBeenCalled();
+
+    now += 400;
+    press("Stop", "touch");
+    expect(onStop).toHaveBeenCalledTimes(1);
+    now += 200;
+    press("Send", "touch");
+    expect(onSend).toHaveBeenCalledTimes(1);
+
+    now += 400;
+    press("Send", "touch");
+    expect(onSend).toHaveBeenCalledTimes(2);
+  });
+
+  it("is told from a press of a mouse, or of a key after a tap, which go through at once", () => {
+    const { onSend, onStop } = composer();
+    press("Send", "mouse");
+    now += 200;
+    press("Stop", "mouse");
+    expect(onStop).toHaveBeenCalledTimes(1);
+
+    now += 1_000;
+    press("Send", "touch");
+    now += 200;
+    press("Stop", null, 0); // Enter or Space counts no click
+    expect(onStop).toHaveBeenCalledTimes(2);
     expect(onSend).toHaveBeenCalledTimes(2);
   });
 });

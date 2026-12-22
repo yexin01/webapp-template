@@ -198,6 +198,16 @@ describe("usage panel", () => {
       expect(api.llmUsage).toHaveBeenCalledTimes(2);
     });
 
+    // A reader's clock a little ahead of the server's: its day has not ended when theirs has.
+    it("reads some seconds after the end, not at it", async () => {
+      render(<UsagePanel />);
+      await screen.findByText(/used up/);
+      await later(61_000);
+      expect(api.llmUsage).toHaveBeenCalledTimes(1);
+      await later(10_000);
+      expect(api.llmUsage).toHaveBeenCalledTimes(2);
+    });
+
     it("waits while the tab is hidden, and reads when it is shown", async () => {
       render(<UsagePanel />);
       await screen.findByText(/used up/);

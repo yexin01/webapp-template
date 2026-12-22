@@ -132,49 +132,51 @@ function Assistant({ orgId, onAnswerEnd }: { orgId: string | null; onAnswerEnd: 
         {first.loading && <LoadingState label="Loading conversations…" />}
         {first.error !== undefined && <ErrorState error={first.error} onRetry={panel.startOver} />}
         {first.data && items.length === 0 && <p className="muted">No conversations yet.</p>}
-        {items.length > 0 && (
-          <ul className="list">
-            {items.map((conversation, index) => (
-              <li key={conversation.id} className={`list-item ${styles.conversation}`}>
-                <button
-                  id={`${rowId}-name-${index}`}
-                  type="button"
-                  dir="auto"
-                  className={styles.open}
-                  aria-current={conversation.id === view?.id ? "true" : undefined}
-                  onClick={(event) => choose(conversation.id, event)}
-                >
-                  {conversation.name}
-                </button>
-                {can?.use && (
-                  // Named "Delete <title>" through aria-labelledby: error reports copy aria-label, never text.
+        <div className={styles.conversations}>
+          {items.length > 0 && (
+            <ul className="list">
+              {items.map((conversation, index) => (
+                <li key={conversation.id} className={`list-item ${styles.conversation}`}>
                   <button
-                    ref={panel.deleteButton(conversation.id)}
-                    id={`${rowId}-delete-${index}`}
+                    id={`${rowId}-name-${index}`}
                     type="button"
-                    className="button button-small"
-                    aria-labelledby={`${rowId}-delete-${index} ${rowId}-name-${index}`}
-                    disabled={panel.isDeleting(conversation.id)}
-                    onClick={() => void panel.deleteItem(conversation)}
+                    dir="auto"
+                    className={styles.open}
+                    aria-current={conversation.id === view?.id ? "true" : undefined}
+                    onClick={(event) => choose(conversation.id, event)}
                   >
-                    {panel.isDeleting(conversation.id) ? "Deleting…" : "Delete"}
+                    {conversation.name}
                   </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-        {first.data && list.cursor && (
-          <button
-            ref={loadMoreRef}
-            type="button"
-            className="button"
-            onClick={() => void panel.loadMore()}
-            disabled={list.loadingMore}
-          >
-            {list.loadingMore ? "Loading…" : "Load more"}
-          </button>
-        )}
+                  {can?.use && (
+                    // Named "Delete <title>" through aria-labelledby: error reports copy aria-label, never text.
+                    <button
+                      ref={panel.deleteButton(conversation.id)}
+                      id={`${rowId}-delete-${index}`}
+                      type="button"
+                      className="button button-small"
+                      aria-labelledby={`${rowId}-delete-${index} ${rowId}-name-${index}`}
+                      disabled={panel.isDeleting(conversation.id)}
+                      onClick={() => void panel.deleteItem(conversation)}
+                    >
+                      {panel.isDeleting(conversation.id) ? "Deleting…" : "Delete"}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {first.data && list.cursor && (
+            <button
+              ref={loadMoreRef}
+              type="button"
+              className="button"
+              onClick={() => void panel.loadMore()}
+              disabled={list.loadingMore}
+            >
+              {list.loadingMore ? "Loading…" : "Load more"}
+            </button>
+          )}
+        </div>
       </section>
       {view && (
         <Chat

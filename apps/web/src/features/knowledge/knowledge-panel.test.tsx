@@ -319,7 +319,7 @@ describe("a document's state, in words to act on", () => {
       ]),
     );
     await renderPanel();
-    const link = screen.getByRole("link", { name: "https://example.com/a (opens in a new tab)" });
+    const link = screen.getByRole("link", { name: "https://example.com/a, opens in a new tab" });
     expect(link).toHaveAttribute("href", "https://example.com/a");
     expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
     expect(link).toHaveAttribute("target", "_blank");
@@ -852,6 +852,20 @@ describe("asking", () => {
     const heading = await screen.findByRole("heading", { name: "Answer to “When do we ship?”" });
     await waitFor(() => expect(heading).toHaveFocus());
     expect(screen.getByText("Answer ready, with 2 sources.")).toBeInTheDocument();
+  });
+
+  it("leaves the keyboard in the box when somebody types on while the answer is written", async () => {
+    let finish: () => void = () => undefined;
+    api.askKnowledge.mockReturnValue(new Promise((resolve) => (finish = () => resolve(answer()))));
+    await renderPanel();
+    await ask("When do we ship?");
+
+    await userEvent.type(screen.getByLabelText("Your question"), " And where");
+    await act(async () => finish());
+
+    expect(screen.getByRole("heading", { name: "Answer to “When do we ship?”" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Your question")).toHaveFocus();
+    expect(screen.getByLabelText("Your question")).toHaveValue("When do we ship? And where");
   });
 
   it("makes each citation a button named after its document, which opens that passage", async () => {

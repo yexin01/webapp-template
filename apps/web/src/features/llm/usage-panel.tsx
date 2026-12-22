@@ -88,7 +88,8 @@ function UsageCard({ refresh }: { refresh: number | string }) {
 function useReadOnceOver(resetsAt: string | undefined, read: () => void) {
   useEffect(() => {
     if (!resetsAt) return;
-    const end = Date.parse(resetsAt);
+    // Some seconds late: a clock a little ahead of the server's would read yesterday's figure once more.
+    const end = Date.parse(resetsAt) + 10_000;
     const shown = () => document.visibilityState === "visible" && Date.now() >= end && read();
     // A hidden tab waits for `shown`: nobody sees the figure until then.
     const left = end - Date.now();

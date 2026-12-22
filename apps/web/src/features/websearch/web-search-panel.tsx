@@ -11,7 +11,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/ui/state-views";
 import { TenantScope } from "@/ui/tenant-scope";
 import { FormError, inputErrors, TextField } from "@/ui/text-field";
 import { useAction } from "@/ui/use-action";
-import { useFocusAfterRender } from "@/ui/use-focus-after-render";
+import { typedOn, useFocusAfterRender } from "@/ui/use-focus-after-render";
 
 import styles from "./web-search.module.css";
 
@@ -80,12 +80,13 @@ function Search({ orgId }: { orgId: string | null }) {
     }
     setErrors(NO_ERRORS);
     const origin = document.activeElement;
+    const typed = typedOn(origin);
     const answer = await search.run(text);
     if (!answer) return;
     if (answer.ok) {
       setFound({ query: text, results: answer.value.results });
       setAnswered(true);
-      if (origin) focusAfterRender(() => heading.current, origin);
+      if (origin && !typed()) focusAfterRender(() => heading.current, origin);
       return;
     }
     // What the server said about the query goes next to it; any other failure to the views below.

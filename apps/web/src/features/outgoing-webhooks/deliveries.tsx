@@ -84,19 +84,30 @@ export function Deliveries({
     .filter((delivery) => onFirstPage.has(delivery.id) && !givenUp.has(delivery.id) && notYetTried(delivery))
     .map((delivery) => delivery.id);
 
+  /** Counted once a look is answered, or has failed: what the last one brings still shows. */
+  const nothingNew = () => {
+    looksWithoutNews.current += 1;
+    if (looksWithoutNews.current >= LOOKS_WITHOUT_NEWS)
+      setGivenUp((before) => new Set([...before, ...waited]));
+  };
+
   // The result of a test or a redelivery arrives seconds after it was asked for: the list is read again until it has.
   useProcessingRefresh(orgId, waited.length > 0 ? [`${endpoint.id}:${reading}`] : [], {
     slowestMs: SLOWEST_LOOK_MS,
-    read: (_, signal) => {
-      // The one that reaches the limit is still made; no further one is.
-      looksWithoutNews.current += 1;
-      if (looksWithoutNews.current >= LOOKS_WITHOUT_NEWS)
-        setGivenUp((before) => new Set([...before, ...waited]));
-      return api.listWebhookDeliveries(orgId, endpoint.id, null, { signal });
+    read: async (_, signal) => {
+      try {
+        return await api.listWebhookDeliveries(orgId, endpoint.id, null, { signal });
+      } catch (error) {
+        nothingNew();
+        throw error;
+      }
     },
     show: (page) => {
       const over = page.items.filter((delivery) => waited.includes(delivery.id) && !notYetTried(delivery));
-      if (over.length === 0) return "same";
+      if (over.length === 0) {
+        nothingNew();
+        return "same";
+      }
       looksWithoutNews.current = 0;
       setLooked((before) => new Map([...before, ...over.map((each) => [each.id, each] as const)]));
       return { news: over };

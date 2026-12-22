@@ -781,6 +781,20 @@ describe("a delivery that still waits to be sent", () => {
     expect(asked()).toBe(times + 2);
   });
 
+  it("shows what the last look brings, however long its answer takes", async () => {
+    // The list, then fifteen looks: the last of them, the one that reaches the limit, brings the result.
+    api.listWebhookDeliveries.mockImplementation(() => {
+      if (asked() === 1) return Promise.resolve(page([waiting])); // the list itself
+      const found = asked() === 16 ? delivery() : waiting;
+      return new Promise((resolve) => setTimeout(() => resolve(page([found])), 1_500));
+    });
+    await openDeliveries();
+    // A second at a time, so that the page is drawn anew while a look is under way, as in a browser.
+    for (let second = 0; second < 400; second += 1) await after(1_000);
+    expect(asked()).toBe(16);
+    expect(rows()[0]).toHaveTextContent("Delivered");
+  });
+
   it("is not overwritten by a look that was asked for before it was sent again", async () => {
     const other = delivery({ id: "d2", event: "endpoint.test" });
     let answer: (list: Schemas["WebhookDeliveryPage"]) => void = () => {};

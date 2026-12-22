@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Schemas } from "@/lib/api/client";
@@ -102,11 +102,11 @@ describe("reading a page", () => {
 
     await actor.click(await screen.findByText("Links (3)"));
 
-    const next = screen.getByRole("link", { name: "The next one (opens in a new tab)" });
+    const next = screen.getByRole("link", { name: "The next one, opens in a new tab" });
     expect(next).toHaveAttribute("rel", "noopener noreferrer nofollow");
-    expect(next.closest("li")).toHaveTextContent("The next one (opens in a new tab) (example.com)");
+    expect(next.closest("li")).toHaveTextContent("The next one, opens in a new tab (example.com)");
     expect(
-      screen.getByRole("link", { name: "https://example.com/unnamed (opens in a new tab)" }),
+      screen.getByRole("link", { name: "https://example.com/unnamed, opens in a new tab" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Not a web address" })).toBeNull();
     expect(screen.getByText("Not a web address")).toBeInTheDocument();
@@ -127,7 +127,7 @@ describe("reading a page", () => {
     await actor.click(await screen.findByText("Links (1)"));
 
     expect(screen.getByRole("listitem")).toHaveTextContent(
-      "https://bank.example/ (opens in a new tab) (evil.example)",
+      "https://bank.example/, opens in a new tab (evil.example)",
     );
   });
 
@@ -332,6 +332,21 @@ describe("what goes wrong", () => {
     expect(await screen.findByRole("heading", { name: "An article" })).toHaveFocus();
   });
 
+  it("leaves the keyboard in the box when somebody types on while the page is read", async () => {
+    let answer: (page: Schemas["WebPage"]) => void = () => undefined;
+    api.scrapePage.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const actor = userEvent.setup();
+    render(<ScrapePanel />);
+    await actor.type(address(), "https://example.com/{Enter}");
+
+    await actor.type(address(), "next");
+    await act(async () => answer(ARTICLE));
+
+    expect(screen.getByRole("heading", { name: "An article" })).toBeInTheDocument();
+    expect(address()).toHaveFocus();
+    expect(address()).toHaveValue("https://example.com/next");
+  });
+
   it("starts each result afresh: nothing of the one before is said about it", async () => {
     const { actor } = await read();
     await actor.click(await screen.findByRole("button", { name: "Copy text" }));
@@ -467,7 +482,7 @@ describe("words written right to left (Hebrew, Arabic)", () => {
     expect(screen.getByText("על משהו.")).toHaveAttribute("dir", "auto");
     expect(screen.getByText("מילים של הדף.")).toHaveAttribute("dir", "auto");
     // Kept apart from the line it stands in: the list keeps its bullets where the English page has them.
-    const link = screen.getByRole("link", { name: "הבא (opens in a new tab)" });
+    const link = screen.getByRole("link", { name: "הבא, opens in a new tab" });
     expect(link.querySelector("bdi")).toHaveTextContent("הבא");
   });
 });
