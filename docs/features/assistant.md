@@ -133,26 +133,84 @@ def ask(conversations: ConversationService, runs: RunService, ctx: TenantContext
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show assistant --summary` lists every file and every line of the shared ones. In any other codebase, copy these from `apps/api/app/`, with their tests (`apps/api/tests/*/test_assistant_*.py`):
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show assistant --summary` lists every file and every line of the shared ones.
 
-| File | Needs | In its place |
+In any other codebase, copy the files of this list as they are, on top of [the language models' list](llm.md#take-it-elsewhere), then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+
+```take
+needs:
+  llm.md
+files:
+  apps/api/app/kernel/application/tenant_writes.py
+  apps/api/app/kernel/model_tools.py
+  apps/api/app/kernel/pagination.py
+  apps/api/app/kernel/text.py
+  apps/api/app/kernel/web_address.py
+  apps/api/app/modules/assistant/__init__.py
+  apps/api/app/modules/assistant/domain/__init__.py
+  apps/api/app/modules/assistant/domain/addresses.py
+  apps/api/app/modules/assistant/ports.py
+  apps/api/app/modules/assistant/service/__init__.py
+  apps/api/app/modules/assistant/service/calls.py
+  apps/api/app/modules/assistant/service/conversations.py
+  apps/api/app/modules/assistant/service/history.py
+  apps/api/app/modules/assistant/service/prompt.py
+  apps/api/app/modules/assistant/service/run.py
+tests:
+  apps/api/tests/model_tool_rules.py
+  apps/api/tests/unit/test_assistant_addresses.py
+  apps/api/tests/unit/test_assistant_gate.py
+  apps/api/tests/unit/test_assistant_history.py
+  apps/api/tests/unit/test_model_tools.py
+  apps/api/tests/unit/test_text.py
+  apps/api/tests/unit/test_web_address.py
+packages:
+  httpx>=0.28,<0.29
+  idna>=3.20,<4
+  pydantic>=2.14,<3
+  pytest>=9.1,<10
+web files:
+  apps/web/src/features/assistant/assistant.module.css
+  apps/web/src/features/assistant/markdown-view.tsx
+  apps/web/src/features/assistant/markdown.ts
+web tests:
+  apps/web/src/features/assistant/markdown.test.ts
+web packages:
+  react@19.3.1
+  vitest@5.0.5
+```
+
+`pytest tests/unit` runs these tests with no database, no key and no fixture of the template. The Markdown files take the text as the API cleaned it: no bidirectional or other invisible character, and lines that end in `\n`. Without that cleaning, do it before them, or put each link's text in `<bdi>`, so that it cannot reorder the address beside it.
+
+Write or adapt these:
+
+| File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/assistant/__init__.py`, `domain/__init__.py`, `domain/addresses.py` | `visible` and `one_line` of `kernel/text.py`; `canonical_host` and `web_address` of `kernel/web_address.py` (`idna`); `Permission`, `ALL_ROLES` and two error classes | Your errors; delete the permission if you have none. Copy the two kernel files too |
-| `service/` (all six files) | A chat model that streams (`LanguageModelService.stream` of the `llm` module: pieces of text, then the whole answer with its tool calls); `TenantContext`, tenant transactions, a rate limiter, a clock; `authorize`, `is_allowed`, `require_member`; the errors of `kernel/errors.py`; `visible` of `kernel/text.py`; `PageCursor` and `bounded_limit` | Your model client behind the same two event types, your database, your limiter and permission checks |
-| `ports.py`, `adapters.py`, `supabase/migrations/20261222000300_assistant.sql` | PostgreSQL (`psycopg`) with the template's row-level security roles and functions; `TenantContext`, `PageCursor`, `keyset_filter` | Your tables, with each row's owner checked in every query |
-| `routes.py` | FastAPI (with `starlette`, `anyio`, `pydantic`); `AuthDeps`, `requires`, `StrictInput`, `errors`, the idempotency dependencies, the page cursors | Your authentication. Keep the run on a thread of its own, the queue, the pings and the deadline |
-| `kernel/model_tools.py` | `TenantContext`, `Permission`, `StrictInput` | Keep it: it is the whole contract of a tool |
-| `module.py`, `settings.py`, `tools.py` | The template's wiring | Your own |
+| `modules/assistant/routes.py` | `AuthDeps`, `requires`, `errors`, the idempotency dependencies, the page cursors, FastAPI with `starlette` and `anyio` | Your router: `run = runs.prepare(ctx, conversation_id, message_id, text)`, then `runs.events(run, stop)` read on a thread of its own into a queue that the response sends as server-sent events, with pings, a deadline, and `stop.set()` when the client goes |
+| `modules/assistant/module.py` | `Kernel`, `Contribution`, `AuthDeps` | `ConversationService(tx, clock, run_seconds)` and `RunService(tx, language_model, lambda: [*your_tools], limiter, clock, RunLimits(max_steps=…, run_seconds=…, runs_per_minute=…, max_concurrent=…, instructions=…))`, where `language_model` is the `LanguageModelService` of the `llm` list |
+| `modules/assistant/adapters.py` with `supabase/migrations/20261222000300_assistant.sql` | psycopg, `keyset_filter` of `kernel/infrastructure/tenant_sql.py`, the template's roles and `app.ctx_*()` functions | `tx.as_tenant(ctx)` giving an object with `repo` (the methods of `ConversationRepository` in `ports.py`), `lock_my_role(org_id)` and `audit(entry)`. Each row's owner is checked in every query and by row-level security |
+| `modules/assistant/settings.py` | `CoreSettings`, `Reservation` | Your configuration with the same `assistant_*` fields |
+| `modules/assistant/tools.py` (the tool that tells the time) | `StrictInput` through `kernel/http/schemas.py` | Copy it, and import `StrictInput` from `app.kernel.strict_input` |
 
-The web part, under `apps/web/src/`:
+The web part, under `apps/web/src/`, apart from the Markdown files of the list:
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `lib/api/assistant-stream.ts` | Nothing but `ApiError` and the generated types | Your error type and your event types |
-| `listConversations` to `sendMessage` in `lib/api/client.ts` | `openapi-fetch`, the schema of `pnpm contracts`, the client's token and 401 handling | Your fetch with `Accept: text/event-stream` and the body given to `readAnswer` |
-| `features/assistant/markdown.ts`, `markdown-view.tsx` and `assistant.module.css`, with `markdown.test.ts` | React, CSS modules | Copy them together. They take the text as the API cleaned it: no bidirectional or other invisible character, and lines that end in `\n`. Without that cleaning, do it before them, or put each link's text in `<bdi>`, so that it cannot reorder the address beside it |
-| The rest of `features/assistant/`, `app/assistant/page.tsx` | React; `Schemas` and `submissionKeys` of the client; `ApiError`, `hasCode` and `presentError`; `useApi`, `useResource`, `usePagedList`, `useListPanel`, `focusIn`, `TenantScope`, `PanelBoundary`, the state views; the shared classes of `app/globals.css` | Your own data loading and list; keep the rules below |
+| `lib/api/assistant-stream.ts` | `ApiError` and the generated types | Your error type and your event types |
+| `listConversations` to `sendMessage` in `lib/api/client.ts` | `openapi-fetch`, the schema of `pnpm contracts`, the client's token and 401 handling | Your fetch with `Accept: text/event-stream`, and the body given to `readAnswer` |
+| The rest of `features/assistant/` | React; `Schemas` and `submissionKeys` of the client; `ApiError`, `hasCode` and `presentError`; `useApi`, `useResource`, `usePagedList`, `useListPanel`, `focusIn`, `TenantScope`, `PanelBoundary`, the state views; the shared classes of `app/globals.css` | Your own data loading and list; keep the rules below |
+| `app/assistant/page.tsx` | `AssistantPanel`, and `UsagePanel` of the `llm` pack (`features/llm`), which the page hands the panel | A route that renders your panel. It can leave `UsagePanel` out, which the panel takes as its prop `Usage`: the page then shows no token use |
 | The `Assistant` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
+
+Tests that stay behind, and what to test in their place:
+
+| Test | Why it stays | Test instead |
+|---|---|---|
+| `tests/unit/test_assistant_stream.py` | Imports the routes | The deadline ends a run and counts from its start, a client that goes stops it, a shutdown stops the runs under way, and a run that cannot start gives its place back |
+| `tests/unit/test_assistant_settings.py` | Builds the template's configuration | Each bound, and that a value outside it stops the start |
+| `tests/integration/test_assistant_*.py` | The app harness and the database | Another user's or organization's conversation is not found, one answer runs at a time in a conversation, a repeated message ID is refused, and the events come in their order |
+
+Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Do not put the run on your request threads or on `OwnThreads`: it has a thread of its own, which `routes.py` starts.
 
 ## How it works
 

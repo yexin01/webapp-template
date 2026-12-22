@@ -299,6 +299,7 @@ export const PACKS = [
       "apps/api/tests/unit/test_files_extraction.py",
       "apps/api/tests/unit/test_files_extractor.py",
       "apps/api/tests/unit/test_files_local.py",
+      "apps/api/tests/unit/test_files_notice_words.py",
       "apps/api/tests/unit/test_files_probe.py",
       "apps/api/tests/unit/test_files_s3.py",
       "apps/api/tests/unit/test_files_settings.py",
@@ -523,6 +524,9 @@ export const PACKS = [
       "scripts/tests/show-pack.test.mjs",
       "scripts/test-compose.mjs",
       "scripts/tests/compose.test.mjs",
+      // What a feature guide says to copy is checked where the guides are written, not in an app.
+      "apps/api/tests/feature_guides.py",
+      "apps/api/tests/unit/test_feature_guides.py",
       "llms.txt",
       "dev-docs/00-brainstorming/",
       "dev-docs/01-plans/",

@@ -1,7 +1,7 @@
 """Only ``PublicHttp`` requests an address that a user, a model or a document named (SEC-01, SCR-01, T-30).
 
-Every place in ``app/`` that builds an HTTP client is listed here with the host that client talks to. A new one fails
-this test until its line says which host that is. An address that somebody else gave has no line to write: it goes to
+Every place in the source folders that builds an HTTP client is listed here with the host that client talks to. A new
+one fails this test until its line says which host that is. An address that somebody else gave has no line to write: it goes to
 ``app.kernel.infrastructure.public_http.PublicHttp``, which checks it.
 
 The scan reads names, so there is what it cannot see, and a review has to: a client that another library makes for
@@ -13,25 +13,32 @@ itself (a provider's SDK, ``loop.create_connection``, httpx's private modules), 
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
 import app
 
-APP = Path(app.__file__).parent
+ROOT = Path(app.__file__).parents[1]  # the folder that holds app/
 PUBLIC = "PublicHttp"
 
-# A file below app/ that builds a client, and the fixed host it talks to. One line each.
+# An app that copied this test puts its own here: the folders of its code, and the files in them that build a client.
+SOURCE_FOLDERS = ("app",)
+# A file that builds a client, by its path from ROOT, and the fixed host it talks to. One line each.
 CLIENTS: dict[str, str] = {
-    "kernel/infrastructure/public_http.py": "any public address, each one checked: the only client that takes one",
-    "modules/email/adapters.py": "api.resend.com, written in the code",  # pack:resend
-    "modules/files/adapters/s3.py": "the store of FILES_S3_ENDPOINT, never an address from a request",  # pack:files
-    "modules/identity/adapters/clerk.py": "the Clerk addresses of the configuration, never one from a request",
-    "modules/llm/adapters/check.py": "api.anthropic.com or api.openai.com, written in the code",  # pack:llm
-    "modules/scrape/adapters/firecrawl.py": "api.firecrawl.dev, written in the code",  # pack:scrape
-    "modules/websearch/adapters/http.py": "api.search.brave.com, api.tavily.com or api.exa.ai, written in the code",  # pack:websearch
+    "app/kernel/infrastructure/public_http.py": "any public address, each one checked: the only client that takes one",
+    "app/modules/email/adapters.py": "api.resend.com, written in the code",  # pack:resend
+    "app/modules/files/adapters/s3.py": "the store of FILES_S3_ENDPOINT, never an address from a request",  # pack:files
+    "app/modules/identity/adapters/clerk.py": "the Clerk addresses of the configuration, never one from a request",
+    "app/modules/llm/adapters/check.py": "api.anthropic.com or api.openai.com, written in the code",  # pack:llm
+    "app/modules/scrape/adapters/firecrawl.py": "api.firecrawl.dev, written in the code",  # pack:scrape
+    "app/modules/websearch/adapters/http.py": "api.search.brave.com, api.tavily.com or api.exa.ai, written in the code",  # pack:websearch
 }
+# A file that builds a PublicHttp of the product, by its path from ROOT: one each, with its user agent alone.
+PUBLIC_CLIENTS: dict[str, int] = {}
+PUBLIC_CLIENTS["app/modules/outgoing_webhooks/module.py"] = 1  # pack:outgoing-webhooks
+PUBLIC_CLIENTS["app/modules/scrape/module.py"] = 1  # pack:scrape
 
 # What opens a connection, or is a connection waiting to be opened.
 BUILDERS = frozenset(
@@ -137,8 +144,14 @@ def client_uses(source: str) -> list[str]:
     return found
 
 
-def sources() -> dict[str, str]:
-    return {path.relative_to(APP).as_posix(): path.read_text() for path in sorted(APP.rglob("*.py"))}
+def sources(root: Path = ROOT, folders: Sequence[str] = SOURCE_FOLDERS) -> dict[str, str]:
+    missing = [folder for folder in folders if not (root / folder).is_dir()]
+    assert missing == [], f"no source folder {missing} in {root}"
+    return {
+        path.relative_to(root).as_posix(): path.read_text()
+        for folder in folders
+        for path in sorted((root / folder).rglob("*.py"))
+    }
 
 
 def test_every_file_that_builds_an_http_client_says_which_host_it_talks_to() -> None:
@@ -149,6 +162,18 @@ def test_every_file_that_builds_an_http_client_says_which_host_it_talks_to() -> 
         "A new HTTP client. If it talks to a host that the code or the configuration fixes, add a line to CLIENTS with "
         "that host. If the address comes from a user, a model or a document, use PublicHttp instead (SEC-01)."
     )
+
+
+def test_every_source_folder_is_scanned(tmp_path: Path) -> None:
+    """A folder of an app's own is scanned beside app/, and a name that is no folder stops the scan: a scan of
+    nothing would pass whatever the app builds."""
+    for folder in ("app", "shelf"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "a.py").write_text("import httpx\n", encoding="utf-8")
+
+    assert list(sources(tmp_path, ("app", "shelf"))) == ["app/a.py", "shelf/a.py"]
+    with pytest.raises(AssertionError, match="no source folder"):
+        sources(tmp_path, ("app", "shelfs"))
 
 
 def test_no_line_of_the_list_is_left_over() -> None:
@@ -193,7 +218,7 @@ def test_the_product_builds_the_public_client_with_nothing_but_its_user_agent() 
     uses = {path: public_client_uses(text) for path, text in sources().items()}
 
     assert {path: wrong for path, (_, wrong) in uses.items() if wrong} == {}
-    assert uses["modules/scrape/module.py"][0] == 1  # pack:scrape
+    assert {path: built for path, (built, _) in uses.items() if built} == PUBLIC_CLIENTS
 
 
 @pytest.mark.parametrize(

@@ -312,6 +312,97 @@ test("the script runs as a process: JSON alone on stdout, and exit 2 for an unkn
   assert.match(unknown.stderr, new RegExp(`choose from ${name}`));
 });
 
+// What a pack's own files import and does not bring: whoever copies them into another codebase has to have these too.
+// Mail's files here import a declared Python package, one that only comes with another, the standard library, a
+// relative module, an npm package of the app and a built-in; text in a string or a comment imports nothing.
+const IMPORTING = {
+  ...FILES,
+  "apps/mail/transport.py": join([
+    '"""Text is no import:',
+    "import yaml",
+    '"""',
+    "import os",
+    "import httpx as client, mail_sdk",
+    "from . import send",
+    "# import jwt",
+    "def later():",
+    "    from anyio.to_thread import run_sync",
+    "    if TYPE_CHECKING:",
+    "        import fitz",
+    "",
+  ]),
+  "apps/web/mail/view.tsx": join([
+    'import { useState } from "react";',
+    'import Link from "next/link";',
+    'import { send } from "mailer";',
+    'import path from "node:path";',
+    'import { own } from "./own";',
+    'import { api } from "@/lib/api";',
+    '// import left from "left-pad";',
+    'const later = () => import("@scope/kit/deep");',
+    "",
+  ]),
+  "apps/web/package.json": json({
+    name: "web",
+    dependencies: { mailer: "2.1.0", react: "19", next: "16", "left-pad": "1" },
+    devDependencies: { "@scope/kit": "3" },
+  }),
+  "apps/api/pyproject.toml": join([
+    "[project]",
+    "dependencies = [",
+    '  "mail-sdk[fast]>=2,<3",',
+    '  "httpx>=0.28,<0.29",',
+    '  "pyjwt>=2,<3",',
+    "]",
+    "[dependency-groups]",
+    'dev = ["pymupdf>=1,<2"]',
+    "",
+  ]),
+  "apps/api/uv.lock": join(
+    ["anyio", "httpx", "mail-sdk", "pyjwt", "pymupdf", "pyyaml"].flatMap((name) => ["[[package]]", `name = "${name}"`, ""]),
+  ),
+};
+
+const WITH_WEB = MANIFEST.map((each) => (each.name === "mail" ? { ...each, owns: [...each.owns, "apps/web/mail/"] } : each));
+
+test("what a pack's files import and the core already has is listed beside what the pack adds", (t) => {
+  const { dir } = repo(t, IMPORTING);
+  const info = describePack(dir, "mail", WITH_WEB);
+  const api = "apps/api/pyproject.toml";
+  assert.deepEqual(info.core.python, [
+    { file: api, name: "anyio", requirement: null },
+    { file: api, name: "httpx", requirement: "httpx>=0.28,<0.29" },
+    { file: api, name: "pymupdf", requirement: "pymupdf>=1,<2" },
+  ]);
+  const web = "apps/web/package.json";
+  assert.deepEqual(info.core.npm, [
+    { file: web, section: "devDependencies", name: "@scope/kit", version: "3" },
+    { file: web, section: "dependencies", name: "next", version: "16" },
+    { file: web, section: "dependencies", name: "react", version: "19" },
+  ]);
+  // What the pack adds is not the core's, and nothing to merge comes of the core's.
+  assert.deepEqual(info.python.map((dependency) => dependency.name), ["mail-sdk"]);
+  assert.deepEqual(info.merge, describePack(repo(t, FILES).dir, "mail", MANIFEST).merge);
+
+  for (const text of [renderText(info), renderSummary(info)]) {
+    assert.match(text, /^ {2}apps\/api\/pyproject\.toml: mail-sdk\[fast\]>=2,<3$/m);
+    assert.match(text, /^ {2}from the core: httpx>=0\.28,<0\.29$/m);
+    assert.match(text, /^ {2}from the core: anyio \(no range of its own: it comes with another package\)$/m);
+    assert.match(text, /^ {2}from the core: react@19$/m);
+  }
+  for (const args of [["mail", "--json"], ["mail", "--summary", "--json"]]) {
+    assert.deepEqual(JSON.parse(command(dir, args, WITH_WEB).stdout).core, info.core, args.join(" "));
+  }
+});
+
+test("a package that a required pack adds is listed as that pack's", (t) => {
+  const manifest = WITH_WEB.map((each) => (each.name === "queue" ? { ...each, python: ["httpx"] } : each));
+  const { dir } = repo(t, IMPORTING);
+  const info = describePack(dir, "mail", manifest);
+  assert.deepEqual(info.core.python[1], { file: "apps/api/pyproject.toml", name: "httpx", requirement: "httpx>=0.28,<0.29", pack: "queue" });
+  assert.match(renderText(info), /^ {2}from the pack queue: httpx>=0\.28,<0\.29$/m);
+});
+
 // ---------------------------------------------------------------------------------------------------- this repository
 
 test("every pack of this repository: each file exists, each region's text is in its file, each entry is in its file", () => {
@@ -338,6 +429,17 @@ test("every pack of this repository: each file exists, each region's text is in 
     for (const edit of info.json) assert.ok(Object.keys(edit.entries).length > 0, `${name}: the edit of ${edit.file} names no entry there`);
     assert.doesNotThrow(() => renderText(info), name);
   }
+});
+
+test("every pack of this repository: what it takes from the core is a package of the project", () => {
+  const locked = new Set([...readFileSync(path.join(repoRoot, "apps/api/uv.lock"), "utf8").matchAll(/^name = "([^"]+)"$/gm)].map((found) => found[1]));
+  for (const name of PUBLIC) {
+    const { core } = describePack(repoRoot, name);
+    for (const dependency of core.python) assert.ok(locked.has(dependency.name), `${name}: ${dependency.name} is not locked`);
+    for (const dependency of core.npm) assert.ok(dependency.version, `${name}: ${dependency.name} has no version`);
+  }
+  const websearch = renderSummary(describePack(repoRoot, "websearch"));
+  assert.match(websearch, /^ {2}from the core: httpx>=0\.28,<0\.29$/m);
 });
 
 test("every pack of this repository: the printed manifest entry is the entry, and the summary can be read in one go", () => {

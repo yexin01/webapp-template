@@ -16,8 +16,8 @@ import shutil  # pack:files
 import tempfile  # pack:files
 import uuid
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse, urlunparse
@@ -40,6 +40,7 @@ from app.modules.identity.adapters.fakes import StaticMembershipDirectory
 from app.modules.llm.adapters import MockLLMProvider  # pack:llm
 from app.modules.websearch.adapters import MockSearch  # pack:websearch
 from app.settings import Settings, load_settings
+from tests.frozen_clock import FrozenClock
 from tests.openapi_contract import RECORDS, STATUS_EXEMPTIONS, Contract, Pair, Recorder
 
 DEFAULT_TEST_DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:54329/app"
@@ -133,19 +134,8 @@ def _stripe_retries_without_backoff(request: pytest.FixtureRequest) -> Iterator[
 
 # pack:stripe:end
 # ---------------------------------------------------------------------------
-# Clock and identity fakes (test code only; never shipped in the application)
+# Identity fakes (test code only; never shipped in the application); the clock is in tests/frozen_clock.py
 # ---------------------------------------------------------------------------
-
-
-@dataclass
-class FrozenClock:
-    current: datetime = field(default_factory=lambda: datetime(2026, 6, 1, 12, 0, tzinfo=UTC))
-
-    def now(self) -> datetime:
-        return self.current
-
-    def advance(self, **kwargs: float) -> None:
-        self.current += timedelta(**kwargs)
 
 
 class TokenTableVerifier:

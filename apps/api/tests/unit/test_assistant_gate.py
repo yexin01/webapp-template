@@ -14,8 +14,8 @@ from pydantic import BaseModel, Field
 
 from app.kernel.authorization import ALL_ROLES, Access, Permission
 from app.kernel.errors import DependencyUnavailableError, ForbiddenError
-from app.kernel.http.schemas import StrictInput
 from app.kernel.model_tools import ModelTool
+from app.kernel.strict_input import StrictInput
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.assistant.domain import MAX_RESULT_CHARS
 from app.modules.assistant.domain.addresses import Addresses

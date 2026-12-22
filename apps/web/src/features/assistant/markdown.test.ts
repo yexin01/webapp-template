@@ -2,6 +2,7 @@
  * The Markdown subset of the assistant's answers (AST-08): what it reads, what it refuses to link, and that its
  * work grows no faster than the text, however the text is made.
  */
+import { describe, expect, it } from "vitest";
 import {
   addressBeside,
   parseInline,
