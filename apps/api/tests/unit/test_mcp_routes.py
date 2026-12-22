@@ -66,7 +66,8 @@ from app.modules.mcp.module import McpModule, build_mcp
 from app.modules.mcp.routes import LIST_ORGANIZATIONS, MCP_PATH, NoArguments, build_router
 from app.modules.mcp.service import ServerInfo
 from app.modules.mcp.settings import MCP_RESOURCE_PATH, McpSettings, mcp_problems, mcp_resource
-from tests.conftest import FrozenClock, make_settings
+from tests.conftest import make_settings
+from tests.frozen_clock import FrozenClock
 
 SERVER = ServerInfo(name="Test API", version="0.1.0")
 MODERN = "2026-07-28"

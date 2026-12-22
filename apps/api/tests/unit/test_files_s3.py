@@ -23,8 +23,8 @@ from app.modules.files.adapters import sigv4
 from app.modules.files.adapters.s3 import S3FileStore
 from app.modules.files.domain import safe_disposition
 from app.modules.files.ports import ObjectChangedError, ObjectMissingError, ObjectTooLargeError
-from tests.conftest import FrozenClock
 from tests.files_s3_stub import ACCESS_KEY, BUCKET, REGION, SECRET_KEY, Fault, S3Stub, StoredObject, s3_stub
+from tests.frozen_clock import FrozenClock
 
 # -- AWS's worked examples ---------------------------------------------------------------------------------------------
 

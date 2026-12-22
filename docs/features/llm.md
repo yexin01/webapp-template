@@ -265,6 +265,7 @@ files:
   apps/api/app/modules/llm/service/usage.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/frozen_clock.py
   apps/api/tests/llm_fakes.py
   apps/api/tests/llm_stubs.py
   apps/api/tests/stub_server.py
