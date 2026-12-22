@@ -869,6 +869,7 @@ def test_reading_a_long_line_that_arrives_in_pieces_grows_no_faster_than_the_lin
         "this model " + "model " * 10_000,
         "prompt contains " + "1" * 65536,
         "'max_tokens' or 'max_completion_tokens' is too large: " + "1" * 65536,
+        "this model's maximum context length is 1 tokens " + "(1 in the " * 6_000,
         " " * 65536,
     ],
     ids=[
@@ -879,6 +880,7 @@ def test_reading_a_long_line_that_arrives_in_pieces_grows_no_faster_than_the_lin
         "one word again",
         "a number",
         "a number again",
+        "brackets",
         "only spaces",
     ],
 )

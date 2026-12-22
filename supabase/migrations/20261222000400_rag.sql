@@ -51,10 +51,10 @@ CREATE TABLE app.rag_documents (
   -- "The same content twice is one document" (RAG-02): of the text, once it is known.
   content_hash    bytea CHECK (octet_length(content_hash) = 32),
   embedding_model text CHECK (length(embedding_model) <= 200),
-  chunk_count     integer CHECK (chunk_count BETWEEN 1 AND 2000),
-  embedded_count  integer NOT NULL DEFAULT 0 CHECK (embedded_count >= 0),
+  chunk_count     bigint CHECK (chunk_count BETWEEN 1 AND 2000),
+  embedded_count  bigint NOT NULL DEFAULT 0 CHECK (embedded_count >= 0),
   -- Which event of its ingestion is current: a handler of an older one leaves it alone.
-  step            integer NOT NULL DEFAULT 0,
+  step            bigint NOT NULL DEFAULT 0,
   ready_at        timestamptz,
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
@@ -86,13 +86,13 @@ ALTER TABLE app.rag_documents FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE app.rag_chunks (
   document_id   uuid NOT NULL REFERENCES app.rag_documents (id) ON DELETE CASCADE,
-  position      integer NOT NULL CHECK (position >= 1),
+  position      bigint NOT NULL CHECK (position >= 1),
   -- The document's owner, copied by the trigger below, so that a policy checks each statement once, not each row.
   org_id        uuid,
   owner_user_id uuid,
   label         text NOT NULL CHECK (length(label) <= 200),
   text          text NOT NULL CHECK (length(text) BETWEEN 1 AND 4000),
-  overlap       integer NOT NULL CHECK (overlap >= 0),  -- its first characters repeat the passage before it
+  overlap       bigint NOT NULL CHECK (overlap >= 0),  -- its first characters repeat the passage before it
   starts_run    boolean NOT NULL DEFAULT false,  -- nothing before goes on into it: joined, a blank line between
   embedding     vector(1024),  -- NULL until a step of the ingestion writes it (LLM-14)
   -- 'simple': the language of a text is not known, so words are matched as they are written.
