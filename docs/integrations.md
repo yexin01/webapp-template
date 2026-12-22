@@ -447,13 +447,17 @@ A page a user names, as Markdown (`POST /api/v1/scrape`), or the pages of its si
 | `SCRAPE_USER_AGENT` | api | What sites see and what their `robots.txt` rules are matched by |
 | `SCRAPE_TIMEOUT_SECONDS`, `SCRAPE_MAX_BYTES`, `SCRAPE_PAGES_PER_USER_PER_MINUTE`, `SCRAPE_PAGES_GLOBAL_PER_DAY`, `SCRAPE_MAX_CONCURRENT_PAGES` | api | Limits, in [`.env.example`](../.env.example) |
 
-**Firecrawl.** The API's adapter (`adapters/firecrawl.py`) calls `POST https://api.firecrawl.dev/v2/scrape` with the key in the `Authorization` header, asks for Markdown and links, a fresh page (`maxAge: 0`), no stored copy (`storeInCache: false`) and no reading of PDFs (`parsers: []`). The address is checked and the site's `robots.txt` read by the API before it is handed over, and the address Firecrawl ended at is checked again before anything of its answer is used. A request is repeated only when Firecrawl provably did not accept it (nothing was sent, or a `429` or `503` with a short wait), at most twice. What the adapter takes from Firecrawl's documentation was never observed against an account: [limitations.md](limitations.md).
+**Firecrawl.** The API's adapter (`adapters/firecrawl.py`) calls `POST https://api.firecrawl.dev/v2/scrape` with the key in the `Authorization` header and asks for the page's cleaned HTML and links (`formats: ["html","links"]`, `onlyMainContent`), a fresh page (`maxAge: 0`), no cached copy (`storeInCache: false`; Firecrawl still logs the request and its result) and at most one page of a PDF (`parsers: [{"type":"pdf","maxPages":1}]`), which is then refused. The pack's converter writes the Markdown, as for a page the API fetched itself. The API checks the address and reads the site's `robots.txt` before it hands it over, and checks the address Firecrawl ended at before anything of its answer is used. LinkedIn, Instagram, TikTok and X addresses are refused: Firecrawl answers them with data brokers' records at 5 to 40 credits. A request is repeated only when Firecrawl provably did not accept it (nothing was sent, or a `429` or `503` with a short wait), at most twice. An answer above 8 MB is not read. What the adapter takes from Firecrawl's documentation and public source was never observed against an account: [limitations.md](limitations.md).
 
 **Failure modes**
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | "Firecrawl refused the key" (`NOT_CONFIGURED`) | A revoked or mistyped key | Create a key for this environment and set `SCRAPE_API_KEY` |
+| "Firecrawl refused the key for this" (`NOT_CONFIGURED`) | Firecrawl answered `403` for another reason, such as a key that may not scrape | Check what the key may do |
+| "Firecrawl does not read this address" (`INVALID_REQUEST`) | One of the sites above, or Firecrawl answered `UNSUPPORTED_SITE` | Expected |
+| "This address holds no web page" or "This page is too large to read" (`INVALID_REQUEST`) | An image, an archive or another file (`SCRAPE_UNSUPPORTED_FILE_ERROR`), a file over Firecrawl's size limit (`422`), or an answer above 8 MB | Expected |
+| "The site could not give the page just now" (`DEPENDENCY_UNAVAILABLE`) | The site failed: `SCRAPE_SITE_ERROR`, `SCRAPE_SSL_ERROR`, `SCRAPE_ALL_ENGINES_FAILED` or `SCRAPE_DNS_RESOLUTION_ERROR` | Try again later |
 | "The Firecrawl account has no credit left" (`BUDGET_EXCEEDED`) | Firecrawl answered `402` | Buy credit or raise the plan |
 | "Firecrawl asks this account to accept further terms" | Firecrawl answered `403 THIRD_PARTY_DATA_TERMS_REQUIRED` | Accept them in Firecrawl's dashboard |
 | "The site's rules (robots.txt) do not allow this page" | The site's rules | Nothing: the product follows them |
