@@ -33,11 +33,11 @@ from app.modules.llm.adapters.http import (
     joined,
 )
 from app.modules.llm.adapters.translate import (
-    CALL_A_TOOL,
     Text,
     as_dict,
     as_list,
     as_str,
+    forced_tool,
     json_words,
     tokens,
     tool_arguments,
@@ -117,12 +117,9 @@ class GeminiProvider(HttpChatModel):
                 for t in request.tools
             ]
             body["tools"] = [{"functionDeclarations": declarations}]
-            choice = request.tool_choice
-            if choice is ToolChoice.REQUIRED and "tool_choice" in without:
-                choice = ToolChoice.AUTO
-                words.append(CALL_A_TOOL)
-            elif choice is ToolChoice.REQUIRED:
-                carries.add("tool_choice")
+            choice, carried, said = forced_tool(request.tool_choice, without)
+            carries |= carried
+            words += [said] if said else []
             body["toolConfig"] = {"functionCallingConfig": {"mode": _CHOICES[choice]}}
         if system := joined(request.system, *words):
             body["systemInstruction"] = {"parts": [{"text": system}]}

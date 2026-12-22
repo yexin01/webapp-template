@@ -29,11 +29,11 @@ from app.modules.llm.adapters.http import (
     tool_output,
 )
 from app.modules.llm.adapters.translate import (
-    CALL_A_TOOL,
     Text,
     as_dict,
     as_list,
     as_str,
+    forced_tool,
     json_words,
     strict_schema,
     tokens,
@@ -49,7 +49,6 @@ from app.modules.llm.domain import (
     StopReason,
     TextDelta,
     ToolCall,
-    ToolChoice,
     ToolResult,
     Usage,
 )
@@ -76,12 +75,9 @@ class OpenAIProvider(HttpChatModel):
                 {"type": "function", "name": t.name, "description": t.description, "parameters": dict(t.input_schema)}
                 for t in request.tools
             ]
-            choice = request.tool_choice
-            if choice is ToolChoice.REQUIRED and "tool_choice" in without:
-                choice = ToolChoice.AUTO
-                words.append(CALL_A_TOOL)
-            elif choice is ToolChoice.REQUIRED:
-                carries.add("tool_choice")
+            choice, carried, said = forced_tool(request.tool_choice, without)
+            carries |= carried
+            words += [said] if said else []
             body["tool_choice"] = choice.value
         if request.output_schema is not None:
             if "schema" in without:

@@ -11,6 +11,8 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from app.modules.llm.domain import ToolChoice
+
 # ------------------------------------------------------------------------------------------------ values from outside
 
 
@@ -122,6 +124,17 @@ def json_words(schema: Mapping[str, Any]) -> str:
 
 
 CALL_A_TOOL = "Answer by calling one of the tools."
+
+
+def forced_tool(choice: ToolChoice, without: frozenset[str]) -> tuple[ToolChoice, frozenset[str], str | None]:
+    """The tool choice to send; what the request then carries that a model may refuse; and, where this model refused
+    a forced choice, the words that ask for a tool instead."""
+    if choice is not ToolChoice.REQUIRED:
+        return choice, frozenset(), None
+    if "tool_choice" in without:
+        return ToolChoice.AUTO, frozenset(), CALL_A_TOOL
+    return choice, frozenset({"tool_choice"}), None
+
 
 # Keywords OpenAI's strict mode does not take; ``default`` and ``discriminator`` are not in its subset either.
 _NOT_STRICT = frozenset(

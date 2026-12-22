@@ -27,11 +27,11 @@ from app.modules.llm.adapters.http import (
     tool_output,
 )
 from app.modules.llm.adapters.translate import (
-    CALL_A_TOOL,
     Text,
     as_dict,
     as_list,
     as_str,
+    forced_tool,
     json_words,
     strict_schema,
     tokens,
@@ -101,15 +101,10 @@ class ChatCompletionsModel(HttpChatModel):
                 }
                 for t in request.tools
             ]
-            choice = request.tool_choice
-            if choice is ToolChoice.REQUIRED and "tool_choice" in without:
-                body["tool_choice"] = ToolChoice.AUTO.value
-                words.append(CALL_A_TOOL)
-            elif choice is ToolChoice.REQUIRED:
-                body["tool_choice"] = self.required_choice
-                carries.add("tool_choice")
-            else:
-                body["tool_choice"] = choice.value
+            choice, carried, said = forced_tool(request.tool_choice, without)
+            carries |= carried
+            words += [said] if said else []
+            body["tool_choice"] = self.required_choice if choice is ToolChoice.REQUIRED else choice.value
         if request.output_schema is not None:
             if "schema" in without:
                 words.append(json_words(request.output_schema))

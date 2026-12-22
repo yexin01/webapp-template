@@ -8,7 +8,7 @@ from typing import Any, ClassVar
 import pytest
 
 from app.kernel.errors import BudgetExceededError, DomainError, ProviderRejectedError
-from app.modules.llm.adapters.translate import CALL_A_TOOL, anthropic_schema, json_words
+from app.modules.llm.adapters.translate import anthropic_schema, json_words
 from app.modules.llm.domain import (
     ChatRequest,
     Message,
@@ -136,7 +136,9 @@ def test_each_refusal_of_a_forced_tool_is_recognised(said: str) -> None:
     assert (first.json()["tool_choice"], again.json()["tool_choice"]) == ({"type": "any"}, {"type": "auto"})
 
 
-def test_a_forced_tool_the_model_refuses_becomes_words() -> None:
+def test_a_forced_tool_the_model_refuses_is_left_to_it_and_nothing_else_changes() -> None:
+    """A thinking block is bound to the system text, the tools and the messages before it, so the retry says nothing
+    about the tool in any of them."""
     refused = Reply(
         status=400,
         body={"type": "error", "error": {"type": "invalid_request_error", "message": "tool_choice forces tool use"}},
@@ -144,12 +146,46 @@ def test_a_forced_tool_the_model_refuses_becomes_words() -> None:
     request = ChatRequest((Message.user("x"),), system="S.", tools=TOOLS, tool_choice=ToolChoice.REQUIRED)
     with provider_stub(refused, ANTHROPIC.reply(Answer(text="Hi."), stream=False)) as stub:
         model = ANTHROPIC.model(stub.url)
-        model.complete(request)
+        answer = model.complete(request)
         model.complete(request)
     first, second, third = stub.bodies
     assert first["tool_choice"] == {"type": "any"}
-    assert (second["tool_choice"], second["system"]) == ({"type": "auto"}, f"S.\n\n{CALL_A_TOOL}")
+    assert second == {**first, "tool_choice": {"type": "auto"}}
     assert third == second  # remembered
+    assert answer.message.raw is not None  # nothing was added, so what it answered can go back
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+def test_a_schema_said_in_words_goes_after_the_last_message_and_keeps_nothing_to_replay(stream: bool) -> None:
+    """The system text stays as every turn sends it. The next turn will not hold the words, so the thinking of this
+    answer could not be sent back after them."""
+    schema = {"type": "object", "properties": {"m": {"type": "object"}}}
+    thinking = {"type": "thinking", "thinking": "Hm.", "signature": "c2ln"}
+    content = [thinking, {"type": "text", "text": "{}"}]
+    request = ChatRequest(CONVERSATION, system="S.", tools=TOOLS, output_schema=schema)
+    reply = ANTHROPIC.reply(Answer(text="{}"), stream=True) if stream else answer_with(content)
+    result, [sent] = answered(request, reply, stream=stream)
+    body = sent.json()
+    assert body["system"] == "S."
+    last = body["messages"][-1]
+    assert [block["type"] for block in last["content"]] == ["tool_result", "tool_result", "text", "text"]
+    assert last["content"][-1]["text"] == json_words(schema)
+    assert (result.text, result.message.raw) == ("{}", None)
+
+
+def test_a_schema_the_api_refuses_is_said_the_same_way() -> None:
+    schema = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
+    error = {"type": "invalid_request_error", "message": "output_config.format.schema: it is too complex."}
+    refused = Reply(status=400, body={"type": "error", "error": error})
+    request = ChatRequest((Message.user("x"),), system="S.", output_schema=schema)
+    result, [first, again] = answered(request, refused, ANTHROPIC.reply(Answer(text='{"n": 1}'), stream=False))
+    assert "output_config" in first.json()
+    assert "output_config" not in again.json()
+    assert again.json()["system"] == "S."
+    assert again.json()["messages"] == [
+        {"role": "user", "content": [{"type": "text", "text": "x"}, {"type": "text", "text": json_words(schema)}]}
+    ]
+    assert result.message.raw is None
 
 
 class TestStructuredOutput:
@@ -228,7 +264,8 @@ class TestStructuredOutput:
         assert anthropic_schema(schema) is None
         _result, [sent] = answered(ChatRequest((Message.user("x"),), output_schema=schema))
         assert "output_config" not in sent.json()
-        assert sent.json()["system"] == json_words(schema)
+        assert "system" not in sent.json()
+        assert sent.json()["messages"][-1]["content"][-1] == {"type": "text", "text": json_words(schema)}
 
     def test_an_answer_the_api_could_not_hold_to_the_schema_runs_no_tool(self) -> None:
         content = [{"type": "tool_use", "id": "toolu_1", "name": "weather", "input": {"city": "T"}}]

@@ -28,7 +28,7 @@ import math
 import time
 import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from typing import Any, ClassVar
@@ -136,12 +136,14 @@ def event_data(event: ServerSentEvent) -> dict[str, Any]:
 
 @dataclass(frozen=True, slots=True)
 class Call:
-    """One request to a provider: its path under the base URL, its JSON body, and the parts it carries that a model
-    may refuse (see ``_PARTS``)."""
+    """One request to a provider: its path under the base URL, its JSON body, the parts it carries that a model may
+    refuse (see ``errors.py``), and whether its answer keeps the provider's content to send back: not where the adapter
+    added words to the request that the next one will not hold."""
 
     path: str
     body: Mapping[str, Any]
     carries: frozenset[str] = field(default_factory=frozenset)
+    keeps_content: bool = True
 
 
 class _NotSentError(Exception):
@@ -243,16 +245,18 @@ class HttpChatModel(HttpModelCheck):
 
     def complete(self, request: ChatRequest) -> ChatResult:
         deadline = time.monotonic() + self._answer_timeout
-        response = self._open(request, stream=False, deadline=deadline)
-        if response is None:
+        opened = self._open(request, stream=False, deadline=deadline)
+        if opened is None:
             return self._refusal()
+        response, call = opened
         try:
             body = b"".join(read_bounded(response, deadline, MAX_ANSWER_BYTES))
             try:
                 data = json.loads(body)
             except (ValueError, RecursionError) as exc:
                 raise BrokenAnswerError("malformed") from exc
-            return self._answer(as_dict(data))
+            result = self._answer(as_dict(data))
+            return result if call.keeps_content else _without_content(result)
         except ReportedError as reported:
             return self._reported(reported, "answer")
         except (httpx.HTTPError, BrokenAnswerError) as exc:
@@ -263,18 +267,21 @@ class HttpChatModel(HttpModelCheck):
     def stream(self, request: ChatRequest) -> Iterator[ChatEvent]:
         """What refuses the call is raised here; what goes wrong later, by the iterator."""
         deadline = time.monotonic() + self._answer_timeout
-        response = self._open(request, stream=True, deadline=deadline)
-        if response is None:
+        opened = self._open(request, stream=True, deadline=deadline)
+        if opened is None:
             return AnswerStream(iter([Completed(self._refusal())]), lambda: None)
-        return AnswerStream(self._stream_events(response, deadline), response.close)
+        response, call = opened
+        return AnswerStream(self._stream_events(response, call, deadline), response.close)
 
-    def _stream_events(self, response: httpx.Response, deadline: float) -> Iterator[ChatEvent]:
+    def _stream_events(self, response: httpx.Response, call: Call, deadline: float) -> Iterator[ChatEvent]:
         passed: list[str] = []
         try:
             chunks = read_bounded(response, deadline, MAX_ANSWER_BYTES)
             for event in self._events(server_sent_events(chunks)):
                 if isinstance(event, TextDelta):
                     passed.append(event.text)
+                elif not call.keeps_content:
+                    event = Completed(_without_content(event.result))
                 yield event
         except ReportedError as reported:
             yield Completed(self._reported(reported, "stream", passed="".join(passed)))
@@ -283,8 +290,9 @@ class HttpChatModel(HttpModelCheck):
         finally:
             response.close()
 
-    def _open(self, request: ChatRequest, *, stream: bool, deadline: float) -> httpx.Response | None:
-        """The provider's ``200`` with its body unread; None when a content filter refused the request."""
+    def _open(self, request: ChatRequest, *, stream: bool, deadline: float) -> tuple[httpx.Response, Call] | None:
+        """The provider's ``200`` with its body unread, and the request that got it; None when a content filter refused
+        the request."""
         action = "stream" if stream else "answer"
         without = self._refused
         dropped: set[str] = set()
@@ -312,7 +320,7 @@ class HttpChatModel(HttpModelCheck):
                 status = response.status_code
                 if status == 200:
                     self._refused |= dropped - OF_THE_REQUEST  # the request without them was answered
-                    return response
+                    return response, call
                 error = _error_of_response(response, deadline)
                 verdict = self._verdict(error)
                 if verdict is Verdict.REJECTED and status in (400, 422):
@@ -408,6 +416,10 @@ class HttpChatModel(HttpModelCheck):
         parts = ((TextPart(text),) if text else ()) + tuple(calls)
         raw = ProviderContent(self.name, self._model, cleaned(content)) if content and parts else None
         return ChatResult(Message(Role.ASSISTANT, parts, raw), reason, usage, self.name, self._model)
+
+
+def _without_content(result: ChatResult) -> ChatResult:
+    return replace(result, message=replace(result.message, raw=None))
 
 
 def joined(*parts: str | None) -> str:
