@@ -1185,10 +1185,7 @@ describe("the day's tokens, which the page shows", () => {
     await renderWithUsage();
     const run = await ask("Count", user);
     api.listMessages.mockResolvedValue(
-      messages([
-        said("a1", "assistant", "", { status: "cancelled" }),
-        said(run.message.id, "user", "Count"),
-      ]),
+      messages([said("a1", "assistant", "", { status: "cancelled" }), said(run.message.id, "user", "Count")]),
     );
     await user.click(screen.getByRole("button", { name: "Stop" }));
     expect(ended()).toBe("Answers ended: 1");
