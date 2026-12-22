@@ -69,8 +69,8 @@ JOBS = [
     ("prune-notifications", "30 4 * * *"),  # pack:notifications
     ("reconcile-billing", "0 4 * * *"),  # pack:stripe
     ("reconcile-memberships", "30 3 * * *"),
-    ("sweep-files", "40 3 * * *"),  # pack:files
     ("reindex-knowledge", "50 3 * * *"),  # pack:rag
+    ("sweep-files", "40 3 * * *"),  # pack:files
 ]
 HANDLERS = {
     "billing.entitlement_changed": ["billing.analytics", "billing.notify_plan_change"],  # pack:stripe
