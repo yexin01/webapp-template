@@ -323,9 +323,10 @@ def test_a_repeat_that_succeeds_is_the_answer() -> None:
 
 
 def test_an_answer_larger_than_the_limit_is_not_read_into_memory() -> None:
+    """It is the page that is too large: trying again would cost a credit each time and change nothing."""
     big = scraped(html="x" * (MAX_ANSWER_BYTES + 1))
 
-    with pytest.raises(DependencyUnavailableError):
+    with pytest.raises(NoPageError, match="too large"):
         read((200, big))
 
 

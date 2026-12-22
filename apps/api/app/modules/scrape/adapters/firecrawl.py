@@ -105,6 +105,8 @@ class FirecrawlReader:
         """The account's credits, or ``None`` if Firecrawl does not say (``GET /v2/team/credit-usage``)."""
         try:
             status, _retry_after, body = self._call("GET", "/v2/team/credit-usage", time.monotonic() + self._timeout)
+        except _TooLargeError:
+            raise DependencyUnavailableError(_UNAVAILABLE) from None
         except httpx.HTTPError as error:
             logger.warning("firecrawl_request_failed", extra={"error_type": type(error).__name__})
             raise DependencyUnavailableError(_UNAVAILABLE) from None
@@ -161,6 +163,8 @@ class FirecrawlReader:
             delay: float | None
             try:
                 status, retry_after, body = self._post(url, deadline)
+            except _TooLargeError:
+                raise NoPageError(_TOO_LARGE, None) from None  # trying again would cost a credit and change nothing
             except (httpx.ConnectError, httpx.ConnectTimeout) as error:
                 logger.warning("firecrawl_request_failed", extra={"error_type": type(error).__name__})
                 delay = self._backoff(attempt)  # nothing was sent
@@ -205,7 +209,9 @@ class FirecrawlReader:
             body = bytearray()
             for piece in response.iter_raw():
                 body += piece
-                if len(body) > MAX_ANSWER_BYTES or time.monotonic() > deadline:
+                if len(body) > MAX_ANSWER_BYTES:
+                    raise _TooLargeError
+                if time.monotonic() > deadline:
                     raise DependencyUnavailableError(_UNAVAILABLE)
             return response.status_code, response.headers.get("retry-after", ""), bytes(body)
 
@@ -217,6 +223,10 @@ class FirecrawlReader:
         if not (retry_after.isascii() and retry_after.isdigit()):
             return self._backoff(attempt)
         return float(retry_after) if float(retry_after) <= _MAX_BACKOFF_SECONDS else None
+
+
+class _TooLargeError(Exception):
+    """An answer of Firecrawl above ``MAX_ANSWER_BYTES``."""
 
 
 def _json(body: bytes) -> dict[str, Any]:
