@@ -10,7 +10,7 @@ Each integration has a mode in `.env`:
 
 - `mock`: no network.
 - `sandbox`: provider test mode or a non-production project.
-- `live`: production only.
+- `live`: production only. Production takes `live` or `disabled`: it refuses `mock` and `sandbox`.
 - `disabled`: off. No provider is called.
 
 | Variable | local, test | preview | production |
@@ -401,7 +401,7 @@ Transactional email. API: `apps/api/app/modules/email` (the `EmailSender` port, 
 
 | Variable | Apps | Notes |
 |---|---|---|
-| `EMAIL_MODE` | api | `mock` (the default: emails are kept in memory and never leave the process), `sandbox`, `live` (production only), `disabled` (every send answers `503 NOT_CONFIGURED`) |
+| `EMAIL_MODE` | api | `mock` (the default: emails are kept in memory and never leave the process), `sandbox`, `live` (production only; production refuses `mock` and `sandbox`), `disabled` (every send answers `503 NOT_CONFIGURED`) |
 | `RESEND_API_KEY` | api | `re_...`; one key per environment |
 | `EMAIL_FROM` | api | `noreply@example.com` or `Example <noreply@example.com>`, on a domain verified in Resend. Live mode refuses `resend.dev` |
 | `EMAIL_SANDBOX_RECIPIENTS` | api | Sandbox only: addresses or `@domains`, separated by commas, that may receive email besides Resend's test addresses |
@@ -454,7 +454,7 @@ A user's search of the web. API: `apps/api/app/modules/websearch` (the `SearchEn
 
 | Variable | Apps | Notes |
 |---|---|---|
-| `WEBSEARCH_MODE` | api | `mock` (the default: made-up results, no call), `sandbox`, `live` (production only), `disabled` (every search answers `503 NOT_CONFIGURED`) |
+| `WEBSEARCH_MODE` | api | `mock` (the default: made-up results, no call), `sandbox`, `live` (production only; production refuses `mock` and `sandbox`), `disabled` (every search answers `503 NOT_CONFIGURED`) |
 | `WEBSEARCH_PROVIDER` | api | `tavily` (the default), `brave` or `exa` |
 | `WEBSEARCH_API_KEY` | api | Required with `sandbox` and `live`. Set a spending limit at the provider |
 | `WEBSEARCH_TIMEOUT_SECONDS`, `WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE`, `WEBSEARCH_SEARCHES_GLOBAL_PER_DAY`, `WEBSEARCH_MAX_CONCURRENT_SEARCHES` | api | Limits, in [`.env.example`](../.env.example) |
@@ -477,7 +477,7 @@ A page a user names, as Markdown (`POST /api/v1/scrape`), or the pages of its si
 
 | Variable | Apps | Notes |
 |---|---|---|
-| `SCRAPE_MODE` | api | `mock` (the default: a few made-up pages, nothing is requested), `sandbox`, `live` (production only), `disabled` (every read answers `503 NOT_CONFIGURED`) |
+| `SCRAPE_MODE` | api | `mock` (the default: a few made-up pages, nothing is requested), `sandbox`, `live` (production only; production refuses `mock` and `sandbox`), `disabled` (every read answers `503 NOT_CONFIGURED`) |
 | `SCRAPE_PROVIDER` | api | `direct` (the default, the API's own fetcher, no account) or `firecrawl` (pages that draw themselves with JavaScript) |
 | `SCRAPE_API_KEY` | api | Firecrawl's key; set a spending limit there |
 | `SCRAPE_USER_AGENT` | api | What sites see and what their `robots.txt` rules are matched by |
@@ -507,7 +507,7 @@ Uploads and downloads of a user's files. API: `apps/api/app/modules/files` (the 
 
 | Variable | Apps | Notes |
 |---|---|---|
-| `FILES_MODE` | api, web | `mock` (the default: a folder on this machine), `sandbox`, `live` (production only), `disabled` (uploads and downloads answer `503 NOT_CONFIGURED`; files already read can be listed, read and deleted) |
+| `FILES_MODE` | api, web | `mock` (the default: a folder on this machine), `sandbox`, `live` (production only; production refuses `mock` and `sandbox`), `disabled` (uploads and downloads answer `503 NOT_CONFIGURED`; files already read can be listed, read and deleted) |
 | `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` | api | Required with `sandbox` and `live`. A private bucket; a key for that bucket only where the provider offers one |
 | `FILES_S3_REGION` | api | `auto` is R2's only; AWS needs the bucket's region, Supabase the project's |
 | `NEXT_PUBLIC_FILES_ORIGIN` | web | With `sandbox` and `live`: the store's origin, for `connect-src`. Baked at build time |

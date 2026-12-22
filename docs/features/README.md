@@ -49,11 +49,38 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    Add `--json` to any of them to get data. Together they give the feature's own files (copy them whole), its regions of shared files (merge them), its settings, dependencies, JSON entries and migrations, its entry in the manifest, and the packs it needs, which come first. Then regenerate the lockfiles and the contract (`pnpm install`, `pnpm api:lock`, `pnpm contracts`) and run `pnpm verify`: the tests came along with the feature.
 
-3. **Any other codebase.** Read the feature's guide in this folder. Its section *Take it elsewhere* names the files that are plain Python or TypeScript, what they expect around them, and what to put in its place. Copy the tests with the code: they are where the edge cases are written down.
+3. **Any other codebase.** Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import. From a clone of this repository, copy a block's Python files into the folder of your API (the one that holds `app/`):
+
+   ```bash
+   awk '/^```take$/{on=1;next} /^```$/{on=0} on && sub(/^  apps\/api\//,"")' <clone>/docs/features/<name>.md |
+     rsync -a --ignore-existing --files-from=- <clone>/apps/api/ <your-api>/
+   ```
+
+   For web files, the same with `apps\/web\/` and the folder of your web app. A file you already have at one of these paths is left as it is: compare it with ours, since the copied code imports names from ours. An `__init__.py` of yours stays yours. Where a block says `needs:`, copy that guide's block first. Then install the packages, write what the tables name, and run `pytest tests/unit`.
+
+   Two things come with the copy:
+
+   - **The licence.** The code is under the Apache License 2.0 ([LICENSE](../../LICENSE)). Keep that text with your copy, keep the notices in the files, and say in a file you changed that you changed it.
+   - **The package's name.** Every file imports `app.…`. If your project has a package `app` with a `kernel` or a `modules` of its own, copy into an empty folder instead, give the package another name there, and move it into your project: `mv app toolkit && perl -pi -e 's/\bapp\.(kernel|modules)\b/toolkit.$1/g' $(grep -rlE 'app\.(kernel|modules)' . --include='*.py')`. The database's schema is also called `app`, and keeps its name.
 
 Whichever way you take, keep what makes the feature safe: its limits, its row-level security, its checks of what comes from outside. The guide's *Edge cases handled* lists them, each with its test.
 
 ## Write a guide
 
-A new feature's guide is `docs/features/<pack>.md`, written for a coding agent that has never seen this repository, with these sections: **What it does**; **Use it** (settings, HTTP, from another module, in the UI); **Take it elsewhere**; **How it works**; **Edge cases handled**, each with its test; **Extend it**; **Limits and cost**; **What it does not do**; **Evidence**. The pack owns the file, and adds its row to the table above. How to make the pack: [Keeping the packs honest](../architecture.md#keeping-the-packs-honest).
+A new feature's guide is `docs/features/<pack>.md`, written for a coding agent that has never seen this repository, with these sections: **What it does**; **Use it** (settings, HTTP, from another module, in the UI); **Take it elsewhere**; **How it works**; **Edge cases handled**, each with its test; **Extend it**; **Limits and cost**; **What it does not do**; **Evidence**. The pack owns the file, and adds its row to the table above. **Take it elsewhere** has one block marked `take`, with the headings `needs`, `files`, `tests`, `packages`, `web files`, `web tests` and `web packages`; `apps/api/tests/unit/test_feature_guides.py` says what it holds them to. How to make the pack: [Keeping the packs honest](../architecture.md#keeping-the-packs-honest).
 <!-- pack:template:end -->
+
+## What the template does around every feature
+
+A feature's files rely on a few things that sit around them. An app made from this template has them; in any other codebase, add the ones it lacks. A guide says where its feature differs.
+
+| What | Where it is here | In an app that lacks it |
+|---|---|---|
+| A request body is at most 1 MB (`MAX_REQUEST_BODY_BYTES`) | `kernel/http/middleware.py` | Set a limit in your server or proxy. A field's own bound is checked only after the whole body is in memory |
+| A request body refuses unknown fields and NUL characters, and loses the spaces around its text | `StrictInput` (`kernel/strict_input.py`), the base of the request models | Copy that file: it needs pydantic alone |
+| Slow work runs on threads of each feature's own, and past their number the caller gets `429` | `OwnThreads` (`kernel/http/own_threads.py`) | Copy that file (with `kernel/errors.py`; it needs `anyio`). Without it a slow provider takes every request thread |
+| `httpx` and `httpcore` write warnings only | `configure_logging` (`kernel/infrastructure/observability.py`) | `logging.getLogger(name).setLevel(logging.WARNING)` for both. Below that they write the address or the host of each request, which can be one a person typed |
+| A provider's `mock` and `sandbox` modes are refused in production, and `live` outside it | `mode_problems` (`kernel/infrastructure/config.py`) | Refuse to start. A mock in production answers real people with made-up data |
+| No secret of the server is in the browser's bundle | Only `NEXT_PUBLIC_*` variables are built into it; `scripts/check-bundle-secrets.mjs` searches the bundle for the values of the others | Give no secret a name that starts with `NEXT_PUBLIC_`, and read it in server code only |
+| A user's writes are bounded per minute | `kernel.limit_writes(auth)` on a router (`WRITES_PER_USER_PER_MINUTE`) | Limit `POST`, `PUT`, `PATCH` and `DELETE` per user |
+| Every query names its owner, and the database enforces that too | A `TenantContext` in every call; row-level security, forced, on every table of a user or an organization | Keep both the owner in the `WHERE` and the policy: the policy is what holds when a query forgets |
