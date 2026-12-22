@@ -46,6 +46,7 @@ FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 MODULE_NAME = re.compile(r"app(\.\w+)+")
 # What a list must hold, or its guide name: every Python file of a pack's application and tests, and its web tests.
 TEST_OR_MODULE = re.compile(r"apps/api/(app|tests)/.*\.py|apps/web/.*\.(test|testing)\.tsx?")
+UNIT_TEST = re.compile(r"(?:apps/api/)?(?:tests/)?unit/(test_\w+\.py)")
 PACK_MARKER = re.compile(r"\s*<!-- pack:[a-z0-9-]+ -->\s*$")
 
 
@@ -117,19 +118,27 @@ def check(root: Path, guide: str, without: dict[str, str]) -> list[str]:
 
 
 def unlisted(root: Path, guide: str, owned: Iterable[str]) -> list[str]:
-    """The files of the guide's pack that are neither in its list, nor in a list it needs, nor named by file (or by a
-    pattern) under Take it elsewhere, where what stays behind is told."""
+    """The files of the guide's pack, and the unit tests its edge cases name, that are neither in its list, nor in a
+    list it needs, nor named by file (or by a pattern) under Take it elsewhere, where what stays behind is told."""
     own = parse(block_of(root, guide) or "")
     brought, _ = needed(root, own["needs"], {guide})
     listed = {path for heading in FOLDERS for path in own[heading] + brought[heading]}
-    section = SECTION.search((root / GUIDES / guide).read_text(encoding="utf-8"))
+    page = (root / GUIDES / guide).read_text(encoding="utf-8")
+    section = SECTION.search(page)
     spans = CODE_SPAN.findall(FENCE.sub("", section[0])) if section else []
     named = [span for span in spans if span.endswith((".py", ".ts", ".tsx"))]
-    said = "is of the pack, and the guide neither lists it nor names it under Take it elsewhere"
-    return [
-        f"{path} {said}"
-        for path in sorted(owned)
-        if TEST_OR_MODULE.fullmatch(path) and path not in listed and not any(fnmatch(path, f"*/{n}") for n in named)
+    cases = EDGE_CASES.search(page)
+    mentioned = CODE_SPAN.findall(FENCE.sub("", cases[0])) if cases else []
+    units = {f"apps/api/tests/unit/{found[1]}" for span in mentioned if (found := UNIT_TEST.match(span))}
+
+    def left_out(path: str) -> bool:
+        return path not in listed and not any(fnmatch(path, f"*/{name}") for name in named)
+
+    mine = [path for path in sorted(owned) if TEST_OR_MODULE.fullmatch(path) and left_out(path)]
+    others = [path for path in sorted(units) if path not in mine and left_out(path)]
+    unnamed = "neither lists it nor names it under Take it elsewhere"
+    return [f"{path} is of the pack, and the guide {unnamed}" for path in mine] + [
+        f"{path} is a test of an edge case, and the guide {unnamed}" for path in others
     ]
 
 
@@ -399,6 +408,7 @@ def web_problems(root: Path, own: Entries, brought: Entries, listed: set[str]) -
 # -- What the tables say to write -------------------------------------------------------------------------------------
 
 SECTION = re.compile(r"^## Take it elsewhere\n.*?(?=^## |\Z)", re.M | re.S)
+EDGE_CASES = re.compile(r"^## Edge cases handled\n.*?(?=^## |\Z)", re.M | re.S)
 FENCE = re.compile(r"^ *```.*?^ *```$", re.M | re.S)
 CODE_SPAN = re.compile(r"`([^`\n]+)`")
 

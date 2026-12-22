@@ -586,6 +586,18 @@ def test_a_module_named_in_a_string_is_needed_as_an_imported_one_is(tmp_path: Pa
     ]
 
 
+def test_a_unit_test_of_an_edge_case_that_the_list_leaves_out(tmp_path: Path) -> None:
+    """A test of a file of the core, which no pack owns: dropped from a list, an edge case still names it."""
+    block = listed("tests", "apps/api/tests/unit/test_kept.py")
+    section = (
+        f"## Take it elsewhere\n\n```take\n{block}```\n\n| `tests/unit/test_stays.py` | yours |\n\n"
+        "## Edge cases handled\n\n`unit/test_kept.py`, `unit/test_stays.py`: `test_x`; `unit/test_dropped.py`: `test_y`.\n"
+    )
+    root = tree(tmp_path, "", {"docs/features/pack.md": f"# A pack\n\n{section}"})
+    said = "is a test of an edge case, and the guide neither lists it nor names it under Take it elsewhere"
+    assert unlisted(root, "pack.md", []) == [f"apps/api/tests/unit/test_dropped.py {said}"]
+
+
 def test_a_module_or_a_test_of_the_pack_that_the_guide_leaves_out(tmp_path: Path) -> None:
     owned = [
         "apps/api/app/modules/pack/listed.py",
