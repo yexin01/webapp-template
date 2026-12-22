@@ -13,6 +13,7 @@ from app.modules.identity.domain import ExternalMembership
 from app.modules.outgoing_webhooks.domain import WEBHOOK_MANAGE
 from app.modules.outgoing_webhooks.tools import WebhookEndpointArguments
 from tests.conftest import Harness, superuser_query
+from tests.model_tool_rules import assert_never_repeats_arguments
 
 pytestmark = pytest.mark.db
 
@@ -80,3 +81,11 @@ def test_it_only_reads_and_what_it_reads_is_declared_untrusted(harness: Harness)
     # An address is written by whoever registered it: a host name can carry words meant for the model.
     assert tool.untrusted
     assert model_tool_problems([tool]) == []
+
+
+def test_what_it_returns_repeats_no_argument(harness: Harness) -> None:
+    """AST-05: what a result contains may be opened, so an argument never comes back. The tool takes none, and this
+    holds for one it is given later."""
+    register(harness, "user_alice", URL)
+
+    assert_never_repeats_arguments(the_tool(harness), harness.context("user_alice"))
