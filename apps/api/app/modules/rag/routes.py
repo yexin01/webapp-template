@@ -30,7 +30,7 @@ from app.modules.rag.domain import (
     MAX_QUERY_CHARACTERS,
     MAX_TEXT_CHARACTERS,
     MAX_TITLE_LENGTH,
-    MAX_URL_LENGTH,
+    MAX_URL_LENGTH,  # pack:scrape
     Answer,
     Document,
     DocumentCode,

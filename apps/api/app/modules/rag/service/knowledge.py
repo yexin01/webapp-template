@@ -38,7 +38,7 @@ from app.modules.rag.domain import (
     MAX_PASSAGES,
     MAX_TEXT_CHARACTERS,
     MAX_TITLE_LENGTH,
-    MAX_URL_LENGTH,
+    MAX_URL_LENGTH,  # pack:scrape
     NOTHING_FOUND,
     Answer,
     Capabilities,
