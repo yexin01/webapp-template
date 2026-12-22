@@ -117,8 +117,11 @@ class WebhookService:
         request_id: str | None,
     ) -> Endpoint:
         def apply(t: Tx[WebhookRepository]) -> tuple[UUID, Endpoint]:
-            address, chosen = self._address(url), chosen_events(events, self._names)
+            address = self._address(url)
             endpoint = self._found(t.repo.endpoint(ctx, endpoint_id, for_update=True))
+            # An event it already has may stay, though this server no longer offers it: a module that left the
+            # application must not keep its endpoints from being turned off.
+            chosen = chosen_events(events, self._names.union(endpoint.events))
             reason, since = endpoint.disabled_reason, endpoint.disabled_at
             if enabled:
                 reason, since = None, None

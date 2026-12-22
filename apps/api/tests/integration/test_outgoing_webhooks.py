@@ -286,6 +286,26 @@ def test_events_must_be_offered_and_chosen(harness: Harness, receiver: Receiver)
     assert endpoint["events"] == [CREATED]
 
 
+def test_an_endpoint_keeps_an_event_that_is_no_longer_offered(harness: Harness, receiver: Receiver) -> None:
+    # A module that offered it has left the application. Its endpoints can still be changed and turned off and on.
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    superuser_query(harness.database_url, "UPDATE app.webhook_endpoints SET events = ARRAY['gone.event']")
+
+    def change(events: list[str], enabled: bool) -> tuple[int, Any]:
+        body = {"url": receiver.url, "events": events, "enabled": enabled}
+        response = harness.client.post(f"{PERSONAL}/{endpoint}", json=body, headers=alice)
+        return response.status_code, response.json()
+
+    assert change(["gone.event"], False)[0] == 200
+    status, saved = change(["gone.event", CREATED], True)
+    assert (status, saved["events"]) == (200, ["gone.event", CREATED])
+    # Kept, not offered: once left out it cannot be chosen again, and no other such name was ever to be chosen.
+    assert change(["gone.event", "user.deleted"], True)[0] == 400
+    assert change([CREATED], True)[0] == 200
+    assert change(["gone.event"], True)[0] == 400
+
+
 def test_endpoints_per_owner_are_bounded(harness: Harness, receiver: Receiver) -> None:
     alice, _ = world(harness)
     for _ in range(10):

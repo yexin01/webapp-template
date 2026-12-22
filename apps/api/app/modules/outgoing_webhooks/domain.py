@@ -217,7 +217,7 @@ def endpoint_url(url: str) -> str:
 
 
 def chosen_events(names: Sequence[str], offered: Collection[str]) -> tuple[str, ...]:
-    """The events an endpoint subscribes to: at least one, each once, and only offered ones (HOOK-02)."""
+    """The events an endpoint subscribes to: at least one, each once, and only of ``offered`` (HOOK-02)."""
     chosen = tuple(sorted(set(names)))
     if not chosen:
         raise InvalidRequestError("Choose at least one event.")
