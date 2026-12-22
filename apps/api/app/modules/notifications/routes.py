@@ -31,6 +31,8 @@ class Notification(BaseModel):
     body: str
     # A path of this application, or null.
     link: str | None
+    # The organization it is about (its ID, as in the /orgs/{org_id} paths), or null when it is about you alone.
+    org_id: str | None
     created_at: datetime
     read_at: datetime | None
 
@@ -42,6 +44,7 @@ class Notification(BaseModel):
             title=record.title,
             body=record.body,
             link=record.link,
+            org_id=record.org_id,
             created_at=record.created_at,
             read_at=record.read_at,
         )

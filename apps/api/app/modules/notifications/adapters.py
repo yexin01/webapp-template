@@ -19,7 +19,11 @@ from app.kernel.notices import Notice
 from app.kernel.pagination import PageCursor
 from app.modules.notifications.domain import Notification
 
-_COLUMNS = "id, kind, title, body, link, created_at, read_at"
+# The organization by its Clerk ID, which is how a session and the /orgs/{org_id} paths name one. Row-level security
+# lets a request read the organizations it is a member of, and no notification of another is visible to it.
+_COLUMNS = """id, kind, title, body, link, created_at, read_at, (
+    SELECT organization.clerk_org_id FROM app.organizations organization
+    WHERE organization.id = notifications.org_id) AS clerk_org_id"""
 # The user's own, and of an organization only while they are its member (NTF-01).
 _VISIBLE = """user_id = %(user)s AND (org_id IS NULL OR org_id IN (
     SELECT membership.org_id FROM app.organization_memberships membership WHERE membership.user_id = %(user)s))"""
@@ -138,5 +142,12 @@ class PgNotificationRepository:
 
 def _notification(row: dict[str, Any]) -> Notification:
     return Notification(
-        row["id"], row["kind"], row["title"], row["body"], row["link"], row["created_at"], row["read_at"]
+        row["id"],
+        row["kind"],
+        row["title"],
+        row["body"],
+        row["link"],
+        row["clerk_org_id"],
+        row["created_at"],
+        row["read_at"],
     )

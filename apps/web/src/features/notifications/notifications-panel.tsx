@@ -29,6 +29,12 @@ const named = (page: Answer): Page => ({
 const isGone = (error: unknown) => error instanceof ApiError && error.code === "NOT_FOUND";
 const signatureOf = ({ unread, more_unread, newest }: Unread) => `${unread} ${more_unread} ${newest}`;
 
+/** Said of one about another workspace than the active one, since its link opens in the active one. */
+function workspaceOf({ org_id: about }: Item, active: string | null): string | undefined {
+  if (about === active) return undefined;
+  return about === null ? "In your personal workspace" : "In another workspace";
+}
+
 /**
  * The signed-in user's notifications, the organizations' among them, and the kinds they want. Its list changes while
  * it is open: what the bell learns (another tab, or something that arrived) is read again and merged into what is
@@ -52,26 +58,33 @@ export function NotificationsPanel() {
 
 function NotificationList({ user }: { user: string }) {
   const api = useApi();
+  const { orgId } = useAuth();
+  const rows = useRef(new Map<string, HTMLLIElement>());
   const list = usePagedList("notifications", {
     fetchFirst: async (signal) => named(await api.listNotifications(null, { signal })),
     fetchNext: async (cursor, signal) => named(await api.listNotifications(cursor, { signal })),
   });
   // Nothing is deleted here: the hook loads more, keeps one failure, and announces results.
-  const panel = useListPanel(list, () => Promise.resolve());
+  const panel = useListPanel(
+    list,
+    () => Promise.resolve(),
+    (id) => rows.current.get(id),
+  );
   const { headingRef, loadMoreRef, failureRef } = panel;
   // Read since the list loaded them: here, or elsewhere.
   const [readSince, setReadSince] = useState<ReadonlySet<string>>(new Set());
   const count = useUnread(user);
-  // The first page taken in, and what the count was when this list last agreed with it.
+  // Arrivals announced so far: the same words are put in a new element, and read again.
+  const [arrivals, setArrivals] = useState(0);
+  // The first page taken in, and what the count said when a read last brought this list up to it.
   const adopted = useRef<Page>(undefined);
   const known = useRef("");
-  const rows = useRef(new Map<string, HTMLLIElement>());
 
   const markRead = (ids: string[]) => setReadSince((before) => new Set([...before, ...ids]));
-  const agree = (answer: Parameters<typeof publishUnread>[1]) => {
+  // Only a read says what the list holds. A mark's answer is a count without rows, so it is published and no more.
+  const agree = useEffectEvent((answer: Parameters<typeof publishUnread>[1]) => {
     known.current = signatureOf(publishUnread(user, answer));
-  };
-  const agreeInEffect = useEffectEvent(agree);
+  });
 
   const { first, items } = list;
   const isRead = (n: Item) => n.read_at !== null || readSince.has(n.id);
@@ -92,6 +105,7 @@ function NotificationList({ user }: { user: string }) {
     const nothingLeft = fresh.unread === 0 && !fresh.more_unread;
     markRead(nothingLeft ? [...shown] : fresh.items.filter((n) => n.read_at !== null).map((n) => n.id));
     if (arrived.length > 0) {
+      setArrivals((before) => before + 1);
       panel.announce(arrived.length === 1 ? "1 new notification." : `${arrived.length} new notifications.`);
     }
   });
@@ -100,7 +114,7 @@ function NotificationList({ user }: { user: string }) {
     api.listNotifications(null, { signal }).then(
       (answer) => {
         if (signal.aborted) return;
-        agreeInEffect(answer);
+        agree(answer);
         catchUp(named(answer));
       },
       // The list stays as it is; the bell's next change asks again.
@@ -108,19 +122,19 @@ function NotificationList({ user }: { user: string }) {
     );
   });
 
-  const signature = count ? signatureOf(count) : "";
+  // Each answer of the bell and of a mark is a new `count`, so a read that failed is tried again at the next one.
   useEffect(() => {
     if (!first.data) return;
     if (adopted.current !== first.data) {
       adopted.current = first.data;
-      agreeInEffect(first.data);
+      agree(first.data);
       return;
     }
-    if (signature === known.current) return;
+    if (!count || signatureOf(count) === known.current) return;
     const read = new AbortController();
     readAgain(read.signal);
     return () => read.abort();
-  }, [signature, first.data]);
+  }, [count, first.data]);
 
   const markAll = useAction((upTo: string) => api.markAllNotificationsRead(upTo));
   const markOne = useAction((id: string) => api.markNotificationRead(id));
@@ -133,13 +147,15 @@ function NotificationList({ user }: { user: string }) {
     const result = await markAll.run(newest.id);
     if (!result) return;
     if (!result.ok) {
-      // Gone meanwhile: the list is out of date, so it is read again.
-      if (isGone(result.error)) list.restart();
-      else panel.fail(result.error);
+      if (!isGone(result.error)) return panel.fail(result.error);
+      // Gone meanwhile: the list is out of date, so it is read again. The button goes while it loads.
+      headingRef.current?.focus();
+      list.restart();
+      panel.announce("That list was out of date, so it has been loaded again.");
       return;
     }
     markRead(onScreen);
-    agree(result.value);
+    publishUnread(user, result.value);
     panel.announce("All notifications are marked as read.");
     // The button is disabled once nothing is unread, so the heading takes the keyboard.
     if (result.value.unread === 0) headingRef.current?.focus();
@@ -153,7 +169,7 @@ function NotificationList({ user }: { user: string }) {
     api.markNotificationRead(n.id).then(
       (answer) => {
         markRead([n.id]);
-        agree(answer);
+        publishUnread(user, answer);
       },
       // It stays unread, and can be marked from the list.
       () => undefined,
@@ -172,7 +188,7 @@ function NotificationList({ user }: { user: string }) {
       return;
     }
     markRead([n.id]);
-    agree(result.value);
+    publishUnread(user, result.value);
     panel.announce("Marked as read.");
     // Its button is gone, so the row takes the keyboard.
     rows.current.get(n.id)?.focus();
@@ -197,7 +213,7 @@ function NotificationList({ user }: { user: string }) {
       </div>
       {/* Stays mounted, so each result is read. */}
       <p className="visually-hidden" role="status" aria-live="polite">
-        {panel.announcement}
+        <span key={arrivals}>{panel.announcement}</span>
       </p>
       {panel.failure && (
         <div ref={failureRef}>
@@ -226,6 +242,7 @@ function NotificationList({ user }: { user: string }) {
               }}
               notification={n}
               read={isRead(n)}
+              workspace={workspaceOf(n, orgId ?? null)}
               busy={markOne.pending}
               onMarkRead={() => void onMarkOne(n)}
               onFollow={() => onFollow(n)}

@@ -182,6 +182,16 @@ def test_a_notice_about_an_organization_reaches_members_only_and_is_shown_while_
     assert (found["items"], found["unread"]) == ([], 0)
 
 
+def test_a_notification_names_the_organization_it_is_about(app: Harness) -> None:
+    """NTF-01: by its Clerk ID, as the /orgs/{org_id} paths do, so that the page can say which workspace it is about."""
+    app.directory.set("user_a", [ExternalMembership("org_acme", Role.MEMBER)])
+    send(app, title="about me")
+    app.clock.advance(seconds=1)
+    send(app, title="about acme", org_id=app.context("user_a", "org_acme").org_id)
+
+    assert [(i["title"], i["org_id"]) for i in listed(app)["items"]] == [("about acme", "org_acme"), ("about me", None)]
+
+
 def test_no_log_line_holds_what_a_notice_says(app: Harness, caplog: pytest.LogCaptureFixture) -> None:
     """NTF-06."""
     with caplog.at_level(logging.DEBUG):

@@ -443,6 +443,17 @@
             ],
             "title": "Link"
           },
+          "org_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Org Id"
+          },
           "read_at": {
             "anyOf": [
               {
@@ -466,6 +477,7 @@
           "title",
           "body",
           "link",
+          "org_id",
           "created_at",
           "read_at"
         ],

@@ -716,6 +716,8 @@ export interface components {
             kind: string;
             /** Link */
             link: string | null;
+            /** Org Id */
+            org_id: string | null;
             /** Read At */
             read_at: string | null;
             /** Title */

@@ -15,9 +15,11 @@ const api = vi.hoisted(() => ({
   setNotificationPreference: vi.fn(),
 }));
 vi.mock("@/lib/api/use-api", () => ({ useApi: () => api }));
+/** The workspace the user is acting in: null is their personal one. */
+const active = vi.hoisted(() => ({ orgId: null as string | null }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/notifications" }));
 vi.mock("@clerk/nextjs", () => ({
-  useAuth: () => ({ isLoaded: true, userId: "user_1" }),
+  useAuth: () => ({ isLoaded: true, userId: "user_1", orgId: active.orgId }),
   useClerk: () => ({ status: "ready" }),
 }));
 
@@ -30,6 +32,7 @@ function item(id: string, title: string, patch: Partial<Item> = {}): Item {
     title,
     body: "",
     link: null,
+    org_id: null,
     created_at: "2026-12-01T10:00:00Z",
     read_at: null,
     ...patch,
@@ -51,6 +54,7 @@ const preference = (kind: string, label: string, enabled = true) => ({ kind, lab
 
 beforeEach(() => {
   forgetUnread();
+  active.orgId = null;
   api.listNotifications
     .mockReset()
     .mockResolvedValue(
@@ -147,11 +151,52 @@ describe("notifications list", () => {
     expect(api.listNotifications).toHaveBeenLastCalledWith("c2", signal);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
+
+  it("moves the keyboard to the first new row when the last page is loaded", async () => {
+    api.listNotifications
+      .mockResolvedValueOnce(listing([item("n3", "Third")], 3, "c3"))
+      .mockResolvedValueOnce(listing([item("n2", "Second"), item("n1", "First")], 3));
+    await show();
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByText("First");
+    await waitFor(() => expect(document.activeElement).toBe(row("Second")));
+  });
+
+  // Its link opens in the active workspace, so the row says when it is about another one.
+  it.each([
+    {
+      where: "their personal workspace",
+      orgId: null,
+      said: ["", "In another workspace", "In another workspace"],
+    },
+    {
+      where: "an organization",
+      orgId: "org_acme",
+      said: ["In your personal workspace", "", "In another workspace"],
+    },
+  ])("says which workspace one is about, to a reader in $where", async ({ orgId, said }) => {
+    active.orgId = orgId;
+    api.listNotifications.mockResolvedValue(
+      listing([
+        item("n3", "Mine"),
+        item("n2", "Acme's", { org_id: "org_acme" }),
+        item("n1", "Globex's", { org_id: "org_globex" }),
+      ]),
+    );
+    await show();
+    const about = (title: string) => within(row(title)).queryByText(/^In .* workspace$/)?.textContent ?? "";
+    expect(["Mine", "Acme's", "Globex's"].map(about)).toEqual(said);
+  });
 });
 
 describe("marking as read", () => {
   it("marks all up to the newest one on screen, and says so", async () => {
     await show();
+    // What the list holds once the server has marked them: it is read again after the mark.
+    const readNow = { read_at: "2026-12-02T00:00:00Z" };
+    api.listNotifications.mockResolvedValue(
+      listing([item("n2", "Second", readNow), item("n1", "First", readNow)]),
+    );
     await userEvent.click(markAll());
     expect(api.markAllNotificationsRead).toHaveBeenCalledWith("n2");
     await waitFor(() => expect(isUnread("Second")).toBe(false));
@@ -173,6 +218,16 @@ describe("marking as read", () => {
     await userEvent.click(markAll());
     expect(await screen.findByRole("alert")).toHaveTextContent("The service is down.");
     expect(isUnread("Second")).toBe(true);
+  });
+
+  it("loads the list again when it was out of date, says so, and keeps the keyboard", async () => {
+    api.markAllNotificationsRead.mockRejectedValue(gone);
+    await show();
+    api.listNotifications.mockResolvedValue(listing([item("n5", "Fifth")]));
+    await userEvent.click(markAll());
+    expect(await screen.findByText("Fifth")).toBeInTheDocument();
+    expect(announced()).toContain("That list was out of date, so it has been loaded again.");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Your notifications" }));
   });
 
   it("marks one, and keeps the keyboard on it", async () => {
@@ -248,6 +303,53 @@ describe("a list that is open while things change", () => {
     await waitFor(() => expect(isUnread("Second")).toBe(false));
     expect(markAll()).toBeDisabled();
     expect(screen.queryByRole("button", { name: /^Mark as read/ })).toBeNull();
+  });
+
+  const withThird = listing([item("n3", "Third"), item("n2", "Second")], 1);
+
+  // The mark's answer holds a count, not the list: it must not stand for the read that is still under way.
+  it.each([{ button: "Mark all as read" }, { button: "Mark as read Second" }])(
+    'shows what the bell announced when "$button" is answered before the list is read',
+    async ({ button }) => {
+      api.markAllNotificationsRead.mockResolvedValue({ unread: 1, more_unread: false });
+      api.markNotificationRead.mockResolvedValue({ unread: 1, more_unread: false });
+      await show();
+      // The read the arrival asks for is never answered; the one after it is.
+      api.listNotifications.mockReturnValueOnce(new Promise(() => undefined)).mockResolvedValue(withThird);
+      await bellLearns(2, "n3");
+
+      await userEvent.click(screen.getByRole("button", { name: button }));
+
+      expect(await screen.findByText("Third")).toBeInTheDocument();
+      expect(isUnread("Third")).toBe(true);
+    },
+  );
+
+  it("reads again at the bell's next answer when a read failed", async () => {
+    await show();
+    api.listNotifications.mockRejectedValueOnce(down).mockResolvedValue(withThird);
+    await bellLearns(2, "n3");
+    expect(screen.queryByText("Third")).toBeNull();
+
+    await bellLearns(2, "n3");
+
+    expect(await screen.findByText("Third")).toBeInTheDocument();
+  });
+
+  it("announces a second arrival in the same words again", async () => {
+    await show();
+    api.listNotifications.mockResolvedValueOnce(withThird);
+    await bellLearns(2, "n3");
+    const first = await screen.findByText("1 new notification.");
+
+    api.listNotifications.mockResolvedValueOnce(
+      listing([item("n4", "Fourth"), item("n3", "Third"), item("n2", "Second")], 3),
+    );
+    await bellLearns(3, "n4");
+
+    await screen.findByText("Fourth");
+    // A live region says what is added to it: the same text in the same element would be silent.
+    expect(screen.getByText("1 new notification.")).not.toBe(first);
   });
 
   it("asks for nothing while the bell learns nothing new", async () => {

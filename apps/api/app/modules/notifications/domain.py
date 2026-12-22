@@ -24,6 +24,8 @@ class Notification:
     title: str
     body: str
     link: str | None
+    # The organization it is about, by its Clerk ID; None when it is about the user alone.
+    org_id: str | None
     created_at: datetime
     read_at: datetime | None
 

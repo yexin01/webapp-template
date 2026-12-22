@@ -24,6 +24,7 @@ export function NotificationRow({
   ref,
   notification,
   read,
+  workspace,
   busy,
   onMarkRead,
   onFollow,
@@ -31,6 +32,8 @@ export function NotificationRow({
   ref: Ref<HTMLLIElement>;
   notification: Schemas["Notification"];
   read: boolean;
+  /** What to say when it is about another workspace than the active one. */
+  workspace: string | undefined;
   /** While another is being marked: one at a time. */
   busy: boolean;
   onMarkRead: () => void;
@@ -55,6 +58,12 @@ export function NotificationRow({
         {body && <p className={styles.body}>{body}</p>}
         <p className={`muted ${styles.when}`}>
           <time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>
+          {workspace && (
+            <>
+              {" · "}
+              <span>{workspace}</span>
+            </>
+          )}
         </p>
       </div>
       {!read && (
