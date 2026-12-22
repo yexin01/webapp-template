@@ -57,7 +57,7 @@ export function UploadArea({
   uploads,
   canCreate,
 }: {
-  queue: Pick<UploadQueue, "add" | "cancel" | "retry">;
+  queue: Pick<UploadQueue, "add" | "cancel" | "retry" | "retryAll">;
   uploads: readonly Upload[];
   /** The API's decision (`can.create`); the uploads already on screen stay either way. */
   canCreate: boolean;
@@ -75,6 +75,9 @@ export function UploadArea({
   const latest = useRef(uploads);
   const focusAfterRender = useFocusAfterRender();
   const active = notFailed(uploads).length > 0;
+  const retryable = uploads.filter((upload) => upload.retryable);
+  // What was said last is not said again when an upload starts over.
+  if (!active && spoken) setSpoken("");
 
   useEffect(() => {
     latest.current = uploads;
@@ -164,6 +167,14 @@ export function UploadArea({
     if (origin) focusAfterRender(() => rows.current.get(key)?.querySelector("button"), origin);
   }
 
+  function retryAll(button: Element) {
+    const origin = focusIn(button);
+    const first = retryable[0]?.key ?? "";
+    setSpoken(`Uploading ${countOfFiles(queue.retryAll())}.`);
+    // The button goes with the failures: the first of the retried rows takes the keyboard.
+    if (origin) focusAfterRender(() => rows.current.get(first)?.querySelector("button"), origin);
+  }
+
   return (
     <section className="card" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`}>Add files</h2>
@@ -213,9 +224,18 @@ export function UploadArea({
         )}
       </div>
       <p className="visually-hidden" role="status" aria-live="polite">
-        {active ? spoken : ""}
+        {spoken}
       </p>
       {active && <p className="muted">Keep this page open until your uploads finish.</p>}
+      {retryable.length > 1 && (
+        <button
+          type="button"
+          className="button button-small"
+          onClick={(event) => retryAll(event.currentTarget)}
+        >
+          Retry all
+        </button>
+      )}
       {uploads.length > 0 && (
         <ul className="list">
           {uploads.map((upload, index) => {
@@ -230,6 +250,8 @@ export function UploadArea({
                 <span className="muted">{formatBytes(upload.size)}</span>
                 {failed ? (
                   <p className={`field-error ${styles.failure}`} role="alert">
+                    {/* The message is read by itself, so it says which file it is about. */}
+                    <span className="visually-hidden">{upload.name}: </span>
                     {uploadProblem(upload.error)}
                   </p>
                 ) : (
@@ -239,7 +261,7 @@ export function UploadArea({
                   </span>
                 )}
                 <span className="button-row">
-                  {failed && (
+                  {upload.retryable && (
                     <button
                       id={again}
                       type="button"

@@ -6,7 +6,7 @@ import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
 import { usePagedList } from "@/lib/use-paged-list";
 import { ErrorState, LoadingState } from "@/ui/state-views";
-import { useFocusAfterRender } from "@/ui/use-focus-after-render";
+import { focusIn, useFocusAfterRender } from "@/ui/use-focus-after-render";
 
 import styles from "./files.module.css";
 
@@ -23,16 +23,20 @@ const asPage = ({ items, next_cursor }: Schemas["FileTextPage"]) => ({
 export function FileText({
   orgId,
   file,
+  asked,
   onClose,
 }: {
   orgId: string | null;
   file: Schemas["FileOut"];
+  /** Counts the times this file's text was asked for: each time, the reader is taken to the panel. */
+  asked: number;
   onClose: () => void;
 }) {
   const api = useApi();
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const more = useRef<HTMLButtonElement>(null);
+  const message = useRef<HTMLDivElement>(null);
   const parts = useRef(new Map<string, HTMLElement>());
   const list = usePagedList(`files:text:${orgId ?? "personal"}:${file.id}`, {
     fetchFirst: (signal) => api.fileText(orgId, file.id, null, { signal }).then(asPage),
@@ -42,17 +46,20 @@ export function FileText({
   const [failure, setFailure] = useState<{ error: unknown; startOver: boolean } | null>(null);
   const { first, items, cursor, loadingMore } = list;
 
-  // Opened from a button further up the page: the reader is taken to what it opened.
-  useEffect(() => heading.current?.focus(), []);
+  // Asked for by a button further up the page: the reader is taken to what it opened, also when it was open.
+  useEffect(() => heading.current?.focus(), [asked]);
 
   async function loadMore() {
+    // Load more may hold the focus, or the message's Try again, which goes with its message (FE-09).
+    const origin = focusIn(more.current, message.current);
     setFailure(null);
-    const origin = document.activeElement === more.current ? more.current : null;
     const result = await list.loadMore();
     if (!result) return;
     if (!result.ok) {
       // A cursor the server refused goes with Load more: only the first page gets the rest back.
       setFailure({ error: result.error, startOver: result.cursorRefused });
+      const retry = () => message.current?.querySelector("button") ?? heading.current;
+      if (origin) focusAfterRender(result.cursorRefused ? retry : () => more.current, origin);
       return;
     }
     const next = result.page.items[0];
@@ -91,7 +98,11 @@ export function FileText({
         </div>
       ))}
       {failure && (
-        <ErrorState error={failure.error} onRetry={failure.startOver ? startOver : () => void loadMore()} />
+        <ErrorState
+          ref={message}
+          error={failure.error}
+          onRetry={failure.startOver ? startOver : () => void loadMore()}
+        />
       )}
       {cursor && (
         <button

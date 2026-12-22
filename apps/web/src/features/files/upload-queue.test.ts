@@ -77,6 +77,7 @@ function fakePort() {
       asked.push(`discard ${id}`);
     }),
     done: vi.fn<UploadPort["done"]>(),
+    kept: vi.fn<UploadPort["kept"]>(),
   };
   return { port, asked, declared, sends, answers };
 }
@@ -324,7 +325,7 @@ describe("the upload queue (FILE-02, FILE-03)", () => {
   });
 
   it("removes a failed upload with its row, except one the server may have completed", async () => {
-    const { queue, sends, asked, answers } = setUp();
+    const { queue, sends, asked, answers, port } = setUp();
     queue.add([file("a")]);
     await settle();
     sends[0]?.fail(lost);
@@ -332,6 +333,7 @@ describe("the upload queue (FILE-02, FILE-03)", () => {
     queue.cancel(firstKey(queue));
     await settle();
     expect(asked.at(-1)).toBe("discard file-1");
+    expect(port.kept).not.toHaveBeenCalled();
 
     answers.complete.push(new ApiError(0, "NETWORK_ERROR", "No answer.", null));
     queue.add([file("b")]);
@@ -340,9 +342,63 @@ describe("the upload queue (FILE-02, FILE-03)", () => {
     await settle();
     queue.cancel(firstKey(queue));
     await settle();
-    // The row stays: deleting it would delete the file, if the completion went through.
+    // The row stays: deleting it would delete the file, if the completion went through. The screen is told of it,
+    // so that the file can be seen, and deleted.
     expect(asked.at(-1)).toBe("complete file-2");
     expect(queue.snapshot()).toEqual([]);
+    expect(port.kept.mock.calls.map(([row]) => row.id)).toEqual(["file-2"]);
+  });
+
+  it("tells of the row it leaves when the file is chosen again after its completion failed", async () => {
+    const { queue, sends, asked, answers, port } = setUp();
+    answers.complete.push(new ApiError(0, "NETWORK_ERROR", "No answer.", null));
+    queue.add([file("a")]);
+    await settle();
+    sends[0]?.finish();
+    await settle();
+    queue.add([file("a")]);
+    await settle();
+    expect(port.kept.mock.calls.map(([row]) => row.id)).toEqual(["file-1"]);
+    expect(asked.slice(-2)).toEqual(["declare a", "send file-2"]);
+  });
+
+  it("offers no retry for a declaration refused for what the file is", async () => {
+    const { queue, declared, answers } = setUp();
+    answers.declare.push(
+      new ApiError(400, "INVALID_REQUEST", "Too large.", null),
+      new ApiError(422, "VALIDATION_FAILED", "Out of bounds.", null),
+      new ApiError(409, "CONFLICT", "Not enough space.", null),
+    );
+    queue.add([file("a"), file("b"), file("c")]);
+    await settle();
+    expect(queue.snapshot().map(({ retryable }) => retryable)).toEqual([false, false, true]);
+    queue.retry(firstKey(queue));
+    await settle();
+    expect(statuses(queue)).toEqual(["failed", "failed", "failed"]);
+    expect(declared).toHaveLength(3);
+  });
+
+  it("retries everything that can be tried again, three at once at most, and no more", async () => {
+    const { queue, declared, answers, sends } = setUp();
+    const busy = () => new ApiError(429, "RATE_LIMITED", "Too many.", null);
+    answers.declare.push(
+      new ApiError(400, "INVALID_REQUEST", "Too large.", null),
+      busy(),
+      busy(),
+      busy(),
+      busy(),
+    );
+    queue.add(["a", "b", "c", "d", "e"].map((name) => file(name)));
+    await settle();
+    expect(statuses(queue)).toEqual(["failed", "failed", "failed", "failed", "failed"]);
+
+    expect(queue.retryAll()).toBe(4);
+    await settle();
+    expect(statuses(queue)).toEqual(["failed", "uploading", "uploading", "uploading", "queued"]);
+    expect(sends).toHaveLength(3);
+    // Each under the key of its first declaration: it is the same submission.
+    expect(declared.slice(5).map(({ key }) => key)).toEqual(declared.slice(1, 4).map(({ key }) => key));
+    expect(queue.retryAll()).toBe(0);
   });
 
   it("asks the API for nothing more once stopped, and goes on when resumed", async () => {

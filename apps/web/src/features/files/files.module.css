@@ -23,6 +23,8 @@
 .problems {
   list-style: none;
   margin: 0.75rem 0 0;
+  /* A file's name can be one long word, and these lines hold it (320 px, WCAG 1.4.10). */
+  overflow-wrap: anywhere;
 }
 
 /* The message takes a line of its own below the file it is about. */

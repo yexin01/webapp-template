@@ -5,13 +5,13 @@
  *
  * A retry takes the path that is left: a create that failed is sent again under the same Idempotency-Key; an upload
  * the store took is only completed again; an address that expired, or that the store refused, is given up (its row is
- * deleted) for a new one.
+ * deleted) for a new one. A declaration the API refused for what the file is (its name, type or size) has no retry.
  *
  * Framework-free, so that all of that is tested without a browser. Nothing is retried by itself, and once stopped (the
  * page is left, or the user or tenant changes) it asks the API for nothing more.
  */
 import type { Schemas } from "@/lib/api/client";
-import { hasCode } from "@/lib/api/errors";
+import { ApiError, hasCode } from "@/lib/api/errors";
 
 import { isRefusal, type PutOptions } from "./upload";
 
@@ -31,6 +31,8 @@ export type Upload = Readonly<{
   error: unknown;
   /** The row the API made for it, once there is one. */
   fileId: string | null;
+  /** Failed, and trying again can end otherwise. */
+  retryable: boolean;
 }>;
 
 export type UploadPort = {
@@ -40,6 +42,11 @@ export type UploadPort = {
   /** Deletes the row of an upload that was given up. */
   discard: (id: string) => Promise<unknown>;
   done: (file: Schemas["FileOut"]) => void;
+  /**
+   * An upload was taken off the list and its row stays, as it was declared: its completion failed, so the server may
+   * have the file.
+   */
+  kept: (row: Schemas["FileOut"]) => void;
 };
 
 /** What was not added, by name: the same file again while it is in the list, and empty files. */
@@ -59,6 +66,8 @@ type Entry = {
   taken: boolean;
   /** The address is no good: the row goes, and the file is declared anew. */
   stale: boolean;
+  /** The declaration was refused for what the file is: sent again, it would be refused again. */
+  hopeless: boolean;
   run: AbortController | null;
 };
 
@@ -67,7 +76,10 @@ type Stage = "declare" | "send" | "complete";
 /** Two files are one file here when their name, size and time of change agree: a browser says no more. */
 const identityOf = (file: File) => JSON.stringify([file.name, file.size, file.lastModified]);
 
-const view = ({ key, file, status, sent, error, created }: Entry): Upload => ({
+/** A 400 or a 422 is about the request itself, and a file's name, type and size stay what they are. */
+const refusedForGood = (error: unknown) => error instanceof ApiError && [400, 422].includes(error.status);
+
+const view = ({ key, file, status, sent, error, created, hopeless }: Entry): Upload => ({
   key,
   name: file.name,
   size: file.size,
@@ -75,6 +87,7 @@ const view = ({ key, file, status, sent, error, created }: Entry): Upload => ({
   sent,
   error,
   fileId: created?.file.id ?? null,
+  retryable: status === "failed" && !hopeless,
 });
 
 export class UploadQueue {
@@ -138,6 +151,7 @@ export class UploadQueue {
         created: null,
         taken: false,
         stale: false,
+        hopeless: false,
         run: null,
       });
     }
@@ -148,8 +162,8 @@ export class UploadQueue {
 
   /**
    * Takes one upload off the list and, when its bytes are not all in the store, deletes its row. After a completion
-   * that failed the row stays: the server may have completed it, and deleting it would delete the file. A completion
-   * under way runs to its end, and the file can be deleted then.
+   * that failed the row stays, and the screen is told of it (`kept`): the server may have completed it, and deleting
+   * it would delete the file. A completion under way runs to its end, and the file can be deleted then.
    */
   cancel(key: string): void {
     const entry = this.find(key);
@@ -159,6 +173,7 @@ export class UploadQueue {
     // A running upload notices and discards its row itself, once it knows of it.
     if (running) entry.run?.abort();
     else if (!entry.taken) void this.discard(entry);
+    else if (entry.created) this.port.kept(entry.created.file);
   }
 
   /** Takes a failed upload off the list. */
@@ -168,10 +183,22 @@ export class UploadQueue {
 
   retry(key: string): void {
     const entry = this.find(key);
-    if (entry?.status !== "failed") return;
-    Object.assign(entry, { status: "queued", error: undefined, sent: 0 });
-    this.changed();
-    this.pump();
+    if (entry) this.requeue([entry]);
+  }
+
+  /** Retries every upload that can be, each under the turn it had; answers how many those are. */
+  retryAll(): number {
+    return this.requeue(this.entries);
+  }
+
+  private requeue(entries: readonly Entry[]): number {
+    const again = entries.filter((entry) => entry.status === "failed" && !entry.hopeless);
+    for (const entry of again) Object.assign(entry, { status: "queued", error: undefined, sent: 0 });
+    if (again.length > 0) {
+      this.changed();
+      this.pump();
+    }
+    return again.length;
   }
 
   /** The screen is gone: what runs is aborted, and nothing more is asked of the API. */
@@ -300,7 +327,7 @@ export class UploadQueue {
     if (stage === "complete" && hasCode(error, "NOT_FOUND")) {
       Object.assign(entry, { created: null, taken: false, idempotencyKey: this.newKey() });
     }
-    Object.assign(entry, { status: "failed", error });
+    Object.assign(entry, { status: "failed", error, hopeless: stage === "declare" && refusedForGood(error) });
     this.changed();
   }
 }

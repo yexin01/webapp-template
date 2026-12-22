@@ -97,6 +97,18 @@ describe("putFile (FILE-02)", () => {
     expect(error.message).not.toContain("bucket.example.com");
   });
 
+  it.each([
+    [408, /gave up waiting/],
+    [429, /too many requests/],
+  ])("does not say the address expired after a %i, which keeps it", async (status, said) => {
+    const { done, request } = start();
+    request.respond(status);
+    const { message } = await failure(done);
+    expect(message).toMatch(said);
+    expect(message).toContain(String(status));
+    expect(message).not.toMatch(/expired|new one/);
+  });
+
   it("aborts with the signal, and does not start once aborted", async () => {
     const { controller, done, request } = start();
     const failed = failure(done);

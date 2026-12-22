@@ -33,6 +33,8 @@ export type FileRowActions = {
   onDelete: (file: Schemas["FileOut"]) => void;
   isDeleting: (id: string) => boolean;
   deleteButton: (id: string) => (button: HTMLButtonElement | null) => void | (() => void);
+  /** The row itself, where the keyboard goes when a further page brings a file that has no Delete. */
+  rowRef: (id: string) => (row: HTMLLIElement | null) => void | (() => void);
 };
 
 /** One file of the list: its name, size and state, and what can be done with it. */
@@ -48,6 +50,8 @@ export function FileRow({
   const api = useApi();
   const id = useId();
   const name = `${id}-name`;
+  // Two files can have one name: each button is described by the size of its own.
+  const size = `${id}-size`;
   const save = useAction(async () => {
     const { url } = await api.downloadFile(orgId, file.id);
     actions.beforeDownload();
@@ -62,9 +66,11 @@ export function FileRow({
 
   const deleting = actions.isDeleting(file.id);
   return (
-    <li className="list-item">
+    <li ref={actions.rowRef(file.id)} className="list-item" tabIndex={-1}>
       <span id={name}>{file.name}</span>
-      <span className="muted">{formatBytes(file.size_bytes)}</span>
+      <span id={size} className="muted">
+        {formatBytes(file.size_bytes)}
+      </span>
       <span className="muted">{statusLabel(file)}</span>
       {/* Buttons are named through aria-labelledby: error reports copy aria-label, never text. */}
       <span className="button-row">
@@ -74,6 +80,7 @@ export function FileRow({
             type="button"
             className="button button-small"
             aria-labelledby={`${id}-show ${name}`}
+            aria-describedby={size}
             onClick={(event) => actions.onShowText(file, event.currentTarget)}
           >
             Show text
@@ -85,6 +92,7 @@ export function FileRow({
             type="button"
             className="button button-small"
             aria-labelledby={`${id}-download ${name}`}
+            aria-describedby={size}
             disabled={save.pending}
             onClick={() => void onDownload()}
           >
@@ -98,6 +106,7 @@ export function FileRow({
             type="button"
             className="button button-small"
             aria-labelledby={`${id}-delete ${name}`}
+            aria-describedby={size}
             disabled={deleting}
             onClick={() => actions.onDelete(file)}
           >

@@ -41,6 +41,15 @@ const LOST = "The connection to the file store was lost. Check your connection, 
 const STALLED = "The upload stopped moving. Check your connection, then retry.";
 const REFUSED = "The file store refused the upload: its address may have expired. Retry to get a new one.";
 
+/** What to say about an answer that is not a success. The address is kept after a 408, a 429 and any 5xx. */
+function answered(status: number): string {
+  if (status === 408)
+    return "The file store gave up waiting for the file (408). Check your connection, then retry.";
+  if (status === 429)
+    return "The file store has too many requests to take this one now (429). Wait a moment, then retry.";
+  return status < 500 ? REFUSED : `The file store answered with an error (${status}). Retry.`;
+}
+
 export type PutOptions = {
   signal: AbortSignal;
   /** The bytes sent so far. */
@@ -91,13 +100,7 @@ export function putFile(
       settle(() => {
         const { status } = request;
         if (status >= 200 && status < 300) resolve();
-        else
-          reject(
-            new UploadError(
-              status,
-              status < 500 ? REFUSED : `The file store answered with an error (${status}). Retry.`,
-            ),
-          );
+        else reject(new UploadError(status, answered(status)));
       });
     request.onerror = () => settle(() => reject(new UploadError(0, LOST)));
     request.onabort = () =>

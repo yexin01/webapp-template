@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
@@ -11,7 +11,7 @@ import { TenantScope } from "@/ui/tenant-scope";
 import { useFocusAfterRender } from "@/ui/use-focus-after-render";
 import { useListPanel } from "@/ui/use-list-panel";
 
-import { statusLabel } from "./describe";
+import { formatBytes, statusLabel } from "./describe";
 import { FileRow, type FileRowActions } from "./file-list";
 import { FileText } from "./file-text";
 import { UploadArea } from "./upload-area";
@@ -60,16 +60,27 @@ function Files({ orgId }: { orgId: string | null }) {
     fetchFirst: (signal) => api.listFiles(orgId, null, { signal }),
     fetchNext: (cursor, signal) => api.listFiles(orgId, cursor, { signal }),
   });
-  const panel = useListPanel(list, (file) => api.deleteFile(orgId, file.id));
+  const rows = useRef(new Map<string, HTMLLIElement>());
+  const panel = useListPanel(
+    list,
+    (file) => api.deleteFile(orgId, file.id),
+    (id) => rows.current.get(id),
+  );
   const { headingRef, loadMoreRef, failureRef } = panel;
-  const { queue, uploads } = useUploads(orgId, (file) => {
-    list.add(file);
-    panel.announce(`Uploaded “${file.name}”.`);
+  const { queue, uploads } = useUploads(orgId, {
+    done: (file) => {
+      list.add(file);
+      panel.announce(`Uploaded “${file.name}”.`);
+    },
+    kept: (file) => {
+      list.add(file);
+      panel.announce(`“${file.name}” is in the list: the server may already have it.`);
+    },
   });
   const allowNextLeave = useLeaveWarning(uploads.some((upload) => upload.status !== "failed"));
   // What a later look at a file being read found, newer than the list has it.
   const [looked, setLooked] = useState<ReadonlyMap<string, Schemas["FileOut"]>>(new Map());
-  const [reading, setReading] = useState<{ id: string; opener: HTMLElement } | null>(null);
+  const [reading, setReading] = useState<{ id: string; opener: HTMLElement; asked: number } | null>(null);
   const focusAfterRender = useFocusAfterRender();
 
   // A file still in the upload list is not a row of this one too.
@@ -93,10 +104,23 @@ function Files({ orgId }: { orgId: string | null }) {
     beforeDownload: allowNextLeave,
     onFailure: panel.fail,
     onDownloadStarted: panel.clear,
-    onShowText: (file, opener) => setReading({ id: file.id, opener }),
-    onDelete: (file) => void panel.deleteItem(file),
+    onShowText: (file, opener) =>
+      setReading((before) => ({ id: file.id, opener, asked: (before?.asked ?? 0) + 1 })),
+    // The size and the date tell two files of one name apart.
+    onDelete: (file) =>
+      void panel.deleteItem(
+        file,
+        `Delete “${file.name}” (${formatBytes(file.size_bytes)}, added ${new Date(file.created_at).toLocaleString()})? This cannot be undone.`,
+      ),
     isDeleting: panel.isDeleting,
     deleteButton: panel.deleteButton,
+    rowRef: (id) => (row) => {
+      if (!row) return;
+      rows.current.set(id, row);
+      return () => {
+        rows.current.delete(id);
+      };
+    },
   };
 
   const { first } = list;
@@ -155,7 +179,9 @@ function Files({ orgId }: { orgId: string | null }) {
           </button>
         )}
       </section>
-      {open && <FileText key={open.id} orgId={orgId} file={open} onClose={closeText} />}
+      {open && (
+        <FileText key={open.id} orgId={orgId} file={open} asked={reading?.asked ?? 0} onClose={closeText} />
+      )}
     </div>
   );
 }

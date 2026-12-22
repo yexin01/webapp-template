@@ -18,11 +18,14 @@ const api = vi.hoisted(() => ({
   fileText: vi.fn(),
   deleteFile: vi.fn(),
 }));
-const clerk = vi.hoisted(() => ({ organization: null as { id: string; name: string } | null }));
+const clerk = vi.hoisted(() => ({
+  userId: "user_1",
+  organization: null as { id: string; name: string } | null,
+}));
 vi.mock("@/lib/api/use-api", () => ({ useApi: () => api }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/files" }));
 vi.mock("@clerk/nextjs", () => ({
-  useAuth: () => ({ isLoaded: true, userId: "user_1" }),
+  useAuth: () => ({ isLoaded: true, userId: clerk.userId }),
   useClerk: () => ({ status: "ready" }),
   useOrganization: () => ({ isLoaded: true, organization: clerk.organization, membership: null }),
 }));
@@ -82,6 +85,7 @@ function dropped(...entries: (File | "folder")[]) {
 let rows = 0;
 beforeEach(() => {
   rows = 0;
+  clerk.userId = "user_1";
   clerk.organization = null;
   FakeXhr.sent = [];
   vi.stubGlobal("XMLHttpRequest", FakeXhr);
@@ -204,6 +208,20 @@ describe("the list of files (FILE-01, FILE-06, FILE-07)", () => {
     expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
   });
 
+  it("moves the keyboard to the first file of a further page, also one with no Delete", async () => {
+    const theirs = (id: string, name: string) => fileOut(id, name, { can_delete: false });
+    const member = { create: true, delete: false };
+    api.listFiles.mockImplementation(async (_orgId: unknown, cursor: string | null) =>
+      cursor
+        ? listing([theirs("f2", "second.txt")], null, member)
+        : listing([theirs("f1", "first.txt")], "c2", member),
+    );
+    await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await screen.findByText("second.txt");
+    await waitFor(() => expect(row("second.txt")).toHaveFocus());
+  });
+
   it("says that there are none", async () => {
     await renderPanel();
     expect(screen.getByText("No files yet")).toBeInTheDocument();
@@ -258,8 +276,9 @@ describe("uploading (FILE-02, FILE-03)", () => {
     const { choose } = await renderPanel();
     await choose(textFile("a.txt"), textFile("b.txt"));
     await sent(1);
+    // With its name, for who hears the message and does not see which row it is in.
     expect(await within(row("b.txt")).findByRole("alert")).toHaveTextContent(
-      "At most 50 uploads can be under way at once.",
+      "b.txt: At most 50 uploads can be under way at once.",
     );
     expect(within(row("a.txt")).queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -355,6 +374,84 @@ describe("uploading (FILE-02, FILE-03)", () => {
     expect(api.completeFile).not.toHaveBeenCalled();
   });
 
+  it("offers no retry for a file the API will never take", async () => {
+    api.createFile.mockRejectedValue(new ApiError(400, "INVALID_REQUEST", "The file is too large.", null));
+    const { choose } = await renderPanel();
+    await choose(textFile("a.txt"));
+    await within(row("a.txt")).findByRole("alert");
+    expect(screen.queryByRole("button", { name: "Retry a.txt" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove a.txt" })).toBeInTheDocument();
+  });
+
+  it("offers to retry everything once two or more uploads can be tried again", async () => {
+    api.createFile.mockRejectedValue(new ApiError(429, "RATE_LIMITED", "Too many uploads.", null));
+    const { choose } = await renderPanel();
+    await choose(textFile("a.txt"));
+    await within(row("a.txt")).findByRole("alert");
+    expect(screen.queryByRole("button", { name: "Retry all" })).not.toBeInTheDocument();
+    await choose(textFile("b.txt"));
+    const all = await screen.findByRole("button", { name: "Retry all" });
+    api.createFile.mockImplementation(async (_orgId: unknown, body: Schemas["NewFile"]) =>
+      declared(`id-of-${body.name}`, body.name),
+    );
+    await userEvent.click(all);
+    await sent(2);
+    expect(screen.queryByRole("button", { name: "Retry all" })).not.toBeInTheDocument();
+    // The button is gone, so the first of the retried rows takes the keyboard.
+    expect(screen.getByRole("button", { name: "Cancel a.txt" })).toHaveFocus();
+  });
+
+  /** An upload whose bytes are in the store and whose completion got no answer, then removed. */
+  async function removeAfterAFailedCompletion() {
+    api.completeFile.mockRejectedValue(new ApiError(0, "NETWORK_ERROR", "No answer.", null));
+    const { choose } = await renderPanel();
+    await choose(textFile("a.txt"));
+    await sent(1);
+    await act(async () => request().respond(200));
+    await within(row("a.txt")).findByRole("alert");
+    expect(screen.queryByRole("button", { name: "Delete a.txt" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Remove a.txt" }));
+  }
+
+  it("lists the file that a removed upload may have left behind, and says so", async () => {
+    api.getFile.mockResolvedValue(fileOut("new-1", "a.txt"));
+    await removeAfterAFailedCompletion();
+    expect(await screen.findByRole("button", { name: "Show text a.txt" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete a.txt" })).toBeInTheDocument();
+    expect(api.getFile).toHaveBeenCalledWith(null, "new-1");
+    expect(api.deleteFile).not.toHaveBeenCalled();
+    expect(says(/“a\.txt”.*may already have it/)).toBeDefined();
+  });
+
+  it("lists it as it was declared when it cannot be looked up, so that it can be deleted", async () => {
+    api.getFile.mockRejectedValue(new ApiError(0, "NETWORK_ERROR", "No answer.", null));
+    await removeAfterAFailedCompletion();
+    expect(await screen.findByRole("button", { name: "Delete a.txt" })).toBeInTheDocument();
+    expect(within(row("a.txt")).getByText("Upload not finished")).toBeInTheDocument();
+  });
+
+  it("lists nothing when there is no such file", async () => {
+    api.getFile.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found.", null));
+    await removeAfterAFailedCompletion();
+    await waitFor(() => expect(api.getFile).toHaveBeenCalledOnce());
+    expect(screen.queryByText("a.txt")).not.toBeInTheDocument();
+    expect(screen.getByText("No files yet")).toBeInTheDocument();
+  });
+
+  it("does not repeat an old percentage when a failed upload is tried again", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { choose } = await renderPanel();
+    await choose(textFile("a.txt", "x".repeat(100)));
+    await sent(1);
+    act(() => request().progress(40));
+    await act(() => vi.advanceTimersByTimeAsync(PROGRESS_EVERY_MS));
+    expect(says("Uploading 1 file: 40% done.")).toBeDefined();
+    act(() => request().lose());
+    await userEvent.click(await screen.findByRole("button", { name: "Retry a.txt" }));
+    await sent(2);
+    expect(says(/40% done/)).toBeUndefined();
+  });
+
   it("tells a screen reader how far the uploads are, every few seconds at most", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { choose } = await renderPanel();
@@ -428,6 +525,26 @@ describe("leaving the page during an upload (FILE-03)", () => {
     followed();
     expect(window.confirm).not.toHaveBeenCalled();
     elsewhere.remove();
+  });
+
+  it.each([
+    ["organization", () => (clerk.organization = { id: "org_2", name: "Two" }), "org_2"],
+    ["user", () => (clerk.userId = "user_2"), null],
+  ])("stops the uploads and shows no name of theirs after a switch of %s", async (_of, change, orgId) => {
+    const { choose, rerender } = await renderPanel();
+    await choose(textFile("payroll-a.txt"), textFile("payroll-b.txt"), textFile("payroll-c.txt", ""));
+    await sent(2);
+    expect(screen.getByText(/payroll-c.txt/)).toBeInTheDocument();
+    change();
+    rerender(<FilesPanel />);
+    expect(FakeXhr.sent.map((each) => each.aborted)).toEqual([true, true]);
+    await waitFor(() => expect(api.listFiles).toHaveBeenCalledTimes(2));
+    expect(api.listFiles).toHaveBeenLastCalledWith(orgId, null, expect.anything());
+    // Neither the rows nor what was said about a file that was not added.
+    expect(screen.queryByText(/payroll/)).not.toBeInTheDocument();
+    await act(async () => request().respond(200));
+    expect(api.completeFile).not.toHaveBeenCalled();
+    expect(api.deleteFile).not.toHaveBeenCalled();
   });
 
   it("stops the uploads once the page is gone, and asks the API for nothing more", async () => {
@@ -537,6 +654,59 @@ describe("a file's text (FILE-05)", () => {
     expect(await screen.findByText("hello")).toBeInTheDocument();
   });
 
+  /** A text of two parts whose second one fails as given, then arrives. */
+  async function openWithSecondPage(...failures: ApiError[]) {
+    api.listFiles.mockResolvedValue(listing([fileOut("f1", "a.txt")]));
+    const toFail = [...failures];
+    api.fileText.mockImplementation(async (_orgId: unknown, _id: string, cursor: string | null) => {
+      if (!cursor) return { items: [part(0, "", "the first part")], next_cursor: "c2" };
+      const failure = toFail.shift();
+      if (failure) throw failure;
+      return { items: [part(1, "", "the second part")], next_cursor: null };
+    });
+    await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Show text a.txt" }));
+    await screen.findByText("the first part");
+    await userEvent.click(screen.getByRole("button", { name: "Load more text" }));
+  }
+  const down = () => new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", "req_1");
+
+  it("keeps the keyboard's place when a further part fails to load, and when Try again brings it", async () => {
+    await openWithSecondPage(down(), down());
+    const more = screen.getByRole("button", { name: "Load more text" });
+    await screen.findByRole("alert");
+    expect(more).toHaveFocus();
+    // It fails again: the button that was used goes with its message, so Load more takes its place.
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("alert");
+    await waitFor(() => expect(more).toHaveFocus());
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("the second part");
+    await waitFor(() => expect(screen.getByText("the second part").closest("[tabindex]")).toHaveFocus());
+  });
+
+  it("goes to the message's Try again when the place to go on from is refused", async () => {
+    await openWithSecondPage(new ApiError(400, "INVALID_REQUEST", "Invalid cursor.", null));
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("button", { name: "Load more text" })).not.toBeInTheDocument();
+    const again = screen.getByRole("button", { name: "Try again" });
+    await waitFor(() => expect(again).toHaveFocus());
+    await userEvent.click(again);
+    expect(screen.getByRole("heading", { name: "Text of “a.txt”" })).toHaveFocus();
+  });
+
+  it("takes the reader back to the text when its button is used again", async () => {
+    api.listFiles.mockResolvedValue(listing([fileOut("f1", "a.txt")]));
+    api.fileText.mockResolvedValue({ items: [part(0, "", "hello")], next_cursor: null });
+    await renderPanel();
+    const open = screen.getByRole("button", { name: "Show text a.txt" });
+    await userEvent.click(open);
+    const heading = await screen.findByRole("heading", { name: "Text of “a.txt”" });
+    await userEvent.click(open);
+    expect(heading).toHaveFocus();
+    expect(api.fileText).toHaveBeenCalledOnce();
+  });
+
   it("closes once its file is deleted", async () => {
     api.listFiles.mockResolvedValue(listing([fileOut("f1", "a.txt")]));
     api.fileText.mockResolvedValue({ items: [part(0, "", "hello")], next_cursor: null });
@@ -594,7 +764,10 @@ describe("download and delete (FILE-07)", () => {
     await renderPanel();
     vi.mocked(window.confirm).mockReturnValue(false);
     await userEvent.click(screen.getByRole("button", { name: "Delete a.txt" }));
-    expect(window.confirm).toHaveBeenCalledWith("Delete “a.txt”? This cannot be undone.");
+    const added = new Date("2026-12-22T10:00:00Z").toLocaleString();
+    expect(window.confirm).toHaveBeenCalledWith(
+      `Delete “a.txt” (12 kB, added ${added})? This cannot be undone.`,
+    );
     expect(api.deleteFile).not.toHaveBeenCalled();
 
     vi.mocked(window.confirm).mockReturnValue(true);
@@ -603,5 +776,18 @@ describe("download and delete (FILE-07)", () => {
     expect(api.deleteFile).toHaveBeenCalledWith(null, "f1");
     expect(screen.queryByText("a.txt")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Delete b.txt" })).toHaveFocus();
+  });
+
+  it("tells two files of one name apart, by their size on the buttons and in the question", async () => {
+    api.listFiles.mockResolvedValue(
+      listing([fileOut("f1", "a.txt"), fileOut("f2", "a.txt", { size_bytes: 2_500_000 })]),
+    );
+    await renderPanel();
+    const buttons = screen.getAllByRole("button", { name: "Delete a.txt" });
+    expect(buttons[0]).toHaveAccessibleDescription("12 kB");
+    expect(buttons[1]).toHaveAccessibleDescription("2.5 MB");
+    vi.mocked(window.confirm).mockReturnValue(false);
+    await userEvent.click(buttons[1]!);
+    expect(window.confirm).toHaveBeenLastCalledWith(expect.stringContaining("(2.5 MB, added "));
   });
 });
