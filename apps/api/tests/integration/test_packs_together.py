@@ -84,7 +84,7 @@ def test_from_an_uploaded_file_to_an_answer_a_notice_and_a_webhook(
     # Uploaded to the organization by a member, read, added to the knowledge base and embedded.
     file_id = put_file(h, h.login("user_bob"), base=ORG_FILES, name="refunds.txt", content=FILE)["id"]
     document_id = added(add_file(h, "user_bob", file_id, org=ACME))
-    drain(h)
+    drain(h, seconds=1)
     assert read(h, "user_bob", in_org(ACME, f"rag/documents/{document_id}"))["status"] == "ready"
     # Ingestion's own tokens, before anything searches: the assistant's search counts under "rag" too.
     assert tokens(h, "user_bob")["rag"] > 0
@@ -95,7 +95,7 @@ def test_from_an_uploaded_file_to_an_answer_a_notice_and_a_webhook(
     assert [e["ok"] for e in events if e["type"] == "tool_finished"] == [True]
     assert FILE.decode() in said(events)
     assert events[-1]["type"] == "completed"
-    drain(h)
+    drain(h, seconds=1)
 
     # The member finds the notice.
     [notice] = read(h, "user_bob", "/api/v1/notifications")["items"]
