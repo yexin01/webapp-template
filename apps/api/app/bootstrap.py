@@ -73,16 +73,14 @@ from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
 from app.modules.mcp.service import ServerInfo  # pack:mcp
 from app.modules.notifications.module import NotificationsModule, build_notifications  # pack:notifications
+from app.modules.outgoing_webhooks.module import (  # pack:outgoing-webhooks
+    OutgoingWebhooksModule,  # pack:outgoing-webhooks
+    build_outgoing_webhooks,  # pack:outgoing-webhooks
+)  # pack:outgoing-webhooks
 from app.modules.projects.module import ProjectsModule, build_projects
 from app.modules.rag.module import RagModule, build_rag  # pack:rag
 from app.modules.scrape.module import ScrapeModule, build_scrape  # pack:scrape
 from app.modules.websearch.module import WebSearchModule, build_websearch  # pack:websearch
-
-# pack:outgoing-webhooks:start
-# isort: off
-from app.modules.outgoing_webhooks.module import OutgoingWebhooksModule, build_outgoing_webhooks
-# isort: on
-# pack:outgoing-webhooks:end
 
 # new:module:imports (pnpm new:module adds imports above this line)
 from app.settings import Settings, load_settings, reserved_request_threads
