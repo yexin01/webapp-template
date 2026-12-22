@@ -6,14 +6,15 @@
   attempts, the retries wait for it to clear.
 - A claim of several events returns them in that order.
 - ``outbox_claim_order_idx`` (migration ``20261216000300``) has that order. A claim reads the first due event of a
-  backlog instead of sorting every due event, and one that finds nothing due stops at the first event not yet due.
+  backlog instead of sorting every due event, and one that finds nothing due stops at the first event not yet due. A
+  claim of untried events alone, as the pass after each response makes, does not read the retries.
 
 The retry schedule is held in ``tests/unit/test_outbox_schedule.py`` and ``test_outbox_guards.py``.
 """
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import uuid4
 
@@ -190,11 +191,16 @@ class _Recorder:
         return []
 
 
-def claim_plan(harness: Harness) -> dict[str, Any]:
+def claim_plan(harness: Harness, *, untried_since: datetime | None = None) -> dict[str, Any]:
     """The executed plan of the drain's claim (one event), as the worker runs it, rolled back."""
     recorder = _Recorder()
     PgKernelStore(cast(psycopg.Connection, recorder)).claim_outbox(
-        limit=1, now=harness.clock.now(), lease_seconds=LEASE_SECONDS, max_attempts=10, ids=None
+        limit=1,
+        now=harness.clock.now(),
+        lease_seconds=LEASE_SECONDS,
+        max_attempts=10,
+        ids=None,
+        untried_since=untried_since,
     )
     ((query, params),) = recorder.sent
     with psycopg.connect(harness.database_url) as conn, conn.transaction(force_rollback=True):
@@ -286,3 +292,17 @@ def test_a_claim_that_finds_nothing_due_stops_at_the_first_event_not_yet_due(har
     assert [scan.get("Index Name") for scan in scans] == ["outbox_claim_order_idx"], shape(plan)
     assert scans[0]["Actual Rows"] == 0
     assert buffers(scans[0]) <= 8, (buffers(scans[0]), shape(plan))
+
+
+@pytest.mark.parametrize("untried", [0, BACKLOG], ids=["only-retries", "a-backlog-of-each"])
+def test_a_claim_of_untried_events_does_not_read_the_retries(harness: Harness, untried: int) -> None:
+    """The pass after each response looks for untried events that others left until it finds none, during an outage
+    too, when thousands of retries are due: it reads a few index pages, and one row when there is such an event."""
+    seed(harness, first_due=untried, retries_due=2 * BACKLOG - untried, retries_later=0)
+    plan = claim_plan(harness, untried_since=harness.clock.now() - timedelta(seconds=5))
+    scans = outbox_scans(plan)
+    claim = [scan for scan in scans if scan.get("Index Name") == "outbox_claim_order_idx"]
+    assert len(claim) == 1, shape(plan)
+    assert buffers(claim[0]) <= 8, (buffers(claim[0]), shape(plan))
+    assert claim[0]["Actual Rows"] == min(untried, 1)
+    assert sum(rows_read(scan) for scan in scans) <= 2, shape(plan)
