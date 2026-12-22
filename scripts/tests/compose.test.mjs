@@ -1,6 +1,7 @@
 // The selection runs (scripts/test-compose.mjs): the presets, which together put every pair of packs in each on/off
-// state the pair can have (a pack is never on without what it needs); the command line; the order of the gates and why one is skipped; the verdict of a selection;
-// and the wiring that keeps the harness out of an app (the template pack) and runs every preset on CI.
+// state the pair can have (a pack is never on without what it needs); the command line; the order of the gates and why
+// one is skipped; the verdict of a selection; and the wiring that keeps the harness out of an app (the template pack)
+// and runs every preset on CI.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
