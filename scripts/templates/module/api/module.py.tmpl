@@ -38,7 +38,9 @@ def build___module__(kernel: Kernel, auth: AuthDeps) -> __Module__Module:
         # What AI agents may call (DEC-016): the read of the list routes, served only while MCP_ENABLED is true.
         agent_tools=build_tools(service),
         # pack:mcp:end
+        # pack:assistant:start
         # What the assistant's model may call, each with the permission its use case checks (tools.py).
-        model_tools=build_model_tools(service),  # pack:assistant
+        model_tools=build_model_tools(service),
+        # pack:assistant:end
     )
     return __Module__Module(service, contribution)
