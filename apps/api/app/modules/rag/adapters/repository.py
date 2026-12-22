@@ -195,17 +195,24 @@ class PgKnowledgeRepository:
     ) -> list[Candidate]:
         tenant_sql, params = tenant_filter(ctx)
         self._conn.execute(_VECTOR_SETTINGS)
+        # The similarity is worked out for the passages kept only: a vector is read from storage for each, and words
+        # may match most of a large knowledge base.
         rows = self._rows(
             f"""
-            SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap,
-                   -(c.embedding <#> %s::vector) AS similarity
-            FROM websearch_to_tsquery('simple', %s) AS words,
-                 app.rag_chunks c JOIN {_SEARCHED}
-            WHERE {tenant_sql} AND d.status = 'ready' AND d.embedding_model = %s AND c.search @@ words
-              -- A query of nothing but exclusions ("-draft") asks for every passage without them: not a search.
-              AND querytree(words) NOT IN ('', 'T')
-            ORDER BY ts_rank_cd(c.search, words) DESC, c.document_id, c.position
-            LIMIT %s
+            SELECT best.*, -(c.embedding <#> %s::vector) AS similarity
+            FROM (
+              SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap,
+                     ts_rank_cd(c.search, words) AS rank
+              FROM websearch_to_tsquery('simple', %s) AS words,
+                   app.rag_chunks c JOIN {_SEARCHED}
+              WHERE {tenant_sql} AND d.status = 'ready' AND d.embedding_model = %s AND c.search @@ words
+                -- A query of nothing but exclusions ("-draft") asks for every passage without them: not a search.
+                AND querytree(words) NOT IN ('', 'T')
+              ORDER BY rank DESC, c.document_id, c.position
+              LIMIT %s
+            ) AS best
+            JOIN app.rag_chunks c USING (document_id, position)
+            ORDER BY best.rank DESC, best.document_id, best.position
             """,  # noqa: S608
             (_vector(vector), words, *params, model, limit),
         )

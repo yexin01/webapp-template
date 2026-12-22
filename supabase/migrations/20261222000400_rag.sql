@@ -96,8 +96,8 @@ CREATE TABLE app.rag_chunks (
 );
 -- Vectors are of length 1 (LLM-14): the inner product is their cosine similarity.
 CREATE INDEX rag_chunks_embedding_idx ON app.rag_chunks USING hnsw (embedding vector_ip_ops);
--- For system work: a request's full-text condition is not leakproof, so under row-level security it filters the rows
--- the owner's index finds (docs/architecture.md, "Knowledge base").
+-- A request cannot use this index: under row-level security its full-text condition (@@, not leakproof) only filters
+-- the rows the owner's index finds. It serves a search by a role that passes row-level security, such as an operator's.
 CREATE INDEX rag_chunks_search_idx ON app.rag_chunks USING gin (search);
 CREATE INDEX rag_chunks_org_idx ON app.rag_chunks (org_id) WHERE org_id IS NOT NULL;
 CREATE INDEX rag_chunks_owner_idx ON app.rag_chunks (owner_user_id) WHERE owner_user_id IS NOT NULL;
