@@ -1,15 +1,15 @@
 # Assistant
 
-A chat inside the app: a language model answers from what the signed-in user may read, with tools that only read, in a bounded loop, and the answer arrives as it is written. Pack `assistant` (aliases `ai-agent`, `chat`), needs the `llm` pack; requirements AST-01 to AST-09 (§10.7 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+A chat inside the app: a language model answers from what the signed-in user may read, with tools that only read, in a bounded loop, and the answer arrives as it is written. Pack `assistant` (aliases `ai-agent`, `chat`), needs the `llm` pack; requirements AST-01 to AST-10 (§10.7 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
 **The model provider receives the conversation, the instructions and everything a tool returns**, which includes what other members wrote (a project's name, for one). Tell your users so.
 
 ## What it does
 
-- A page, `/assistant`, in the Tools menu: the person's conversations (new, open, delete), the thread, a box to write in (Enter sends, Shift+Enter starts a new line), Stop while an answer is written, and each tool as a line that opens to its arguments and the addresses it returned. On a narrow screen the conversation stands below the list, which scrolls on its own, and choosing one brings it into view.
+- A page, `/assistant`, in the Tools menu: the person's conversations (new, open, delete), the thread, a box to write in (Enter sends, Shift+Enter starts a new line), Stop while an answer is written, and each tool as a line that opens to its arguments and the addresses it returned. Under a line whose result came from documents their titles stand, without opening it: three, then how many more; the opened line lists them all (AST-10). On a narrow screen the conversation stands below the list, which scrolls on its own, and choosing one brings it into view.
 - The API, in personal and organization contexts: conversations, their messages, and the answer to a message as a stream of server-sent events.
 - `RunService` and `ConversationService` for your own code, without the page.
-- Tools: `current_time` (its own), `list_projects` (the projects module), and whatever a module offers as a `ModelTool`. The page names no tool: it shows the label and the addresses each event carries.
+- Tools: `current_time` (its own), `list_projects` (the projects module), and whatever a module offers as a `ModelTool`. The page names no tool: it shows the label, the addresses and the documents each event carries.
   - `web_search`, in an app that has web search, unless it is switched off <!-- pack:websearch -->
   - `read_web_page`, in an app that reads web pages, unless reading is switched off <!-- pack:scrape -->
   - `search_knowledge`, in an app with a knowledge base, while an embedding model is configured <!-- pack:rag -->
@@ -63,7 +63,7 @@ data: {"type":"started","conversation_id":"13bc…","user_message_id":"f35b…",
 
 data: {"type":"tool_started","call_id":"mock-current_time","name":"current_time","label":"Check the time","arguments":"{}"}
 
-data: {"type":"tool_finished","call_id":"mock-current_time","ok":true,"sources":[]}
+data: {"type":"tool_finished","call_id":"mock-current_time","ok":true,"sources":[],"documents":[]}
 
 data: {"type":"text","text":"The tool current_time re"}
 
@@ -79,11 +79,13 @@ One `data:` line holds one JSON object, and a comment (`: ping`) comes every 15 
 | `started` | `conversation_id`, `user_message_id`, `message_id` | First. The message is stored |
 | `text` | `text` | The next piece of the answer |
 | `tool_started` | `call_id`, `name`, `label`, `arguments` (short) | |
-| `tool_finished` | `call_id`, `ok`, `sources` | |
+| `tool_finished` | `call_id`, `ok`, `sources`, `documents` | `sources`: addresses the result held; `documents`: titles of the documents it came from. Both are text, not links you can trust |
 | `completed` | `message` | Last: the answer as it is stored. `error_code` `max_tokens` says it was cut |
 | `failed` | `code`, `message` | Last. `interrupted`, `time_up`, `refused`, `max_tokens`, `empty_answer`, `unavailable`, `internal_error`, or a code of the API's errors |
 
 A stream that ends with neither `completed` nor `failed` is an interrupted answer: treat it so, and read the messages again.
+
+In a stored message, the part of a tool (`"type": "tool"`) has `call_id`, `name`, `label`, `arguments`, `ok`, `sources` and `documents`, as the two events had them. A message stored before documents were kept has `[]`; a client of its own treats a missing `documents`, from an API one deployment older, as `[]` too.
 
 What refuses a message is an ordinary error before the stream begins:
 
@@ -219,6 +221,7 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_*_model_tools.py` | Each tests the tool of another module | With that module: its tool reads what its caller may read, and no more |
 | `tests/unit/test_scrape_model_tools.py` | The same, for the tool that reads web pages | With that module | <!-- pack:scrape -->
 | `tests/integration/test_packs_together.py` | The app harness and five other packs; an app without one of them has no such file | One run through your product: a question answered from a file that the asker uploaded |
+| `tests/integration/test_chat_with_documents.py` | The app harness and the `rag` pack's test helpers; an app without `rag` has no such file | With a knowledge base: from an upload to an answer that names the file, and nothing of it for anyone else | <!-- pack:rag -->
 | `features/assistant/assistant-panel.test.tsx`, `features/assistant/composer.test.tsx`, `features/assistant/sent.test.ts`, `features/assistant/answer-state.test.ts`, `lib/api/assistant-stream.test.ts`, `app/assistant/page.test.tsx` | The template's web kit and generated types | A message that the API may not have is sent again with the same ID; an answer's events are read however the bytes are cut; a lost connection is an interrupted answer; a click on Stop sends nothing; the second click of a double click, on Send or on Stop, does nothing; the page shows the day's tokens |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Do not put the run on your request threads or on `OwnThreads`: it has a thread of its own, which `routes.py` starts.
@@ -228,7 +231,7 @@ Around the files, do what the index lists under [What the template does around e
 1. A send is refused, in order, for the permission, an empty text, no model, an unknown conversation, a repeated ID or a running answer, no free place, the user's rate. Then the question and an answer marked `running` are stored.
 2. The run is on a thread of its own, which feeds a queue that the response reads, so a slow model holds no request thread and no database transaction.
 3. Each step sends the model the instructions (among them what the chat shows, and that of this user and their data it says only what the conversation and the tools hold, while a general question it may answer from what it knows) and the newest turns that fit in about 100,000 characters (tool results cut to 2,000 characters in storage), with the tools this user is offered. The model answers in words, or asks for tools.
-4. Each call goes through one gate (`service/calls.py`): the tool is offered to this user, the arguments validate, the permission still holds, and an address it opens was shown before. The tool runs the module's own use case with the user's context. Its result is cut at 20,000 characters (the tools of the packs keep theirs under that, so that nothing is lost there: a long file is given a portion at a time) and, when someone else wrote it (`untrusted`), handed to the model between marks with a boundary chosen for the run.
+4. Each call goes through one gate (`service/calls.py`): the tool is offered to this user, the arguments validate, the permission still holds, and an address it opens was shown before. The tool runs the module's own use case with the user's context. Its result is cut at 20,000 characters (the tools of the packs keep theirs under that, so that nothing is lost there: a long file is given a portion at a time) and, when someone else wrote it (`untrusted`), handed to the model between marks with a boundary chosen for the run. A tool that says which documents its result came from has their titles cleaned, stored with the result and sent with `tool_finished`; they are not sent to the model again.
 5. The run ends in one of: an answer, a failure with its code, `cancelled` for a caller who left, or nothing when the server died, which a later read shows as `interrupted`. What was said is written, and the run's place given back, before the last event. Each call of the model gets only the time the run has left, and one cut off by it ends the run `time_up`; a last step that writes nothing ends it `empty_answer`.
 
 The page reads the stream through `next`'s rewrite (and Vercel's), renders text as React text through its own Markdown subset (paragraphs, lists, code, bold, links), shows pieces at most every 50 ms, and follows an answer only while the reader is at its end. To a screen reader it says that an answer is coming, and reads the answer once it is complete. An answer it does not stream itself (another tab, the page opened again) is read every 2 seconds until it has ended, while the tab is shown, and at once when it is shown again; if the API removes it meanwhile, it leaves the page with its question.
@@ -289,6 +292,10 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | A link whose text hides where it leads, a long or look-alike host | The real address beside it, the host never cut, in punycode | Markdown: "is never cut inside its origin", "shows a look-alike host"; panel: "shows the whole host" |
 | A page tells the model to open an address it composed | Not opened | `test_an_address_a_page_tells_the_model_to_compose_is_not_opened` |
 | Text that tries to close its `<tool-data>` block, or characters that show nothing | It cannot; they are removed | history: `test_a_result_that_holds_the_marks_cannot_close_its_block`; `test_nothing_that_does_not_show_is_stored_sent_or_shown` |
+| Titles with line breaks or hidden characters, blank, repeated, too many or too long | Each on one line, cleaned, the first of equal ones; 20 at most, of 200 characters, never cut off from a character's marks | gate: `test_a_result_comes_with_the_titles_of_its_documents_as_they_may_be_shown`, `test_only_so_many_titles_are_kept_and_each_only_so_long`, `test_a_title_is_not_cut_between_a_character_and_what_belongs_to_it` |
+| A title that holds an address, Markdown or HTML, or is written right to left | Text, in its own direction; the address is not opened unless the result itself held it | gate: `test_a_title_teaches_no_address_that_the_result_did_not_hold`; panel: "are text in their own direction" |
+| A tool that cannot say which documents its result came from | A tool that failed: nothing of its result is kept or learned | gate: `test_a_function_of_documents_that_raises_is_a_tool_that_failed` |
+| An answer stored before documents were kept, or an API one deployment older than the page | No documents | `test_an_answer_stored_before_documents_were_kept_reads_with_none`; panel: "are not spoken of for a result that had none", "when an older API ends a tool" |
 | A tool that fails, or loses the permission mid-run | The model is told, without anything internal; a removed member's run ends | gate: `test_an_unexpected_failure_says_nothing_about_itself_to_the_model_or_the_log`; `test_a_member_removed_during_a_run_gets_no_more_of_the_organizations_data` |
 | A conversation deleted during a run, or elsewhere | The run ends and asks no model; the page says so, in a region that was there before, and keeps the words for a new one | `test_a_conversation_deleted_during_a_run_ends_it`; panel: "in a conversation deleted elsewhere", "in a region that was there before", "of a message asked again has been deleted" |
 | An untitled conversation | Listed as "Untitled conversation", and its name read again after a message | panel: "the name of a conversation" |
@@ -300,7 +307,7 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 
 ## Extend it
 
-- **Another tool:** in your module's `tools.py`, a function that returns `ModelTool`s, as `apps/api/app/modules/projects/tools.py` does, and `model_tools=build_model_tools(service)` in the module's `Contribution`. `pnpm new:module` writes both. The rules, and `opens` for a tool that requests an address: [Adding a tool for the assistant](../architecture.md#adding-a-tool-for-the-assistant). A tool only reads, never repeats an argument in its result (test it with `assert_never_repeats_arguments`, `tests/model_tool_rules.py`), and says `untrusted=True` when someone else wrote the text.
+- **Another tool:** in your module's `tools.py`, a function that returns `ModelTool`s, as `apps/api/app/modules/projects/tools.py` does, and `model_tools=build_model_tools(service)` in the module's `Contribution`. `pnpm new:module` writes both. The rules, and `opens` for a tool that requests an address: [Adding a tool for the assistant](../architecture.md#adding-a-tool-for-the-assistant). A tool only reads, never repeats an argument in its result (test it with `assert_never_repeats_arguments`, `tests/model_tool_rules.py`), and says `untrusted=True` when someone else wrote the text. One whose result comes from documents names them with `documents=`, a function of what `run` returned that gives their titles, best first (`documents=lambda found: [passage.title for passage in found.passages]`), and the chat shows them with the answer.
 - **Change what the model is told:** `ASSISTANT_INSTRUCTIONS` adds to the built-in rules; those are `_INSTRUCTIONS` in `service/prompt.py`. Keep the sentences about tools and their data: they are part of the defence against text that carries instructions.
 - **Another limit:** a setting in `settings.py` with its line in `.env.example`, and the check in `RunService.prepare` before the message is stored.
 - **A tool that changes something** needs the user's confirmation first, which the assistant does not have: build that before adding such a tool.
@@ -311,7 +318,7 @@ One answer is up to `ASSISTANT_MAX_STEPS` calls of the model, each with the hist
 
 ## What it does not do
 
-It changes nothing, renames no conversation, searches none, and takes no files or images. A run is not resumed after the server dies. The page renders no headings, tables, images or italics (the model is told to write none), and follows no link by itself. Leaving the page stops the answer being written.
+It changes nothing, renames no conversation, searches none, and takes no files or images. It does not know which of a result's documents the model used: the line under a tool names what the tool found. A run is not resumed after the server dies. The page renders no headings, tables, images or italics (the model is told to write none), and follows no link by itself. Leaving the page stops the answer being written.
 
 ## Evidence
 

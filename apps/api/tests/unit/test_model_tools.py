@@ -61,6 +61,11 @@ def test_a_tool_is_trusted_and_opens_nothing_unless_it_says_so() -> None:
     assert (tool().untrusted, tool().opens) == (False, None)
 
 
+def test_a_tool_names_no_document_unless_it_says_which() -> None:
+    assert tool().documents is None
+    assert model_tool_problems([tool(documents=lambda value: [value])]) == []
+
+
 @pytest.mark.parametrize(
     ("overrides", "problem"),
     [
@@ -74,6 +79,7 @@ def test_a_tool_is_trusted_and_opens_nothing_unless_it_says_so() -> None:
         ({"opens": "other"}, "is not a string argument"),
         ({"requirement": Access.OPERATOR}, "operator operations are not offered"),
         ({"requirement": "widget:read"}, "not a Permission or an Access kind"),
+        ({"documents": "title"}, "documents is a function of the result"),
     ],
 )
 def test_startup_refuses_a_tool_that_breaks_a_rule(overrides: dict[str, Any], problem: str) -> None:
@@ -116,6 +122,17 @@ def test_the_rule_finds_a_tool_that_repeats_an_argument(answer: Callable[[Search
     """AST-05: a result that repeats an argument could teach the assistant an address the model composed."""
     with pytest.raises(AssertionError, match="repeats"):
         assert_never_repeats_arguments(_tool_that_answers(answer), CALLER)
+
+
+class _Named(BaseModel):
+    named: str = Field(exclude=True)  # what the model is not given, so only ``documents`` can repeat it
+
+
+def test_the_rule_finds_a_tool_whose_documents_repeat_an_argument() -> None:
+    """The titles are shown to the user with the answer, so what the model wrote must not pass for a document's."""
+    echo = tool(input=Search, run=lambda _ctx, args: _Named(named=args.query), documents=lambda found: [found.named])
+    with pytest.raises(AssertionError, match="repeats"):
+        assert_never_repeats_arguments(echo, CALLER)
 
 
 def test_the_rule_passes_a_tool_that_repeats_none() -> None:

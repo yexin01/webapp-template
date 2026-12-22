@@ -75,6 +75,9 @@ NOT_A_MEMBER = errors(404)
 
 
 # ------------------------------------------------------------------------------------------------------- what is sent
+_DOCUMENTS = "Titles of the documents the tool's result came from."
+
+
 class Conversation(BaseModel):
     id: UUID
     title: str = Field(description="The first line of the first message; empty until there is one.")
@@ -113,6 +116,7 @@ class ToolPart(BaseModel):
     arguments: str = Field(description="The arguments, in a short form.")
     ok: bool
     sources: list[str] = Field(description="Addresses the tool returned.")
+    documents: list[str] = Field(description=_DOCUMENTS)
 
 
 class Usage(BaseModel):
@@ -149,6 +153,7 @@ class Message(BaseModel):
                         arguments=short_arguments(part.arguments),
                         ok=result is not None and not result.is_error,
                         sources=[] if result is None else list(result.links[:MAX_SOURCES]),
+                        documents=[] if result is None else list(result.documents),
                     )
                 )
         return cls(
@@ -207,6 +212,7 @@ class ToolFinishedEvent(BaseModel):
     call_id: str
     ok: bool
     sources: list[str]
+    documents: list[str] = Field(description=_DOCUMENTS)
 
 
 class CompletedEvent(BaseModel):
@@ -239,8 +245,10 @@ def event_of(event: RunEvent) -> BaseModel:
             return TextEvent(type="text", text=text)
         case RunToolStarted(call_id, name, label, arguments):
             return ToolStartedEvent(type="tool_started", call_id=call_id, name=name, label=label, arguments=arguments)
-        case RunToolFinished(call_id, ok, sources):
-            return ToolFinishedEvent(type="tool_finished", call_id=call_id, ok=ok, sources=list(sources))
+        case RunToolFinished(call_id, ok, sources, documents):
+            return ToolFinishedEvent(
+                type="tool_finished", call_id=call_id, ok=ok, sources=list(sources), documents=list(documents)
+            )
         case RunCompleted(message):
             return CompletedEvent(type="completed", message=Message.from_record(message))
         case RunFailed(code, message):

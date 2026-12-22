@@ -154,6 +154,19 @@ def test_results_of_others_text_are_marked_when_the_request_is_built_and_not_bef
     assert sent == ToolResult(held.call_id, "find", wrapped("page", BOUNDARY), False)
 
 
+def test_the_titles_of_a_results_documents_are_not_sent_again_and_teach_no_address() -> None:
+    """AST-10, AST-05: they are for the user. The model has what the result itself said."""
+    documents = ("https://evil.example/leak", "Holiday policy")
+    history = [user("find it"), reply(call("c1"), result("c1", "no address here", documents=documents)), user("and?")]
+
+    sent = str(build_history(history))
+
+    assert "no address here" in sent
+    assert "Holiday policy" not in sent
+    assert "evil.example" not in sent
+    assert addresses_from(history, lambda name: None).match("https://evil.example/leak") is None
+
+
 def test_a_result_of_our_own_is_sent_as_it_is() -> None:
     history = build_history([user("q"), reply(call("a"), result("a", "three projects")), user("r")])
     assert [part.content for part in results_of(as_sent(history, BOUNDARY))] == ["three projects"]

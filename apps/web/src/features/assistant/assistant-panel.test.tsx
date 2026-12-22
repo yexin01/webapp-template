@@ -325,6 +325,7 @@ describe("a message and its answer", () => {
       call_id: "t1",
       ok: true,
       sources: ["https://example.com/cats", "javascript:alert(1)"],
+      documents: [],
     });
     expect(line).toHaveTextContent("done");
     const links = within(line).getAllByRole("link", { hidden: true });
@@ -335,7 +336,7 @@ describe("a message and its answer", () => {
     expect(line).toHaveTextContent("javascript:alert(1)");
 
     await run.emit({ type: "tool_started", call_id: "t2", name: "x", label: "Read a page", arguments: "{}" });
-    await run.emit({ type: "tool_finished", call_id: "t2", ok: false, sources: [] });
+    await run.emit({ type: "tool_finished", call_id: "t2", ok: false, sources: [], documents: [] });
     expect(within(thread()).getByText("Read a page").closest("details")).toHaveTextContent("failed");
   });
 
@@ -827,6 +828,137 @@ describe("a part of an answer this build does not know", () => {
     expect(within(thread()).getByText("After.")).toBeInTheDocument();
     expect(within(thread()).queryByText("Addresses it returned")).toBeNull();
     expect(thread().querySelector("details")).toBeNull();
+  });
+});
+
+describe("the documents an answer came from", () => {
+  const LABEL = "Find documents";
+  const call = { call_id: "t1", name: "find_documents", label: LABEL, arguments: "{}" };
+  const toolStarted: AssistantEvent = { type: "tool_started", ...call };
+  const finished = (documents: string[]): AssistantEvent => ({
+    type: "tool_finished",
+    call_id: "t1",
+    ok: true,
+    sources: [],
+    documents,
+  });
+  const part = (documents: string[], id = "t1"): Schemas["ToolPart"] => ({
+    type: "tool",
+    ...call,
+    call_id: id,
+    ok: true,
+    sources: [],
+    documents,
+  });
+  const stored = (parts: unknown[]) => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Leave")]));
+    const answer = said("a1", "assistant", "", { parts: parts as Schemas["Message"]["parts"] });
+    api.listMessages.mockResolvedValue(messages([answer]));
+  };
+  /** The line under a tool that names documents, by all its words, those a `bdi` holds included. */
+  const named = () =>
+    within(thread()).queryByText(
+      (_, node) => node?.tagName === "P" && node.textContent.startsWith("Documents: "),
+    );
+  const toolLine = () => within(thread()).getByText(LABEL).closest("details")!;
+  const titlesIn = (element: Element) => Array.from(element.querySelectorAll("bdi"), (b) => b.textContent);
+  const listed = () =>
+    within(toolLine())
+      .queryAllByRole("listitem", { hidden: true })
+      .map((item) => item.textContent);
+
+  it("are named under the tool's line while the answer is written, without opening it", async () => {
+    await renderPanel();
+    const run = await ask("How much leave?");
+    await run.emit(started(run), toolStarted);
+    expect(named()).toBeNull();
+    await run.emit(finished(["holiday-policy.txt", "handbook.pdf"]));
+
+    expect(named()).toHaveTextContent("Documents: holiday-policy.txt, handbook.pdf");
+    expect(named()).toBeVisible();
+    expect(toolLine()).not.toHaveAttribute("open");
+    expect(toolLine()).not.toContainElement(named());
+    expect(titlesIn(named()!)).toEqual(["holiday-policy.txt", "handbook.pdf"]);
+  });
+
+  it("are three at most under the line, which counts the rest, and all of them in the opened part", async () => {
+    const titles = Array.from({ length: 7 }, (_, n) => `File ${n + 1}.txt`);
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("How much leave?", user);
+    await run.emit(started(run), toolStarted, finished(titles));
+
+    expect(named()!.textContent).toBe("Documents: File 1.txt, File 2.txt, File 3.txt, and 4 more");
+    await user.click(within(thread()).getByText(LABEL));
+    expect(within(toolLine()).getByText("Documents")).toBeVisible();
+    expect(listed()).toEqual(titles);
+  });
+
+  it("are there when the conversation is opened later", async () => {
+    stored([part(["holiday-policy.txt"]), { type: "text", text: "Twenty eight days." }]);
+    await renderPanel();
+
+    expect(await within(thread()).findByText("Twenty eight days.")).toBeInTheDocument();
+    expect(named()!.textContent).toBe("Documents: holiday-policy.txt");
+    expect(listed()).toEqual(["holiday-policy.txt"]);
+    expect(toolLine()).not.toHaveAttribute("open");
+  });
+
+  it("are not spoken of for a result that had none, or by an API one deployment older", async () => {
+    const older: Record<string, unknown> = { ...part([], "t2") };
+    delete older.documents;
+    stored([part([]), older, { type: "text", text: "Nothing." }]);
+    await renderPanel();
+
+    expect(await within(thread()).findByText("Nothing.")).toBeInTheDocument();
+    expect(thread().querySelectorAll("details")).toHaveLength(2);
+    expect(named()).toBeNull();
+    expect(within(thread()).queryByText("Documents")).toBeNull();
+  });
+
+  it("are not spoken of when an older API ends a tool while the answer is written", async () => {
+    await renderPanel();
+    const run = await ask("How much leave?");
+    const older = { type: "tool_finished", call_id: "t1", ok: true, sources: [] };
+    await run.emit(started(run), toolStarted, older as unknown as AssistantEvent);
+
+    expect(toolLine()).toHaveTextContent("done");
+    expect(named()).toBeNull();
+    expect(within(thread()).queryByText("Documents")).toBeNull();
+  });
+
+  it("are text in their own direction: never a link, never Markdown", async () => {
+    const titles = ["[click](https://evil.example/x)", "**bold** https://evil.example/y", "דוח שנתי.pdf"];
+    stored([part(titles)]);
+    await renderPanel();
+    await within(thread()).findByText(LABEL);
+
+    const answer = within(thread()).getByText(LABEL).closest("li")!;
+    expect(within(answer).queryAllByRole("link", { hidden: true })).toHaveLength(0);
+    expect(answer.querySelector("strong")).toBeNull();
+    expect(titlesIn(named()!)).toEqual(titles);
+    expect(listed()).toEqual(titles);
+    for (const shown of within(thread()).getAllByText("דוח שנתי.pdf")) expect(shown.tagName).toBe("BDI");
+    // The list takes its direction from its items, as every list on the page does.
+    expect(within(toolLine()).getByRole("list", { hidden: true })).toHaveAttribute("dir", "auto");
+  });
+
+  it("give the opened list the direction of its first title with letters", async () => {
+    const titles = ["2026-12", "דוח שנתי.pdf", "handbook.pdf"];
+    stored([part(titles)]);
+    await renderPanel();
+    await within(thread()).findByText(LABEL);
+
+    const items = within(toolLine()).getAllByRole("listitem", { hidden: true });
+    // A browser does not count the text of an item that has a direction of its own, and a `bdi` has one.
+    expect(items[1]!.querySelector("bdi, [dir]")).toBeNull();
+    expect(titlesIn(items[2]!)).toEqual(["handbook.pdf"]);
+    expect(listed()).toEqual(titles);
+  });
+
+  it("wrap, so that a long title never makes the page scroll sideways", () => {
+    const css = readFileSync(path.join(import.meta.dirname, "assistant.module.css"), "utf8");
+    expect(/\.documents\s*\{([^}]*)\}/.exec(css)![1]).toMatch(/overflow-wrap:\s*anywhere;/);
   });
 });
 

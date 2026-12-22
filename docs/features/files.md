@@ -12,7 +12,7 @@ Upload files from a page or from your own code, straight to an S3-compatible sto
 - A spreadsheet's cells read as their sheet shows them: a decimal to the 15 digits Excel keeps (`19.99`, not `19.989999999999998`; a formula's total `1072.11`, not `1072.1100000000001`), and a date, a time or a percentage by the cell's style (`2026-12-31`, `14:30`, `2.5%`), in either of Excel's calendars.
 - `FileService` and the events `files.file_ready`, `files.file_failed` and `files.file_deleted` for your own modules.
 - A file that cannot be read (`unsupported` or `failed`) tells the person who uploaded it: a notice of the kind `files.file_failed`, "A file could not be read", with the name and the reason in the page's words, that links to `/files`. A file that is read tells nobody: it takes seconds, and its page shows it. The notice goes through the kernel's `Notifier` port (`app/kernel/notices.py`), so an app that stores no notices tells nobody.
-- The tools `list_files` and `read_file` for the assistant's model. <!-- pack:assistant -->
+- The tools `list_files` and `read_file` for the assistant's model. Under each file read the chat names the file (AST-10). <!-- pack:assistant -->
 - A check on `/integrations` and in `pnpm check:setup`.
 
 A file belongs to a user or to an organization, and the database enforces it (row-level security, forced). In an organization every member may list, read and upload; an administrator may delete any file, a member only what they uploaded.

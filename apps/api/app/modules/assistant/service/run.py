@@ -398,7 +398,7 @@ class _Run:
             self.calls += 1
             self.parts += [Call(call.id, name, label, arguments), _stored(replace(result, name=name))]
             results.append(HeldResult(call.id, call.name, result.content, result.is_error, result.untrusted))
-            yield RunToolFinished(call.id, not result.is_error, outcome.sources)
+            yield RunToolFinished(call.id, not result.is_error, outcome.sources, result.documents)
         return results
 
     def _check(self, requirement: Permission | Access) -> TenantContext:

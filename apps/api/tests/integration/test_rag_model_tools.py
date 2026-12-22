@@ -67,6 +67,20 @@ def test_it_finds_the_callers_own_passages_and_no_one_elses(harness: Harness) ->
     assert result.documents_waiting_for_reindex == 0
 
 
+def test_its_documents_are_the_titles_of_the_passages_it_gives_best_first(harness: Harness) -> None:
+    """AST-10: what the assistant shows the user beside an answer."""
+    added(add_text(harness, "user_alice", "Leave", "Every employee gets twenty eight days of paid leave."))
+    added(add_text(harness, "user_alice", "Money", "Refunds are paid within fourteen days of the request."))
+    tool = the_tool(harness)
+
+    result = tool.run(harness.context("user_alice"), SearchKnowledge(query="refunds paid within fourteen days"))
+
+    assert tool.documents is not None
+    titles = list(tool.documents(result))
+    assert titles == [passage.title for passage in result.passages]
+    assert titles[0] == "Money"
+
+
 def test_an_organizations_search_is_of_its_documents(harness: Harness) -> None:
     harness.directory.set("user_alice", [ExternalMembership(ACME, Role.MEMBER)])
     alice = harness.login("user_alice")
@@ -87,8 +101,13 @@ def test_its_answer_is_bounded_with_everything_around_the_passages(harness: Harn
     for n in range(10):
         added(add_text(harness, "user_alice", f"Long {n} " + '"' * 150, f"{n}. {long}"))
 
-    result = the_tool(harness).run(harness.context("user_alice"), SearchKnowledge(query="warranty", limit=10))
+    tool = the_tool(harness)
+    result = tool.run(harness.context("user_alice"), SearchKnowledge(query="warranty", limit=10))
 
+    # Not all ten fit, and a document whose passage was left out is not named as one the answer came from.
+    assert tool.documents is not None
+    assert list(tool.documents(result)) == [passage.title for passage in result.passages]
+    assert len(result.passages) < 10
     written = result.model_dump_json()  # as the assistant passes it on, which cuts a result at 20,000
     assert 12_000 < len(written) <= MAX_RESULT_CHARACTERS == 18_000
     assert json.loads(written)["documents_waiting_for_reindex"] == 0

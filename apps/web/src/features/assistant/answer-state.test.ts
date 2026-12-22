@@ -1,9 +1,20 @@
 /**
  * The messages on the page while their fate is being learnt: what a send, a read and a refusal do to them.
  */
+import type { AssistantEvent } from "@/lib/api/assistant-stream";
 import type { Schemas } from "@/lib/api/client";
 
-import { asked, discarded, fromStored, merge, named, pendingId, sentNow, type Message } from "./answer-state";
+import {
+  applyEvent,
+  asked,
+  discarded,
+  fromStored,
+  merge,
+  named,
+  pendingId,
+  sentNow,
+  type Message,
+} from "./answer-state";
 
 const NOW = "2026-12-22T10:00:00Z";
 
@@ -117,5 +128,30 @@ describe("a read of the newest messages", () => {
   it("puts what is new at the end when what is before it is not shown", () => {
     const after = merge([stored("u0", "user", "Before")], [listed("u9", "user", "Elsewhere")]);
     expect(ids(after)).toEqual(["u0", "u9"]);
+  });
+});
+
+describe("the documents a tool's result came from", () => {
+  const call = { call_id: "t1", name: "find_documents", label: "Find documents", arguments: "{}" };
+  const part: Schemas["ToolPart"] = { type: "tool", ...call, ok: true, sources: [], documents: ["b.txt"] };
+  const finished = { type: "tool_finished" as const, call_id: "t1", ok: true, sources: [] };
+  const running = () => applyEvent(sentNow("m1", "Hi")[1], { type: "tool_started", ...call });
+  const documentsOf = (message: Message) =>
+    message.parts.flatMap((each) => (each.type === "tool" ? [each.documents] : []));
+  const read = (of: unknown) =>
+    fromStored(listed("a1", "assistant", "", { parts: [of] as Schemas["Message"]["parts"] }));
+
+  it("come with the event that ends a tool, and with a stored part", () => {
+    expect(documentsOf(running())).toEqual([[]]);
+    expect(documentsOf(applyEvent(running(), { ...finished, documents: ["a.txt"] }))).toEqual([["a.txt"]]);
+    expect(documentsOf(read(part))).toEqual([["b.txt"]]);
+  });
+
+  it("are none where an API one deployment older says nothing of them", () => {
+    const older: Record<string, unknown> = { ...part };
+    delete older.documents;
+    const event = finished as unknown as Extract<AssistantEvent, { type: "tool_finished" }>;
+    expect(documentsOf(applyEvent(running(), event))).toEqual([[]]);
+    expect(documentsOf(read(older))).toEqual([[]]);
   });
 });

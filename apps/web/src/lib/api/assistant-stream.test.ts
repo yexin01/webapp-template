@@ -73,6 +73,13 @@ describe("the events of an answer", () => {
     expect(events).toEqual([started, completed]);
   });
 
+  it("hand on a finished tool of an API one deployment older, which names no documents", async () => {
+    const older = { type: "tool_finished", call_id: "t1", ok: true, sources: [] };
+    const newer = { ...older, documents: ["holiday-policy.txt"] };
+    const { events } = await read([sse(older, newer, completed)]);
+    expect(events).toEqual([older, newer, completed]);
+  });
+
   it("skip a type this build does not know, and a broken event, and keep reading", async () => {
     const { events, end } = await read([
       sse({ type: "thought", text: "new in a later API" }),

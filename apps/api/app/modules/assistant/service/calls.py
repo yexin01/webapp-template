@@ -29,6 +29,7 @@ from app.modules.assistant.domain import (
     MAX_STORED_LINKS,
     NOTE_RESULT_CUT,
     Result,
+    document_titles,
 )
 from app.modules.assistant.domain.addresses import Addresses, urls_in
 from app.modules.llm.api import ToolCall
@@ -151,12 +152,14 @@ class ToolGate:
     def _returned(self, call: ToolCall, tool: ModelTool, value: BaseModel | str) -> Outcome:
         # Whatever the tool did, nothing that hides or reorders text goes on to the model or the database.
         content = visible(value.model_dump_json() if isinstance(value, BaseModel) else str(value))
+        # Before anything is learned from the result: a tool that cannot say its documents failed.
+        documents = () if tool.documents is None else document_titles(tool.documents(value))
         # Before the cut, so that an address cut through is not read as another one.
         links = list(dict.fromkeys(urls_in(content, end=MAX_RESULT_CHARS)))[:MAX_STORED_LINKS]
         learned = tuple(self._addresses.learn_from_result(links))
         if len(content) > MAX_RESULT_CHARS:
             content = content[:MAX_RESULT_CHARS] + NOTE_RESULT_CUT.format(limit=MAX_RESULT_CHARS)
-        result = Result(call.id, tool.name, content, untrusted=tool.untrusted, links=learned)
+        result = Result(call.id, tool.name, content, untrusted=tool.untrusted, links=learned, documents=documents)
         return Outcome(result, learned[:MAX_SOURCES])
 
     def _refused(self, call: ToolCall, why: str, tool: ModelTool | None = None) -> Result:

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 import { EmptyState } from "@/ui/state-views";
 import { focusIn } from "@/ui/use-focus-after-render";
@@ -11,6 +11,8 @@ import { Markdown, Source } from "./markdown-view";
 
 /** A reader this close to the end of the conversation, in pixels, is at its end. */
 const NEAR_END = 48;
+/** How many documents the line under a tool names before it counts the rest. */
+const DOCUMENTS_NAMED = 3;
 
 /** Said of an answer that this page does not read as it is written. */
 export const BEING_WRITTEN = "An answer is being written. It is shown when it is complete.";
@@ -198,29 +200,68 @@ const MessageView = memo(function MessageView({
   );
 });
 
-/** What one tool did: a line that opens to its arguments and the addresses it returned. */
+/**
+ * What one tool did: a line that opens to its arguments, the addresses it returned and the documents its result came
+ * from. The documents are named under the line too, so that where an answer comes from is seen without a click.
+ */
 function Tool({ part, running }: { part: ToolPart; running: boolean }) {
   const outcome = part.ok === null ? (running ? "working…" : "no result") : part.ok ? "done" : "failed";
+  // A browser takes the list's direction from its items, but not from text in a `bdi`: the first title with letters
+  // has none, and takes the list's.
+  const lead = part.documents.findIndex((title) => /\p{L}/u.test(title));
   return (
-    <details className={styles.tool}>
-      <summary>
-        {part.label} <span className="muted">— {outcome}</span>
-      </summary>
-      <p className={styles.arguments}>
-        <code>{part.arguments}</code>
-      </p>
-      {part.sources.length > 0 && (
-        <>
-          <p className="muted">Addresses it returned</p>
-          <ul>
-            {part.sources.map((address, index) => (
-              <li key={index}>
-                <Source address={address} />
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </details>
+    <div className={styles.tool}>
+      <details>
+        <summary>
+          {part.label} <span className="muted">— {outcome}</span>
+        </summary>
+        <p className={styles.arguments}>
+          <code>{part.arguments}</code>
+        </p>
+        {part.sources.length > 0 && (
+          <>
+            <p className="muted">Addresses it returned</p>
+            <ul>
+              {part.sources.map((address, index) => (
+                <li key={index}>
+                  <Source address={address} />
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {part.documents.length > 0 && (
+          <>
+            <p className="muted">Documents</p>
+            <ul dir="auto">
+              {part.documents.map((title, index) => (
+                <li key={index}>{index === lead ? title : <bdi>{title}</bdi>}</li>
+              ))}
+            </ul>
+          </>
+        )}
+      </details>
+      {part.documents.length > 0 && <DocumentsNamed titles={part.documents} />}
+    </div>
+  );
+}
+
+/**
+ * The documents a tool found something in: whether the model used each of them is not known. A title is whatever its
+ * author wrote, so it is text, never a link or Markdown, and a `bdi` keeps its direction apart from the line's.
+ */
+function DocumentsNamed({ titles }: { titles: string[] }) {
+  const more = titles.length - DOCUMENTS_NAMED;
+  return (
+    <p className={styles.documents}>
+      Documents:{" "}
+      {titles.slice(0, DOCUMENTS_NAMED).map((title, index) => (
+        <Fragment key={index}>
+          {index > 0 && ", "}
+          <bdi>{title}</bdi>
+        </Fragment>
+      ))}
+      {more > 0 && `, and ${more} more`}
+    </p>
   );
 }

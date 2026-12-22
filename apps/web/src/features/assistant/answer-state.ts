@@ -21,12 +21,16 @@ export type Message = Pick<Schemas["Message"], "id" | "role" | "status" | "error
   sentHere?: true;
 };
 
+/** A part as the page keeps it. An API one deployment older names no documents: none, then. */
+const kept = (part: Schemas["TextPart"] | Schemas["ToolPart"]): Part =>
+  part.type === "tool" ? { ...part, documents: part.documents ?? [] } : part;
+
 export const fromStored = ({ id, role, status, error_code, parts }: Schemas["Message"]): Message => ({
   id,
   role,
   status,
   error_code,
-  parts,
+  parts: parts.map(kept),
 });
 
 /** The words of a message, without its tools. */
@@ -103,13 +107,14 @@ export function applyEvent(answer: Message, event: Exclude<AssistantEvent, { typ
       arguments: shownArguments,
       ok: null,
       sources: [],
+      documents: [],
     };
     return { ...answer, parts: [...answer.parts, tool] };
   }
   if (event.type === "tool_finished") {
     const parts = answer.parts.map((part) =>
       part.type === "tool" && part.call_id === event.call_id && part.ok === null
-        ? { ...part, ok: event.ok, sources: event.sources }
+        ? { ...part, ok: event.ok, sources: event.sources, documents: event.documents ?? [] }
         : part,
     );
     return { ...answer, parts };

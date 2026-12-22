@@ -2122,6 +2122,14 @@
             "title": "Call Id",
             "type": "string"
           },
+          "documents": {
+            "description": "Titles of the documents the tool's result came from.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
           "ok": {
             "title": "Ok",
             "type": "boolean"
@@ -2143,7 +2151,8 @@
           "type",
           "call_id",
           "ok",
-          "sources"
+          "sources",
+          "documents"
         ],
         "title": "ToolFinishedEvent",
         "type": "object"
@@ -2159,6 +2168,14 @@
           "call_id": {
             "title": "Call Id",
             "type": "string"
+          },
+          "documents": {
+            "description": "Titles of the documents the tool's result came from.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Documents",
+            "type": "array"
           },
           "label": {
             "title": "Label",
@@ -2193,7 +2210,8 @@
           "label",
           "arguments",
           "ok",
-          "sources"
+          "sources",
+          "documents"
         ],
         "title": "ToolPart",
         "type": "object"

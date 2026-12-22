@@ -340,6 +340,7 @@ export const PACKS = [
     owns: [
       // The packs together: it goes when any pack it needs does.
       "apps/api/tests/integration/test_packs_together.py",
+      "apps/api/tests/integration/test_chat_with_documents.py",
       "apps/api/app/modules/rag/",
       "apps/api/tests/rag_helpers.py",
       "apps/api/tests/unit/test_rag_*.py",
@@ -419,6 +420,7 @@ export const PACKS = [
     owns: [
       // The packs together: it goes when any pack it needs does.
       "apps/api/tests/integration/test_packs_together.py",
+      "apps/api/tests/integration/test_chat_with_documents.py",
       "apps/api/app/kernel/model_tools.py",
       "apps/api/app/modules/*/tools.py",
       "apps/api/tests/unit/test_model_tools.py",

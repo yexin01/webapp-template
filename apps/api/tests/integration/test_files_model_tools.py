@@ -206,6 +206,24 @@ def test_a_file_without_text_says_why(harness: Harness) -> None:
     assert (unsupported["status"], unsupported["code"], unsupported["parts"]) == ("unsupported", "no_text", [])
 
 
+def test_read_file_names_the_file_only_when_it_gives_text_of_it(harness: Harness) -> None:
+    """AST-10: what the assistant shows the user beside an answer."""
+    file_id = upload(harness, "user_alice", "holiday-policy.txt", b"Twenty eight days.")
+    scanned = upload(harness, "user_alice", "scan.pdf", pdf([""]), media_type="application/pdf")
+    pending = upload(harness, "user_alice", "waiting.txt", b"x", complete=False)
+    tool, ctx = the_tool(harness, "read_file"), harness.context("user_alice")
+
+    def named(file_id: str, **at: int) -> list[str]:
+        assert tool.documents is not None
+        return list(tool.documents(tool.run(ctx, ReadFile(file_id=UUID(file_id), **at))))
+
+    assert named(file_id) == ["holiday-policy.txt"]
+    assert named(file_id, character=10_000) == []  # past its end: nothing of it was given
+    assert named(scanned) == []
+    assert named(pending) == []
+    assert the_tool(harness, "list_files").documents is None  # a list is not where an answer came from
+
+
 def test_a_file_of_another_is_not_found(harness: Harness) -> None:
     file_id = upload(harness, "user_alice", "mine.txt", b"mine")
     bob = harness.context("user_bob")
