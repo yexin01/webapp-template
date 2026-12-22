@@ -14,13 +14,19 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 
 from app.kernel.errors import BudgetExceededError, NotFoundError, RateLimitedError
+from app.kernel.ports import AuditEntry
+from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.llm.api import Caller, ChatRequest, ContextTooLongError, Message
+from app.modules.llm.domain import LLMCheckResult
+from app.modules.llm.ports import LLMProvider
+from app.modules.llm.service.check import LLMService
 from tests.frozen_clock import FrozenClock
 from tests.llm_stubs import KEY, MODEL, Answer, AnthropicDialect, Reply, provider_stub
 
@@ -80,7 +86,51 @@ def _asking(characters: int) -> ChatRequest:
     return ChatRequest((Message.user("x" * characters),))
 
 
-def test_the_wiring_that_llm_md_shows_bounds_what_a_call_costs() -> None:
+class _Audits:
+    """What the check of a provider asks, as the guide says it: ``as_tenant`` with ``audit``, and ``capture``."""
+
+    def __init__(self) -> None:
+        self.audited: list[str] = []
+        self.captured: list[str] = []
+
+    @contextmanager
+    def as_tenant(self, ctx: TenantContext) -> Iterator[_Audits]:
+        yield self
+
+    def audit(self, entry: AuditEntry) -> None:
+        self.audited.append(entry.outcome)
+
+    def capture(self, user_id: uuid.UUID, event: str, properties: object) -> None:
+        self.captured.append(event)
+
+
+def _checked(provider: LLMProvider, limiter: _Limiter) -> LLMCheckResult:
+    """An operator's check of ``provider``, wired as the row of ``routes.py`` says."""
+    asked = _Audits()
+    service = LLMService(
+        provider, limiter, asked, transactions=asked, checks_per_user_per_minute=5, checks_global_per_day=100
+    )
+    ctx = TenantContext(user_id=uuid.uuid4(), external_user_id="operator", kind=ContextKind.PERSONAL)
+    result = service.check_as_operator(ctx, None)
+    assert (asked.audited, asked.captured) == (["succeeded"], ["llm_check_run"])
+    return result
+
+
+def _clients_opened(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Client]:
+    """Every HTTP client built from here on."""
+    opened: list[httpx.Client] = []
+
+    class Recorded(httpx.Client):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            opened.append(self)
+
+    monkeypatch.setattr(httpx, "Client", Recorded)
+    return opened
+
+
+def test_the_wiring_that_llm_md_shows_bounds_what_a_call_costs(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened = _clients_opened(monkeypatch)
     build = shown("llm.md", "wiring")["build_llm"]
     counts, limiter, dialect = _Counts(), _Limiter(), AnthropicDialect()
     caller = Caller(uuid.uuid4(), None, "test")
@@ -89,7 +139,7 @@ def test_the_wiring_that_llm_md_shows_bounds_what_a_call_costs() -> None:
     streamed = dialect.reply(Answer("Hello"), stream=True)
 
     with provider_stub(answered, streamed) as chat, provider_stub(vectors) as embedded:
-        language_model, embeddings, meter, close = build(
+        language_model, embeddings, meter, provider, close = build(
             _Transactions(counts),
             FrozenClock(),
             limiter,
@@ -140,7 +190,28 @@ def test_the_wiring_that_llm_md_shows_bounds_what_a_call_costs() -> None:
         assert len(embeddings.embed_documents(caller, ["a"])) == 1
 
         assert meter.prune(60) == 0  # once a day
+        assert _checked(provider, limiter).ok
+        assert (chat.requests[-1].method, chat.requests[-1].headers["x-api-key"]) == ("GET", KEY)
         close()
+        assert len(opened) == 2
+        assert all(client.is_closed for client in opened)
+
+
+def test_the_wiring_of_llm_md_runs_without_a_key_from_start_to_close(monkeypatch: pytest.MonkeyPatch) -> None:
+    opened = _clients_opened(monkeypatch)
+    build = shown("llm.md", "wiring")["build_llm"]
+    counts, limiter = _Counts(), _Limiter()
+    caller = Caller(uuid.uuid4(), None, "test")
+
+    language_model, embeddings, meter, provider, close = build(_Transactions(counts), FrozenClock(), limiter, mock=True)
+
+    assert "mock model" in language_model.generate(caller, _asking(10)).text
+    assert len(embeddings.embed_documents(caller, ["a"])) == 1
+    assert [model for _, model in counts.added] == ["mock-model", "mock-embedding"]
+    assert _checked(provider, limiter).provider == "mock"
+    assert meter.prune(60) == 0
+    close()
+    assert opened == []
 
 
 # --------------------------------------------------------------------------------------- README.md, the error handlers
