@@ -12,6 +12,7 @@ dependencies = [
   "psycopg-pool>=3.3,<3.4",
   "pyjwt[crypto]>=2.15,<3",
   "httpx>=0.28,<0.29",
+  "idna>=3.20,<4",
   "stripe>=16,<17",
   "sentry-sdk[fastapi]>=2.72,<3",
   "posthog>=7.68,<8",
@@ -95,7 +96,7 @@ type = "forbidden"
 source_modules = [
   "app.kernel.errors", "app.kernel.tenancy", "app.kernel.authorization", "app.kernel.events",
   "app.kernel.pagination", "app.kernel.ports", "app.kernel.diagnostics", "app.kernel.jobs",
-  "app.kernel.webhooks", "app.kernel.text", "app.kernel.application",
+  "app.kernel.webhooks", "app.kernel.text", "app.kernel.web_address", "app.kernel.application",
 ]
 forbidden_modules = [
   "app.kernel.infrastructure", "app.kernel.http", "app.kernel.wiring",
