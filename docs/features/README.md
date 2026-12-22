@@ -1,6 +1,6 @@
 # Features
 
-What this code can already do. Each row is finished work: its rules, API, page, settings, tests and documentation. Every feature runs on a laptop without an account, because each provider has a mock.
+What this code can already do. Each row is finished work: its rules, API, page, settings, tests and documentation. Apart from Clerk, no account of a provider is needed to try one: what calls a provider uses its mock, or is off, until you set its mode.
 
 | Feature | Where | In the app | Reach it from code | Guide |
 |---|---|---|---|---|

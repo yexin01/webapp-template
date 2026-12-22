@@ -43,6 +43,7 @@ The API tests run in parallel (pytest-xdist, at most 4 workers, a database each)
 ## Checks
 
 Your pull request must pass the CI jobs. `pnpm verify` runs the first three on your machine; the other two have their own commands. The CodeQL workflow (`.github/workflows/codeql.yml`) runs on GitHub only.
+In the template itself, the web job also runs `pnpm test:recipe`, the worked example of the recipes, which `pnpm verify` does not run. <!-- pack:template -->
 
 - **API:** lint and format, import boundaries, migration lint, strict type checking, the tests with a database, and the dependency audit.
 - **Web:** lint and format, strict type checking, unit tests, contract drift, contract compatibility with the base (a breaking change raises `info.version`), script tests, template initialization, placeholders, documentation links, the module generator check, the account-free build with its bundle secret scan, the dependency audit, the license check, and the account-free browser tests.

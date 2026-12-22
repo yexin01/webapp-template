@@ -626,7 +626,7 @@ Let the error reach Sentry as the original exception, so that `prepareReport` ta
 
 ## Packs
 
-The optional integrations are packs (REPO-14, [ADR-0007](../dev-docs/adr/0007-composable-integrations.md)). A pack is one tool for one job, its provider already chosen, and an app keeps it or leaves it out when it is created: `pnpm init-template --with <names>` keeps the packs it names, and `pnpm init-template --list` prints them. The core is in every app: sign-in, organizations and roles; the database and its row-level security; the web app and the API; the Vercel configuration; the Integrations page; and the projects module, which `pnpm new:module` copies.
+The optional integrations are packs (REPO-14, [ADR-0007](../dev-docs/adr/0007-composable-integrations.md)). A pack is one tool for one job, its provider already chosen, and an app keeps it or leaves it out when it is created: `pnpm init-template --with <names>` keeps the packs it names, and `pnpm init-template --list` prints them. The core is in every app: sign-in, organizations and roles; the database and its row-level security; the web app and the API; the Vercel configuration; the Integrations page; and the projects module, which `pnpm new:module` copies. Why the feature packs are built as they are, their limits and defaults included: [ADR-0009](../dev-docs/adr/0009-toolkit-features.md).
 
 The manifest, `scripts/lib/packs.mjs`, describes each pack: its name, aliases, job and provider, the packs it requires and the keys it needs (the catalogue), the paths it owns, its npm and Python dependencies, its edits to JSON files, and the identifiers that find its code and text.
 

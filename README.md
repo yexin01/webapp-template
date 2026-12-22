@@ -119,6 +119,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 | `pnpm verify` | The checks of CI's api, web and secrets jobs, in CI's order, ending with a PASS/FAIL table; a step that cannot run is SKIPPED, and a run in which nothing passed ends NOTHING RAN (`--help` lists the options). It stops first at a file git does not track yet (`git add -A`: the generator step copies tracked files). CI's other jobs are `pnpm test:vercel-build` and `pnpm test:supabase` |
 | `pnpm verify:quick` | Lint, format, types, and the API and web tests |
 | `pnpm verify:quick`, in the template | Also the footprint check of the integration packs (`pnpm check:packs`) | <!-- pack:template -->
+| `pnpm test:recipe`, in the template | The one check of CI's web job that `pnpm verify` leaves out: the worked example of the recipes, applied to a copy (needs PostgreSQL) | <!-- pack:template -->
 | `pnpm verify:sandbox` | The checks that need provider accounts, each when its keys are in `.env`; ends with an evidence record. It creates objects in those accounts, a test user in your Clerk development instance among them, so it needs the owner's go-ahead (A3 in the [checklist](docs/setup.md#manual-steps-checklist)) |
 | `pnpm test` | API tests (needs `pnpm db:up`) and web unit tests |
 | `pnpm test:e2e` | Playwright tests. Account-free pages, axe and keyboard checks run by default; `E2E_SANDBOX=1` adds the signed-in flows, which create a Clerk test user (A3) |
