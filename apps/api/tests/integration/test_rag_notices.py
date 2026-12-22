@@ -25,6 +25,7 @@ from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import Document, DocumentCode, DocumentFailed, DocumentReady
 from app.modules.rag.service import ingestion
 from tests.conftest import Harness, superuser_query
+from tests.integration.test_rag_ingestion import Extractor
 from tests.rag_helpers import (
     DOCUMENTS,
     Embedder,
@@ -312,6 +313,32 @@ def test_a_document_the_job_gives_up_is_told(new_harness: Callable[..., Harness]
 
     assert [(n.kind, n.body) for n in told.notices] == [
         ("rag.document_failed", "Handbook: Something went wrong while processing it. Try again.")
+    ]
+
+
+def test_a_document_whose_file_could_not_be_read_is_told_when_the_job_gives_it_up(
+    make_harness: Callable[..., Harness], told: Told
+) -> None:
+    """Its page says so at once; nothing ends the document before the job does, and the file tells of itself."""
+    h = make_harness(
+        settings_overrides={**JOBS, "outbox_max_attempts": 2},
+        notifier=told,
+        embedding_model=Embedder(),
+        file_extractor=Extractor(failures=2),
+    )
+    added(add_file(h, "user_alice", upload(h, "user_alice", "handbook.txt", REFUNDS.encode())))
+    drain(h)  # the files module gives up on the file
+    assert told.kinds() == ["files.file_failed"]
+
+    age(h)
+    assert run_job(h) == {"reindexed": 0, "failed": 1}
+    drain(h)
+
+    assert [(n.kind, n.body) for n in told.notices[1:]] == [
+        (
+            "rag.document_failed",
+            "handbook.txt: No text could be read from its file. Delete it, and add a file that holds text.",
+        )
     ]
 
 
