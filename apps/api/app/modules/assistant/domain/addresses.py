@@ -52,10 +52,12 @@ from urllib.parse import urlsplit, urlunsplit
 from app.kernel.text import visible
 from app.kernel.web_address import canonical_host, web_address
 
-# Each learned address is looked for in all the model wrote; past this much, results teach nothing more.
+# Each learned address is looked for in all the model wrote, the addresses and hosts read out of it included; past this
+# much, results teach nothing more.
 MAX_WRITTEN_CHARS = 200_000
-# And past this much of the model's different words and addresses, each of which is read for what it names: that is the
-# costliest part. ``_cost`` says what one counts.
+# And past this much of the model's different words and addresses (the runs between spaces and the characters that end
+# an address, ``_RUN``), each of which is read for what it names: that is the costliest part. ``_cost`` says what one
+# counts: one with letters beyond ASCII more, so that in a script other than Latin the limit is about 600 words.
 MAX_WRITTEN_WORDS = 3_000
 # A query value this long, found in the model's words, was put there by the model: shorter ones meet by chance.
 _MIN_VALUE_CHARS = 4

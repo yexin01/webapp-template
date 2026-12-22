@@ -219,6 +219,7 @@ You get: dependencies installed, a migrated local database, a passing test suite
 ### You are done with Part 1 when
 
 `pnpm check:setup` exits 0 and `pnpm verify:quick` ends without a failed step. For the checks of CI's api, web and secrets jobs (add the account-free end-to-end tests in a browser, the production build, the audits and the secret scan), install Chromium once, run `git add -A` (step 2), and run `pnpm verify`; it takes several minutes, and a step that cannot run (gitleaks not installed, or no scanner for the secret scan's self-test) is reported as skipped. CI's other jobs have their own commands: `pnpm test:vercel-build` (the deployment configuration) and `pnpm test:supabase` (Supabase's PostgreSQL image, needs Docker); the CodeQL scan runs only on GitHub. `pnpm verify --help` lists its options.
+In the template itself, CI's web job also runs `pnpm test:recipe`, which `pnpm verify` does not. <!-- pack:template -->
 
 ### Optional: connect a coding agent to the dev server
 

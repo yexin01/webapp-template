@@ -1,6 +1,6 @@
 # Features
 
-What this code can already do. Each row is finished work: its rules, API, page, settings, tests and documentation. Every feature runs on a laptop without an account, because each provider has a mock.
+What this code can already do. Each row is finished work: its rules, API, page, settings, tests and documentation. Apart from Clerk, no account of a provider is needed to try one: what calls a provider uses its mock, or is off, until you set its mode.
 
 | Feature | Where | In the app | Reach it from code | Guide |
 |---|---|---|---|---|
@@ -30,7 +30,7 @@ A **core** feature is in every app. A **pack** can be left out, and its lines in
 <!-- pack:template:start -->
 ## Combine features
 
-Asked for a product that needs more than one of them, such as a chat with your documents? [The recipes](recipes.md) say which to keep, what already works together, what is left to write and how to test it, with one worked example in full.
+Asked for a product that needs more than one of them, such as a chat with your documents? [The recipes](recipes.md) say which to keep, what already works together, what is left to write and how to test it; [one worked example](worked-example.md) has all its code.
 <!-- pack:template:end -->
 
 <!-- pack:template:start -->

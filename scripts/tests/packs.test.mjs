@@ -94,7 +94,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "SENTRY_DSN, NEXT_PUBLIC_SENTRY_DSN",
       "NEXT_PUBLIC_POSTHOG_KEY, NEXT_PUBLIC_POSTHOG_HOST",
       "RESEND_API_KEY, EMAIL_FROM",
-      "LLM_PROVIDER, LLM_API_KEY",
+      "LLM_PROVIDER, LLM_API_KEY, LLM_MODEL",
       "SCRAPE_API_KEY (Firecrawl only)",
       "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_REGION (not for R2), FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY, NEXT_PUBLIC_FILES_ORIGIN",
       "None of its own (the llm pack's)",
@@ -911,7 +911,7 @@ test("catalogue has a row per public pack, then the core line, and not the templ
   assert.equal(lines.length, PUBLIC.length + 1);
   for (const name of PUBLIC) assert.ok(row(name).startsWith(name), row(name));
   assert.match(row("stripe"), /^stripe\s+billing\s+Free and Pro subscriptions\s+Stripe\s+-\s+STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY$/);
-  assert.match(row("llm"), /^llm\s+-\s+Language models: text, tools, embeddings\s+Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
+  assert.match(row("llm"), /^llm\s+-\s+Language models: text, tools, embeddings\s+Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server\s+-\s+LLM_PROVIDER, LLM_API_KEY, LLM_MODEL$/);
   assert.match(row("mcp"), /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+-\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
   assert.match(row("websearch"), /^websearch\s+search, web-search\s+Search the web\s+Tavily, Brave or Exa\s+-\s+WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY$/);
   assert.match(row("assistant"), /\s+needs llm\s+None of its own/);
