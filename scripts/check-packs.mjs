@@ -91,6 +91,7 @@ const COMMENT = {
   hash: { open: "#", close: "", start: /#/ },
   slash: { open: "//", close: "", start: /\/\/|\/\*/ },
   sql: { open: "--", close: "", start: /--/ },
+  css: { open: "/*", close: " */", start: /\/\*/ },
   html: { open: "<!--", close: " -->", start: /<!--/ },
 };
 
@@ -108,7 +109,7 @@ const regionHint = (syntax, name) => {
 const spell = (syntax) => {
   const { open, close } = COMMENT[syntax];
   const mark = (suffix) => `${open} pack:<name>${suffix}${close}`;
-  return syntax === "sql" ? `${mark(":start")} … ${mark(":end")}` : `${mark(":start")} … ${mark(":end")} or ${mark("")}`;
+  return syntax === "sql" || syntax === "css" ? `${mark(":start")} … ${mark(":end")}` : `${mark(":start")} … ${mark(":end")} or ${mark("")}`;
 };
 
 /** The text of a marker-like comment on the line that did not parse as a marker, or null. */

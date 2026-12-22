@@ -95,8 +95,7 @@ scenario("with leaveRunning, what a child that ends in time started stays; a tim
   const result = await superviseGroup({ child: shell(procs, `${heartbeat(kept)} & ${untilBeating(kept)}`), graceMs: 500, leaveRunning: true });
   assert.deepEqual(result, { exitCode: 0, signal: null, timedOut: false, forwarded: null });
   const size = statSync(kept).size;
-  await sleep(300);
-  assert.ok(statSync(kept).size > size, "the job runs on after the child ended (the scenario stops it)");
+  await until(() => statSync(kept).size > size); // the job runs on after the child ended (the scenario stops it)
 
   const late = path.join(dir, "late");
   const timed = await superviseGroup({ child: shell(procs, `${heartbeat(late)} & wait`), graceMs: 500, timeoutMs: 300, leaveRunning: true });

@@ -1,6 +1,6 @@
 # Factory: the autonomous development system
 
-Design, 2026-12-20. Status: approved by the owner on 2026-12-21, with their answers to the builder check (D8 to D10). Written for the engineer, human or agent, who plans and builds it. "Factory" is a working name.
+Design, 2026-12-20. Status: approved by the owner on 2026-12-21, with their answers to the builder check (D8 to D10). Written for the engineer, human or agent, who plans and builds it. "Factory" is a working name. Changed on 2026-12-22, after the hardening of the CLI and the owner's answers of that day ([ADR-0008](../adr/0008-factory.md)): the agents' worktrees belong to a repository of their own, the fence, and the default models.
 
 The authoritative specification is [`dev-docs/engineering-implementation-plan.md`](../engineering-implementation-plan.md). This document proposes an addition to it. Once approved, its requirements move into the specification (see "Fitting this repository").
 
@@ -242,8 +242,10 @@ factory-data/
     config.json           the repository's config (below)
     lessons.md            the repository's lessons
     repo.json             the user's checkout path, clone path, registration time
-    clone/                the factory's git clone; the conductor's working directory
+    clone/                the factory's git clone; only the CLI writes it
+    agents.git/           the agents' bare repository; it owns the worktrees
     wt/<feature-id>/      one worktree per feature in progress
+    fence/                the home folder of the commands that run in the fence
     features/<feature-id>/  state.json, events.jsonl, questions.md, runs/
     conductor.json        session id, host, heartbeat, sleep_until
 ```
@@ -437,7 +439,7 @@ It reuses v1's review, verify, fix and merge parts, the quota gate, the fence an
 
 ### The conductor
 
-There is one conductor session per registered repository. Its working directory is that repository's clone, so every workflow agent it starts gets that repository's rules.
+There is one conductor session per registered repository. Its working directory is not the clone, which only the CLI writes ([ADR-0008](../adr/0008-factory.md#what-the-hardening-of-2026-12-22-adds-hc), HC-11). P4 chooses the folder, so that every workflow agent the conductor starts still gets that repository's rules.
 
 The watchdog starts it with an explicit configuration, never the user's user settings:
 - `--setting-sources project,local`;
@@ -449,15 +451,17 @@ The watchdog starts it with an explicit configuration, never the user's user set
 
 The generated session settings contain:
 - the permission mode `dontAsk`. It must deny anything not allowed rather than prompt; spike S2 verifies this.
-- allow rules for `Workflow(factory:*)`, the `factory` CLI, git and the repository's own commands, and file edits inside the clone, the worktrees and the data directory;
+- allow rules for `Workflow(factory:*)`, the `factory` CLI, git and the repository's own commands, and file edits inside the worktrees; never `factory permit` or `factory answer`, which speak for the owner;
 - deny rules for `git push`, `gh`, provider and deploy CLIs, `--no-verify`, edits to lint and format configuration, and, where a rule can express it, deleting files outside the worktrees;
 - `workflowSizeGuideline: large` and `autoContinueAtUsageLimit: true`;
 - a status line command that writes each usage reading to `quota.json`.
 
 **Unattended runs happen only inside a fence (D10).** Deny rules match only the commands an agent types. Code the agents write runs during tests and builds with the rights of whoever runs it. The fence is Claude Code's Bash sandbox. It confines every command an agent runs, and everything those commands start (tests, build scripts, the code the agents wrote), to:
-- writes only to the clone, the worktrees, the data directory and temporary folders;
+- writes only to the worktrees, `agents.git`, temporary folders and the result file of the agent's own run (DC-18 in [ADR-0008](../adr/0008-factory.md#the-designs-calls-dc));
 - network access only to the hosts the repository needs (package registries, the local database);
 - no access to the user's credentials: git credential helpers, SSH keys, provider CLI logins such as the Vercel CLI's.
+
+The commands that the CLI runs itself (setup, the checks, `factory exec`) have a sandbox of the CLI's own, built and proven on 2026-12-22 ([record](../evidence/2026-12-22-factory-hardening.md)).
 
 The conductor refuses to start unattended unless the fence is in place, and `factory doctor` reports on it.
 
@@ -552,10 +556,10 @@ Model defaults are my calls and can be changed in the config:
 
 | Role | Model | Effort |
 |---|---|---|
-| Conductor | Sonnet 5.5 | medium |
-| Planner, reviewers, retro | Opus 5.5 | high |
-| Verifiers | Opus 5.5 | max |
-| Builders, fixers | Sonnet 5.5 | high |
+| Conductor | Sonnet 5.6 | medium |
+| Planner, reviewers, retro | Opus 5.6 | high |
+| Verifiers | Opus 5.6 | max |
+| Builders, fixers | Sonnet 5.6 | high |
 
 ### Guess or park (D4)
 
@@ -764,7 +768,7 @@ Right after v1 comes the improvement program, `/factory:improve`.
   - `init-template` treats the factory as template-only;
   - `--with factory` registers a new app instead of copying the factory into it.
 - **"Multi-agent system":** read as the factory's stages used on demand (`/factory:plan`, `/factory:review`, `/factory:run`, `/factory:retro`), and "autonomous development system" as those plus the 24/7 conductor.
-- **Conductor:** one per repository, in a clone the factory owns, started without the user's user settings and plugins.
+- **Conductor:** one per repository, in a folder the factory owns that is not the clone, started without the user's user settings and plugins.
 - **Host:** an interactive session inside screen is preferred over `--bg`; spike S1 decides.
 - **Config and lessons:** in the data directory by default, so a repository needs no change to start; a committed `.factory/` is optional.
 - **Models:** the defaults above.
@@ -781,8 +785,8 @@ Right after v1 comes the improvement program, `/factory:improve`.
 - **Morning review:** named `/factory:morning`, so that `/factory:review` can be the on-demand review.
 - **Product mode in v1:** it is built late. Until composable-integrations lands, it creates apps with every integration kept, then uses `--with`. It has its own acceptance criterion (12).
 - **The improvement program's topics for this repository:** the nine topics of the December 2026 program.
-- **The fence:** (amended by [ADR-0008, DC-18](../adr/0008-factory.md#the-designs-calls-dc), until the owner confirms or reverses it)
-  - writes go only to the clone, the worktrees, the data directory and temporary folders;
+- **The fence:** (narrowed by [ADR-0008, DC-18](../adr/0008-factory.md#the-designs-calls-dc), confirmed on 2026-12-22)
+  - writes go only to the worktrees, `agents.git`, temporary folders and the run's result file;
   - the network reaches only registries and the local database;
   - the owner's credentials are out of reach;
   - in the fallback, a `factory` macOS user signs in with a long-lived subscription token.

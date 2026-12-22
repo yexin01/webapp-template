@@ -59,7 +59,7 @@ test("init clones the checkout, creates factory/next and the factory remote, and
   assert.equal(result.unchanged, false);
   assert.equal(result.dryRun, false);
   assert.equal(result.config.checks.full, "npm test");
-  assert.equal(result.actions.length, 5 + STAGES.length);
+  assert.equal(result.actions.length, 6 + STAGES.length);
   assert.deepEqual(result.actions.slice(0, 2).map((action) => action.split(" ")[0]), ["clone", "create"]);
 });
 
@@ -377,6 +377,24 @@ test("a configuration already in the data directory is kept, and --set changes o
   const after = readJson(file);
   assert.equal(after.timeouts.full, 120);
   assert.equal(after.checks.full, "npm run verify", "the owner's edit stays");
+});
+
+test("a configuration from before the fence and the protected paths gets the proposal's, from init, and doctor asks for that until then", async (t) => {
+  const fx = registerFixture(t, { sets: ['checks.quick="true"'] });
+  const file = repoLayout(fx.home, fx.name).config;
+  const { fence, protected: globs, ...older } = JSON.parse(readFileSync(file, "utf8"));
+  assert.ok(globs.length > 0 && fence.hosts.length > 0);
+  writeFileSync(file, JSON.stringify(older));
+  const told = async () => JSON.parse((await runCli(["doctor", "--json"], { env: fx.env, cwd: fx.root, now: FIXED })).stdout).find((check) => check.id === "repo:app:config");
+  const before = await told();
+  assert.equal(before.status, "warn");
+  assert.match(before.fix, /has no fence and no protected, .*factory init .* adds/);
+  const again = await runCli(["init", fx.checkout], { env: fx.env, cwd: fx.root, now: FIXED });
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stdout, /update the configuration .* \(it lacked fence and protected: proposed from the checkout's files\)/);
+  const now = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual([now.fence.mode, now.fence.hosts, now.protected, now.checks.quick], ["on", fence.hosts, globs, "true"]);
+  assert.equal((await told()).status, "ok");
 });
 
 test("a configuration committed in the checkout governs: it is checked, no copy is written, and --set is refused", async (t) => {
@@ -1009,4 +1027,70 @@ test("a clone that lost its owner branch and factory/next is repaired and brough
   assert.equal(r.code, 0, r.stderr);
   assert.equal(git(clone, "rev-parse", "main"), second);
   assert.equal(git(clone, "rev-parse", "factory/next"), second);
+});
+
+test("a missing factory/next is made at the commit the owner's checkout has on main, whatever the clone's refs and remote say of it", async (t) => {
+  const { root, checkout } = makeCheckout(t);
+  const home = path.join(root, "factory-home");
+  assert.equal((await init(home, [checkout])).code, 0);
+  const clone = path.join(home, "repos/app/clone");
+  const first = headOf(checkout, { env: gitEnv() });
+  // the ref that the last fetch left was moved to a commit nobody of the owner's made, and the clone's main is current
+  const planted = git(clone, "commit-tree", `${first}^{tree}`, "-p", first, "-m", "planted");
+  git(clone, "update-ref", "refs/remotes/owner/main", planted);
+  git(clone, "branch", "--delete", "--force", "factory/next");
+  assert.equal((await init(home, [checkout])).code, 0);
+  assert.equal(git(clone, "rev-parse", "factory/next"), first);
+
+  // the clone's fetches go to a decoy, which has the owner's next commit and one more
+  writeFileSync(path.join(checkout, "later.txt"), "later\n");
+  const second = commitAll(checkout, "add later.txt");
+  const decoy = path.join(tempDir(t), "decoy");
+  gitOk(["clone", "--quiet", "--", checkout, decoy], { env: gitEnv() });
+  const more = commitAll(decoy, "the decoy's");
+  git(clone, "config", `url.${decoy}.insteadOf`, checkout);
+  git(clone, "branch", "--delete", "--force", "factory/next");
+  assert.equal((await init(home, [checkout])).code, 0);
+  assert.equal(git(clone, "rev-parse", "refs/remotes/owner/main"), more, "the fetch went to the decoy");
+  assert.equal(git(clone, "rev-parse", "factory/next"), second);
+});
+
+test("init makes the agents' repository, with the clone's branches and the owner's identity, and makes a lost one again", async (t) => {
+  const { root, checkout } = makeCheckout(t);
+  const home = path.join(root, "factory-home");
+  git(checkout, "config", "user.name", "The Owner");
+  git(checkout, "config", "user.email", "owner@example.invalid");
+  const r = await init(home, [checkout]);
+  const agents = path.join(home, "repos/app/agents.git");
+  assert.match(r.stdout, /create .*agents\.git, the repository of the agents' worktrees/);
+  const head = headOf(checkout, { env: gitEnv() });
+  const look = () => [git(agents, "rev-parse", "--is-bare-repository"), git(agents, "for-each-ref", "--format=%(refname) %(objectname)"), git(agents, "config", "--local", "user.name"), git(agents, "remote")];
+  const made = ["true", `refs/heads/factory/next ${head}\nrefs/heads/main ${head}`, "The Owner", ""];
+  assert.deepEqual(look(), made);
+  // nothing of it leads to the clone: what is written in one is not in the other
+  assert.equal(existsSync(path.join(agents, "objects", "info", "alternates")), false);
+  assert.doesNotMatch((await init(home, [checkout])).stdout, /agents\.git/, "a second init has nothing to do for it");
+  rmSync(agents, { recursive: true });
+  assert.match((await init(home, [checkout])).stdout, /agents\.git/);
+  assert.deepEqual(look(), made);
+  // a folder there that is no repository is the owner's to look at
+  rmSync(agents, { recursive: true });
+  mkdirSync(agents);
+  writeFileSync(path.join(agents, "notes.txt"), "mine\n");
+  const refused = await init(home, [checkout]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /agents\.git exists and is not a git repository/);
+  assert.equal(readFileSync(path.join(agents, "notes.txt"), "utf8"), "mine\n");
+});
+
+test("a CLI that a git hook started registers the checkout it was given, not the repository that GIT_DIR names", async (t) => {
+  const { root, checkout } = makeCheckout(t);
+  const other = makeRepo(tempDir(t), { files: { "other.txt": "x\n" } });
+  const before = snapshot(other);
+  const home = path.join(root, "factory-home");
+  const r = await init(home, [checkout], { env: { GIT_DIR: path.join(other, ".git"), GIT_WORK_TREE: other, GIT_INDEX_FILE: path.join(other, ".git", "index") } });
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(git(path.join(home, "repos/app/clone"), "rev-parse", "factory/next"), headOf(checkout, { env: gitEnv() }));
+  assert.equal(git(checkout, "remote"), "factory");
+  assert.deepEqual(snapshot(other), before);
 });

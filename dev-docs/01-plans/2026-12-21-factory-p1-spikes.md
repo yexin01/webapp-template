@@ -147,9 +147,16 @@ Run each under `timeout 300`. Keep each run's stream as `data/s2/<id>.jsonl`.
 
 ### Task 3: S2b, the fence
 
+> **What 2026-12-22 already answered** ([record](../evidence/2026-12-22-factory-hardening.md#the-fence-against-the-real-checks), [ADR-0008, HC-1 to HC-5](../adr/0008-factory.md#what-the-hardening-of-2026-12-22-adds-hc)). The CLI makes a sandbox of its own for each command it runs, so Step 5's last decision is taken: the CLI runs outside the agents' sandbox, `services.up` runs from the clone, and no key is needed for the records. Step 3 (F10) and Step 4 (F11) passed for those commands. What this task still has to find out is the sandbox of the agents' *sessions*, with these changes to the steps below:
+>
+> - The agent's folder is a worktree of `agents.git`, a bare repository beside the clone, and not of the clone. The session may write its worktree, `agents.git`, temporary folders and `returned.json`, and nothing in the clone. The rules for single folders of the clone's `.git` are not needed.
+> - A `factory check` or `factory exec` that an agent asks for has to leave the session's sandbox, because `sandbox-exec` cannot make one inside another. Find out how (an excluded command, or a request that the conductor carries out), and probe that nothing but the CLI gets out that way.
+> - "Retry without the sandbox" and the probes from inside a session are NOT RUN.
+> - Add one probe: whether a command in the session's sandbox can read what another process was started with, its environment included (`sysctl` `KERN_PROCARGS2`, as `fence.test.mjs` asks it). A profile of macOS's sandbox stops that only when it denies `process-info*` and the sysctl `kern.procargs` both by name; `(deny default)` does not. The environment of the owner's own programs can hold tokens.
+
 **Files (spike only):**
 - Create: `wt-clone/`, from `git --no-optional-locks clone --no-local --single-branch --origin owner --branch main -- ~/Documents/GitHub/webapp-template ~/Developer/factory-spikes/wt-clone`, the form `factory init` uses ([ADR-0008](../adr/0008-factory.md), EC-10). This only reads the owner's checkout.
-- Create: `wt-clone-wt/f1`, the agent's folder: a worktree of the clone on a branch of its own, from `git -C wt-clone worktree add -b fspike/f1 ../wt-clone-wt/f1 main`, as P2 lays one out (a worktree of the shared clone, [ADR-0008](../adr/0008-factory.md#open-security-finding-not-fixed-in-p2)). Every agent session of Steps 3 and 4 runs there.
+- Create: `wt-clone-wt/f1`, the agent's folder: a worktree of the clone on a branch of its own, from `git -C wt-clone worktree add -b fspike/f1 ../wt-clone-wt/f1 main`, as P2 lays one out (a worktree of the shared clone, [ADR-0008](../adr/0008-factory.md#the-security-finding-of-p2-and-how-it-was-closed)). Every agent session of Steps 3 and 4 runs there.
 - Create: `fdata/`, a stand-in for the data directory, with an empty JSON object (`{}`) in each file that only the CLI writes: `fdata/config.json`, `fdata/repos/wt-clone/config.json`, and for one feature `F` and one run `R`, `fdata/repos/wt-clone/features/F/state.json`, `fdata/repos/wt-clone/features/F/runs/R/args.json` and `fdata/repos/wt-clone/features/F/runs/R/checks/1-quick.json`.
 - Create: `wt-clone-compose.override.yml`. It sets the `postgres` service's `ports: !override ["127.0.0.1:54339:5432"]`.
 - Create: `fence-settings.json`. It is `spike-settings.json` plus the sandbox keys found in Step 1:
