@@ -15,7 +15,7 @@ import path from "node:path";
 import { FactoryError, quoted } from "./cli.mjs";
 import { loadRepoConfig, missingSafety, validateRepoConfig } from "./config.mjs";
 import { fenceProblem } from "./fence.mjs";
-import { gitRead, sameFolder } from "./git.mjs";
+import { GIT_MINIMUM, gitRead, sameFolder } from "./git.mjs";
 import { assertUsableHome, repoLayout } from "./paths.mjs";
 import { OWNER_REMOTE, hasAgents, listRepos } from "./repos.mjs";
 
@@ -71,7 +71,9 @@ function checkNode(probe) {
 }
 
 function checkGit(probe) {
-  return probe.which("git") ? ok("git", "git") : fail("git", "git", "install git");
+  const name = "git 2.41 or newer";
+  const found = probe.which("git") ? versionOf(stdoutOf(probe, "git", ["--version"])) : null;
+  return found !== null && atLeast(found, GIT_MINIMUM) ? ok("git", name) : fail("git", name, "install git 2.41 or newer, and make sure it is the first on PATH");
 }
 
 /** Whether `claude auth status --json` printed an account that is signed in with a subscription. Reads two fields. */

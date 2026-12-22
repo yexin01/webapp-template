@@ -41,8 +41,10 @@ const REPOSITORY_VARIABLES = new Set([
   "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_INDEX_VERSION", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR",
   "GIT_NAMESPACE", "GIT_PREFIX", "GIT_IMPLICIT_WORK_TREE", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_SHALLOW_FILE", "GIT_GRAFT_FILE",
   "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_ATTR_SOURCE", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS", "GIT_LITERAL_PATHSPECS",
-  "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
+  "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS", "GIT_INTERNAL_SUPER_PREFIX",
 ]);
+/** The first git that reads a commit's attributes instead of the working tree's when asked to (`--attr-source`): `differsFrom` needs it. */
+export const GIT_MINIMUM = "2.41.0";
 /**
  * What every git call runs with, whatever its environment. A replace ref changes what a commit holds and a graft
  * which commits are its parents, for any git that reads them: with these, the factory's git ignores both and reads
@@ -228,7 +230,8 @@ function requireObjectId(commit) {
  * commit nor ignored. It trusts nothing of the git metadata that `dir` brings: not its `.git` file, its index, the
  * configuration, the exclude file or the attributes of its repository. Git runs with `repo` as the repository, an
  * index made for this call (so every file is read, none skipped for its stat data) and the commit's own
- * `.gitattributes`.
+ * `.gitattributes`. Those are asked for with an option, not with the variable `GIT_ATTR_SOURCE`: a git older than
+ * GIT_MINIMUM ignores the variable, and would let attributes that nobody committed hide a change; it refuses the option.
  *
  * What it still takes from `dir` is the `.gitignore` files: one that differs from the commit's makes the answer true
  * by itself, but a new one that ignores itself hides, with it, files that are not in the commit. So an ignored file
@@ -238,11 +241,14 @@ export function differsFrom({ repo, dir, commit, untracked = true, env }) {
   requireObjectId(commit);
   const own = path.join(repo, ".git");
   const scratch = mkdtempSync(path.join(own, "factory-index-"));
-  const opts = { cwd: dir, env, vars: { GIT_DIR: own, GIT_WORK_TREE: dir, GIT_INDEX_FILE: path.join(scratch, "index"), GIT_ATTR_SOURCE: commit } };
-  const reads = ["--no-optional-locks", ...PINNED_DETECTION];
+  const opts = { cwd: dir, env, vars: { GIT_DIR: own, GIT_WORK_TREE: dir, GIT_INDEX_FILE: path.join(scratch, "index") } };
+  const asCommitted = `--attr-source=${commit}`;
+  const reads = [asCommitted, "--no-optional-locks", ...PINNED_DETECTION];
   try {
-    gitOk(["read-tree", commit], opts);
-    git([...PINNED_DETECTION, "update-index", "-q", "--refresh"], opts); // its status only says whether something differs
+    const read = git([asCommitted, "read-tree", commit], opts);
+    if (/unknown option: --attr-source/.test(read.stderr)) throw new FactoryError("this git is too old to compare files with a commit safely", { hint: "install git 2.41 or newer, and make sure it is the first on PATH" });
+    succeeded(["read-tree", commit], read);
+    git([asCommitted, ...PINNED_DETECTION, "update-index", "-q", "--refresh"], opts); // its status only says whether something differs
     if (succeeded(["diff-files"], git([...reads, "diff-files", "--name-only", "-z", "--no-ext-diff", "--ignore-submodules=dirty"], opts)) !== "") return true;
     if (!untracked) return false;
     return succeeded(["ls-files"], git([...reads, "ls-files", "--others", "--exclude-standard", "--directory", "--no-empty-directory", "-z"], opts)) !== "";

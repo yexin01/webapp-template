@@ -199,7 +199,7 @@ Most were found by a review of P2's code, an automated security review among the
 7. **HC-7, `factory/next`.** `init` makes it at the commit that the owner's checkout has, never at a ref of the clone, and no agent can move it: the clone's refs are the CLI's.
 8. **HC-8, `exec` and the heavy lock.** A command that the configuration calls heavy holds the heavy lock under `factory exec` too, and waits for it as a full check does. (This changes EC-18.)
 9. **HC-9, results under a broken configuration.** `record` reads the configuration before it takes the feature's lock, and problems in it refuse an approval only: an interrupted, failed or parked result is recorded. (`lib/runs.mjs`)
-10. **HC-10, doctor and `INSTALL.md`.** `factory doctor` also checks that a fence can be made, that `agents.git` is there, and that the installed plugin has the CLI the launcher runs. It runs no git in `agents.git`. [`INSTALL.md`](../../tools/factory/INSTALL.md) exists and says what can be installed today. (This changes EC-37.)
+10. **HC-10, doctor and `INSTALL.md`.** `factory doctor` also checks that a fence can be made, that `agents.git` is there, and that the installed plugin has the CLI the launcher runs. It runs no git in `agents.git`. It asks for git 2.41 or newer: the comparison of a worktree with a commit (HC-1) needs that git's `--attr-source`, and an older git is refused there too. [`INSTALL.md`](../../tools/factory/INSTALL.md) exists and says what can be installed today. (This changes EC-37.)
 11. **HC-11, for P3 and P4.** The conductor's working directory must not be the clone, because a session in it would write there. The allow rules of agents must not include `factory permit` or `factory answer`: both speak for the owner.
 
 ## Consequences

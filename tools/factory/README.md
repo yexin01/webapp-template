@@ -2,7 +2,7 @@
 
 The `factory` command line: the part of the factory, the autonomous development system, that is ordinary code. It owns the data directory (`FACTORY_HOME`), the configuration, the intake of feature specs, the registration of repositories, the locks, the recorded checks, the lessons and the state of each feature. The agents that plan, build, review and verify run on top of it and call it for every fact they need; they never write those facts themselves. Today only the command line exists; the plugin with the agents, the skills and the stages is phase P3.
 
-It is a Node program (22.12 or newer) with no dependencies, and a template-only part of this repository: `pnpm init-template` does not copy it into an adopter's project.
+It is a Node program (22.12 or newer) with no dependencies, needs git 2.41 or newer, and a template-only part of this repository: `pnpm init-template` does not copy it into an adopter's project.
 
 - The design: [dev-docs/00-brainstorming/2026-12-20-factory-design.md](../../dev-docs/00-brainstorming/2026-12-20-factory-design.md). Its requirements: [specification §24](../../dev-docs/engineering-implementation-plan.md#24-developer-system-factory). Its decisions: [ADR-0008](../../dev-docs/adr/0008-factory.md).
 - Installing it: [INSTALL.md](INSTALL.md).

@@ -186,6 +186,20 @@ test("differsFrom trusts none of the git metadata an agent writes, and runs no c
   }
 });
 
+test("a git that cannot be asked for the commit's attributes compares nothing: it says to install a newer one", (t) => {
+  const made = layout(t);
+  // git as it was before 2.41: it does not know the option, and ignores the variable that means the same
+  const bin = path.join(made.root, "bin");
+  mkdirSync(bin);
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  writeFileSync(path.join(bin, "git"), `#!/bin/sh\nfor a; do case "$a" in --attr-source=*) echo "unknown option: $a" >&2; exit 129;; esac; done\nexec '${real}' "$@"\n`);
+  chmodSync(path.join(bin, "git"), 0o755);
+  const old = { ...env, PATH: `${bin}${path.delimiter}${env.PATH}` };
+  assert.equal(headOf(made.clone, { env: old }), made.commit, "the control: the rest of git works");
+  assert.throws(() => made.differs({ env: old }), (error) => error instanceof FactoryError && /too old/.test(error.message) && /2\.41/.test(error.hint));
+  assert.deepEqual(readdirSync(path.join(made.clone, ".git")).filter((name) => name.startsWith("factory-index-")), [], "nothing is left behind");
+});
+
 test("takeCommit brings a commit into the clone from a repository whose configuration names commands, and runs none", (t) => {
   const { clone, agents, dir, mark, command } = layout(t);
   write(dir, "b.txt", "b\n");

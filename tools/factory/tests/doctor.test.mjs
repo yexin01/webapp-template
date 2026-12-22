@@ -30,13 +30,14 @@ const ran = (stdout, status = 0) => ({ status, stdout });
  */
 function makeProbe(t, { answers = {}, ...over } = {}) {
   const calls = [];
-  const given = { version: ran("2.1.299 (Claude Code)\n"), auth: ran(SIGNED_IN), ...answers };
+  const given = { git: ran("git version 2.50.1 (Apple Git-155)\n"), version: ran("2.1.299 (Claude Code)\n"), auth: ran(SIGNED_IN), ...answers };
   const probe = {
     nodeVersion: "24.1.0",
     which: (cmd) => `/usr/bin/${cmd}`,
     exec(cmd, args) {
       calls.push([cmd, ...args]);
       const line = [cmd, ...args].join(" ");
+      if (line === "git --version") return given.git;
       if (line === "claude --version") return given.version;
       if (line === "claude auth status --json") return given.auth;
       throw new Error(`the test did not expect ${line}`);
@@ -154,11 +155,17 @@ test("node is compared by its numbers, 22.12 and newer pass", (t) => {
   for (const version of ["22.11.9", "22.0.0", "21.99.99", "20.11.0", "9.99.0", "not a version"]) assert.equal(node(version), "fail", version);
 });
 
-test("git must be there", (t) => {
+test("git must be there, 2.41 or newer", (t) => {
   const { home, env, probe } = healthy(t);
   const checks = runDoctor({ home, env, probe: { ...probe, which: (cmd) => (cmd === "git" ? null : `/usr/bin/${cmd}`) } });
-  assert.deepEqual(pick(checks, "git"), { status: "fail", fix: "install git" });
+  const fix = "install git 2.41 or newer, and make sure it is the first on PATH";
+  assert.deepEqual(pick(checks, "git"), { status: "fail", fix });
   assert.equal(pick(checks, "claude").status, "ok");
+  // an older one cannot compare a worktree with a commit without obeying attributes that nobody committed
+  const git = (answer) => pick(runDoctor({ home, env, probe: makeProbe(t, { answers: { git: answer }, claudeConfigDir: probe.claudeConfigDir }) }), "git");
+  for (const version of ["2.41.0", "2.50.1 (Apple Git-155)", "3.0.0"]) assert.equal(git(ran(`git version ${version}\n`)).status, "ok", version);
+  for (const version of ["2.40.4", "2.39.5 (Apple Git-154)", "1.99.0", "of another shape"]) assert.deepEqual(git(ran(`git version ${version}\n`)), { status: "fail", fix }, version);
+  assert.deepEqual(git(ran("", 1)), { status: "fail", fix }, "a git that does not run");
 });
 
 test("no fence is a warning that says why, and what doing without it means", (t) => {
@@ -191,7 +198,7 @@ test("below the tested Claude Code version is a warning; no claude is a failure"
   const checks = runDoctor({ home, env, probe: missing });
   assert.deepEqual(pick(checks, "claude"), { status: "fail", fix: "install Claude Code" });
   assert.deepEqual(pick(checks, "claude:auth"), { status: "fail", fix: "install Claude Code, then run claude auth login" });
-  assert.deepEqual(missing.calls, []);
+  assert.deepEqual(missing.calls, [["git", "--version"]]);
 });
 
 test("a signed-out Claude Code fails claude:auth, and no field of its output is printed", async (t) => {
@@ -617,7 +624,7 @@ test("the text has a line for each check and its fix beneath it, and --json prin
     [
       "FAIL Node 22.12 or newer",
       "     install Node 22.12 or newer",
-      "ok   git",
+      "ok   git 2.41 or newer",
       "WARN Claude Code",
       "     the factory was tested with Claude Code 2.1.299",
       "ok   Claude Code signed in",
