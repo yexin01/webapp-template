@@ -48,6 +48,13 @@ DOCUMENT: dict[str, Any] = {
                 }
             },
         },
+        "/api/v1/stream": {
+            "post": {
+                "responses": {
+                    "200": {"content": {"text/event-stream": {"schema": {"$ref": "#/components/schemas/Event"}}}}
+                }
+            }
+        },
         "/api/v1/projects/{project_id}": {
             "delete": {"responses": {"204": {"description": "gone"}}},
             "get": {"responses": {"200": {"content": {"application/json": {"schema": {"type": "object"}}}}}},
@@ -65,6 +72,19 @@ DOCUMENT: dict[str, Any] = {
                 "type": "object",
                 "required": ["status", "code"],
                 "properties": {"status": {"type": "integer"}, "code": {"type": "string"}},
+            },
+            "Event": {
+                "anyOf": [{"$ref": "#/components/schemas/Said"}, {"$ref": "#/components/schemas/Done"}],
+            },
+            "Said": {
+                "type": "object",
+                "required": ["type", "text"],
+                "properties": {"type": {"type": "string", "const": "said"}, "text": {"type": "string"}},
+            },
+            "Done": {
+                "type": "object",
+                "required": ["type"],
+                "properties": {"type": {"type": "string", "const": "done"}},
             },
             "Page": {
                 "type": "object",
@@ -550,3 +570,26 @@ def test_a_paused_recorder_records_nothing_and_resumes() -> None:
         Recorder.paused = False
     run_asgi(Recorder(inner, sink), scope)
     assert len(sink) == 1
+
+
+def _streamed(body: str) -> list[str]:
+    record = Record("POST", "/api/v1/stream", 200, "text/event-stream; charset=utf-8", body.encode())
+    return Contract(DOCUMENT).conformance(record)
+
+
+def test_each_events_data_is_checked_against_the_streams_schema_and_comments_are_skipped() -> None:
+    assert _streamed(': ping\n\ndata: {"type":"said","text":"a\u2028b"}\n\ndata: {"type":"done"}\n\n') == []
+
+
+@pytest.mark.parametrize(
+    ("body", "problem"),
+    [
+        ('data: {"type":"said"}\n\n', "event 1"),
+        ('data: {"type":"shout"}\n\n', "event 1"),
+        ("data: not json\n\n", "not JSON"),
+        ('data: {"type":"done"}\n\nevent: done\n\n', "neither data nor a comment"),
+        ("", "no event"),
+    ],
+)
+def test_an_event_the_schema_does_not_allow_is_reported(body: str, problem: str) -> None:
+    assert problem in "; ".join(_streamed(body))
