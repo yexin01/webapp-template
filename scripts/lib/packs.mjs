@@ -216,8 +216,8 @@ export const PACKS = [
   }),
   pack({
     name: "llm",
-    job: "LLM connectivity check",
-    provider: "Anthropic or OpenAI",
+    job: "Language models: text, tools, embeddings",
+    provider: "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server",
     keys: "LLM_PROVIDER, LLM_API_KEY",
     owns: [
       "apps/api/app/modules/llm/",
@@ -227,6 +227,7 @@ export const PACKS = [
       "apps/api/tests/unit/test_language_model.py",
       "apps/api/tests/unit/test_llm_adapters.py",
       "apps/api/tests/unit/test_llm_anthropic.py",
+      "apps/api/tests/unit/test_llm_embeddings.py",
       "apps/api/tests/unit/test_llm_gemini.py",
       "apps/api/tests/unit/test_llm_http.py",
       "apps/api/tests/unit/test_llm_mistral.py",
@@ -234,13 +235,21 @@ export const PACKS = [
       "apps/api/tests/unit/test_llm_openai_compatible.py",
       "apps/api/tests/unit/test_llm_service.py",
       "apps/api/tests/unit/test_llm_settings.py",
+      "apps/api/tests/unit/test_llm_usage_meter.py",
       "apps/api/tests/integration/test_llm_access.py",
       "apps/api/tests/integration/test_llm_disabled.py",
       "apps/api/tests/integration/test_llm_limits.py",
+      "apps/api/tests/integration/test_llm_usage.py",
       "apps/web/src/features/llm/",
+      "supabase/migrations/20261222000100_llm_usage.sql",
+      "docs/features/llm.md",
     ],
     // Every case runs with LLM_MODE set: a deployment must name each mode, and the API refuses one it lacks.
-    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["LLM_MODE"] }],
+    edits: [
+      { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["LLM_MODE"] },
+      // The prune-llm-usage job's schedule: the root vercel.json lists the registered jobs.
+      { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/prune-llm-usage" } },
+    ],
     // `llm` at the start of a word or after an underscore (`build_llm`, `INCLUDE_LLM`), never inside one
     // (`fullmatch`, `restoreAllMocks`), the providers by name, and what other modules use of it: the services and ports
     // for a chat, an embedding or a language model, and the error for a text that is too long for one.
@@ -268,6 +277,42 @@ export const PACKS = [
     // Scraping by name, in any form of the word and in any name that starts with it (SCRAPE_MODE, ScrapeService,
     // scrapePage), and the provider. Never a word that only ends like it (`skyscraper`) or plain `scrap`.
     identifiers: /(?<![a-z])scrap(?:e|ing)|firecrawl/i,
+  }),
+  pack({
+    name: "files",
+    aliases: ["uploads", "documents"],
+    job: "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)",
+    provider: "Any S3-compatible store",
+    keys: "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY",
+    // The files module (the store adapters, the extraction, the routes and the tools), its tables, and their tests,
+    // with the stub that answers as an S3 store and the documents the tests make.
+    owns: [
+      "apps/api/app/modules/files/",
+      "apps/api/tests/files_documents.py",
+      "apps/api/tests/files_s3_stub.py",
+      "apps/api/tests/unit/test_files_domain.py",
+      "apps/api/tests/unit/test_files_extraction.py",
+      "apps/api/tests/unit/test_files_extractor.py",
+      "apps/api/tests/unit/test_files_local.py",
+      "apps/api/tests/unit/test_files_probe.py",
+      "apps/api/tests/unit/test_files_s3.py",
+      "apps/api/tests/unit/test_files_settings.py",
+      "apps/api/tests/integration/test_files_api.py",
+      "apps/api/tests/integration/test_files_model_tools.py",
+      "apps/api/tests/integration/test_files_rls.py",
+      "supabase/migrations/20261222000200_files.sql",
+    ],
+    python: ["pypdf"],
+    edits: [
+      // Every case runs with FILES_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+      { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["FILES_MODE"] },
+      // The sweep-files job's schedule, as billing's reconcile job has its own.
+      { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/sweep-files" } },
+    ],
+    // Its settings (never LOCKFILES or ENV_FILES: the word is everywhere), its module and classes, its integration
+    // key, its tables, its events and job, its routes, and the one library only it uses. Never "files" alone.
+    identifiers:
+      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b/i,
   }),
   pack({
     name: "mcp",

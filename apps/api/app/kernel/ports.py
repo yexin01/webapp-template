@@ -153,10 +153,13 @@ class KernelStore(Protocol):
         max_attempts: int,
         ids: Sequence[UUID] | None,
         untried_since: datetime | None = None,
+        only_types: Sequence[str] | None = None,
+        without_types: Sequence[str] = (),
     ) -> list[StoredEvent]:
         """Lease up to ``limit`` pending, due events that have attempts left.
 
-        With ``untried_since``, only events that no worker has tried and that fell due by then.
+        With ``untried_since``, only events that no worker has tried and that fell due by then. ``only_types`` claims
+        no event of another type, and ``without_types`` none of these.
         """
         ...
 

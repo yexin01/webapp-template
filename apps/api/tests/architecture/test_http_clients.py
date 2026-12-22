@@ -26,6 +26,7 @@ PUBLIC = "PublicHttp"
 CLIENTS: dict[str, str] = {
     "kernel/infrastructure/public_http.py": "any public address, each one checked: the only client that takes one",
     "modules/email/adapters.py": "api.resend.com, written in the code",  # pack:resend
+    "modules/files/adapters/s3.py": "the store of FILES_S3_ENDPOINT, never an address from a request",  # pack:files
     "modules/identity/adapters/clerk.py": "the Clerk addresses of the configuration, never one from a request",
     "modules/llm/adapters/check.py": "api.anthropic.com or api.openai.com, written in the code",  # pack:llm
     "modules/scrape/adapters/firecrawl.py": "api.firecrawl.dev, written in the code",  # pack:scrape

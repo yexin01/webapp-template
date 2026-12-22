@@ -366,6 +366,21 @@ def manual_steps(
             "Resend: find the test email under Emails in the Resend dashboard (its ID is the reference above)."
         )
     # pack:resend:end
+    # pack:files:start
+    files_mode = mode(IntegrationKey.FILES)
+    if files_mode is IntegrationMode.MOCK:
+        steps.append(
+            "File store (optional): create a private bucket at an S3-compatible store (Cloudflare R2, AWS S3, "
+            "Supabase Storage), allow PUT from your web origin in its CORS rules (R2 and AWS; .env.example says what "
+            "the others have), then set FILES_MODE=sandbox, FILES_S3_ENDPOINT, FILES_S3_REGION, FILES_S3_BUCKET, "
+            "FILES_S3_ACCESS_KEY_ID and FILES_S3_SECRET_ACCESS_KEY in .env (docs/features/files.md)."
+        )
+    elif files_mode not in (None, IntegrationMode.DISABLED):
+        steps.append(
+            "File store: keep the bucket private, and on R2 or AWS allow PUT from your web origin only in its CORS "
+            "rules."
+        )
+    # pack:files:end
     for key, name, what in _TELEMETRY_STEPS:
         key_mode = mode(key)
         if key_mode in (IntegrationMode.DISABLED, IntegrationMode.MOCK):
@@ -398,6 +413,7 @@ WORKER_EVENT_TYPES: Mapping[str, str] = MappingProxyType(
     {
         "identity.user_deleted": "the Clerk webhook (IdentityWebhookService._apply)",
         "billing.entitlement_changed": "synchronization and reconciliation (BillingService._store)",  # pack:stripe
+        "files.file_ready": "the extraction handler (FileService.extract)",  # pack:files
     }
 )
 

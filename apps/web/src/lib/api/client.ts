@@ -258,6 +258,7 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
       ),
     // pack:stripe:end
     llmCheck: () => send(client.POST("/api/v1/llm/check", viaProvider)), // pack:llm
+    llmUsage: (readOptions?: ReadOptions) => send(client.GET("/api/v1/llm/usage", readInit(readOptions))), // pack:llm
     // pack:websearch:start
     /** One search of the web. The query goes to the search provider. */
     webSearch: (orgId: string | null, body: Schemas["WebSearchRequest"]) =>
@@ -305,6 +306,88 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           : client.POST("/api/v1/scrape/pages", { body: { url }, ...viaProvider }),
       ),
     // pack:scrape:end
+    // pack:files:start
+    listFiles: (orgId: string | null, cursor?: string | null, readOptions?: ReadOptions) => {
+      const query = { limit: 20, cursor: cursor || undefined };
+      return send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/files", {
+              params: { ...org(orgId), query },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/files", { params: { query }, ...readInit(readOptions) }),
+      );
+    },
+    /**
+     * Declares a file and answers where to send its bytes: the browser makes that request itself, straight to the
+     * store, without this client and without a session token. `idempotencyKey` is the submission's, as for any
+     * create (API-05). Then `completeFile`.
+     */
+    createFile: (orgId: string | null, body: Schemas["NewFile"], idempotencyKey: string) => {
+      const header = { "Idempotency-Key": idempotencyKey };
+      return send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/files", { params: { ...org(orgId), header }, body })
+          : client.POST("/api/v1/files", { params: { header }, body }),
+      );
+    },
+    getFile: (orgId: string | null, id: string, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/files/{file_id}", {
+              params: { path: { org_id: orgId, file_id: id } },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/files/{file_id}", {
+              params: { path: { file_id: id } },
+              ...readInit(readOptions),
+            }),
+      ),
+    /** Confirms that the bytes are in the store, which the API then asks: the longer deadline. */
+    completeFile: (orgId: string | null, id: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/files/{file_id}/complete", {
+              params: { path: { org_id: orgId, file_id: id } },
+              ...viaProvider,
+            })
+          : client.POST("/api/v1/files/{file_id}/complete", {
+              params: { path: { file_id: id } },
+              ...viaProvider,
+            }),
+      ),
+    /** An address that downloads the file and expires. */
+    downloadFile: (orgId: string | null, id: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/files/{file_id}/download", {
+              params: { path: { org_id: orgId, file_id: id } },
+            })
+          : client.POST("/api/v1/files/{file_id}/download", { params: { path: { file_id: id } } }),
+      ),
+    fileText: (orgId: string | null, id: string, cursor?: string | null, readOptions?: ReadOptions) => {
+      const query = { cursor: cursor || undefined };
+      return send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/files/{file_id}/text", {
+              params: { path: { org_id: orgId, file_id: id }, query },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/files/{file_id}/text", {
+              params: { path: { file_id: id }, query },
+              ...readInit(readOptions),
+            }),
+      );
+    },
+    deleteFile: (orgId: string | null, id: string): Promise<void> =>
+      send(
+        orgId
+          ? client.DELETE("/api/v1/orgs/{org_id}/files/{file_id}", {
+              params: { path: { org_id: orgId, file_id: id } },
+            })
+          : client.DELETE("/api/v1/files/{file_id}", { params: { path: { file_id: id } } }),
+      ),
+    // pack:files:end
     // pack:notifications:start
     /** The signed-in user's notifications, newest first, with how many are unread. */
     listNotifications: (cursor?: string | null, readOptions?: ReadOptions) =>

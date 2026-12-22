@@ -191,6 +191,9 @@ def build_fastapi(
     worker_threads: int,
     on_shutdown: Callable[[], None] = lambda: None,
     flush_telemetry: Callable[[float], None] | None = None,
+    # pack:files:start
+    upload_limits: dict[str, int] | None = None,
+    # pack:files:end
 ) -> FastAPI:
     """``inner_middleware`` wraps the routes, inside the platform middleware (request
     context, CORS, the 500 problem, body-size limit), in Starlette's order: the first entry is the outermost.
@@ -234,7 +237,13 @@ def build_fastapi(
         app.add_middleware(cls, *args, **kwargs)
     # Inside CORS, so the 413 it sends itself for a declared length carries the CORS headers, as the one the app
     # sends for a streamed body does (SEC-09). CORS reads headers only: no body is read before the limit applies.
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=settings.max_request_body_bytes,
+        # pack:files:start
+        uploads={f"{API_PREFIX}{path}": limit for path, limit in (upload_limits or {}).items()},
+        # pack:files:end
+    )
     # Directly inside CORS, so the 500 for an exception no handler answered carries the CORS headers of any other
     # response, and an origin that may read the API's errors reads that one too (API-02, API-04).
     app.add_middleware(UnhandledExceptionMiddleware)

@@ -1,0 +1,99 @@
+"use client";
+
+import { useAuth } from "@clerk/nextjs";
+import { useId, useRef, useState } from "react";
+
+import type { Schemas } from "@/lib/api/client";
+import { useApi } from "@/lib/api/use-api";
+import { useResource } from "@/lib/use-resource";
+import { PanelBoundary } from "@/ui/panel-boundary";
+import { ErrorState, LoadingState } from "@/ui/state-views";
+
+import styles from "./usage-panel.module.css";
+
+const number = new Intl.NumberFormat();
+const RENEWAL: Intl.DateTimeFormatOptions = {
+  weekday: "long",
+  hour: "numeric",
+  minute: "2-digit",
+  timeZoneName: "short",
+};
+
+/**
+ * What the signed-in user's calls to the language model used today, of what a day allows (LLM-15), for a page whose
+ * feature calls the model. It reads when it appears, and again whenever `refresh` changes: give it a count of the
+ * calls made, or the ID of the last answer. While it reads again it shows the figure it had. Wraps itself in a
+ * region boundary (FE-08).
+ */
+export function UsagePanel({ refresh = 0 }: { refresh?: number | string }) {
+  return (
+    <PanelBoundary>
+      <UsageCard refresh={refresh} />
+    </PanelBoundary>
+  );
+}
+
+function UsageCard({ refresh }: { refresh: number | string }) {
+  const api = useApi();
+  const title = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const resource = useResource((signal) => api.llmUsage({ signal }), `llm-usage:${refresh}`);
+  const { error, loading, reload } = resource;
+  // The last figure read, and whose it is: it stays in place while the next one is read, and is never shown to
+  // whoever signs in afterwards.
+  const { userId } = useAuth();
+  const [last, setLast] = useState<{ userId: typeof userId; usage: Schemas["LLMUsage"] }>();
+  if (resource.data && (resource.data !== last?.usage || userId !== last.userId))
+    setLast({ userId, usage: resource.data });
+  const data = resource.data ?? (last?.userId === userId ? last?.usage : undefined);
+
+  return (
+    <section className="card" aria-labelledby={title}>
+      <h2 id={title} ref={heading} tabIndex={-1}>
+        Token usage
+      </h2>
+      {loading && !data && <LoadingState label="Loading token usage…" />}
+      {error !== undefined && (
+        <ErrorState
+          error={error}
+          onRetry={() => {
+            // Try again goes away with its error (FE-09): focus stays in the card.
+            heading.current?.focus();
+            reload();
+          }}
+        />
+      )}
+      {data && <Today usage={data} />}
+    </section>
+  );
+}
+
+function Today({ usage }: { usage: Schemas["LLMUsage"] }) {
+  const sentence = useId();
+  // The time in the reader's own zone: the day is one in UTC, which starts at another hour for most readers.
+  const renews = (
+    <time dateTime={usage.resets_at}>{new Date(usage.resets_at).toLocaleString(undefined, RENEWAL)}</time>
+  );
+  return (
+    <>
+      {/* Said when it changes, not when it first appears: a region is announced once it is already there. */}
+      <p id={sentence} aria-live="polite" aria-atomic="true">
+        {number.format(usage.used)} of {number.format(usage.limit)} tokens used today
+      </p>
+      <meter
+        className={styles.bar}
+        aria-labelledby={sentence}
+        min={0}
+        max={usage.limit}
+        value={Math.min(usage.used, usage.limit)}
+      />
+      {usage.used >= usage.limit ? (
+        <p className="notice notice-warning">
+          Today&apos;s tokens are used up. The count starts again {renews}.
+        </p>
+      ) : (
+        <p className="muted">Starts again {renews}.</p>
+      )}
+    </>
+  );
+}

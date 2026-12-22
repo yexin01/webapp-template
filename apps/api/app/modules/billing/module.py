@@ -80,7 +80,13 @@ def build_billing(
     contribution.subscriptions += [
         Subscription(EntitlementChanged, "billing.analytics", service.capture_entitlement_change),
         Subscription(EntitlementChanged, "billing.notify_plan_change", service.notify_plan_change),
-        Subscription(UserDeleted, "billing.end_deleted_users_subscription", service.end_deleted_users_subscription),
+        # It calls Stripe: the event runs on the places slow events have, and holds up no other module's.
+        Subscription(
+            UserDeleted,
+            "billing.end_deleted_users_subscription",
+            service.end_deleted_users_subscription,
+            slow=True,
+        ),
     ]
     contribution.jobs.append(
         Job(

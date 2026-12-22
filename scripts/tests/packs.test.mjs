@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "mcp", "websearch", "assistant", "notifications"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "mcp", "websearch", "assistant", "notifications"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -75,8 +75,9 @@ test("the manifest holds the public packs in order, then the internal template p
       ["sentry", ["errors"], "Error monitoring", "Sentry"],
       ["posthog", ["analytics"], "Product analytics", "PostHog"],
       ["resend", ["email"], "Transactional email", "Resend"],
-      ["llm", [], "LLM connectivity check", "Anthropic or OpenAI"],
+      ["llm", [], "Language models: text, tools, embeddings", "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server"],
       ["scrape", ["scraping", "web-scraping"], "Read a web page as Markdown", "The API's own fetcher, or Firecrawl"],
+      ["files", ["uploads", "documents"], "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)", "Any S3-compatible store"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
@@ -93,6 +94,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "RESEND_API_KEY, EMAIL_FROM",
       "LLM_PROVIDER, LLM_API_KEY",
       "SCRAPE_API_KEY (Firecrawl only)",
+      "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY",
       "MCP_ENABLED (Clerk OAuth, no new account)",
       "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
@@ -351,6 +353,47 @@ test("assistant's identifiers match its module, settings and tools, and never th
     "the models and tools a provider lists",
   ]) {
     assert.doesNotMatch(miss, assistant, miss);
+  }
+});
+
+test("files' identifiers match its module, settings, tables, events and routes, and never another use of the word", () => {
+  const files = PACKS.find((p) => p.name === "files").identifiers;
+  for (const hit of [
+    "FILES_MODE=mock",
+    "FILES_S3_SECRET_ACCESS_KEY=",
+    "from app.modules.files.module import FilesModule, build_files",
+    "    FilesSettings,",
+    "*files_problems(self, self),",
+    "files: env.FILES_MODE?.trim()",
+    "files_mode: Mode = Mode.MOCK",
+    'IntegrationKey.FILES: "files",',
+    "class FileService:",
+    "FileUploaded, FileDeleted",
+    "SELECT * FROM app.files",
+    "app.file_parts",
+    '"files.file_ready": "the extraction handler"',
+    'client.get("/api/v1/files")',
+    "`/api/v1/orgs/{org_id}/files/{file_id}/download`",
+    "upload_limits=upload_limits,",
+    "/api/v1/jobs/sweep-files",
+    'const origin = process.env.NEXT_PUBLIC_FILES_ORIGIN;',
+    '"pypdf>=6.21,<7",',
+  ]) {
+    assert.match(hit, files, hit);
+  }
+  for (const miss of [
+    "const LOCKFILES = [];",
+    "SERVER_ONLY_FILES",
+    "ENV_FILES_READ",
+    "delete the files git tracks",
+    "for (const file of files) {",
+    "apps/api/tests/unit/test_env_example.py reads the files",
+    "def tracked_files(root: Path) -> list[str]:",
+    "scripts/lib/tracked-copy.mjs copies the tracked files",
+    "profile.files",
+    "FileSystemLoader",
+  ]) {
+    assert.doesNotMatch(miss, files, miss);
   }
 });
 
@@ -802,7 +845,7 @@ test("catalogue has a row per public pack, then the core line, and not the templ
   assert.equal(lines.length, PUBLIC.length + 1);
   for (const name of PUBLIC) assert.ok(row(name).startsWith(name), row(name));
   assert.match(row("stripe"), /^stripe\s+billing\s+Free and Pro subscriptions\s+Stripe\s+-\s+STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_PRO_MONTHLY, STRIPE_PRICE_PRO_YEARLY$/);
-  assert.match(row("llm"), /^llm\s+-\s+LLM connectivity check\s+Anthropic or OpenAI\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
+  assert.match(row("llm"), /^llm\s+-\s+Language models: text, tools, embeddings\s+Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server\s+-\s+LLM_PROVIDER, LLM_API_KEY$/);
   assert.match(row("mcp"), /^mcp\s+agents\s+Read-only access for AI agents\s+MCP with Clerk OAuth\s+-\s+MCP_ENABLED \(Clerk OAuth, no new account\)$/);
   assert.match(row("websearch"), /^websearch\s+search, web-search\s+Search the web\s+Tavily, Brave or Exa\s+-\s+WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY$/);
   assert.match(row("assistant"), /\s+needs llm\s+None of its own/);

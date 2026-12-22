@@ -73,6 +73,7 @@ const LABELS = {
   billing: "billing", // pack:stripe
   email: "email", // pack:resend
   llm: "LLM", // pack:llm
+  files: "files", // pack:files
   websearch: "web search", // pack:websearch
   scrape: "web pages", // pack:scrape
   analytics: "analytics", // pack:posthog
@@ -113,6 +114,7 @@ export function configuration(env) {
     billing: env.BILLING_MODE?.trim() || "mock", // pack:stripe
     email: env.EMAIL_MODE?.trim() || "mock", // pack:resend
     llm: env.LLM_MODE?.trim() || "mock", // pack:llm
+    files: env.FILES_MODE?.trim() || "mock", // pack:files
     websearch: env.WEBSEARCH_MODE?.trim() || "mock", // pack:websearch
     scrape: env.SCRAPE_MODE?.trim() || "mock", // pack:scrape
     analytics: env.ANALYTICS_MODE?.trim() || "disabled", // pack:posthog

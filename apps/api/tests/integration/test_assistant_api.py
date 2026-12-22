@@ -224,6 +224,8 @@ def test_an_answer_is_streamed_and_both_messages_are_stored(make_harness: Callab
     [request] = model.requests
     assert "assistant" in (request.system or "")
     assert [tool.name for tool in request.tools] == [
+        "list_files",  # pack:files
+        "read_file",  # pack:files
         "list_projects",
         "web_search",  # pack:websearch
         "read_web_page",  # pack:scrape

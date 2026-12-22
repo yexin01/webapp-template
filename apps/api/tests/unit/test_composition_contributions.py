@@ -44,6 +44,8 @@ from app.kernel.wiring import Contribution, Subscription
 from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE, EntitlementChanged  # pack:stripe
 from app.modules.billing.module import build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule
+from app.modules.files.domain import FILE_CREATE, FILE_DELETE, FILE_READ, FileDeleted, FileUploaded  # pack:files
+from app.modules.files.module import build_files  # pack:files
 from app.modules.identity.domain import UserDeleted  # pack:stripe
 from app.modules.identity.module import build_identity
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
@@ -62,15 +64,24 @@ if TYPE_CHECKING:
 JOBS = [
     ("drain-outbox", "15 2 * * *"),
     ("prune-expired", "0 5 * * *"),
+    ("prune-llm-usage", "45 4 * * *"),  # pack:llm
     ("prune-notifications", "30 4 * * *"),  # pack:notifications
     ("reconcile-billing", "0 4 * * *"),  # pack:stripe
     ("reconcile-memberships", "30 3 * * *"),
+    ("sweep-files", "40 3 * * *"),  # pack:files
 ]
 HANDLERS = {
     "billing.entitlement_changed": ["billing.analytics", "billing.notify_plan_change"],  # pack:stripe
+    "files.file_deleted": ["files.delete_objects"],  # pack:files
+    "files.uploaded": ["files.extract"],  # pack:files
     "identity.user_deleted": ["billing.end_deleted_users_subscription"],  # pack:stripe
     "projects.created": ["projects.analytics"],
 }
+SLOW_TYPES = [
+    # The types with a slow handler, whose events run apart from the others (ARCH-15): a module that subscribes one as
+    # slow adds its type here. (The comment also keeps the list's shape when every pack's line is removed.)
+    "identity.user_deleted",  # pack:stripe
+]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -357,6 +368,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "notifications",  # pack:notifications
             "billing",  # pack:stripe
             "email",  # pack:resend
+            "files",  # pack:files
             "projects",
             "llm",  # pack:llm
             "websearch",  # pack:websearch
@@ -458,6 +470,29 @@ def test_a_built_container_has_the_jobs_and_handlers_it_had_when_the_builders_re
         assert subscribed(kernel.handlers) == HANDLERS
         for event_type, expected in HANDLERS.items():
             assert names(kernel.handlers, event_type) == expected
+        assert kernel.handlers.slow_types() == SLOW_TYPES
+    finally:
+        container.close()
+
+
+def test_a_slow_subscription_makes_its_events_type_slow_for_every_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An event is claimed as a whole, so one slow handler puts every handler of its type on the slow places. A type
+    nobody subscribes to is not slow (ARCH-15)."""
+    also_contribute(
+        monkeypatch,
+        "build_projects",
+        subscriptions=[
+            Subscription(Pinged, "projects.pinged", ignore),
+            Subscription(Pinged, "projects.waits", ignore, slow=True),
+        ],
+    )
+    container = build_container(make_settings())
+    try:
+        handlers = container.kernel.handlers
+        assert handlers.is_slow(Pinged.event_type)
+        assert not handlers.is_slow(ProjectCreated.event_type)
+        assert not handlers.is_slow("tests.nobody_subscribes")
+        assert handlers.slow_types() == sorted([Pinged.event_type, *SLOW_TYPES])
     finally:
         container.close()
 
@@ -487,10 +522,12 @@ def test_a_builder_registers_nothing_on_the_kernel_and_returns_what_it_contribut
         kernel = dataclasses.replace(built.kernel, handlers=EventHandlers(), jobs=JobRegistry())
         identity = build_identity(settings, settings, kernel, {})
         billing = build_billing(settings, settings, kernel, identity.auth, {})  # pack:stripe
+        files = build_files(kernel, identity.auth, settings, settings, {})  # pack:files
         projects = build_projects(kernel, identity.auth)
         contributions = [
             identity.contribution,
             billing.contribution,  # pack:stripe
+            files.contribution,  # pack:files
             projects.contribution,
         ]
         try:
@@ -499,6 +536,7 @@ def test_a_builder_registers_nothing_on_the_kernel_and_returns_what_it_contribut
             assert [registered.name for c in contributions for registered in c.jobs] == [
                 "reconcile-memberships",
                 "reconcile-billing",  # pack:stripe
+                "sweep-files",  # pack:files
             ]
             assert identity.contribution.jobs[0].run == identity.reconciler.run
             assert [(s.event, s.name, s.handler) for c in contributions for s in c.subscriptions] == [
@@ -507,6 +545,10 @@ def test_a_builder_registers_nothing_on_the_kernel_and_returns_what_it_contribut
                 (EntitlementChanged, "billing.notify_plan_change", billing.service.notify_plan_change),
                 (UserDeleted, "billing.end_deleted_users_subscription", billing.service.end_deleted_users_subscription),
                 # pack:stripe:end
+                # pack:files:start
+                (FileUploaded, "files.extract", files.service.extract),
+                (FileDeleted, "files.delete_objects", files.service.delete_objects),
+                # pack:files:end
                 (ProjectCreated, "projects.analytics", projects.service.capture_created),
             ]
         finally:
@@ -578,6 +620,7 @@ BUILDERS = [
     "build_notifications",  # pack:notifications
     "build_billing",  # pack:stripe
     "build_email",  # pack:resend
+    "build_files",  # pack:files
     "build_projects",
     "build_websearch",  # pack:websearch
     "build_scrape",  # pack:scrape
@@ -1252,6 +1295,11 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         BILLING_MANAGE,  # pack:stripe
         PRO_FEATURE_USE,  # pack:stripe
         LLM_CHECK,  # pack:llm
+        # pack:files:start
+        FILE_READ,
+        FILE_CREATE,
+        FILE_DELETE,
+        # pack:files:end
         WEB_SEARCH_RUN,  # pack:websearch
         SCRAPE_RUN,  # pack:scrape
     } <= registered

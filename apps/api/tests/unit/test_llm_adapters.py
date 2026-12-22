@@ -371,8 +371,16 @@ class TestLLMClosers:
 
     @staticmethod
     def build(settings: Any, **overrides: Any) -> Any:
-        kernel = SimpleNamespace(rate_limiter=None, analytics=None, store=None)  # only handed on to the service
-        auth = SimpleNamespace(personal=lambda: None)
+        # Only handed on to the services and the routes: nothing here reads the database.
+        kernel = SimpleNamespace(
+            rate_limiter=None,
+            analytics=None,
+            store=None,
+            clock=None,
+            transactions=lambda repository: None,
+            request_transaction=lambda: None,
+        )
+        auth = SimpleNamespace(personal=lambda: None, authenticate=lambda: None)
         return build_llm(settings, kernel, auth, overrides, lambda ctx: True)
 
     @pytest.mark.parametrize("name", ["anthropic", "openai"])
@@ -380,10 +388,12 @@ class TestLLMClosers:
         module = self.build(make_settings(llm_mode="sandbox", llm_provider=name, llm_api_key=LLM_KEY, llm_model="m"))
         provider = module.service._provider
         assert provider.name == name
-        assert module.contribution.closers == [provider.close]
+        embeddings = module.embeddings._model  # OpenAI offers them, Anthropic does not
+        held = [provider] if embeddings is None else [provider, embeddings]
+        assert module.contribution.closers == [client.close for client in held]
         for closer in module.contribution.closers:
             closer()
-        assert provider._client.is_closed
+        assert all(client._client.is_closed for client in held)
 
     @pytest.mark.parametrize(
         "settings",

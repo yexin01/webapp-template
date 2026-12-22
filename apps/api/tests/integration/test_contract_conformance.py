@@ -123,6 +123,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
 
     # pack:stripe:end
     sweep("POST", f"{api}/llm/check", 200, headers=a)  # pack:llm
+    sweep("GET", f"{api}/llm/usage", 200, headers=a)  # pack:llm
     # pack:websearch:start
     query = {"query": "x"}
     sweep("POST", f"{api}/websearch", 200, json=query, headers=a)
@@ -151,6 +152,21 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 200, headers=a)
 
+    # pack:files:start
+    for base in (api, f"{api}/orgs/{ORG}"):
+        declared = {"name": "a.txt", "media_type": "text/plain", "size_bytes": 5}
+        created = sweep("POST", f"{base}/files", 201, json=declared, headers=a).json()
+        upload = created["upload"]
+        address = urlparse(upload["url"])  # the local store's signed route, which is outside the document
+        assert h.client.put(f"{address.path}?{address.query}", content=b"hello", headers=upload["headers"]).is_success
+        file = f"{base}/files/{created['file']['id']}"
+        sweep("POST", f"{file}/complete", 200, headers=a)
+        sweep("GET", f"{base}/files", 200, headers=a)
+        sweep("GET", file, 200, headers=a)
+        sweep("GET", f"{file}/text", 200, headers=a)
+        sweep("POST", f"{file}/download", 200, headers=a)
+        sweep("DELETE", file, 204, headers=a)
+    # pack:files:end
     # pack:assistant:start
     for base, headers in ((f"{api}/assistant/conversations", a), (f"{api}/orgs/{ORG}/assistant/conversations", a)):
         conversation = sweep("POST", base, 201, headers=headers).json()["id"]
