@@ -40,6 +40,7 @@ FEWEST_ROWS.push(1); // pack:posthog
 FEWEST_ROWS.push(2); // pack:resend
 FEWEST_ROWS.push(1); // pack:llm
 FEWEST_ROWS.push(1); // pack:scrape
+FEWEST_ROWS.push(2); // pack:outgoing-webhooks
 const fewestRows = FEWEST_ROWS.reduce((sum, rows) => sum + rows, 0);
 
 test("every step of the manual-steps checklist is tagged in the guide, and every tag has a row", () => {

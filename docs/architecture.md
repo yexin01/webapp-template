@@ -81,6 +81,7 @@ flowchart TB
 The `billing` module (Stripe, entitlements) takes `AuthDeps` from identity and contributes a probe to diagnostics. <!-- pack:stripe -->
 The `llm` module holds the language model behind one port: text generation and embeddings for the other modules ([Calling a language model](#calling-a-language-model)), and the operators' connectivity check, for which it takes `AuthDeps` and the operator policy and contributes a probe to diagnostics. <!-- pack:llm -->
 The `scrape` module reads a web page a user names; it takes `AuthDeps` from identity and contributes a probe to diagnostics. <!-- pack:scrape -->
+The `outgoing_webhooks` module sends the events the other modules offer to the addresses their owners register. The composition root builds it after the modules, from their contributions. <!-- pack:outgoing-webhooks -->
 The `mcp` module, the MCP endpoint for AI agents (off by default), takes `AgentAuth` from identity and the agent tools the other modules contribute. <!-- pack:mcp -->
 Dotted arrows are contracts that the composition root passes in. No module imports another module for them:
 
@@ -88,6 +89,7 @@ Dotted arrows are contracts that the composition root passes in. No module impor
 - **`IntegrationProbe`** (kernel contract): each module that owns an integration contributes a probe, and diagnostics receives the list.
 - **Operator policy:** `DiagnosticsService.may_use`, handed to the `llm` routes as a function. `POST /api/v1/llm/check` answers 404 to every caller it refuses, so the route and the Integrations page apply one policy. <!-- pack:llm -->
 - **Events:** modules publish to the outbox and subscribe to the event types they care about.
+- **Public events:** a module offers an event a customer may subscribe to as a `PublicEvent` in its `Contribution`, and the `outgoing_webhooks` module sends it ([features/outgoing-webhooks.md](features/outgoing-webhooks.md#offer-an-event-from-a-module)). <!-- pack:outgoing-webhooks -->
 - **`AgentAuth`** (kernel contract in `app/kernel/http/agent_tools.py`, implemented by identity): verifies an MCP client's Clerk OAuth access token and resolves the personal or organization context of an agent's call. <!-- pack:mcp -->
 - **Agent tools:** a module offers read-only operations to AI agents as `AgentTool`s in its `Contribution`, and the `mcp` module serves them ([Adding an agent tool](#adding-an-agent-tool)). <!-- pack:mcp -->
 - **Tools for the assistant:** a module offers read-only operations to the assistant's model as `ModelTool`s in its `Contribution` ([Adding a tool for the assistant](#adding-a-tool-for-the-assistant)). <!-- pack:assistant -->
@@ -102,6 +104,7 @@ Dotted arrows are contracts that the composition root passes in. No module impor
 | `email` | Sending email through Resend: the sender port, the adapter, the mock, the sandbox recipient rule, and the check. Other modules send through its `api.py` | — | — | — (features send from their own handlers) | <!-- pack:resend -->
 | `llm` | Provider-agnostic connectivity check with cost bounds, for operators | `/llm/check` | — | — | <!-- pack:llm -->
 | `scrape` | Reading a web page a user names, as Markdown: the direct fetcher, Firecrawl, `robots.txt` and sitemaps. Other modules read through its `api.py` | `/scrape`, `/scrape/pages`, and both under `/orgs/{org_id}` | — | — | <!-- pack:scrape -->
+| `outgoing_webhooks` | Customers' endpoints and their deliveries: what is offered, signing, retries, turning off. Built after the modules, from their public events | `/webhook-endpoints` and under it, and both under `/orgs/{org_id}` | `prune-webhook-deliveries` | handles every offered event, its own `outgoing_webhooks.delivery_due` and `identity.user_deleted` | <!-- pack:outgoing-webhooks -->
 | `diagnostics` | Operator-only integration report and checks, and the answer to "may I use them?" | `/diagnostics/*` (`/diagnostics/access` answers any signed-in caller) | — | — |
 | `mcp` | The MCP endpoint for AI agents (DEC-016): the protocol, the per-user limit, its own `list_organizations`, and the tools the other modules contribute (projects' `list_projects`). Built by the composition root after the modules, like diagnostics | `/mcp`, `/mcp/oauth-protected-resource`: mounted only while `MCP_ENABLED=true`, and not in the OpenAPI document | — | — | <!-- pack:mcp -->
 | kernel | Health, readiness, outbox, rate limits, idempotency keys, CSP violation reports | `/health`, `/ready`, `/jobs/{name}`, `/csp-reports` | `drain-outbox`, `prune-expired` | dispatches all |
@@ -130,6 +133,7 @@ No module file imports the composition root (`app.settings`, `app.bootstrap`, `a
 `module.py` returns a `Contribution`: routers, integration probes, the analytics events the module sends, closers, jobs, and outbox subscriptions. The composition root collects the contribution of every module the container holds, so a module that adds a probe, an event, a job or a handler edits no shared file.
 A `Contribution` also holds the module's agent tools, and a module that adds one edits no shared file either. <!-- pack:mcp -->
 So it is with the tools a module offers to the assistant. <!-- pack:assistant -->
+And with the events a module offers to customers. <!-- pack:outgoing-webhooks -->
 `domain.py` of a module that lists a resource also declares `Capabilities`, what the caller may do with it ([Capability flags](#frontend)).
 
 Rules between modules:

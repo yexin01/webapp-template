@@ -49,6 +49,7 @@ Each is true by design or by documentation and has not been observed. What would
 - **PostHog:** real delivery, and the managed proxy with this template. <!-- pack:posthog -->
 - **Sentry:** real delivery, and source-map upload. <!-- pack:sentry -->
 - **Web page reading:** no page on the internet and no Firecrawl account were requested. Taken from Firecrawl's API reference (read 2026-12-22) and not observed: the request fields (`formats`, `onlyMainContent`, `maxAge`, `storeInCache`, `parsers`, `timeout`); the answer (`success`, `data.markdown`, `data.links`, `data.metadata` with `statusCode`, `contentType`, `url`, `language`, `title`, `description` and `partial`); that `metadata.url` is where the page ended after redirects; that `storeInCache: false` keeps no copy; the error statuses (`401`, `402`, `403` with `THIRD_PARTY_DATA_TERMS_REQUIRED`, `429` and `503` with `Retry-After`); and `GET /v2/team/credit-usage` (`data.remainingCredits`). Also unobserved: the direct fetcher against real sites (their encodings, their bot protection). Verify: `SCRAPE_MODE=sandbox` and read a few pages; with Firecrawl, `pnpm check:setup`, then read one. <!-- pack:scrape -->
+- **Outgoing webhooks:** no request has gone to anybody's endpoint, and no receiver library of the Standard Webhooks project has been run against it. Taken from the specification (read 2026-12-22) and not observed with another implementation: the header names, the signed text, the `whsec_` form and the event body. <!-- pack:outgoing-webhooks -->
 - **Resend:** every request the adapter makes has met a stub transport only. Taken from Resend's documentation (read 2026-11-04) and not observed: the error body names its error in `name` (the adapter reads nothing else, and treats an unreadable body as `unknown`); a key with sending access gets `401 restricted_api_key` from `GET /domains`; a `GET /domains` without `limit` lists every domain; a repeated idempotency key returns the first email for 24 hours; `onboarding@resend.dev` delivers only to the account's own address (whether it may send to Resend's test addresses is not documented: the check refuses it either way); the labels of the dashboard's key page. Verify: `pnpm check:setup`, then `pnpm check:setup --send-test-events`, with a full-access key and then a sending-only key. <!-- pack:resend -->
 - **A page opened in a browser with the placeholder Clerk pair:** no page of the web app was seen in a browser without a Clerk instance (command-line checks show the handshake redirect).
 
@@ -208,6 +209,18 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A log line holds a hash of the host name, which whoever guesses the name can confirm.
 
 <!-- pack:scrape:end -->
+<!-- pack:outgoing-webhooks:start -->
+**Outgoing webhooks**
+
+- A failed delivery is retried only by `drain-outbox`. At the shipped daily schedule, ten attempts take ten days, and an endpoint that keeps failing is turned off correspondingly late.
+- A delivery whose process is stopped during its last attempt stays `pending` until it is pruned.
+- Order is not kept: a retried event can arrive after a later one.
+- Addresses on another port than 443 are refused, and a receiver on a private network cannot be reached.
+- The signing key has no overlap when it changes: every endpoint's secret changes at once.
+- No limit of its own bounds events per minute, and one owner's slow endpoints delay the events behind theirs in the same outbox pass by up to 10 s each.
+- A receiver that does not check the signature can be deceived by anyone who finds its address (T-34).
+
+<!-- pack:outgoing-webhooks:end -->
 **Setup and tooling**
 
 - `pnpm dev` is macOS and Linux only (WSL on Windows). Its API health probe is fixed to `127.0.0.1:8000` with a 60 s limit (`API_START_TIMEOUT_MS` in `scripts/dev.mjs`).
