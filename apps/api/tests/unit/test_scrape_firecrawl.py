@@ -5,8 +5,9 @@ from __future__ import annotations
 
 import gzip
 import json
+import socket
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -20,8 +21,9 @@ from app.kernel.errors import (
 )
 from app.modules.scrape.adapters.firecrawl import MAX_ANSWER_BYTES, FirecrawlReader
 from app.modules.scrape.adapters.robots import Robots
+from app.modules.scrape.api import ProviderUnavailableError
 from app.modules.scrape.domain import MAX_LINKS, NoPageError, SiteFailedError
-from tests.public_web import Names, client, reply, web_server
+from tests.public_web import Names, Site, client, drip, reply, web_server
 from tests.stub_server import Stub, stub_server
 
 KEY = "fc-test-key-not-real"
@@ -256,13 +258,16 @@ def test_what_is_not_a_page_of_text_is_refused(content_type: str) -> None:
         ),
         (403, {"success": False, "code": "THIRD_PARTY_DATA_TERMS_REQUIRED"}, ProviderRejectedError, "terms"),
         (400, {"success": False, "error": "Invalid URL"}, InvalidRequestError, "did not accept"),
+        # Our time for the page ran out while Firecrawl worked on it: the page's, as our own deadline is.
         (408, {"success": False, "code": "SCRAPE_TIMEOUT"}, DependencyUnavailableError, "not available"),
-        (500, {"success": False}, DependencyUnavailableError, "not available"),
-        (404, {"success": False}, DependencyUnavailableError, "not available"),
-        (200, {"success": False, "error": "x"}, DependencyUnavailableError, "not available"),
-        (200, [], DependencyUnavailableError, "not available"),
-        (200, {"success": True, "data": {"html": 5}}, DependencyUnavailableError, "not available"),
-        (200, {"success": True, "data": {"markdown": "# Theirs"}}, DependencyUnavailableError, "not available"),
+        (200, {"success": False, "code": "SCRAPE_TIMEOUT"}, DependencyUnavailableError, "not available"),
+        (500, {"success": False}, ProviderUnavailableError, "not available"),
+        (502, "a gateway's page", ProviderUnavailableError, "not available"),
+        (404, {"success": False}, ProviderUnavailableError, "not available"),
+        (200, {"success": False, "error": "x"}, ProviderUnavailableError, "not available"),
+        (200, [], ProviderUnavailableError, "not available"),
+        (200, {"success": True, "data": {"html": 5}}, ProviderUnavailableError, "not available"),
+        (200, {"success": True, "data": {"markdown": "# Theirs"}}, ProviderUnavailableError, "not available"),
     ],
 )
 def test_an_answer_of_firecrawl_that_is_no_page_says_what_it_means(
@@ -271,6 +276,7 @@ def test_an_answer_of_firecrawl_that_is_no_page_says_what_it_means(
     with firecrawl((status, payload)) as (reader, stub, slept), pytest.raises(error, match=message) as caught:
         reader.read("http://site.test/page")
 
+    assert type(caught.value) is error  # ProviderUnavailableError is a DependencyUnavailableError too
     assert (len(stub.requests), slept) == (1, [])  # a request that may have been accepted is never repeated
     assert KEY not in str(caught.value)
     assert "Unauthorized" not in str(caught.value)
@@ -295,7 +301,7 @@ TOO_LARGE = failed("SCRAPE_UNSUPPORTED_FILE_ERROR", error="The file at this URL 
         (500, failed("SCRAPE_ALL_ENGINES_FAILED"), SiteFailedError, "site could not give"),
         (200, failed("SCRAPE_DNS_RESOLUTION_ERROR"), SiteFailedError, "site could not give"),
         (500, failed("SCRAPE_TIMEOUT"), DependencyUnavailableError, "Firecrawl is not available"),
-        (500, failed(["SCRAPE_SITE_ERROR"]), DependencyUnavailableError, "Firecrawl is not available"),
+        (500, failed(["SCRAPE_SITE_ERROR"]), ProviderUnavailableError, "Firecrawl is not available"),
     ],
 )
 def test_a_page_firecrawl_could_not_read_is_not_blamed_on_firecrawl(
@@ -337,7 +343,7 @@ def test_a_host_that_only_looks_like_one_of_those_is_read(url: str) -> None:
 def test_a_request_firecrawl_did_not_accept_is_repeated_at_most_twice(status: int) -> None:
     refused = firecrawl((status, {"success": False}))
 
-    with refused as (reader, stub, slept), pytest.raises(DependencyUnavailableError):
+    with refused as (reader, stub, slept), pytest.raises(ProviderUnavailableError):
         reader.read("http://site.test/page")
 
     assert (len(stub.requests), len(slept)) == (3, 2)
@@ -358,7 +364,7 @@ def test_an_answer_larger_than_the_limit_is_not_read_into_memory() -> None:
 
 
 @contextmanager
-def answering(raw: bytes) -> Iterator[FirecrawlReader]:
+def answering(raw: bytes | Iterable[bytes], *, timeout: float = 5) -> Iterator[FirecrawlReader]:
     """A reader whose Firecrawl sends exactly ``raw``, headers and all."""
     rules = reply(404)
     with web_server(lambda _seen: raw) as api, web_server(lambda _seen: rules) as site:
@@ -367,7 +373,7 @@ def answering(raw: bytes) -> Iterator[FirecrawlReader]:
             api_key=KEY,
             http=http,
             robots=Robots(http, "TestReader"),
-            timeout_seconds=5,
+            timeout_seconds=timeout,
             base_url=f"http://127.0.0.1:{api.port}",
         )
         try:
@@ -386,7 +392,7 @@ def compressed(data: dict[str, Any]) -> bytes:
 
 def test_a_compressed_answer_is_not_unpacked() -> None:
     """Asked for none, Firecrawl has no reason to send one, and a small one can unpack without end (SCR-02)."""
-    with answering(compressed(scraped())) as reader, pytest.raises(DependencyUnavailableError):
+    with answering(compressed(scraped())) as reader, pytest.raises(ProviderUnavailableError):
         reader.read("http://site.test/page")
 
 
@@ -395,17 +401,63 @@ def test_the_account_check_reads_a_bounded_answer_and_unpacks_none() -> None:
     large = reply(body=b" " * (MAX_ANSWER_BYTES + 1), content_type="application/json")
 
     for raw in (compressed(credits_left), large):
-        with answering(raw) as reader, pytest.raises(DependencyUnavailableError):
+        with answering(raw) as reader, pytest.raises(ProviderUnavailableError):
             reader.remaining_credits()
 
 
 def test_one_deadline_covers_the_checks_and_the_call() -> None:
     started = time.perf_counter()
 
-    with pytest.raises(DependencyUnavailableError):
+    with pytest.raises(DependencyUnavailableError) as caught:
         read(timeout=0.4, delay=1.0)
 
     assert time.perf_counter() - started < 0.95
+    # A page can take longer than one read has every time, so this is the page's failure, not the provider's.
+    assert type(caught.value) is DependencyUnavailableError
+
+
+def test_an_answer_still_arriving_when_our_time_is_up_is_the_page_s_failure() -> None:
+    slowly = drip(reply(content_type="application/json", length=100_000), b" ")
+
+    with answering(slowly, timeout=0.4) as reader, pytest.raises(DependencyUnavailableError) as caught:
+        reader.read("http://site.test/page")
+
+    assert type(caught.value) is DependencyUnavailableError
+
+
+def test_a_connection_firecrawl_drops_without_an_answer_is_the_provider_s_failure() -> None:
+    with answering(b"") as reader, pytest.raises(ProviderUnavailableError):
+        reader.read("http://site.test/page")
+
+
+def unwell(host: str, port: int) -> list[str]:
+    raise socket.gaierror(socket.EAI_AGAIN, "try again")
+
+
+@pytest.mark.parametrize(
+    ("resolve", "rules"),
+    [
+        pytest.param(Names(dict(NAMES)), None, id="a refused connection"),
+        pytest.param(unwell, reply(404), id="a failed name lookup"),
+        pytest.param(Names(dict(NAMES)), reply(500), id="a broken robots.txt"),
+    ],
+)
+def test_a_site_that_cannot_be_reached_is_not_the_provider_s_failure(resolve: Any, rules: bytes | None) -> None:
+    """``None`` for ``rules``: nothing listens where the site should be."""
+    with (
+        stub_server(lambda _request: (200, scraped())) as stub,
+        web_server(lambda _seen: rules or b"") as site,
+    ):
+        http = client(resolve, http=site if rules else Site(port=1))
+        reader = FirecrawlReader(
+            api_key=KEY, http=http, robots=Robots(http, "TestReader"), timeout_seconds=5, base_url=stub.url
+        )
+        with pytest.raises(DependencyUnavailableError) as caught:
+            reader.read("http://site.test/page")
+        reader.close()
+
+    assert type(caught.value) is DependencyUnavailableError
+    assert stub.requests == []  # nothing was handed to Firecrawl
 
 
 def test_no_connection_is_tried_again_twice() -> None:
@@ -418,7 +470,7 @@ def test_no_connection_is_tried_again_twice() -> None:
             base_url="http://127.0.0.1:1",
             sleep=slept.append,
         )
-        with pytest.raises(DependencyUnavailableError):
+        with pytest.raises(ProviderUnavailableError):
             unreachable.read("http://site.test/page")
         unreachable.close()
 
@@ -442,7 +494,7 @@ def test_the_account_is_asked_for_its_credits(answer: tuple[int, Any], credits: 
     assert sent.headers["authorization"] == f"Bearer {KEY}"
 
 
-@pytest.mark.parametrize(("status", "error"), [(401, ProviderRejectedError), (500, DependencyUnavailableError)])
+@pytest.mark.parametrize(("status", "error"), [(401, ProviderRejectedError), (500, ProviderUnavailableError)])
 def test_a_refused_account_check_says_what_it_means(status: int, error: type[Exception]) -> None:
     with firecrawl((status, {"success": False})) as (reader, _stub, _slept), pytest.raises(error):
         reader.remaining_credits()
