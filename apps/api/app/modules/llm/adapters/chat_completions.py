@@ -1,6 +1,6 @@
 """The format of OpenAI's chat completions, which Mistral and most compatible servers speak (LLM-16).
 
-A request is ``messages`` with a ``system`` turn, tool calls as ``tool_calls`` of an assistant turn and each result
+A request is ``messages`` with a ``system`` turn, tool calls as ``tool_calls`` of the model's turn and each result
 a ``tool`` turn; an answer is ``choices[0]`` with a ``finish_reason``, and a stream is ``chat.completion.chunk``
 events ended by ``data: [DONE]``, its ``tool_calls`` arriving in pieces by ``index``. ``mistral.py`` and
 ``openai_compatible.py`` say where they differ.

@@ -70,12 +70,10 @@ _QUOTA_CODES = frozenset(
     {
         "insufficient_quota",
         "credit_balance_exhausted",
-        "billing_hard_limit_reached",
         "organization_spend_limit_exceeded",
         "project_spend_limit_exceeded",
         "api_key_spend_limit_exceeded",
         "organization_usage_limit_exceeded",
-        "billing_error",
     }
 )
 _TOO_LONG_CODES = frozenset({"context_length_exceeded", "3059"})  # OpenAI's, and Mistral's

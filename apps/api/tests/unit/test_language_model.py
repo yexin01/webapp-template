@@ -17,6 +17,7 @@ from app.modules.llm.adapters import MockChatModel, MockEmbeddingModel
 from app.modules.llm.api import (
     Caller,
     ChatRequest,
+    ChatResult,
     Completed,
     EmbeddingService,
     LanguageModelService,
@@ -29,7 +30,7 @@ from app.modules.llm.api import (
     ToolSpec,
     Usage,
 )
-from tests.llm_fakes import ScriptedChatModel, says
+from tests.llm_fakes import ScriptedChatModel, call, calls, says
 
 CALLER = Caller(uuid4(), None, "test")
 SEARCH = ToolSpec(
@@ -97,6 +98,25 @@ class TestTheService:
         assert "- name: " in repair
         assert "- population: Field required" in repair
         assert "SECRET" not in repair
+
+    def test_a_refusal_is_not_asked_for_again(self) -> None:
+        """LLM-12: a repair would be refused again, and billed again."""
+        model = ScriptedChatModel(says("I cannot help with that.", StopReason.REFUSAL))
+        with pytest.raises(DependencyUnavailableError):
+            LanguageModelService(model).generate_object(CALLER, asking("a city"), City)
+        assert len(model.requests) == 1
+
+    @pytest.mark.parametrize(
+        "first",
+        [says(""), calls(call("list_projects"), text="Looking.")],
+        ids=["an empty answer", "a tool call"],
+    )
+    def test_the_repair_does_not_show_back_what_a_provider_would_refuse(self, first: ChatResult) -> None:
+        good = City(name="Lutetia", country="FR", population=1, twin=None, tags=["a", "b"]).model_dump_json()
+        model = ScriptedChatModel(first, says(good))
+        LanguageModelService(model).generate_object(CALLER, asking("a city"), City)
+        repaired = model.requests[1].messages
+        assert [message.role for message in repaired] == [Role.USER, Role.USER]
 
     def test_a_second_answer_that_does_not_fit_is_an_error(self) -> None:
         model = ScriptedChatModel(says("not json"), says("{}"))

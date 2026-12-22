@@ -5,7 +5,7 @@ From Mistral's API reference (read 2026-12-22; not exercised against an account 
 result names its tool; structured output is ``response_format.json_schema``; a reasoning model's ``content`` is a
 list with ``thinking`` chunks; a ``finish_reason`` of ``model_length`` or ``error`` besides OpenAI's; usage comes in
 the stream's last chunk without being asked for; errors are ``{"object": "error", "type", "code"}``, ``402`` for
-billing, code ``3059`` for a prompt too long. A tool call's ID is nine letters and digits (the reference's
+a payment that failed, code ``3059`` for a prompt too long. A tool call's ID is nine letters and digits (the reference's
 examples; a server refuses another form), so an ID made elsewhere is mapped to one.
 """
 

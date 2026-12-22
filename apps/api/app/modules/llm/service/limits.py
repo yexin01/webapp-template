@@ -1,0 +1,96 @@
+"""What is asked before a call reaches the provider, which bills for it (LLM-17): in this order, the size of what is
+sent, a place among the calls in flight, and the caller's calls this minute."""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
+from typing import Any
+
+from app.kernel.application.rate_limit import RateLimiter
+from app.kernel.errors import RateLimitedError
+from app.modules.llm.domain import Caller, ChatRequest, ContextTooLongError, TextPart, ToolCall
+
+
+class CallLimits:
+    """The limits of calls to the chat model. A limit left as None is not applied, as for a service a test builds by
+    itself; the application sets every one from its settings."""
+
+    def __init__(
+        self,
+        *,
+        rate_limiter: RateLimiter | None = None,
+        calls_per_user_per_minute: int | None = None,
+        max_concurrent_calls: int | None = None,
+        max_input_characters: int | None = None,
+        max_output_tokens: int | None = None,
+    ) -> None:
+        self._rate_limiter = rate_limiter
+        self._per_minute = calls_per_user_per_minute
+        self._places = threading.BoundedSemaphore(max_concurrent_calls) if max_concurrent_calls else None
+        self._max_input = max_input_characters
+        self._max_output = max_output_tokens
+
+    def bounded(self, request: ChatRequest) -> ChatRequest:
+        """``request`` as it may be sent: refused if it is too long, and asking for no more than the most one answer
+        may be."""
+        if self._max_input is not None and sum(map(len, _sent(request))) > self._max_input:
+            raise ContextTooLongError()
+        if self._max_output is None:
+            return request
+        asked = request.max_output_tokens
+        return replace(request, max_output_tokens=min(asked or self._max_output, self._max_output))
+
+    def enter(self, caller: Caller) -> Callable[[], None]:
+        """A place for one call of ``caller``, counted against their minute. Returns how to give the place back, which
+        is safe to call more than once; raises ``RateLimitedError``."""
+        places = self._places
+        if places is not None and not places.acquire(blocking=False):
+            raise RateLimitedError(retry_after_seconds=1)
+        release = _once(places.release if places is not None else lambda: None)
+        try:
+            if self._rate_limiter is not None and self._per_minute is not None:
+                self._rate_limiter.hit(f"llm:calls:{caller.user_id}", self._per_minute, 60)
+            # The budgets of a day's tokens (LLM-15) are asked here: last, just before the provider.
+        except BaseException:
+            release()
+            raise
+        return release
+
+
+def _once(release: Callable[[], None]) -> Callable[[], None]:
+    held = threading.Lock()
+
+    def give_back() -> None:
+        if held.acquire(blocking=False):  # never released again, so only the first caller gets it
+            release()
+
+    return give_back
+
+
+def _sent(request: ChatRequest) -> Iterator[str]:
+    """The text of every part of a request. A provider's own content (``Message.raw``) is left out: it repeats the
+    parts, with reasoning that the provider itself wrote."""
+    yield request.system or ""
+    for message in request.messages:
+        for part in message.parts:
+            if isinstance(part, TextPart):
+                yield part.text
+            elif isinstance(part, ToolCall):
+                yield part.name
+                yield _written(part.arguments)
+            else:
+                yield part.name
+                yield part.content
+    for tool in request.tools:
+        yield tool.name
+        yield tool.description
+        yield _written(tool.input_schema)
+    if request.output_schema is not None:
+        yield _written(request.output_schema)
+
+
+def _written(value: Mapping[str, Any]) -> str:
+    return json.dumps(dict(value), ensure_ascii=False)
