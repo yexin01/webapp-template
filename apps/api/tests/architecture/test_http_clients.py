@@ -31,7 +31,7 @@ CLIENTS: dict[str, str] = {
     "app/modules/email/adapters.py": "api.resend.com, written in the code",  # pack:resend
     "app/modules/files/adapters/s3.py": "the store of FILES_S3_ENDPOINT, never an address from a request",  # pack:files
     "app/modules/identity/adapters/clerk.py": "the Clerk addresses of the configuration, never one from a request",
-    "app/modules/llm/adapters/check.py": "api.anthropic.com or api.openai.com, written in the code",  # pack:llm
+    "app/modules/llm/adapters/check.py": "a provider's host written in the code, or that of the configured base URL",  # pack:llm
     "app/modules/scrape/adapters/firecrawl.py": "api.firecrawl.dev, written in the code",  # pack:scrape
     "app/modules/websearch/adapters/http.py": "api.search.brave.com, api.tavily.com or api.exa.ai, written in the code",  # pack:websearch
 }
