@@ -6,7 +6,9 @@ module or a model.
 
 from __future__ import annotations
 
+import contextlib
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from urllib.parse import quote
 
@@ -16,6 +18,8 @@ from app.kernel.errors import InvalidRequestError
 from app.modules.websearch.domain import (
     MAX_DOMAINS,
     MAX_QUERY_LENGTH,
+    MAX_RAW_DOMAIN_LENGTH,
+    MAX_RAW_QUERY_LENGTH,
     MAX_RESULTS,
     MAX_SNIPPET_LENGTH,
     MAX_TITLE_LENGTH,
@@ -397,26 +401,77 @@ class TestOneSpellingOfAHost:
         assert dropped(url)
 
 
+# The most a provider's answer can hold (``adapters.http.MAX_RESPONSE_BYTES``): a title, a snippet or an address
+# can be as long as all of it.
+_ANSWER = 2_000_000
+# What repeated makes a hard input: one character, a mark that never ends, and combining marks (normalization has to
+# sort those of two classes).
+_HOSTILE_UNITS = {
+    "a letter": "a",
+    "a space": " ",
+    "an angle bracket": "<",
+    "an ampersand": "&",
+    "a joiner": "\u200d",
+    "a selector": "\ufe0f",
+    "a combining mark": "\u0301",
+    "marks of two classes": "\u0301\u0316",
+    "a comment that never ends": "<!--",
+    "a script that never ends": "<script>",
+    "a style that never ends": "<style ",
+    "an end tag that never ends": "<script></scrip",
+    "a tag that never ends": "<a ",
+    "an entity that never ends": "&#",
+}
+
+
+def _largest(unit: str, length: int = _ANSWER) -> str:
+    return (unit * (length // len(unit) + 1))[:length]
+
+
+def _cpu_seconds(run: Callable[[], object]) -> float:
+    """The CPU time this thread spends in ``run``, which the machine's other work does not add to."""
+    started = time.thread_time()
+    run()
+    return time.thread_time() - started
+
+
+@pytest.mark.parametrize("unit", _HOSTILE_UNITS.values(), ids=_HOSTILE_UNITS)
+class TestTheLargestInputs:
+    """No deadline is checked inside one call, so the work on text from outside grows no faster than the text."""
+
+    def test_cleaning_a_title_or_a_snippet(self, unit: str) -> None:
+        """WEB-04: with the limits a result has, and with one so large that much of the text is read."""
+        text = _largest(unit)
+        limits = (MAX_TITLE_LENGTH, MAX_SNIPPET_LENGTH, 100_000)
+        assert _cpu_seconds(lambda: [plain_text(text, limit) for limit in limits]) < 2.0
+
+    def test_reading_the_longest_query_and_domain_the_route_takes(self, unit: str) -> None:
+        """WEB-02: they are normalized before they are counted."""
+        query, domain = _largest(unit, MAX_RAW_QUERY_LENGTH), _largest(unit, MAX_RAW_DOMAIN_LENGTH)
+
+        def read() -> None:
+            normalize_query(query)
+            with contextlib.suppress(InvalidRequestError):
+                normalize_domain(domain)
+
+        assert _cpu_seconds(read) < 0.5
+
+    def test_reading_an_address_and_a_date(self, unit: str) -> None:
+        """WEB-04: the longest address that is read, one too long to be, and a date of any length."""
+        longest, too_long, date = _largest(unit, 2_000), _largest(unit), _largest(unit)
+
+        def read() -> None:
+            for address in (longest, too_long):
+                for url in (f"https://example.com/{address}", f"https://{address}/", address):
+                    SearchResult.from_provider(url=url, title="t", snippet="s", published=date)
+
+        assert _cpu_seconds(read) < 0.5
+
+
 class TestHostileText:
-    @pytest.mark.parametrize(
-        "text",
-        [
-            "<!--" * 100_000,
-            "<script>" * 50_000,
-            "<style " * 50_000,
-            "<script></scrip" * 30_000,
-            "<a " * 100_000,
-            "<a" + " " * 300_000,
-            "&#" * 100_000,
-            "\u200d" * 300_000,
-        ],
-        ids=["comments", "scripts", "styles", "half-ends", "tags", "one long tag", "entities", "joiners"],
-    )
-    def test_cleaning_it_takes_a_time_that_grows_with_its_length(self, text: str) -> None:
-        """WEB-04: no text makes cleaning quadratic. The limit is large, so that all of it is read."""
-        started = time.perf_counter()
-        plain_text(text, 100_000)
-        assert time.perf_counter() - started < 2.0
+    def test_a_tag_that_holds_only_space_is_read_in_one_pass(self) -> None:
+        """WEB-04."""
+        assert _cpu_seconds(lambda: plain_text("<a" + " " * 300_000, 100_000)) < 2.0
 
     def test_only_a_few_times_the_limit_is_read(self) -> None:
         """WEB-04: what is cut away costs nothing."""
