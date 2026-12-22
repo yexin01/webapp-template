@@ -143,6 +143,7 @@ class DigestsService:
 
 - `generate` returns the whole answer. `stream(caller, request)` yields `TextDelta` events and last a `Completed` one with the whole answer: close the iterator to stop early. `generate_object(caller, request, Schema)` returns a validated Pydantic object, after one repair round if the first answer does not fit.
 - `embed_query(caller, text)` embeds a question, `embed_documents` the texts that will be searched; some models treat them differently.
+- For a long list, take the vectors one request at a time: `for part in embeddings.embed_in_batches(caller, texts):`. The parts come in the order of the texts. Store each before asking for the next, and a later failure or a used-up budget loses nothing you paid for; stop asking and nothing more is sent. `embed_documents` is all of them or nothing.
 - `language_model.available` and `embeddings.available` are false while nothing is configured: show what to set up instead of failing at the first use.
 - A call takes seconds. An outbox handler or a job makes it directly. A route makes it on threads of its own, with no request transaction, so that no database connection waits for a provider:
 
@@ -244,6 +245,7 @@ For text generation only, the files that matter are `domain.py`, `ports.py`, `ad
 | A text longer than a call may send | `ContextTooLongError`, before any call | `test_a_text_longer_than_a_call_may_send_is_refused_before_any_call` |
 | A text longer than the model reads | `ContextTooLongError` where the provider refuses it; Ollama, and perhaps Gemini, cut it: keep texts under about 8,000 characters | `TestRefusals::test_a_text_longer_than_the_model_reads` |
 | A batch fails halfway | The error is raised; the earlier batches are counted | `test_a_batch_that_fails_halfway_leaves_the_earlier_ones_counted` |
+| A later request of `embed_in_batches` fails | The parts before it are yours, and counted | `test_the_parts_answered_before_a_request_fails_are_the_callers` |
 | Vectors answered in another order | Put back by their index | `test_vectors_in_another_order_are_put_back_by_their_index` |
 | An answer that numbers its vectors partly or twice | Refused | `test_an_answer_numbered_wrongly_is_refused` |
 | A vector of zeros, NaN or infinity | Refused | `test_a_vector_with_no_direction_is_refused` |

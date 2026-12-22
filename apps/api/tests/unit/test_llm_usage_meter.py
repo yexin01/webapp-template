@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from app.kernel.errors import (
     BudgetExceededError,
     DependencyUnavailableError,
+    NotConfiguredError,
     ProviderRejectedError,
     RateLimitedError,
 )
@@ -515,6 +516,54 @@ class TestEmbeddingCalls:
         with pytest.raises(BudgetExceededError):
             service.embed_query(CALLER, "e")
         assert len(model.batches) == 1
+
+
+class TestEmbeddingInParts:
+    def test_the_parts_answered_before_a_request_fails_are_the_callers(self) -> None:
+        store = MemoryStore()
+        model = Vectors([1.0, 0.0], [0.0, 1.0], DependencyUnavailableError(), size=2)
+        parts = EmbeddingService(model, usage=meter(store)).embed_in_batches(CALLER, ["a", "b", "c", "d", "e"])
+        kept = [next(parts), next(parts)]
+        with pytest.raises(DependencyUnavailableError):
+            next(parts)
+        assert [[vector[:2] for vector in part] for part in kept] == [[(1.0, 0.0)] * 2, [(0.0, 1.0)] * 2]
+        assert store.usages == [Usage(2), Usage(2)]
+
+    def test_a_caller_that_stops_asking_has_paid_for_what_it_took(self) -> None:
+        store, model = MemoryStore(), Vectors([1.0], size=2)
+        parts = EmbeddingService(model, usage=meter(store)).embed_in_batches(CALLER, ["a", "b", "c"])
+        assert model.batches == []  # nothing is sent before the first part is asked for
+        assert len(next(parts)) == 2
+        assert store.usages == [Usage(2)]  # counted before the part was handed over
+        del parts
+        assert model.batches == [["a", "b"]]
+
+    def test_a_budget_used_up_on_the_way_stops_before_the_next_request(self) -> None:
+        model = Vectors([1.0], size=2)
+        parts = EmbeddingService(model, usage=meter(per_user=2)).embed_in_batches(CALLER, ["a", "b", "c"])
+        assert len(next(parts)) == 2
+        with pytest.raises(BudgetExceededError):
+            next(parts)
+        assert model.batches == [["a", "b"]]
+
+    def test_what_is_checked_before_any_call_is_checked_at_the_first_step(self) -> None:
+        model = Vectors([1.0], size=2)
+        parts = EmbeddingService(model, max_input_characters=10).embed_in_batches(CALLER, ["a", "b", "x" * 11])
+        with pytest.raises(ContextTooLongError):
+            next(parts)
+        assert model.batches == []
+        with pytest.raises(NotConfiguredError):
+            next(EmbeddingService(None).embed_in_batches(CALLER, ["a"]))
+        assert list(EmbeddingService(None).embed_in_batches(CALLER, [])) == []  # no text, so no call
+
+    def test_the_texts_are_those_of_the_first_step(self) -> None:
+        """A caller may shorten its list as it stores the parts."""
+        model, texts = Vectors([1.0], size=2), ["a", "b", "c"]
+        parts = EmbeddingService(model).embed_in_batches(CALLER, texts)
+        next(parts)
+        texts.clear()
+        assert [len(part) for part in parts] == [1]
+        assert model.batches == [["a", "b"], ["c"]]
 
 
 def test_what_a_provider_did_not_count_is_three_characters_a_token() -> None:

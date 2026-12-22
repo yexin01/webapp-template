@@ -32,7 +32,8 @@ class EmbeddingService:
     a text of more than ``max_input_characters``, before any call, and for one the provider refuses as too long; Ollama,
     and perhaps Gemini, cut such a text without a word, so keep a text under about 8,000 characters. The texts go to
     the provider in batches; before each, ``BudgetExceededError`` when the day's tokens are used up, and after it its
-    tokens are counted (``usage``, LLM-15), so a list that fails halfway has its earlier batches counted.
+    tokens are counted (``usage``, LLM-15), so a list that fails halfway has its earlier batches counted, and
+    ``embed_in_batches`` has handed their vectors over.
 
     It has no rate limit of its own: the feature that calls it brings its limits first (a permission, a place, the
     user's rate). The day's budget is asked before each batch, so what can pass it is the batches under way."""
@@ -63,19 +64,29 @@ class EmbeddingService:
         return EMBEDDING_DIMENSIONS if self._model else None
 
     def embed_documents(self, caller: Caller, texts: Sequence[str]) -> tuple[tuple[float, ...], ...]:
-        """One vector per text, in their order: of texts that will be searched."""
-        return self._embed(caller, texts, EmbeddingPurpose.DOCUMENT) if texts else ()
+        """One vector per text, in their order: of texts that will be searched. All or nothing: a failure loses the
+        vectors already paid for, so for a long list use ``embed_in_batches``."""
+        return tuple(vector for part in self.embed_in_batches(caller, texts) for vector in part)
+
+    def embed_in_batches(self, caller: Caller, texts: Sequence[str]) -> Iterator[tuple[tuple[float, ...], ...]]:
+        """The vectors of ``texts`` in their order, one request to the provider at a time: whoever stores each part
+        before asking for the next keeps what was paid for when a later request fails, and pays for nothing more once
+        it stops asking."""
+        if texts:
+            yield from self._embed(caller, texts, EmbeddingPurpose.DOCUMENT)
 
     def embed_query(self, caller: Caller, text: str) -> tuple[float, ...]:
         """The vector of a question, to compare with those of ``embed_documents``."""
-        return self._embed(caller, [text], EmbeddingPurpose.QUERY)[0]
+        return next(self._embed(caller, [text], EmbeddingPurpose.QUERY))[0]
 
-    def _embed(self, caller: Caller, texts: Sequence[str], purpose: EmbeddingPurpose) -> tuple[tuple[float, ...], ...]:
+    def _embed(
+        self, caller: Caller, texts: Sequence[str], purpose: EmbeddingPurpose
+    ) -> Iterator[tuple[tuple[float, ...], ...]]:
         model = self._configured()
         if self._max_input is not None and any(len(text) > self._max_input for text in texts):
             raise ContextTooLongError()
-        vectors: list[tuple[float, ...]] = []
-        for batch in _batches(texts, model.max_batch_texts, model.max_batch_characters):
+        # Cut before the first request, so that what a caller does with its list between two parts changes nothing.
+        for batch in list(_batches(texts, model.max_batch_texts, model.max_batch_characters)):
             if self._usage is not None:
                 self._usage.check(caller)
             sent = sum(map(len, batch))
@@ -85,8 +96,7 @@ class EmbeddingService:
                 self._count(caller, model, Usage(), sent)
                 raise
             self._count(caller, model, answer.usage, sent)  # before the vectors are read: it ran and is billed
-            vectors += [_fitted(vector, f"{model.provider}/{model.model}") for vector in answer.vectors]
-        return tuple(vectors)
+            yield tuple(_fitted(vector, f"{model.provider}/{model.model}") for vector in answer.vectors)
 
     def _count(self, caller: Caller, model: EmbeddingModel, used: Usage, sent: int) -> None:
         if self._usage is not None:
