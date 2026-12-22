@@ -4,7 +4,7 @@
 - **Date:** 2026-12-22
 - **Decided by:** The owner asked for the features and named most of them. Agents chose the details under the owner's delegation: for each, the most conservative option that still gives a feature that works on the first run.
 - **Relates to:**
-  - specification §2, DEC-017 (§3), §10.1 and §10.3 to §10.7 (the requirements LLM-11 to LLM-17, WEB, SCR, FILE, RAG and AST), SEC-01, the threats T-28 to T-33 (§13.2), §15.3, §16.4, REPO-14, D-004 (§18) and §21;
+  - specification §2, DEC-017 (§3), §10.1 and §10.3 to §10.9 (the requirements LLM-11 to LLM-17, WEB, SCR, FILE, RAG, AST, NTF and HOOK), SEC-01, the threats T-28 to T-34 (§13.2), §15.3, §16.4, REPO-14, D-004 (§18) and §21;
   - the design, [`00-brainstorming/2026-12-22-toolkit-features-design.md`](../00-brainstorming/2026-12-22-toolkit-features-design.md), and its plan, [`01-plans/2026-12-22-toolkit-features.md`](../01-plans/2026-12-22-toolkit-features.md);
   - [ADR-0007](0007-composable-integrations.md), whose packs these features are.
 - **Amends:**
@@ -25,14 +25,14 @@ Until then the packs were integrations: a provider, wired. A developer who wante
 
 Rules for reading this record:
 
-- **Labels.** F1 to F12 name the choices; the items under each are numbered, so that each can be confirmed or reversed alone, as in "F7, item 3". The labels are not requirement IDs.
+- **Labels.** F1 to F14 name the choices; the items under each are numbered, so that each can be confirmed or reversed alone, as in "F7, item 3". The labels are not requirement IDs.
 - **Evidence.** All evidence is `mocked` or `local`. No provider was called, and nothing was pushed or deployed. What was taken from a provider's documentation and never observed is listed in [`docs/limitations.md`](../../docs/limitations.md). A confirmation records a decision, not a verification.
 - **What did not change.** The behavior of every earlier integration, the tenancy and authorization rules, and the owner's decisions of §3.
 
 ## F1 — The features, their packs and their names
 
-1. Six packs: `llm` (extended), `websearch`, `scrape`, `files`, `rag` and `assistant`. Each is one feature with an API module, a page, tests, settings and one documentation page. An app without a pack has no trace of it (REPO-14).
-2. Aliases are the words people use: `search` and `web-search`; `scraping` and `web-scraping`; `uploads` and `documents`; `knowledge` and `knowledge-base`; `ai-agent` and `chat`.
+1. Eight packs: `llm` (extended), `websearch`, `scrape`, `files`, `rag` and `assistant`, which the owner named; `notifications` and `outgoing-webhooks`, chosen under "or anything else needed" because most products need them and the other features can use them. Each is one feature with an API module, a page, tests, settings and one documentation page. An app without a pack has no trace of it (REPO-14).
+2. Aliases are the words people use: `search` and `web-search`; `scraping` and `web-scraping`; `uploads` and `documents`; `knowledge` and `knowledge-base`; `ai-agent` and `chat`; `inbox`; `webhooks`.
 3. The agent inside the app is called the *assistant*, in names and in text. `agents` stays the alias of `mcp`, which lets agents outside the app read it, and the footprint check keeps the two apart.
 4. Every feature works on the first run without an account: `mock` is its default mode, and the mock's answers are deterministic and useful enough to build a page against.
 5. `rag` and `assistant` have no mode of their own. They work when the models of the `llm` pack do, and say what to set when those are off.
@@ -123,13 +123,28 @@ Rules for reading this record:
 4. Every vector is labelled with its model. After a change of model, old documents are left out of the search, counted in the answer, and embedded again by a job.
 5. An answer comes only from the passages found and cites them. When nothing is near enough, it says so without asking a model.
 
+## F13 — Notifications
+
+1. Modules notify through a port of the kernel with an adapter that does nothing, as they send analytics. A module needs no marker to notify, and an app without the pack loses nothing else.
+2. A notice carries a key, and the same key is one notification: the handlers that send them run at least once.
+3. The bell asks once a minute while its tab is visible. A connection held open for each reader would cost a thread each, and a minute is soon enough.
+4. Nothing is sent by email: whether the template sends any is the owner's question in DEC-015.
+
+## F14 — Outgoing webhooks
+
+1. The signature follows the Standard Webhooks specification, for which receivers find ready libraries.
+2. Secrets are derived from one key of the deployment and never stored. Whoever reads the database cannot sign; whoever changes the key changes every secret, and the guide says so.
+3. The outbox delivers. It already retries with a backoff and survives a crash, so there is no second queue; order is not promised.
+4. Every attempt goes through `PublicHttp`, because a name that was public when it was saved can point inside later.
+5. Of an endpoint's answer only the status is kept. Showing the body would let a manager read what an address holds.
+
 ## What was not built, on purpose
 
 Tools of the assistant that change something; a choice of model for the end user; images, audio and video; reading text out of scanned pages; crawls on a schedule; a browser of our own; sharing a conversation; permissions per file or per document; a queue beside the outbox.
 
 ## Open for the owner
 
-1. **Confirm or reverse the choices adopted by delegation**, item by item: F1 to F12. Until confirmed, each stays `OPEN` and stands as built.
+1. **Confirm or reverse the choices adopted by delegation**, item by item: F1 to F14. Until confirmed, each stays `OPEN` and stands as built.
 2. **Answer the questions of [DEC-017](../engineering-implementation-plan.md#33-decision-entries).** What stands meanwhile follows each.
    1. **Providers.** Are the defaults right (Anthropic, Tavily, the API's own fetcher)? They stand.
    2. **Budgets.** Are the daily budgets of §15.3 right? They stand; each is a setting.

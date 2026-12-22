@@ -89,6 +89,7 @@ These decisions are confirmed. A confirmed technology choice is not evidence tha
 | File storage and ingestion | Asked for by the owner on 2026-12-22; any S3-compatible store; text is extracted in the API | NOT VERIFIED — DEC-017, integration in DEC-006 |
 | Knowledge base (RAG) | Asked for by the owner on 2026-12-22; pgvector in the application's own PostgreSQL | NOT VERIFIED — DEC-017 |
 | AI assistant | Asked for by the owner on 2026-12-22; a bounded loop of read-only tools on the language model port, with no agent framework | NOT VERIFIED — DEC-017 |
+| Notifications and outgoing webhooks | Chosen under the owner's "or anything else needed" of 2026-12-22; no provider: the application's own database, and the customer's server | NOT VERIFIED — DEC-017 |
 | Transactional email | Resend, named by the owner on 2026-11-04 | NOT VERIFIED — scope and defaults in DEC-015, integration in DEC-006 |
 | Tenancy | Individual users and organizations, with strict authorization and tenant isolation | NOT VERIFIED |
 | Deployment | Vercel, subject to verified compatibility of the selected architecture | NOT VERIFIED — DEC-001 |
@@ -556,20 +557,20 @@ Every approved provider stays the default for its job, and the only one, except 
 
 #### DEC-017 — The Toolkit's Features: Their Providers, Limits and Defaults
 
-- **Status:** OPEN — recorded 2026-12-22. The features are the owner's: that day the owner asked for "pre made common features", modular, that any coding agent can take from this public repository, and named online search, website scraping, RAG, a basic AI agent that works with any model provider (Anthropic, OpenAI, Gemini, Mistral), and the upload and ingestion of documents. That request is the approval ARCH-09 and LLM-01 ask for. How each is built was handed over: the choices are recorded in [ADR-0009](adr/0009-toolkit-features.md), adopted by delegation.
+- **Status:** OPEN — recorded 2026-12-22. The features are the owner's: that day the owner asked for "pre made common features", modular, that any coding agent can take from this public repository, and named online search, website scraping, RAG, a basic AI agent that works with any model provider (Anthropic, OpenAI, Gemini, Mistral), and the upload and ingestion of documents, "or anything else needed", under which notifications and outgoing webhooks were chosen. That request is the approval ARCH-09 and LLM-01 ask for. How each is built was handed over: the choices are recorded in [ADR-0009](adr/0009-toolkit-features.md), adopted by delegation.
 - **Owner:** Repository owner (what the template ships, and its defaults); each adopter (which features, which provider, the budgets, the keys).
 - **Blocks:** tools of the assistant that change something (AST-03); any "sandbox-tested" or "live-tested" claim about their providers (DEC-006).
 - **Rationale:** each feature sends data to a new processor, costs money per use, or reads text from strangers. Which providers, how much may be spent, and what a model may do on its own are decisions with consequences for privacy, cost and security, so they are written down and kept open.
-- **Options:** for every feature, the choice made and what was weighed against it are in ADR-0009, F1 to F12.
+- **Options:** for every feature, the choice made and what was weighed against it are in ADR-0009, F1 to F14.
 - **Questions:**
   1. Are the providers right: Anthropic as the default for text, with OpenAI, Gemini, Mistral and any OpenAI-compatible server to choose from; Tavily as the default for web search, with Brave and Exa; the API's own fetcher as the default for reading a page, with Firecrawl for pages that need a browser; any S3-compatible store for files?
   2. Are the budgets right? By default 500,000 tokens per user per day and 5,000,000 for everyone; 1,000 searches and 5,000 pages per day for everyone (§15.3).
   3. May the assistant get tools that change something, each confirmed by the person before it runs? As built, every tool only reads.
   4. Should a file be scanned for malware before it can be downloaded again? That needs one more provider; as built, a file is not scanned.
   5. Which providers does the owner give sandbox keys for first (DEC-006)?
-- **Impact:** six packs, the kernel (threads of their own for slow calls, requests to public addresses, tools for the assistant), the database image and the `vector` extension, configuration, the data inventory, and the threat model (T-28 to T-33).
+- **Impact:** eight packs, the kernel (threads of their own for slow calls, requests to public addresses, tools for the assistant, a port for notices), the database image and the `vector` extension, configuration, the data inventory, and the threat model (T-28 to T-34).
 - **Required evidence:** the owner's answers; for each provider, a sandbox run (DEC-006).
-- **Resolution criteria:** ADR-0009 records the answers, and §10.1, §10.3 to §10.7 and their rows of §21 are updated.
+- **Resolution criteria:** ADR-0009 records the answers, and §10.1, §10.3 to §10.9 and their rows of §21 are updated.
 - **Interim rule:** the features as built, each in `mock` mode until its keys are set; tools that only read; every provider reported as `mocked`.
 
 ---
@@ -718,7 +719,7 @@ Since ADR-0003, the API layers below apply **inside every feature module** (`app
 ### 5.2 Configuration requirements
 
 - **ENV-01** Each environment uses separate credentials. Production credentials never reach `local`, `test`, pull-request CI, or `preview`.
-- **ENV-02** Each provider has an explicit integration mode: `mock`, `sandbox`, `live`, or `disabled` (off: no provider is called; email, analytics, error reporting, and the LLM check).
+- **ENV-02** Each provider has an explicit integration mode: `mock`, `sandbox`, `live`, or `disabled` (off: no provider is called; every provider an app can do without: email, analytics, error reporting, language models, web search, page reading, the file store, and outgoing webhooks).
   - `mock` is the default for automated tests.
   - `live` is accepted only when `APP_ENV=production`; startup fails otherwise.
   - In `preview` and `production` every mode is set explicitly (ENV-09).
@@ -1159,6 +1160,26 @@ The assistant is the agent inside the application. Agents outside it reach the A
 - **AST-08** An answer is rendered as text: no HTML, no images, and links only to `http(s)` addresses, followed only when the reader clicks one.
 - **AST-09** Messages, tool arguments and results are in no log line, error, metric or trace: only IDs, tool names, counts and durations. Deleting a conversation deletes its messages, and both go with their user's row.
 
+### 10.8 Notifications (the `notifications` pack, DEC-017)
+
+- **NTF-01** A notification belongs to one user and nobody else can read it; one about an organization is shown only while its user is a member. Forced row-level security holds this (DB-06).
+- **NTF-02** Modules notify through the kernel's `Notifier` port, from an outbox handler or a job. Without the pack the port does nothing. A notice has a key, and the same key for the same user is one notification, however often a handler runs.
+- **NTF-03** A module declares the kinds of its notices. A user can turn a kind off, and nothing of that kind is stored for them while it is off. Startup refuses a kind declared twice.
+- **NTF-04** Title and body are plain text of bounded length, and the link is a path of this application, never another address (SEC-14).
+- **NTF-05** The bell shows how many are unread, and stops counting at 99. It asks at most once a minute, and only while its tab is visible. "Mark all as read" leaves what arrived after the reader looked.
+- **NTF-06** Read notifications are deleted after 90 days, and all of them after a year. Titles and bodies are in no log line. No notification is sent by email (DEC-015).
+
+### 10.9 Outgoing webhooks (the `outgoing-webhooks` pack, DEC-017)
+
+- **HOOK-01** An endpoint belongs to a user or an organization, under forced row-level security. `webhook:manage`, an administrator's permission in an organization, decides who may see, change or test it. Endpoints per owner are bounded.
+- **HOOK-02** Modules declare what they offer (`Contribution.public_events`): a name, a description, the domain event it comes from, and the data sent, which is identifiers and small facts and no personal data. An endpoint receives only the names it subscribed to, and only its owner's events.
+- **HOOK-03** Every request is signed as the Standard Webhooks specification describes: an ID, a timestamp, and an HMAC-SHA256 over both and the body. No endpoint secret is stored: each is derived from a key of the deployment, the endpoint and a version. Showing and rotating a secret is audited, and after a rotation both secrets sign for 24 hours.
+- **HOOK-04** Delivery is at least once, from the outbox. Each endpoint has its own delivery and its own retries, with the same ID each time; order is not promised.
+- **HOOK-05** A delivery goes out through `PublicHttp` (SCR-01): `https`, public addresses only, checked at every attempt, no redirect followed, one deadline. Of the answer only the status is kept, so an endpoint is no way to read what an address holds.
+- **HOOK-06** An endpoint that keeps failing, or that answers `410`, is turned off, and its owner sees why. Turning it on again starts anew.
+- **HOOK-07** Deliveries are listed for 30 days, and each can be sent again. A test event can be sent at any time, within the user's limit of writes.
+- **HOOK-08** `OUTGOING_WEBHOOKS_MODE` follows ENV-02: `mock` records deliveries and sends nothing. Startup refuses `sandbox` or `live` without the signing key. Addresses and bodies are in no log line: only the delivery's ID, the event's name, the status and the duration.
+
 ---
 
 ## 11. Observability and Privacy
@@ -1313,6 +1334,7 @@ A successful scan is evidence only of the checks it performed. It is never a gua
 | T-31 | A hostile file: a decompression bomb, entity expansion, endless parsing, a stored script | 1, 3 | FILE-05 to FILE-07. Residual: files are not scanned for malware (DEC-017, question 4) | The rows of FILE-05 to FILE-07 in §21 |
 | T-32 | One owner's files, passages or conversations reach another | 1, 2, 3 | FILE-04, RAG-01, AST-01, TEN-01 to TEN-06, DB-06; signed addresses that expire (FILE-02, FILE-07). Residual: a signed address works for whoever holds it until it expires | The rows of FILE-04, RAG-01 and AST-01 in §21; the row-level security tests |
 | T-33 | Cost abuse of a paid provider: searches, rendered pages, tokens | 1, 3 | WEB-03, SCR-05, LLM-15, LLM-17, RAG-08, AST-02. Residual: calls under way may pass a budget by their own size | The rows of those requirements in §21 |
+| T-34 | An outgoing webhook is aimed at an internal address, tells one customer about another, or is forged by a third party | 1, 8 | HOOK-01, HOOK-02, HOOK-03, HOOK-05, SCR-01. Residual: a receiver that does not check the signature can be deceived | The rows of those requirements in §21 |
 
 Update this model whenever an endpoint, integration, data category, trust boundary, or deployment component is added.
 
@@ -1432,6 +1454,7 @@ These are initial engineering defaults, held in configuration. They are **not** 
 | Files | 20 MB a file, 1 GB per owner, 20 uploads per user per minute; signed addresses last 10 minutes; extraction stops at 60 s, 2,000 pages, 200 MB decompressed or 5,000,000 characters |
 | Knowledge base | 1,000 documents per owner, 2,000 passages per document, at most 20 passages per search |
 | Assistant runs | 8 steps, 120 s, 10 per user per minute |
+| Outgoing webhooks | 10 endpoints per owner; 10 s a delivery; retried for about three hours; the list of deliveries is kept for 30 days |
 | Retries for idempotent outbound calls | At most 2, exponential backoff with jitter (the LLM and Resend clients: equal jitter, between half and all of the delay, on a wait the provider gave no guidance for; a provider's `Retry-After` is waited as given) |
 | Per-instance LLM concurrency | Small fixed bound for the check (set at P5); 8 generations or embeddings at once |
 | Per-instance concurrency of the other features | 4 searches, 4 page reads, 4 assistant runs, 8 calls of the file store, on threads outside the request threads |
@@ -1733,6 +1756,8 @@ Status as of 2026-12-11 for the rows the December 2026 improvement round changed
 | FILE-01 to FILE-09 | The store, direct uploads, only what was checked is used, tenancy, quotas, bounded extraction, downloads, nothing left behind, privacy | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
 | RAG-01 to RAG-08 | Tenancy, what is added, ingestion, bounds, hybrid search, models of vectors, cited answers, limits | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
 | AST-01 to AST-09 | Private conversations, bounded runs, read-only tools, results as data, the rule for addresses, typed events, repeats and interruptions, plain rendering, privacy | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
+| NTF-01 to NTF-06 | Notifications: privacy, one per key, kinds and preferences, plain text and inner links, the bell, retention | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
+| HOOK-01 to HOOK-08 | Outgoing webhooks: ownership, what is offered, signatures, delivery and retries, public addresses only, endpoints turned off, the list of deliveries, modes and privacy | — | B, C, D | — | NOT VERIFIED (in progress on 2026-12-22) |
 | EMAIL real provider | A domain read and a send with a real key | `pnpm check:setup`, then `pnpm check:setup --send-test-events` | E | DEC-006 | NOT VERIFIED |
 | OBS-01 to OBS-08, OBS-10 | Telemetry configuration, redaction, allowlists, non-blocking, leakage, flush after the response | Unit and leakage tests; outage tests; `test_telemetry_wire.py` (canaries absent from every payload a loopback stub received, in raw, URL-encoded, and JSON-escaped form, with a signed-in user's request, the real Clerk adapter against a stub provider, provider ID canaries, and no trace header at the provider); `test_request_telemetry.py` and `test_sentry_request_ids.py` (OBS-04, OBS-05; with Sentry's default integrations on); `test_sentry_scrubbing.py` (OBS-02, OBS-05: what Sentry is sent); `test_telemetry_flush.py`, `test_sentry_flush.py` and `test_posthog_analytics.py` (OBS-10); `test_analytics_events.py`, `test_posthog_analytics.py` and the web analytics tests (OBS-03: registry and runtime allowlist, `track.test.ts` for the browser's, and every option of `posthog.init` and `Sentry.init` pinned in `analytics.test.tsx` and `sentry-config.test.ts`; OBS-07: `posthog.init` sets the client-side event limit, and `analytics-rate-limit.test.tsx` shows the real SDK enforcing it, [ADR-0004 §24](adr/0004-cycle-1-adopted-decisions.md)); `test_sentry_tracing.py` (provider IDs in paths); the web `privacy.test.ts` and `sentry-scrub.test.ts`. Mutation-checked. Since 2026-12-11: `test_log_event_throttle.py` (OBS-07: an ERROR line reaches Sentry at most once a minute per call site and failure, through the real request stack too); `test_telemetry_wire.py` also checks that no payload holds the host name or the process's arguments; `src/sdk-loading.test.ts` (each browser SDK is imported only while its mode is enabled, [ADR-0005 §15](adr/0005-improvement-round-adopted-decisions.md)), the early-error tests of `sentry-config.test.ts`, and `src/lib/sentry-reporting.test.ts` (with `src/lib/error-reporting.test.ts`, the hand-off to each reporter). Since 2026-12-12: `test_sentry_tracing.py` also pins `unmatched` for a request no route matched, with the real SDK; `test_sentry_frame_paths.py` (no home folder in a frame, through the real scrub chain, code paths with `..`, `.` or doubled separators included); `test_telemetry_wire.py` also checks that no payload holds the home folder or the absolute path of the API's folder, and that a token in a path no route matches never arrives; the web `src/sentry.frames.test.ts` (paths with `..`, `.` or doubled separators included, resolved as the API resolves them), and `sentry-config.test.ts` and `sentry-canary.test.ts` (the processor is registered, and the real SDK sends repository-relative paths with its source lines still read) ([record](evidence/2026-12-12-owner-decisions-round.md)). Since 2026-12-16 ([record](evidence/2026-12-16-owner-answers-round.md)): `test_sentry_frame_paths.py` also checks a frame's `filename` (a compiled file or a relative path in a home folder, and an absolute path anywhere, through the real scrub chain) and a deployed layout (the API copied as `vercel build` lays it out, in a subprocess with the production options, sends `apps/api/app/...` as a checkout does); the web `src/sentry.frames.test.ts` (relative paths that name a home folder), `src/sentry.unmatched.test.ts`, `sentry-canary.test.ts` (the real SDK: a source-mapped path that climbs into a home folder; a request answered with the not-found page sent as `unmatched` with its origin only, in the segment, the error event and the trace header, with no proxy, with the proxy's run as a request of its own in the same trace (as `next start` records it) and inside the request's span; the proxy's own segment keeps its URL's origin only; a matched request keeps its route and its path, in its route's segment only), and `sentry-config.test.ts` (the hooks are registered); the `csp_report` line carries four reduced fields and no identity (OBS-04), at most 60 lines a minute per instance and the same report once a minute, with the count of what was left out (OBS-07) (`test_csp_reports.py`). The `posthog-js` import guard is on since the owner had the lint wiring applied on 2026-12-16 ([ADR-0005 §16](adr/0005-improvement-round-adopted-decisions.md)). [cycle 1: obs](evidence/2026-10-30-cycle-1-fix-round.md#obs) | C, D | — | PASS (mocked transports); OBS-10's platform half NOT VERIFIED (DEC-001) |
 | OBS real services | PostHog and Sentry capture without personal data | Sandbox inspection | E | DEC-006 | NOT VERIFIED |
