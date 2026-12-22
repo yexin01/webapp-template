@@ -49,7 +49,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
 2. **An app that was made from this template.** The app has the template's code as it was then, and a newer feature may need what the core has gained since: copied file by file, it may not even import. Bring the template's newer state in with one merge instead, which keeps what the app did since.
 
-   Work in the app's folder, with everything committed. `../template` is an up-to-date clone of this repository (`git clone <repository-url> ../template`), and `../update` a second one that you delete afterwards. You need what the [quick start](../../README.md#quick-start) needs.
+   Work in the app's folder, with everything committed. `../template` is an up-to-date clone of this repository (`git clone <repository-url> ../template`), and `../update` a second one that you delete afterwards. You need what the [quick start](../../README.md#quick-start) needs. Run `pnpm verify` before you start and keep its table: what fails then is not the merge's doing.
 
    **a. What the app is, and `<first>`.** `AGENTS.md`, "Integrations in this app", names the features the app has (the line `<!-- packs: ... -->`) and the template commit it was made from. `<first>` is the commit whose code the template and the app have in common.
 
@@ -153,7 +153,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    git commit --no-edit
    ```
 
-   What fails here is fixed before the commit. Until that commit, `git merge --abort` gives you the app back as it was. Merge the branch `take-update` with a merge commit: a squash or a rebase loses the tie to the template, and the next time you are without such a commit.
+   What fails here and did not fail before is for you to fix before the commit: your own code and the newer template meet for the first time. Until that commit, `git merge --abort` gives you the app back as it was. Merge the branch `take-update` with a merge commit: a squash or a rebase loses the tie to the template, and the next time you are without such a commit.
 
    **Before you deploy.** New settings stand in `.env.example`; your `.env` was not touched. On your machine their defaults are mocks, which need no key. A deployment needs each new `*_MODE` set to `live` or `disabled` (production refuses the default, `mock`), what [deployment.md](../deployment.md) lists for the new features, and its database migrated. That is your owner's step; `pnpm db:migrate --plan --allow-remote` against that database says beforehand what would be refused.
 
