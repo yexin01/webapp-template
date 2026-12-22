@@ -38,7 +38,7 @@ The authoritative engineering specification is [`dev-docs/engineering-implementa
 Prerequisites: Node.js 24 LTS (22.12 or newer works), pnpm 10.34.9 (any pnpm from 9.7 on fetches and runs it), [uv](https://docs.astral.sh/uv/) 0.11 or newer, and Docker. Versions, install notes and what to do on Node 25: [docs/setup.md](docs/setup.md#prerequisites).
 
 ```bash
-git clone <repository-url> your-product && cd your-product
+git clone <repository-url> your-product && cd your-product &&
 pnpm init-template --name "Your Product" --slug your-product \
   --security-contact security@your-product.example \
   --conduct-contact conduct@your-product.example \
