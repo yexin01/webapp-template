@@ -31,8 +31,6 @@ from app.modules.outgoing_webhooks.service import WebhookService
 
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 Cursor = Annotated[str | None, Query(max_length=200)]
-# Events an endpoint may name in one request: more than any application offers.
-MAX_EVENT_NAMES = 100
 # The errors each operation can answer (besides 422, and the 413 and 500 of any operation). Everything here is for a
 # caller with webhook:manage, so every operation can answer 403; a write is also counted (429, SEC-09). An
 # organization route also answers 404 to a caller who is not a member (TEN-05). 503 is also what the secret, a rotation,
@@ -144,18 +142,18 @@ class WebhookSecret(BaseModel):
 
 class WebhookEndpointCreate(StrictInput):
     url: str = Field(min_length=1, max_length=2048)
-    events: list[str] = Field(min_length=1, max_length=MAX_EVENT_NAMES)
+    events: list[str]
 
 
 class WebhookEndpointChange(StrictInput):
     url: str = Field(min_length=1, max_length=2048)
-    events: list[str] = Field(min_length=1, max_length=MAX_EVENT_NAMES)
+    events: list[str]
     enabled: bool
 
 
 class WebhookSecretRotation(StrictInput):
     # The secret_version the endpoint showed: a second rotation of the same one is refused.
-    version: int = Field(ge=1)
+    version: int = Field(ge=1, le=2**31 - 1)
 
 
 def build_router(
@@ -223,7 +221,7 @@ def build_router(
     def create_webhook_endpoint(
         body: WebhookEndpointCreate, ctx: Personal, idempotent: Idempotent
     ) -> WebhookEndpoint | Response:
-        """Register an address that receives the chosen events of your own."""
+        """Register an address that receives the chosen events of your own, at least one."""
         return idempotent.run(ctx, lambda: created(ctx, body))
 
     @router.post(
@@ -316,7 +314,7 @@ def build_router(
     def create_org_webhook_endpoint(
         body: WebhookEndpointCreate, ctx: Organization, idempotent: Idempotent
     ) -> WebhookEndpoint | Response:
-        """Register an address that receives the chosen events of the organization."""
+        """Register an address that receives the chosen events of the organization, at least one."""
         return idempotent.run(ctx, lambda: created(ctx, body))
 
     @router.post(

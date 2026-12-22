@@ -384,7 +384,7 @@ export interface paths {
         put?: never;
         /**
          * Create Org Webhook Endpoint
-         * @description Register an address that receives the chosen events of the organization.
+         * @description Register an address that receives the chosen events of the organization, at least one.
          */
         post: operations["create_org_webhook_endpoint"];
         delete?: never;
@@ -656,7 +656,7 @@ export interface paths {
         put?: never;
         /**
          * Create Webhook Endpoint
-         * @description Register an address that receives the chosen events of your own.
+         * @description Register an address that receives the chosen events of your own, at least one.
          */
         post: operations["create_webhook_endpoint"];
         delete?: never;

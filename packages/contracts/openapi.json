@@ -1148,8 +1148,6 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 100,
-            "minItems": 1,
             "title": "Events",
             "type": "array"
           },
@@ -1175,8 +1173,6 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 100,
-            "minItems": 1,
             "title": "Events",
             "type": "array"
           },
@@ -1261,6 +1257,7 @@
         "additionalProperties": false,
         "properties": {
           "version": {
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Version",
             "type": "integer"
@@ -3329,7 +3326,7 @@
         ]
       },
       "post": {
-        "description": "Register an address that receives the chosen events of the organization.",
+        "description": "Register an address that receives the chosen events of the organization, at least one.",
         "operationId": "create_org_webhook_endpoint",
         "parameters": [
           {
@@ -5268,7 +5265,7 @@
         ]
       },
       "post": {
-        "description": "Register an address that receives the chosen events of your own.",
+        "description": "Register an address that receives the chosen events of your own, at least one.",
         "operationId": "create_webhook_endpoint",
         "parameters": [
           {

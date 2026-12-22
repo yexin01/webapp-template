@@ -279,7 +279,7 @@ def test_events_must_be_offered_and_chosen(harness: Harness, receiver: Receiver)
     unknown = harness.client.post(PERSONAL, json={"url": receiver.url, "events": ["user.deleted"]}, headers=alice)
     assert unknown.status_code == 400
     none = harness.client.post(PERSONAL, json={"url": receiver.url, "events": []}, headers=alice)
-    assert none.status_code == 422
+    assert (none.status_code, none.json()["detail"]) == (400, "Choose at least one event.")
     test_event = harness.client.post(PERSONAL, json={"url": receiver.url, "events": ["endpoint.test"]}, headers=alice)
     assert test_event.status_code == 400
     endpoint = register(harness, alice, receiver.url, [CREATED, CREATED])
@@ -631,6 +631,8 @@ def test_two_who_rotate_at_once_end_one_secret_not_two(harness: Harness, receive
     first = harness.client.post(rotate, json={"version": 1}, headers=alice)
     second = harness.client.post(rotate, json={"version": 1}, headers=alice)
     assert (first.status_code, second.status_code) == (200, 409)
+    # A version no endpoint can have is refused at the door, not by the database.
+    assert harness.client.post(rotate, json={"version": 10**30}, headers=alice).status_code == 422
     assert harness.client.get(IN_ACME, headers=alice).json()["items"][0]["secret_version"] == 2
 
 
