@@ -138,30 +138,45 @@ def test_a_tenant_with_three_passages_beside_thousands_gets_all_three(
     query = [1.0, *([0.0] * 1023)]
     tx = harness.container.kernel.transactions(PgKnowledgeRepository)
 
-    def nearest(ctx: TenantContext) -> tuple[list[Any], str]:
+    def nearest(ctx: TenantContext, limit: int) -> tuple[list[Any], int, str]:
+        """The candidates by meaning, how many statements it took, and the plan of the first."""
+        asked: list[tuple[str, Any]] = []
         with tx.as_tenant(ctx) as t:
             connection = t.repo._conn
             # The planner would rather read the owner's few rows by their index: take that away, so that the HNSW
             # index answers, as it does for a large owner.
             for plan in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
                 connection.execute(f"SET LOCAL {plan} = off")
-            candidates = t.repo.by_meaning(ctx, query, "mock/mock-embedding", 50)
-            plan_lines = connection.execute(
-                "EXPLAIN SELECT 1 FROM app.rag_chunks c WHERE c.owner_user_id = %s "
-                "ORDER BY c.embedding <#> %s::vector LIMIT 50",
-                (ctx.user_id, "[" + ",".join(map(str, query)) + "]"),
-            ).fetchall()
-        return candidates, "\n".join(str(row[0]) for row in plan_lines)
+            rows = t.repo._rows
 
-    candidates, plan = nearest(alices)
+            def seen(statement: str, params: Any) -> Any:
+                asked.append((statement, params))
+                return rows(statement, params)
+
+            t.repo._rows = seen
+            candidates = t.repo.by_meaning(ctx, query, "mock/mock-embedding", limit)
+            statement, params = asked[0]
+            plan_lines = connection.execute("EXPLAIN " + statement, params).fetchall()
+        return candidates, len(asked), "\n".join(str(row[0]) for row in plan_lines)
+
+    # Exactly as many as Alice has, so that the exact query has no reason to run: the index alone finds them.
+    candidates, statements, plan = nearest(alices, 3)
     assert "rag_chunks_embedding_idx" in plan
     assert sorted(c.title for c in candidates) == ["Small 0", "Small 1", "Small 2"]
-    assert len(nearest(bobs)[0]) == 50
+    assert statements == 1
+    assert len(nearest(bobs, 50)[0]) == 50
 
-    # An index scan that gives up before the filter is satisfied: the exact query still finds all three.
-    monkeypatch.setattr(repository, "_VECTOR_SETTINGS", repository._VECTOR_SETTINGS.replace("'40000'", "'10'"))
+    settings = repository._VECTOR_SETTINGS
+    # Without pgvector's iterative scan the index gives nothing that passes the filter, and the exact query is needed.
+    monkeypatch.setattr(repository, "_VECTOR_SETTINGS", settings.replace("'strict_order'", "'off'"))
+    candidates, statements, _ = nearest(alices, 3)
+    assert (len(candidates), statements) == (3, 2)
+    # An iterative scan that gives up before the filter is satisfied: the exact query still finds all three.
+    monkeypatch.setattr(repository, "_VECTOR_SETTINGS", settings.replace("'40000'", "'10'"))
     assert "'10'" in repository._VECTOR_SETTINGS
-    assert sorted(c.title for c in nearest(alices)[0]) == ["Small 0", "Small 1", "Small 2"]
+    candidates, statements, _ = nearest(alices, 3)
+    assert sorted(c.title for c in candidates) == ["Small 0", "Small 1", "Small 2"]
+    assert statements == 2
 
 
 def test_words_rank_no_more_matches_than_they_may(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:

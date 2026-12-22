@@ -31,7 +31,8 @@ def cut(text: str, label: str = "") -> list[Chunk]:
 
 def checked(chunks: list[Chunk]) -> list[Chunk]:
     for chunk in chunks:
-        assert 0 < len(chunk.text) <= CHUNK_CHARACTERS
+        assert chunk.text.strip()  # the embedding service refuses an empty text
+        assert len(chunk.text) <= CHUNK_CHARACTERS
         assert 0 <= chunk.overlap <= OVERLAP_CHARACTERS
     for before, after in pairwise(chunks):
         assert before.text.endswith(after.text[: after.overlap])
@@ -192,7 +193,8 @@ def test_no_passage_is_ever_longer_than_it_may_be(seed: int) -> None:
     ]
     chunks = split_into_passages(parts)
     for chunk in chunks:
-        assert 0 < len(chunk.text) <= CHUNK_CHARACTERS
+        assert chunk.text.strip()  # the embedding service refuses an empty text
+        assert len(chunk.text) <= CHUNK_CHARACTERS
         assert 0 <= chunk.overlap <= OVERLAP_CHARACTERS
         assert chunk.overlap < len(chunk.text)
         assert len(chunk.label) <= 200
@@ -227,4 +229,5 @@ def test_cutting_a_megabyte_takes_no_longer_than_its_length(piece: str) -> None:
     content_hash([("", text)])
     assert time.thread_time() - started < 20
     for chunk in chunks:
-        assert 0 < len(chunk.text) <= CHUNK_CHARACTERS
+        assert chunk.text.strip()  # the embedding service refuses an empty text
+        assert len(chunk.text) <= CHUNK_CHARACTERS
