@@ -6,9 +6,11 @@ No store is contacted."""
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import logging
 import time
+import tracemalloc
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
@@ -230,6 +232,57 @@ def test_a_copy_that_fails_inside_a_200_answer_is_an_error(stub: S3Stub) -> None
     with pytest.raises(DependencyUnavailableError):
         store(stub).copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="text/plain")
     assert KEY not in stub.objects
+
+
+@pytest.mark.parametrize("answer", [b"", b"<html>a proxy's own page</html>"], ids=["empty", "another answer"])
+def test_a_copy_counts_only_when_the_answer_says_it_was_made(stub: S3Stub, answer: bytes) -> None:
+    stub.objects[SOURCE] = StoredObject(b"first", "text/plain")
+    stub.faults.append(Fault("PUT", status=200, body=answer, times=9))
+    with pytest.raises(DependencyUnavailableError):
+        store(stub).copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="text/plain")
+
+
+@pytest.mark.parametrize(("method", "status"), [("GET", 403), ("PUT", 200)], ids=["an error", "a copy's answer"])
+def test_an_answer_of_the_store_is_never_unpacked_and_never_read_without_end(
+    stub: S3Stub, method: str, status: int
+) -> None:
+    """A few hundred kilobytes that a Content-Encoding would make a hundred megabytes of stay as they are, and no
+    more of them is kept than an answer needs."""
+    bomb = gzip.compress(b"<CopyObjectResult>" + b" " * 100_000_000)
+    stub.objects[SOURCE] = StoredObject(b"first", "text/plain")
+    stub.faults.append(Fault(method, status=status, body=bomb, headers={"Content-Encoding": "gzip"}, times=9))
+    files = store(stub)
+
+    def call() -> None:
+        if method == "GET":
+            files.read(SOURCE, limit=100)
+        else:
+            files.copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="text/plain")
+
+    tracemalloc.start()
+    try:
+        with pytest.raises((ProviderRejectedError, DependencyUnavailableError)):
+            call()
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 5_000_000
+
+
+@pytest.mark.parametrize(("method", "status"), [("DELETE", 403), ("PUT", 200)], ids=["an error", "a copy's answer"])
+def test_an_answer_that_trickles_is_given_up_on_at_the_deadline(stub: S3Stub, method: str, status: int) -> None:
+    """A timeout between two bytes never passes; the deadline of the call does."""
+    stub.objects[SOURCE] = StoredObject(b"first", "text/plain")
+    answer = b"<CopyObjectResult></CopyObjectResult>"
+    stub.faults.append(Fault(method, status=status, body=answer, drip=0.1, times=9))
+    files = store(stub, timeout_seconds=0.5, read_timeout_seconds=0.5)
+    started = time.monotonic()
+    with pytest.raises(DependencyUnavailableError):
+        if method == "DELETE":
+            files.delete(SOURCE)
+        else:
+            files.copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="text/plain")
+    assert time.monotonic() - started < 2.5
 
 
 def test_read_returns_the_bytes_up_to_the_limit(stub: S3Stub) -> None:
