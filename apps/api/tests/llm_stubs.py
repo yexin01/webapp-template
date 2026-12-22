@@ -34,6 +34,9 @@ MODEL = "model-x"
 # A piece of a streamed answer, and how many of them make about the largest answer that is read.
 PIECE = "x" * 1024
 PIECES = 16_000
+# The most CPU time that putting so many together may take: well above what it takes (under a second), for a slow or
+# busy machine, and well below what copying the whole for every piece takes (five seconds and more).
+WITHIN = 3.0
 
 
 def adapted(model: Any, events: Sequence[dict[str, Any] | str]) -> tuple[ChatResult, float]:
