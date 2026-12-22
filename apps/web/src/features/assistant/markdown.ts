@@ -24,7 +24,7 @@ export type Block = { kind: "paragraph" | "code" | "list"; source: string };
 const MAX_DEPTH = 4;
 /** An address longer than this stays text. */
 const MAX_ADDRESS = 2048;
-/** An address shown beside a link's text is cut here: its start names the host. */
+/** An address shown beside a link's text is cut after about this many characters, never inside its origin. */
 const MAX_SHOWN_ADDRESS = 120;
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -147,7 +147,10 @@ export function safeHref(written: string): string | null {
  */
 export function addressBeside(label: string, href: string): string | null {
   if (label === href || `${label}/` === href) return null;
-  return href.length > MAX_SHOWN_ADDRESS ? `${href.slice(0, MAX_SHOWN_ADDRESS)}…` : href;
+  // Scheme, host and port are shown whole, however long: cut inside the host, `your-bank.example.….other.example`
+  // would read as the bank's own.
+  const shown = Math.max(MAX_SHOWN_ADDRESS, new URL(href).origin.length + 1);
+  return href.length > shown ? `${href.slice(0, shown)}…` : href;
 }
 
 /** Runs of backticks paired with the next run of the same length; the runs between a pair are part of its code. */

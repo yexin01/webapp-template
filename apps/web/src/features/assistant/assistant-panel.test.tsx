@@ -347,6 +347,20 @@ describe("a message and its answer", () => {
     expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
   });
 
+  it("shows the whole host beside a link's text, however long it is", async () => {
+    const host = `your-bank.example.${"a".repeat(130)}.attacker.example`;
+    await renderPanel();
+    const run = await ask("Where is my bank?");
+    await run.emit(
+      started(run),
+      completed("a1", `Sign in at [your bank](https://${host}/${"p".repeat(300)}).`),
+    );
+    const answer = within(thread()).getAllByRole("listitem").at(-1)!;
+    expect(answer).toHaveTextContent(`your bank (https://${host}/…)`);
+    // What a screen reader is told names the host too.
+    expect(announced()).toContain(`https://${host}/`);
+  });
+
   it("shows a very long answer whole, and follows it only while the reader is at its end", async () => {
     await renderPanel();
     const run = await ask("Tell me everything");

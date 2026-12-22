@@ -200,10 +200,23 @@ describe("the address beside a link", () => {
     expect(addressBeside("https://аpple.example/", href)).toBe(href);
   });
 
-  it("is cut after its start, which names the host", () => {
+  it("is cut in what follows a short host, when that is long", () => {
     const shown = addressBeside("here", `https://x.example/${"p".repeat(500)}`)!;
     expect(shown.startsWith("https://x.example/ppp")).toBe(true);
+    expect(shown.endsWith("p…")).toBe(true);
     expect(shown).toHaveLength(121);
+  });
+
+  it.each([
+    ["a long host", `https://your-bank.example.${"a".repeat(60)}.${"b".repeat(60)}.attacker.example`],
+    ["a long host and a port", `http://${"a".repeat(130)}.attacker.example:8443`],
+    ["a host longer than DNS allows", `https://your-bank.example.${"a.".repeat(400)}attacker.example`],
+  ])("is never cut inside its origin: %s", (_case, origin) => {
+    const href = safeHref(`${origin}/${"p".repeat(300)}?q=1`)!;
+    const shown = addressBeside("your bank", href)!;
+    // The whole origin and the slash after it, then the mark that there is more.
+    expect(shown).toBe(`${origin}/…`);
+    expect(addressBeside("your bank", safeHref(`${origin}/`)!)).toBe(`${origin}/`);
   });
 });
 

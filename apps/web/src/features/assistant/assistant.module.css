@@ -94,6 +94,8 @@
 .address {
   color: var(--muted);
   font-size: 0.9em;
+  /* A long host wraps: its end, which says whose it is, is never hidden. */
+  overflow-wrap: anywhere;
 }
 .tool {
   margin: 0.5rem 0;
