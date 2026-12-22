@@ -4,8 +4,8 @@ How to combine features, for a coding agent that has never seen this repository.
 
 ## Before a recipe
 
-- **Keep the features** when you create an app: `pnpm init-template --name "Your Product" --slug your-product --with <names>` ([quick start](../../README.md#quick-start)). What a feature needs comes with it. In an app made earlier, take them with `pnpm --silent pack:show <name> --summary` ([Take a feature](README.md#take-a-feature)).
-- **No account of a provider is needed to try one.** The models, the search, the page reader and the file store each have a mock, and the mock is the default (`LLM_MODE`, `WEBSEARCH_MODE`, `SCRAPE_MODE`, `FILES_MODE`). Run the app as in [setup](../setup.md); signing in needs Clerk.
+- **Keep the features** when you create an app: add `--with <names>` to `init-template`, run as in the [quick start](../../README.md#quick-start). What a feature needs comes with it. For an app made earlier, `pnpm --silent pack:show <name> --summary` in a clone of this repository lists what a feature is made of ([Take a feature](README.md#take-a-feature)).
+- **Apart from Clerk, no account of a provider is needed to try one.** The models, the search, the page reader and the file store each have a mock, and the mock is the default (`LLM_MODE`, `WEBSEARCH_MODE`, `SCRAPE_MODE`, `FILES_MODE`). Run the app as in [setup](../setup.md); signing in needs Clerk.
 - **In production** every mode is `live` or `disabled`: `mock` and `sandbox` are refused there, and `live` is refused anywhere else. `sandbox` below means a real provider on your machine or a preview.
 - **Tests:** `cd apps/api && uv run pytest --require-db <files>` needs the local PostgreSQL (`pnpm db:up`); the web's are `pnpm --filter web exec vitest run <paths>`. Before you say that something works, follow [AGENTS.md](../../AGENTS.md), "Verify before claiming anything works".
 - **The assistant only reads.** A tool that changes something is not a recipe here.
@@ -22,13 +22,13 @@ How to combine features, for a coding agent that has never seen this repository.
 - A file is read in the background after its upload, and a document added while its file is still being read waits, then goes on by itself.
 - Files and documents belong to a person or an organization, and the database enforces it. Conversations belong to one person.
 - With `notifications` kept, a user is told "A file could not be read" (`files.file_failed`), "A document can be searched" (`rag.document_ready`) and "A document could not be added" (`rag.document_failed`).
-- With `outgoing-webhooks` kept, the endpoints are sent `file.ready`, `file.failed`, `file.deleted`, `knowledge.document_ready` and `knowledge.document_failed`, with IDs only.
+- With `outgoing-webhooks` kept, the endpoints are sent `file.ready`, `file.failed`, `file.deleted`, `knowledge.document_ready` and `knowledge.document_failed`, with IDs, and a failure's code.
 
 **Left to write:** your own instructions, in `ASSISTANT_INSTRUCTIONS` (who the app serves, what to help with). The assistant is asked to cite documents by their title; the numbered citations `[1]` are those of the Ask box on `/knowledge`.
 
 **For real use:** an embedding model and a chat model (`rag.md`, "Settings"), a file store ([Files](files.md#set-up-a-store)), and the job `drain-outbox` every minute if your plan allows it: a step that failed waits for it ([Scheduled jobs](../operations.md#scheduled-jobs)).
 
-**Test it.** The packs bring their tests (`apps/api/tests/*/test_rag_*.py`, `test_assistant_*.py`, `test_files_*.py`). Where every pack is kept, as here, `apps/api/tests/integration/test_packs_together.py` goes the whole way: upload, add, ask, told, and nothing of it for another organization. By hand with the mock: upload a file, add it on `/knowledge`, and ask the assistant "Search the knowledge base for <a word of the file>"; it calls `search_knowledge`, and the mock repeats what the tool returned.
+**Test it.** The packs bring their tests (`apps/api/tests/*/test_rag_*.py`, `test_assistant_*.py`, `test_files_*.py`). In an app that keeps every pack, `apps/api/tests/integration/test_packs_together.py` goes the whole way: upload, add, ask, told, and nothing of it for another organization. By hand with the mock: upload a file, add it on `/knowledge`, and ask the assistant "Search the knowledge base for <a word of the file>"; it calls `search_knowledge`, and the mock repeats what the tool returned.
 
 ## An assistant that searches the web and reads pages
 
@@ -40,7 +40,7 @@ How to combine features, for a coding agent that has never seen this repository.
 
 **Left to write:** nothing for the chat itself. Choose the search provider first: **the assistant stores what its tools returned, in the conversation, and Brave's and Exa's terms do not allow storing results. Use Tavily (`WEBSEARCH_PROVIDER=tavily`), or get your provider's permission** ([what the terms say](websearch.md#what-the-providers-terms-say-about-keeping-results)). Tell your users that their questions reach the search provider.
 
-**For real use:** `WEBSEARCH_MODE=sandbox` with `WEBSEARCH_API_KEY`, `SCRAPE_MODE=sandbox` (`direct` needs no key), and a chat model (`LLM_MODE`, [Assistant](assistant.md#settings)).
+**For real use:** `WEBSEARCH_MODE=live` with `WEBSEARCH_API_KEY`, `SCRAPE_MODE=live` (the default `SCRAPE_PROVIDER=direct` needs no key), and a chat model (`LLM_MODE=live`, [Assistant](assistant.md#settings)). On your machine or a preview, `sandbox` in place of `live`.
 
 **Test it.** By hand with the mocks: "Search the web for passkeys" calls `web_search`, and "Open the page https://example.com/article" calls `read_web_page`. The mock calls one tool a question; a test that scripts the model goes through both. Save it as `apps/api/tests/integration/test_recipe_search_and_read.py`:
 
@@ -94,26 +94,29 @@ def test_the_assistant_searches_and_then_reads_a_page_it_found(make_harness: Cal
 
 **Wired already:** `/knowledge` adds a web page by its address, and so does `POST /api/v1/rag/pages` with `{"url": "https://..."}` (`rag.md`, "HTTP"). The page is fetched under the protections and limits of [page reading](scrape.md): no request to your own network, `robots.txt`, the user's pages a minute. A page that shows almost nothing without scripts, or holds no text, is refused.
 
-**Left to write:** a whole site. `ScrapeService.list_pages(ctx, url)` gives the addresses a site names, and `KnowledgeService.add_page(ctx, url)` adds one. Each waits for the site and counts against the user's pages a minute, so add them from a job or a `slow=True` outbox handler, a few at a time, never in the request. A page added again with the same text is found, not added twice; a changed page is added as a new document, so delete the old one. Nothing reads a page again by itself: to do it on a schedule, start from [the recipe below](#tell-me-when-this-page-changes).
+**Left to write:** a whole site. `ScrapeService.list_pages(ctx, url)` gives the addresses a site names, and `KnowledgeService.add_page(ctx, url)` adds one. Each waits for the site and counts against the user's pages a minute, so add them from a job or a `slow=True` outbox handler, a few at a time, never in the request. That works for a person's own knowledge base, whose context a job can build from the user alone. For an organization's it needs the member's role as it is now, read from the membership, and nothing offers that outside a request today ([Assistant](assistant.md#from-another-module-or-a-job), "From another module, or a job"): never build an organization's context with a role you chose yourself, as that passes the permission checks for somebody who may have been removed. A page added again with the same text is found, not added twice; a changed page is added as a new document, so delete the old one. Nothing reads a page again by itself: to do it on a schedule, start from [the recipe below](#tell-me-when-this-page-changes).
 
 **Test it.** `apps/api/tests/integration/test_rag_*.py` hold the cases of a page added by its address. By hand with the mocks: add `https://example.com/article` on `/knowledge`, then search for a word of the article.
 
 ## Tell me when this page changes
 
-A worked example, with all its code: a user gives the address of a page and a name; once a day a job reads the page, and when its text is no longer what it was, the user gets a notice in the app. It is a module with a table of its own, a job, the `ScrapeService` and a notice. Every block below was run in a copy of this repository that keeps `scrape` and `notifications`.
+A worked example, with all its code: a user gives the address of a page and a name; once a day a job reads the page, and when its text is no longer what it was, the user gets a notice in the app. It is a module with a table of its own, a job, the `ScrapeService` and a notice. `pnpm test:recipe` puts every block below into a fresh copy of this repository and runs the checks.
 
 **Keep** `--with scrape,notifications`. Without `notifications` the code is the same, and the notice goes nowhere.
 
 **What bounds it:**
 
 - A person watches at most 20 pages in a workspace (`MAX_WATCHES_PER_USER`); one more is a `409`.
-- A run reads at most 25 pages (`PAGES_PER_RUN`), those tried longest ago first. With the job once a day, watching more than 25 pages in the whole app means each is read less than daily: raise the number, or run the job more often.
+- A member deletes the watches they made, an administrator of the organization anyone's.
+- A run reads at most 25 pages (`PAGES_PER_RUN`), those tried longest ago first. With the job once a day, watching more than 25 pages in the whole app means each is read less than daily: raise the number, or run the job more often. The job's summary counts what a run left unread (`left`).
 - The first reading tells nobody: there is nothing to differ from.
 - A page that cannot be read, or that shows almost nothing without its scripts, keeps what was read last. After three failures in a row its watcher is told, once.
-- Each reading counts against the watcher's own page limits, and the day's limit of everyone.
+- Each reading counts against the watcher's own page limit of a minute, and the day's limit of everyone. A page refused for a limit is not lost: it keeps its place and a later run takes it first, and the watcher's other pages wait with it.
+- Two runs at once are safe: one change is told once.
+- When an account is deleted, its own watches go. Those it made for an organization stay, unread, until an administrator deletes them.
 - "Changed" means the text differs. A page with a clock, a counter or an advertisement differs every time.
 
-**Why a job, and no `slow` handler.** Nothing happens in the app when a page changes, so somebody has to look, on a schedule. The job bounds its own time: no page is started after 60 seconds (`TIME_BUDGET_SECONDS`), and one reading ends within `SCRAPE_TIMEOUT_SECONDS` (15). The outbox handler that tells the watcher waits for nothing, so its subscription is not `slow` ([Domain events and the outbox](../architecture.md#domain-events-and-the-outbox)).
+**Why a job, and no `slow` handler.** Nothing happens in the app when a page changes, so somebody has to look, on a schedule. The job bounds its own time: no page is started after 60 seconds (`TIME_BUDGET_SECONDS`), and one reading ends within `SCRAPE_TIMEOUT_SECONDS` (15). Neither outbox handler waits for anything, so neither subscription is `slow` ([Domain events and the outbox](../architecture.md#domain-events-and-the-outbox)).
 
 ### 1. Generate the module
 
@@ -125,7 +128,7 @@ It writes the module, its migration, its tests and the panel ([Adding a feature]
 
 ### 2. The rules
 
-In `apps/api/app/modules/page_watches/domain.py`, add `import hashlib` to the imports, and put these three lines where the one that imports `InvalidRequestError` is (ruff sorts imports in step 9):
+In `apps/api/app/modules/page_watches/domain.py`, add `import hashlib` to the imports, `is_allowed` to the names imported from `app.kernel.authorization` and `TenantContext` to those from `app.kernel.tenancy`, and put these three lines where the one that imports `InvalidRequestError` is (ruff sorts imports in step 9):
 
 ```python
 from app.kernel.errors import ConflictError, InvalidRequestError
@@ -133,7 +136,7 @@ from app.kernel.notices import NoticeKind
 from app.kernel.web_address import web_address
 ```
 
-Give `PageWatch` a last field:
+Every member may delete a watch they made: in `PAGE_WATCH_DELETE`, `org_roles=ADMIN_ONLY` becomes `org_roles=ALL_ROLES`. Deleting anyone's is a second permission, added below. Give `PageWatch` a last field:
 
 ```python
     url: str
@@ -142,6 +145,9 @@ Give `PageWatch` a last field:
 and add at the end of the file:
 
 ```python
+# Every member holds PAGE_WATCH_DELETE, above, and may use it on what they made; this one is for anyone's.
+PAGE_WATCH_DELETE_ANY = Permission("page_watch:delete_any", personal=True, org_roles=ADMIN_ONLY)
+
 # What bounds the watching.
 MAX_WATCHES_PER_USER = 20  # pages one user watches in one workspace
 PAGES_PER_RUN = 25  # pages one run of the job reads, those tried longest ago first
@@ -153,6 +159,13 @@ PAGE_UNREADABLE = NoticeKind("page_watches.unreadable", "A page you watch cannot
 
 class TooManyWatchesError(ConflictError):
     default_message = "You watch as many pages here as one person may. Delete one first."
+
+
+def may_delete(ctx: TenantContext, *, created_by: UUID) -> bool:
+    """A watch of one's own, or anyone's for who may delete any."""
+    return is_allowed(ctx, PAGE_WATCH_DELETE_ANY) or (
+        created_by == ctx.user_id and is_allowed(ctx, PAGE_WATCH_DELETE)
+    )
 
 
 def clean_url(url: str) -> str:
@@ -177,6 +190,7 @@ class DuePage:
     user_id: UUID
     external_user_id: str
     content_hash: str | None
+    tried_before: datetime | None  # when it was tried before this run took it
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -195,6 +209,7 @@ Replace `apps/api/app/modules/page_watches/ports.py`:
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
@@ -211,17 +226,30 @@ class PageWatchesRepository(Protocol):
     def create(self, ctx: TenantContext, name: str, url: str) -> PageWatch: ...
     def delete(self, ctx: TenantContext, item_id: UUID) -> bool: ...
     def count_mine(self, ctx: TenantContext) -> int: ...
-    # For system work only: the job, and the handler that tells the watcher.
-    def claim_due(self, now: datetime) -> DuePage | None: ...
-    def record_reading(self, item_id: UUID, content_hash: str) -> bool: ...
+    def maker(self, ctx: TenantContext, item_id: UUID) -> UUID | None: ...
+    # For system work only: the job and the two handlers.
+    def claim_due(self, now: datetime, waiting: Collection[UUID]) -> DuePage | None: ...
+    def release(self, item_id: UUID, now: datetime, tried_before: datetime | None) -> None: ...
+    def count_due(self, now: datetime) -> int: ...
+    def record_reading(self, item_id: UUID, claimed_hash: str | None, content_hash: str) -> bool: ...
     def record_failure(self, item_id: UUID) -> int: ...
     def find(self, item_id: UUID) -> PageWatch | None: ...
+    def delete_personal(self, user_id: UUID) -> None: ...
 ```
 
-In `adapters.py`, add `from datetime import datetime` to the imports, import `DuePage` beside `PageWatch`, and give the column list and the row the address:
+In `adapters.py`, add `from collections.abc import Collection` and `from datetime import datetime` to the imports, import `DuePage` beside `PageWatch`, give the column list and the row the address, and say once which watches are due:
 
 ```python
 _COLUMNS = "id, name, org_id, created_by, created_at, url"
+# The watches a run at ``now`` may still read: not tried in it, the watcher's account live, and, in an organization,
+# the watcher still a member.
+_DUE = """
+    FROM app.page_watches AS w
+    JOIN app.users AS u ON u.id = w.created_by AND u.deleted_at IS NULL
+    WHERE (w.checked_at IS NULL OR w.checked_at < %(now)s)
+      AND (w.org_id IS NULL OR EXISTS (
+        SELECT 1 FROM app.organization_memberships AS m WHERE m.org_id = w.org_id AND m.user_id = w.created_by))
+"""
 
 
 def _row(row: dict[str, Any]) -> PageWatch:
@@ -263,38 +291,67 @@ and add at the end of the class:
             row = cur.fetchone()
         return int(row[0]) if row else 0
 
-    def claim_due(self, now: datetime) -> DuePage | None:
-        """The watch tried longest ago, marked as tried at ``now``, so that no run takes it twice; None when none is
-        left. A watch of a deleted account, or of somebody who left its organization, rests."""
+    def maker(self, ctx: TenantContext, item_id: UUID) -> UUID | None:
+        """Who made a watch of this workspace; None when it has none with this ID."""
+        tenant_sql, params = tenant_filter(ctx)
+        with self._conn.cursor() as cur:
+            cur.execute(
+                f"SELECT created_by FROM app.page_watches WHERE id = %s AND {tenant_sql}",  # noqa: S608
+                (item_id, *params),
+            )
+            row = cur.fetchone()
+        return None if row is None else row[0]
+
+    def claim_due(self, now: datetime, waiting: Collection[UUID]) -> DuePage | None:
+        """The watch tried longest ago that is not one of the ``waiting`` users', marked as tried at ``now`` so that
+        this run does not take it again; None when none is left. A run started meanwhile may take it too:
+        ``record_reading`` settles that."""
         with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(
-                """
-                UPDATE app.page_watches AS watch SET checked_at = %(now)s
-                FROM app.users AS watcher
-                WHERE watcher.id = watch.created_by AND watch.id = (
-                  SELECT w.id FROM app.page_watches AS w
-                  JOIN app.users AS u ON u.id = w.created_by AND u.deleted_at IS NULL
-                  WHERE (w.checked_at IS NULL OR w.checked_at < %(now)s)
-                    AND (w.org_id IS NULL OR EXISTS (
-                      SELECT 1 FROM app.organization_memberships AS m
-                      WHERE m.org_id = w.org_id AND m.user_id = w.created_by))
+                f"""
+                WITH due AS MATERIALIZED (
+                  SELECT w.id, w.checked_at {_DUE}
+                    AND w.created_by <> ALL(%(waiting)s::uuid[])
                   ORDER BY w.checked_at NULLS FIRST, w.id
                   LIMIT 1 FOR UPDATE OF w SKIP LOCKED
                 )
-                RETURNING watch.id, watch.url, watch.created_by, watcher.clerk_user_id, watch.content_hash
-                """,
-                {"now": now},
+                UPDATE app.page_watches AS watch SET checked_at = %(now)s
+                FROM due, app.users AS watcher
+                WHERE watch.id = due.id AND watcher.id = watch.created_by
+                RETURNING watch.id, watch.url, watch.created_by, watcher.clerk_user_id, watch.content_hash,
+                  due.checked_at AS tried_before
+                """,  # noqa: S608 - _DUE is a constant
+                {"now": now, "waiting": list(waiting)},
             )
             row = cur.fetchone()
         if row is None:
             return None
-        return DuePage(row["id"], row["url"], row["created_by"], row["clerk_user_id"], row["content_hash"])
+        return DuePage(
+            row["id"], row["url"], row["created_by"], row["clerk_user_id"], row["content_hash"], row["tried_before"]
+        )
 
-    def record_reading(self, item_id: UUID, content_hash: str) -> bool:
-        """False when the watch was deleted while its page was read."""
+    def release(self, item_id: UUID, now: datetime, tried_before: datetime | None) -> None:
+        """Gives back a watch that was claimed at ``now`` and not read, so that it keeps its place."""
         with self._conn.cursor() as cur:
             cur.execute(
-                "UPDATE app.page_watches SET content_hash = %s, failures = 0 WHERE id = %s", (content_hash, item_id)
+                "UPDATE app.page_watches SET checked_at = %s WHERE id = %s AND checked_at = %s",
+                (tried_before, item_id, now),
+            )
+
+    def count_due(self, now: datetime) -> int:
+        with self._conn.cursor() as cur:
+            cur.execute(f"SELECT count(*) {_DUE}", {"now": now})  # noqa: S608
+            row = cur.fetchone()
+        return int(row[0]) if row else 0
+
+    def record_reading(self, item_id: UUID, claimed_hash: str | None, content_hash: str) -> bool:
+        """Writes only where the row still holds what this run claimed. False when it was deleted while its page was
+        read, or another run wrote first."""
+        with self._conn.cursor() as cur:
+            cur.execute(
+                "UPDATE app.page_watches SET content_hash = %s, failures = 0 "
+                "WHERE id = %s AND content_hash IS NOT DISTINCT FROM %s",
+                (content_hash, item_id, claimed_hash),
             )
             return cur.rowcount == 1
 
@@ -312,6 +369,10 @@ and add at the end of the class:
             cur.execute(f"SELECT {_COLUMNS} FROM app.page_watches WHERE id = %s", (item_id,))  # noqa: S608
             row = cur.fetchone()
         return None if row is None else _row(row)
+
+    def delete_personal(self, user_id: UUID) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute("DELETE FROM app.page_watches WHERE owner_user_id = %s", (user_id,))
 ```
 
 ### 4. The use cases
@@ -324,6 +385,7 @@ Replace `apps/api/app/modules/page_watches/service.py`:
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from uuid import UUID
 
 from app.kernel.application.tenant_writes import guarded_write, require_member
@@ -341,12 +403,14 @@ from app.kernel.notices import Notice, Notifier
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import Clock, Transactions, Tx
 from app.kernel.tenancy import ContextKind, TenantContext
+from app.modules.identity.api import UserDeleted
 from app.modules.page_watches.domain import (
     MAX_WATCHES_PER_USER,
     PAGE_CHANGED,
     PAGE_UNREADABLE,
     PAGE_WATCH_CREATE,
     PAGE_WATCH_DELETE,
+    PAGE_WATCH_DELETE_ANY,
     PAGE_WATCH_READ,
     PAGES_PER_RUN,
     UNREADABLE_AFTER,
@@ -379,8 +443,9 @@ class PageWatchesService:
             return t.repo.list(ctx, bounded_limit(limit), after)
 
     def capabilities(self, ctx: TenantContext) -> Capabilities:
-        """The UI shows actions from this, never from a role: one flag per action a route enforces."""
-        return Capabilities(create=is_allowed(ctx, PAGE_WATCH_CREATE), delete=is_allowed(ctx, PAGE_WATCH_DELETE))
+        """The UI shows actions from this, never from a role. ``delete`` says whether anyone's watch may be deleted;
+        each watch says whether it may (``may_delete``)."""
+        return Capabilities(create=is_allowed(ctx, PAGE_WATCH_CREATE), delete=is_allowed(ctx, PAGE_WATCH_DELETE_ANY))
 
     def create(self, ctx: TenantContext, name: str, url: str) -> PageWatch:
         authorize(ctx, PAGE_WATCH_CREATE)
@@ -396,14 +461,19 @@ class PageWatchesService:
         return item
 
     def delete(self, ctx: TenantContext, item_id: UUID, request_id: str | None) -> None:
+        """A member deletes the watches they made; who may delete anyone's (PAGE_WATCH_DELETE_ANY), any."""
+        authorize(ctx, PAGE_WATCH_DELETE)  # what the route declares, and every member holds
+        with self._tx.as_tenant(ctx) as t:
+            maker = t.repo.maker(ctx, item_id)  # who made a watch never changes, so it may be read ahead
+
         def remove(t: Tx[PageWatchesRepository]) -> None:
-            if not t.repo.delete(ctx, item_id):
+            if maker is None or not t.repo.delete(ctx, item_id):
                 raise NotFoundError()
 
         guarded_write(
             self._tx,
             ctx,
-            PAGE_WATCH_DELETE,
+            PAGE_WATCH_DELETE if maker in (None, ctx.user_id) else PAGE_WATCH_DELETE_ANY,
             target_type="page_watch",
             target_id=item_id,
             request_id=request_id,
@@ -414,44 +484,58 @@ class PageWatchesService:
         """The job: read the pages tried longest ago, at most ``PAGES_PER_RUN`` of them, and say what changed.
 
         It bounds its time: no page is started after ``TIME_BUDGET_SECONDS``, and each read ends within
-        ``SCRAPE_TIMEOUT_SECONDS``.
+        ``SCRAPE_TIMEOUT_SECONDS``. A watch that is not read (its watcher's limit of a minute, everyone's limit of a
+        day, reading switched off) keeps its place, so that a later run takes it first.
         """
         now = self._clock.now()
         deadline = time.monotonic() + TIME_BUDGET_SECONDS
+        waiting: set[UUID] = set()  # watchers who met their limit of a minute: their other pages wait too
         tried = changed = unreadable = 0
         while tried < PAGES_PER_RUN and time.monotonic() < deadline:
             with self._tx.as_system() as t:
-                due = t.repo.claim_due(now)
+                due = t.repo.claim_due(now, waiting)
             if due is None:
                 break
-            tried += 1
             # The watcher's own context, outside any organization: the permission and the limits are theirs.
             ctx = TenantContext(due.user_id, due.external_user_id, ContextKind.PERSONAL)
             try:
                 page = self._scrape.read(ctx, due.url)
             except NotConfiguredError:
+                self._release(due, now)
                 raise  # reading is off, or a key was refused: the pages are not to blame
             except BudgetExceededError:
-                break  # everyone's pages of the day are used up: the rest wait
+                self._release(due, now)
+                break  # everyone's pages of the day are used up
             except RateLimitedError:
-                continue  # this watcher's pages of the minute: this one waits for its next turn
+                self._release(due, now)
+                waiting.add(due.user_id)
+                continue
             except DomainError:
                 page = None
+            tried += 1
             if page is None or page.needs_javascript:
                 unreadable += 1
                 self._failed(due)
             else:
                 changed += self._read(due, fingerprint(page.markdown))
-        return {"tried": tried, "changed": changed, "unreadable": unreadable}
+        with self._tx.as_system() as t:
+            left = t.repo.count_due(now)
+        return {"tried": tried, "changed": changed, "unreadable": unreadable, "left": left}
+
+    def _release(self, due: DuePage, now: datetime) -> None:
+        with self._tx.as_system() as t:
+            t.repo.release(due.id, now, due.tried_before)
 
     def _read(self, due: DuePage, content_hash: str) -> bool:
-        """Keep what was read. The first reading has nothing to differ from, so it tells nobody."""
+        """Keep what was read, and say so when it differs. The first reading has nothing to differ from."""
         changed = due.content_hash is not None and due.content_hash != content_hash
-        # The new hash and the event in one transaction: a crash loses neither.
+        # The new hash and the event in one transaction: a crash loses neither. The hash is written only over the one
+        # this run claimed, so of two runs that read one change, one tells it.
         with self._tx.as_system() as t:
-            if t.repo.record_reading(due.id, content_hash) and changed:
+            kept = t.repo.record_reading(due.id, due.content_hash, content_hash)
+            if kept and changed:
                 t.record(PageWatchNews(page_watch_id=due.id, changed=True))
-        return changed
+        return kept and changed
 
     def _failed(self, due: DuePage) -> None:
         """The last reading stays. After ``UNREADABLE_AFTER`` failures in a row the watcher is told, once."""
@@ -478,6 +562,12 @@ class PageWatchesService:
                 key=f"{kind.name}:{delivered.id}",
             )
         )
+
+    def forget_user(self, delivered: Delivered[UserDeleted]) -> None:
+        """Outbox handler for a deleted account: the watches only they could see go with it. Those they made for an
+        organization stay, unread, for an administrator to delete."""
+        with self._tx.as_system() as t:
+            t.repo.delete_personal(delivered.event.user_id)
 ```
 
 ### 5. Wire it
@@ -486,6 +576,7 @@ In `module.py`, add these imports (ruff sorts them in step 9), and `Subscription
 
 ```python
 from app.kernel.jobs import Job
+from app.modules.identity.api import UserDeleted
 from app.modules.page_watches.domain import PAGE_CHANGED, PAGE_UNREADABLE, PageWatchNews
 from app.modules.scrape.api import ScrapeService
 ```
@@ -501,7 +592,10 @@ and in `Contribution(...)`, replace the commented example of an outbox handler w
 
 ```python
         notice_kinds=[PAGE_CHANGED, PAGE_UNREADABLE],
-        subscriptions=[Subscription(PageWatchNews, "page_watches.tell", service.tell)],
+        subscriptions=[
+            Subscription(PageWatchNews, "page_watches.tell", service.tell),
+            Subscription(UserDeleted, "page_watches.forget_user", service.forget_user),
+        ],
         jobs=[
             Job(
                 name="check-watched-pages",
@@ -522,7 +616,7 @@ In `apps/api/app/doctor.py`, a job records `page_watches.news`, so add this line
 
 ### 6. The HTTP API
 
-In `routes.py`, add `field_validator` to the import from `pydantic`, `clean_url` to the names imported from the module's `domain`, and these two imports:
+In `routes.py`, add `field_validator` to the import from `pydantic`, `clean_url` and `may_delete` to the names imported from the module's `domain`, and these two imports:
 
 ```python
 from app.kernel.errors import InvalidRequestError
@@ -535,7 +629,31 @@ add `409` to the errors of a create:
 CREATE_ERRORS = errors(400, 401, 403, 409, 429, 503)
 ```
 
-give `PageWatch` a field `url: str` (after `name`) and `from_record` the line `url=record.url,`, give `PageWatchCreate` its second field, checked there so that the answer names it and the page can show the message beside it:
+replace the class `PageWatch`, so that each watch says whether the caller may delete it (hand `ctx` to every `PageWatch.from_record`):
+
+```python
+class PageWatch(BaseModel):
+    id: UUID
+    name: str
+    url: str
+    organization_scoped: bool
+    created_at: datetime
+    # The caller made it, or may delete anyone's: the page shows Delete from this, never from a role.
+    can_delete: bool
+
+    @classmethod
+    def from_record(cls, record: PageWatchRecord, ctx: TenantContext) -> Self:
+        return cls(
+            id=record.id,
+            name=record.name,
+            url=record.url,
+            organization_scoped=record.org_id is not None,
+            created_at=record.created_at,
+            can_delete=may_delete(ctx, created_by=record.created_by),
+        )
+```
+
+give `PageWatchCreate` its second field, checked there so that the answer names it and the page can show the message beside it:
 
 ```python
     url: str = Field(min_length=1, max_length=MAX_ADDRESS_LENGTH)
@@ -549,7 +667,7 @@ give `PageWatch` a field `url: str` (after `name`) and `from_record` the line `u
             raise ValueError(exc.public_message) from None
 ```
 
-and, in both places that create, call `service.create(ctx, body.name, body.url)`.
+and, in both places that create, call `service.create(ctx, body.name, body.url)`. The docstring of the organization's delete says who may: `(an admin, or the member who made it: see `can_delete`)` in place of `(admins only: see `can.delete`)`.
 
 ### 7. The database
 
@@ -559,7 +677,7 @@ In the new migration (`supabase/migrations/*_page_watches.sql`), add these colum
   url           text NOT NULL DEFAULT '' CHECK (length(url) <= 2048),  -- the API requires one
   content_hash  text CHECK (length(content_hash) = 64),  -- NULL until the page was first read
   checked_at    timestamptz,  -- when the job last tried it
-  failures      integer NOT NULL DEFAULT 0,  -- readings in a row that failed
+  failures      bigint NOT NULL DEFAULT 0,  -- readings in a row that failed
 ```
 
 after its two page indexes add:
@@ -571,12 +689,15 @@ CREATE INDEX page_watches_due_idx ON app.page_watches (checked_at NULLS FIRST, i
 and replace the comment "Nothing for the worker role" with what the job and the handler need:
 
 ```sql
--- The job reads every watch and writes what it found; the handler reads the watch it tells about. Nothing else.
-GRANT SELECT ON app.page_watches TO app_worker;
+-- The job reads every watch and writes what it found, one handler reads the watch it tells about, and the other
+-- removes a deleted account's own. Nothing else.
+GRANT SELECT, DELETE ON app.page_watches TO app_worker;
 GRANT UPDATE (content_hash, checked_at, failures) ON app.page_watches TO app_worker;
 CREATE POLICY page_watches_worker_select ON app.page_watches FOR SELECT TO app_worker USING (true);
 CREATE POLICY page_watches_worker_update ON app.page_watches FOR UPDATE TO app_worker
   USING (true) WITH CHECK (true);
+CREATE POLICY page_watches_worker_delete ON app.page_watches FOR DELETE TO app_worker
+  USING (owner_user_id IS NOT NULL);
 ```
 
 In `vercel.json`, add the job to `crons`:
@@ -587,6 +708,8 @@ In `vercel.json`, add the job to `crons`:
       "schedule": "0 6 * * *"
     },
 ```
+
+Write it down where the app's operators look: the job in the table of [Scheduled jobs](../operations.md#scheduled-jobs), and the watched addresses and names, with what removes them, in [data-inventory.md](../data-inventory.md).
 
 ### 8. The page
 
@@ -627,13 +750,22 @@ In `onCreate`, run `create.run({ name: trimmed, url: url.trim() })`, add `setUrl
           />
 ```
 
-and show the address in each row, after the name:
+show the address with the name in each row, inside the row's first child, which wraps a long address:
 
 ```tsx
-              <span className="muted">{item.url}</span>
+              <span>
+                <span id={`${rowId}-name-${index}`}>{item.name}</span>{" "}
+                <span className="muted">{item.url}</span>
+              </span>
 ```
 
-In `page-watches-panel.test.tsx`, give the item of the fixtures a `url`, and expect both fields to be sent:
+and let each watch say whether it may be deleted: the line `{can?.delete && (` becomes
+
+```tsx
+              {item.can_delete && (
+```
+
+In `page-watches-panel.test.tsx`, give the item of the fixtures a `url` and `can_delete: false`, and expect both fields to be sent:
 
 ```tsx
     expect(api.createPageWatch).toHaveBeenCalledWith(null, { name: "First", url: "" }, expect.any(String));
@@ -643,7 +775,13 @@ In `page-watches-panel.test.tsx`, give the item of the fixtures a `url`, and exp
     expect(api.createPageWatch).toHaveBeenCalledWith(null, { name: fits, url: "" }, expect.any(String));
 ```
 
-and add a case beside "shows a name the server rejects next to the field", for the address:
+give each item of `listing` the decision that the test asks for:
+
+```tsx
+  return { items: items.map((i) => ({ ...i, can_delete: can.delete })), next_cursor: nextCursor, can };
+```
+
+and add two cases beside "shows a name the server rejects next to the field", for the address and for a member's own watch:
 
 ```tsx
   it("shows what the server says about the address next to it", async () => {
@@ -658,6 +796,17 @@ and add a case beside "shows a name the server rejects next to the field", for t
     await userEvent.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
     expect(screen.getByLabelText("Address of the page")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("offers Delete on a member's own watch and not on another's", async () => {
+    api.listPageWatches.mockResolvedValue({
+      items: [{ ...item, can_delete: true }, older],
+      next_cursor: null,
+      can: { create: true, delete: false },
+    });
+    render(<PageWatchesPanel />);
+    expect(await screen.findByRole("button", { name: "Delete First" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete Older" })).toBeNull();
   });
 ```
 
@@ -688,10 +837,28 @@ perl -pi -e 's#json=\{"name":#json={"url": "https://example.com/article", "name"
 perl -pi -e 's#json=\{"name":#json={"url": "https://example.com/article", "name":#g if /page-watches/' apps/api/tests/integration/test_contract_conformance.py
 ```
 
-Some tests list everything the app has, so that nothing is added by accident. Add `("check-watched-pages", "0 6 * * *"),` to `JOBS` and `"page_watches.news": ["page_watches.tell"],` to `HANDLERS` in `tests/unit/test_composition_contributions.py`; `"check-watched-pages",` to the job names in `tests/integration/test_outbox_jobs.py`; `"page_watches",` to the modules in `tests/unit/test_doctor.py`; and what the worker reaches to `tests/integration/test_rls.py`:
+In the generated `tests/integration/test_page_watches.py`, the tests still speak of one permission for deleting. Replace `PAGE_WATCH_DELETE` with `PAGE_WATCH_DELETE_ANY` everywhere in that file: what its tests grant or take away is the deleting of anyone's watch. Let the admin create the item of `test_the_role_recheck_applies_the_declared_permission`, so that the grant is what lets the member delete it, and the member that of `test_denial_by_the_role_recheck_is_audited`, so that the downgraded admin meets a watch that is not their own; the action that one expects in the audit log is then `page_watch:delete_any`. And replace `test_members_create_but_only_admins_delete` with:
 
 ```python
-WORKER_REACHES |= {"page_watches": {"SELECT", "UPDATE"}}
+def test_a_member_deletes_their_own_watch_and_an_admin_any(harness: Harness, people: dict[str, Any]) -> None:
+    body = {"url": "https://example.com/article", "name": "shared"}
+    admins = harness.client.post(IN_ORG, json=body, headers=people["admin"]).json()
+    own, another = (harness.client.post(IN_ORG, json=body, headers=people["member"]).json() for _ in range(2))
+    listed = harness.client.get(IN_ORG, headers=people["member"]).json()["items"]
+    assert {i["id"]: i["can_delete"] for i in listed} == {admins["id"]: False, own["id"]: True, another["id"]: True}
+
+    assert harness.client.delete(f"{IN_ORG}/{admins['id']}", headers=people["member"]).status_code == 403
+    assert ("page_watch:delete_any", "denied") in superuser_query(
+        harness.database_url, "SELECT action, outcome FROM app.audit_log"
+    )
+    assert harness.client.delete(f"{IN_ORG}/{own['id']}", headers=people["member"]).status_code == 204
+    assert harness.client.delete(f"{IN_ORG}/{another['id']}", headers=people["admin"]).status_code == 204
+```
+
+Some tests list everything the app has, so that nothing is added by accident. Add `("check-watched-pages", "0 6 * * *"),` to `JOBS`, `"page_watches.news": ["page_watches.tell"],` to `HANDLERS`, and `"page_watches.forget_user"` to the handlers of `identity.user_deleted` there (a line of its own when nothing else handles it) in `tests/unit/test_composition_contributions.py`; `"check-watched-pages",` to the job names in `tests/integration/test_outbox_jobs.py`; `"page_watches",` to the modules in `tests/unit/test_doctor.py`; and what the worker reaches to `tests/integration/test_rls.py`:
+
+```python
+WORKER_REACHES |= {"page_watches": {"SELECT", "UPDATE", "DELETE"}}
 ```
 
 Then the job's own test, `apps/api/tests/integration/test_page_watches_job.py`:
@@ -706,11 +873,15 @@ from typing import Any
 
 import pytest
 
+from app.kernel.errors import NotConfiguredError
 from app.kernel.notices import Notice
-from app.kernel.tenancy import Role
+from app.kernel.tenancy import Role, TenantContext
+from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.identity.domain import ExternalMembership
 from app.modules.page_watches import service
+from app.modules.scrape.api import ScrapedPage
 from tests.conftest import Harness, superuser_query
+from tests.integration.test_platform import SVIX_SECRET, clerk_send
 
 pytestmark = pytest.mark.db
 
@@ -740,6 +911,10 @@ def watch(harness: Harness, url: str = ARTICLE, name: str = "Pricing") -> Any:
     return harness.container.page_watches.service.create(harness.context("user_a"), name, url)
 
 
+def rows(harness: Harness, sql: str, *params: Any) -> list[tuple[Any, ...]]:
+    return superuser_query(harness.database_url, sql, params or None)
+
+
 def a_day_later(harness: Harness) -> dict[str, Any]:
     """One run of the job, then the handlers of what it recorded."""
     harness.clock.advance(days=1)
@@ -750,18 +925,18 @@ def a_day_later(harness: Harness) -> dict[str, Any]:
 
 def the_page_was_different(harness: Harness) -> None:
     """As if the page read last time had held other words: the mock always serves the same."""
-    superuser_query(harness.database_url, "UPDATE app.page_watches SET content_hash = repeat('0', 64) RETURNING id")
+    rows(harness, "UPDATE app.page_watches SET content_hash = repeat('0', 64) RETURNING id")
 
 
 def test_the_first_reading_tells_nobody_and_a_change_tells_the_watcher_once(harness: Harness, told: Told) -> None:
     item = watch(harness)
 
-    assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0}
-    assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0}
+    assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 0}
+    assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 0}
     assert told.notices == []
 
     the_page_was_different(harness)
-    assert a_day_later(harness) == {"tried": 1, "changed": 1, "unreadable": 0}
+    assert a_day_later(harness) == {"tried": 1, "changed": 1, "unreadable": 0, "left": 0}
     a_day_later(harness)
 
     assert [(n.user_id, n.kind, n.title, n.body, n.link) for n in told.notices] == [
@@ -769,14 +944,15 @@ def test_the_first_reading_tells_nobody_and_a_change_tells_the_watcher_once(harn
     ]
 
 
-def test_a_page_that_cannot_be_read_is_told_once_after_three_tries(harness: Harness, told: Told) -> None:
+def test_a_page_is_told_unreadable_once_after_three_failures_in_a_row(harness: Harness, told: Told) -> None:
     watch(harness, MISSING)
+    for url in (MISSING, MISSING, ARTICLE, MISSING, MISSING):
+        rows(harness, "UPDATE app.page_watches SET url = %s RETURNING id", url)
+        a_day_later(harness)
+    assert told.notices == []  # the reading in between started the count again
 
-    a_day_later(harness)
-    a_day_later(harness)
-    assert told.notices == []
-    for _ in range(3):
-        assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 1}
+    for _ in range(2):
+        assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 1, "left": 0}
 
     assert [(n.kind, n.body) for n in told.notices] == [("page_watches.unreadable", "Pricing")]
 
@@ -793,7 +969,7 @@ def test_what_is_no_address_is_refused_by_name_of_its_field(harness: Harness) ->
 def test_an_address_that_is_never_requested_counts_as_unreadable(harness: Harness) -> None:
     watch(harness, "http://127.0.0.1/admin")
 
-    assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 1}
+    assert a_day_later(harness)["unreadable"] == 1
 
 
 def test_a_user_watches_so_many_pages_and_a_run_reads_so_many(
@@ -808,10 +984,72 @@ def test_a_user_watches_so_many_pages_and_a_run_reads_so_many(
     refused = harness.client.post("/api/v1/page-watches", json={"name": "third", "url": ARTICLE}, headers=headers)
     assert (refused.status_code, refused.json()["code"]) == (409, "CONFLICT")
 
+    assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 1}
     assert a_day_later(harness)["tried"] == 1
-    assert a_day_later(harness)["tried"] == 1
-    unread = superuser_query(harness.database_url, "SELECT count(*) FROM app.page_watches WHERE content_hash IS NULL")
+    unread = rows(harness, "SELECT count(*) FROM app.page_watches WHERE content_hash IS NULL")
     assert unread == [(0,)]  # the second run read the one the first left
+
+
+def test_a_limit_of_a_minute_leaves_pages_for_the_next_run_and_reads_them_all(
+    make_harness: Callable[..., Harness],
+) -> None:
+    harness = make_harness({"scrape_pages_per_user_per_minute": 1})
+    for name in ("one", "two", "three"):
+        watch(harness, name=name)
+    harness.container.page_watches.service.create(harness.context("user_b"), "Another's", ARTICLE)
+
+    for _ in range(3):  # one of user_a's pages in each run, and user_b's in every one
+        assert a_day_later(harness) == {"tried": 2, "changed": 0, "unreadable": 0, "left": 2}
+
+    assert rows(harness, "SELECT count(*) FROM app.page_watches WHERE content_hash IS NULL") == [(0,)]
+
+
+def test_when_the_days_pages_are_used_up_the_rest_wait_and_none_is_blamed(
+    make_harness: Callable[..., Harness],
+) -> None:
+    harness = make_harness({"scrape_pages_global_per_day": 1})
+    watch(harness, name="one")
+    watch(harness, name="two")
+
+    for _ in range(2):
+        assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 1}
+
+    blamed = "SELECT count(*) FROM app.page_watches WHERE content_hash IS NULL OR failures > 0"
+    assert rows(harness, blamed) == [(0,)]
+
+
+def test_with_reading_switched_off_the_run_fails_and_no_page_is_blamed(
+    make_harness: Callable[..., Harness],
+) -> None:
+    harness = make_harness({"scrape_mode": "disabled"})
+    watch(harness)
+
+    with pytest.raises(NotConfiguredError):
+        a_day_later(harness)
+
+    assert rows(harness, "SELECT checked_at, failures FROM app.page_watches") == [(None, 0)]
+
+
+def test_two_runs_at_once_tell_one_change_once(
+    harness: Harness, told: Told, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watch(harness)
+    a_day_later(harness)
+    the_page_was_different(harness)
+    reader = harness.container.scrape.service
+    read, second = reader.read, []
+
+    def while_the_first_run_waits(ctx: TenantContext, url: str) -> ScrapedPage:
+        monkeypatch.setattr(reader, "read", read)  # the second run reads as usual
+        harness.clock.advance(minutes=1)
+        second.append(harness.container.kernel.jobs.get("check-watched-pages").run())
+        return read(ctx, url)
+
+    monkeypatch.setattr(reader, "read", while_the_first_run_waits)
+
+    assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 0}
+    assert second == [{"tried": 1, "changed": 1, "unreadable": 0, "left": 0}]
+    assert len(told.notices) == 1
 
 
 def test_a_watch_deleted_before_its_news_is_delivered_tells_nobody(harness: Harness, told: Told) -> None:
@@ -825,15 +1063,35 @@ def test_a_watch_deleted_before_its_news_is_delivered_tells_nobody(harness: Harn
     harness.container.kernel.outbox.drain()
 
     assert told.notices == []
+    outcome = "SELECT status, attempts FROM app.outbox WHERE event_type = 'page_watches.news'"
+    assert rows(harness, outcome) == [("processed", 1)]
 
 
 def test_the_watch_of_somebody_who_left_the_organization_rests(harness: Harness) -> None:
     harness.directory.set("user_a", [ExternalMembership("org_watchers", Role.MEMBER)])
     ctx = harness.context("user_a", "org_watchers")
     harness.container.page_watches.service.create(ctx, "Theirs", ARTICLE)
-    superuser_query(harness.database_url, "DELETE FROM app.organization_memberships RETURNING user_id")
+    rows(harness, "DELETE FROM app.organization_memberships RETURNING user_id")
 
     assert a_day_later(harness)["tried"] == 0
+
+
+def test_the_watch_of_a_deleted_account_is_not_read(harness: Harness) -> None:
+    watch(harness)
+    # The mark identity sets when the deletion is reported, before any handler has run.
+    rows(harness, "UPDATE app.users SET deleted_at = now() RETURNING id")
+
+    assert a_day_later(harness)["tried"] == 0
+
+
+def test_a_deleted_account_takes_its_own_watches_with_it(make_harness: Callable[..., Harness]) -> None:
+    harness = make_harness({}, identity_webhook_verifier=ClerkWebhookVerifier(SVIX_SECRET))
+    watch(harness)
+
+    clerk_send(harness, "user.deleted", {"id": "user_a", "deleted": True})
+    harness.container.kernel.outbox.drain()
+
+    assert rows(harness, "SELECT count(*) FROM app.page_watches") == [(0,)]
 ```
 
 Run them:
@@ -849,4 +1107,4 @@ pnpm --filter web exec vitest run src/features/page-watches
 pnpm db:migrate
 ```
 
-On your machine the job runs by hand: `cd apps/api && uv run python -m app.cli job check-watched-pages`.
+On your machine the job runs by hand: `cd apps/api && uv run python -m app.cli job check-watched-pages`, then `uv run python -m app.cli job drain-outbox`, which delivers what it recorded (without it, the next request's pass or the scheduled drain does). With the mock you cannot make a change by hand, as it serves the same page every time: the job's test does that.
