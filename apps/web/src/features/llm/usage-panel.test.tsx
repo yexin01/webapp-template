@@ -127,6 +127,34 @@ describe("usage panel", () => {
     expect(screen.getByText(SENTENCE)).toBeInTheDocument();
   });
 
+  it("shows and announces that it reads again after Try again, with the old figure in place", async () => {
+    const { container, rerender } = render(<UsagePanel refresh={0} />);
+    const sentence = await screen.findByText(SENTENCE);
+    api.llmUsage.mockRejectedValueOnce(
+      new ApiError(503, "DEPENDENCY_UNAVAILABLE", "The service is down.", "req_3"),
+    );
+    rerender(<UsagePanel refresh={1} />);
+    await screen.findByRole("alert");
+    // The region is there before anything is put into it, which is what gets that announced.
+    const region = container.querySelector("div[aria-live='polite']") as HTMLElement;
+    expect(region).toBeEmptyDOMElement();
+
+    let answer: (value: Schemas["LLMUsage"]) => void = () => undefined;
+    api.llmUsage.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(region).toContainElement(screen.getByRole("status"));
+    expect(region).toHaveTextContent("Reading token usage again…");
+    expect(screen.getByText(SENTENCE)).toBe(sentence);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(await accessibilityFindings(container)).toEqual([]);
+
+    await act(async () => answer(usage(12_400))); // the same figure, so only the region has spoken
+    expect(region).toBeEmptyDOMElement();
+    api.llmUsage.mockReturnValue(new Promise(() => undefined));
+    rerender(<UsagePanel refresh={2} />);
+    expect(region).toBeEmptyDOMElement(); // a read nobody asked for stays silent
+  });
+
   it("never shows one user's figure to the next", async () => {
     const { rerender } = render(<UsagePanel />);
     await screen.findByText(SENTENCE);
