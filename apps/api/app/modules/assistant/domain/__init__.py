@@ -30,7 +30,12 @@ MAX_STORED_LINKS = 200
 HISTORY_CHARS = 100_000
 HISTORY_MESSAGES = 200
 # The newest links of the history that are read again for what may be opened.
-MAX_REPLAYED_LINKS = 2_000
+# What a run reads of its conversation's past for addresses that may be opened, newest first, so that the work has a
+# bound (AST-05): this many addresses of the user's messages and of results, among this many characters of the user's.
+# An older one can be opened once it is written again. Every argument is read whatever these say, up to
+# ``addresses.MAX_WRITTEN_WORDS``: it is what results may not teach.
+MAX_REPLAYED_ADDRESSES = 1_000
+REPLAYED_USER_CHARS = 200_000
 # A run's bounds beyond its settings (AST-02): calls a model may ask for in one step, and the times the same call may
 # fail before no more tools are offered.
 MAX_CALLS_PER_STEP = 8

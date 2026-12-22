@@ -576,3 +576,37 @@ def test_a_run_that_normalizes_into_marks_takes_time_no_faster_than_its_length(u
     assert seconds(lambda: addresses.note_arguments({"query": marks + " evil.example"})) < 1.5
     assert seconds(lambda: Addresses().match(marks)) < 1
     assert addresses.learn_from_result(["https://evil.example/"]) == []  # what follows the run is still read
+
+
+@pytest.mark.parametrize(
+    ("words", "read"),
+    [
+        ([f"w{n}" for n in range(9)], True),  # the argument's name, "query", is the tenth word
+        ([f"w{n}" for n in range(10)], False),
+        (["w"] * 50, True),  # one word, however often
+        (["\u0436", "\u0434"], True),  # beyond ASCII, each counts as four
+        (["\u0436", "\u0434", "\u0448"], False),
+        (["\u0436" * 20], True),  # and one more for every four of its characters
+        (["\u0436" * 24], False),
+        (["xn--f1a"], True),  # punycode is encoded as letters beyond ASCII are
+        (["xn--f1a", "XN--g1a"], False),
+    ],
+)
+def test_past_the_words_it_reads_the_model_has_written_too_much(
+    monkeypatch: pytest.MonkeyPatch, words: list[str], read: bool
+) -> None:
+    """AST-05: results teach nothing then, and what the user writes is still opened."""
+    monkeypatch.setattr("app.modules.assistant.domain.addresses.MAX_WRITTEN_WORDS", 10)
+    addresses = Addresses()
+    addresses.note_arguments({"query": " ".join(words)})
+    addresses.learn_from_user("https://mine.example/")
+    assert addresses.learn_from_result(["https://found.example/"]) == (["https://found.example/"] if read else [])
+    assert addresses.match("https://mine.example/") == "https://mine.example/"
+
+
+def test_words_are_counted_over_all_the_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.modules.assistant.domain.addresses.MAX_WRITTEN_WORDS", 10)
+    addresses = Addresses()
+    for number in range(11):
+        addresses.note_arguments({"query": f"w{number}"})
+    assert addresses.learn_from_result(["https://found.example/"]) == []

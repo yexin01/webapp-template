@@ -19,7 +19,8 @@ learned when:
 * nobody showed its origin (scheme, host and port) and the model wrote its host;
 * the model wrote all of it, the first part of its path after a slash ("/docs" of "/docs/intro"), one of its query
   parameters or the value of one;
-* the model has written more than ``MAX_WRITTEN_CHARS`` characters, which is more than is searched.
+* the model has written more than ``MAX_WRITTEN_CHARS`` characters or ``MAX_WRITTEN_WORDS`` different words, which
+  is more than is read.
 
 This refuses some honest addresses (a search for "site:example.com" does not teach example.com's pages unless the user
 named the site); the user can paste an address then.
@@ -34,13 +35,16 @@ write; and what this cannot catch is a page that encodes what it was sent into t
 
 An address is ``http`` or ``https``. In what the user wrote, a domain with a path counts too ("example.com/pricing");
 in what a tool returned only an address with its scheme does.
+
+Of a conversation's past only the newest addresses are read (``MAX_REPLAYED_ADDRESSES``): one from long ago can be
+opened once it is written again.
 """
 
 from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -50,6 +54,9 @@ from app.kernel.web_address import canonical_host, web_address
 
 # Each learned address is looked for in all the model wrote; past this much, results teach nothing more.
 MAX_WRITTEN_CHARS = 200_000
+# And past this much of the model's different words and addresses, each of which is read for what it names: that is the
+# costliest part. ``_cost`` says what one counts.
+MAX_WRITTEN_WORDS = 3_000
 # A query value this long, found in the model's words, was put there by the model: shorter ones meet by chance.
 _MIN_VALUE_CHARS = 4
 # Each parameter is looked for in all the model wrote, so an address with more is refused rather than searched.
@@ -57,6 +64,8 @@ _MAX_PARAMETERS = 50
 # And of all the addresses of one result, this many are searched for: the rest teach nothing.
 MAX_SEARCHED_PARAMETERS = 500
 
+# What a run of text holds when it is more than the name of a host.
+_MORE_THAN_A_HOST = re.compile(r"[:/?#@\[\]]")
 # Characters that end an address in prose, in Markdown or in JSON: a backslash is how JSON writes a line break.
 _URL = re.compile(r"https?://[^\s<>\"`\\{}|^]+", re.IGNORECASE)
 # What may be one address or host: a run without those characters.
@@ -109,8 +118,10 @@ def normalized(url: str) -> str | None:
     """The form two spellings of one address share, or None when ``url`` is no address: what a tool would get, without
     a final slash of its path."""
     form = opened(url)
-    if form is None:
-        return None
+    return None if form is None else _without_final_slash(form)
+
+
+def _without_final_slash(form: str) -> str:
     parts = urlsplit(form)
     return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), parts.query, ""))
 
@@ -128,14 +139,18 @@ def urls_in(text: str, end: int | None = None) -> list[str]:
     return found
 
 
-def _domains_in(text: str) -> list[str]:
-    """The domains ``text`` writes without a scheme, as written, with the addresses it writes with one left out."""
-    return [_trimmed(match.group()) for match in _DOMAIN.finditer(_URL.sub(" ", text))]
+def written_by_user(text: str) -> Iterator[str]:
+    """What of ``text`` reads as an address its user wrote, found as it is asked for: with a scheme as written, and a
+    domain without one as ``https``. Not all of it need be an address."""
+    for match in _URL.finditer(text):
+        yield _trimmed(match.group())
+    for match in _DOMAIN.finditer(_URL.sub(" ", text)):
+        yield f"https://{_trimmed(match.group())}"
 
 
 def urls_written_by_user(text: str) -> list[str]:
-    """The addresses a user wrote: with a scheme as written, and a domain without one as ``https``."""
-    return urls_in(text) + [url for domain in _domains_in(text) if normalized(url := f"https://{domain}") is not None]
+    """The addresses a user wrote."""
+    return [url for url in written_by_user(text) if normalized(url) is not None]
 
 
 def _strings(value: Any) -> Iterable[str]:
@@ -165,6 +180,8 @@ def _read_punycode(match: re.Match[str]) -> str:
 def _decoded(text: str) -> str:
     """``text`` percent-decoded until nothing is left to decode, however many layers, and "+" as a space. One pass:
     decoding an escape can only complete another that ends where it did."""
+    if "%" not in text:  # nothing to decode, which is found without reading it byte by byte
+        return text.encode("utf-8", "replace").decode("utf-8", "replace").replace("+", " ")
     out = bytearray()
     for byte in text.encode("utf-8", "replace"):
         out.append(byte)
@@ -204,14 +221,32 @@ def _host(form: str) -> str:
     return _canonical(urlsplit(form).hostname or "")
 
 
-def _one_forms(text: str) -> Iterable[str]:
-    """The one form of each address and host that ``text`` holds, as the comparison reads it."""
-    runs = (_trimmed(run.lstrip("('*")) for run in _RUN.findall(text))
-    for run in (*urls_in(text), *runs):
-        bare = run[1:-1] if run.startswith("[") and run.endswith("]") else run  # an IPv6 address
-        for form in (web_address(run), web_address(f"https://{run}"), canonical_host(bare)):
-            if form is not None:
-                yield _canonical(form)
+def _cost(run: str) -> int:
+    """What ``run`` counts towards ``MAX_WRITTEN_WORDS``, by what reading it for a name takes. A name with letters
+    beyond ASCII, written so or in punycode, is encoded and checked label by label (IDNA), which takes longer the longer
+    it is."""
+    if run.isascii() and "xn--" not in run.lower():
+        return 1
+    return 4 + len(run) // 4
+
+
+def _runs(text: str) -> Iterator[str]:
+    """What of ``text`` may be an address or a host: each address, and each run of what ends none."""
+    yield from (_trimmed(url) for url in dict.fromkeys(_URL.findall(text)))
+    yield from (_trimmed(run.lstrip("('*")) for run in dict.fromkeys(_RUN.findall(text)))
+
+
+def _forms_of(run: str) -> Iterator[str]:
+    """The one form of the address and of the host that ``run`` may be, as the comparison reads it."""
+    if not _MORE_THAN_A_HOST.search(run):  # the name is read once: its address is the name after "https://"
+        if (host := canonical_host(run)) is not None:
+            yield _canonical(f"https://{host}/")
+            yield _canonical(host)
+        return
+    bare = run[1:-1] if run.startswith("[") and run.endswith("]") else run  # an IPv6 address
+    for form in (web_address(run), web_address(f"https://{run}"), canonical_host(bare)):
+        if form is not None:
+            yield _canonical(form)
 
 
 def _parameters(address: str) -> list[str]:
@@ -243,12 +278,27 @@ class Addresses:
         # Joined when they are searched, not for each call.
         self._written = [""]  # the texts, as the comparison reads them
         self._forms = [""]  # the one form of each address and host they hold
+        self._runs: set[str] = set()  # what was read for those forms, once
+        self._words = 0  # what they count towards ``MAX_WRITTEN_WORDS``
+        self._form_set: set[str] = set()
         self._written_chars = 0
 
     def learn_from_user(self, text: str) -> None:
         """The user's words win: what they write may be opened, whether or not the model wrote it before."""
-        for url in urls_written_by_user(text):
+        self.learn_written(written_by_user(text))
+
+    def learn_written(self, urls: Iterable[str]) -> None:
+        """Learn what of ``urls``, which the user wrote, is an address."""
+        for url in urls:
             self._learn(url)
+
+    def learn_again(self, urls: Iterable[str]) -> None:
+        """Learn what an earlier result taught. Each passed the search when it came, against what the model had written
+        until then, and that search is not made again: it costs more than all the rest. What is word for word an address
+        the model wrote is still left out."""
+        for url in urls:
+            if _canonical(url) not in self._form_set:
+                self._learn(url)
 
     def learn_from_result(self, urls: Iterable[str]) -> list[str]:
         """Learn what of ``urls`` the model could not have put there, and return it as a tool would get it."""
@@ -270,11 +320,18 @@ class Addresses:
         self._written_chars += sum(map(len, texts))
         if self._written_chars > MAX_WRITTEN_CHARS:
             return  # too much to search, or to read for addresses: results teach nothing from here on
-        forms = dict.fromkeys(form for text in texts for form in _one_forms(visible(text)))
+        runs = dict.fromkeys(run for text in texts for run in _runs(visible(text)) if run not in self._runs)
+        self._words += sum(map(_cost, runs))
+        if self._words > MAX_WRITTEN_WORDS:
+            self._written_chars = MAX_WRITTEN_CHARS + 1  # as too much to search: results teach nothing from here on
+            return
+        self._runs.update(runs)
+        forms = dict.fromkeys(form for run in runs for form in _forms_of(run))
         self._written_chars += sum(map(len, forms))
         if self._written_chars <= MAX_WRITTEN_CHARS:
             self._written.extend(map(_canonical, texts))
             self._forms.extend(forms)
+            self._form_set.update(forms)
 
     def match(self, requested: str) -> str | None:
         """The spelling, as shown, of the address ``requested`` names; None when nobody showed it."""
@@ -287,9 +344,10 @@ class Addresses:
         return next((self._folded[form.casefold()] for form in forms if form.casefold() in self._folded), None)
 
     def _learn(self, url: str) -> None:
-        form, spelled = normalized(url), opened(url)
-        if form is None or spelled is None:
+        spelled = opened(url)
+        if spelled is None:
             return
+        form = _without_final_slash(spelled)
         self._seen.update((url, spelled))
         self._origins.add(_origin(spelled))
         self._exact.setdefault(form, spelled)

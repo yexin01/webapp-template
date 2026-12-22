@@ -10,10 +10,12 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from itertools import islice
 
 from app.modules.assistant.domain import (
     HISTORY_CHARS,
-    MAX_REPLAYED_LINKS,
+    MAX_REPLAYED_ADDRESSES,
+    REPLAYED_USER_CHARS,
     STORED_RESULT_CHARS,
     Call,
     MessageRole,
@@ -22,7 +24,7 @@ from app.modules.assistant.domain import (
     StoredMessage,
     Text,
 )
-from app.modules.assistant.domain.addresses import Addresses
+from app.modules.assistant.domain.addresses import Addresses, written_by_user
 from app.modules.assistant.service.prompt import HeldResult
 from app.modules.llm.api import Message, Role, TextPart, ToolCall, ToolResult
 
@@ -66,23 +68,45 @@ def without_blank_text(parts: Sequence[TextPart | ToolCall | ToolResult]) -> lis
 
 def addresses_from(messages: Sequence[StoredMessage], opens_of: Callable[[str], str | None]) -> Addresses:
     """What the conversation has shown and what the model wrote in it, read in the order it happened, so that a
-    result teaches here what it taught then. ``opens_of`` names the argument a tool opens, if any."""
-    total = sum(len(part.links) for message in messages for part in message.parts if isinstance(part, Result))
-    skipped = max(0, total - MAX_REPLAYED_LINKS)
+    result teaches here what it taught then. ``opens_of`` names the argument a tool opens, if any.
+
+    Of the addresses shown, only the newest are read (``MAX_REPLAYED_ADDRESSES``, ``REPLAYED_USER_CHARS``): an older one
+    can be opened once it is written again (AST-05)."""
+    shown = _newest_shown(messages)
     addresses = Addresses()
-    for message in messages:
+    for at, message in enumerate(messages):
         if message.role is MessageRole.USER:
-            addresses.learn_from_user(message.text)
+            addresses.learn_written(shown.get((at, 0), ()))
             continue
-        for part in message.parts:
+        for index, part in enumerate(message.parts):
             if isinstance(part, Call):
                 opens = opens_of(part.name)
                 addresses.note_arguments({name: value for name, value in part.arguments.items() if name != opens})
             elif isinstance(part, Result):
-                links = part.links[min(skipped, len(part.links)) :]
-                skipped -= len(part.links) - len(links)
-                addresses.learn_from_result(links)
+                addresses.learn_again(shown.get((at, index), ()))
     return addresses
+
+
+def _newest_shown(messages: Sequence[StoredMessage]) -> dict[tuple[int, int], Sequence[str]]:
+    """The newest addresses that were shown, by the message and the part that showed them."""
+    shown: dict[tuple[int, int], Sequence[str]] = {}
+    left, user_chars = MAX_REPLAYED_ADDRESSES, REPLAYED_USER_CHARS
+    for at in reversed(range(len(messages))):
+        message = messages[at]
+        if message.role is MessageRole.USER:
+            if len(message.text) > user_chars:
+                user_chars = 0  # whole messages only: a cut one would hold an address nobody wrote
+                continue
+            user_chars -= len(message.text)
+            shown[at, 0] = found = list(islice(written_by_user(message.text), left))
+            left -= len(found)
+            continue
+        for index in reversed(range(len(message.parts))):
+            part = message.parts[index]
+            if isinstance(part, Result):
+                shown[at, index] = links = part.links[max(0, len(part.links) - left) :]
+                left -= len(links)
+    return shown
 
 
 class _Ids:

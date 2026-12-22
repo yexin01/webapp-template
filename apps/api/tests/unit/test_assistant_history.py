@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import itertools
 import time
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
@@ -230,7 +232,7 @@ def test_the_addresses_of_a_history_are_learned_as_the_runs_learned_them() -> No
 
 
 def test_only_the_newest_links_of_a_long_history_are_read_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("app.modules.assistant.service.history.MAX_REPLAYED_LINKS", 2)
+    monkeypatch.setattr("app.modules.assistant.service.history.MAX_REPLAYED_ADDRESSES", 2)
     history = [
         user("q"),
         reply(
@@ -286,3 +288,56 @@ def test_a_shortened_turn_holds_no_blank_text() -> None:
     turn = [Message(Role.ASSISTANT, (TextPart("\n\n"), asked)), Message(Role.USER, (ToolResult("c1", "find", "x"),))]
     [said, _] = shortened(turn)
     assert said.parts == (asked,)
+
+
+def opened_by(addresses: Any, *urls: str) -> list[bool]:
+    return [addresses.match(url) is not None for url in urls]
+
+
+def test_only_the_newest_addresses_of_a_conversation_are_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AST-05: an older one can be opened once it is written again."""
+    monkeypatch.setattr("app.modules.assistant.service.history.MAX_REPLAYED_ADDRESSES", 2)
+    a, b, c = "https://old.example/a", "https://new.example/b", "https://new.example/c"
+    history = [user(a), reply(Text("noted")), user(f"{b} and {c}")]
+    assert opened_by(addresses_from(history, opens_of), a, b, c) == [False, True, True]
+    history += [reply(Text("noted")), user(f"once more: {a}")]
+    assert opened_by(addresses_from(history, opens_of), a, b, c) == [True, True, False]
+
+
+def test_only_the_newest_messages_of_the_user_are_read_for_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whole messages: a cut one would hold an address nobody wrote."""
+    old, new = "https://old.example/page", "https://new.example/page"
+    monkeypatch.setattr("app.modules.assistant.service.history.REPLAYED_USER_CHARS", len(old) + len(new) - 1)
+    addresses = addresses_from([user(old), user(new)], opens_of)
+    assert opened_by(addresses, old, new, old[:-1]) == [False, True, False]
+
+
+def repeated(unit: Callable[[int], str], size: int) -> str:
+    pieces, length = [], 0
+    for number in itertools.count():
+        pieces.append(unit(number))
+        length += len(pieces[-1])
+        if length >= size:
+            return "".join(pieces)[:size]
+    raise AssertionError
+
+
+def test_the_worst_conversation_there_can_be_is_read_for_addresses_quickly() -> None:
+    """A send reads the whole past, so this is bounded by itself and not by the past's size. The worst found of each:
+    the user's messages full of international addresses, the model's arguments full of different IPv6 addresses, and
+    results with many long links."""
+    newest = "https://newest.example.org/page"
+    written = repeated(lambda n: f"[::{n % 9999}:{n // 9999}] ", 190_000)
+    said = repeated(lambda n: f"http://\u0436{n}.\u0440\u0444/ ", 19_900)
+    host = f"{'a' * 60}.{'b' * 60}.example"
+    messages: list[StoredMessage] = []
+    for turn in range(99):
+        links = tuple(f"https://{host}/{turn}-{n}/{'c' * 300}" for n in range(200))
+        arguments = written[turn * 2_000 : (turn + 1) * 2_000]
+        parts = [call("a", query=arguments)] if arguments else []
+        messages += [user(said), reply(*parts, result("a", links=links))]
+    messages.append(user(f"now read {newest}"))
+    started = time.thread_time()
+    addresses = addresses_from(messages, opens_of)
+    assert time.thread_time() - started < 1.5
+    assert addresses.match(newest) == newest
