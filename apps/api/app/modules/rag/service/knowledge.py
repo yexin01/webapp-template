@@ -101,6 +101,11 @@ class KnowledgeService:
         self._limits = limits
         self._scrape = scrape  # pack:scrape
 
+    @property
+    def available(self) -> bool:
+        """Whether an embedding model is configured: without one nothing can be added or searched."""
+        return self._embeddings.available
+
     # -- Documents -----------------------------------------------------------------------------------------------
 
     def capabilities(self, ctx: TenantContext) -> Capabilities:
