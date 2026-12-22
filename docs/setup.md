@@ -39,6 +39,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S10 | Create the Sentry project(s); copy the DSNs; enable "Prevent storing of IP addresses" | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` | [Sentry](#sentry) | <!-- pack:sentry -->
 | S11 | Set `LLM_MODE=disabled`, or create a provider key with a spending limit | `LLM_*` | [LLM provider](#llm-provider) | <!-- pack:llm -->
 | S13 | Optional: create a Resend account, verify your sending domain, and create an API key | `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_MODE=sandbox` | [Resend](#resend) | <!-- pack:resend -->
+| S16 | Optional: create a private bucket of an S3-compatible store, a key for it, and a CORS rule for your web app's origin | `FILES_S3_*`, `NEXT_PUBLIC_FILES_ORIGIN`, `FILES_MODE=sandbox` | [File store](#file-store) | <!-- pack:files -->
 
 ### Needed to deploy
 
@@ -347,6 +348,26 @@ A connectivity check only, optional.
 2. Check: `pnpm check:setup` retrieves the model's metadata and generates no tokens.
 
 <!-- pack:llm:end -->
+<!-- pack:files:start -->
+### File store
+
+Optional: without it, `FILES_MODE=mock` keeps files in a folder on this machine.
+
+1. **[YOU S16]** Create a private bucket, a key that can put, get and delete its objects, and a CORS rule that lets your web app's origin `PUT` to it: the steps for AWS, Cloudflare R2, Supabase Storage and MinIO are in [features/files.md](features/files.md#set-up-a-store). Then set in `.env`:
+
+   ```
+   FILES_MODE=sandbox
+   FILES_S3_ENDPOINT=https://...
+   FILES_S3_REGION=auto
+   FILES_S3_BUCKET=...
+   FILES_S3_ACCESS_KEY_ID=...
+   FILES_S3_SECRET_ACCESS_KEY=...
+   NEXT_PUBLIC_FILES_ORIGIN=https://...
+   ```
+
+2. Check: **(A3)** `pnpm check:setup` writes, copies, reads and deletes one small object in the bucket. Then upload a file on `/files` and download it: the browser must save it, not open it.
+
+<!-- pack:files:end -->
 <!-- pack:resend:start -->
 ### Resend
 

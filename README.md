@@ -9,6 +9,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 - **PostHog** analytics <!-- pack:posthog -->
 - **Sentry** error monitoring <!-- pack:sentry -->
 - a provider-agnostic **LLM** connectivity check <!-- pack:llm -->
+- **File uploads** straight to an S3-compatible store, with their text read in the background <!-- pack:files -->
 
 It is secure by default: every API operation is authorized on the server, and tenants are isolated by the database as well as the application.
 Pro access is granted only from verified Stripe data. Subscriptions belong to individuals: a user's Pro plan covers their own actions in every workspace they belong to and is never shared ([ADR-0002](dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)). <!-- pack:stripe -->
@@ -55,7 +56,7 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `posthog` | `analytics` | Product analytics | PostHog | - | The PostHog adapters, the browser SDK, its settings and CSP origins | `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST` |
 | `resend` | `email` | Transactional email | Resend | - | The email module: its port, the Resend adapter, the mock and the check | `RESEND_API_KEY`, `EMAIL_FROM` |
 | `llm` | | LLM connectivity check | Anthropic or OpenAI | - | The llm module and its dashboard card | `LLM_PROVIDER`, `LLM_API_KEY` |
-| `files` | `uploads`, `documents` | Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV) | Any S3-compatible store | - | The files module: signed uploads and downloads, text extraction, the S3 adapter and the local store of `mock`; its tables; the `sweep-files` job and its cron; tools for the assistant to list and read files | `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` |
+| `files` | `uploads`, `documents` | Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV) | Any S3-compatible store | - | The files module: signed uploads and downloads, text extraction, the S3 adapter and the local store of `mock`; the `/files` page; its tables; the `sweep-files` job and its cron; tools for the assistant to list and read files | `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY`, `NEXT_PUBLIC_FILES_ORIGIN` |
 | `mcp` | `agents` | Read-only access for AI agents | MCP with Clerk OAuth | - | The mcp module, Clerk access-token verification, and the agent tools of the modules and of the module generator | `MCP_ENABLED` (Clerk OAuth, no new account) |
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
 
@@ -164,6 +165,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `diagnostics`: the operators' integration report and checks
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
   - `llm`: the LLM connectivity check <!-- pack:llm -->
+  - `files`: file uploads to a store, and the text of each file <!-- pack:files -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.
 - `scripts/`: the commands behind the `pnpm` scripts.

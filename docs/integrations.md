@@ -18,6 +18,7 @@ Each integration has a mode in `.env`:
 | `BILLING_MODE` | `mock`, `sandbox` | `mock`, `sandbox` | `live` | <!-- pack:stripe -->
 | `EMAIL_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:resend -->
 | `LLM_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:llm -->
+| `FILES_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:files -->
 | `ANALYTICS_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:posthog -->
 | `ERROR_REPORTING_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:sentry -->
 
@@ -42,6 +43,7 @@ Status in this repository on 2026-12-11. Nothing has been run against a real pro
 | PostHog | Event allowlist, property scrubbing, pending-event buffer, flush after the response, wire contents (`test_posthog_analytics.py`, `test_telemetry_wire.py`, `apps/web/src/lib/analytics*.test.*`). Real delivery | `mocked`. Delivery `NOT RUN` | `pnpm check:setup --send-test-events` | <!-- pack:posthog -->
 | Sentry | Scrubbing, tags, throttle, flush, trace sampling, wire contents (`test_sentry_tracing.py`, `test_sentry_scrubbing.py`, `test_sentry_flush.py`, `test_telemetry_wire.py`, `apps/web/src/sentry-*.test.ts`, `src/lib/sentry-*.test.ts`). Real delivery and source-map upload | `mocked`. Delivery and upload `NOT RUN` | `pnpm check:setup --send-test-events`; a build with the three Sentry build variables | <!-- pack:sentry -->
 | LLM provider | Adapter and limits against loopback stubs. Real model-metadata call | `mocked`. Call `NOT RUN` | `pnpm check:setup` (read only) | <!-- pack:llm -->
+| File store (S3-compatible) | The adapter's signatures and requests against a loopback stub and AWS's published examples, the local store, the three steps of an upload, deletion, and the check (`apps/api/tests/unit/test_files_s3.py`, `test_files_local.py`, `test_files_probe.py`, `tests/integration/test_files_api.py`); the page (`apps/web/src/features/files/*.test.*`). A real store | `mocked` and `local`. Real store `NOT RUN` | `pnpm check:setup` (writes and deletes a small object, with `FILES_MODE=sandbox`) | <!-- pack:files -->
 | Resend | Settings, message limits, the sandbox recipient rule, the adapter's requests, retries and refusals against a stub transport, the mock, and the check (`apps/api/tests/unit/test_email.py`, `tests/integration/test_email_check.py`). A real domain read and send | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (reads the domain), then `pnpm check:setup --send-test-events` (one email to `delivered@resend.dev`) | <!-- pack:resend -->
 | Vercel | Packaging and routing of the root `vercel.json` with the pinned CLI, no deployment (`pnpm test:vercel-build`) | `local`. The platform: `NOT VERIFIED` | A preview deployment you authorize ([deployment.md](deployment.md#verify-the-first-preview)) |
 
@@ -69,6 +71,7 @@ After filling in `.env` and running `pnpm dev`, sign in and open `/integrations`
 | Stripe | Retrieves both Pro prices and checks they are active, recurring monthly and yearly, in one currency, in the right mode, and on the product `STRIPE_PRODUCT_PRO` (it names the product of a price that is on another one). Lists one page of subscriptions and fails (`permission_denied`) when the key may not read them: every synchronization would fail. It does not test write access to Subscriptions, which ending a deleted user's subscription needs; its PASS text says so. Reads the Customer Portal configuration and fails (`portal_mismatch`) when it does not match [what the template expects](#stripe) | None | <!-- pack:stripe -->
 | Resend | Reads the account's domains and fails when the domain of `EMAIL_FROM` is missing (`domain_missing`), not verified (`domain_not_verified`), not allowed to send (`sending_disabled`), or `resend.dev` (`testing_domain`). A key with sending access only cannot read them, and the result says so. Then sends one email to `delivered@resend.dev` and shows Resend's ID of it | One email to Resend's test inbox: it reaches no person and counts toward the quota. `pnpm check:setup` sends it only with `--send-test-events` | <!-- pack:resend -->
 | LLM provider | Retrieves the model's metadata (no tokens generated) | None; counts toward the LLM check limits | <!-- pack:llm -->
+| File store | Writes, reads, copies and deletes a small object, checks that a copy conditional on an ETag is refused for another object, and reads a small text in the process that reads files | One small object, deleted again; counts against the diagnostics limits | <!-- pack:files -->
 | PostHog | Sends the allowlisted event `integration_test_sent` and flushes it | One event in your project | <!-- pack:posthog -->
 | Sentry | Sends a synthetic `IntegrationTestError` and flushes it | One issue in your project | <!-- pack:sentry -->
 
@@ -430,6 +433,30 @@ Before any call the service refuses a message Resend would refuse (1 to 50 recip
 | `INVALID_REQUEST` naming `EMAIL_MODE=sandbox` | A recipient outside the test addresses and `EMAIL_SANDBOX_RECIPIENTS` | Expected in sandbox: list the address, or send to `delivered@resend.dev` |
 
 <!-- pack:resend:end -->
+<!-- pack:files:start -->
+## File store
+
+Uploads and downloads of a user's files. API: `apps/api/app/modules/files` (the `FileStore` port, an S3 adapter that signs its own requests, a local folder for `mock`, extraction and the check); web: `apps/web/src/features/files`, the page `/files`. The whole feature, with its rules, limits and the setup of AWS, Cloudflare R2, Supabase Storage and MinIO: [features/files.md](features/files.md). Steps: [setup.md](setup.md#file-store).
+
+| Variable | Apps | Notes |
+|---|---|---|
+| `FILES_MODE` | api, web | `mock` (the default: a folder on this machine), `sandbox`, `live` (production only), `disabled` (uploads and downloads answer `503 NOT_CONFIGURED`; files already read can be listed, read and deleted) |
+| `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` | api | Required with `sandbox` and `live`. A private bucket; a key for that bucket only where the provider offers one |
+| `FILES_S3_REGION` | api | `auto` for R2 |
+| `NEXT_PUBLIC_FILES_ORIGIN` | web | With `sandbox` and `live`: the store's origin, for `connect-src`. Baked at build time |
+| `FILES_MAX_BYTES` and the other limits | api | In [`.env.example`](../.env.example) |
+
+The store receives every file and its name in no address (object keys are identifiers); who can reach the bucket can read them. The adapter's facts come from S3's own specification and examples, and no store has been called: [limitations](limitations.md) lists what was not observed.
+
+| What you see | Why | What to do |
+|---|---|---|
+| The browser reports a CORS error on an upload | The bucket's CORS rule does not allow your origin, `PUT` or `Content-Type` | The rule in [features/files.md](features/files.md#set-up-a-store) |
+| The page's console reports a Content Security Policy violation | `NEXT_PUBLIC_FILES_ORIGIN` is not the origin of `FILES_S3_ENDPOINT` | Set it and build again |
+| "The file store refused the request" (`not_configured`) | A wrong key, region or bucket, or a key without the permissions | Check `files_store_request_failed` in the logs (`http_status`, `error_code`) |
+| The check says to give the key `s3:ListBucket` (`missing_object_refused`) | On AWS, a missing object answers `403` without it | Add it for the bucket |
+| A file stays "Reading its text" | A step failed and waits for the job | Run `drain-outbox` every minute ([operations.md](operations.md#scheduled-jobs)) |
+
+<!-- pack:files:end -->
 ## Callback URL summary
 
 | Provider | URL | Environment |

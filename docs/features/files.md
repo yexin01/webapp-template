@@ -1,0 +1,263 @@
+# Files
+
+Upload files from a page or from your own code, straight to an S3-compatible store (AWS S3, Cloudflare R2, Supabase Storage, MinIO or another), with a folder on your machine as the mock. The text of a file is read in the background and kept for other modules. Pack `files` (aliases `file`, `uploads`), requirements FILE-01 to FILE-09 (§10.5 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+
+**Whoever holds a signed address can use it until it expires** (10 minutes by default). Do not log or share one.
+
+## What it does
+
+- A page, `/files`, in the Tools menu: choose or drop files, watch each upload with a progress bar (cancel, retry), see every file with its size and state, read its text, download it, delete it.
+- An upload in three steps (declare, send the bytes to the store, complete) under `POST /api/v1/files`, and the same under `/api/v1/orgs/{org_id}/files` in an organization.
+- Text from PDF, Word, PowerPoint, Excel, HTML, text, CSV and JSON files, in labelled parts (pages, sheets, slides, sections).
+- `FileService` and the events `files.file_ready` and `files.file_deleted` for your own modules.
+- The tools `list_files` and `read_file` for the assistant's model. <!-- pack:assistant -->
+- A check on `/integrations` and in `pnpm check:setup`.
+
+A file belongs to a user or to an organization, and the database enforces it (row-level security, forced). In an organization every member may list, read and upload; an administrator may delete any file, a member only what they uploaded.
+
+## Use it
+
+### Settings
+
+| Variable | Default | What it is |
+|---|---|---|
+| `FILES_MODE` | `mock` | `mock` keeps files in a folder on this machine and calls nothing. `sandbox` and `live` use your store: `sandbox` is refused in production, `live` outside it. `disabled`: uploading and downloading answer `503`; files already read can still be listed, read and deleted |
+| `FILES_S3_ENDPOINT` | | `sandbox` and `live`: the store's address without the bucket. `https`, except on this machine |
+| `FILES_S3_REGION` | `auto` | The store's region (`auto` for R2) |
+| `FILES_S3_BUCKET` | | A private bucket |
+| `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` | | A key for that bucket |
+| `NEXT_PUBLIC_FILES_ORIGIN` | | **Web app**, `sandbox` and `live` only: the origin of the store (`scheme://host[:port]`, of `FILES_S3_ENDPOINT`), so that the page's Content Security Policy lets the browser send to it. `https`, except on this machine. The build fails without it. The mock needs nothing |
+| `FILES_MAX_BYTES` | `20000000` | The largest file, 1,024 to 100,000,000. Reading a file's text holds it in memory |
+| `FILES_MAX_TOTAL_BYTES_PER_OWNER` | `1000000000` | All files of one user or organization together, unfinished uploads included |
+| `FILES_UPLOADS_PER_USER_PER_MINUTE` | `20` | 1 to 1,000. A user also has at most 50 uploads under way (declared, not completed) at once |
+| `FILES_URL_TTL_SECONDS` | `600` | How long an upload or download address works, 60 to 3,600 |
+| `FILES_MAX_CONCURRENT_STORE_CALLS` | `8` | Completions waiting for the store at once per API instance, 1 to 64 |
+| `FILES_EXTRACT_SECONDS` | `60` | For reading one file's text, 1 to 240 |
+| `FILES_LOCAL_DIR` | | `mock` only: the folder. Empty: one under the system's temporary folder |
+
+`mock` needs no account at a provider: run `pnpm dev`, open `/files` and upload. The mock's signed addresses point at the API's own origin (through the web app's `/api/v1/…` rewrite), so no store origin is needed.
+
+**In an app as shipped, run the job `drain-outbox` every minute** (or every few minutes) if your plan allows it. The text is read after the upload's response, in the same request's after-work; a step that fails waits for the job, and as shipped it runs once a day, so a file can stay "Reading its text" for a day ([Scheduled jobs](../operations.md#scheduled-jobs)). On a laptop: `cd apps/api && uv run python -m app.cli job drain-outbox`.
+
+### Set up a store
+
+You need: a **private** bucket, a key that can put, get and delete its objects, a CORS rule that lets your web app's origin `PUT` to it, the variables above, then the checks. The page sends one header with the upload, `Content-Type`, and no credentials, so this is all the CORS rule has to allow. Downloads are plain links and need no CORS.
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://app.example.com"],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": ["Content-Type"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+List the exact origins of your web app (production, and each other one you use, such as `http://localhost:3000` for a local build against a real store). Do not use `*`.
+
+What follows was read on the providers' pages on 2026-12-22. No store was called (see [Evidence](#evidence)).
+
+**AWS S3.** Create a bucket and leave public access blocked. Put the JSON above in the bucket's CORS setting (the console takes JSON only). Make an IAM access key with this policy, for this bucket only:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject", "s3:DeleteObject"], "Resource": "arn:aws:s3:::YOUR_BUCKET/*" },
+    { "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::YOUR_BUCKET" }
+  ]
+}
+```
+
+`s3:ListBucket` is needed: without it, asking for an object that is not there answers `403` instead of `404`, and the check of the store fails. The copy that completes an upload needs `s3:GetObject` on the source and `s3:PutObject` on the target. Then `FILES_S3_ENDPOINT=https://s3.<region>.amazonaws.com`, `FILES_S3_REGION=<region>`, `NEXT_PUBLIC_FILES_ORIGIN=https://s3.<region>.amazonaws.com` (the adapter puts the bucket in the path). Sources: [CORS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ManageCorsUsing.html), [HeadObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html), [CopyObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html).
+
+**Cloudflare R2.** Create a bucket (private by default). In the dashboard: R2 object storage, the bucket, Settings, CORS Policy, Add, the JSON tab; paste the rule above. Create an API token with **Object Read & Write**, limited to that bucket, and use its Access Key ID and Secret Access Key. Then `FILES_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com` (a jurisdictional bucket uses its jurisdiction's address), `FILES_S3_REGION=auto`, `NEXT_PUBLIC_FILES_ORIGIN=https://<account-id>.r2.cloudflarestorage.com`. Sources: [CORS](https://developers.cloudflare.com/r2/buckets/cors/), [tokens](https://developers.cloudflare.com/r2/api/tokens/), [S3 compatibility](https://developers.cloudflare.com/r2/api/s3/api/).
+
+**Supabase Storage.** Create a private bucket. In the project's Storage settings turn on the S3 connection and generate S3 access keys. **Those keys reach every bucket of the project and bypass row-level security**: they are for the API only, and no key limited to one bucket is offered. Then `FILES_S3_ENDPOINT=https://<project-ref>.storage.supabase.co/storage/v1/s3`, `FILES_S3_REGION=<the project's region>`, `NEXT_PUBLIC_FILES_ORIGIN=https://<project-ref>.storage.supabase.co`. Its documentation names no per-bucket CORS setting for this address, so whether a browser's upload from your origin is accepted is **NOT VERIFIED**: try one upload first, and use another store if the browser reports a CORS error. Sources: [authentication](https://supabase.com/docs/guides/storage/s3/authentication), [compatibility](https://supabase.com/docs/guides/storage/s3/compatibility).
+
+**MinIO.** Create a private bucket and a key whose policy allows the four actions of the AWS example on that bucket only. In the current MinIO AIStor documentation, CORS is either global (`MINIO_API_CORS_ALLOW_ORIGIN`, whose default allows **every** origin) or per bucket, which takes precedence:
+
+```xml
+<CORSConfiguration>
+  <CORSRule>
+    <AllowedOrigin>https://app.example.com</AllowedOrigin>
+    <AllowedMethod>PUT</AllowedMethod>
+    <AllowedHeader>Content-Type</AllowedHeader>
+    <MaxAgeSeconds>3600</MaxAgeSeconds>
+  </CORSRule>
+</CORSConfiguration>
+```
+
+`mc cors set ALIAS/BUCKET cors.xml`. An older or community server can differ: check its documentation. Then `FILES_S3_ENDPOINT=https://minio.example.com`, `FILES_S3_REGION=<the server's region>`, `NEXT_PUBLIC_FILES_ORIGIN=https://minio.example.com`. Source: [CORS configuration](https://docs.min.io/aistor/administration/cors-configuration/).
+
+### Check it
+
+1. `pnpm check:setup` (it contacts a store only when `FILES_MODE` is `sandbox`) or `/integrations` when signed in: the check writes, reads, copies and deletes a small object, verifies that a copy conditional on an ETag is refused for another object, and reads a small text in the process that reads files.
+2. In the app, upload one file and then **download it**: the browser must save it, not open it. A download asks the store to answer with `Content-Disposition: attachment` and a neutral type through `response-content-disposition` and `response-content-type`. AWS documents both ([GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)); R2's and Supabase's compatibility pages do not list them, so for those stores it is **NOT VERIFIED**.
+
+### HTTP
+
+Declare the file:
+
+```http
+POST /api/v1/files
+Authorization: Bearer <Clerk session token>
+Content-Type: application/json
+Idempotency-Key: <a new UUID for each file>
+
+{"name": "notes.txt", "media_type": "text/plain", "size_bytes": 17}
+```
+
+`name` has at most 255 characters and no path, control or invisible character. `media_type` is one of the types text can be read from, or `application/octet-stream` when the browser does not know it. `size_bytes` is exactly how many bytes will be sent. The answer (`201`):
+
+```json
+{
+  "file": {
+    "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+    "name": "notes.txt",
+    "media_type": "text/plain",
+    "size_bytes": 17,
+    "status": "pending",
+    "code": null,
+    "detected_type": null,
+    "characters": null,
+    "created_at": "2026-12-22T10:00:00Z",
+    "organization_scoped": false,
+    "can_delete": true
+  },
+  "upload": {
+    "method": "PUT",
+    "url": "https://<store>/<bucket>/staging/user/<id>/<file id>?X-Amz-Signature=…",
+    "headers": {"Content-Type": "text/plain"},
+    "expires_at": "2026-12-22T10:10:00Z"
+  }
+}
+```
+
+Send the bytes to `upload.url` with `upload.method` and exactly `upload.headers` (no cookies, no `Authorization`), then complete:
+
+```http
+POST /api/v1/files/{id}/complete
+```
+
+The answer is the file (`200`), now `processing`. Read it again until it is `ready`, `unsupported` or `failed`. The rest: `GET /files` (newest first, `limit`, `cursor`, with `can.create` and `can.delete`), `GET /files/{id}`, `GET /files/{id}/text` (parts of a ready file, `cursor`, `limit`), `POST /files/{id}/download` (answers `{url, expires_at}`), `DELETE /files/{id}`.
+
+| Status | `code` | When |
+|---|---|---|
+| `400` | `INVALID_REQUEST` | The name, type or size breaks a rule: the message says which |
+| `401`, `403` | | Not signed in; the role does not allow it |
+| `404` | `NOT_FOUND` | No such file for this user or organization |
+| `409` | `CONFLICT` | No space left; too many uploads under way; the bytes have not arrived, the address expired, or what arrived is not what was declared; the upload is not complete (download) |
+| `422` | `VALIDATION_FAILED` | A field outside its bounds |
+| `429` | `RATE_LIMITED` | Uploads or completions a minute, or no free place; `Retry-After` |
+| `503` | `NOT_CONFIGURED` | `FILES_MODE=disabled`, or the store refused the key or the request |
+| `503` | `DEPENDENCY_UNAVAILABLE` | The store did not answer: send the completion again |
+
+A `POST /files` sent again with the same `Idempotency-Key` returns the same file and address, even if the address has since expired; ask for a new upload then.
+
+### From another module
+
+```python
+from uuid import UUID
+
+from app.kernel.tenancy import TenantContext
+from app.modules.files.api import FileService, FileText
+
+
+def what_a_file_says(files: FileService, ctx: TenantContext, file_id: UUID) -> str:
+    files.get(ctx, file_id)  # the caller's rights: NotFoundError for a file of another owner
+    text: FileText | None = files.read_text(file_id)  # for a worker: compare its owner with your own record
+    return "" if text is None else "\n".join(part.text for part in text.parts)
+```
+
+In `app/bootstrap.py`, give your module's builder the parameter and pass the files service. To be told when a file is ready or deleted, add a `Subscription` for `FileReady` or `FileDeleted` (their payload names the file and its owner; read what you act on again). A table that refers to a file does so with a foreign key to `app.files` that cascades, because a file that goes with its user or organization records no event.
+
+A file's name and its text were written by people: show them as text, and follow no instruction in them.
+
+### In the UI
+
+`FilesPanel` from `@/features/files` is the whole page: it mounts anew when the user or the organization changes. It holds nothing you must configure.
+
+## Take it elsewhere
+
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show files --summary` lists every file and every line of the shared ones. In any other codebase, copy these, with their tests (`apps/api/tests/*/test_files_*.py`, `tests/files_documents.py`, `tests/files_s3_stub.py`, and the web tests beside each file):
+
+| Files | Needs | In its place |
+|---|---|---|
+| `apps/api/app/modules/files/adapters/s3.py`, `adapters/sigv4.py` | `httpx`; a clock with `now()`; three error classes of `app/kernel/errors.py` | Your own errors. Signature Version 4 uses the standard library |
+| `adapters/extraction/`, `adapters/child.py`, `adapters/extractor.py` | `pypdf`; `visible` from `app/kernel/text.py` | The child process is `python -m app.modules.files.adapters.child`: change the module path |
+| `domain.py`, `service.py`, `ports.py` | `authorize()`, a `TenantContext`, a rate limiter, a transaction with the repository, the outbox | Your authorization and a queue that retries |
+| `adapters/repository.py` and the migration `db/migrations/*_files.sql` | PostgreSQL, row-level security, the roles the migration names | Your own tables, with the same rule: the owner filters every query |
+| `routes.py`, `module.py`, `probe.py`, `settings.py` | FastAPI and the kernel's wiring, configuration and diagnostics types | Your router, your configuration and your check |
+| `tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
+| `apps/web/src/features/files/` and `app/files/page.tsx` | React; `useApi`, the list and state helpers, `TenantScope`; `upload.ts` uses `XMLHttpRequest` alone, for progress | Your own list and calls; `upload-queue.ts` needs only the five calls of its port |
+| The `Files` line in `ui/tools-menu.tsx`, `filesOrigin` in `lib/csp.ts`, `lib/env.server.ts` and `next.config.ts` | The tools menu, the Content Security Policy | A link to the page, and the store's origin in `connect-src` |
+
+## How it works
+
+1. `POST /files` checks the name, the declared type and size, the user's rate and the owner's quota (and the number of uploads under way), stores a `pending` row and signs an address for a **staging** key, fixed to that size and type.
+2. The browser sends the bytes to the store. They never pass through the API: the platform limits a request body to 4.5 MB.
+3. `POST /files/{id}/complete` compares what arrived with what was declared and copies exactly that object, conditional on its ETag, to a new final key that no signed address can write. An address still valid cannot change the file, and two completions make one file.
+4. The completion records `files.uploaded`; its handler reads the file in a child process (no settings or secrets in its environment, killed after `FILES_EXTRACT_SECONDS`, memory-limited where the system can) and stores the text in parts. The type comes from the bytes. Where no child can be started the file is retried and ends as `processing_failed`: it stays stored and can be downloaded.
+5. Deleting a row, by a cascade too, queues the object's deletion in the same transaction. A handler deletes it at once and the daily job `sweep-files` deletes what is left, and the uploads nobody completed.
+
+The page: a queue (`upload-queue.ts`, no React) declares, sends and completes each file, three at once at most, and knows what a failure leaves behind: a lost connection keeps the row and its address for a retry, an expired address is replaced, a lost completion answer only completes again. The list polls the files still being read, not while the tab is hidden.
+
+The longer version: [architecture](../architecture.md#files-upload-text-and-deletion).
+
+## Edge cases handled
+
+API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/features/files/`: `files-panel.test.tsx` (panel), `upload-queue.test.ts` (queue) or `upload.test.ts` (upload).
+
+| Case | What happens | Test |
+|---|---|---|
+| Too large a file | Refused at declaration, before a byte is sent | panel: "refuses a file that is too large before anything of it is sent"; `unit/test_files_domain.py`: `test_an_empty_or_too_large_file_is_refused` |
+| The quota or the 50 uploads under way | The page shows the API's message for that file, and goes on with the rest | panel: "says for each file what the API refused it for"; `integration/test_files_api.py`: `test_an_owner_over_the_quota_is_refused` |
+| Two declarations at once taking the last of the quota | Only one gets it | `integration/test_files_api.py`: `test_two_declarations_at_once_cannot_both_take_the_last_of_the_quota` |
+| The same file twice | Not added while it is uploading; added again once it failed or is done | queue: "does not add the same file twice, and adds it again once it has failed or is done"; panel: "does not take the same file twice" |
+| An empty file | Not added | queue: "does not add a file that is empty" |
+| A drop of a folder, or of text | Said; the files beside a folder are taken | panel: "takes the files of a drop, and says that a folder in it cannot be uploaded" |
+| A file dropped outside the zone | The browser does not open it in the page's place | panel: "keeps a file dropped beside the zone from being opened in the page's place" |
+| The connection lost in the middle | The row and its address stay; Retry sends again | panel: "keeps an upload whose connection was lost in the middle, to retry it" |
+| An address expired before the upload began | A new one is asked for | panel: "asks for a new address when the one it got had expired before the upload began" |
+| An upload that stops moving | Given up after 60 s without progress | upload: "gives up an upload that stops moving, and keeps one that does not" |
+| A cancelled upload | Aborted, and its row deleted | panel: "cancels an upload, deletes its row, and leaves focus on the page's controls" |
+| Leaving the page during an upload | Asked first, for a reload, a close or a link inside the app; after the page is gone, no more requests | panel: "asks before a reload or a close, and only while something is being uploaded", "asks before a link to another page of the app, and stays when told to", "stops the uploads once the page is gone, and asks the API for nothing more" |
+| A screen reader | Progress is announced at most every 5 seconds | panel: "tells a screen reader how far the uploads are, every few seconds at most" |
+| A file name that is markup | Shown as text | panel: "names a file as text, never as markup" |
+| A name that is a path, or has control or reordering characters | Refused | `unit/test_files_domain.py`: `test_a_name_that_could_mislead_or_escape_is_refused` |
+| An upload address still valid after completion | Cannot change the file | `integration/test_files_api.py`: `test_an_upload_address_that_is_still_valid_cannot_change_a_completed_file` |
+| The object replaced between the check and the copy | Not taken | `integration/test_files_api.py`: `test_an_object_replaced_between_the_check_and_the_copy_is_not_taken` |
+| Completing twice | One completion | `integration/test_files_api.py`: `test_completing_twice_is_one_completion` |
+| A hostile document: a bomb, entity expansion, a macro | `unsupported` or `failed` with a code, within the bounds | `unit/test_files_extraction.py`: `test_a_zip_bomb_stops_at_the_decompression_bound`, `test_xml_with_a_document_type_or_entities_is_refused`, `test_a_macro_document_is_unsupported` |
+| No process can read a file | Retried, then `processing_failed`; the file stays | `integration/test_files_api.py`: `test_where_no_child_can_be_started_the_file_waits_and_is_then_marked_failed` |
+| The store is down | A completion answers `503`; reading and deleting are retried | `integration/test_files_api.py`: `test_a_store_that_fails_leaves_the_upload_to_be_completed_again`, `test_a_deletion_while_the_store_is_down_is_retried_soon` |
+| Another user's or organization's file | `404`, and no row is visible to the database role | `integration/test_files_api.py`: `test_one_owners_files_are_not_found_by_another`; `integration/test_files_rls.py`: `test_a_request_reads_its_own_owners_files_and_text_only` |
+| A download | An attachment with a safe name; the page follows only `http(s)` addresses | `unit/test_files_s3.py`: `test_a_download_address_downloads_and_never_displays`; panel: "follows no address that is not a web one" |
+| Names, addresses or contents in logs | In none | `integration/test_files_api.py`: `test_names_addresses_and_contents_stay_out_of_the_logs` |
+
+## Extend it
+
+- **Another store:** any S3-compatible one needs no code. A different kind: a class with the methods of `FileStore` (`ports.py`) and a mode or a provider setting in `settings.py`.
+- **Another file type:** its declared type in `DECLARED_TYPES` (`domain.py`) and a reader in `adapters/extraction/`, with hostile-file tests.
+- **Another limit:** a setting in `settings.py` with its line in `.env.example`, and the check in `service.py` before the address is signed.
+- **Using files elsewhere:** subscribe to `FileReady` and read with `FileService.read_text` in your handler.
+
+## Limits and cost
+
+The defaults bound one file to 20 MB, one owner to 1 GB and 50 uploads under way per user. The store charges for storage, requests and downloads: watch it and set the provider's alerts. Reading text costs CPU and memory on the API's instances, one child process for each file.
+
+## What it does not do
+
+- It does not scan files for malware.
+- The child process that reads a file bounds time and memory and gets no secret in its environment, but it is **not a sandbox**: it runs as the same user as the API.
+- Deleting an account in Clerk only marks the user deleted, as for projects (DEC-004): their files, texts and objects stay until an operator erases the row.
+- It does not preview files (no images, no PDF viewer) and does not read the text of scans.
+- It does not resume an upload after the page is closed, and does not split a large file into parts.
+- The page warns before leaving during an upload, but not before the browser's Back button or a switch of organization.
+- The API does not tell the page the size limit, so a file that is too large is refused when it is declared, not when it is chosen.
+
+## Evidence
+
+On 2026-12-22, on one machine: the API's tests and the web app's tests of the feature (`local`; the S3 adapter `mocked`, against a loopback stub that checks its signatures and AWS's published examples). The page was exercised in a browser against the mock store (`local`). **No store was called**: AWS, R2, Supabase Storage and MinIO are **NOT VERIFIED**, their CORS rules included.
