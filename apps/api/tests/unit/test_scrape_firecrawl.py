@@ -18,12 +18,18 @@ from app.kernel.errors import (
 )
 from app.modules.scrape.adapters.firecrawl import MAX_ANSWER_BYTES, FirecrawlReader
 from app.modules.scrape.adapters.robots import Robots
-from app.modules.scrape.domain import MAX_LINKS
+from app.modules.scrape.domain import MAX_LINKS, NoPageError, SiteFailedError
 from tests.public_web import Names, client, reply, web_server
 from tests.stub_server import Stub, stub_server
 
 KEY = "fc-test-key-not-real"
-NAMES = {"site.test": ["127.0.0.1"], "other.test": ["127.0.0.1"], "inside.test": ["10.0.0.5"]}
+NAMES = {
+    "site.test": ["127.0.0.1"],
+    "other.test": ["127.0.0.1"],
+    "inside.test": ["10.0.0.5"],
+    "notx.com": ["127.0.0.1"],
+    "x.com.other.test": ["127.0.0.1"],
+}
 
 
 def scraped(**changes: Any) -> dict[str, Any]:
@@ -101,7 +107,8 @@ def test_the_page_is_asked_for_fresh_and_not_kept() -> None:
         "onlyMainContent": True,
         "maxAge": 0,  # no cached copy
         "storeInCache": False,
-        "parsers": [],  # no PDF or picture is turned into text, at a price a page
+        # An empty list would answer a PDF's whole file and bill it by the page: this reads, and bills, one page at most.
+        "parsers": [{"type": "pdf", "maxPages": 1}],
     }
 
 
@@ -209,7 +216,15 @@ def test_what_is_not_a_page_of_text_is_refused(content_type: str) -> None:
     [
         (401, {"success": False, "error": "Unauthorized"}, ProviderRejectedError, "SCRAPE_API_KEY"),
         (402, {"success": False, "code": "insufficient_credits"}, BudgetExceededError, "credit"),
-        (403, {"success": False}, InvalidRequestError, "does not read"),
+        (403, {"success": False}, ProviderRejectedError, "SCRAPE_API_KEY"),  # the key may not do this
+        (403, {"success": False, "code": "THIRD_PARTY_DATA_NOT_ENABLED"}, ProviderRejectedError, "SCRAPE_API_KEY"),
+        (403, {"success": False, "code": "UNSUPPORTED_SITE"}, InvalidRequestError, "does not read"),
+        (
+            403,
+            {"success": False, "error": "... but we do not support this site."},
+            InvalidRequestError,
+            "does not read",
+        ),
         (403, {"success": False, "code": "THIRD_PARTY_DATA_TERMS_REQUIRED"}, ProviderRejectedError, "terms"),
         (400, {"success": False, "error": "Invalid URL"}, InvalidRequestError, "did not accept"),
         (408, {"success": False, "code": "SCRAPE_TIMEOUT"}, DependencyUnavailableError, "not available"),
@@ -230,6 +245,63 @@ def test_an_answer_of_firecrawl_that_is_no_page_says_what_it_means(
     assert (len(stub.requests), slept) == (1, [])  # a request that may have been accepted is never repeated
     assert KEY not in str(caught.value)
     assert "Unauthorized" not in str(caught.value)
+
+
+def failed(code: object, **said: object) -> dict[str, object]:
+    return {"success": False, "code": code, **said}
+
+
+TOO_LARGE = failed("SCRAPE_UNSUPPORTED_FILE_ERROR", error="The file at this URL is too large for Firecrawl.")
+
+
+@pytest.mark.parametrize(
+    ("status", "payload", "error", "message"),
+    [
+        (500, failed("SCRAPE_UNSUPPORTED_FILE_ERROR"), NoPageError, "only HTML and text"),
+        (200, failed("SCRAPE_UNSUPPORTED_FILE_ERROR"), NoPageError, "only HTML and text"),
+        (422, TOO_LARGE, NoPageError, "too large"),
+        (404, failed("THIRD_PARTY_DATA_NOT_FOUND"), NoPageError, "no page"),
+        (500, failed("SCRAPE_SITE_ERROR"), SiteFailedError, "site could not give"),
+        (500, failed("SCRAPE_SSL_ERROR"), SiteFailedError, "site could not give"),
+        (500, failed("SCRAPE_ALL_ENGINES_FAILED"), SiteFailedError, "site could not give"),
+        (200, failed("SCRAPE_DNS_RESOLUTION_ERROR"), SiteFailedError, "site could not give"),
+        (500, failed("SCRAPE_TIMEOUT"), DependencyUnavailableError, "Firecrawl is not available"),
+        (500, failed(["SCRAPE_SITE_ERROR"]), DependencyUnavailableError, "Firecrawl is not available"),
+    ],
+)
+def test_a_page_firecrawl_could_not_read_is_not_blamed_on_firecrawl(
+    status: int, payload: object, error: type[Exception], message: str
+) -> None:
+    with firecrawl((status, payload)) as (reader, stub, slept), pytest.raises(error, match=message) as caught:
+        reader.read("http://site.test/page")
+
+    assert (type(caught.value), len(stub.requests), slept) == (error, 1, [])
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.linkedin.com/in/someone",
+        "https://linkedin.com/company/a",
+        "http://instagram.com/someone",
+        "https://TIKTOK.com./@someone/video/1",
+        "https://x.com/someone",
+        "https://mobile.twitter.com/someone/status/1",
+    ],
+)
+def test_a_site_firecrawl_answers_from_data_brokers_is_never_handed_over(url: str) -> None:
+    """5 to 40 credits for a record about a person, instead of the page."""
+    with firecrawl() as (reader, stub, _slept), pytest.raises(InvalidRequestError, match="does not read"):
+        reader.read(reader.check_url(url))
+
+    assert stub.requests == []
+    with pytest.raises(InvalidRequestError, match="does not read"):
+        read((200, scraped(url=url)))  # nor is a page that ended up there answered
+
+
+@pytest.mark.parametrize("url", ["http://notx.com/page", "http://x.com.other.test/page"])
+def test_a_host_that_only_looks_like_one_of_those_is_read(url: str) -> None:
+    assert read(url=url)[1].requests
 
 
 @pytest.mark.parametrize("status", [429, 503])

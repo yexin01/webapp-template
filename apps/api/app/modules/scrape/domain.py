@@ -103,7 +103,7 @@ def _runs(line: str, room: int) -> tuple[dict[int, list[int]], set[int]]:
 class NoPageError(InvalidRequestError):
     """The site answered, and there is no page of it to read."""
 
-    def __init__(self, message: str, site_status: int) -> None:
+    def __init__(self, message: str, site_status: int | None) -> None:
         super().__init__(message)
         self.site_status = site_status  # for the log line
 
@@ -111,7 +111,7 @@ class NoPageError(InvalidRequestError):
 class SiteFailedError(DependencyUnavailableError):
     """The site answered that it cannot give the page just now."""
 
-    def __init__(self, message: str, site_status: int) -> None:
+    def __init__(self, message: str, site_status: int | None) -> None:
         super().__init__(message)
         self.site_status = site_status
 
