@@ -6,7 +6,7 @@ If you were asked to build a feature with this repository as the reference, read
 
 - Code taken into another project is under the Apache License 2.0 and imports itself as `app.…`: docs/features/README.md says what the licence asks of a copy, and what to do when that project has a package `app` of its own.
 - `pnpm init-template --list` prints the optional features (packs), and `pnpm init-template --with <names>` makes an app that has only those.
-- An app that was made from this template takes a feature, or the template's later fixes, by one merge of the template's newer state, not by copying files: "Take a feature" in docs/features/README.md has the commands.
+- An app that was made from this template takes a feature, or the template's later fixes, by applying what the template did since the app was made, not by copying files: "Take a feature" in docs/features/README.md has the commands.
 - `pnpm --silent pack:show <name> --summary` lists what one feature consists of: the files to copy, its settings and dependencies, and the lines of shared files to merge. Then `pnpm --silent pack:show <name> <path>` gives one shared file's regions with their text. `--json` gives data; without `--summary` or a path it prints everything, which for a large feature is thousands of lines.
 
 ## Features

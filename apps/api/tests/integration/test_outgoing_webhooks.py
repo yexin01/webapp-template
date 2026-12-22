@@ -486,11 +486,12 @@ def test_an_event_handled_twice_makes_one_delivery(harness: Harness, receiver: R
     alice, _ = world(harness)
     endpoint = register(harness, alice, receiver.url)["id"]
     make_project(harness, alice)
-    superuser_query(
+    again = superuser_query(
         harness.database_url,
-        "UPDATE app.outbox SET status = 'pending', attempts = 0, processed_at = NULL WHERE event_type = "
-        "'projects.project_created'",
+        "UPDATE app.outbox SET status = 'pending', attempts = 0, processed_at = NULL "
+        "WHERE event_type = 'projects.created' RETURNING id",
     )
+    assert len(again) == 1
     drain(harness)
     assert len(receiver.requests) == 1
     assert len(deliveries(harness, alice, endpoint)) == 1

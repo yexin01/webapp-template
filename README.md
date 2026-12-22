@@ -86,7 +86,7 @@ The choice is made once, on the first run: the new app's `AGENTS.md` records it,
 How packs work, and how to change or add one: [docs/architecture.md](docs/architecture.md#packs).
 
 **Coding agents:** asked to build an app from this repository with some of these tools, run the quick start with `--with` and their names, then set up only the chosen integrations as [docs/setup.md](docs/setup.md) describes.
-Asked to bring one of them, or a later fix of the template, into an app that was made from this template, follow "Take a feature" in [docs/features/README.md](docs/features/README.md): the template's newer state comes in by one merge, with what the core has gained since. `pnpm --silent pack:show <name> --summary`, run in a clone of this repository, lists what a pack consists of (`--json` for data).
+Asked to bring one of them, or a later fix of the template, into an app that was made from this template, follow "Take a feature" in [docs/features/README.md](docs/features/README.md): what the template did since the app was made comes in as one commit, with what the core has gained. `pnpm --silent pack:show <name> --summary`, run in a clone of this repository, lists what a pack consists of (`--json` for data).
 Asked to build one feature with this repository as the reference, start at [docs/features/README.md](docs/features/README.md): it lists every feature with its guide, and says how to take one into a new app, into an app made from this template, or into any other codebase.
 <!-- pack:template:end -->
 
