@@ -34,6 +34,7 @@ DEFAULT_RESERVATIONS = {
     "FILES_MAX_CONCURRENT_STORE_CALLS": 0,  # pack:files
     "LLM_MAX_CONCURRENT_CHECKS": 4,  # pack:llm
     "ASSISTANT_MAX_CONCURRENT_RUNS": 0,  # pack:assistant
+    "LLM_MAX_CONCURRENT_CALLS": 0,  # pack:llm
 }
 
 

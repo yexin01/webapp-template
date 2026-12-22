@@ -85,7 +85,12 @@ class ProviderContent:
 
 @dataclass(frozen=True, slots=True)
 class Message:
-    """One turn. A user message holds text and tool results; an assistant message holds text and tool calls."""
+    """One turn. A user message holds text and tool results; an assistant message holds text and tool calls.
+
+    ``raw`` is bound to the system text, the tools and every earlier message as they were sent: a provider may refuse an
+    answer's reasoning replayed after a different one (Anthropic does). Whoever changes an earlier message, or the
+    system text or the tools, sends the model's messages after the change without ``raw``, and keeps it out from then
+    on."""
 
     role: Role
     parts: tuple[TextPart | ToolCall | ToolResult, ...]
@@ -131,6 +136,10 @@ class ChatRequest:
     told to try, so a caller validates what comes back (``LanguageModelService.generate_object`` does).
     ``max_output_tokens`` left out means the configured limit, which also caps a higher one; it counts what a
     reasoning model thinks, too.
+
+    ``timeout_seconds`` is the caller's own limit for the whole call, retries included, and for ``generate_object`` the
+    second question too. Left out means the configured one (``LLM_ANSWER_TIMEOUT_SECONDS``), which also caps a longer
+    one. With none left, at zero or less, nothing is sent and the call raises ``DependencyUnavailableError``.
     """
 
     messages: tuple[Message, ...]
@@ -140,6 +149,7 @@ class ChatRequest:
     output_schema: Mapping[str, Any] | None = None
     max_output_tokens: int | None = None
     temperature: float | None = None
+    timeout_seconds: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

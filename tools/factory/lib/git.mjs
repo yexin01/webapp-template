@@ -272,7 +272,7 @@ export function takeCommit({ from, into, commit, ref, env }) {
     if (ref !== undefined) gitOk(["update-ref", "--", ref, commit], { cwd: into, env });
   } catch (error) {
     if (!(error instanceof GitError)) throw error;
-    throw new FactoryError(`the commit ${commit} could not be taken from ${from} into ${into}: ${error.message}`, { hint: `check that repository: git -C ${from} fsck` });
+    throw new FactoryError(`the commit ${commit} could not be taken from ${from} into ${into}: ${error.message}`, { hint: "check that repository, in the fence: factory exec <id> -- git fsck" });
   }
 }
 
@@ -361,7 +361,7 @@ export function addWorktree({ clone, dir, branch, base, env }) {
   } else if (existing !== undefined) {
     if (existing.branch === `refs/heads/${branch}`) return { created: false };
     throw new FactoryError(`${dir} is a worktree of ${existing.branch ?? "a detached HEAD"}, not of refs/heads/${branch}`, {
-      hint: `the owner looks at it. If its work is the feature's, put it on that branch: git -C ${dir} checkout -B ${branch}. Else remove the worktree`,
+      hint: `the owner looks at it. If its work is the feature's, put it on that branch, in the fence: factory exec ${path.basename(dir)} -- git checkout -B ${branch}. Else delete the folder, and the next start makes it again`,
     });
   } else if (there !== undefined && !(there.isDirectory() && readdirSync(dir).length === 0)) {
     throw new FactoryError(`${dir} is there and is not a worktree of ${clone}`, { hint: LEFT_BEHIND });
