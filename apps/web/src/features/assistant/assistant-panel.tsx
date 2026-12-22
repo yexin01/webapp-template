@@ -139,6 +139,7 @@ function Assistant({ orgId, onAnswerEnd }: { orgId: string | null; onAnswerEnd: 
                 <button
                   id={`${rowId}-name-${index}`}
                   type="button"
+                  dir="auto"
                   className={styles.open}
                   aria-current={conversation.id === view?.id ? "true" : undefined}
                   onClick={(event) => choose(conversation.id, event)}

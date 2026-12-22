@@ -297,7 +297,8 @@ describe("uploading (FILE-02, FILE-03)", () => {
     await choose(textFile("a.txt"));
     expect(says("“a.txt” is already being uploaded.")).toBeDefined();
     expect(api.createFile).toHaveBeenCalledOnce();
-    expect(screen.getAllByText("a.txt")).toHaveLength(1);
+    // One row: the message above names the file too.
+    expect(screen.getAllByText("a.txt", { selector: "li > span" })).toHaveLength(1);
   });
 
   it("takes the files of a drop, and says that a folder in it cannot be uploaded", async () => {
@@ -839,5 +840,30 @@ describe("download and delete (FILE-07)", () => {
     vi.mocked(window.confirm).mockReturnValue(false);
     await userEvent.click(buttons[1]!);
     expect(window.confirm).toHaveBeenLastCalledWith(expect.stringContaining("(2.5 MB, added "));
+  });
+});
+
+describe("words written right to left (Hebrew, Arabic)", () => {
+  it("have their own direction: names, a file's text, and a name inside an English sentence", async () => {
+    api.listFiles.mockResolvedValue(listing([fileOut("f1", "דוח.txt")]));
+    api.fileText.mockResolvedValue({
+      items: [{ position: 0, label: "גיליון", text: "שלום עולם." }],
+      next_cursor: null,
+    });
+    const { choose } = await renderPanel();
+    expect(screen.getByText("דוח.txt")).toHaveAttribute("dir", "auto");
+
+    await userEvent.click(screen.getByRole("button", { name: "Show text דוח.txt" }));
+    expect(await screen.findByText("שלום עולם.")).toHaveAttribute("dir", "auto");
+    expect(screen.getByRole("heading", { level: 3, name: "גיליון" })).toHaveAttribute("dir", "auto");
+    const heading = screen.getByRole("heading", { name: "Text of “דוח.txt”" });
+    expect(heading.querySelector("bdi")).toHaveTextContent("דוח.txt");
+
+    await choose(textFile("חדש.txt"));
+    await sent(1);
+    expect(screen.getByText("חדש.txt", { selector: "span[id]" })).toHaveAttribute("dir", "auto");
+    await choose(textFile("חדש.txt"));
+    const said = says("“חדש.txt” is already being uploaded.");
+    expect(said?.querySelector("bdi")).toHaveTextContent("חדש.txt");
   });
 });

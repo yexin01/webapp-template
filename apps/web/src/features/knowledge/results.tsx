@@ -75,7 +75,7 @@ export function AnswerView({ answer }: { answer: Schemas["AnswerOut"] }) {
     <>
       <div ref={words} tabIndex={-1}>
         {paragraphsOf(answer.text, new Set(passages.keys())).map((pieces, at) => (
-          <p key={at} className={styles.answer}>
+          <p key={at} className={styles.answer} dir="auto">
             {pieces.map((piece, index) => {
               if ("text" in piece) return <Fragment key={index}>{piece.text}</Fragment>;
               const passage = passages.get(piece.cite) as Passage;
@@ -83,6 +83,8 @@ export function AnswerView({ answer }: { answer: Schemas["AnswerOut"] }) {
                 <button
                   key={index}
                   type="button"
+                  // Its number and hidden words do not decide which way the paragraph around it reads.
+                  dir="ltr"
                   className={styles.citation}
                   onClick={(event) => open(piece.cite, event.currentTarget)}
                 >
@@ -138,11 +140,13 @@ function Source({
   return (
     <li className="list-item">
       <details ref={register}>
-        <summary id={nameId}>
+        <summary id={nameId} dir="auto">
           [{number}] {placeOf(passage)}
         </summary>
         <div tabIndex={-1} role="group" aria-labelledby={nameId}>
-          <p className={styles.passage}>{passage.text}</p>
+          <p className={styles.passage} dir="auto">
+            {passage.text}
+          </p>
           <button type="button" className="button button-small" onClick={onBack}>
             Back to the answer
           </button>
@@ -166,8 +170,10 @@ export function PassageList({ results }: { results: Schemas["SearchOut"] }) {
           {passages.map((passage, at) => (
             <li key={`${passage.document_id}:${at}`} className="list-item">
               <article className={styles.passages}>
-                <h4>{placeOf(passage)}</h4>
-                <p className={styles.passage}>{passage.text}</p>
+                <h4 dir="auto">{placeOf(passage)}</h4>
+                <p className={styles.passage} dir="auto">
+                  {passage.text}
+                </p>
               </article>
             </li>
           ))}

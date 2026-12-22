@@ -57,6 +57,7 @@ export function Composer({
       <textarea
         ref={inputRef}
         id={id}
+        dir="auto"
         rows={3}
         value={value}
         onChange={(event) => onChange(event.target.value)}

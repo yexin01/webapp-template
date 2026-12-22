@@ -1,7 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useImperativeHandle, useRef, useState, type FormEvent, type Ref } from "react";
+import {
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 
 import { submissionKeys, type Schemas } from "@/lib/api/client";
 import { ApiError, hasCode, type FormErrors } from "@/lib/api/errors";
@@ -33,7 +41,7 @@ const KINDS = [
 type Kind = (typeof KINDS)[number]["value"];
 
 /** What the status region says: an addition that went through, or one refused while its form was not shown. */
-type Said = { text: string; refused?: boolean };
+type Said = { text: ReactNode; refused?: boolean };
 const NOTHING: Said = { text: "" };
 
 type Forms = {
@@ -71,11 +79,14 @@ export function AddDocument({
     onStart: () => setSaid(NOTHING),
     onAdded: (created) => {
       onAdded(created);
-      const { title } = created.document;
+      // The title is its writer's words: bdi keeps its direction apart from the sentence's.
+      const title = <bdi>{created.document.title}</bdi>;
       setSaid({
-        text: created.already_added
-          ? `“${title}” is already in the knowledge base.`
-          : `Added “${title}”. Its progress is shown under Documents.`,
+        text: created.already_added ? (
+          <>“{title}” is already in the knowledge base.</>
+        ) : (
+          <>Added “{title}”. Its progress is shown under Documents.</>
+        ),
       });
     },
     onRefused: (why) => {
@@ -234,6 +245,7 @@ function TextForm({ orgId, onStart, onAdded, onRefused }: Forms) {
         // In UTF-16 units: room for MAX_TITLE characters of any kind; submit checks the count.
         maxLength={MAX_TITLE * 2}
         autoComplete="off"
+        dir="auto"
       />
       <div className={styles.field}>
         <label htmlFor={textId}>Text</label>
@@ -241,6 +253,7 @@ function TextForm({ orgId, onStart, onAdded, onRefused }: Forms) {
         <textarea
           id={textId}
           className={styles.textarea}
+          dir="auto"
           value={text}
           onChange={(event) => setText(event.target.value)}
           aria-invalid={textError ? true : undefined}
@@ -380,7 +393,7 @@ function FileForm({ ref, orgId, onStart, onAdded, onRefused }: Forms & { ref: Re
           >
             <option value="">Choose a file…</option>
             {ready.map((file) => (
-              <option key={file.id} value={file.id}>
+              <option key={file.id} value={file.id} dir="auto">
                 {file.name}
               </option>
             ))}

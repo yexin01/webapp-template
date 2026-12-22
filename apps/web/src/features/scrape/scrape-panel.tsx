@@ -189,10 +189,12 @@ function hostOf(url: string): string | null {
  * nothing; anything else is shown as text (SCR-07).
  */
 function ExternalLink({ url, text }: { url: string; text?: string }) {
-  if (!/^https?:\/\//.test(url)) return <span className={styles.external}>{text || url}</span>;
+  // What the site calls its link keeps its own direction, apart from the line it stands in.
+  const words = <bdi>{text || url}</bdi>;
+  if (!/^https?:\/\//.test(url)) return <span className={styles.external}>{words}</span>;
   return (
     <OutsideLink className={styles.external} href={url}>
-      {text || url}
+      {words}
     </OutsideLink>
   );
 }
@@ -211,14 +213,18 @@ function PageRead({ page }: { page: Schemas["WebPage"] }) {
 
   return (
     <article className="card" aria-labelledby={`${textId}-title`}>
-      <h2 id={`${textId}-title`} className={styles.external}>
+      <h2 id={`${textId}-title`} className={styles.external} dir="auto">
         {page.title || "Untitled page"}
       </h2>
       <p className="muted">
         <ExternalLink url={page.final_url} /> · {count(page.words, "word")}
         {page.language && ` · ${page.language}`} · read {new Date(page.fetched_at).toLocaleString()}
       </p>
-      {page.description && <p className={styles.external}>{page.description}</p>}
+      {page.description && (
+        <p className={styles.external} dir="auto">
+          {page.description}
+        </p>
+      )}
       {page.truncated && (
         <p className="notice notice-warning">
           The page is longer than what is read: this is its first part only.
@@ -247,7 +253,7 @@ function PageRead({ page }: { page: Schemas["WebPage"] }) {
             {copied}
           </span>
           {/* A region that scrolls is reachable by keyboard. */}
-          <pre className={styles.text} tabIndex={0} role="region" aria-labelledby={textId}>
+          <pre className={styles.text} dir="auto" tabIndex={0} role="region" aria-labelledby={textId}>
             {page.markdown}
           </pre>
         </>

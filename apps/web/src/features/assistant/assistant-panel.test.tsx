@@ -1380,3 +1380,37 @@ describe("choosing a conversation", () => {
     expect(narrow).toMatch(/\.sidebar ul\s*\{[^}]*max-height:\s*40vh;[^}]*overflow-y:\s*auto;/);
   });
 });
+
+describe("words written right to left (Hebrew, Arabic)", () => {
+  it("have their own direction: titles, messages, answers, links and the box", async () => {
+    const answer =
+      "תשובה\n\n- אחת `npm`\n- שתיים\n\n1. [כאן](https://example.com/a)\n2. שם\n\n- 2026\n- שלישי\n- רביעי";
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "שלום")]));
+    api.listMessages.mockResolvedValue(
+      messages([said("a1", "assistant", answer), said("u1", "user", "שאלה")]),
+    );
+    await renderPanel();
+
+    expect(await within(thread()).findByText("שאלה")).toHaveAttribute("dir", "auto");
+    expect(within(thread()).getByText("תשובה")).toHaveAttribute("dir", "auto");
+    expect(screen.getByRole("button", { name: "שלום" })).toHaveAttribute("dir", "auto");
+    expect(box()).toHaveAttribute("dir", "auto");
+
+    // A list takes its direction from its first item, which therefore has none of its own: a browser does not
+    // count the text of a descendant that has one.
+    const [first, second] = within(within(thread()).getByText("שתיים").closest("ul")!).getAllByRole(
+      "listitem",
+    );
+    expect(first!.parentElement).toHaveAttribute("dir", "auto");
+    expect(first).not.toHaveAttribute("dir");
+    expect(second).toHaveAttribute("dir", "auto");
+    expect(within(thread()).getByText("שם").closest("ol")).toHaveAttribute("dir", "auto");
+    // An item without words has no direction to take: it goes with its list, and does not set it.
+    expect(within(thread()).getByText("2026").closest("li")).not.toHaveAttribute("dir");
+    expect(within(thread()).getByText("שלישי").closest("li")).not.toHaveAttribute("dir");
+    expect(within(thread()).getByText("רביעי").closest("li")).toHaveAttribute("dir", "auto");
+    // Code and addresses read left to right inside any sentence.
+    expect(within(thread()).getByText("npm")).toHaveAttribute("dir", "ltr");
+    expect(within(thread()).getByText("(https://example.com/a)")).toHaveAttribute("dir", "ltr");
+  });
+});

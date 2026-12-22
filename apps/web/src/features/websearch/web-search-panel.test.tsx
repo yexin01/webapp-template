@@ -312,3 +312,18 @@ describe("web search panel", () => {
     expect(await accessibilityFindings(container)).toEqual([]);
   });
 });
+
+describe("words written right to left (Hebrew, Arabic)", () => {
+  it("have their own direction: the search words, a title and a snippet", async () => {
+    api.webSearch.mockResolvedValue(
+      answer(result("https://example.com/a", { title: "אינדקס", snippet: "איך מוצאים שורה." })),
+    );
+    render(<WebSearchPanel />);
+    expect(box()).toHaveAttribute("dir", "auto");
+    await search("אינדקס?");
+    const snippet = await screen.findByText("איך מוצאים שורה.");
+    expect(snippet).toHaveAttribute("dir", "auto");
+    expect(screen.getByRole("heading", { level: 3, name: /^אינדקס/ })).toHaveAttribute("dir", "auto");
+    expect(resultsHeading().querySelector("bdi")).toHaveTextContent("אינדקס?");
+  });
+});

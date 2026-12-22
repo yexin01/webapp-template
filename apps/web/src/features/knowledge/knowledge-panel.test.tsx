@@ -119,6 +119,9 @@ async function renderPanel() {
   return view;
 }
 
+/** A line of the page by all its words, also those a `bdi` holds. */
+const line = (text: string) => (_: string, node: Element | null) =>
+  node?.tagName === "P" && node.textContent === text;
 const row = (title: string) => screen.getByRole("heading", { level: 3, name: title }).closest("li")!;
 const ask = async (words: string) => {
   await userEvent.type(screen.getByLabelText("Your question"), words);
@@ -341,7 +344,9 @@ describe("adding a text", () => {
       expect.any(String),
     );
     expect(await screen.findByRole("heading", { level: 3, name: "Fresh" })).toBeInTheDocument();
-    expect(screen.getByText("Added “Fresh”. Its progress is shown under Documents.")).toBeInTheDocument();
+    expect(
+      screen.getByText(line("Added “Fresh”. Its progress is shown under Documents.")),
+    ).toBeInTheDocument();
     expect(screen.getByLabelText("Title")).toHaveValue("");
     expect(screen.getByLabelText("Text")).toHaveValue("");
   });
@@ -351,7 +356,9 @@ describe("adding a text", () => {
     await renderPanel();
     await fill("Again", "Some words.");
     await add();
-    expect(await screen.findByText("“Release plan” is already in the knowledge base.")).toBeInTheDocument();
+    expect(
+      await screen.findByText(line("“Release plan” is already in the knowledge base.")),
+    ).toBeInTheDocument();
     expect(screen.getAllByRole("heading", { level: 3, name: "Release plan" })).toHaveLength(1);
   });
 
@@ -669,7 +676,9 @@ describe("another kind chosen while one is being added", () => {
     await act(async () => request.resolve(created(doc("d9", "report.pdf", { source: "file" }))));
 
     expect(screen.getByRole("heading", { level: 3, name: "report.pdf" })).toBeInTheDocument();
-    expect(screen.getByText("Added “report.pdf”. Its progress is shown under Documents.")).toBeVisible();
+    expect(
+      screen.getByText(line("Added “report.pdf”. Its progress is shown under Documents.")),
+    ).toBeVisible();
     await choose("A file");
     expect(screen.getByLabelText("File")).toHaveValue("");
   });
@@ -1210,5 +1219,52 @@ describe("the day's tokens, which the page shows", () => {
     render(<KnowledgePanel Usage={Usage} />);
     await screen.findByText("No documents yet");
     expect(screen.queryByText(/^Spent here:/)).toBeNull();
+  });
+});
+
+describe("words written right to left (Hebrew, Arabic)", () => {
+  const passageOf = () => passage("תוכנית", "אנחנו שולחים ביום שישי.");
+
+  it("have their own direction: titles, the question, the answer, its sources and passages", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue(listing([doc("d1", "תוכנית")]));
+    api.askKnowledge.mockResolvedValue(
+      answer({ text: "ביום שישי [1].", citations: [{ number: 1, passage: passageOf() }] }),
+    );
+    api.searchKnowledge.mockResolvedValue({ passages: [passageOf()], waiting_for_reindex: 0 });
+    await renderPanel();
+
+    expect(await screen.findByRole("heading", { level: 3, name: "תוכנית" })).toHaveAttribute("dir", "auto");
+    expect(screen.getByLabelText("Your question")).toHaveAttribute("dir", "auto");
+    expect(screen.getByLabelText("Title")).toHaveAttribute("dir", "auto");
+    expect(screen.getByLabelText("Text")).toHaveAttribute("dir", "auto");
+
+    await ask("מתי?");
+    const heading = await screen.findByRole("heading", { name: "Answer to “מתי?”" });
+    expect(heading.querySelector("bdi")).toHaveTextContent("מתי?");
+    const source = screen.getByRole("button", { name: "Source [1]: תוכנית" });
+    expect(source.parentElement).toHaveAttribute("dir", "auto");
+    // The number and its hidden English words do not decide a paragraph's direction.
+    expect(source).toHaveAttribute("dir", "ltr");
+    expect(screen.getByText("[1] תוכנית")).toHaveAttribute("dir", "auto");
+    expect(screen.getByText("אנחנו שולחים ביום שישי.")).toHaveAttribute("dir", "auto");
+
+    await userEvent.click(screen.getByRole("button", { name: "Search only" }));
+    const found = await screen.findByRole("heading", { level: 4, name: "תוכנית" });
+    expect(found).toHaveAttribute("dir", "auto");
+    expect(screen.getByText("אנחנו שולחים ביום שישי.")).toHaveAttribute("dir", "auto");
+  });
+
+  it("keep a title apart from the English sentence about it, and in the list of files", async () => {
+    api.createKnowledgeDocument.mockResolvedValue(created(doc("d2", "חדש.")));
+    api.listFiles.mockResolvedValue(filePage([file("f1", "דוח.pdf")]));
+    await renderPanel();
+    await userEvent.type(screen.getByLabelText("Title"), "חדש.");
+    await userEvent.type(screen.getByLabelText("Text"), "מילים");
+    await userEvent.click(screen.getByRole("button", { name: "Add text" }));
+    const said = await screen.findByText(line("Added “חדש.”. Its progress is shown under Documents."));
+    expect(said.querySelector("bdi")).toHaveTextContent("חדש.");
+
+    await userEvent.click(screen.getByRole("radio", { name: "A file" }));
+    expect(await screen.findByRole("option", { name: "דוח.pdf" })).toHaveAttribute("dir", "auto");
   });
 });

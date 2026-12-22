@@ -90,7 +90,8 @@
 }
 .markdown ul,
 .markdown ol {
-  padding-inline-start: 1.5rem;
+  /* Room on both sides: an item in the other direction than its list has its marker on the other side. */
+  padding-inline: 1.5rem;
 }
 .code {
   max-width: 100%;

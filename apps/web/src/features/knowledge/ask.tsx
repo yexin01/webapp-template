@@ -133,6 +133,7 @@ export function Ask({
           value={question}
           onChange={setQuestion}
           error={fieldError}
+          dir="auto"
           // In UTF-16 units: room for MAX_QUESTION characters of any kind; run checks the count.
           maxLength={MAX_QUESTION * 2}
           autoComplete="off"
@@ -182,7 +183,7 @@ export function Ask({
       {found && (
         <section aria-labelledby={resultId}>
           <h3 id={resultId} ref={heading} tabIndex={-1} className={styles.heading}>
-            {found.kind === "answer" ? "Answer to" : "Passages for"} “{found.question}”
+            {found.kind === "answer" ? "Answer to" : "Passages for"} “<bdi>{found.question}</bdi>”
           </h3>
           {found.kind === "answer" ? (
             <AnswerView key={results} answer={found.answer} />

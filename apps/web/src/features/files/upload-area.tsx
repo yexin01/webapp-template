@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type DragEvent } from "react";
+import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import { focusIn, useFocusAfterRender } from "@/ui/use-focus-after-render";
 
@@ -48,6 +48,16 @@ function readDrop(data: DataTransfer): { chosen: File[]; folders: number } {
 
 const carriesFiles = (data: DataTransfer | null) => data?.types.includes("Files") ?? false;
 
+/** A line about what was not taken. */
+type Problem = { key: string; line: ReactNode };
+
+/** A line about one file: its name is its owner's words, and bdi keeps their direction apart from the sentence's. */
+const about = (name: string, rest: string) => (
+  <>
+    “<bdi>{name}</bdi>” {rest}
+  </>
+);
+
 /**
  * Where files are chosen or dropped, and the uploads under way (FILE-02, FILE-03). What the API refuses is said
  * next to the file it refused.
@@ -70,7 +80,7 @@ export function UploadArea({
   /** What had focus and is gone, until focus has been moved: a row, by its place, or the button that retries all. */
   const lost = useRef<number | "all" | null>(null);
   const [over, setOver] = useState(false);
-  const [problems, setProblems] = useState<string[]>([]);
+  const [problems, setProblems] = useState<Problem[]>([]);
   const [spoken, setSpoken] = useState("");
   const latest = useRef(uploads);
   const focusAfterRender = useFocusAfterRender();
@@ -118,20 +128,24 @@ export function UploadArea({
 
   function add(chosen: File[], folders = 0) {
     const { duplicates, empty } = queue.add(chosen);
-    const said: string[] = [];
-    if (folders > 0) said.push("A folder cannot be uploaded: choose the files in it instead.");
-    if (chosen.length === 0 && folders === 0) said.push("Nothing to upload: drop files, not text or links.");
+    const said: Problem[] = [];
+    const say = (key: string, line: ReactNode) => said.push({ key, line });
+    if (folders > 0) say("folder", "A folder cannot be uploaded: choose the files in it instead.");
+    if (chosen.length === 0 && folders === 0)
+      say("nothing", "Nothing to upload: drop files, not text or links.");
     if (duplicates.length > 0) {
-      said.push(
+      say(
+        "duplicate",
         duplicates.length === 1
-          ? `“${duplicates[0]}” is already being uploaded.`
+          ? about(duplicates[0]!, "is already being uploaded.")
           : `${duplicates.length} files are already being uploaded.`,
       );
     }
     if (empty.length > 0) {
-      said.push(
+      say(
+        "empty",
         empty.length === 1
-          ? `“${empty[0]}” is empty, so it was not added.`
+          ? about(empty[0]!, "is empty, so it was not added.")
           : `${empty.length} files are empty, so they were not added.`,
       );
     }
@@ -229,8 +243,8 @@ export function UploadArea({
       <div role="status" aria-live="polite">
         {problems.length > 0 && (
           <ul className={`notice notice-warning ${styles.problems}`}>
-            {problems.map((problem) => (
-              <li key={problem}>{problem}</li>
+            {problems.map(({ key, line }) => (
+              <li key={key}>{line}</li>
             ))}
           </ul>
         )}
@@ -259,7 +273,9 @@ export function UploadArea({
             return (
               // Buttons are named through aria-labelledby: error reports copy aria-label, never text.
               <li key={upload.key} ref={rowRef(upload.key, index)} className="list-item">
-                <span id={name}>{upload.name}</span>
+                <span id={name} dir="auto">
+                  {upload.name}
+                </span>
                 <span className="muted">{formatBytes(upload.size)}</span>
                 {failed ? (
                   <p className={`field-error ${styles.failure}`} role="alert">

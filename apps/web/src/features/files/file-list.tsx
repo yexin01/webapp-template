@@ -67,7 +67,9 @@ export function FileRow({
   const deleting = actions.isDeleting(file.id);
   return (
     <li ref={actions.rowRef(file.id)} className="list-item" tabIndex={-1}>
-      <span id={name}>{file.name}</span>
+      <span id={name} dir="auto">
+        {file.name}
+      </span>
       <span id={size} className="muted">
         {formatBytes(file.size_bytes)}
       </span>

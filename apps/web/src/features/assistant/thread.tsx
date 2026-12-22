@@ -153,7 +153,9 @@ const MessageView = memo(function MessageView({
       <li className={styles.question} tabIndex={-1}>
         <p className={styles.who}>You</p>
         {/* As typed: what the user wrote is not read as Markdown. */}
-        <p className={styles.text}>{textOf(message)}</p>
+        <p className={styles.text} dir="auto">
+          {textOf(message)}
+        </p>
       </li>
     );
   }

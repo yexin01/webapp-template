@@ -55,7 +55,7 @@ export function DocumentRow({
   return (
     <li className="list-item" data-document={record.id}>
       <div className={styles.document}>
-        <h3 id={nameId} ref={heading} tabIndex={-1}>
+        <h3 id={nameId} ref={heading} tabIndex={-1} dir="auto">
           {title}
         </h3>
         <p className="muted">

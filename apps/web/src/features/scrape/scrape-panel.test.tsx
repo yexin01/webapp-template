@@ -377,3 +377,22 @@ describe("accessibility", () => {
     expect(await accessibilityFindings(view.container)).toEqual([]);
   });
 });
+
+describe("words written right to left (Hebrew, Arabic)", () => {
+  it("have their own direction: a page's title, description, text and links", async () => {
+    api.scrapePage.mockResolvedValue({
+      ...ARTICLE,
+      title: "מאמר",
+      description: "על משהו.",
+      markdown: "מילים של הדף.",
+      links: [{ url: "https://example.com/next", text: "הבא" }],
+    });
+    await read();
+    expect(await screen.findByRole("heading", { level: 2, name: "מאמר" })).toHaveAttribute("dir", "auto");
+    expect(screen.getByText("על משהו.")).toHaveAttribute("dir", "auto");
+    expect(screen.getByText("מילים של הדף.")).toHaveAttribute("dir", "auto");
+    // Kept apart from the line it stands in: the list keeps its bullets where the English page has them.
+    const link = screen.getByRole("link", { name: "הבא (opens in a new tab)" });
+    expect(link.querySelector("bdi")).toHaveTextContent("הבא");
+  });
+});
