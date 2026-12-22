@@ -14,7 +14,7 @@ from app.kernel.public_events import PublicEvent, validate_public_events
 from app.kernel.wiring import Contribution, Kernel, Subscription, pick
 from app.modules.identity.api import UserDeleted
 from app.modules.outgoing_webhooks.adapters import PgWebhookRepository, PublicHttpSender
-from app.modules.outgoing_webhooks.domain import MOCK_SIGNING_KEY, DeliveryDue, Sending
+from app.modules.outgoing_webhooks.domain import DELIVERY_TIMEOUT_SECONDS, MOCK_SIGNING_KEY, DeliveryDue, Sending
 from app.modules.outgoing_webhooks.routes import build_router
 from app.modules.outgoing_webhooks.service import WebhookService
 from app.modules.outgoing_webhooks.settings import OutgoingWebhooksSettings
@@ -48,8 +48,9 @@ def build_outgoing_webhooks(
     service = WebhookService(
         kernel.transactions(PgWebhookRepository),
         kernel.clock,
-        PublicHttpSender(http),
+        PublicHttpSender(http, deadline_seconds=DELIVERY_TIMEOUT_SECONDS),
         http.normalize_url,
+        kernel.rate_limiter,
         events=events,
         signing_key=MOCK_SIGNING_KEY if key is None else key.get_secret_value().encode(),
         sending=_SENDING[settings.outgoing_webhooks_mode],

@@ -55,7 +55,7 @@ const api = vi.hoisted(() => ({
   deleteWebhookEndpoint: vi.fn(),
   openWebhookSecret: vi.fn(),
   startWebhookSecretRotation: vi.fn(),
-  createWebhookTest: vi.fn(),
+  startWebhookTest: vi.fn(),
   listWebhookDeliveries: vi.fn(),
   startWebhookRedelivery: vi.fn(),
   // pack:outgoing-webhooks:end
@@ -252,6 +252,7 @@ const endpoint = (over: Partial<Schemas["WebhookEndpoint"]> = {}): Schemas["Webh
   previous_secret_valid_until: "2026-12-23T10:00:00Z",
   created_at: "2026-12-01T10:00:00Z",
   organization_scoped: false,
+  revision: 1,
   ...over,
 });
 const endpoints = (

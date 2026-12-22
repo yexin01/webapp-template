@@ -16,6 +16,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from app.kernel.application.outbox import prune_in_batches
+from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.application.tenant_writes import require_member
 from app.kernel.authorization import authorize, is_allowed
 from app.kernel.errors import ConflictError, DomainError, ForbiddenError, NotConfiguredError, NotFoundError
@@ -26,8 +27,10 @@ from app.kernel.public_events import TEST_EVENT_NAME, PublicEvent
 from app.kernel.tenancy import TenantContext
 from app.modules.identity.api import UserDeleted
 from app.modules.outgoing_webhooks.domain import (
+    BY_HAND_PER_MINUTE,
     DELIVERY_RETENTION,
     MAX_ENDPOINTS,
+    PAUSE,
     ROTATION_OVERLAP,
     WEBHOOK_MANAGE,
     Capabilities,
@@ -68,6 +71,7 @@ class WebhookService:
         clock: Clock,
         sender: Sender,
         check_address: AddressCheck,
+        limiter: RateLimiter,
         *,
         events: Sequence[PublicEvent[Any]],
         signing_key: bytes,
@@ -78,6 +82,7 @@ class WebhookService:
         self._clock = clock
         self._sender = sender
         self._check_address = check_address
+        self._limiter = limiter
         self._key = signing_key
         self._max_attempts = max_attempts
         self.sending = sending
@@ -111,24 +116,34 @@ class WebhookService:
         self,
         ctx: TenantContext,
         endpoint_id: UUID,
-        url: str,
-        events: Sequence[str],
-        enabled: bool,
         request_id: str | None,
+        *,
+        url: str | None = None,
+        events: Sequence[str] | None = None,
+        enabled: bool | None = None,
+        revision: int | None = None,
     ) -> Endpoint:
+        """Change what is given and nothing else, so that a switch on a page that is out of date leaves the address and
+        the events as they are. ``revision`` is the one the caller's form was filled from: a change of either since then
+        is refused."""
+
         def apply(t: Tx[WebhookRepository]) -> tuple[UUID, Endpoint]:
-            address = self._address(url)
+            given = None if url is None else self._address(url)
             endpoint = self._found(t.repo.endpoint(ctx, endpoint_id, for_update=True))
+            if revision is not None and revision != endpoint.revision:
+                raise ConflictError("This endpoint was changed meanwhile. Load it again before saving.")
+            address = endpoint.url if given is None else given
             # An event it already has may stay, though this server no longer offers it: a module that left the
-            # application must not keep its endpoints from being turned off.
-            chosen = chosen_events(events, self._names.union(endpoint.events))
+            # application must not keep its endpoints from being changed.
+            names = self._names.union(endpoint.events)
+            chosen = endpoint.events if events is None else chosen_events(events, names)
             reason, since = endpoint.disabled_reason, endpoint.disabled_at
-            if enabled:
+            if enabled is True:
                 reason, since = None, None
-            elif reason is None:
+            elif enabled is False and reason is None:
                 reason, since = DisabledReason.OWNER, self._clock.now()
-            # Another address, or one turned on again, starts with no failures behind it (HOOK-06).
-            start_anew = address != endpoint.url or (enabled and not endpoint.enabled)
+            # Another address, or one turned on again, starts with no failures and no wait behind it (HOOK-06).
+            start_anew = address != endpoint.url or (enabled is True and not endpoint.enabled)
             changed = t.repo.change(
                 endpoint_id,
                 url=address,
@@ -174,8 +189,7 @@ class WebhookService:
 
     def test(self, ctx: TenantContext, endpoint_id: UUID) -> Delivery:
         """A delivery of the test event, sent after the response, whether or not the endpoint is on (HOOK-07)."""
-        authorize(ctx, WEBHOOK_MANAGE)
-        self._require_sending()
+        self._allow_by_hand(ctx)
         now = self._clock.now()
         with self._tx.as_tenant(ctx) as t:
             require_member(t, ctx, WEBHOOK_MANAGE)
@@ -193,8 +207,7 @@ class WebhookService:
 
     def redeliver(self, ctx: TenantContext, endpoint_id: UUID, delivery_id: UUID) -> Delivery:
         """The same message, with the same ``webhook-id``, sent again, whether or not the endpoint is on (HOOK-07)."""
-        authorize(ctx, WEBHOOK_MANAGE)
-        self._require_sending()
+        self._allow_by_hand(ctx)
         with self._tx.as_tenant(ctx) as t:
             require_member(t, ctx, WEBHOOK_MANAGE)
             self._found(t.repo.endpoint(ctx, endpoint_id))
@@ -242,6 +255,11 @@ class WebhookService:
             self._close(delivery, DeliveryStatus.FAILED, None, Failure.ENDPOINT_OFF)
         elif self.sending is Sending.MOCK:
             self._close(delivery, DeliveryStatus.MOCKED, self._clock.now(), None)
+        elif due.endpoint.left_alone(self._clock.now()) and not (
+            # What a person just asked for goes out once all the same. Its retries are the server's, and wait.
+            delivered.attempts == 1 and sent_by_hand(delivery.event_name, delivery.redeliveries)
+        ):
+            self._wait(due, delivered.attempts)
         else:
             self._attempt(due, delivered.attempts)
 
@@ -272,6 +290,7 @@ class WebhookService:
         started = time.monotonic()
         sent = self._sender.send(endpoint.url, body=due.body.encode(), headers=headers)
         duration_ms = int((time.monotonic() - started) * 1000)
+        ended = self._clock.now()
         failure = sent.failure if sent.status is None else failure_of(sent.status)
         last = attempts >= self._max_attempts
         if failure is None:
@@ -281,6 +300,11 @@ class WebhookService:
         else:
             status = DeliveryStatus.PENDING
         with self._tx.as_system() as t:
+            t.repo.lock(endpoint.id)
+            if sent.status is None:
+                t.repo.silent(endpoint.id, endpoint.url, ended + PAUSE)
+            else:
+                t.repo.heard(endpoint.id, endpoint.url)
             recorded = t.repo.finish(
                 delivery.id,
                 delivery.redeliveries,
@@ -295,6 +319,24 @@ class WebhookService:
         self._log(delivery, sent.status if sent.status is not None else failure, duration_ms)
         if recorded and status is DeliveryStatus.PENDING:
             raise RetryLaterError("the endpoint did not take the delivery")
+
+    def _wait(self, due: DueDelivery, attempts: int) -> None:
+        """Send nothing to an endpoint that is left alone, and leave the delivery for the outbox's next attempt. This
+        round was one of its attempts all the same: the last one gives it up."""
+        delivery, now = due.delivery, self._clock.now()
+        last = attempts >= self._max_attempts
+        status = DeliveryStatus.FAILED if last else DeliveryStatus.PENDING
+        with self._tx.as_system() as t:
+            t.repo.lock(due.endpoint.id)
+            recorded = t.repo.finish(
+                delivery.id, delivery.redeliveries, status=status, attempted_at=None, failure=Failure.PAUSED
+            )
+            if recorded and last:
+                self._judge(t.repo, due, Failure.PAUSED, last, now)
+        if recorded:
+            self._log(delivery, Failure.PAUSED, 0)
+        if recorded and not last:
+            raise RetryLaterError("the endpoint did not answer a moment ago")
 
     def _judge(
         self, repo: WebhookRepository, due: DueDelivery, failure: Failure | None, last: bool, now: datetime
@@ -370,6 +412,12 @@ class WebhookService:
         # ``PublicHttp`` refuses what it would never request (a private address, another port, a user name), and the
         # domain what an endpoint may not be.
         return endpoint_url(self._check_address(url))
+
+    def _allow_by_hand(self, ctx: TenantContext) -> None:
+        """For what a person sends: a test or a redelivery, counted together over all their endpoints."""
+        authorize(ctx, WEBHOOK_MANAGE)
+        self._require_sending()
+        self._limiter.hit(f"webhook-by-hand:{ctx.user_id}", BY_HAND_PER_MINUTE, 60)
 
     def _require_sending(self) -> None:
         if self.sending is Sending.OFF:

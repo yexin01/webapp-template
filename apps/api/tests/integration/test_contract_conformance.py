@@ -148,10 +148,11 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         created = sweep("POST", hooks, 201, json=subscription, headers=a).json()["id"]
         endpoint = f"{hooks}/{created}"
         sweep("GET", hooks, 200, headers=a)
-        sweep("POST", endpoint, 200, json={**subscription, "enabled": True}, headers=a)
+        sweep("POST", endpoint, 200, json={**subscription, "enabled": True, "revision": 1}, headers=a)
+        sweep("POST", endpoint, 409, json={**subscription, "revision": 2}, headers=a)
         sweep("POST", f"{endpoint}/secret", 200, headers=a)
         sweep("POST", f"{endpoint}/rotate-secret", 200, json={"version": 1}, headers=a)
-        delivery = sweep("POST", f"{endpoint}/test", 201, headers=a).json()["id"]
+        delivery = sweep("POST", f"{endpoint}/test", 200, headers=a).json()["id"]
         sweep("GET", f"{endpoint}/deliveries", 200, headers=a)
         sweep("POST", f"{endpoint}/deliveries/{delivery}/redeliver", 200, headers=a)
         sweep("DELETE", endpoint, 204, headers=a)

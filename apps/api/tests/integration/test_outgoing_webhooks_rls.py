@@ -165,6 +165,7 @@ def test_one_outbox_event_makes_one_delivery_of_a_name_for_an_endpoint(seeded: s
         ("app_worker", "UPDATE app.webhook_endpoints SET events = ARRAY['x']"),
         ("app_worker", "UPDATE app.webhook_endpoints SET org_id = NULL"),
         ("app_worker", "UPDATE app.webhook_endpoints SET secret_version = 2"),
+        ("app_worker", "UPDATE app.webhook_endpoints SET revision = 2"),
         ("app_worker", "UPDATE app.webhook_deliveries SET body = 'x'"),
         ("app_worker", "UPDATE app.webhook_deliveries SET endpoint_id = endpoint_id"),
     ],

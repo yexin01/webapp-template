@@ -92,6 +92,19 @@ class WebhookRepository(Protocol):
         ``attempted_at`` counts one more attempt."""
         ...
 
+    def lock(self, endpoint_id: UUID) -> None:
+        """Hold the endpoint until the transaction ends. Taken before any of its deliveries is written, which is the
+        order a deletion locks them in."""
+        ...
+
+    def silent(self, endpoint_id: UUID, url: str, until: datetime) -> None:
+        """The address did not answer: leave the endpoint alone until ``until``."""
+        ...
+
+    def heard(self, endpoint_id: UUID, url: str) -> None:
+        """The address answered: nothing waits for it any more."""
+        ...
+
     def arrived(self, endpoint_id: UUID, url: str) -> None:
         """A delivery arrived: the run of failures is over."""
         ...

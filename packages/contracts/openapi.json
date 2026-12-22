@@ -210,6 +210,7 @@
           "redirect",
           "status",
           "gone",
+          "paused",
           "endpoint_off",
           "sending_off"
         ],
@@ -1309,6 +1310,10 @@
             ],
             "title": "Previous Secret Valid Until"
           },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
           "secret_version": {
             "title": "Secret Version",
             "type": "integer"
@@ -1328,7 +1333,8 @@
           "secret_version",
           "previous_secret_valid_until",
           "organization_scoped",
-          "created_at"
+          "created_at",
+          "revision"
         ],
         "title": "WebhookEndpoint",
         "type": "object"
@@ -1337,28 +1343,57 @@
         "additionalProperties": false,
         "properties": {
           "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
           },
           "events": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Events",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
           },
           "url": {
-            "maxLength": 2048,
-            "minLength": 1,
-            "title": "Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           }
         },
-        "required": [
-          "url",
-          "events",
-          "enabled"
-        ],
         "title": "WebhookEndpointChange",
         "type": "object"
       },
@@ -4393,7 +4428,7 @@
         ]
       },
       "post": {
-        "description": "Replace an endpoint's address, events and whether it is on. Turning it on again starts anew.",
+        "description": "Change an endpoint's address, events or whether it is on. Turning it on again starts anew.",
         "operationId": "set_org_webhook_endpoint",
         "parameters": [
           {
@@ -4489,6 +4524,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {
@@ -5118,7 +5163,7 @@
     "/api/v1/orgs/{org_id}/webhook-endpoints/{endpoint_id}/test": {
       "post": {
         "description": "Send the event endpoint.test to an endpoint, whether or not it is on.",
-        "operationId": "create_org_webhook_test",
+        "operationId": "start_org_webhook_test",
         "parameters": [
           {
             "in": "path",
@@ -5145,7 +5190,7 @@
           }
         ],
         "responses": {
-          "201": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
@@ -5240,7 +5285,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Create Org Webhook Test",
+        "summary": "Start Org Webhook Test",
         "tags": [
           "webhook-endpoints"
         ]
@@ -6296,7 +6341,7 @@
         ]
       },
       "post": {
-        "description": "Replace an endpoint's address, events and whether it is on. Turning it on again starts anew.",
+        "description": "Change an endpoint's address, events or whether it is on. Turning it on again starts anew.",
         "operationId": "set_webhook_endpoint",
         "parameters": [
           {
@@ -6379,6 +6424,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {
@@ -6956,7 +7011,7 @@
     "/api/v1/webhook-endpoints/{endpoint_id}/test": {
       "post": {
         "description": "Send the event endpoint.test to an endpoint, whether or not it is on.",
-        "operationId": "create_webhook_test",
+        "operationId": "start_webhook_test",
         "parameters": [
           {
             "in": "path",
@@ -6970,7 +7025,7 @@
           }
         ],
         "responses": {
-          "201": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
@@ -7065,7 +7120,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Create Webhook Test",
+        "summary": "Start Webhook Test",
         "tags": [
           "webhook-endpoints"
         ]

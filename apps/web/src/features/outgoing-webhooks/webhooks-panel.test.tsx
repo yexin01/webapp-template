@@ -13,7 +13,7 @@ const api = vi.hoisted(() => ({
   deleteWebhookEndpoint: vi.fn(),
   openWebhookSecret: vi.fn(),
   startWebhookSecretRotation: vi.fn(),
-  createWebhookTest: vi.fn(),
+  startWebhookTest: vi.fn(),
   listWebhookDeliveries: vi.fn(),
   startWebhookRedelivery: vi.fn(),
 }));
@@ -42,6 +42,7 @@ function endpoint(over: Partial<Schemas["WebhookEndpoint"]> = {}): Schemas["Webh
     previous_secret_valid_until: null,
     created_at: "2026-12-01T10:00:00Z",
     organization_scoped: false,
+    revision: 1,
     ...over,
   };
 }
@@ -206,23 +207,16 @@ describe("adding an endpoint", () => {
 });
 
 describe("changing an endpoint", () => {
-  it("turns it off and on with its address and events kept", async () => {
+  it("turns it off and on, sending only the switch", async () => {
     api.setWebhookEndpoint.mockResolvedValueOnce(endpoint({ enabled: false, disabled_reason: "owner" }));
     await renderPanel();
     await userEvent.click(button(`Turn off ${URL_A}`));
-    expect(api.setWebhookEndpoint).toHaveBeenCalledWith(null, "e1", {
-      url: URL_A,
-      events: ["project.created"],
-      enabled: false,
-    });
+    // A page that is out of date must not send back an address that someone else has replaced.
+    expect(api.setWebhookEndpoint).toHaveBeenCalledWith(null, "e1", { enabled: false });
     expect(await screen.findByRole("button", { name: `Turn on ${URL_A}` })).toBeInTheDocument();
     api.setWebhookEndpoint.mockResolvedValueOnce(endpoint());
     await userEvent.click(button(`Turn on ${URL_A}`));
-    expect(api.setWebhookEndpoint).toHaveBeenLastCalledWith(null, "e1", {
-      url: URL_A,
-      events: ["project.created"],
-      enabled: true,
-    });
+    expect(api.setWebhookEndpoint).toHaveBeenLastCalledWith(null, "e1", { enabled: true });
     expect(await screen.findByRole("button", { name: `Turn off ${URL_A}` })).toBeInTheDocument();
   });
 
@@ -243,10 +237,62 @@ describe("changing an endpoint", () => {
     expect(api.setWebhookEndpoint).toHaveBeenCalledWith(null, "e1", {
       url: "https://example.com/v2",
       events: ["old.gone", "project.created"],
-      enabled: true,
+      revision: 1,
     });
     expect(await screen.findByRole("heading", { name: "https://example.com/v2" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    // The form is gone, with the button that had the focus.
+    await waitFor(() => expect(button("Edit https://example.com/v2")).toHaveFocus());
+  });
+
+  it("refuses to save over someone else's change, until the form is opened again", async () => {
+    api.listWebhookEndpoints.mockResolvedValue(listing([endpoint({ revision: 3 })]));
+    api.setWebhookEndpoint.mockRejectedValue(
+      new ApiError(409, "CONFLICT", "This endpoint was changed meanwhile. Load it again before saving.", "r"),
+    );
+    await renderPanel();
+    await userEvent.click(button(`Edit ${URL_A}`));
+    api.listWebhookEndpoints.mockResolvedValue(listing([endpoint({ revision: 4 })]));
+    await userEvent.click(button("Save"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Load it again before saving.");
+    await waitFor(() => expect(api.listWebhookEndpoints).toHaveBeenCalledTimes(2));
+    // The form still holds what it was opened with, and so the revision it was opened at.
+    await userEvent.click(button("Save"));
+    expect(api.setWebhookEndpoint).toHaveBeenLastCalledWith(
+      null,
+      "e1",
+      expect.objectContaining({ revision: 3 }),
+    );
+
+    await userEvent.click(button("Cancel"));
+    await waitFor(() => expect(button(`Edit ${URL_A}`)).toHaveFocus());
+    await userEvent.click(button(`Edit ${URL_A}`));
+    await userEvent.click(button("Save"));
+    expect(api.setWebhookEndpoint).toHaveBeenLastCalledWith(
+      null,
+      "e1",
+      expect.objectContaining({ revision: 4 }),
+    );
+  });
+
+  it("runs one action at a time, saving included", async () => {
+    let finish: (value: Schemas["WebhookEndpoint"]) => void = () => {};
+    const answer = () => new Promise<Schemas["WebhookEndpoint"]>((resolve) => (finish = resolve));
+    api.setWebhookEndpoint.mockImplementation(answer);
+    await renderPanel();
+    await userEvent.click(button(`Edit ${URL_A}`));
+    await userEvent.click(button("Save"));
+    for (const name of [`Turn off ${URL_A}`, `Delete ${URL_A}`, `Send test ${URL_A}`, "Cancel"]) {
+      expect(button(name)).toBeDisabled();
+    }
+    act(() => finish(endpoint()));
+
+    await waitFor(() => expect(button(`Turn off ${URL_A}`)).toBeEnabled());
+    await userEvent.click(button(`Edit ${URL_A}`));
+    await userEvent.click(button(`Turn off ${URL_A}`));
+    expect(button("Save")).toBeDisabled();
+    act(() => finish(endpoint({ enabled: false, disabled_reason: "owner" })));
+    await waitFor(() => expect(button("Save")).toBeEnabled());
   });
 
   it("deletes only after confirming, then moves focus to the heading", async () => {
@@ -328,6 +374,47 @@ describe("the secret", () => {
     expect(screen.getByText(/secret before this one also signs until/)).toBeInTheDocument();
   });
 
+  it("says what happens to the older secret that still signs when rotated again", async () => {
+    api.listWebhookEndpoints.mockResolvedValue(
+      listing([endpoint({ secret_version: 2, previous_secret_valid_until: "2026-12-23T10:00:00Z" })]),
+    );
+    vi.mocked(window.confirm).mockReturnValue(false);
+    await renderPanel();
+    await userEvent.click(button(`Rotate secret ${URL_A}`));
+    const question = vi.mocked(window.confirm).mock.calls[0]?.[0];
+    expect(question).toContain("24 hours");
+    expect(question).toContain(
+      `The one before the current secret, which would sign until ${new Date("2026-12-23T10:00:00Z").toLocaleString()}, stops signing at once`,
+    );
+    expect(api.startWebhookSecretRotation).not.toHaveBeenCalled();
+  });
+
+  it("is hidden when the tab is hidden", async () => {
+    api.openWebhookSecret.mockResolvedValue({
+      secret: SECRET,
+      version: 1,
+      previous_secret_valid_until: null,
+    });
+    await renderPanel();
+    await userEvent.click(button(`Show secret ${URL_A}`));
+    await screen.findByDisplayValue(SECRET);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(screen.queryByDisplayValue(SECRET)).toBeNull();
+    visibility.mockRestore();
+  });
+
+  it("is not shown when its answer arrives after the page was left", async () => {
+    let answer: (value: Schemas["WebhookSecret"]) => void = () => {};
+    api.openWebhookSecret.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await renderPanel();
+    await userEvent.click(button(`Show secret ${URL_A}`));
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    await act(async () => answer({ secret: SECRET, version: 1, previous_secret_valid_until: null }));
+    expect(screen.queryByDisplayValue(SECRET)).toBeNull();
+    expect(button(`Show secret ${URL_A}`)).toBeEnabled();
+  });
+
   it("is not rotated twice by two people: the second is told, and sees what is there now", async () => {
     api.startWebhookSecretRotation.mockRejectedValue(
       new ApiError(409, "CONFLICT", "The secret was rotated meanwhile.", "req1"),
@@ -368,6 +455,59 @@ describe("deliveries", () => {
     expect(rows[3]).toHaveTextContent("Not sent (mock mode)");
   });
 
+  it("say when nothing was sent because the endpoint did not answer a moment ago", async () => {
+    const paused = { response_status: null, failure: "paused" as const, attempts: 0 };
+    api.listWebhookDeliveries.mockResolvedValue(
+      page([delivery({ ...paused, status: "pending" }), delivery({ ...paused, id: "d2", status: "failed" })]),
+    );
+    await renderPanel();
+    await userEvent.click(button(`Deliveries ${URL_A}`));
+    const [waiting, given_up] = within(
+      await screen.findByRole("list", { name: `Deliveries to ${URL_A}` }),
+    ).getAllByRole("listitem");
+    expect(waiting).toHaveTextContent("Will be tried again");
+    expect(waiting).toHaveTextContent("The endpoint did not answer a moment ago. It is tried again later.");
+    expect(given_up).toHaveTextContent("The endpoint did not answer, and no attempt is left.");
+  });
+
+  const firstOfTwo = { ...page([delivery()]), next_cursor: "c1" };
+  const second = () => page([delivery({ id: "d2", event: "endpoint.test" })]);
+
+  it("say when more of them could not be loaded, and load them on Try again", async () => {
+    api.listWebhookDeliveries
+      .mockResolvedValueOnce(firstOfTwo)
+      .mockRejectedValueOnce(ApiError.network())
+      .mockResolvedValueOnce(second());
+    await renderPanel();
+    await userEvent.click(button(`Deliveries ${URL_A}`));
+    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    const alert = await screen.findByRole("alert");
+    await waitFor(() => expect(button("Load more")).toHaveFocus());
+
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("endpoint.test")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(api.listWebhookDeliveries).toHaveBeenLastCalledWith(null, "e1", "c1", expect.anything());
+    // No page is left, and Load more is gone: the focus is on what it brought.
+    await waitFor(() => expect(screen.getByText("endpoint.test").closest("li")).toHaveFocus());
+  });
+
+  it("start over when the server refuses where more of them begin", async () => {
+    api.listWebhookDeliveries
+      .mockResolvedValueOnce(firstOfTwo)
+      .mockRejectedValueOnce(new ApiError(400, "INVALID_REQUEST", "That cursor is not valid.", "r"))
+      .mockResolvedValueOnce(page([delivery()]));
+    await renderPanel();
+    await userEvent.click(button(`Deliveries ${URL_A}`));
+    await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    await userEvent.click(
+      within(await screen.findByRole("alert")).getByRole("button", { name: "Try again" }),
+    );
+    await waitFor(() => expect(api.listWebhookDeliveries).toHaveBeenCalledTimes(3));
+    expect(api.listWebhookDeliveries).toHaveBeenLastCalledWith(null, "e1", null, expect.anything());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("can be sent again, and the list shows what happened", async () => {
     api.startWebhookRedelivery.mockResolvedValue(delivery({ status: "pending", attempts: 0 }));
     await renderPanel();
@@ -379,12 +519,12 @@ describe("deliveries", () => {
   });
 
   it("show the test just sent", async () => {
-    api.createWebhookTest.mockResolvedValue(delivery({ event: "endpoint.test", status: "pending" }));
+    api.startWebhookTest.mockResolvedValue(delivery({ event: "endpoint.test", status: "pending" }));
     await renderPanel();
     await userEvent.click(button(`Deliveries ${URL_A}`));
     await screen.findByRole("list", { name: `Deliveries to ${URL_A}` });
     await userEvent.click(button(`Send test ${URL_A}`));
-    expect(api.createWebhookTest).toHaveBeenCalledWith(null, "e1");
+    expect(api.startWebhookTest).toHaveBeenCalledWith(null, "e1");
     await waitFor(() => expect(api.listWebhookDeliveries).toHaveBeenCalledTimes(2));
     expect(announced()).toHaveTextContent("Test event queued");
   });

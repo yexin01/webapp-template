@@ -365,7 +365,7 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
               body: { version },
             }),
       ),
-    createWebhookTest: (orgId: string | null, id: string) =>
+    startWebhookTest: (orgId: string | null, id: string) =>
       send(
         orgId
           ? client.POST("/api/v1/orgs/{org_id}/webhook-endpoints/{endpoint_id}/test", {

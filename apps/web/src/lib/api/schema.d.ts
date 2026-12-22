@@ -504,7 +504,7 @@ export interface paths {
         put?: never;
         /**
          * Set Org Webhook Endpoint
-         * @description Replace an endpoint's address, events and whether it is on. Turning it on again starts anew.
+         * @description Change an endpoint's address, events or whether it is on. Turning it on again starts anew.
          */
         post: operations["set_org_webhook_endpoint"];
         /**
@@ -607,10 +607,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Create Org Webhook Test
+         * Start Org Webhook Test
          * @description Send the event endpoint.test to an endpoint, whether or not it is on.
          */
-        post: operations["create_org_webhook_test"];
+        post: operations["start_org_webhook_test"];
         delete?: never;
         options?: never;
         head?: never;
@@ -776,7 +776,7 @@ export interface paths {
         put?: never;
         /**
          * Set Webhook Endpoint
-         * @description Replace an endpoint's address, events and whether it is on. Turning it on again starts anew.
+         * @description Change an endpoint's address, events or whether it is on. Turning it on again starts anew.
          */
         post: operations["set_webhook_endpoint"];
         /**
@@ -879,10 +879,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Create Webhook Test
+         * Start Webhook Test
          * @description Send the event endpoint.test to an endpoint, whether or not it is on.
          */
-        post: operations["create_webhook_test"];
+        post: operations["start_webhook_test"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1004,7 +1004,7 @@ export interface components {
          * @description Why an attempt failed, in words that say nothing of what the address holds (HOOK-05).
          * @enum {string}
          */
-        Failure: "timeout" | "unreachable" | "certificate" | "redirect" | "status" | "gone" | "endpoint_off" | "sending_off";
+        Failure: "timeout" | "unreachable" | "certificate" | "redirect" | "status" | "gone" | "paused" | "endpoint_off" | "sending_off";
         /** FieldError */
         FieldError: {
             /** Loc */
@@ -1417,6 +1417,8 @@ export interface components {
             organization_scoped: boolean;
             /** Previous Secret Valid Until */
             previous_secret_valid_until: string | null;
+            /** Revision */
+            revision: number;
             /** Secret Version */
             secret_version: number;
             /** Url */
@@ -1425,11 +1427,13 @@ export interface components {
         /** WebhookEndpointChange */
         WebhookEndpointChange: {
             /** Enabled */
-            enabled: boolean;
+            enabled?: boolean | null;
             /** Events */
-            events: string[];
+            events?: string[] | null;
+            /** Revision */
+            revision?: number | null;
             /** Url */
-            url: string;
+            url?: string | null;
         };
         /** WebhookEndpointCreate */
         WebhookEndpointCreate: {
@@ -3415,6 +3419,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -3869,7 +3882,7 @@ export interface operations {
             };
         };
     };
-    create_org_webhook_test: {
+    start_org_webhook_test: {
         parameters: {
             query?: never;
             header?: never;
@@ -3883,7 +3896,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4644,6 +4657,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -5088,7 +5110,7 @@ export interface operations {
             };
         };
     };
-    create_webhook_test: {
+    start_webhook_test: {
         parameters: {
             query?: never;
             header?: never;
@@ -5100,7 +5122,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            201: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

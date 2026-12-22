@@ -22,7 +22,6 @@ from app.kernel.pagination import PageCursor
 from app.kernel.public_events import EventOwner
 from app.kernel.tenancy import TenantContext
 from app.modules.outgoing_webhooks.domain import (
-    DELIVERY_TIMEOUT_SECONDS,
     Delivery,
     DeliveryStatus,
     DisabledReason,
@@ -32,7 +31,10 @@ from app.modules.outgoing_webhooks.domain import (
     Sent,
 )
 
-_ENDPOINT = "id, org_id, url, events, disabled_reason, disabled_at, secret_version, previous_secret_until, created_at"
+_ENDPOINT = (
+    "id, org_id, url, events, disabled_reason, disabled_at, secret_version, previous_secret_until, created_at, "
+    "revision, paused_until"
+)
 _DELIVERY = (
     "id, endpoint_id, event_name, status, attempts, response_status, failure, duration_ms, created_at, "
     "last_attempt_at, redeliveries"
@@ -51,6 +53,8 @@ def _endpoint(row: Mapping[str, Any]) -> Endpoint:
         secret_version=row["secret_version"],
         previous_secret_until=row["previous_secret_until"],
         created_at=row["created_at"],
+        revision=row["revision"],
+        paused_until=row["paused_until"],
     )
 
 
@@ -75,7 +79,7 @@ class PublicHttpSender:
     """The one way an outgoing webhook leaves: ``PublicHttp``, which connects to public addresses only, checked at
     every attempt. Only the status of an answer comes back, or in one word why there was none (HOOK-05)."""
 
-    def __init__(self, http: PublicHttp, *, deadline_seconds: float = DELIVERY_TIMEOUT_SECONDS) -> None:
+    def __init__(self, http: PublicHttp, *, deadline_seconds: float) -> None:
         self._http = http
         self._deadline = deadline_seconds
 
@@ -145,8 +149,10 @@ class PgWebhookRepository:
         sql = f"""
             UPDATE app.webhook_endpoints SET url = %(url)s, events = %(events)s, disabled_reason = %(reason)s,
               disabled_at = %(disabled_at)s,
+              revision = revision + CASE WHEN url = %(url)s AND events = %(events)s::text[] THEN 0 ELSE 1 END,
               consecutive_failures = CASE WHEN %(forget)s THEN 0 ELSE consecutive_failures END,
-              failing_since = CASE WHEN %(forget)s THEN NULL ELSE failing_since END
+              failing_since = CASE WHEN %(forget)s THEN NULL ELSE failing_since END,
+              paused_until = CASE WHEN %(forget)s THEN NULL ELSE paused_until END
             WHERE id = %(id)s RETURNING {_ENDPOINT}
         """  # noqa: S608 - the column list is a constant
         params = {
@@ -261,6 +267,21 @@ class PgWebhookRepository:
         with self._conn.cursor() as cur:
             cur.execute(sql, params)
             return cur.rowcount == 1
+
+    def lock(self, endpoint_id: UUID) -> None:
+        # NO KEY UPDATE is what a write of these columns takes, and lets a delivery be added to the endpoint meanwhile.
+        self._conn.execute("SELECT 1 FROM app.webhook_endpoints WHERE id = %s FOR NO KEY UPDATE", (endpoint_id,))
+
+    def silent(self, endpoint_id: UUID, url: str, until: datetime) -> None:
+        sql = "UPDATE app.webhook_endpoints SET paused_until = %s WHERE id = %s AND url = %s"
+        self._changed(sql, (until, endpoint_id, url))
+
+    def heard(self, endpoint_id: UUID, url: str) -> None:
+        sql = """
+            UPDATE app.webhook_endpoints SET paused_until = NULL
+            WHERE id = %s AND url = %s AND paused_until IS NOT NULL
+        """
+        self._changed(sql, (endpoint_id, url))
 
     def arrived(self, endpoint_id: UUID, url: str) -> None:
         sql = """

@@ -25,6 +25,7 @@ export function EndpointForm({
   pendingLabel,
   submit,
   onCancel,
+  disabled = false,
 }: {
   offered: Schemas["OfferedEvent"][];
   /** What the endpoint has now; absent for a new one, whose form empties after it is added. */
@@ -33,6 +34,8 @@ export function EndpointForm({
   pendingLabel: string;
   submit: (url: string, events: string[]) => Promise<void>;
   onCancel?: () => void;
+  /** While something else is being done to the same endpoint. */
+  disabled?: boolean;
 }) {
   const errorId = useId();
   const [url, setUrl] = useState(initial?.url ?? "");
@@ -117,11 +120,11 @@ export function EndpointForm({
       <FormError message={errors.form} />
       {failure !== undefined && <ErrorState error={failure} />}
       <div className="button-row">
-        <button type="submit" className="button button-primary" disabled={save.pending}>
+        <button type="submit" className="button button-primary" disabled={save.pending || disabled}>
           {save.pending ? pendingLabel : label}
         </button>
         {onCancel && (
-          <button type="button" className="button" onClick={onCancel} disabled={save.pending}>
+          <button type="button" className="button" onClick={onCancel} disabled={save.pending || disabled}>
             Cancel
           </button>
         )}

@@ -27,6 +27,10 @@ CREATE TABLE app.webhook_endpoints (
   secret_version        bigint  NOT NULL DEFAULT 1 CHECK (secret_version >= 1),
   -- Until then the secret before the current one signs too.
   previous_secret_until timestamptz,
+  -- One more at each change of the address or the events: a form filled before it cannot save over it.
+  revision              bigint  NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  -- Set when an attempt ends without an answer: until then the server sends it nothing of its own accord.
+  paused_until          timestamptz,
   created_at            timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT webhook_endpoints_single_tenant CHECK ((org_id IS NULL) <> (owner_user_id IS NULL)),
   CONSTRAINT webhook_endpoints_disabled CHECK ((disabled_reason IS NULL) = (disabled_at IS NULL)),
@@ -60,7 +64,7 @@ CREATE TABLE app.webhook_deliveries (
   -- Of the last attempt. Of an endpoint's answer only the status is kept (HOOK-05).
   response_status bigint  CHECK (response_status BETWEEN 100 AND 999),
   failure         text CHECK (
-                    failure IN ('timeout', 'unreachable', 'certificate', 'redirect', 'status', 'gone',
+                    failure IN ('timeout', 'unreachable', 'certificate', 'redirect', 'status', 'gone', 'paused',
                                 'endpoint_off', 'sending_off')
                   ),
   duration_ms     bigint  CHECK (duration_ms >= 0),
@@ -98,7 +102,7 @@ CREATE TRIGGER webhook_deliveries_owner BEFORE INSERT ON app.webhook_deliveries
 GRANT SELECT, INSERT, DELETE ON app.webhook_endpoints TO app_api;
 -- The owner and the creator are not among them: an endpoint cannot be moved to another tenant.
 GRANT UPDATE (url, events, disabled_reason, disabled_at, consecutive_failures, failing_since, secret_version,
-              previous_secret_until) ON app.webhook_endpoints TO app_api;
+              previous_secret_until, revision, paused_until) ON app.webhook_endpoints TO app_api;
 CREATE POLICY webhook_endpoints_api_select ON app.webhook_endpoints FOR SELECT TO app_api
   USING (
     CASE WHEN (SELECT app.ctx_org_id()) IS NULL
@@ -189,7 +193,8 @@ CREATE POLICY webhook_deliveries_api_update ON app.webhook_deliveries FOR UPDATE
 -- ---------------------------------------------------------------------------
 
 GRANT SELECT, DELETE ON app.webhook_endpoints TO app_worker;
-GRANT UPDATE (disabled_reason, disabled_at, consecutive_failures, failing_since) ON app.webhook_endpoints TO app_worker;
+GRANT UPDATE (disabled_reason, disabled_at, consecutive_failures, failing_since, paused_until)
+  ON app.webhook_endpoints TO app_worker;
 CREATE POLICY webhook_endpoints_worker_select ON app.webhook_endpoints FOR SELECT TO app_worker USING (true);
 CREATE POLICY webhook_endpoints_worker_update ON app.webhook_endpoints FOR UPDATE TO app_worker
   USING (true) WITH CHECK (true);

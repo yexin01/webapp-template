@@ -12,18 +12,22 @@ import hashlib
 import hmac
 import json
 import logging
+import threading
+import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from app.kernel.infrastructure.public_http import PublicHttp
 from app.kernel.tenancy import Role, VerifiedIdentity
 from app.modules.identity.api import UserDeleted
 from app.modules.identity.domain import ExternalMembership
+from app.modules.outgoing_webhooks import module as webhooks_module
 from tests.conftest import Harness, superuser_query
 from tests.public_web import Authority, Names, Seen, client, reply, web_server
 
@@ -46,8 +50,12 @@ class Receiver:
     names: Names
     statuses: list[int] = field(default_factory=list)
     requests: list[Seen] = field(default_factory=list)
+    # What answers a request for /hang instead, for a test whose endpoint never answers.
+    hang: Callable[[Seen], bytes] | None = None
 
     def __call__(self, seen: Seen) -> bytes:
+        if seen.target == "/hang" and self.hang is not None:
+            return self.hang(seen)
         self.requests.append(seen)
         return reply(self.statuses.pop(0) if self.statuses else 200)
 
@@ -141,6 +149,7 @@ def test_an_endpoint_is_registered_listed_changed_and_deleted(harness: Harness, 
         "previous_secret_valid_until": None,
         "organization_scoped": False,
         "created_at": "2026-06-01T12:00:00Z",
+        "revision": 1,
     }
     listed = harness.client.get(PERSONAL, headers=alice).json()
     assert listed["items"] == [created]
@@ -202,7 +211,7 @@ def test_every_operation_works_in_each_context(harness: Harness, receiver: Recei
     assert harness.client.post(f"{one}/secret", headers=alice).status_code == 200
     assert harness.client.post(f"{one}/rotate-secret", json={"version": 1}, headers=alice).status_code == 200
     test = harness.client.post(f"{one}/test", headers=alice)
-    assert test.status_code == 201
+    assert test.status_code == 200
     again_path = f"{one}/deliveries/{test.json()['id']}/redeliver"
     assert harness.client.post(again_path, headers=alice).status_code == 200
     assert len(deliveries(harness, alice, endpoint, path=path)) == 1
@@ -530,7 +539,7 @@ def test_a_test_event_is_sent_even_to_an_endpoint_that_is_off(harness: Harness, 
     harness.client.post(f"{PERSONAL}/{endpoint}", json=off, headers=alice)
     response = harness.client.post(f"{PERSONAL}/{endpoint}/test", headers=alice)
     assert (response.status_code, response.json()["event"], response.json()["status"]) == (
-        201,
+        200,
         "endpoint.test",
         "pending",
     )
@@ -648,6 +657,271 @@ def test_tests_and_redeliveries_that_fail_are_not_held_against_the_endpoint(
     assert enabled(h, alice) == (True, None)
 
 
+# ------------------------------------------------------------------------------------- what a change says it changes
+
+
+def test_only_what_a_change_gives_is_changed(harness: Harness, receiver: Receiver) -> None:
+    """A "Turn off" from a page that is out of date must not bring back an address that someone else replaced."""
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    one = f"{PERSONAL}/{endpoint}"
+    moved = harness.client.post(one, json={"url": f"{receiver.url}?v=2"}, headers=alice).json()
+    assert (moved["url"], moved["events"], moved["enabled"], moved["revision"]) == (
+        f"{receiver.url}?v=2",
+        [CREATED],
+        True,
+        2,
+    )
+    off = harness.client.post(one, json={"enabled": False}, headers=alice).json()
+    assert (off["url"], off["disabled_reason"], off["revision"]) == (f"{receiver.url}?v=2", "owner", 2)
+    on = harness.client.post(one, json={"enabled": True}, headers=alice).json()
+    assert (on["enabled"], on["revision"]) == (True, 2)
+
+
+def test_a_save_after_someone_elses_change_is_refused(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url, path=IN_ACME)["id"]
+    one = f"{IN_ACME}/{endpoint}"
+    theirs = {"url": f"{receiver.url}?theirs", "events": [CREATED], "revision": 1}
+    assert harness.client.post(one, json=theirs, headers=alice).status_code == 200
+
+    mine = {"url": f"{receiver.url}?mine", "events": [CREATED], "revision": 1}
+    refused = harness.client.post(one, json=mine, headers=alice)
+    assert (refused.status_code, refused.json()["code"]) == (409, "CONFLICT")
+    assert refused.json()["detail"] == "This endpoint was changed meanwhile. Load it again before saving."
+    [shown] = harness.client.get(IN_ACME, headers=alice).json()["items"]
+    assert (shown["url"], shown["revision"]) == (theirs["url"], 2)
+    assert harness.client.post(one, json={**mine, "revision": 2}, headers=alice).status_code == 200
+
+
+def test_a_save_does_not_turn_on_what_the_server_turned_off(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    receiver.statuses = [410]
+    make_project(harness, alice)
+    saved = {"url": f"{receiver.url}?v=2", "events": [CREATED], "revision": 1}
+    changed = harness.client.post(f"{PERSONAL}/{endpoint}", json=saved, headers=alice).json()
+    assert (changed["enabled"], changed["disabled_reason"], changed["revision"]) == (False, "gone", 2)
+
+
+# ----------------------------------------------------------------------------- an endpoint that does not answer
+
+
+def silent(receiver: Receiver) -> None:
+    """The receiver's name now leads to an address no request is made to: an attempt ends without an answer, at once."""
+    receiver.names.point("hooks.test", "10.0.0.9")
+
+
+def answering(receiver: Receiver) -> None:
+    receiver.names.point("hooks.test", "127.0.0.1")
+
+
+def states(harness: Harness, headers: dict[str, str], endpoint: str) -> list[tuple[str, str | None, int]]:
+    """Each delivery as (status, failure, attempts made), the oldest first."""
+    shown = deliveries(harness, headers, endpoint)
+    return [(d["status"], d["failure"], d["attempts"]) for d in reversed(shown)]
+
+
+def test_an_endpoint_that_does_not_answer_is_left_alone_for_five_minutes(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    silent(receiver)
+    make_project(harness, alice, "one")
+    answering(receiver)
+
+    harness.clock.advance(minutes=4, seconds=59)
+    make_project(harness, alice, "two")
+    assert receiver.requests == []  # neither the second event nor the first one's retry, which is due
+    assert states(harness, alice, endpoint) == [("pending", "unreachable", 1), ("pending", "paused", 0)]
+
+    harness.clock.advance(seconds=1)
+    make_project(harness, alice, "three")
+    drain(harness)
+    assert len(receiver.requests) == 3
+    assert [status for status, _, _ in states(harness, alice, endpoint)] == ["delivered"] * 3
+
+
+def test_any_answer_ends_the_pause_and_a_test_goes_out_during_it(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    silent(receiver)
+    make_project(harness, alice, "one")
+    answering(receiver)
+
+    receiver.statuses = [500]  # an answer all the same
+    assert harness.client.post(f"{PERSONAL}/{endpoint}/test", headers=alice).status_code == 200
+    assert len(receiver.requests) == 1
+    make_project(harness, alice, "two")
+    assert len(receiver.requests) == 2
+
+
+def test_a_retry_of_a_test_waits_as_any_delivery_does(harness: Harness, receiver: Receiver) -> None:
+    """A person's test or redelivery goes out once whatever the pause says. Its retries are the server's."""
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    silent(receiver)
+    assert harness.client.post(f"{PERSONAL}/{endpoint}/test", headers=alice).status_code == 200
+    answering(receiver)
+    drain(harness, seconds=30)
+    assert receiver.requests == []
+    assert states(harness, alice, endpoint) == [("pending", "paused", 1)]
+
+
+def test_a_redelivery_goes_out_during_a_pause(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    make_project(harness, alice, "one")
+    [delivered] = deliveries(harness, alice, endpoint)
+    silent(receiver)
+    make_project(harness, alice, "two")
+    answering(receiver)
+    again = f"{PERSONAL}/{endpoint}/deliveries/{delivered['id']}/redeliver"
+    assert harness.client.post(again, headers=alice).status_code == 200
+    assert len(receiver.requests) == 2
+
+
+@pytest.mark.parametrize(
+    "change", [{"url": "?v=2"}, {"enabled": False}], ids=["another address", "turned off and on again"]
+)
+def test_another_address_or_turning_on_again_ends_the_pause(
+    harness: Harness, receiver: Receiver, change: dict[str, Any]
+) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    one = f"{PERSONAL}/{endpoint}"
+    silent(receiver)
+    make_project(harness, alice, "one")
+    answering(receiver)
+
+    if "url" in change:
+        change = {"url": receiver.url + change["url"]}
+    assert harness.client.post(one, json=change, headers=alice).status_code == 200
+    if "enabled" in change:
+        assert harness.client.post(one, json={"enabled": True}, headers=alice).status_code == 200
+    make_project(harness, alice, "two")
+    assert len(receiver.requests) == 1
+
+
+def test_a_delivery_whose_last_attempt_falls_in_a_pause_is_given_up_and_counted(
+    one_attempt: Harness, receiver: Receiver
+) -> None:
+    h = one_attempt
+    alice = h.login("user_alice")
+    endpoint = register(h, alice, receiver.url)["id"]
+    silent(receiver)
+    make_project(h, alice, "one")
+    answering(receiver)
+    h.clock.advance(seconds=1)  # so that the two are listed in this order
+    make_project(h, alice, "two")
+    assert states(h, alice, endpoint) == [("failed", "unreachable", 1), ("failed", "paused", 0)]
+    assert superuser_query(h.database_url, "SELECT consecutive_failures FROM app.webhook_endpoints") == [(2,)]
+    assert superuser_query(h.database_url, "SELECT count(*) FROM app.outbox WHERE status = 'dead'") == [(0,)]
+
+
+def test_a_hanging_endpoint_does_not_hold_up_another_owners_event(
+    make_harness: Make, receiver: Receiver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Alice's endpoint takes the request and never answers. Carol's event, raised meanwhile, is sent meanwhile; and
+    once Alice's attempt has ended without an answer, her next events are not sent to it at all."""
+    monkeypatch.setattr(webhooks_module, "DELIVERY_TIMEOUT_SECONDS", 3.0)
+    reached, release = threading.Event(), threading.Event()
+    hung: list[str] = []
+
+    def hang(seen: Seen) -> bytes:
+        hung.append(seen.target)
+        reached.set()
+        release.wait(timeout=30)
+        return reply(200)
+
+    receiver.hang = hang
+    harness = make_harness(SANDBOX, outgoing_webhook_http=receiver.http)
+    alice, carol = harness.login("user_alice"), harness.login("user_carol")
+    hanging = register(harness, alice, receiver.url.replace("/in", "/hang"))["id"]
+    carols = register(harness, carol, receiver.url)["id"]
+    first = threading.Thread(target=make_project, args=(harness, alice, "one"))
+    try:
+        first.start()
+        assert reached.wait(timeout=10)
+        make_project(harness, carol, "carol's")
+        assert first.is_alive()  # Alice's attempt is still waiting
+        assert [d["status"] for d in deliveries(harness, carol, carols)] == ["delivered"]
+        first.join(timeout=30)
+        for name in ("two", "three"):  # a second apart, so that they are listed in this order
+            harness.clock.advance(seconds=1)
+            make_project(harness, alice, name)
+        drain(harness, seconds=60)  # the retries of all three, within the pause
+    finally:
+        release.set()
+        first.join(timeout=30)
+
+    assert hung == ["/hang"]  # asked once
+    assert states(harness, alice, hanging) == [
+        ("pending", "paused", 1),
+        ("pending", "paused", 0),
+        ("pending", "paused", 0),
+    ]
+
+
+def test_sending_by_hand_is_limited_to_ten_a_minute_a_person(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    shared = register(harness, alice, receiver.url, path=IN_ACME)["id"]
+    carol = harness.login("user_carol")
+    carols = register(harness, carol, receiver.url)["id"]
+    test = f"{PERSONAL}/{endpoint}/test"
+
+    make_project(harness, alice)
+    [delivery] = deliveries(harness, alice, endpoint)
+    again = f"{PERSONAL}/{endpoint}/deliveries/{delivery['id']}/redeliver"
+    for path in [test] * 4 + [again] * 4 + [f"{IN_ACME}/{shared}/test"] * 2:  # one count over all of them
+        assert harness.client.post(path, headers=alice).status_code == 200, path
+    for path in [test, again, f"{IN_ACME}/{shared}/test"]:
+        refused = harness.client.post(path, headers=alice)
+        assert (refused.status_code, refused.json()["code"]) == (429, "RATE_LIMITED"), path
+        assert int(refused.headers["retry-after"]) > 0
+    assert len(receiver.requests) == 11  # the project's event and the ten
+    assert harness.client.post(f"{PERSONAL}/{carols}/test", headers=carol).status_code == 200
+
+    harness.clock.advance(seconds=60)
+    assert harness.client.post(test, headers=alice).status_code == 200
+
+
+def test_a_delete_while_an_attempt_is_recorded_deadlocks_nobody(
+    harness: Harness, receiver: Receiver, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A delete locks the endpoint and then its deliveries. What records an attempt must lock them in that order."""
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    receiver.statuses = [500, 410]  # 410 writes to the endpoint too
+    make_project(harness, alice)
+    [delivery] = deliveries(harness, alice, endpoint)
+    retry = threading.Thread(target=drain, args=(harness,), kwargs={"seconds": 30})
+    with psycopg.connect(harness.database_url) as deleting:
+        deleting.execute("SELECT 1 FROM app.webhook_endpoints WHERE id = %s FOR UPDATE", (endpoint,))
+        retry.start()
+        wait_for_a_lock(harness.database_url)
+        deleting.execute("SELECT 1 FROM app.webhook_deliveries WHERE id = %s FOR UPDATE NOWAIT", (delivery["id"],))
+        deleting.execute("DELETE FROM app.webhook_endpoints WHERE id = %s", (endpoint,))
+        deleting.commit()
+    retry.join(timeout=30)
+    assert not retry.is_alive()
+    assert len(receiver.requests) == 2
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.outbox WHERE status <> 'processed'") == [
+        (0,)
+    ]
+
+
+def wait_for_a_lock(database_url: str) -> None:
+    """Until a session of this database waits for another's lock."""
+    waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    for _ in range(500):
+        if superuser_query(database_url, waiting) != [(0,)]:
+            return
+        time.sleep(0.02)
+    raise AssertionError("nothing waited for a lock")
+
+
 # ---------------------------------------------------------------------------------------------------------- secrets
 
 
@@ -728,7 +1002,7 @@ def test_mock_mode_records_deliveries_and_sends_nothing(make_harness: Make, rece
     assert (delivery["status"], delivery["attempts"], receiver.requests) == ("mocked", 1, [])
     assert h.client.get(PERSONAL, headers=alice).json()["sending"] == "mock"
     assert secret_of(h, alice, endpoint).startswith("whsec_")
-    assert h.client.post(f"{PERSONAL}/{endpoint}/test", headers=alice).status_code == 201
+    assert h.client.post(f"{PERSONAL}/{endpoint}/test", headers=alice).status_code == 200
     assert receiver.requests == []
 
 

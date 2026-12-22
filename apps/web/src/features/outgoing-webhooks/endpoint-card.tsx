@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useId, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { ErrorState } from "@/ui/state-views";
 import { useAction } from "@/ui/use-action";
+import { useFocusAfterRender } from "@/ui/use-focus-after-render";
 
 import { Deliveries } from "./deliveries";
 import { EndpointForm } from "./endpoint-form";
@@ -45,49 +46,62 @@ export function EndpointCard({
 }) {
   const api = useApi();
   const id = useId();
-  const [editing, setEditing] = useState(false);
+  // Null while the form is closed; otherwise the revision it was filled from, which saving gives back.
+  const [editing, setEditing] = useState<number | null>(null);
   const [showingDeliveries, setShowingDeliveries] = useState(false);
   const [sent, setSent] = useState(0);
   const [secret, setSecret] = useState<string | null>(null);
   const [failure, setFailure] = useState<unknown>(undefined);
   const act = useAction((run: () => Promise<void>) => run());
+  const focusAfterRender = useFocusAfterRender();
+  const editButton = useRef<HTMLButtonElement>(null);
+  // How many times the page was left or hidden: an answer asked for before one of them is not shown after it.
+  const left = useRef(0);
 
-  // The secret is shown only while the page is: a page kept for the back button (bfcache) keeps its state, and so
-  // does one that React hides without unmounting.
+  // The secret is shown only while the page is: a tab that is hidden may stay open for days, a page kept for the back
+  // button (bfcache) keeps its state, and so does one that React hides without unmounting.
   useEffect(() => {
-    const hide = () => setSecret(null);
+    const hide = () => {
+      left.current += 1;
+      setSecret(null);
+    };
+    const hideWithTab = () => {
+      if (document.visibilityState === "hidden") hide();
+    };
     window.addEventListener("pagehide", hide);
+    document.addEventListener("visibilitychange", hideWithTab);
     return () => {
       window.removeEventListener("pagehide", hide);
+      document.removeEventListener("visibilitychange", hideWithTab);
       hide();
     };
   }, []);
+
+  /** Changed or deleted elsewhere: show what is there now. */
+  async function catchUp(error: unknown) {
+    if (error instanceof ApiError && (error.code === "CONFLICT" || error.code === "NOT_FOUND"))
+      await refresh();
+  }
 
   async function run(action: () => Promise<void>) {
     setFailure(undefined);
     const result = await act.run(action);
     if (result === undefined || result.ok) return;
-    const { error } = result;
-    setFailure(error);
-    // Changed or deleted elsewhere: show what is there now.
-    if (error instanceof ApiError && (error.code === "CONFLICT" || error.code === "NOT_FOUND"))
-      await refresh();
+    setFailure(result.error);
+    await catchUp(result.error);
   }
 
   const toggle = () =>
     run(async () => {
-      const changed = await api.setWebhookEndpoint(orgId, endpoint.id, {
-        url: endpoint.url,
-        events: endpoint.events,
-        enabled: !endpoint.enabled,
-      });
+      // Only the switch: this page may be older than the address and the events the endpoint has by now.
+      const changed = await api.setWebhookEndpoint(orgId, endpoint.id, { enabled: !endpoint.enabled });
       onChange(changed);
       announce(`Turned ${changed.url} ${changed.enabled ? "on" : "off"}.`);
     });
 
   const sendTest = () =>
     run(async () => {
-      await api.createWebhookTest(orgId, endpoint.id);
+      await api.startWebhookTest(orgId, endpoint.id);
       setSent((count) => count + 1);
       announce(`Test event queued for ${endpoint.url}. Its result shows under Deliveries.`);
     });
@@ -95,10 +109,19 @@ export function EndpointCard({
   const toggleSecret = () =>
     secret !== null
       ? setSecret(null)
-      : void run(async () => setSecret((await api.openWebhookSecret(orgId, endpoint.id)).secret));
+      : void run(async () => {
+          const asked = left.current;
+          const answer = await api.openWebhookSecret(orgId, endpoint.id);
+          if (asked === left.current) setSecret(answer.secret);
+        });
 
   const rotate = () => {
-    const question = `Rotate the secret of ${endpoint.url}? For 24 hours requests are signed with both the old secret and the new one. Give your receiver the new one within that time.`;
+    const stillSigns = endpoint.previous_secret_valid_until;
+    // Only two secrets sign at a time. Rotating again is allowed: a secret that leaked must be replaceable at once.
+    const ends = stillSigns
+      ? ` The one before the current secret, which would sign until ${new Date(stillSigns).toLocaleString()}, stops signing at once.`
+      : "";
+    const question = `Rotate the secret of ${endpoint.url}? For 24 hours requests are signed with both the current secret and the new one. Give your receiver the new one within that time.${ends}`;
     if (!window.confirm(question)) return;
     void run(async () => {
       const rotated = await api.startWebhookSecretRotation(orgId, endpoint.id, endpoint.secret_version);
@@ -135,21 +158,33 @@ export function EndpointCard({
     }
   }
 
+  /** The form and the button that had the focus go: it moves to Edit, which opens the form. */
+  function closeForm(origin: Element | null) {
+    setEditing(null);
+    if (origin) focusAfterRender(() => editButton.current, origin);
+  }
+
+  /** Never `enabled`: a form left open must not turn on what the server or somebody else has turned off meanwhile. */
   async function save(url: string, events: string[]) {
-    const changed = await api.setWebhookEndpoint(orgId, endpoint.id, {
-      url,
-      events,
-      enabled: endpoint.enabled,
+    const origin = document.activeElement;
+    const revision = editing;
+    setFailure(undefined);
+    const result = await act.run(async () => {
+      const changed = await api.setWebhookEndpoint(orgId, endpoint.id, { url, events, revision });
+      onChange(changed);
+      announce(`Saved ${changed.url}.`);
     });
-    onChange(changed);
-    setEditing(false);
-    announce(`Saved ${changed.url}.`);
+    if (result === undefined) return;
+    if (result.ok) return closeForm(origin);
+    await catchUp(result.error);
+    throw result.error; // the form shows it, next to the field it is about
   }
 
   /** A button of this endpoint, named with its address: aria-labelledby, since error reports copy aria-label. */
   const button = (name: string, label: string, onClick: () => void, extra: object = {}) => (
     <button
       id={`${id}-${name}`}
+      ref={name === "edit" ? editButton : undefined}
       type="button"
       className="button button-small"
       aria-labelledby={`${id}-${name} ${id}-address`}
@@ -172,7 +207,9 @@ export function EndpointCard({
         Events: <code>{endpoint.events.join(", ")}</code>
       </p>
       <div className="button-row">
-        {button("edit", "Edit", () => setEditing((open) => !open), { "aria-expanded": editing })}
+        {button("edit", "Edit", () => setEditing((open) => (open === null ? endpoint.revision : null)), {
+          "aria-expanded": editing !== null,
+        })}
         {button("toggle", endpoint.enabled ? "Turn off" : "Turn on", () => void toggle())}
         {canSend && button("test", "Send test", () => void sendTest())}
         {button("deliveries", "Deliveries", () => setShowingDeliveries((open) => !open), {
@@ -195,7 +232,7 @@ export function EndpointCard({
           {button("copy", "Copy secret", () => void copy(secret))}
         </div>
       )}
-      {editing && (
+      {editing !== null && (
         <div className={styles.panel}>
           <EndpointForm
             offered={offered}
@@ -203,12 +240,14 @@ export function EndpointCard({
             label="Save"
             pendingLabel="Saving…"
             submit={save}
-            onCancel={() => setEditing(false)}
+            onCancel={() => closeForm(document.activeElement)}
+            disabled={act.pending}
           />
         </div>
       )}
       {showingDeliveries && (
-        <Deliveries orgId={orgId} endpoint={endpoint} version={sent} canSend={canSend} announce={announce} />
+        // A test just sent starts a new list, which reads again.
+        <Deliveries key={sent} orgId={orgId} endpoint={endpoint} canSend={canSend} announce={announce} />
       )}
     </li>
   );
