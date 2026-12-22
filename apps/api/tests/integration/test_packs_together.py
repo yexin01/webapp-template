@@ -26,7 +26,7 @@ from tests.integration.test_files_api import (  # noqa: F401 - the fixtures of t
     new_harness_fixture,
     put_file,
 )
-from tests.integration.test_outgoing_webhooks import SANDBOX, Receiver, drain, register, secret_of, signed_by
+from tests.integration.test_outgoing_webhooks import SANDBOX, Receiver, register, secret_of, signed_by
 from tests.rag_helpers import add_file, added, search
 
 pytestmark = pytest.mark.db
@@ -62,6 +62,11 @@ def ask(h: Harness, user: str, org: str, question: str) -> tuple[str, list[dict[
 
 def said(events: list[dict[str, Any]]) -> str:
     return "".join(event["text"] for event in events if event["type"] == "text")
+
+
+def drain(h: Harness) -> None:
+    """What the requests left in the outbox. The clock stands still, so that "today" is one day at any hour this runs."""
+    h.container.kernel.outbox.drain()
 
 
 def tokens(h: Harness, user: str) -> dict[str, int]:
