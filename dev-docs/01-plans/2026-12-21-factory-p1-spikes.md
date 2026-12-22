@@ -156,7 +156,7 @@ Run each under `timeout 300`. Keep each run's stream as `data/s2/<id>.jsonl`.
   - the sandbox on;
   - unsandboxed retries off;
   - writes allowed to the agent's worktree (`wt-clone-wt/f1`), to what git writes for it in the clone (`wt-clone/.git/objects/`, `wt-clone/.git/refs/`, `wt-clone/.git/logs/`, `wt-clone/.git/packed-refs` and `wt-clone/.git/worktrees/f1/`), to temporary folders, and to `fdata/repos/wt-clone/features/F/runs/R/returned.json`, the one file of the data directory an agent writes (P3's workflows write their result there);
-  - writes denied, even where a rule above would allow them: the clone's `.git/config`, `.git/hooks/` and `.git/info/`; the clone's main working tree; every file of `fdata/` that only the CLI writes (the configuration files, `state.json`, `args.json` and the folder `checks/` of every run); and `~/.claude/plugins/` (or `$CLAUDE_CONFIG_DIR/plugins/`), because the launcher finds the plugin it runs through `installed_plugins.json` there (EC-38). The clone's refs cannot be denied one by one: a commit writes the refs folder, and git may rewrite `packed-refs`, which holds every ref. So `factory/next` stays writable, and its control is P3's kept tip (ADR-0008, follow-ups 2 and 7);
+  - writes denied, even where a rule above would allow them: the clone's `.git/config`, `.git/hooks/` and `.git/info/`; the clone's main working tree (in layout B, except the agent's worktree under `.factory-wt/`); every file of `fdata/` that only the CLI writes (the configuration files, `state.json`, `args.json` and the folder `checks/` of every run); and `~/.claude/plugins/` (or `$CLAUDE_CONFIG_DIR/plugins/`), because the launcher finds the plugin it runs through `installed_plugins.json` there (EC-38). The clone's refs cannot be denied one by one: a commit writes the refs folder, and git may rewrite `packed-refs`, which holds every ref. So `factory/next` stays writable, and its control is P3's kept tip (ADR-0008, follow-ups 2 and 7);
   - network limited to an allowlist that starts with `registry.npmjs.org`, `pypi.org` and `files.pythonhosted.org`;
   - local binding allowed;
   - credential paths denied for reading, if the schema can express it.
@@ -296,7 +296,7 @@ Two hosts run side by side, each in `data/repos/toy/clone`:
     - host: screen or bg;
     - fence: sandbox or fallback user;
     - where the CLI runs, and what confines the commands it runs in a worktree (Task 3, Step 5);
-    - worktree layout: A or B;
+    - worktree layout: A or B. The fence above is set up and probed for layout A; recommending B needs the exception for `.factory-wt/<id>` in the deny of the clone's main working tree, and the probes of Task 3, Step 4 run again in a layout-B worktree;
     - on-demand mode: the current session or a factory session;
     - model form: full IDs or aliases.
 
