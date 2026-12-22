@@ -539,8 +539,8 @@ describe("adding a web page", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("SCRAPE_MODE=disabled");
   });
 });
-// pack:scrape:end
 
+// pack:scrape:end
 describe("deleting", () => {
   it("asks first, deletes, and says so", async () => {
     api.deleteKnowledgeDocument.mockResolvedValue(undefined);
