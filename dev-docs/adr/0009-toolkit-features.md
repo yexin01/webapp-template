@@ -71,6 +71,7 @@ Rules for reading this record:
 3. The defaults are in §15.3 of the specification. They are guesses that keep a mistake cheap, not measurements.
 4. Per-day limits use the shared rate limiter of the database; tokens have tables of their own, because they are also shown to the user.
 5. Slow work that the user need not wait for goes through the outbox (ARCH-15), one event per step: an upload is read, then indexed. Before, an event that a handler recorded, and one that found no free slot after its request, waited for `drain-outbox`, which runs once a day as shipped. Now the pass after a response goes on with what its handlers recorded, and then with events that others left untried for longer than a request waits for a slot, for at most 60 s in all. It leaves retries to the job, so an event that kills its worker cannot take down the instances that answer requests. The cost: a request that records an event can keep its instance busy after its response for up to a minute, and a failed step still waits for the job's next run, so an app that uses these features should run it every minute.
+6. A step that fails because another system is down (a provider, a customer's server) is retried like any failed one, but it is a warning and not an error of the application: the handler raises `RetryLaterError`. Otherwise every outage elsewhere would page the operator of this one.
 
 ## F7 — Language models
 
