@@ -30,8 +30,13 @@ MAX_TITLE_LENGTH = 300
 MAX_SNIPPET_LENGTH = 1_000
 # Longer than any address a page shows, and short enough that no answer is made large by one.
 MAX_URL_LENGTH = 2_048
-# What is read of a provider's title or snippet before it is cleaned, so that cleaning has a bounded cost.
-_MAX_TEXT_READ = 20_000
+# What may be sent as a query or a domain before it is normalized: far more than one can hold, and little enough
+# that normalizing it costs nothing.
+MAX_RAW_QUERY_LENGTH = 4_000
+MAX_RAW_DOMAIN_LENGTH = 300
+# What is read of a provider's title or snippet, as a multiple of what is kept of it (the markup is removed from it).
+_TEXT_READ_FACTOR = 4
+_MAX_DATE_LENGTH = 64
 
 
 class Freshness(StrEnum):
@@ -43,22 +48,54 @@ class Freshness(StrEnum):
     YEAR = "year"
 
 
+# -- What a reader cannot see --------------------------------------------------------------------------------------
+
+# The two joiners, which Persian and Indic words and emoji sequences need.
+_JOINERS = re.compile("[\u200c\u200d]+")
+
+
+def _is_invisible(c: str) -> bool:
+    """Whether ``c`` shows nothing, or changes how what is around it reads: a control, a surrogate or a format
+    character (the joiners apart), and the whole tag and supplementary variation selector blocks, which carry text a
+    person cannot see and a model reads."""
+    if "\U000e0000" <= c <= "\U000e01ef":
+        return True
+    return unicodedata.category(c) in ("Cc", "Cf", "Cs") and c not in "\u200c\u200d"
+
+
+def _visible(text: str) -> str:
+    """``text`` without what a reader cannot see. Whitespace stays, for the caller to collapse. A run of joiners is
+    one, and a joiner next to an ASCII character goes: no script needs it there, and it could carry a message."""
+    kept = "".join(c for c in text if c.isspace() or not _is_invisible(c))
+
+    def joiner(run: re.Match[str]) -> str:
+        before = kept[run.start() - 1] if run.start() else " "
+        after = kept[run.end()] if run.end() < len(kept) else " "
+        return "" if before.isascii() or after.isascii() else run[0][0]
+
+    return _JOINERS.sub(joiner, kept)
+
+
 def normalize_query(text: str) -> str:
-    """``text`` as it is searched: without control characters, composed (NFC), each run of whitespace one space."""
-    kept = "".join(c for c in text if c.isspace() or unicodedata.category(c) not in ("Cc", "Cs"))
-    return " ".join(unicodedata.normalize("NFC", kept).split())
+    """``text`` as it is searched: without control or invisible characters, composed (NFC), each run of whitespace
+    one space."""
+    return " ".join(unicodedata.normalize("NFC", _visible(text)).split())
 
 
 _DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _BAD_DOMAIN = "A domain is a host name such as example.com, without a scheme, a path or a port."
 
 
-def _ascii_host(host: str) -> str:
-    """``host`` in its ASCII (IDNA) form, so that one name has one spelling; as it is if it has none."""
+def canonical_host(host: str) -> str | None:
+    """The one spelling of a host name, by which filters, duplicates and results agree: its ASCII (IDNA) form, in
+    lower case, without a final dot. ``None`` for a name with an empty or impossible label (an IPv6 address has
+    none and is kept as it is)."""
     try:
-        return host.encode("idna").decode("ascii")
+        name = host.encode("idna").decode("ascii").lower()
     except UnicodeError:
-        return host
+        return None
+    name = name.removesuffix(".")
+    return name if ":" in name or all(name.split(".")) else None
 
 
 def _without_www(host: str) -> str:
@@ -70,12 +107,12 @@ def normalize_domain(text: str) -> str:
 
     A scheme, a path, a port, credentials or a wildcard is not a host name: refused, not guessed at.
     """
-    name = unicodedata.normalize("NFC", text).strip().lower().removesuffix(".")
-    try:
-        name = name.encode("idna").decode("ascii")
-    except UnicodeError:
-        raise InvalidRequestError(_BAD_DOMAIN) from None
-    name = _without_www(name)
+    if len(text) > MAX_RAW_DOMAIN_LENGTH:
+        raise InvalidRequestError(_BAD_DOMAIN)
+    canonical = canonical_host(unicodedata.normalize("NFC", text).strip())
+    if canonical is None:
+        raise InvalidRequestError(_BAD_DOMAIN)
+    name = _without_www(canonical)
     labels = name.split(".")
     if len(name) > 253 or len(labels) < 2 or not all(_DOMAIN_LABEL.fullmatch(label) for label in labels):
         raise InvalidRequestError(_BAD_DOMAIN)
@@ -96,7 +133,7 @@ class WebSearch:
     exclude_domains: tuple[str, ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
-        query = normalize_query(self.query)
+        query = normalize_query(self.query) if len(self.query) <= MAX_RAW_QUERY_LENGTH else ""
         if not 1 <= len(query) <= MAX_QUERY_LENGTH:
             raise InvalidRequestError(f"A query has 1 to {MAX_QUERY_LENGTH} characters.")
         if not 1 <= self.count <= MAX_RESULTS:
@@ -123,22 +160,52 @@ def web_url(value: object) -> str | None:
     url = value.strip()
     if not url or len(url) > MAX_URL_LENGTH:
         return None
-    if any(c.isspace() or c == "\\" or unicodedata.category(c) in ("Cc", "Cf", "Cs") for c in url):
+    if any(c.isspace() or c == "\\" or c in "\u200c\u200d" or _is_invisible(c) for c in url):
         return None
     try:
         parts = urlsplit(url)
         _ = parts.port  # raises for a port that is not a number from 0 to 65535
     except ValueError:
         return None
-    if parts.scheme not in ("http", "https") or "@" in parts.netloc or not _HOST.fullmatch(parts.hostname or ""):
+    host = parts.hostname or ""
+    if parts.scheme not in ("http", "https") or "@" in parts.netloc or not _HOST.fullmatch(host):
         return None
-    return url
+    return url if canonical_host(host) is not None else None
 
 
 # -- Text ----------------------------------------------------------------------------------------------------------
 
-# Elements whose tags and content are both dropped, and comments.
-_HIDDEN = re.compile(r"<(script|style)\b[^<>]*>.*?</\1\s*>|<!--.*?-->", re.IGNORECASE | re.DOTALL)
+# Where a comment, a script or a style element starts.
+_HIDDEN_START = re.compile(r"<!--|<(script|style)(?![a-z0-9-])", re.IGNORECASE)
+_HIDDEN_END = {
+    "": re.compile(r"-->"),
+    "script": re.compile(r"</script(?![a-z0-9-])", re.IGNORECASE),
+    "style": re.compile(r"</style(?![a-z0-9-])", re.IGNORECASE),
+}
+
+
+def _without_hidden(text: str) -> str:
+    """``text`` without its comments, scripts and style elements, content included. One that never ends is left as
+    text. In one pass: an end that is missing is looked for once."""
+    kept: list[str] = []
+    done = position = 0  # what is copied, and where the next start is looked for
+    missing: set[str] = set()
+    while start := _HIDDEN_START.search(text, position):
+        element = (start[1] or "").lower()
+        position = start.end()
+        if element in missing:
+            continue
+        end = _HIDDEN_END[element].search(text, position)
+        close = -1 if end is None else (end.end() if not element else text.find(">", end.end()) + 1)
+        if close <= 0:
+            missing.add(element)
+            continue
+        kept.append(text[done : start.start()])
+        done = position = close
+    kept.append(text[done:])
+    return " ".join(kept)
+
+
 # The tags of HTML. Only these are removed, so that "Vec<T>" or "a < b" stay as written.
 _BLOCK_ELEMENTS = (
     "address|article|aside|blockquote|body|br|caption|dd|details|dialog|div|dl|dt|figcaption|figure|footer|form|"
@@ -153,26 +220,23 @@ _INLINE_ELEMENTS = (
 _TAG_END = r"(?![a-z0-9-])(?:\s[^<>]*)?/?>"
 _BLOCK_TAG = re.compile(rf"</?(?:{_BLOCK_ELEMENTS}){_TAG_END}", re.IGNORECASE)
 _INLINE_TAG = re.compile(rf"</?(?:{_INLINE_ELEMENTS}){_TAG_END}", re.IGNORECASE)
-# The marks, embeddings, overrides and isolates of bidirectional text: they reorder what is around them.
-_BIDI_CONTROLS = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
 
 
 def plain_text(value: object, limit: int) -> str:
     """``value`` as plain text of at most ``limit`` characters (ending in an ellipsis where it was cut).
 
-    HTML tags, comments and scripts go, entities are read, and no control or reordering character is left. What
-    reads like an entity after that stays as it is: the pages show text only.
+    HTML tags, comments and scripts go, entities are read, and nothing invisible is left (``_visible``). What reads
+    like an entity after that stays as it is: the pages show text only.
     """
     if not isinstance(value, str):
         return ""
-    text = _HIDDEN.sub(" ", value[:_MAX_TEXT_READ])
+    text = _without_hidden(value[: limit * _TEXT_READ_FACTOR])
     text = _INLINE_TAG.sub("", _BLOCK_TAG.sub(" ", text))
-    text = "".join(
-        c
-        for c in html.unescape(text)
-        if c.isspace() or (unicodedata.category(c) not in ("Cc", "Cs") and c not in _BIDI_CONTROLS)
-    )
-    text = " ".join(text.split())
+    try:
+        text = html.unescape(text)
+    except ValueError:  # an entity with a number of thousands of digits, which Python refuses to read
+        pass
+    text = " ".join(_visible(text).split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
 
 
@@ -181,19 +245,16 @@ def parse_published(value: object) -> datetime | None:
 
     ``None`` for anything else: a date is never guessed.
     """
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str) or not value.strip() or len(value) > _MAX_DATE_LENGTH:
         return None
     text = value.strip()
     try:
-        moment = datetime.fromisoformat(text)
-    except ValueError:
         try:
+            moment = datetime.fromisoformat(text)
+        except ValueError:
             moment = parsedate_to_datetime(text)
-        except (TypeError, ValueError):
-            return None
-    try:
         return moment.replace(tzinfo=moment.tzinfo or UTC).astimezone(UTC)
-    except (OverflowError, ValueError):  # a year at the edge of the calendar
+    except (OverflowError, TypeError, ValueError):  # not a date, or a year past the calendar
         return None
 
 
@@ -220,7 +281,7 @@ class SearchResult:
         address = web_url(url)
         if address is None:
             return None
-        site = _without_www(urlsplit(address).hostname or "")
+        site = _without_www((urlsplit(address).hostname or "").removesuffix("."))
         return cls(
             title=plain_text(title, MAX_TITLE_LENGTH) or plain_text(site, MAX_TITLE_LENGTH),
             url=address,
@@ -246,7 +307,7 @@ def dedupe_key(url: str) -> str:
     default_port = {"http": 80, "https": 443}.get(parts.scheme)
     port = "" if parts.port in (None, default_port) else f":{parts.port}"
     query = "&".join(p for p in parts.query.split("&") if p and not _is_tracking(p))
-    return f"{parts.scheme}://{_ascii_host(parts.hostname or '')}{port}{parts.path or '/'}?{query}"
+    return f"{parts.scheme}://{canonical_host(parts.hostname or '')}{port}{parts.path or '/'}?{query}"
 
 
 def _within(host: str, domain: str) -> bool:
@@ -258,7 +319,7 @@ def filter_results(results: Iterable[SearchResult], search: WebSearch) -> tuple[
     and no more than ``count``. The first of two duplicates stays."""
     kept: dict[str, SearchResult] = {}
     for result in results:
-        host = _ascii_host(urlsplit(result.url).hostname or "")
+        host = canonical_host(urlsplit(result.url).hostname or "") or ""
         if search.include_domains and not any(_within(host, d) for d in search.include_domains):
             continue
         if any(_within(host, d) for d in search.exclude_domains):
