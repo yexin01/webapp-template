@@ -228,7 +228,8 @@ class PublicHttp:
             for _ in range(MAX_REDIRECTS + 1):
                 if before_request is not None:
                     before_request(current, _left(deadline))
-                page = self._exchange(current, accept, max_bytes, deadline)
+                request = self._request(b"GET", current, [(b"Accept", accept.encode("ascii"))])
+                page = self._exchange(current, request, max_bytes, deadline)
                 location = page.headers.get("location")
                 if page.status not in _REDIRECTS or location is None:
                     return page
@@ -268,8 +269,11 @@ class PublicHttp:
             raise InvalidRequestError(NOT_PUBLIC)
         return found
 
-    def _exchange(self, url: str, accept: str, max_bytes: int, deadline: float) -> Page:
-        """One request and its answer, on a connection of its own."""
+    def _request(self, method: bytes, url: str, headers: list[tuple[bytes, bytes]]) -> httpcore.Request:
+        """A request for an address that ``normalize_url`` gave.
+
+        Besides ``headers`` it carries these and no others: no cookie, no credential, no referrer (SCR-02).
+        """
         parts = urlsplit(url)
         target = parts.path + (f"?{parts.query}" if parts.query else "")
         where = httpcore.URL(
@@ -278,20 +282,28 @@ class PublicHttp:
             port=self._ports[parts.scheme],
             target=target.encode("ascii"),
         )
-        # These and no others: no cookie, no credential, no referrer (SCR-02).
-        headers = [
-            (b"Host", parts.netloc.encode("ascii")),
-            (b"User-Agent", self.user_agent.encode("ascii")),
-            (b"Accept", accept.encode("ascii")),
-            (b"Accept-Encoding", b"gzip, deflate"),
-            (b"Connection", b"close"),
-        ]
+        return httpcore.Request(
+            method,
+            where,
+            headers=[
+                (b"Host", parts.netloc.encode("ascii")),
+                (b"User-Agent", self.user_agent.encode("ascii")),
+                *headers,
+                (b"Accept-Encoding", b"gzip, deflate"),
+                (b"Connection", b"close"),
+            ],
+        )
+
+    def _exchange(self, url: str, request: httpcore.Request, max_bytes: int, deadline: float) -> Page:
+        """One request and its answer, on a connection of its own, to an address checked as it is made."""
         # A bare connection, not a pool or a client: it reads no proxy from the environment and keeps no cookie.
         connection = httpcore.HTTPConnection(
-            where.origin, ssl_context=self._ssl_context, network_backend=_CheckedBackend(self._addresses, deadline)
+            request.url.origin,
+            ssl_context=self._ssl_context,
+            network_backend=_CheckedBackend(self._addresses, deadline),
         )
         try:
-            response = connection.handle_request(httpcore.Request(b"GET", where, headers=headers))
+            response = connection.handle_request(request)
             answered: dict[str, str] = {}
             for name, value in response.headers:
                 key, text = name.decode("latin-1").lower(), value.decode("latin-1")
