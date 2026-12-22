@@ -93,7 +93,7 @@ def parse_robots(content: bytes, product: str, *, truncated: bool = False) -> Ru
         if key == "user-agent":
             if in_rules:
                 agents, in_rules = [], False
-            token = "*" if value.split()[:1] == ["*"] else _PRODUCT.match(value)[0].lower()
+            token = "*" if value.split()[:1] == ["*"] else _product_token(value)
             agents.append(token)
             named = named or token == product
         elif key in ("allow", "disallow"):
@@ -108,6 +108,12 @@ def parse_robots(content: bytes, product: str, *, truncated: bool = False) -> Ru
         elif key == "sitemap" and value:
             sitemaps.append(value)  # any other record neither ends a group nor belongs to one
     return Rules(tuple(ours if named else everyones), tuple(sitemaps))
+
+
+def _product_token(value: str) -> str:
+    """The name a ``User-agent`` line gives: its letters, ``-`` and ``_`` up to the first other character."""
+    found = _PRODUCT.match(value)
+    return found[0].lower() if found else ""
 
 
 def _rule(allow: bool, pattern: str) -> _Rule | None:

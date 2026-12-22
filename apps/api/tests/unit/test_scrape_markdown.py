@@ -227,9 +227,10 @@ def test_an_image_is_its_alternative_text() -> None:
         ("- not a list", r"\- not a list"),
         ("1. not a list", r"1\. not a list"),
         ("=== not a heading", r"\=== not a heading"),
-        ("```not a fence", r"\```not a fence"),
+        ("```not a fence", r"\`\`\`not a fence"),
         ("~~~not a fence", r"\~~~not a fence"),
-        ("| not a table |", r"\| not a table |"),
+        ("| not a table |", r"\| not a table \|"),
+        ("a ` b", r"a \` b"),
     ],
 )
 def test_text_of_the_page_cannot_become_markup(text: str, written: str) -> None:

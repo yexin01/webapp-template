@@ -33,8 +33,9 @@ from app.kernel.errors import (
 )
 from app.kernel.infrastructure.public_http import PublicHttp
 from app.kernel.text import one_line
+from app.kernel.web_address import web_address
 from app.modules.scrape.adapters.direct import is_text_type, require_success
-from app.modules.scrape.adapters.markdown import http_link, language_tag, plain_text
+from app.modules.scrape.adapters.markdown import language_tag, plain_text
 from app.modules.scrape.adapters.robots import Robots
 from app.modules.scrape.domain import MAX_LINKS, Link, NoPageError, PageContent
 
@@ -234,6 +235,6 @@ def _links(value: object, base: str) -> tuple[Link, ...]:
     for item in value if isinstance(value, list) else []:
         if len(found) >= MAX_LINKS:
             break
-        if isinstance(item, str) and (url := http_link(base, item)):
-            found[url] = None
+        if isinstance(item, str) and (url := web_address(item, base)):
+            found[url.partition("#")[0]] = None
     return tuple(Link(url, "") for url in found)

@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from app.kernel.http.schemas import StrictInput
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import TenantContext
-from app.modules.scrape.domain import MAX_ADDRESS, SCRAPE_RUN
+from app.modules.scrape.domain import MAX_ADDRESS, SCRAPE_RUN, cut_markdown
 from app.modules.scrape.service import ScrapeService
 
 # The most of a page the model is given, so that one page cannot fill its context.
@@ -37,7 +37,7 @@ def build_model_tools(scrape: ScrapeService) -> list[ModelTool]:
         return WebPageText(
             title=page.title,
             url=page.final_url,
-            markdown=page.markdown[:MAX_TOOL_TEXT],
+            markdown=cut_markdown(page.markdown, MAX_TOOL_TEXT),
             truncated=page.truncated or len(page.markdown) > MAX_TOOL_TEXT,
             needs_javascript=page.needs_javascript,
         )

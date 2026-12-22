@@ -1,20 +1,26 @@
 """HTML to Markdown (SCR-04): the main text of a page, with its headings, lists, tables, code, quotes and links.
 
-One pass of the standard library's parser builds a tree whose depth and size are bounded, so that no page can make
-the work grow faster than its size (SCR-02). Everything here is text from outside: what is returned holds no HTML of
-the page's, and no link but those the page's own elements made, each to ``http`` or ``https`` (SCR-07).
+One pass of the standard library's parser builds a tree whose depth and size are bounded, and one pass back over it
+notes for every element what the writer asks about it, so that the work grows with the size of the page and no faster,
+however it is nested (SCR-02). No function walks an element's content from inside a walk. The read's deadline holds
+here too.
+
+Everything here is text from outside. What is written holds no HTML of the page's, no image, and no link but those the
+page's own elements made, each to ``http`` or ``https`` (SCR-07): the text is escaped, code is fenced so that nothing
+in it can end the fence, and marks that would read otherwise when they meet are kept apart.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from urllib.parse import quote, urldefrag, urljoin, urlsplit, urlunsplit
+from time import monotonic
 
 from app.kernel.text import one_line, visible
-from app.modules.scrape.domain import MAX_LINKS, MAX_MARKDOWN, Link
+from app.kernel.web_address import web_address
+from app.modules.scrape.domain import MAX_LINKS, MAX_MARKDOWN, Link, cut_markdown
 
 MAX_NODES = 100_000  # elements and runs of text
 MAX_DEPTH = 100
@@ -24,9 +30,13 @@ _MAX_COLUMNS = 50
 # end within this many characters is not one a site wrote, and reading it whole takes hundreds of megabytes.
 _PIECE = 65_536
 _MAX_UNFINISHED = 500_000
-# A page that holds scripts and fewer characters of text than this draws itself: "Loading…" is not the text.
+_MEASURES_PER_LOOK = 4_096  # elements measured between two looks at the clock
+# Both count the characters that are not spaces. A page that holds scripts and less text than the first draws itself:
+# "Loading…" is not the text. Below the second, no block within the body is looked for as the page's content.
 _ALMOST_NO_TEXT = 25
-_MAX_TITLE, _MAX_DESCRIPTION, _MAX_LINK_TEXT, _MAX_URL = 300, 1_000, 300, 2_048
+_DENSE_TEXT = 160
+_MAX_TITLE, _MAX_DESCRIPTION, _MAX_LINK_TEXT = 300, 1_000, 300
+_LINK_TEXT_READ = 4 * _MAX_LINK_TEXT  # characters of a link's content looked at, its spaces included
 
 
 def _names(line: str) -> frozenset[str]:
@@ -45,6 +55,7 @@ _BLOCKS = _HEADINGS | _names(
     "address article aside blockquote body caption center dd details dialog dir div dl dt fieldset figcaption figure "
     "footer form header hgroup hr html li main menu nav ol p pre section summary table tbody td tfoot th thead tr ul"
 )
+_AROUND_PARAGRAPH = _BLOCKS - {"p"}
 # The start of one of these ends a paragraph that is still open.
 _ENDS_PARAGRAPH = _HEADINGS | _names(
     "address article aside blockquote details div dl fieldset figcaption figure footer form header hr main menu nav "
@@ -68,12 +79,21 @@ _DATA_SCRIPTS = frozenset({"application/json", "application/ld+json", "speculati
 _SPACE = re.compile(r"[ \t\n\r\f\v]+")
 _LANGUAGE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}")
 _CODE_LANGUAGE = re.compile(r"(?:^|\s)(?:language|lang)-([A-Za-z0-9+#.-]{1,30})(?:\s|$)")
-# What at the start of a line would make Markdown read the page's words as a heading, a list, a rule or a fence.
-_LINE_START = re.compile(r"(?m)^(?=#{1,6}(?: |$)|>|[-+*](?: |$)|=+ *$|-{3}|={3}|`{3}|~{3}|\|)")
+# The characters of the page's text that could write a link, an image, HTML, code or a table's cell.
+_MARKUP = str.maketrans({character: f"\\{character}" for character in "\\[]<`|"})
+# What at the start of a line would make Markdown read the page's words as a heading, a list, a quote, a rule, a fence
+# or the line under a table's header. A backtick needs no place here: the text's are escaped already, and a backslash
+# before a piece of code would break it open.
+_LINE_START = re.compile(r"(?m)^(?=#{1,6}(?: |$)|>|[-+*](?: |$)|=+ *$|:?-+:? *$|[-*_]{3}|={3}|~{3})")
 _NUMBERED = re.compile(r"(?m)^(\d{1,9})([.)])(?= |$)")
-# Marks where a link begins, so that a "!" of the page's text before it cannot turn it into an image. ``visible``
-# takes control characters out of all of the page's text, so the page cannot write this mark itself.
+# A pipe and the backslashes before it: in a table it parts two cells unless their number is odd, in code too.
+_PIPE = re.compile(r"(\\*)\|")
+# Two marks that are taken out again at the end. One stands where a link begins, so that a "!" of the page's text
+# before it cannot turn it into an image; the other at both ends of a piece of code, so that two that meet are kept
+# apart: their backticks would join. ``visible`` takes control characters out of all of the page's text, so no page can
+# write either.
 _LINK_MARK = "\x00"
+_CODE_EDGE = "\x01"
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,17 +110,33 @@ class Document:
 def plain_text(text: str) -> tuple[str, bool]:
     """A text file as it is, but for what hides or reorders text; and whether it was cut."""
     cleaned = visible(text).strip("\n")
-    return cleaned[:MAX_MARKDOWN], len(cleaned) > MAX_MARKDOWN
+    return cut_markdown(cleaned, MAX_MARKDOWN), len(cleaned) > MAX_MARKDOWN
 
 
 class _Node:
-    __slots__ = ("attrs", "children", "hidden", "tag")
+    __slots__ = (
+        "attrs",
+        "children",
+        "hidden",
+        "holds_block",
+        "holds_content",
+        "holds_table",
+        "linked",
+        "size",
+        "tag",
+        "weight",
+    )
 
     def __init__(self, tag: str, attrs: dict[str, str], hidden: bool) -> None:
         self.tag = tag
         self.attrs = attrs
         self.hidden = hidden
         self.children: list[_Node | str] = []
+        # What ``_measure`` notes about the content that can be seen.
+        self.size = 0  # characters of text, spaces not counted
+        self.linked = 0  # of those, the ones in a link
+        self.weight = 0  # of the others, those in paragraphs and code: where the text of a page is dense
+        self.holds_block = self.holds_content = self.holds_table = False  # content: a "main" or an "article"
 
     def elements(self) -> Iterator[_Node]:
         """The element children that can be seen."""
@@ -114,6 +150,19 @@ def _is_hidden(tag: str, attrs: dict[str, str]) -> bool:
         return True
     style = _SPACE.sub("", attrs.get("style", "")).lower()
     return "display:none" in style or "visibility:hidden" in style
+
+
+class _Clock:
+    """Whether the read's deadline (``time.monotonic``) has passed. Once it has, it stays passed."""
+
+    def __init__(self, deadline: float | None) -> None:
+        self._deadline = deadline
+        self._passed = False
+
+    def late(self) -> bool:
+        if not self._passed and self._deadline is not None:
+            self._passed = monotonic() >= self._deadline
+        return self._passed
 
 
 class _FullError(Exception):
@@ -133,10 +182,13 @@ class _Tree(HTMLParser):
         self._opaque: str | None = None  # the element whose content is being passed over
         self._opaque_depth = 0
 
-    def read(self, html: str) -> None:
+    def read(self, html: str, clock: _Clock) -> None:
         html = html.replace("\r\n", "\n").replace("\r", "\n")
         try:
             for start in range(0, len(html), _PIECE):
+                if clock.late():
+                    self.truncated = True
+                    return
                 self.feed(html[start : start + _PIECE])
                 # The content of a script or a style is held back whole until it ends, which costs nothing.
                 if self.cdata_elem is None and len(self.rawdata) > _MAX_UNFINISHED:
@@ -179,7 +231,7 @@ class _Tree(HTMLParser):
         if tag == "body":
             del self._stack[1:]
         if tag in _ENDS_PARAGRAPH:
-            self._end({"p"}, _BLOCKS - {"p"})
+            self._end({"p"}, _AROUND_PARAGRAPH)
         if tag in _IMPLIED_END:
             self._end(*_IMPLIED_END[tag])
         node = _Node(tag, kept, _is_hidden(tag, kept) or tag in _UNREAD)
@@ -217,20 +269,23 @@ class _Tree(HTMLParser):
             self._add(cleaned)
 
 
-def read_html(html: str, url: str) -> Document:
-    """The page at ``url``, read."""
+def read_html(html: str, url: str, *, deadline: float | None = None) -> Document:
+    """The page at ``url``, read. Past ``deadline`` (``time.monotonic``), what was written by then, as a cut page."""
+    clock = _Clock(deadline)
     tree = _Tree()
-    tree.read(html)
+    tree.read(html, clock)
     meta = _metadata(tree)
-    writer = _Writer(_base(tree, url))
+    _measure(tree.root, clock)
+    if clock.late():
+        return Document(*meta, "", (), truncated=True, needs_javascript=False)
+    writer = _Writer(_base(tree, url), clock)
     body = next((node for node in _walk(tree.root) if node.tag == "body"), tree.root)
-    text = _plain(body)
-    links = writer.links(tree.root)
-    needs_javascript = tree.has_script and len(_SPACE.sub("", text)) < _ALMOST_NO_TEXT
+    needs_javascript = tree.has_script and body.size < _ALMOST_NO_TEXT
     # Once more over the whole text: what hides in two pieces of it shows nothing wrong in either (app.kernel.text).
     markdown = "" if needs_javascript else visible(writer.page(body))
-    truncated = tree.truncated or len(markdown) > MAX_MARKDOWN
-    return Document(*meta, markdown[:MAX_MARKDOWN], links, truncated, needs_javascript)
+    links = writer.links(tree.root)
+    truncated = tree.truncated or writer.cut or len(markdown) > MAX_MARKDOWN
+    return Document(*meta, cut_markdown(markdown, MAX_MARKDOWN), links, truncated, needs_javascript)
 
 
 def _metadata(tree: _Tree) -> tuple[str, str, str]:
@@ -261,34 +316,8 @@ def language_tag(declared: str) -> str:
 def _base(tree: _Tree, url: str) -> str:
     for node in tree.metadata:
         if node.tag == "base" and "href" in node.attrs:
-            resolved = http_link(url, node.attrs["href"])
-            return resolved or url
+            return web_address(node.attrs["href"], url) or url
     return url
-
-
-def http_link(base: str, href: str) -> str | None:
-    """``href`` as an absolute ``http(s)`` address without a password, or nothing."""
-    href = href.strip(" \t\n\r\f").replace("\t", "").replace("\n", "").replace("\r", "")
-    if not href or any(character < " " for character in href):
-        return None
-    try:
-        parts = urlsplit(urljoin(base, href))
-        parts.port  # noqa: B018 -- raises on a port that is not a number
-        host = parts.netloc if parts.netloc.isascii() else parts.netloc.encode("idna").decode("ascii")
-    except ValueError:  # UnicodeError is one
-        return None
-    if parts.scheme not in ("http", "https") or not host or "@" in host or any(c in host for c in ' ()<>"\\'):
-        return None
-    resolved = urlunsplit(
-        (
-            parts.scheme,
-            host,
-            quote(parts.path, safe="!$%&'*+,-./:;=@_~"),
-            quote(parts.query, safe="!$%&'*+,-./:;=?@_~"),
-            quote(parts.fragment, safe="!$%&'*+,-./:;=?@_~#"),
-        )
-    )
-    return resolved if len(resolved) <= _MAX_URL else None
 
 
 def _walk(root: _Node) -> Iterator[_Node]:
@@ -317,14 +346,62 @@ def _plain(node: _Node) -> str:
     return "".join(parts)
 
 
+def _length(text: str) -> int:
+    return len("".join(text.split()))
+
+
+def _measure(root: _Node, clock: _Clock) -> None:
+    """Note for every element what the writer asks about it, from what its children noted: from the leaves up."""
+    # In the order of the page a child comes after its parent, so backwards every child is measured first.
+    for count, node in enumerate(reversed(list(_walk(root)))):
+        if count % _MEASURES_PER_LOOK == 0 and clock.late():
+            return
+        for child in node.children:
+            if isinstance(child, str):
+                node.size += _length(child)
+            elif not child.hidden:
+                node.size += child.size
+                node.linked += child.linked
+                node.weight += child.weight
+                node.holds_block |= child.holds_block or child.tag in _BLOCKS
+                node.holds_table |= child.holds_table or child.tag == "table"
+                node.holds_content |= child.holds_content or child.tag in ("main", "article")
+        if node.tag == "img":
+            node.size = _length(node.attrs.get("alt", ""))
+        elif node.tag == "a":
+            node.linked = node.size
+        elif node.tag in ("p", "pre"):
+            node.weight = max(node.size - node.linked, 0)
+
+
 def _one_line(text: str) -> str:
     return _SPACE.sub(" ", text).strip(" ")
 
 
 def _text(text: str) -> str:
-    """A run of the page's text as Markdown: no link, image or HTML can be written by it (SCR-07)."""
-    escaped = text.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]").replace("<", "\\<")
-    return _SPACE.sub(" ", escaped)
+    """A run of the page's text as Markdown: no link, image, HTML, code or cell is written by it (SCR-07)."""
+    return _SPACE.sub(" ", text.translate(_MARKUP))
+
+
+def _cell(inline: str) -> str:
+    """What stands in one cell of a table, so that the table is not parted within it."""
+    return _PIPE.sub(lambda found: found[1] + ("|" if len(found[1]) % 2 else "\\|"), inline.replace("\n", " "))
+
+
+def _destination(url: str) -> str:
+    """A web address as the destination of a link, where a parenthesis could end it."""
+    return url.replace("(", "%28").replace(")", "%29")
+
+
+def _joined(blocks: list[str]) -> str:
+    """The blocks of one list item, one under the other. A table gets an empty line after it, so that it does not take
+    the next line for one of its rows."""
+    parts: list[str] = []
+    for block in filter(None, blocks):
+        if parts:
+            parts.append("\n\n" if parts[-1].rsplit("\n", 1)[-1].lstrip().startswith("|") else "\n")
+        parts.append(block)
+    return "".join(parts)
 
 
 def _tidy(inline: str) -> str:
@@ -343,43 +420,62 @@ def _is_chrome(node: _Node, within_content: bool) -> bool:
     return node.tag == "footer" and not within_content
 
 
+@dataclass(eq=False, slots=True)  # two links with the same text are still two
+class _LinkText:
+    """The content of one link, as far as it is looked at."""
+
+    parts: list[str] = field(default_factory=list)
+    room: int = _LINK_TEXT_READ
+
+    def add(self, piece: str) -> None:
+        self.parts.append(piece[: self.room])
+        self.room -= len(piece)
+
+
 class _Writer:
-    def __init__(self, base: str) -> None:
+    def __init__(self, base: str, clock: _Clock) -> None:
         self._base = base
+        self._clock = clock
         self._written = 0
-        self._block_within: dict[int, bool] = {}
         self._form_limit = 0
+        self._linking = False
+        self.cut = False  # something of the page was left unwritten
+
+    def _full(self) -> bool:
+        """Whether nothing more is to be written: it would be cut away, or the time is up."""
+        if self._written > MAX_MARKDOWN or self._clock.late():
+            self.cut = True
+        return self.cut
 
     # -- which part of the page ------------------------------------------------------------------------------------
 
     def page(self, body: _Node) -> str:
         """The main content of the page: its ``main``, else its one ``article``, else its densest block."""
-        weights = _weights(body)
-        self._form_limit = len(_plain(body)) // 2
-        root = self._main(body, weights)
+        self._form_limit = body.size // 2
+        root = self._main(body)
         blocks = self._block(root, 0, within_content=root is not body)
         headings = [node for node in _walk(body) if node.tag == "h1"]
         if root is not body and len(headings) == 1 and all(node is not headings[0] for node in _walk(root)):
             blocks = self._block(headings[0], 0, within_content=True) + blocks
-        written = "\n\n".join(blocks)
+        written = "\n\n".join(blocks).replace(_CODE_EDGE * 2, " ").replace(_CODE_EDGE, "")
         return written.replace(f"!{_LINK_MARK}", f"\\!{_LINK_MARK}").replace(_LINK_MARK, "")
 
-    def _main(self, body: _Node, weights: dict[int, int]) -> _Node:
+    def _main(self, body: _Node) -> _Node:
         content = [node for node in _walk(body) if node is not body]
         for node in content:
-            if (node.tag == "main" or node.attrs.get("role", "").lower() == "main") and _plain(node).strip():
+            if (node.tag == "main" or node.attrs.get("role", "").lower() == "main") and node.size:
                 return node
         articles = [node for node in content if node.tag == "article"]
-        if len(articles) == 1 and _plain(articles[0]).strip():
+        if len(articles) == 1 and articles[0].size:
             return articles[0]
-        if weights[id(body)] < 200:
+        if body.weight < _DENSE_TEXT:
             return body
         node = body
         while True:
-            best = max(node.elements(), key=lambda child: weights[id(child)], default=None)
+            best = max(node.elements(), key=lambda child: child.weight, default=None)
             if best is None or best.tag in ("p", "pre", "ul", "ol", "table", "blockquote"):
                 return node
-            if weights[id(best)] < 0.7 * weights[id(node)]:
+            if best.weight < 0.7 * node.weight:
                 return node
             node = best
 
@@ -388,19 +484,8 @@ class _Writer:
     def _skips(self, node: _Node, within_content: bool) -> bool:
         if node.hidden or _is_chrome(node, within_content):
             return True
-        if node.tag != "form":
-            return False
         # A search box or a sign-up form is not text; a form around the whole page is only a wrapper.
-        return len(_plain(node)) <= self._form_limit and not any(
-            inner.tag in ("main", "article") for inner in _walk(node)
-        )
-
-    def _holds_block(self, node: _Node) -> bool:
-        known = self._block_within.get(id(node))
-        if known is None:
-            known = any(child.tag in _BLOCKS or self._holds_block(child) for child in node.elements())
-            self._block_within[id(node)] = known
-        return known
+        return node.tag == "form" and node.size <= self._form_limit and not node.holds_content
 
     def _blocks(self, node: _Node, marks: int, within_content: bool) -> list[str]:
         """The children of an element: runs of inline content become paragraphs, block elements their own blocks."""
@@ -416,8 +501,8 @@ class _Writer:
                 self._written += len(paragraph)
 
         for child in node.children:
-            if self._written > MAX_MARKDOWN:
-                break  # what follows would be cut away
+            if self._full():
+                break
             if isinstance(child, str):
                 line.append(_text(child))
             elif self._skips(child, within_content):
@@ -425,7 +510,7 @@ class _Writer:
             elif child.tag in _BLOCKS:
                 end_line()
                 written.extend(self._block(child, marks, within_content))
-            elif child.tag != "a" and self._holds_block(child):
+            elif child.tag != "a" and child.holds_block:
                 end_line()
                 written.extend(self._blocks(child, marks, within_content))
             else:
@@ -459,7 +544,7 @@ class _Writer:
         number = min(int(start), 1_000_000) if start.isdigit() else 1
         items: list[str] = []
         for child in node.children:
-            if self._written > MAX_MARKDOWN:
+            if self._full():
                 break
             if isinstance(child, str):
                 if text := _paragraph(_text(child)):
@@ -468,8 +553,11 @@ class _Writer:
             if self._skips(child, within_content):
                 continue
             is_list = child.tag in ("ul", "ol", "menu")  # a list directly in a list: indented, without a mark
-            blocks = self._block(child, marks + 1, within_content) if child.tag in _BLOCKS else [self._inline(child)]
-            inner = "\n".join(block for block in blocks if block)
+            if child.tag in _BLOCKS:
+                blocks = self._block(child, marks + 1, within_content)
+            else:
+                blocks = [_paragraph(self._inline(child))]
+            inner = _joined(blocks)
             if not inner:
                 continue
             mark = f"{number}. " if ordered else "- "
@@ -522,22 +610,22 @@ class _Writer:
         lays_out = (
             columns < 2
             or node.attrs.get("role", "").lower() in ("none", "presentation")
-            or any(inner.tag == "table" for row in rows for cell in row for inner in _walk(cell))
+            or any(cell.holds_table for row in rows for cell in row)
         )
         if lays_out:
-            cells = (cell for row in rows for cell in row)
-            return [*caption, *(block for cell in cells for block in self._block(cell, marks, within_content))]
+            in_order = (cell for row in rows for cell in row)
+            return [*caption, *(block for cell in in_order for block in self._block(cell, marks, within_content))]
         lines: list[str] = []
         for index, row in enumerate(rows):
-            if self._written > MAX_MARKDOWN:
+            if self._full():
                 break
-            cells = [_tidy(self._children_inline(cell)).replace("\n", " ").replace("|", "\\|") for cell in row]
+            cells = [_cell(_tidy(self._children_inline(cell))) for cell in row]
             cells = cells[:columns] + [""] * (columns - len(cells))
             lines.append(f"| {' | '.join(cells)} |")
             self._written += len(lines[-1])
             if index == 0:
                 lines.append(f"|{' --- |' * columns}")
-        return [*caption, "\n".join(lines)]
+        return [*caption, "\n".join(lines)] if lines else caption
 
     # -- inline ----------------------------------------------------------------------------------------------------
 
@@ -568,36 +656,51 @@ class _Writer:
             return ""
         fence = "`" * (max(map(len, re.findall("`+", code)), default=0) + 1)
         pad = " " if "`" in code else ""
-        return f"{fence}{pad}{code}{pad}{fence}"
+        return f"{_CODE_EDGE}{fence}{pad}{code}{pad}{fence}{_CODE_EDGE}"
 
     def _link(self, node: _Node) -> str:
-        text = _tidy(self._children_inline(node)).replace("\n", " ").replace(_LINK_MARK, "")
-        if not text:
-            return ""
-        url = http_link(self._base, node.attrs["href"]) if "href" in node.attrs else None
-        return text if url is None else f"{_LINK_MARK}[{text}]({url})"
+        # A link holds no link: the inner one of two is its text.
+        href = None if self._linking else node.attrs.get("href")
+        url = None if href is None else web_address(href, self._base)
+        if url is None:
+            return self._children_inline(node)
+        self._linking = True
+        text = _tidy(self._children_inline(node)).replace("\n", " ")
+        self._linking = False
+        return f"{_LINK_MARK}[{text}]({_destination(url)})" if text else ""
 
     def links(self, root: _Node) -> tuple[Link, ...]:
-        """Every web address the page links to, once, navigation included: what a reader could follow from here."""
-        found: dict[str, str] = {}
-        for node in _walk(root):
-            if len(found) >= MAX_LINKS:
-                break
-            if node.tag == "a" and "href" in node.attrs and (url := http_link(self._base, node.attrs["href"])):
-                url = urldefrag(url).url
-                if url not in found:
-                    found[url] = one_line(_plain(node), _MAX_LINK_TEXT)
-        return tuple(Link(url, text) for url, text in found.items())
+        """Every web address the page links to, once, navigation included: what a reader could follow from here.
 
+        One walk of the page: while it is inside a link, what it passes is added to that link's text.
+        """
+        found: dict[str, _LinkText] = {}
+        reading: list[_LinkText] = []  # of the links the walk is inside, those whose text has room
+        waiting: list[_Node | str | _LinkText] = [root]
 
-def _weights(body: _Node) -> dict[int, int]:
-    """For each element, how much text its paragraphs hold outside links: where the content of a page is dense."""
-    weights: dict[int, int] = {}
-    order = list(_walk(body))
-    for node in reversed(order):  # children come after their parent, so they are weighed first
-        if node.tag in ("p", "pre"):
-            linked = sum(len(_plain(inner)) for inner in _walk(node) if inner.tag == "a")
-            weights[id(node)] = max(len(_plain(node).strip()) - linked, 0)
-        else:
-            weights[id(node)] = sum(weights[id(child)] for child in node.elements())
-    return weights
+        def say(piece: str) -> None:
+            if reading and piece:
+                for link in reading:
+                    link.add(piece)
+                reading[:] = [link for link in reading if link.room > 0]
+
+        while waiting and (len(found) < MAX_LINKS or reading) and not self._clock.late():
+            item = waiting.pop()
+            if isinstance(item, str):
+                say(item)
+            elif isinstance(item, _LinkText):  # the end of that link
+                if item in reading:
+                    reading.remove(item)
+            elif not item.hidden:
+                if item.tag == "a" and "href" in item.attrs and len(found) < MAX_LINKS:
+                    url = web_address(item.attrs["href"], self._base)
+                    if url is not None and (url := url.partition("#")[0]) not in found:
+                        found[url] = _LinkText()
+                        reading.append(found[url])
+                        waiting.append(found[url])
+                if item.tag == "img":
+                    say(item.attrs.get("alt", ""))
+                elif item.tag == "br" or item.tag in _BLOCKS:
+                    say(" ")
+                waiting.extend(reversed(item.children))
+        return tuple(Link(url, one_line("".join(link.parts), _MAX_LINK_TEXT)) for url, link in found.items())

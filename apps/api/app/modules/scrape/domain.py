@@ -22,11 +22,47 @@ MAX_SITE_PAGES = 200
 
 _WORD = re.compile(r"[^\W_]+(?:['\u2019.-][^\W_]+)*")
 _LINK_TARGET = re.compile(r"\]\([^()\s]*\)")
+# What ``cut_markdown`` reads of a line: an escape, a run of backticks, and the two ends of a link.
+_MARKS = re.compile(r"\\.|`+|\[|\]\([^()\s]*\)")
 
 
 def count_words(markdown: str) -> int:
     """The words of the text, not those of the addresses its links point at."""
     return len(_WORD.findall(_LINK_TARGET.sub("]", markdown)))
+
+
+def cut_markdown(markdown: str, limit: int) -> str:
+    """The first ``limit`` characters of ``markdown`` at most, never ending inside code or a link.
+
+    Cut in the middle, a piece of code is an opening mark without its end, and what it held is read as markup again:
+    an image that the page only showed as code would be loaded (SCR-07). Neither goes over the end of a line, so only
+    the line of the cut is read.
+    """
+    if len(markdown) <= limit:
+        return markdown
+    start = markdown.rfind("\n", 0, limit) + 1
+    end = markdown.find("\n", limit)
+    line = markdown[start : None if end < 0 else end]
+    room, at, link = limit - start, 0, None
+    while (mark := _MARKS.search(line, at)) and mark.start() < room:
+        at = mark.end()
+        if mark[0].startswith("`"):
+            closing = re.compile(rf"(?<!`){mark[0]}(?!`)").search(line, at)
+            if closing is not None:
+                if closing.end() > room:
+                    room = mark.start()
+                    break
+                at = closing.end()
+        elif mark[0] == "[":
+            link = mark.start()
+        elif mark[0].startswith("]"):
+            if at <= room:
+                link = None
+        elif at > room:  # an escape, which is not parted either
+            room = mark.start()
+    if link is not None and "](" in line[link:]:
+        room = min(room, link)
+    return markdown[: start + room]
 
 
 class NoPageError(InvalidRequestError):

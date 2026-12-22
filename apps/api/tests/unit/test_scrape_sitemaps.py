@@ -8,6 +8,7 @@ import gzip
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
+from app.modules.scrape.adapters import markdown as converter
 from app.modules.scrape.adapters.direct import DirectReader
 from app.modules.scrape.adapters.robots import Robots
 from app.modules.scrape.adapters.sitemaps import MAX_SITEMAPS, SiteReader, _locations
@@ -235,6 +236,16 @@ def test_one_deadline_covers_the_whole_listing() -> None:
 
     assert time.perf_counter() - started < 1.5
     assert found.source is PageSource.LINKS  # what was already read is still answered
+
+
+def test_the_deadline_holds_for_the_reading_of_the_start_page_and_the_list_says_it_is_not_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(converter, "monotonic", lambda: float("inf"))  # past every deadline
+
+    found = listed({})
+
+    assert (found.source, found.pages, found.truncated) == (PageSource.LINKS, (), True)
 
 
 # ---------------------------------------------------------------------------------------------------------- the XML

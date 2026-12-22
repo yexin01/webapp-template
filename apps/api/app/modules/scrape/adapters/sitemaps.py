@@ -41,7 +41,9 @@ class SiteReader:
         source = PageSource.SITEMAP
         if not found:
             html = start.body.decode("utf-8", errors="replace")  # only the addresses are read from it
-            found, more = self._own((link.url for link in read_html(html, start.url).links), host)
+            document = read_html(html, start.url, deadline=deadline)
+            found, more = self._own((link.url for link in document.links), host)
+            more = more or document.truncated
             source = PageSource.LINKS
         return SitePages(url, source, tuple(found), more)
 

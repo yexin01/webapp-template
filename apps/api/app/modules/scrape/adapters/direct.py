@@ -81,8 +81,9 @@ class DirectReader:
         return self._robots.rules(site, deadline_seconds=deadline - time.monotonic())
 
     def read(self, url: str) -> PageContent:
-        page = self.fetch(url, accept=ACCEPT, deadline=time.monotonic() + self.timeout_seconds)
-        document = _document(page)
+        deadline = time.monotonic() + self.timeout_seconds  # over the fetch and the reading of what came
+        page = self.fetch(url, accept=ACCEPT, deadline=deadline)
+        document = _document(page, deadline)
         return PageContent(
             final_url=page.url,
             title=document.title,
@@ -119,7 +120,7 @@ def is_text_type(content_type: str) -> bool:
     return not media_type or media_type in _HTML_TYPES or media_type.startswith("text/")
 
 
-def _document(page: Page) -> Document:
+def _document(page: Page, deadline: float) -> Document:
     media_type = page.headers.get("content-type", "").split(";", 1)[0].split(",", 1)[0].strip().lower()
     if not is_text_type(media_type):
         raise NoPageError(_NOT_TEXT, page.status)
@@ -128,7 +129,7 @@ def _document(page: Page) -> Document:
         raise NoPageError(_NOT_TEXT, page.status)
     text = _decode(page)
     if media_type in _HTML_TYPES or (not media_type and text.lstrip().startswith("<")):
-        return read_html(text, page.url)
+        return read_html(text, page.url, deadline=deadline)
     markdown, truncated = plain_text(text)
     return Document("", "", "", markdown, (), truncated, needs_javascript=False)
 
@@ -136,9 +137,9 @@ def _document(page: Page) -> Document:
 def _decode(page: Page) -> str:
     """The body as text: by its byte order mark, else what the header says, else what the page says, else UTF-8."""
     body = page.body
-    for mark, codec in _BYTE_ORDER_MARKS:
+    for mark, marked in _BYTE_ORDER_MARKS:
         if body.startswith(mark):
-            return body[len(mark) :].decode(codec, errors="replace")
+            return body[len(mark) :].decode(marked, errors="replace")
     declared = _HEADER_CHARSET.search(page.headers.get("content-type", ""))
     codec = _CHARSETS.get(declared[1].lower()) if declared else None
     if codec is None and (found := _META_CHARSET.search(_COMMENT.sub(b"", body[:_PRESCAN]))):
