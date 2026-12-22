@@ -239,6 +239,23 @@ describe("what goes wrong", () => {
     expect(api.scrapePage).not.toHaveBeenCalled();
   });
 
+  // A paste that the field cut would send another address than the one the reader meant, and say nothing.
+  it("refuses an address longer than the API takes, with all of it left in the field", async () => {
+    const actor = userEvent.setup();
+    render(<ScrapePanel />);
+    const long = `https://example.com/${"a".repeat(2_100)}`;
+    await actor.click(address());
+    await actor.paste(long);
+
+    await actor.click(screen.getByRole("button", { name: "Read page" }));
+
+    expect(address()).toHaveValue(long);
+    expect(address()).toHaveAccessibleDescription("Use at most 2,048 characters.");
+    expect(api.scrapePage).not.toHaveBeenCalled();
+    await actor.click(screen.getByRole("button", { name: "List the site's pages" }));
+    expect(api.listSitePages).not.toHaveBeenCalled();
+  });
+
   it("puts what the API says about the address next to it, and keeps the address", async () => {
     const message = "The site's rules (robots.txt) do not allow this page to be read.";
     api.scrapePage.mockRejectedValue(new ApiError(400, "INVALID_REQUEST", message, "req1"));

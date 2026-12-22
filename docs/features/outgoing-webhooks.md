@@ -369,6 +369,7 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 | Case | What happens | Test |
 |---|---|---|
 | A private, loopback, link-local or local address; another port; a user name in it; `http` | Refused when saved | `test_an_address_must_be_https_and_public` |
+| A pasted address longer than 2,048 characters | All of it stays in the field, which says the limit; nothing is sent | panel: "refuses an address longer than the API takes" |
 | A name that starts to resolve to a private address | Checked at every attempt: nothing is sent | `test_a_name_that_starts_to_lead_to_a_private_address_is_sent_nothing` |
 | An endpoint that hangs, or drips | Cut at 10 seconds, shown as `timeout` | `unit/test_public_http_send.py`: `test_an_endpoint_that_hangs_is_cut_by_the_deadline`; `unit/test_outgoing_webhooks_sender.py`: `test_an_endpoint_that_hangs_is_a_timeout` |
 | An endpoint that does not answer | Set aside for 5 minutes, and the page says until when: its other deliveries are put off, and another owner's event is sent meanwhile | `test_an_endpoint_that_does_not_answer_is_left_alone_for_five_minutes`, `test_a_hanging_endpoint_does_not_hold_up_another_owners_event`; panel: "says why an endpoint is set aside, and until when" |

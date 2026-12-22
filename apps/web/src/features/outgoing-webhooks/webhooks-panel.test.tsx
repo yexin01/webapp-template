@@ -199,6 +199,20 @@ describe("adding an endpoint", () => {
     expect(api.createWebhookEndpoint).not.toHaveBeenCalled();
   });
 
+  // A paste that the field cut would add an endpoint at another address than the one meant, and say nothing.
+  it("refuses an address longer than the API takes, with all of it left in the field", async () => {
+    await renderPanel();
+    const address = screen.getByLabelText("Address to send to");
+    const long = `https://example.com/${"a".repeat(2_100)}`;
+    await userEvent.click(address);
+    await userEvent.paste(long);
+    await userEvent.click(screen.getByRole("checkbox", { name: /project\.created/ }));
+    await userEvent.click(button("Add endpoint"));
+    expect(address).toHaveValue(long);
+    expect(address).toHaveAccessibleDescription("Use at most 2,048 characters.");
+    expect(api.createWebhookEndpoint).not.toHaveBeenCalled();
+  });
+
   it("creates it with the chosen events and shows it first", async () => {
     api.createWebhookEndpoint.mockResolvedValue(endpoint({ id: "e9", url: "https://example.com/new" }));
     await renderPanel();

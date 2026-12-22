@@ -66,8 +66,12 @@ function Reader({ orgId }: { orgId: string | null }) {
   const [running, setRunning] = useState<Kind>("page");
 
   async function start(kind: Kind, url = address.trim()) {
-    if (!url) {
-      setErrors({ fields: { url: "Enter a web address." }, form: null });
+    // Counted here, as the API counts it: a field that cut a paste would send another address, and say nothing.
+    const wrong = !url
+      ? "Enter a web address."
+      : [...url].length > MAX_ADDRESS && `Use at most ${MAX_ADDRESS.toLocaleString("en-US")} characters.`;
+    if (wrong) {
+      setErrors({ fields: { url: wrong }, form: null });
       return;
     }
     setRunning(kind);
@@ -113,7 +117,6 @@ function Reader({ orgId }: { orgId: string | null }) {
             value={address}
             onChange={setAddress}
             error={errors.fields.url}
-            maxLength={MAX_ADDRESS}
             autoComplete="url"
           >
             <button
