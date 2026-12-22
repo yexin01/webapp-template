@@ -14,9 +14,12 @@ from uuid import UUID
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError
+from app.kernel.events import DomainEvent
+from app.kernel.infrastructure.db import PgTx
 from app.kernel.notices import Notice
 from app.kernel.tenancy import Role
 from app.modules.files.adapters.local import LocalFileStore
+from app.modules.files.api import FileFailed
 from app.modules.files.ports import ObjectMissingError
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
@@ -315,3 +318,47 @@ def test_a_name_is_shown_on_one_line_without_hidden_characters_and_leaves_room_f
     run_job(h, "sweep-files")
 
     assert [n.body for n in told.notices] == [f"{shown}: reading it failed."]
+
+
+# -- One transaction --------------------------------------------------------------------------------------------------
+
+
+def refuse_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No ``FileFailed`` can be recorded, as when the database stops between the two writes."""
+    recording = PgTx.record
+
+    def refused(tx: PgTx[Any], event: DomainEvent) -> None:
+        if isinstance(event, FileFailed):
+            raise RuntimeError("no event can be recorded")
+        recording(tx, event)
+
+    monkeypatch.setattr(PgTx, "record", refused)
+
+
+def test_a_file_is_not_marked_as_unreadable_without_its_event(h: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    refuse_failures(monkeypatch)
+
+    put_file(h, h.login("user_alice"), name="scan.pdf", media_type="application/pdf", content=pdf([""]))
+
+    assert superuser_query(h.database_url, "SELECT status, code FROM app.files") == [("processing", None)]
+    assert failures(h) == []
+
+
+def test_the_sweep_marks_a_stalled_file_and_records_its_event_in_one_transaction(
+    h: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash between the two would lose the telling, or tell of what did not happen."""
+    stall(h, monkeypatch, h.login("user_alice"))
+    with monkeypatch.context() as refusing:
+        refuse_failures(refusing)
+        with pytest.raises(RuntimeError, match="no event can be recorded"):
+            h.container.files.service.sweep()
+    assert superuser_query(h.database_url, "SELECT status, code FROM app.files") == [("processing", None)]
+
+    h.container.files.service.sweep()
+
+    # The row and its event carry one transaction's number: neither was committed on its own.
+    assert superuser_query(
+        h.database_url,
+        "SELECT f.xmin = o.xmin FROM app.files f, app.outbox o WHERE o.event_type = 'files.file_failed'",
+    ) == [(True,)]

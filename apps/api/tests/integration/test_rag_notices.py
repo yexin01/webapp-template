@@ -18,6 +18,7 @@ from app.kernel.errors import (
     RateLimitedError,
 )
 from app.kernel.events import DomainEvent
+from app.kernel.infrastructure.db import PgTx
 from app.kernel.notices import Notice
 from app.kernel.tenancy import Role, TenantContext
 from app.modules.files.api import FileCode, FileFailed
@@ -629,6 +630,58 @@ def test_the_notice_handler_run_twice_uses_one_key(
 
     assert len(told.notices) == 2
     assert len({n.key for n in told.notices}) == 1  # the port stores the same key once (NTF-02)
+
+
+# -- One transaction --------------------------------------------------------------------------------------------------
+
+
+def refuse(monkeypatch: pytest.MonkeyPatch, ending: type[DomainEvent]) -> None:
+    """No event of ``ending`` can be recorded, as when the database stops between the two writes."""
+    recording = PgTx.record
+
+    def refused(tx: PgTx[Any], event: DomainEvent) -> None:
+        if isinstance(event, ending):
+            raise RuntimeError("no event can be recorded")
+        recording(tx, event)
+
+    monkeypatch.setattr(PgTx, "record", refused)
+
+
+def test_a_document_is_not_marked_ready_without_its_event(
+    new_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refuse(monkeypatch, DocumentReady)
+    h = new_harness()
+
+    added(add_text(h, "user_alice", "Handbook", REFUNDS))
+
+    assert superuser_query(h.database_url, "SELECT status, ready_at FROM app.rag_documents") == [("processing", None)]
+    assert recorded(h, "rag.document_ready") == []
+
+
+def test_a_document_fails_and_records_its_event_in_one_transaction(
+    new_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash between the two would lose the telling, or tell of what did not happen."""
+    embedder = Embedder()
+    embedder.failures = {1: DependencyUnavailableError("down")}
+    h = new_harness(embedder)
+    added(add_text(h, "user_alice", "Handbook", REFUNDS))
+    age(h)
+    job = h.container.kernel.jobs.get("reindex-knowledge")
+    with monkeypatch.context() as refusing:
+        refuse(refusing, DocumentFailed)
+        with pytest.raises(RuntimeError, match="no event can be recorded"):
+            job.run()
+    assert superuser_query(h.database_url, "SELECT status, code FROM app.rag_documents") == [("processing", None)]
+
+    job.run()
+
+    # The row and its event carry one transaction's number: neither was committed on its own.
+    assert superuser_query(
+        h.database_url,
+        "SELECT d.xmin = o.xmin FROM app.rag_documents d, app.outbox o WHERE o.event_type = 'rag.document_failed'",
+    ) == [(True,)]
 
 
 # -- Titles -----------------------------------------------------------------------------------------------------------
