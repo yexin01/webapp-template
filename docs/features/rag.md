@@ -12,7 +12,7 @@ Documents go in, a text or a file, and out come the passages nearest a query, or
 - `POST /api/v1/rag/pages` (and in an organization) reads a web page and adds its text. <!-- pack:scrape -->
 - `KnowledgeService.search(ctx, query)` and `.answer(ctx, question)` for your own modules.
 - The tool `search_knowledge`, which the assistant's model uses to look in the knowledge base of the workspace it is in. <!-- pack:assistant -->
-- The job `reindex-knowledge`, after a change of embedding model.
+- The daily job `reindex-knowledge`: embeds documents again after a change of embedding model, and goes on with what a day's budget stopped.
 
 A knowledge base belongs to a person or to an organization, under forced row-level security. Every member may read and add; a member deletes what they added, an admin anything.
 
@@ -185,7 +185,8 @@ API tests are under `apps/api/tests/`: `integration/test_rag_api.py` unless anot
 | A file that is still being read | The document waits; the file's event brings it back | `integration/test_rag_ingestion.py`: `test_a_document_waits_for_a_file_that_is_being_read`, `test_a_file_that_is_read_brings_back_only_its_own_documents` |
 | A file that could not be read | `failed` with `file_unreadable`; no retry | `integration/test_rag_ingestion.py`: `test_a_document_whose_file_could_not_be_read_says_so` |
 | An event delivered twice, a step that fails halfway, a delete while embedding | Changes nothing; goes on where it stopped; ends quietly | `integration/test_rag_ingestion.py`: `test_an_event_delivered_again_changes_nothing`, `test_a_step_that_fails_goes_on_where_it_stopped`, `test_a_document_deleted_while_it_is_embedded_ends_the_chain_quietly` |
-| A day's budget used up | The document says it waits for it, and goes on later | `integration/test_rag_ingestion.py`: `test_a_used_up_budget_is_shown_and_waited_for` |
+| A day's budget used up | The document says it waits for it; one that stopped is started again by the daily job, oldest first | `integration/test_rag_ingestion.py`: `test_a_used_up_budget_is_shown_and_waited_for`, `test_the_job_tries_again_what_a_used_up_budget_stopped_oldest_first` |
+| A provider with no free place, or that limits its rate | The document only waits; a search is asked to come back (`429`) | `integration/test_rag_ingestion.py`: `test_no_free_place_only_makes_the_document_wait`; `integration/test_rag_search.py`: `test_with_no_free_place_a_search_is_asked_to_come_back` |
 | A provider that fails to the last attempt; a missing model or refused key | `failed`, with the reason, and can be tried again | `integration/test_rag_ingestion.py`: `test_after_the_last_attempt_the_document_says_why_and_can_be_tried_again`, `test_a_missing_model_or_a_refused_key_ends_at_once` |
 | Another embedding model | Old documents are counted in `waiting_for_reindex`, not mixed in, until the job | `integration/test_rag_ingestion.py`: `test_another_model_searches_its_own_documents_and_the_job_makes_the_others_anew` |
 | Nothing has happened to a document for three days | The job fails it, so that it can be tried again | `integration/test_rag_ingestion.py`: `test_a_document_nothing_has_moved_for_days_is_failed_so_that_it_can_be_tried_again` |
@@ -205,7 +206,7 @@ API tests are under `apps/api/tests/`: `integration/test_rag_api.py` unless anot
 | Markup in a title, label, passage or answer; a link that is not a web address | Shown as characters; not linked | panel: "is shown as text, in titles, passages, answers and labels", "links a page's address when it is http or https, and only then" |
 | A question or a passage in an address or an analytics property | Never | panel: "goes into no address, attribute a report copies, or analytics event" |
 | A citation by keyboard | A button named after its document opens the passage, and a link returns | panel: "makes each citation a button named after its document, which opens that passage", "opens a citation from the keyboard" |
-| The page a web page came from is refused | Nothing is added | `test_a_page_that_cannot_be_added_adds_nothing`, `test_a_page_counts_against_the_limits_of_reading` | <!-- pack:scrape -->
+| The page a web page came from is refused, or the knowledge base is full | Nothing is added; a full one reads no page | `test_a_page_that_cannot_be_added_adds_nothing`, `test_a_page_counts_against_the_limits_of_reading`, `test_a_full_knowledge_base_reads_no_page` | <!-- pack:scrape -->
 | The assistant's model asks to search | The caller's own passages only, bounded, no error repeating the query | `integration/test_rag_model_tools.py` | <!-- pack:assistant -->
 
 ## Extend it
