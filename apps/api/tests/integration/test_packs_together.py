@@ -64,6 +64,12 @@ def said(events: list[dict[str, Any]]) -> str:
     return "".join(event["text"] for event in events if event["type"] == "text")
 
 
+def tokens(h: Harness, user: str) -> dict[str, int]:
+    """The user's model tokens of today, by the feature they are counted under."""
+    usage = read(h, user, "/api/v1/llm/usage")
+    return {feature["feature"]: feature["used"] for feature in usage["features"]}
+
+
 def test_from_an_uploaded_file_to_an_answer_a_notice_and_a_webhook(
     new_harness: Callable[..., Harness], receiver: Receiver
 ) -> None:
@@ -80,6 +86,8 @@ def test_from_an_uploaded_file_to_an_answer_a_notice_and_a_webhook(
     document_id = added(add_file(h, "user_bob", file_id, org=ACME))
     drain(h)
     assert read(h, "user_bob", in_org(ACME, f"rag/documents/{document_id}"))["status"] == "ready"
+    # Ingestion's own tokens, before anything searches: the assistant's search counts under "rag" too.
+    assert tokens(h, "user_bob")["rag"] > 0
 
     # The assistant searches the knowledge base and answers from the passage.
     conversation, events = ask(h, "user_bob", ACME, QUESTION)
@@ -108,8 +116,7 @@ def test_from_an_uploaded_file_to_an_answer_a_notice_and_a_webhook(
     assert signed_by(secret, sent)
 
     # The tokens of the embedding, the search and the answer are counted to the member, in the organization.
-    usage = read(h, "user_bob", "/api/v1/llm/usage")
-    used = {feature["feature"]: feature["used"] for feature in usage["features"]}
+    used = tokens(h, "user_bob")
     assert set(used) == {"rag", "assistant"}
     assert all(used.values())
     counted = superuser_query(

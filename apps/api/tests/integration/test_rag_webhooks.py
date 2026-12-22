@@ -5,14 +5,17 @@ document. It needs the outgoing-webhooks pack beside the rag pack, so it goes wh
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, ProviderRejectedError
+from app.kernel.infrastructure.config import REPO_ROOT
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
+from app.modules.rag.domain import DocumentCode
 from tests.conftest import Harness
 from tests.integration import test_outgoing_webhooks as webhooks
 from tests.integration.test_outgoing_webhooks import (
@@ -24,7 +27,8 @@ from tests.integration.test_outgoing_webhooks import (
     secret_of,
     signed_by,
 )
-from tests.rag_helpers import Embedder, add_text, added, drain
+from tests.integration.test_rag_ingestion import Extractor
+from tests.rag_helpers import Embedder, add_file, add_text, added, drain, upload
 
 pytestmark = pytest.mark.db
 
@@ -40,11 +44,12 @@ REFUNDS = "Refunds are paid within fourteen days."
 def new_harness_fixture(make_harness: Callable[..., Harness], receiver: Receiver) -> Callable[..., Harness]:
     """Alice administers Acme and Bob is a member of it."""
 
-    def factory(model: Embedder | None = None, **settings: Any) -> Harness:
+    def factory(model: Embedder | None = None, *, extractor: Extractor | None = None, **settings: Any) -> Harness:
         h = make_harness(
             {**SANDBOX, **JOBS, **settings},
             outgoing_webhook_http=receiver.http,
             embedding_model=model or Embedder(),
+            **({} if extractor is None else {"file_extractor": extractor}),
         )
         h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
         h.directory.set("user_bob", [ExternalMembership(ACME, Role.MEMBER)])
@@ -136,6 +141,21 @@ def test_embedding_a_document_again_sends_nothing_unless_it_fails(
     ]
 
 
+def test_a_document_whose_file_cannot_be_read_is_sent_at_once(
+    new_harness: Callable[..., Harness], receiver: Receiver
+) -> None:
+    h = new_harness(extractor=Extractor(failures=2), outbox_max_attempts=2)
+    subscribe(h, receiver)
+    file_id = upload(h, "user_bob", "handbook.txt", REFUNDS.encode())
+    document_id = added(add_file(h, "user_bob", file_id))
+    assert sent(receiver, "bob") == []
+
+    drain(h)  # the files module gives up on the file
+
+    failed = {"document_id": document_id, "code": "file_unreadable"}
+    assert sent(receiver, "bob") == [("knowledge.document_failed", failed)]
+
+
 def test_what_the_knowledge_events_hold(new_harness: Callable[..., Harness]) -> None:
     offered = new_harness().container.outgoing_webhooks.service.offered
 
@@ -143,3 +163,12 @@ def test_what_the_knowledge_events_hold(new_harness: Callable[..., Harness]) -> 
         "knowledge.document_ready": ("document_id",),
         "knowledge.document_failed": ("document_id", "code"),
     }
+
+
+def test_the_guide_lists_every_code_of_knowledge_document_failed() -> None:
+    """A receiver is written from the guide, so its list is held to the codes there are."""
+    assert REPO_ROOT is not None
+    guide = (REPO_ROOT / "docs" / "features" / "outgoing-webhooks.md").read_text(encoding="utf-8")
+    [line] = [line for line in guide.splitlines() if line.startswith("- `code` of `knowledge.document_failed`:")]
+    listed = re.findall(r"`([a-z_]+)`", line.partition(":")[2])
+    assert listed == [code.value for code in DocumentCode]

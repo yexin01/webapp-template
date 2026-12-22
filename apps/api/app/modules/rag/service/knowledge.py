@@ -335,7 +335,8 @@ class KnowledgeService:
         return document
 
     def _presented(self, ctx: TenantContext, document: Document) -> Document:
-        """A document waiting for a file that nothing can be read from says so: no event tells it."""
+        """A document waiting for a file that nothing can be read from says so, also before the file's event has ended
+        it."""
         if document.status is not DocumentStatus.WAITING or document.file_id is None:
             return document
         try:

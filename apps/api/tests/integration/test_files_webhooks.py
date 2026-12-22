@@ -5,13 +5,17 @@ beside the files pack, so it goes when either does."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from app.kernel.infrastructure.config import REPO_ROOT
 from app.kernel.tenancy import Role
+from app.modules.files.api import FileCode
+from app.modules.identity.adapters.repository import PgIdentityRepository
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
 from tests.files_documents import pdf
@@ -24,6 +28,7 @@ from tests.integration.test_files_api import (  # noqa: F401 - the fixtures of t
     put_file,
     run_job,
 )
+from tests.integration.test_files_notices import stall
 from tests.integration.test_outgoing_webhooks import (
     IN_ACME,
     PERSONAL,
@@ -126,6 +131,23 @@ def test_an_organization_that_is_gone_is_told_of_no_file_and_nothing_raises(h: H
     assert superuser_query(h.database_url, "SELECT count(*) FROM app.outbox WHERE status <> 'processed'") == [(0,)]
 
 
+def test_system_work_tells_an_organization_that_is_marked_deleted_nothing(
+    h: Harness, receiver: Receiver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its endpoints and files stay, and a job goes on with them: nobody can act for it, so nothing leaves in its
+    name."""
+    stall(h, monkeypatch, h.login("user_alice"), base=ORG_FILES)
+    # What the identity module does for Clerk's organization.deleted: a mark, and no membership left.
+    with h.container.kernel.transactions(PgIdentityRepository).as_system() as t:
+        t.repo.mark_org_deleted(ACME)
+
+    assert run_job(h, "sweep-files")["files_stalled"] == 1
+    drain(h)
+
+    assert receiver.requests == []
+    assert superuser_query(h.database_url, "SELECT count(*) FROM app.webhook_deliveries") == [(0,)]
+
+
 def test_what_the_file_events_hold(h: Harness) -> None:
     offered = h.container.outgoing_webhooks.service.offered
 
@@ -134,3 +156,12 @@ def test_what_the_file_events_hold(h: Harness) -> None:
         "file.failed": ("file_id", "code"),
         "file.deleted": ("file_id",),
     }
+
+
+def test_the_guide_lists_every_code_of_file_failed() -> None:
+    """A receiver is written from the guide, so its list is held to the codes there are."""
+    assert REPO_ROOT is not None
+    guide = (REPO_ROOT / "docs" / "features" / "outgoing-webhooks.md").read_text(encoding="utf-8")
+    [line] = [line for line in guide.splitlines() if line.startswith("- `code` of `file.failed`:")]
+    listed = re.findall(r"`([a-z_]+)`", line.partition(":")[2])
+    assert listed == [code.value for code in FileCode]
