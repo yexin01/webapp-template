@@ -1,0 +1,224 @@
+"""How a document is cut into passages (RAG-04). A passage is about ``CHUNK_CHARACTERS`` long and never longer. It is
+cut where the text has a seam: before a heading, between paragraphs, at the end of a sentence, between words, and only
+then anywhere, though never between a letter and its mark. Each passage after the first of a run repeats the end of
+the one before, so that a sentence on the seam is whole in one of them; ``overlap`` says how many characters, and a
+reader of several neighbours takes them out again.
+
+A passage keeps the label of its place (a page, a sheet, a heading). Parts with different labels share a passage only
+when both are short.
+
+A document's text is from outside, so cutting it takes no longer than in proportion to its length, whatever it holds:
+a pattern begins a match only where a run begins and gives nothing back, a search looks a bounded way, and lengths
+are counted as pieces are added, never by joining them again."""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import unicodedata
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
+
+from app.kernel.text import one_line, visible
+
+CHUNK_CHARACTERS = 1_800
+OVERLAP_CHARACTERS = 200
+# A part shorter than this may share a passage with a neighbour of another label, if the neighbour is short too.
+SHORT_PART_CHARACTERS = 600
+MAX_CHUNKS = 2_000
+_MAX_LABEL = 200
+_MAX_HEADING = 100
+# The longest piece that fits beside the repeated end of the passage before it and a paragraph break.
+_PIECE = CHUNK_CHARACTERS - OVERLAP_CHARACTERS - 2
+# How far back a cut through characters looks for a place that does not split a letter from its marks.
+_LOOK_BACK = 32
+
+# A blank line, or a run of them: any whitespace between two newlines.
+_BLANK_LINES = re.compile(r"\n(?:[^\S\n]*+\n)++")
+# A longer run of spaces says nothing that one does not.
+_LONG_GAP = re.compile(r"(?<![^\S\n])[^\S\n]{200,}+")
+_HEADING = re.compile(rf"#{{1,6}}[ \t]+([^\n]{{1,{_MAX_HEADING}}})")
+# Where a sentence ends: a Latin stop with the quotes and brackets after it, before a space; the Chinese or Japanese
+# full stop, exclamation or question mark (U+3002, U+FF01, U+FF1F) with what closes after it; a newline.
+_SENTENCE_END = re.compile(
+    r"(?<![.!?\u2026])[.!?\u2026]++[\"'\u201d\u2019\u00bb)\]]*+\s+"
+    r"|[\u3002\uff01\uff1f]++[\"'\u201d\u2019\u300d\u300f\uff09\u3011]*+\s*|\n"
+)
+_WORD_END = re.compile(r"\s+")
+_SEAM = re.compile(r"\s+|[\u3002\uff01\uff1f]")
+
+
+@dataclass(frozen=True, slots=True)
+class Chunk:
+    label: str
+    text: str
+    overlap: int  # its first characters repeat the end of the passage before it
+    # It begins a run of its own, so that nothing of the passage before it goes on into it: a search that joins the
+    # two puts a blank line between them. A cut inside a run of text leaves no such line, with an overlap or without.
+    starts_run: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Unit:
+    """A piece that is never cut again: a heading, a paragraph, or a part of one."""
+
+    joiner: str  # what stands between it and the piece before it in the text
+    text: str
+    label: str  # of its part
+    short: bool  # whether its part is short
+    heading: str  # the heading it stands under, its own when it is one
+    is_heading: bool
+
+
+class _Filling:
+    """The passage being filled: its pieces, and their length, counted as they are added."""
+
+    def __init__(self, prefix: str = "", *, follows: bool = False) -> None:
+        self.units: list[_Unit] = []
+        self.prefix = prefix  # the repeated end of the passage before
+        self.follows = follows  # whether a passage of this run stands before it: the joiner before a piece is kept
+        self.short = True  # whether every part its pieces come from is short
+        self._joined = 0
+
+    def add(self, unit: _Unit) -> None:
+        self.units.append(unit)
+        self.short = self.short and unit.short
+        self._joined += len(unit.joiner) + len(unit.text)
+
+    def take_last(self) -> _Unit:
+        unit = self.units.pop()
+        self._joined -= len(unit.joiner) + len(unit.text)
+        return unit
+
+    def length(self, more: _Unit | None = None) -> int:
+        """The length of its text, with ``more`` added to it."""
+        joined = self._joined + (len(more.joiner) + len(more.text) if more else 0)
+        return len(self.prefix) + joined if self.follows else joined - len(self.units[0].joiner)
+
+    def chunk(self) -> Chunk:
+        joined = "".join(unit.joiner + unit.text for unit in self.units)
+        text = self.prefix + joined if self.follows else joined[len(self.units[0].joiner) :]
+        labels = list(dict.fromkeys(unit.label for unit in self.units if unit.label))
+        label = one_line(", ".join(labels) if labels else self.units[0].heading, _MAX_LABEL)
+        return Chunk(label, text, len(self.prefix), starts_run=not self.follows)
+
+
+def split_into_passages(parts: Iterable[tuple[str, str]]) -> list[Chunk]:
+    """``parts`` (label, text) as passages in order. Cutting stops at one past ``MAX_CHUNKS``: a caller that gets
+    more refuses the document."""
+    chunks: list[Chunk] = []
+    filling = _Filling()
+    for unit in _units(parts):
+        if filling.units and unit.label != filling.units[-1].label and not (unit.short and filling.short):
+            chunks.append(filling.chunk())
+            filling = _Filling()
+        elif filling.units and (
+            filling.length(unit) > CHUNK_CHARACTERS or (unit.is_heading and filling.length() > CHUNK_CHARACTERS // 2)
+        ):
+            # A heading goes with what follows it, never at the end of a passage.
+            carried = [filling.take_last()] if filling.units[-1].is_heading and len(filling.units) > 1 else []
+            chunks.append(filling.chunk())
+            rest = sum(len(u.joiner) + len(u.text) for u in [*carried, unit])
+            filling = _Filling(_tail(chunks[-1].text, min(OVERLAP_CHARACTERS, CHUNK_CHARACTERS - rest)), follows=True)
+            for heading in carried:
+                filling.add(heading)
+        filling.add(unit)
+        if len(chunks) > MAX_CHUNKS:
+            return chunks[: MAX_CHUNKS + 1]
+    if filling.units:
+        chunks.append(filling.chunk())
+    return chunks[: MAX_CHUNKS + 1]
+
+
+def content_hash(parts: Iterable[tuple[str, str]]) -> bytes:
+    """What "the same content" is: the text as it is kept, labels aside."""
+    texts = [text for text in (_kept(raw) for _, raw in parts) if text]
+    return hashlib.sha256("\n\n".join(texts).encode()).digest()
+
+
+def _kept(text: str) -> str:
+    """A part's text as passages keep it: without hidden characters, a run of blank lines as one, a long run of
+    spaces as one. The blank lines between two pieces would otherwise make a passage longer than it may be."""
+    return _LONG_GAP.sub(" ", _BLANK_LINES.sub("\n\n", visible(text))).strip()
+
+
+def _units(parts: Iterable[tuple[str, str]]) -> Iterator[_Unit]:
+    heading = ""
+    for raw_label, raw_text in parts:
+        label, text = one_line(raw_label, _MAX_LABEL), _kept(raw_text)
+        if not text:
+            continue
+        short = len(text) < SHORT_PART_CHARACTERS
+        for block in text.split("\n\n"):
+            for segment, joiner, is_heading in _segments(block):
+                if is_heading:
+                    heading = one_line(segment.lstrip("#"), _MAX_HEADING)
+                for position, piece in enumerate(_pieces(segment)):
+                    yield _Unit(joiner if position == 0 else "", piece, label, short, heading, is_heading)
+
+
+def _segments(block: str) -> Iterator[tuple[str, str, bool]]:
+    """A block as its headings and what stands between them, each with what precedes it and whether it is one."""
+    lines: list[str] = []
+    before = "\n\n"
+    for line in block.split("\n"):
+        if _HEADING.fullmatch(line):
+            if lines:
+                yield "\n".join(lines), before, False
+                lines, before = [], "\n"
+            yield line, before, True
+            before = "\n"
+            continue
+        lines.append(line)
+    if lines:
+        yield "\n".join(lines), before, False
+
+
+def _pieces(segment: str) -> Iterator[str]:
+    if len(segment) <= _PIECE:
+        yield segment
+        return
+    for sentence in _split_after(segment, _SENTENCE_END):
+        if len(sentence) <= _PIECE:
+            yield sentence
+            continue
+        for word in _split_after(sentence, _WORD_END):
+            yield from _by_characters(word)
+
+
+def _split_after(text: str, seam: re.Pattern[str]) -> Iterator[str]:
+    """``text`` cut after each match of ``seam``: nothing is lost, the whitespace stays with the piece before."""
+    start = 0
+    for match in seam.finditer(text):
+        yield text[start : match.end()]
+        start = match.end()
+    if start < len(text):
+        yield text[start:]
+
+
+def _by_characters(text: str) -> Iterator[str]:
+    start = 0
+    while len(text) - start > _PIECE:
+        end = start + _PIECE
+        cut = next((at for at in range(end, end - _LOOK_BACK, -1) if not _joined(text, at)), end)
+        yield text[start:cut]
+        start = cut
+    yield text[start:]
+
+
+def _joined(text: str, at: int) -> bool:
+    """Whether the character at ``at`` (above 0) belongs to the one before it: a combining mark, or what a joiner
+    ties to it."""
+    return unicodedata.category(text[at]).startswith("M") or text[at] == "\u200d" or text[at - 1] == "\u200d"
+
+
+def _tail(text: str, limit: int) -> str:
+    """The end of ``text``, at most ``limit`` characters, started at a word or a sentence where one is near."""
+    if limit <= 0:
+        return ""
+    cut = max(0, len(text) - limit)
+    if cut and not text[cut - 1].isspace() and (seam := _SEAM.search(text, cut, cut + limit // 2)):
+        cut = seam.end()
+    while 0 < cut < len(text) and _joined(text, cut):
+        cut += 1
+    return text[cut:]

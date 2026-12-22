@@ -237,6 +237,16 @@ NOT_COUNTED = {
     ("POST", "/api/v1/files/{file_id}/complete"): "WRITES_PER_USER_PER_MINUTE, counted by the service",
     ("POST", "/api/v1/orgs/{org_id}/files/{file_id}/complete"): "WRITES_PER_USER_PER_MINUTE, counted by the service",
     # pack:files:end
+    # pack:rag:start
+    ("POST", "/api/v1/rag/search"): "its own limit: RAG_SEARCHES_PER_USER_PER_MINUTE",
+    ("POST", "/api/v1/orgs/{org_id}/rag/search"): "its own limit: RAG_SEARCHES_PER_USER_PER_MINUTE",
+    ("POST", "/api/v1/rag/answer"): "its own limit: RAG_SEARCHES_PER_USER_PER_MINUTE, and the model's",
+    ("POST", "/api/v1/orgs/{org_id}/rag/answer"): "its own limit: RAG_SEARCHES_PER_USER_PER_MINUTE, and the model's",
+    # pack:scrape:start
+    ("POST", "/api/v1/rag/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
+    ("POST", "/api/v1/orgs/{org_id}/rag/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
+    # pack:scrape:end
+    # pack:rag:end
 }
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

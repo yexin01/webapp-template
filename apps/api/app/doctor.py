@@ -414,6 +414,7 @@ WORKER_EVENT_TYPES: Mapping[str, str] = MappingProxyType(
         "identity.user_deleted": "the Clerk webhook (IdentityWebhookService._apply)",
         "billing.entitlement_changed": "synchronization and reconciliation (BillingService._store)",  # pack:stripe
         "files.file_ready": "the extraction handler (FileService.extract)",  # pack:files
+        "rag.passages_stored": "the ingestion handlers and the job reindex-knowledge",  # pack:rag
     }
 )
 

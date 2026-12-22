@@ -319,6 +319,28 @@ export const PACKS = [
       /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b|(?:features|app)\/files\b|\bFilesPanel\b|["'`]\/files(?=["'`?#])/i,
   }),
   pack({
+    name: "rag",
+    aliases: ["knowledge", "knowledge-base"],
+    job: "A knowledge base: documents in, passages and cited answers out",
+    provider: "PostgreSQL with pgvector, and the llm pack's models",
+    keys: "None of its own (the llm pack's)",
+    requires: ["llm", "files"],
+    // The module (with its tool for the assistant), its tables and their tests, with the helpers they share.
+    owns: [
+      "apps/api/app/modules/rag/",
+      "apps/api/tests/rag_helpers.py",
+      "apps/api/tests/unit/test_rag_*.py",
+      "apps/api/tests/integration/test_rag_*.py",
+      "supabase/migrations/20261222000400_rag.sql",
+    ],
+    // The reindexing job's schedule, as the files pack has its sweep's.
+    edits: [{ file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/reindex-knowledge" } }],
+    // Its settings, module and classes, tables, permissions, events, routes, job and tool, and its requirements. Never
+    // "knowledge" alone, which is prose.
+    identifiers:
+      /(?<![A-Za-z0-9_])RAG_|(?<![A-Za-z0-9_])rag_(?:documents|chunks|helpers|reservations|searches|max|answer)|modules[./]rag\b|\b(?:KnowledgeService|KnowledgeLimits|RagSettings|RagModule|build_rag)\b|\bKNOWLEDGE_(?:READ|ADD|DELETE)\b|\bknowledge:(?:read|add|delete)\b|\brag\.(?:document_added|passages_stored|cut|embed|file_ready)\b|\/(?:v1|\{org_id\})\/rag\b|\breindex-knowledge\b|\bsearch_knowledge\b|\bRAG-0\d\b/i,
+  }),
+  pack({
     name: "mcp",
     aliases: ["agents"],
     job: "Read-only access for AI agents",
@@ -365,9 +387,9 @@ export const PACKS = [
     // Every case runs with WEBSEARCH_MODE set: a deployment must name each mode, and the API refuses one it lacks.
     edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["WEBSEARCH_MODE"] }],
     // The pack's own names, in any spelling, and its providers by name. Never "search" or "search the web" alone, which
-    // other features and the specification's prose use.
+    // other features and the specification's prose use. Nor PostgreSQL's `websearch_to_tsquery`, a word search.
     // "exa" but not the first half of a broken "exa mple", which tests of addresses write.
-    identifiers: /web[ _-]?search|tavily|\bbrave(?:search)?\b|\bexa(?:search)?\b(?![\s\\]t?mple)|\bMockSearch\b/i,
+    identifiers: /web[ _-]?search(?!_to_tsquery)|tavily|\bbrave(?:search)?\b|\bexa(?:search)?\b(?![\s\\]t?mple)|\bMockSearch\b/i,
   }),
   pack({
     name: "assistant",
