@@ -1004,18 +1004,29 @@ def test_a_limit_of_a_minute_leaves_pages_for_the_next_run_and_reads_them_all(
     assert rows(harness, "SELECT count(*) FROM app.page_watches WHERE content_hash IS NULL") == [(0,)]
 
 
-def test_when_the_days_pages_are_used_up_the_rest_wait_and_none_is_blamed(
-    make_harness: Callable[..., Harness],
+def test_when_the_days_pages_are_used_up_the_run_stops_and_none_is_blamed(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     harness = make_harness({"scrape_pages_global_per_day": 1})
-    watch(harness, name="one")
-    watch(harness, name="two")
+    watch(harness)
+    for other in ("user_b", "user_c"):
+        harness.container.page_watches.service.create(harness.context(other), "Another's", ARTICLE)
+    reader = harness.container.scrape.service
+    read, asked = reader.read, []
 
-    for _ in range(2):
-        assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 1}
+    def counted(ctx: TenantContext, url: str) -> ScrapedPage:
+        asked.append(url)
+        return read(ctx, url)
 
-    blamed = "SELECT count(*) FROM app.page_watches WHERE content_hash IS NULL OR failures > 0"
-    assert rows(harness, blamed) == [(0,)]
+    monkeypatch.setattr(reader, "read", counted)
+
+    for _ in range(3):
+        asked.clear()
+        assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 2}
+        assert len(asked) == 2  # the second found the day's pages used up, and nothing is asked for after it
+
+    unread_or_blamed = "SELECT count(*) FROM app.page_watches WHERE content_hash IS NULL OR failures > 0"
+    assert rows(harness, unread_or_blamed) == [(0,)]
 
 
 def test_with_reading_switched_off_the_run_fails_and_no_page_is_blamed(
@@ -1030,9 +1041,7 @@ def test_with_reading_switched_off_the_run_fails_and_no_page_is_blamed(
     assert rows(harness, "SELECT checked_at, failures FROM app.page_watches") == [(None, 0)]
 
 
-def test_two_runs_at_once_tell_one_change_once(
-    harness: Harness, told: Told, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_two_runs_at_once_tell_one_change_once(harness: Harness, told: Told, monkeypatch: pytest.MonkeyPatch) -> None:
     watch(harness)
     a_day_later(harness)
     the_page_was_different(harness)
