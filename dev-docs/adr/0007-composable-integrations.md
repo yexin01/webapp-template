@@ -1,6 +1,6 @@
 # ADR-0007 — Composable Integrations: an App Picks Its Tools
 
-- **Status:** The direction is the owner's (2026-12-19), and the owner approved the design and asked for all of it to be built the same day. How it is built was handed over ("the best architecture we can provide"): the choices below are the design's and the builders', **adopted by delegation** and `OPEN` until the owner confirms them (AGENTS.md rule 3). [Open for the owner](#open-for-the-owner) lists what to confirm and the questions the work raised.
+- **Status:** The direction is the owner's (2026-12-19), and the owner approved the design and asked for all of it to be built the same day. How it is built was handed over ("the best architecture we can provide"): the choices below are the design's and the builders', **adopted by delegation** and `OPEN` until the owner confirms them (AGENTS.md rule 3). On 2026-12-22 the owner confirmed two of them: an app may leave out Stripe and Resend ([C9](#c9--the-minimum-of-2026-11-04)), and every pack is kept by default ([C3](#c3--picking---with-once)). [Open for the owner](#open-for-the-owner) lists what to confirm and the questions the work raised.
 - **Date:** 2026-12-21 (direction and design 2026-12-19; built 2026-12-19 to 2026-12-21)
 - **Decided by:** The owner gave the direction and approved the design on 2026-12-19, and authorized the one-time rewrite of the migrations ([C5](#c5--migrations-a-pack-owns-whole-files-and-the-one-time-rewrite)). Agents chose the details under the owner's delegation: for each, the most conservative option that fits the direction. A choice that would change an integration's behavior was not made.
 - **Relates to:**
@@ -62,7 +62,7 @@ Rules for reading this record:
 
 ## C3 — Picking: `--with`, once
 
-- **Built.** `pnpm init-template … --with <names>` keeps the named packs and removes the others. Names are case-insensitive and aliases count; the core names (`clerk`, `postgres`, `supabase`, `vercel`) and `none` are accepted and keep nothing more, so `--with clerk` keeps the core alone; an unknown name is refused with the catalogue. Without `--with`, every pack is kept, as before.
+- **Built.** `pnpm init-template … --with <names>` keeps the named packs and removes the others. Names are case-insensitive and aliases count; the core names (`clerk`, `postgres`, `supabase`, `vercel`) and `none` are accepted and keep nothing more, so `--with clerk` keeps the core alone; an unknown name is refused with the catalogue. Without `--with`, every pack is kept, as before; the owner confirmed this default on 2026-12-22 ([C9](#c9--the-minimum-of-2026-11-04) quotes the answer).
 - **Adopted by delegation (`OPEN`).**
   1. The selection is made on the first run only (REPO-13: a finished copy is never touched again). The same `--with` again changes nothing; another is refused, naming the recorded selection. Before anything is deleted, the new `AGENTS.md` records the selection (under "Integrations in this app": the tools kept and left out, the template's repository and commit, and how to add a tool back), so a run that stopped part-way is finished by the same command. A finished copy without the record takes its selection from the files the packs own.
   2. The record is in `AGENTS.md` only. The design also named the README, but the README is the adopter's to rewrite, and one record is the source a later run reads. With `--keep-template-material`, a run that removes integrations appends the record to the kept `AGENTS.md`.
@@ -122,15 +122,15 @@ Rules for reading this record:
 
 - **Context.** §2 lists every provider as approved. On 2026-11-04 the owner named "the minimum" set of integrations: "The minimum is supabase, stripe, clerk, vercel, resend" (DEC-015).
 - **Built.** The template still ships every approved provider, each the default and only provider for its job. What changes is that an app made from it may leave a job out, billing and email included. §2 says so in a note.
-- **Adopted by delegation (`OPEN`).**
-  1. Billing and email are optional packs, like the others, because the direction of 2026-12-19 asks that "anyone can decide which kind of tool they want". Reading "the minimum" as what the template must ship, not what every app must keep, is a reading the owner should confirm ([question 2.1](#open-for-the-owner)).
+- **Confirmed by the owner on 2026-12-22**, answering whether an app may leave out Stripe and Resend, and what setup keeps by default: "yes apps can leave out Stripe and Resend, keep everything by default, but everything is still modular".
+  1. Billing and email are optional packs, like the others: "the minimum" is what the template ships, not what every app must keep.
 
 ## Open for the owner
 
-1. **Confirm or reverse the choices adopted by delegation**, item by item: C1 to C9. Until confirmed, each stays `OPEN` and stands as built.
-2. **Answer the questions the work raised.** What stands meanwhile follows each question.
-   1. **The minimum (C9).** May an app leave out billing (Stripe) and email (Resend), which the owner called part of the minimum on 2026-11-04? Meanwhile both are optional packs. Making them mandatory would move them into the core: their manifest entries go, and `--with` stops offering them.
-   2. **The default (C3).** Without `--with`, every pack is kept, as before. Should the default be the core alone, or the minimum?
+1. **Confirm or reverse the choices adopted by delegation**, item by item: C1 to C8. Until confirmed, each stays `OPEN` and stands as built. C9, and C3's default, were confirmed on 2026-12-22.
+2. **Answer the questions the work raised.** What stands meanwhile follows each question. Questions 1 and 2 are answered; they keep their numbers.
+   1. **The minimum (C9).** May an app leave out billing (Stripe) and email (Resend), which the owner called part of the minimum on 2026-11-04? **Answered on 2026-12-22: yes.** Nothing changes in what was built.
+   2. **The default (C3).** Without `--with`, every pack is kept, as before. Should the default be the core alone, or the minimum? **Answered on 2026-12-22: keep everything.** Nothing changes in what was built.
    3. **Adding a tool back (C3, item 4).** It is a guided copy, documented in the record. Should it become a command, which the design left out as a non-goal?
    4. **CSS (C4, item 8).** The Pro badge's style stays in every app, unused without billing. Add a block marker form for CSS, or move the rule into a file billing owns?
    5. **The `compose` job (C8).** It runs eight selections, each a full set of gates on its own copy, for every pull request and every push to main. Should it be a required check (the GitHub settings are the owner's to apply, P-6), run on a schedule instead, or stay as it is?
