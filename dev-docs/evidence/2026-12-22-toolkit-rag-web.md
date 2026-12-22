@@ -9,9 +9,9 @@ Scope: the web feature `knowledge`, the guide `docs/features/rag.md` and the pac
 | `vitest run src/features/knowledge`: the page, the reading of an answer into paragraphs, the asking again (`mocked`: the API client is replaced) | 95 tests passed |
 | `ruff check`, `ruff format --check`, `lint-imports`, `mypy`, `prettier --check`, `tsc`, `check:packs`, `node --test scripts/tests/packs.test.mjs`, after the last merge of `toolkit` | All passed |
 | The lane's checks on `640594a`, before `toolkit` had the files pack | **Failed** in two steps, both from the older copy of that pack which came with the API's branch: `mypy` (23 errors in `app/modules/files`) and two API tests that lacked its job and its mode (1,043 passed). The merge of `toolkit` at `87da965` replaced the copy |
+| The lane's checks on `03a39d3`, after that merge | **Failed** in `api-tests` alone, 27 tests; every other step passed. 26 are the pack's ingestion and search tests: their fake embedder does not say `max_batch_texts` and `max_batch_characters`, which the newer `llm` port asks of an adapter. One was the order of the job list, put right in the next commit |
+| `test_rag_*.py` and `test_composition_contributions.py`, with those two attributes given to the fake by a plugin for this run only | 328 tests passed. The fake itself is not changed here: the API's branch owns it |
 | The files with marked regions of the web feature, the API client, its tests and the accessibility states, the regions of `rag`, of `files` with `rag`, of `llm`, `rag` and `assistant`, or of `scrape` removed from copies, then `prettier`; the API's composition files the same way, then `ruff` | No difference of the knowledge base's making. With `files` or with `scrape` removed, `client.test.ts` keeps one double blank line beside that pack's own region, which `pnpm format` in `init-template` removes |
-
-The lane's closing checks run on the commit that adds this record and are quoted in the task's report.
 
 ## One look in a real browser (`local`, mocked integrations)
 
