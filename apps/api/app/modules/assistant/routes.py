@@ -500,7 +500,7 @@ def build_router(
         responses={200: STREAM, **SEND_ERRORS},
         dependencies=[requires(ASSISTANT_USE)],
     )
-    async def send_message(conversation_id: UUID, body: MessageSend, ctx: Personal) -> Response:
+    async def create_message(conversation_id: UUID, body: MessageSend, ctx: Personal) -> Response:
         """Send a message in a personal conversation; the answer is streamed."""
         return await answer(ctx, conversation_id, body)
 
@@ -566,7 +566,7 @@ def build_router(
         responses={200: STREAM, **SEND_ERRORS},
         dependencies=[requires(ASSISTANT_USE)],
     )
-    async def send_org_message(conversation_id: UUID, body: MessageSend, ctx: Organization) -> Response:
+    async def create_org_message(conversation_id: UUID, body: MessageSend, ctx: Organization) -> Response:
         """Send a message in a conversation in the organization; the answer is streamed."""
         return await answer(ctx, conversation_id, body)
 

@@ -66,10 +66,10 @@ export interface paths {
         get: operations["list_messages"];
         put?: never;
         /**
-         * Send Message
+         * Create Message
          * @description Send a message in a personal conversation; the answer is streamed.
          */
-        post: operations["send_message"];
+        post: operations["create_message"];
         delete?: never;
         options?: never;
         head?: never;
@@ -379,10 +379,10 @@ export interface paths {
         get: operations["list_org_messages"];
         put?: never;
         /**
-         * Send Org Message
+         * Create Org Message
          * @description Send a message in a conversation in the organization; the answer is streamed.
          */
-        post: operations["send_org_message"];
+        post: operations["create_org_message"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1512,7 +1512,7 @@ export interface operations {
             };
         };
     };
-    send_message: {
+    create_message: {
         parameters: {
             query?: never;
             header?: never;
@@ -2755,7 +2755,7 @@ export interface operations {
             };
         };
     };
-    send_org_message: {
+    create_org_message: {
         parameters: {
             query?: never;
             header?: never;

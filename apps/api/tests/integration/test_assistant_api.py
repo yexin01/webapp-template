@@ -33,6 +33,7 @@ from app.modules.llm.api import (
 )
 from app.modules.projects.domain import PROJECT_READ
 from tests.conftest import Harness, superuser_query
+from tests.idempotency import key_in_flight, key_scope
 from tests.llm_fakes import ScriptedChatModel, call, calls, says
 
 pytestmark = pytest.mark.db
@@ -146,6 +147,25 @@ def test_a_conversation_is_its_creators_only_even_for_an_admin_of_the_organizati
     # Nor does the creator see it outside the organization it belongs to.
     assert harness.client.get(f"{base()}/{mine}", headers=harness.login(ALICE)).status_code == 404
     assert harness.client.get(f"{base(ACME)}/{mine}", headers=harness.login(ALICE)).status_code == 200
+
+
+def test_a_conversation_created_again_with_its_key_is_created_once(harness: Harness) -> None:
+    """API-05: and while a first request holds the key, the same key is refused at once."""
+    headers = {**harness.login(ALICE), "Idempotency-Key": "assistant-conversation-key"}
+    first = harness.client.post(base(), headers=headers)
+    again = harness.client.post(base(), headers=headers)
+    assert (first.status_code, again.status_code, again.content) == (201, 201, first.content)
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.assistant_conversations") == [(1,)]
+
+    harness.directory.set(ALICE, [ExternalMembership(ACME, Role.MEMBER)])
+    assert harness.client.get(base(ACME), headers=harness.login(ALICE)).status_code == 200  # mirrors the membership
+    for org, route in ((None, "/assistant/conversations"), (ACME, "/orgs/{org_id}/assistant/conversations")):
+        key = f"assistant-key-in-flight-{org}"
+        scope = key_scope(harness.database_url, user=ALICE, org=org, route=route, key=key)
+        with key_in_flight(harness.database_url, scope):
+            busy = harness.client.post(base(org), headers={**harness.login(ALICE), "Idempotency-Key": key})
+        assert (busy.status_code, busy.json()["code"]) == (409, "IDEMPOTENCY_KEY_IN_USE")
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.assistant_conversations") == [(1,)]
 
 
 def test_deleting_a_conversation_deletes_its_messages(make_harness: Callable[..., Harness]) -> None:

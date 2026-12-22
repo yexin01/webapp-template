@@ -1871,7 +1871,7 @@
       },
       "post": {
         "description": "Send a message in a personal conversation; the answer is streamed.",
-        "operationId": "send_message",
+        "operationId": "create_message",
         "parameters": [
           {
             "in": "path",
@@ -2010,7 +2010,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Send Message",
+        "summary": "Create Message",
         "tags": [
           "assistant"
         ]
@@ -3717,7 +3717,7 @@
       },
       "post": {
         "description": "Send a message in a conversation in the organization; the answer is streamed.",
-        "operationId": "send_org_message",
+        "operationId": "create_org_message",
         "parameters": [
           {
             "in": "path",
@@ -3869,7 +3869,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Send Org Message",
+        "summary": "Create Org Message",
         "tags": [
           "assistant"
         ]

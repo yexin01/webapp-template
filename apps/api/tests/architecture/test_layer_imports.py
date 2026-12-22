@@ -57,7 +57,10 @@ class Layer:
 
 KERNEL = Layer("kernel core")
 DOMAIN = Layer("domain")
-USE_CASES = Layer("ports, services and probes", third_party=frozenset({"pydantic"}))
+# What ports, services and probes may import of the kernel besides its core.
+USE_CASE_KERNEL: tuple[str, ...] = ()
+USE_CASE_KERNEL += ("app.kernel.model_tools",)  # pack:assistant
+USE_CASES = Layer("ports, services and probes", third_party=frozenset({"pydantic"}), kernel=USE_CASE_KERNEL)
 ROUTES = Layer(
     "routes",
     third_party=frozenset({"anyio", "fastapi", "pydantic", "starlette"}),

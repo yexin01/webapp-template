@@ -302,6 +302,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             *map(id, found),
             id(container.diagnostics.contribution),
             id(container.mcp.contribution),  # pack:mcp
+            id(container.assistant.contribution),  # pack:assistant
         ]
     finally:
         container.close()
@@ -1068,6 +1069,7 @@ def test_the_dependencies_of_an_include_do_not_reach_an_application_mounted_in_t
     [
         "build_diagnostics",
         "build_mcp",  # pack:mcp
+        "build_assistant",  # pack:assistant
     ],
 )
 def test_a_route_of_a_part_built_from_the_modules_that_declares_one_stops_startup_too(
