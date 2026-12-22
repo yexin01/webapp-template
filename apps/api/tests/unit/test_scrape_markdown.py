@@ -485,6 +485,17 @@ def test_a_page_of_too_many_elements_is_cut_and_says_so() -> None:
     assert len(document.markdown) <= MAX_MARKDOWN
 
 
+@pytest.mark.parametrize("piece", ["<html lang=en>", "<title></title>", "<base href=/x>", "<meta name=a content=b>"])
+def test_the_elements_that_say_things_about_the_page_count_like_any_other(piece: str) -> None:
+    """SCR-02: they are kept wherever they stand, past the depth limit too, so they use the same nodes."""
+    page = "<div>" * 150 + piece * 150_000 + "</div>" * 150 + "<p>after</p>"
+
+    document = read_html(page, URL)
+
+    assert document.truncated is True
+    assert "after" not in document.markdown
+
+
 @pytest.mark.parametrize("tag", ["<a " * 700_000, "<div " + "a=1 " * 500_000], ids=["never ends", "attributes"])
 def test_a_tag_that_does_not_end_cannot_take_the_memory(tag: str) -> None:
     """SCR-02, T-30: what the parser holds back as unfinished is bounded."""

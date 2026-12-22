@@ -147,10 +147,14 @@ class Tree(HTMLParser):
         except (AssertionError, ValueError):  # what the parser raises on some broken declarations
             self.truncated = True
 
-    def _add(self, child: Node | str) -> None:
+    def _count(self) -> None:
+        """Every node that is kept is one of the budget, wherever it is kept."""
         self._nodes += 1
         if self._nodes > MAX_NODES:
             raise _FullError
+
+    def _add(self, child: Node | str) -> None:
+        self._count()
         self._stack[-1].children.append(child)
 
     def _end(self, tags: frozenset[str] | set[str], boundaries: frozenset[str]) -> None:
@@ -183,12 +187,15 @@ class Tree(HTMLParser):
         if tag in _IMPLIED_END:
             self._end(*_IMPLIED_END[tag])
         node = Node(tag, kept, _is_hidden(tag, kept) or tag in _UNREAD)
-        if tag in ("meta", "base", "title", "html"):
+        says_about_the_page = tag in ("meta", "base", "title", "html")
+        if says_about_the_page:
             self.metadata.append(node)
         if tag in _VOID:
             self._add(node)
             return
         if len(self._stack) > MAX_DEPTH:
+            if says_about_the_page:
+                self._count()  # too deep to be built, and kept all the same
             if node.hidden:
                 self._opaque, self._opaque_depth = tag, 1  # too deep to be built: still not to be read
             else:
