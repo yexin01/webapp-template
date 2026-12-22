@@ -194,6 +194,7 @@ class _Pass:
         self._ring = ring
         self.own_events = own
         self.deadline = deadline
+        self.a_run_failed = False  # set by the run that fails, on its thread, before any event goes back
         # The slow events to handle: those of the request and of its chain, and those of other requests' chains, apart
         # so that the second are logged under nobody's ID.
         self._slow_of_the_request: deque[UUID] = deque(own_slow)
@@ -236,21 +237,28 @@ class _Pass:
     def slow(self, taken: _Taken | None) -> None:
         """A run of the second part: the event it was started for, if it was for one, then the slow events handed to
         it, then the slow ones that others left, one at a time. What is handed over meanwhile goes before the next of
-        those."""
-        if taken is not None:
-            self._dispatch_slow(deque([taken.event_id]), of_others=taken.of_others)
-        while True:
-            for of_others in (False, True):
-                self._dispatch_slow(self._queue(of_others), of_others=of_others)
-            left = run_unattributed(
-                self._dispatcher.dispatch_left,
-                slow=True,
-                at_most=1,
-                left_after=self._left_after,
-                deadline=self.deadline,
-            )
-            if not left.claimed:
-                return
+        those. A run that fails before it claimed its event puts it back, for a run of the pass that still goes on."""
+        mine = deque[UUID]() if taken is None else deque([taken.event_id])
+        try:
+            if taken is not None:
+                self._dispatch_slow(mine, of_others=taken.of_others)
+            while True:
+                for of_others in (False, True):
+                    self._dispatch_slow(self._queue(of_others), of_others=of_others)
+                left = run_unattributed(
+                    self._dispatcher.dispatch_left,
+                    slow=True,
+                    at_most=1,
+                    left_after=self._left_after,
+                    deadline=self.deadline,
+                )
+                if not left.claimed:
+                    return
+        except BaseException:
+            self.a_run_failed = True  # first: the pass must not start a run for what goes back now
+            if taken is not None and mine:
+                self.put_back(taken)
+            raise
 
     def _queue(self, of_others: bool) -> deque[UUID]:
         return self._slow_of_others if of_others else self._slow_of_the_request
@@ -511,7 +519,7 @@ class AfterResponseDispatch:
 
             while True:
                 news = bell.listen()
-                in_time = not failed and time.monotonic() < work.deadline
+                in_time = not (failed or work.a_run_failed) and time.monotonic() < work.deadline
                 while in_time and work.slow_waiting:
                     placed = self._second.take(leaving=1 if going else 0)
                     if not placed and (going or deferred):

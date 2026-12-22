@@ -41,6 +41,7 @@ import pytest
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.errors import DependencyUnavailableError
 from app.kernel.events import SLOW_PLACES, Delivered, DomainEvent, EventHandlers, PutOffError
+from app.kernel.http.request_scope import _Pass
 from app.kernel.infrastructure import db as db_module
 from app.kernel.infrastructure.db import WORKER_ROLE
 from app.kernel.infrastructure.observability import JsonFormatter
@@ -805,6 +806,74 @@ def test_a_second_part_that_failed_is_not_run_again_by_the_same_pass(
         one_request(harness, outbox, [(seeded(harness, Quick), Quick), (seeded(harness, Slow), Slow)])
     assert (len(runs), len(messages(caplog, "after_response_dispatch_failed"))) == (1, 1)
     assert statuses(harness, Slow) == [UNTOUCHED, UNTOUCHED]
+
+
+@pytest.mark.parametrize("failing", ["dispatch_slow", "_claim_in_time"])
+def test_the_event_of_a_run_that_failed_before_it_claimed_it_goes_to_a_run_that_goes_on(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failing: str
+) -> None:
+    """The second run's first transaction fails, or its claim does, as with a connection that the server closed."""
+    first, failed = Hang(), threading.Event()
+    own = [seeded(harness, Slow) for _ in range(2)]
+
+    def slow(event: Delivered[Slow]) -> None:
+        if event.id == own[0]:
+            first(event)
+
+    outbox = dispatcher(harness, slow=slow)
+    method = getattr(outbox, failing)
+
+    def failing_once(*args: Any, **kwargs: Any) -> Any:
+        ids = list(args[0] if failing == "dispatch_slow" else args[1])
+        if ids == [own[1]] and not failed.is_set():
+            failed.set()
+            raise RuntimeError("the server closed the connection")
+        return method(*args, **kwargs)
+
+    monkeypatch.setattr(outbox, failing, failing_once)
+    with caplog.at_level(logging.ERROR), server(harness, outbox, first) as app:
+        request = app.request(*((event_id, Slow) for event_id in own))
+        first.await_entered(1)
+        wait_until(lambda: messages(caplog, "after_response_dispatch_failed"), "the second run did not fail")
+        first.release.set()
+        request.result(WAIT_SECONDS)
+    assert len(messages(caplog, "after_response_dispatch_failed")) == 1
+    assert statuses(harness, Slow) == [DONE, DONE]
+
+
+def test_an_event_whose_claim_keeps_failing_is_tried_once_by_each_run_that_goes_on(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The event goes back to its queue, and the pass starts no run after a failed one, so it cannot go round and
+    round. The loop gets a turn while the event goes back, which is when a run could start for it."""
+    first = Hang()
+    own = [seeded(harness, Slow) for _ in range(2)]
+    outbox = dispatcher(harness, slow=lambda event: first(event))
+    claim, put_back, claims = outbox._claim_in_time, _Pass.put_back, []
+
+    def failing(deadline: float, ids: Any, **kwargs: Any) -> Any:
+        if ids == [own[1]]:
+            claims.append(1)
+            raise RuntimeError("the server closed the connection")
+        return claim(deadline, ids, **kwargs)
+
+    def then_the_loop(work: _Pass, taken: Any) -> None:
+        put_back(work, taken)
+        work._ring()
+        for _ in range(2):  # the second turn comes after what the ring woke
+            anyio.from_thread.run_sync(lambda: None)
+
+    monkeypatch.setattr(outbox, "_claim_in_time", failing)
+    monkeypatch.setattr(_Pass, "put_back", then_the_loop)
+    with caplog.at_level(logging.ERROR), server(harness, outbox, first) as app:
+        request = app.request(*((event_id, Slow) for event_id in own))
+        first.await_entered(1)
+        wait_until(lambda: messages(caplog, "after_response_dispatch_failed"), "the second run did not fail")
+        first.release.set()
+        request.result(WAIT_SECONDS)
+    assert len(claims) == 2, "the run that failed and the one that went on"
+    assert len(messages(caplog, "after_response_dispatch_failed")) == 1
+    assert rows(harness)[own[1]] == UNTOUCHED
 
 
 def test_a_request_cancelled_while_its_first_part_works_ends_the_waiting(harness: Harness) -> None:

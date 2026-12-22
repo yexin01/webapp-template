@@ -280,7 +280,7 @@ class OutboxDispatcher:
         own.
 
         It takes each event from ``ids`` as it starts it, so other threads may add to ``ids`` and take from it
-        meanwhile.
+        meanwhile. One whose claim raises goes back to the front, for another thread that takes from ``ids``.
         """
         report = DrainReport()
         slow = self._handlers.slow_types()
@@ -293,7 +293,11 @@ class OutboxDispatcher:
                 event_id = ids.popleft()
             except IndexError:  # another run of the second part took the last one
                 break
-            event = self._claim_in_time(deadline, [event_id], only_types=slow)
+            try:
+                event = self._claim_in_time(deadline, [event_id], only_types=slow)
+            except BaseException:
+                ids.appendleft(event_id)  # should the claim have committed after all, the next one finds nothing
+                raise
             if event is not None:
                 with recorded_events() as follow_ups:
                     self._handle(event, report)
