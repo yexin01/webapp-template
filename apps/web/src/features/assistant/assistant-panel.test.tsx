@@ -1179,6 +1179,26 @@ describe("the day's tokens, which the page shows", () => {
     await waitFor(() => expect(ended()).toBe("Answers ended: 1"));
   });
 
+  // The browser gives up at once; the server counts the call as the run ends, a moment later.
+  it("are read once more when the conversation is asked again after a stop", async () => {
+    const user = fakeTimers();
+    await renderWithUsage();
+    const run = await ask("Count", user);
+    api.listMessages.mockResolvedValue(
+      messages([
+        said("a1", "assistant", "", { status: "cancelled" }),
+        said(run.message.id, "user", "Count"),
+      ]),
+    );
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(ended()).toBe("Answers ended: 1");
+
+    await poll();
+    expect(ended()).toBe("Answers ended: 2");
+    await poll();
+    expect(ended()).toBe("Answers ended: 2"); // once is enough
+  });
+
   it("are read again when an answer that was written elsewhere has ended", async () => {
     fakeTimers();
     api.listConversations.mockResolvedValue(conversations([conversation("c1", "Still going?")]));

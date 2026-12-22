@@ -97,6 +97,8 @@ export function Chat({
       setAnnouncement(announce(message));
       onAnswerEnd();
     },
+    // After a stop, the server counts the call a moment after the browser gave up on it.
+    onRechecked: onAnswerEnd,
     onGone: () => {
       if (conversationId !== null) gone(conversationId, "Your next message starts a new one.");
     },
