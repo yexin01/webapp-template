@@ -67,10 +67,15 @@ function Files({ orgId }: { orgId: string | null }) {
     (id) => rows.current.get(id),
   );
   const { headingRef, loadMoreRef, failureRef } = panel;
+  /** How often a file of each name was uploaded since the list was opened. */
+  const uploaded = useRef(new Map<string, number>());
   const { queue, uploads } = useUploads(orgId, {
     done: (file) => {
       list.add(file);
-      panel.announce(`Uploaded “${file.name}”.`);
+      const times = (uploaded.current.get(file.name) ?? 0) + 1;
+      uploaded.current.set(file.name, times);
+      // The same words set twice in a row are read once, so a further upload of a name says which it is (FE-09).
+      panel.announce(`Uploaded “${file.name}”${times === 1 ? "" : ` (${times} times now)`}.`);
     },
     kept: (file) => {
       list.add(file);

@@ -145,6 +145,33 @@ def test_the_html_firecrawl_gives_is_written_by_the_pack_s_own_converter() -> No
     assert page.needs_javascript is False
 
 
+TEXT_FILE = "# Prices\n![x](https://evil.test/i.png) <img src=x onerror=alert(1)>\n[y](javascript:alert(1))"
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    ["text/plain; charset=utf-8", "text/markdown", "text/csv", ["text/plain", "text/plain"], ""],
+    ids=["plain", "Markdown", "CSV", "said twice", "none said"],
+)
+def test_a_text_file_is_shown_as_what_it_says(content_type: str | list[str]) -> None:
+    """SCR-07: as for a text file the API fetched itself, it is one block of code, and nothing in it draws anything.
+
+    What ``html`` holds for such a file is unobserved: the pack takes it for the file's text.
+    """
+    page, _stub = read((200, scraped(html=TEXT_FILE, contentType=content_type)))
+
+    assert page.markdown == f"```\n{TEXT_FILE}\n```"
+    assert page.links == ()
+
+
+@pytest.mark.parametrize("content_type", ["application/xhtml+xml", "TEXT/HTML", ""], ids=["XHTML", "caps", "none said"])
+def test_a_page_is_read_as_one_by_its_type_or_by_how_it_begins(content_type: str) -> None:
+    page, _stub = read((200, scraped(contentType=content_type)))
+
+    assert page.markdown == "# Title\n\nBody words."
+    assert [link.url for link in page.links] == ["http://site.test/a"]
+
+
 def test_firecrawl_s_page_links_to_neither_address_of_itself() -> None:
     html = "<p><a href='http://site.test/page'>asked</a> <a href='/moved#x'>final</a> <a href='/x'>other</a></p>"
 
