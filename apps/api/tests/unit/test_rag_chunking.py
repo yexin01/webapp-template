@@ -43,7 +43,7 @@ def sentences(count: int, word: str = "word") -> str:
 
 
 def test_a_short_text_is_one_passage_with_the_label_of_its_part() -> None:
-    assert cut("Refunds take 14 days.", "Page 3") == [Chunk("Page 3", "Refunds take 14 days.", 0)]
+    assert cut("Refunds take 14 days.", "Page 3") == [Chunk("Page 3", "Refunds take 14 days.", 0, starts_run=True)]
 
 
 def test_a_text_with_nothing_to_read_has_no_passage() -> None:
@@ -51,7 +51,7 @@ def test_a_text_with_nothing_to_read_has_no_passage() -> None:
 
 
 def test_hidden_characters_are_not_kept() -> None:
-    assert cut("Refunds\x00 take\u200b 14\u202e days.") == [Chunk("", "Refunds take 14 days.", 0)]
+    assert cut("Refunds\x00 take\u200b 14\u202e days.") == [Chunk("", "Refunds take 14 days.", 0, starts_run=True)]
 
 
 def test_paragraphs_fill_a_passage_and_the_next_one_repeats_its_end() -> None:
@@ -112,12 +112,12 @@ def test_a_heading_names_the_passages_under_it_and_is_never_left_at_the_end_of_o
 
 
 def test_the_label_of_a_part_wins_over_a_heading_in_it() -> None:
-    assert cut("## Terms\n\nBe kind.", "Page 9") == [Chunk("Page 9", "## Terms\n\nBe kind.", 0)]
+    assert cut("## Terms\n\nBe kind.", "Page 9") == [Chunk("Page 9", "## Terms\n\nBe kind.", 0, starts_run=True)]
 
 
 def test_short_parts_with_different_labels_share_a_passage_that_names_them() -> None:
     chunks = split_into_passages([("Page 1", "One."), ("Page 2", "Two."), ("Page 3", "Three.")])
-    assert chunks == [Chunk("Page 1, Page 2, Page 3", "One.\n\nTwo.\n\nThree.", 0)]
+    assert chunks == [Chunk("Page 1, Page 2, Page 3", "One.\n\nTwo.\n\nThree.", 0, starts_run=True)]
 
 
 def test_long_parts_with_different_labels_are_never_mixed() -> None:
@@ -148,12 +148,12 @@ def test_the_same_content_has_the_same_hash_however_its_lines_end() -> None:
 def test_a_run_of_blank_lines_is_one_paragraph_break() -> None:
     """Otherwise the blank lines between two pieces could be longer than a passage may be."""
     gap = "\n" * 3_000 + " \t\u3000\n" * 500 + "\n"
-    assert cut(f"One.{gap}Two.") == [Chunk("", "One.\n\nTwo.", 0)]
+    assert cut(f"One.{gap}Two.") == [Chunk("", "One.\n\nTwo.", 0, starts_run=True)]
     assert content_hash([("", f"One.{gap}Two.")]) == content_hash([("", "One.\n\nTwo.")])
 
 
 def test_a_long_run_of_spaces_is_one_space() -> None:
-    assert cut("One." + " " * 5_000 + "Two.") == [Chunk("", "One. Two.", 0)]
+    assert cut("One." + " " * 5_000 + "Two.") == [Chunk("", "One. Two.", 0, starts_run=True)]
 
 
 # What could stretch a passage past its length, or make the cutting slow, when mixed.

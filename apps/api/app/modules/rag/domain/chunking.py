@@ -53,6 +53,9 @@ class Chunk:
     label: str
     text: str
     overlap: int  # its first characters repeat the end of the passage before it
+    # It begins a run of its own, so that nothing of the passage before it goes on into it: a search that joins the
+    # two puts a blank line between them. A cut inside a run of text leaves no such line, with an overlap or without.
+    starts_run: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +100,7 @@ class _Filling:
         text = self.prefix + joined if self.follows else joined[len(self.units[0].joiner) :]
         labels = list(dict.fromkeys(unit.label for unit in self.units if unit.label))
         label = one_line(", ".join(labels) if labels else self.units[0].heading, _MAX_LABEL)
-        return Chunk(label, text, len(self.prefix))
+        return Chunk(label, text, len(self.prefix), starts_run=not self.follows)
 
 
 def split_into_passages(parts: Iterable[tuple[str, str]]) -> list[Chunk]:

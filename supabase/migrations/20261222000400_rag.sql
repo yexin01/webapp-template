@@ -91,6 +91,7 @@ CREATE TABLE app.rag_chunks (
   label         text NOT NULL CHECK (length(label) <= 200),
   text          text NOT NULL CHECK (length(text) BETWEEN 1 AND 4000),
   overlap       integer NOT NULL CHECK (overlap >= 0),  -- its first characters repeat the passage before it
+  starts_run    boolean NOT NULL DEFAULT false,  -- nothing before goes on into it: joined, a blank line between
   embedding     vector(1024),  -- NULL until a step of the ingestion writes it (LLM-14)
   -- 'simple': the language of a text is not known, so words are matched as they are written.
   search        tsvector GENERATED ALWAYS AS (to_tsvector('simple', text)) STORED,

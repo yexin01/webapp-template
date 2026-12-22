@@ -76,6 +76,7 @@ def _candidate(row: dict[str, Any]) -> Candidate:
         label=row["label"],
         text=row["text"],
         overlap=row["overlap"],
+        starts_run=row["starts_run"],
         similarity=float(row["similarity"]),
         lexical=False,
     )
@@ -181,7 +182,7 @@ class PgKnowledgeRepository:
         self._conn.execute(_VECTOR_SETTINGS)
         literal = _vector(vector)
         query = f"""
-            SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap,
+            SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap, c.starts_run,
                    -(c.embedding <#> %s::vector) AS similarity
             FROM app.rag_chunks c JOIN {_SEARCHED}
             WHERE {tenant_sql} AND d.status = 'ready' AND d.embedding_model = %s
@@ -207,7 +208,7 @@ class PgKnowledgeRepository:
             f"""
             SELECT best.*, -(c.embedding <#> %s::vector) AS similarity
             FROM (
-              SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap,
+              SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap, c.starts_run,
                      ts_rank_cd(c.search, words) AS rank
               FROM websearch_to_tsquery('simple', %s) AS words,
                    app.rag_chunks c JOIN {_SEARCHED}
@@ -268,8 +269,11 @@ class PgKnowledgeRepository:
             return False
         with self._conn.cursor() as cursor:
             cursor.executemany(
-                "INSERT INTO app.rag_chunks (document_id, position, label, text, overlap) VALUES (%s, %s, %s, %s, %s)",
-                [(document_id, n, c.label, c.text, c.overlap) for n, c in enumerate(chunks, start=1)],
+                """
+                INSERT INTO app.rag_chunks (document_id, position, label, text, overlap, starts_run)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                [(document_id, n, c.label, c.text, c.overlap, c.starts_run) for n, c in enumerate(chunks, start=1)],
             )
         return True
 
