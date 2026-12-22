@@ -422,6 +422,24 @@ def test_a_place_is_given_back_when_a_run_ends_and_when_it_is_refused(
     events_of(post(harness, conversation))
 
 
+@pytest.mark.parametrize(("answer", "ending"), [("a", "RunCompleted"), ("", "RunFailed")], ids=["completed", "failed"])
+def test_the_place_is_free_once_the_end_of_an_answer_is_told(
+    make_harness: Callable[..., Harness], answer: str, ending: str
+) -> None:
+    """AST-02: a client that reads how an answer ended may send the next message at once, while the stream is open."""
+    harness, _ = harness_with(make_harness, says(answer), says("b"), settings={"assistant_max_concurrent_runs": 1})
+    conversation = UUID(start(harness))
+    runs, ctx = harness.container.assistant.runs, harness.context(ALICE)
+    events = runs.events(runs.prepare(ctx, conversation, uuid4(), "one"), threading.Event())
+    told = [next(events)]
+    while type(told[-1]).__name__ not in ("RunCompleted", "RunFailed"):
+        told.append(next(events))
+    assert type(told[-1]).__name__ == ending
+    following = runs.prepare(ctx, conversation, uuid4(), "two")
+    list(runs.events(following, threading.Event()))
+    assert list(events) == []
+
+
 def test_without_a_model_a_send_is_refused_and_the_list_says_so_before(make_harness: Callable[..., Harness]) -> None:
     """AST-06: LLM_MODE=disabled."""
     harness = make_harness({"llm_mode": "disabled"})
