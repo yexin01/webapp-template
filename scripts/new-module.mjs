@@ -41,6 +41,7 @@ const RESERVED = new Set([
   "api", "app", "audit", "diagnostics", "events", "identity", "jobs", "kernel", "modules",
   "billing", // pack:stripe
   "llm", // pack:llm
+  "files", // pack:files
   "organizations", "outbox", "projects", "settings", "users", "webhooks",
   "subscriptions", // pack:stripe
   // The alias of app.organization_memberships in the generated row-level security policy.

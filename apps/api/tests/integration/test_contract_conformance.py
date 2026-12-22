@@ -125,6 +125,21 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 200, headers=a)
 
+    # pack:files:start
+    for base in (api, f"{api}/orgs/{ORG}"):
+        declared = {"name": "a.txt", "media_type": "text/plain", "size_bytes": 5}
+        created = sweep("POST", f"{base}/files", 201, json=declared, headers=a).json()
+        upload = created["upload"]
+        address = urlparse(upload["url"])  # the local store's signed route, which is outside the document
+        assert h.client.put(f"{address.path}?{address.query}", content=b"hello", headers=upload["headers"]).is_success
+        file = f"{base}/files/{created['file']['id']}"
+        sweep("POST", f"{file}/complete", 200, headers=a)
+        sweep("GET", f"{base}/files", 200, headers=a)
+        sweep("GET", file, 200, headers=a)
+        sweep("GET", f"{file}/text", 200, headers=a)
+        sweep("POST", f"{file}/download", 200, headers=a)
+        sweep("DELETE", file, 204, headers=a)
+    # pack:files:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 

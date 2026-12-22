@@ -41,6 +41,11 @@ PUBLIC_ROUTES = {
     ("POST", "/api/v1/webhooks/clerk"),
     # The browser's CSP violation reports: no session is read, and nothing is stored (kernel/http/csp_reports.py).
     ("POST", "/api/v1/csp-reports"),
+    # pack:files:start
+    # The local store of mock mode: the signed token in the query says what a request may do (test_files_api).
+    ("PUT", "/api/v1/file-store"),
+    ("GET", "/api/v1/file-store"),
+    # pack:files:end
 }
 # Authenticated by a bearer secret of its own (CRON_SECRET), not a session, and hidden from the
 # contract; test_outbox_jobs checks that it refuses a missing or wrong secret.

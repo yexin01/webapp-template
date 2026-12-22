@@ -25,7 +25,7 @@ class DisabledFileStore:
     def stat(self, key: str) -> ObjectInfo | None:
         _refuse()
 
-    def copy(self, source: str, target: str, *, etag: str) -> None:
+    def copy(self, source: str, target: str, *, etag: str, media_type: str) -> None:
         _refuse()
 
     def read(self, key: str, *, limit: int) -> bytes:

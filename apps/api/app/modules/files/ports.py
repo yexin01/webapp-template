@@ -50,9 +50,10 @@ class FileStore(Protocol):
 
     def stat(self, key: str) -> ObjectInfo | None: ...
 
-    def copy(self, source: str, target: str, *, etag: str) -> None:
+    def copy(self, source: str, target: str, *, etag: str, media_type: str) -> None:
         """Copy the object under ``source`` to ``target`` only while its ETag is ``etag``; ``ObjectChangedError``
-        when it is not, ``ObjectMissingError`` when it is gone."""
+        when it is not, ``ObjectMissingError`` when it is gone. The copy's only header of its own is ``media_type``:
+        an upload's address signs no more than the type and the size, and a store keeps whatever else was sent."""
         ...
 
     def read(self, key: str, *, limit: int) -> bytes:

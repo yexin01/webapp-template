@@ -255,6 +255,7 @@ def _shared_strings(archive: Archive) -> list[str]:
         tag = local(name)
         if tag == "si":
             strings.append("".join(current))
+            current.clear()  # an element around this one holds none of it
             if len(strings) > _MAX_SHARED_STRINGS:
                 raise UnreadableError(FileCode.TOO_LARGE)
         elif tag == "rPh":
@@ -355,9 +356,12 @@ class _Sheet:
             gap = column if position is None else max(column - position, 1)
             line += ["\t" * min(gap, _MAX_TAB_GAP), value]
             position = column
-        self.lines.append("".join(line))
-        self._budget -= self._row_characters + 1
+        text = "".join(line)
+        self.lines.append(text)
         self._cells, self._row_characters = [], 0
+        self._budget -= len(text) + 1  # the tabs too: a row of two cells far apart is mostly tabs
+        if self._budget < 0:
+            raise UnreadableError(FileCode.TOO_LARGE)
 
     def _spend(self, characters: int) -> None:
         self._row_characters += characters

@@ -205,6 +205,12 @@ NOT_COUNTED = {
     ("POST", "/api/v1/webhooks/stripe"): "signature on the raw body, no user",  # pack:stripe
     ("POST", "/api/v1/webhooks/clerk"): "signature on the raw body, no user",
     ("POST", "/api/v1/csp-reports"): "no user, and nothing written: a budget per instance of its own",
+    # pack:files:start
+    ("PUT", "/api/v1/file-store"): "no user: the upload address it was signed for, one per started upload",
+    # Counted by the service, on the thread that completes, in the same window as every write (test_files_api).
+    ("POST", "/api/v1/files/{file_id}/complete"): "WRITES_PER_USER_PER_MINUTE, counted by the service",
+    ("POST", "/api/v1/orgs/{org_id}/files/{file_id}/complete"): "WRITES_PER_USER_PER_MINUTE, counted by the service",
+    # pack:files:end
 }
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

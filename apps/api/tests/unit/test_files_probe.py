@@ -70,8 +70,8 @@ def test_a_store_that_breaks_a_promise_fails_and_says_which(
     if fault == "ignores the condition":
         copy = local.copy
 
-        def unconditional(source: str, target: str, *, etag: str) -> None:
-            copy(source, target, etag=local.stat(source).etag)  # type: ignore[union-attr]
+        def unconditional(source: str, target: str, *, etag: str, media_type: str) -> None:
+            copy(source, target, etag=local.stat(source).etag, media_type=media_type)  # type: ignore[union-attr]
 
         monkeypatch.setattr(local, "copy", unconditional)
     elif fault == "loses bytes":

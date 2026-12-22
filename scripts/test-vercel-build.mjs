@@ -91,6 +91,8 @@ function canaries() {
     API_DB_PASSWORD: hex(12),
     LLM_API_KEY: hex(16), // pack:llm
     RESEND_API_KEY: `${"re"}_${hex(16)}`, // pack:resend
+    FILES_S3_ACCESS_KEY_ID: hex(10), // pack:files
+    FILES_S3_SECRET_ACCESS_KEY: hex(20), // pack:files
     CRON_SECRET: hex(20),
     // A public key nobody holds the private half of. The web build inlines it into the proxy; the scan compares its lines.
     CLERK_JWT_KEY: generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey.export({ type: "spki", format: "pem" }),

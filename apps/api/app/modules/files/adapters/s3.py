@@ -156,10 +156,13 @@ class S3FileStore:
         except ObjectMissingError:
             return None
 
-    def copy(self, source: str, target: str, *, etag: str) -> None:
+    def copy(self, source: str, target: str, *, etag: str, media_type: str) -> None:
         headers = {
             "x-amz-copy-source": f"/{self._bucket}/{sigv4.uri_encode(source, encode_slash=False)}",
             "x-amz-copy-source-if-match": etag,
+            # The source's metadata stays behind (a Content-Encoding sent with the upload, say): the file's is ours.
+            "x-amz-metadata-directive": "REPLACE",
+            "content-type": media_type,
         }
 
         def copied(response: httpx.Response) -> None:

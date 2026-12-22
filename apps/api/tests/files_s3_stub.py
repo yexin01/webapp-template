@@ -15,7 +15,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -31,6 +31,7 @@ BUCKET = "files-bucket"
 class StoredObject:
     data: bytes
     media_type: str
+    content_encoding: str | None = None  # an unsigned header of an upload, which a store keeps
 
     @property
     def etag(self) -> str:
@@ -196,11 +197,19 @@ def s3_stub() -> Iterator[S3Stub]:
                 elif headers.get("x-amz-copy-source-if-match", original.etag) != original.etag:
                     self._error(412, "PreconditionFailed")
                 else:
-                    stub.objects[key] = StoredObject(original.data, original.media_type)
+                    # As S3 does: the source's metadata goes with the copy, unless the request replaces it.
+                    replaced = headers.get("x-amz-metadata-directive") == "REPLACE"
+                    stub.objects[key] = (
+                        StoredObject(original.data, headers["content-type"], headers.get("content-encoding"))
+                        if replaced
+                        else replace(original)
+                    )
                     xml = f"<CopyObjectResult><ETag>{original.etag}</ETag></CopyObjectResult>".encode()
                     self._answer(200, xml, {"Content-Type": "application/xml"})
             elif self.command == "PUT":
-                stored = StoredObject(body, headers.get("content-type", "application/octet-stream"))
+                stored = StoredObject(
+                    body, headers.get("content-type", "application/octet-stream"), headers.get("content-encoding")
+                )
                 stub.objects[key] = stored
                 self._answer(200, headers={"ETag": stored.etag})
             elif self.command == "DELETE":
