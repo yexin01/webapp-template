@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from app.kernel.infrastructure.public_http import Page, PublicHttp
-from app.modules.scrape.adapters.markdown import plain_text, read_html
+from app.modules.scrape.adapters.markdown import fenced_text, read_html
 from app.modules.scrape.adapters.robots import parse_robots
 from app.modules.scrape.adapters.sitemaps import SiteReader
 from app.modules.scrape.domain import MAX_MARKDOWN, count_words, cut_markdown
@@ -69,7 +69,7 @@ def test_reading_what_is_still_open_when_the_page_ends(piece: str) -> None:
 def test_a_text_file_its_cut_and_its_words(piece: str) -> None:
     text = repeated(piece)
 
-    assert seconds(lambda: plain_text(text)) < BOUND
+    assert seconds(lambda: fenced_text(text)) < BOUND
     # Cut wherever the whole is one line, and count what is left.
     assert seconds(lambda: count_words(cut_markdown(text, MAX_MARKDOWN))) < BOUND
     assert seconds(lambda: cut_markdown(text, SIZE - 1)) < BOUND

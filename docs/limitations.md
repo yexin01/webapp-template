@@ -48,6 +48,7 @@ Each is true by design or by documentation and has not been observed. What would
 - **MCP (AI agents):** the endpoint has met access tokens signed locally only (DEC-006). Taken from Clerk's documentation (read 2026-12-07) and not observed: that Clerk's OAuth issuer is the one the API derives for sessions; the claims of a real access token (`client_id`, `scp` or `scope`, `org_id`, `granted_orgs`) and Clerk's grammar for custom scopes; the one-day lifetime of an access token (should real tokens live longer than `MCP_ACCESS_TOKEN_MAX_LIFETIME_SECONDS`, a day at most, the API refuses every one, cause `lifetime_exceeded`); that registering the resource puts it in each token's `aud`; and the Dashboard steps in [integrations.md](integrations.md#mcp-clients-optional). No MCP client has called the endpoint. Verify: once every condition in that section holds, a Clerk development instance with an OAuth application, and an MCP client. <!-- pack:mcp -->
 - **PostHog:** real delivery, and the managed proxy with this template. <!-- pack:posthog -->
 - **Sentry:** real delivery, and source-map upload. <!-- pack:sentry -->
+- **Web page reading:** no page on the internet and no Firecrawl account were requested. Taken from Firecrawl's API reference (read 2026-12-22) and not observed: the request fields (`formats`, `onlyMainContent`, `maxAge`, `storeInCache`, `parsers`, `timeout`); the answer (`success`, `data.markdown`, `data.links`, `data.metadata` with `statusCode`, `contentType`, `url`, `language`, `title`, `description` and `partial`); that `metadata.url` is where the page ended after redirects; that `storeInCache: false` keeps no copy; the error statuses (`401`, `402`, `403` with `THIRD_PARTY_DATA_TERMS_REQUIRED`, `429` and `503` with `Retry-After`); and `GET /v2/team/credit-usage` (`data.remainingCredits`). Also unobserved: the direct fetcher against real sites (their encodings, their bot protection). Verify: `SCRAPE_MODE=sandbox` and read a few pages; with Firecrawl, `pnpm check:setup`, then read one. <!-- pack:scrape -->
 - **Resend:** every request the adapter makes has met a stub transport only. Taken from Resend's documentation (read 2026-11-04) and not observed: the error body names its error in `name` (the adapter reads nothing else, and treats an unreadable body as `unknown`); a key with sending access gets `401 restricted_api_key` from `GET /domains`; a `GET /domains` without `limit` lists every domain; a repeated idempotency key returns the first email for 24 hours; `onboarding@resend.dev` delivers only to the account's own address (whether it may send to Resend's test addresses is not documented: the check refuses it either way); the labels of the dashboard's key page. Verify: `pnpm check:setup`, then `pnpm check:setup --send-test-events`, with a full-access key and then a sending-only key. <!-- pack:resend -->
 - **A page opened in a browser with the placeholder Clerk pair:** no page of the web app was seen in a browser without a Clerk instance (command-line checks show the handshake redirect).
 
@@ -193,6 +194,20 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - The report endpoint's limits are per instance and in memory: each instance allows 120 requests and 60 lines a minute, so the totals grow with the number of instances. Anyone can post a report.
 - The pinned clerk-js is NOT VERIFIED against Clerk: the account-free browser tier blocks clerk-js, so no test has loaded the pinned release from a Clerk instance. Clerk's UI layer still floats within its major ([integrations.md](integrations.md#clerk)).
 
+<!-- pack:scrape:start -->
+**Web page reading**
+
+- A public web server on another port than 80 (`http`) or 443 (`https`) is not read, and neither is one behind a login: no cookie or credential is sent.
+- IPv4 that a network translates into IPv6 is judged by the IPv4 address only for the well-known forms (mapped, 6to4, Teredo, `64:ff9b::/96`). A NAT64 prefix of your network's own (RFC 6052) looks like any public IPv6 address: where your network has one, block private destinations at the network too.
+- A service of yours that listens on a public address is read like any other (T-30).
+- The `markdown` of a text file, and Firecrawl's, is the source's own: it may hold images and links of any scheme. The app shows it as text; code that renders it must load no image and follow no other scheme.
+- A hostile page of 2 MB can take about 4 seconds of one processor to convert (measured here); the read's deadline and `SCRAPE_MAX_CONCURRENT_PAGES` bound it.
+- A lookup that hangs is given up after the deadline, but the system's resolver keeps one of 32 lookup places until it answers.
+- `robots.txt` is kept ten minutes by each instance, so two instances may differ for that long.
+- The limits count a read that the site's rules or the site then refuse.
+- A log line holds a hash of the host name, which whoever guesses the name can confirm.
+
+<!-- pack:scrape:end -->
 **Setup and tooling**
 
 - `pnpm dev` is macOS and Linux only (WSL on Windows). Its API health probe is fixed to `127.0.0.1:8000` with a 60 s limit (`API_START_TIMEOUT_MS` in `scripts/dev.mjs`).

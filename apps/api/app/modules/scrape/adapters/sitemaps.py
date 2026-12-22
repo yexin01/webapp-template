@@ -146,6 +146,8 @@ def _locations(document: bytes) -> tuple[list[str], list[str]]:
     parser.CharacterDataHandler = data
     parser.EndElementHandler = end
     parser.StartDoctypeDeclHandler = refuse
-    with contextlib.suppress(expat.ExpatError, _NotASitemapError):
+    # The last two are an encoding the parser cannot use (``Shift_JIS``, ``utf-32``, a name it does not know): the
+    # document is then no sitemap it can read, like any other that breaks off.
+    with contextlib.suppress(expat.ExpatError, _NotASitemapError, ValueError, LookupError):
         parser.Parse(document, True)
     return pages, sitemaps

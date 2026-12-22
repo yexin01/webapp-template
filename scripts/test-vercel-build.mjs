@@ -91,6 +91,7 @@ function canaries() {
     API_DB_PASSWORD: hex(12),
     LLM_API_KEY: hex(16), // pack:llm
     RESEND_API_KEY: `${"re"}_${hex(16)}`, // pack:resend
+    SCRAPE_API_KEY: `${"fc"}-${hex(16)}`, // pack:scrape
     OUTGOING_WEBHOOKS_SIGNING_KEY: hex(32), // pack:outgoing-webhooks
     CRON_SECRET: hex(20),
     // A public key nobody holds the private half of. The web build inlines it into the proxy; the scan compares its lines.

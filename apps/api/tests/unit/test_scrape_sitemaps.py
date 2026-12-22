@@ -11,8 +11,7 @@ import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
 from app.kernel.infrastructure.public_http import Page
-from app.modules.scrape.adapters import markdown as converter
-from app.modules.scrape.adapters import sitemaps
+from app.modules.scrape.adapters import page_tree, sitemaps
 from app.modules.scrape.adapters.direct import DirectReader
 from app.modules.scrape.adapters.robots import Robots, Rules
 from app.modules.scrape.adapters.sitemaps import MAX_SITEMAPS, SiteReader, _locations
@@ -245,7 +244,7 @@ def test_one_deadline_covers_the_whole_listing() -> None:
 def test_the_deadline_holds_for_the_reading_of_the_start_page_and_the_list_says_it_is_not_whole(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(converter, "monotonic", lambda: float("inf"))  # past every deadline
+    monkeypatch.setattr(page_tree, "monotonic", lambda: float("inf"))  # past every deadline
 
     found = listed({})
 
@@ -280,6 +279,17 @@ def test_what_was_read_before_a_sitemap_broke_off_counts() -> None:
     whole = urlset("http://site.test/1", "http://site.test/2")
 
     assert _locations(whole[: whole.index(b"http://site.test/2")]) == (["http://site.test/1"], [])
+
+
+@pytest.mark.parametrize("encoding", ["Shift_JIS", "utf-32", "no-such-encoding"])
+def test_a_sitemap_in_an_encoding_the_parser_cannot_use_is_no_sitemap(encoding: str) -> None:
+    """SCR-06: a site decides what its sitemap declares, and none of it may turn a listing into a server error."""
+    address = "<url><loc>http://site.test/x</loc></url>"
+    document = f'<?xml version="1.0" encoding="{encoding}"?><urlset xmlns="{NS}">{address}</urlset>'.encode()
+
+    found = listed({"/sitemap.xml": document})
+
+    assert (found.source, found.pages) == (PageSource.LINKS, ("http://site.test/a", "http://site.test/b"))
 
 
 def test_very_deep_and_very_long_content_is_bounded() -> None:

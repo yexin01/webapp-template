@@ -73,6 +73,7 @@ const LABELS = {
   billing: "billing", // pack:stripe
   email: "email", // pack:resend
   llm: "LLM", // pack:llm
+  scrape: "web pages", // pack:scrape
   analytics: "analytics", // pack:posthog
   errors: "error reporting", // pack:sentry
   outgoingWebhooks: "outgoing webhooks", // pack:outgoing-webhooks
@@ -113,6 +114,7 @@ export function configuration(env) {
     email: env.EMAIL_MODE?.trim() || "mock", // pack:resend
     outgoingWebhooks: env.OUTGOING_WEBHOOKS_MODE?.trim() || "mock", // pack:outgoing-webhooks
     llm: env.LLM_MODE?.trim() || "mock", // pack:llm
+    scrape: env.SCRAPE_MODE?.trim() || "mock", // pack:scrape
     analytics: env.ANALYTICS_MODE?.trim() || "disabled", // pack:posthog
     errors: env.ERROR_REPORTING_MODE?.trim() || "disabled", // pack:sentry
   };

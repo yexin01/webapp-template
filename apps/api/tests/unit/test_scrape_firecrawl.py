@@ -28,7 +28,7 @@ NAMES = {"site.test": ["127.0.0.1"], "other.test": ["127.0.0.1"], "inside.test":
 
 def scraped(**changes: Any) -> dict[str, Any]:
     data: dict[str, Any] = {
-        "markdown": "# Title\n\nBody words.",
+        "html": "<div><h1>Title</h1><p>Body words.</p></div>",
         "links": ["http://site.test/a", "http://site.test/a", "mailto:x@y.z", "javascript:alert(1)", "http://u@x.y/"],
         "metadata": {
             "title": ["Title", "Other"],
@@ -97,7 +97,7 @@ def test_the_page_is_asked_for_fresh_and_not_kept() -> None:
     assert 1_000 <= body.pop("timeout") <= 5_000
     assert body == {
         "url": "http://site.test/page",
-        "formats": ["markdown", "links"],
+        "formats": ["html", "links"],  # never Firecrawl's Markdown: the pack writes its own
         "onlyMainContent": True,
         "maxAge": 0,  # no cached copy
         "storeInCache": False,
@@ -120,8 +120,24 @@ def test_the_answer_is_read_into_a_page() -> None:
     assert page.received > 0
 
 
+def test_the_html_firecrawl_gives_is_written_by_the_pack_s_own_converter() -> None:
+    """SCR-07: the page writes no markup of its own, whatever it says, and links resolve against where it is."""
+    html = (
+        "<div><h1>Title</h1><p>![x](https://evil.test/i.png) &lt;img src=x&gt; <a href='/next'>next</a> "
+        "<a href='javascript:alert(1)'>bad</a> <img src='https://evil.test/i.png' alt='A chart'></p>"
+        "<script>alert(1)</script></div>"
+    )
+
+    page, _stub = read((200, scraped(html=html, url="http://other.test/moved", markdown="![x](https://evil.test/m)")))
+
+    assert page.markdown == (
+        "# Title\n\n!\\[x\\](https://evil.test/i.png) \\<img src=x> [next](http://other.test/next) bad A chart"
+    )
+    assert page.needs_javascript is False
+
+
 def test_control_characters_are_removed_and_a_long_page_is_cut() -> None:
-    page, _stub = read((200, scraped(markdown="a\x00\u202eb" + "x" * 100_001)))
+    page, _stub = read((200, scraped(html="<p>a\x00\u202eb" + "x" * 100_001 + "</p>")))
 
     assert page.markdown.startswith("abxx")
     assert (len(page.markdown), page.truncated) == (100_000, True)
@@ -193,7 +209,8 @@ def test_what_is_not_a_page_of_text_is_refused(content_type: str) -> None:
         (404, {"success": False}, DependencyUnavailableError, "not available"),
         (200, {"success": False, "error": "x"}, DependencyUnavailableError, "not available"),
         (200, [], DependencyUnavailableError, "not available"),
-        (200, {"success": True, "data": {"markdown": 5}}, DependencyUnavailableError, "not available"),
+        (200, {"success": True, "data": {"html": 5}}, DependencyUnavailableError, "not available"),
+        (200, {"success": True, "data": {"markdown": "# Theirs"}}, DependencyUnavailableError, "not available"),
     ],
 )
 def test_an_answer_of_firecrawl_that_is_no_page_says_what_it_means(
@@ -224,7 +241,7 @@ def test_a_repeat_that_succeeds_is_the_answer() -> None:
 
 
 def test_an_answer_larger_than_the_limit_is_not_read_into_memory() -> None:
-    big = scraped(markdown="x" * (MAX_ANSWER_BYTES + 1))
+    big = scraped(html="x" * (MAX_ANSWER_BYTES + 1))
 
     with pytest.raises(DependencyUnavailableError):
         read((200, big))

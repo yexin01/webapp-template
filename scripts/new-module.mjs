@@ -41,6 +41,7 @@ const RESERVED = new Set([
   "api", "app", "audit", "diagnostics", "events", "identity", "jobs", "kernel", "modules",
   "billing", // pack:stripe
   "llm", // pack:llm
+  "scrape", // pack:scrape
   "organizations", "outbox", "projects", "settings", "users", "webhooks",
   "subscriptions", // pack:stripe
   "webhook_deliveries", "webhook_endpoints", // pack:outgoing-webhooks
