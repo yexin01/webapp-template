@@ -109,10 +109,10 @@ POST /api/v1/rag/search
 
 | Status | `code` | When |
 |---|---|---|
-| `400` | `INVALID_REQUEST` | No title, no visible text, a text that is too long, a file nothing can be read from, a query with nothing in it |
+| `400` | `INVALID_REQUEST` | No title, no visible text, a file nothing can be read from, a query with nothing in it |
 | `401`, `403`, `404` | | Not signed in; not allowed; a file or document of another owner, or not a member of the organization |
 | `409` | `CONFLICT` | A file not yet uploaded, a full knowledge base, or a retry of a document that did not fail or whose file could not be read |
-| `422` | `VALIDATION_FAILED` | A field is missing, too long or of the wrong type |
+| `422` | `VALIDATION_FAILED` | A field is missing, too long (a text over 200,000 characters) or of the wrong type |
 | `429` | `RATE_LIMITED`, `BUDGET_EXCEEDED` | The caller's searches a minute, no free place, or a budget of the day; `Retry-After` |
 | `503` | `NOT_CONFIGURED`, `DEPENDENCY_UNAVAILABLE` | No model, a refused key, or a provider that cannot be reached |
 
