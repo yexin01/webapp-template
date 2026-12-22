@@ -1,0 +1,798 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import type { Schemas } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
+import { track } from "@/lib/analytics";
+
+import { KnowledgePanel } from "./knowledge-panel";
+
+const api = vi.hoisted(() => ({
+  listKnowledgeDocuments: vi.fn(),
+  getKnowledgeDocument: vi.fn(),
+  createKnowledgeDocument: vi.fn(),
+  deleteKnowledgeDocument: vi.fn(),
+  retryKnowledgeDocument: vi.fn(),
+  searchKnowledge: vi.fn(),
+  askKnowledge: vi.fn(),
+  listFiles: vi.fn(),
+  addKnowledgePage: vi.fn(), // pack:scrape
+}));
+const clerk = vi.hoisted(() => ({ organization: null as { id: string; name: string } | null }));
+vi.mock("@/lib/api/use-api", () => ({ useApi: () => api }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/knowledge" }));
+vi.mock("@clerk/nextjs", () => ({
+  useAuth: () => ({ isLoaded: true, userId: "user_1" }),
+  useClerk: () => ({ status: "ready" }),
+  useOrganization: () => ({ isLoaded: true, organization: clerk.organization, membership: null }),
+}));
+vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
+
+type Doc = Schemas["DocumentOut"];
+
+function doc(id: string, title: string, over: Partial<Doc> = {}): Doc {
+  return {
+    id,
+    title,
+    source: "text",
+    status: "ready",
+    code: null,
+    url: null,
+    file_id: null,
+    passage_count: 3,
+    embedded_count: 3,
+    organization_scoped: false,
+    created_at: "2026-10-01T00:00:00Z",
+    ready_at: "2026-10-01T00:00:00Z",
+    can_delete: true,
+    ...over,
+  };
+}
+
+function listing(
+  items: Doc[],
+  over: Partial<Omit<Schemas["DocumentPage"], "items">> = {},
+): Schemas["DocumentPage"] {
+  return { items, next_cursor: null, can: { add: true, delete: true }, available: true, ...over };
+}
+
+function passage(title: string, text: string, label = ""): Schemas["PassageOut"] {
+  return { document_id: "d1", title, label, text, score: 0.5 };
+}
+
+function answer(over: Partial<Schemas["AnswerOut"]> = {}): Schemas["AnswerOut"] {
+  return {
+    text: "Ship on Friday [1]. Then rest [2].",
+    citations: [
+      { number: 1, passage: passage("Release plan", "We ship on Friday.", "Dates") },
+      { number: 2, passage: passage("Team notes", "Then everyone rests.") },
+    ],
+    cut: false,
+    found: true,
+    waiting_for_reindex: 0,
+    ...over,
+  };
+}
+
+const created = (document: Doc, already = false): Schemas["CreatedDocument"] => ({
+  document,
+  already_added: already,
+});
+
+const file = (id: string, name: string, status: Schemas["FileStatus"] = "ready"): Schemas["FileOut"] => ({
+  id,
+  name,
+  status,
+  can_delete: true,
+  characters: 10,
+  code: null,
+  created_at: "2026-10-01T00:00:00Z",
+  detected_type: "text/plain",
+  media_type: "text/plain",
+  organization_scoped: false,
+  size_bytes: 10,
+});
+const filePage = (items: Schemas["FileOut"][], next: string | null = null): Schemas["FilePage"] => ({
+  items,
+  next_cursor: next,
+  can: { create: true, delete: true },
+});
+
+const rejected = (field: string, message: string) =>
+  new ApiError(422, "VALIDATION_FAILED", "The request body or parameters are invalid.", "req_422", {
+    fieldErrors: [{ location: "body", field, message, type: "value_error" }],
+  });
+
+beforeEach(() => {
+  clerk.organization = null;
+  for (const mock of Object.values(api)) mock.mockReset();
+  api.listKnowledgeDocuments.mockResolvedValue(listing([doc("d1", "Release plan")]));
+  api.listFiles.mockResolvedValue(filePage([file("f1", "report.pdf")]));
+  vi.mocked(track).mockReset();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+});
+
+async function renderPanel() {
+  const view = render(<KnowledgePanel />);
+  await screen.findByRole("heading", { name: "Ask" });
+  return view;
+}
+
+const row = (title: string) => screen.getByRole("heading", { level: 3, name: title }).closest("li")!;
+
+describe("knowledge base page", () => {
+  it("has its heading and says it is loading until the list answers", async () => {
+    api.listKnowledgeDocuments.mockReturnValue(new Promise(() => undefined));
+    render(<KnowledgePanel />);
+    expect(screen.getByRole("heading", { level: 1, name: "Knowledge base" })).toBeInTheDocument();
+    expect(screen.getByText("Loading documents…")).toBeInTheDocument();
+    // Nothing is offered before the API says what may be done.
+    expect(screen.queryByRole("heading", { name: "Ask" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Add to the knowledge base" })).toBeNull();
+  });
+
+  it("says that it holds nothing yet, and where to add", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue(listing([]));
+    await renderPanel();
+    expect(screen.getByText("No documents yet")).toBeInTheDocument();
+    expect(screen.getByText("Add one above.")).toBeInTheDocument();
+  });
+
+  it("shows a failed first page with a way to try again", async () => {
+    api.listKnowledgeDocuments
+      .mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", "req_1"))
+      .mockResolvedValue(listing([doc("d1", "Release plan")]));
+    render(<KnowledgePanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { level: 3, name: "Release plan" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Documents" })).toBeInTheDocument();
+  });
+
+  it("names the missing embedding settings, offers no asking or adding, and keeps delete", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue(
+      listing([doc("d1", "Release plan", { status: "failed", code: "not_configured" })], {
+        available: false,
+      }),
+    );
+    api.deleteKnowledgeDocument.mockResolvedValue(undefined);
+    render(<KnowledgePanel />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("no embedding model");
+    for (const setting of ["LLM_MODE=mock", "LLM_EMBEDDING_PROVIDER"])
+      expect(alert).toHaveTextContent(setting);
+    expect(screen.queryByRole("heading", { name: "Ask" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Add to the knowledge base" })).toBeNull();
+    // Retrying needs the model; deleting does not.
+    expect(screen.queryByRole("button", { name: /^Try again/ })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Delete Release plan" }));
+    expect(api.deleteKnowledgeDocument).toHaveBeenCalledWith(null, "d1");
+    expect(await screen.findByText("No documents yet")).toBeInTheDocument();
+    expect(screen.queryByText("Add one above.")).toBeNull();
+  });
+
+  it("offers no adding or retrying to a caller the API says may not add (ARCH-03)", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue(
+      listing([doc("d1", "Plan", { status: "failed", code: "embedding_failed", can_delete: false })], {
+        can: { add: false, delete: false },
+      }),
+    );
+    await renderPanel();
+    expect(screen.queryByRole("heading", { name: "Add to the knowledge base" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Try again|Delete/ })).toBeNull();
+  });
+
+  it("asks in the active organization", async () => {
+    clerk.organization = { id: "org_1", name: "Acme" };
+    await renderPanel();
+    expect(api.listKnowledgeDocuments).toHaveBeenCalledWith("org_1", null, {
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  it("loads the next page, and keeps focus", async () => {
+    api.listKnowledgeDocuments
+      .mockResolvedValueOnce(listing([doc("d1", "Alpha")], { next_cursor: "c2" }))
+      .mockResolvedValueOnce(listing([doc("d2", "Beta")]));
+    await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(await screen.findByRole("heading", { level: 3, name: "Beta" })).toBeInTheDocument();
+    expect(api.listKnowledgeDocuments).toHaveBeenLastCalledWith(null, "c2", {
+      signal: expect.any(AbortSignal),
+    });
+    expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Delete Beta" })).toHaveFocus());
+  });
+});
+
+describe("a document's state, in words to act on", () => {
+  it.each([
+    ["no_text", "add its text instead", false],
+    ["too_large", "Split it and add the parts", false],
+    ["duplicate", "Delete this one", false],
+    ["file_unreadable", "add a file that holds text", false],
+    ["budget_exceeded", "Try again tomorrow", true],
+    ["not_configured", "Ask whoever runs this app", true],
+    ["embedding_failed", "Try again later", true],
+    ["processing_failed", "Try again", true],
+  ] as const)("says what to do about %s", async (code, words, retry) => {
+    api.listKnowledgeDocuments.mockResolvedValue(listing([doc("d1", "Plan", { status: "failed", code })]));
+    await renderPanel();
+    expect(within(row("Plan")).getByText(/^Failed:/)).toHaveTextContent(words);
+    expect(screen.queryByRole("button", { name: "Try again Plan" }) !== null).toBe(retry);
+  });
+
+  it("says something for a code this build does not know", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue(
+      listing([doc("d1", "Plan", { status: "failed", code: "melted" as Schemas["DocumentCode"] })]),
+    );
+    await renderPanel();
+    expect(within(row("Plan")).getByText("Failed: It could not be processed.")).toBeInTheDocument();
+  });
+
+  it.each([
+    [{ status: "waiting", passage_count: null }, "Waiting for the text of its file to be read"],
+    [{ status: "processing", passage_count: null }, "Being processed"],
+    [
+      { status: "processing", passage_count: 200, embedded_count: 64 },
+      "Being processed: 64 of 200 passages ready",
+    ],
+    [
+      { status: "processing", code: "budget_exceeded" },
+      "Waiting: today's allowance of model tokens is used up. It goes on by itself once there is room again.",
+    ],
+    [{ status: "ready", passage_count: 1 }, "Ready: 1 passage"],
+  ] as const)("shows %o as %s", async (over, line) => {
+    api.listKnowledgeDocuments.mockResolvedValue(listing([doc("d1", "Plan", over)]));
+    await renderPanel();
+    expect(within(row("Plan")).getByText(line)).toBeInTheDocument();
+  });
+
+  it("tries a failed document again, shows it being processed and keeps focus on it", async () => {
+    const failed = doc("d1", "Plan", { status: "failed", code: "embedding_failed" });
+    api.listKnowledgeDocuments.mockResolvedValue(listing([failed]));
+    api.retryKnowledgeDocument.mockResolvedValue({ ...failed, status: "processing", code: null });
+    await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Try again Plan" }));
+    expect(api.retryKnowledgeDocument).toHaveBeenCalledWith(null, "d1");
+    expect(
+      await within(row("Plan")).findByText("Being processed: 3 of 3 passages ready"),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("heading", { level: 3, name: "Plan" })).toHaveFocus());
+    expect(screen.getByText("Trying “Plan” again.")).toBeInTheDocument();
+  });
+
+  it("shows why a retry was refused, and drops a document that is gone", async () => {
+    const failed = doc("d1", "Plan", { status: "failed", code: "embedding_failed" });
+    api.listKnowledgeDocuments.mockResolvedValue(listing([failed]));
+    api.retryKnowledgeDocument.mockRejectedValueOnce(
+      new ApiError(409, "CONFLICT", "Only a document that failed can be tried again.", null),
+    );
+    await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Try again Plan" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Only a document that failed");
+
+    api.retryKnowledgeDocument.mockRejectedValueOnce(new ApiError(404, "NOT_FOUND", "Gone.", null));
+    await userEvent.click(screen.getByRole("button", { name: "Try again Plan" }));
+    expect(await screen.findByText("No documents yet")).toBeInTheDocument();
+    expect(screen.getByText("“Plan” is no longer in the knowledge base.")).toBeInTheDocument();
+  });
+
+  it("links a page's address when it is http or https, and only then", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue(
+      listing([
+        doc("d1", "Web", { source: "url", url: "https://example.com/a" }),
+        doc("d2", "Odd", { source: "url", url: "javascript:alert(1)" }),
+      ]),
+    );
+    await renderPanel();
+    const link = screen.getByRole("link", { name: "https://example.com/a" });
+    expect(link).toHaveAttribute("href", "https://example.com/a");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
+    expect(within(row("Odd")).queryByRole("link")).toBeNull();
+    expect(within(row("Odd")).getByText("javascript:alert(1)")).toBeInTheDocument();
+  });
+});
+
+describe("adding a text", () => {
+  const fill = async (title: string, text: string) => {
+    await userEvent.type(screen.getByLabelText("Title"), title);
+    await userEvent.click(screen.getByLabelText("Text"));
+    await userEvent.paste(text);
+  };
+  const add = () => userEvent.click(screen.getByRole("button", { name: "Add text" }));
+
+  it("sends it with an Idempotency-Key, lists it, says so and empties the form", async () => {
+    const fresh = doc("d9", "Fresh", { status: "processing", passage_count: null });
+    api.createKnowledgeDocument.mockResolvedValue(created(fresh));
+    api.getKnowledgeDocument.mockReturnValue(new Promise(() => undefined));
+    await renderPanel();
+    await fill("  Fresh  ", "Some words.");
+    await add();
+    expect(api.createKnowledgeDocument).toHaveBeenCalledWith(
+      null,
+      { title: "Fresh", text: "Some words." },
+      expect.any(String),
+    );
+    expect(await screen.findByRole("heading", { level: 3, name: "Fresh" })).toBeInTheDocument();
+    expect(screen.getByText("Added “Fresh”. It is being processed.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Title")).toHaveValue("");
+    expect(screen.getByLabelText("Text")).toHaveValue("");
+  });
+
+  it("says when the knowledge base holds it already, and lists it once", async () => {
+    api.createKnowledgeDocument.mockResolvedValue(created(doc("d1", "Release plan"), true));
+    await renderPanel();
+    await fill("Again", "Some words.");
+    await add();
+    expect(await screen.findByText("“Release plan” is already in the knowledge base.")).toBeInTheDocument();
+    expect(screen.getAllByRole("heading", { level: 3, name: "Release plan" })).toHaveLength(1);
+  });
+
+  it("refuses an empty title or text, and a text that is too long, before it sends anything", async () => {
+    await renderPanel();
+    await add();
+    expect(await screen.findByText("Enter a title.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Title")).toHaveAttribute("aria-invalid", "true");
+    await userEvent.type(screen.getByLabelText("Title"), "T");
+    await add();
+    expect(screen.getByText("Enter some text.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Text")).toHaveAttribute("aria-invalid", "true");
+    await userEvent.click(screen.getByLabelText("Text"));
+    await userEvent.paste("a".repeat(200_001));
+    await add();
+    expect(screen.getByText("Use at most 200,000 characters.")).toBeInTheDocument();
+    expect(api.createKnowledgeDocument).not.toHaveBeenCalled();
+  });
+
+  it("counts a title's characters as the server does: 200 emoji fit, 201 letters do not", async () => {
+    api.createKnowledgeDocument.mockResolvedValue(created(doc("d9", "x")));
+    await renderPanel();
+    const title = screen.getByLabelText("Title");
+    // 200 characters, but 400 UTF-16 units: all of them are typed.
+    const emoji = "\u{1F600}".repeat(200);
+    await userEvent.click(title);
+    await userEvent.paste(emoji);
+    expect(title).toHaveValue(emoji);
+    await userEvent.click(screen.getByLabelText("Text"));
+    await userEvent.paste("words");
+    await add();
+    expect(api.createKnowledgeDocument).toHaveBeenCalledOnce();
+    await userEvent.clear(title);
+    await userEvent.click(title);
+    await userEvent.paste("a".repeat(201));
+    await userEvent.click(screen.getByLabelText("Text"));
+    await userEvent.paste("words");
+    await add();
+    expect(screen.getByText("Use at most 200 characters.")).toBeInTheDocument();
+    expect(api.createKnowledgeDocument).toHaveBeenCalledOnce();
+  });
+
+  it("puts what the server says about a field beside it, and keeps what was typed", async () => {
+    api.createKnowledgeDocument.mockRejectedValue(rejected("title", "A document needs a title."));
+    await renderPanel();
+    await fill("Plan", "words");
+    await add();
+    expect(await screen.findByText("A document needs a title.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Title")).toHaveValue("Plan");
+    expect(screen.getByLabelText("Text")).toHaveValue("words");
+  });
+
+  it("puts a full knowledge base beside the text", async () => {
+    api.createKnowledgeDocument.mockRejectedValue(
+      new ApiError(409, "CONFLICT", "This knowledge base holds 1000 documents, the most it may.", null),
+    );
+    await renderPanel();
+    await fill("Plan", "words");
+    await add();
+    expect(await screen.findByText(/holds 1000 documents/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Text")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("sends the same key when the same submission is tried again, and a new one for another", async () => {
+    api.createKnowledgeDocument
+      .mockRejectedValueOnce(new ApiError(0, "TIMEOUT", "Too long.", null))
+      .mockResolvedValue(created(doc("d9", "Plan")));
+    await renderPanel();
+    await fill("Plan", "words");
+    await add();
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await screen.findByRole("heading", { level: 3, name: "Plan" });
+    const [first, second] = api.createKnowledgeDocument.mock.calls;
+    expect(second?.[2]).toBe(first?.[2]);
+    await fill("Plan", "words");
+    await add();
+    await waitFor(() => expect(api.createKnowledgeDocument).toHaveBeenCalledTimes(3));
+    expect(api.createKnowledgeDocument.mock.calls[2]?.[2]).not.toBe(first?.[2]);
+  });
+
+  it("says in the API's words what is not set up", async () => {
+    api.createKnowledgeDocument.mockRejectedValue(
+      new ApiError(503, "NOT_CONFIGURED", "The knowledge base has no embedding model. LLM_MODE=mock", null),
+    );
+    await renderPanel();
+    await fill("Plan", "words");
+    await add();
+    expect(await screen.findByRole("alert")).toHaveTextContent("has no embedding model");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("is kept while another kind of document is chosen", async () => {
+    await renderPanel();
+    await fill("Plan", "words");
+    await userEvent.click(screen.getByRole("radio", { name: "A file" }));
+    await userEvent.click(screen.getByRole("radio", { name: "A text" }));
+    expect(screen.getByLabelText("Title")).toHaveValue("Plan");
+    expect(screen.getByLabelText("Text")).toHaveValue("words");
+  });
+});
+
+describe("adding a file", () => {
+  const chooseFiles = async () => {
+    await renderPanel();
+    await userEvent.click(screen.getByRole("radio", { name: "A file" }));
+  };
+
+  it("asks for the files only when one is wanted, offers the ready ones and links the files page", async () => {
+    api.listFiles.mockResolvedValue(
+      filePage([
+        file("f1", "report.pdf"),
+        file("f2", "scan.png", "unsupported"),
+        file("f3", "new.txt", "processing"),
+      ]),
+    );
+    await renderPanel();
+    expect(api.listFiles).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("radio", { name: "A file" }));
+    const select = await screen.findByLabelText("File");
+    expect(
+      within(select)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Choose a file…", "report.pdf"]);
+    expect(screen.getByRole("link", { name: "Upload and manage files" })).toHaveAttribute("href", "/files");
+  });
+
+  it("adds the chosen file and refuses none", async () => {
+    api.createKnowledgeDocument.mockResolvedValue(
+      created(doc("d9", "report.pdf", { source: "file", file_id: "f1", status: "processing" })),
+    );
+    api.getKnowledgeDocument.mockReturnValue(new Promise(() => undefined));
+    await chooseFiles();
+    await screen.findByLabelText("File");
+    await userEvent.click(screen.getByRole("button", { name: "Add file" }));
+    expect(await screen.findByText("Choose a file.")).toBeInTheDocument();
+    expect(api.createKnowledgeDocument).not.toHaveBeenCalled();
+    await userEvent.selectOptions(screen.getByLabelText("File"), "f1");
+    await userEvent.click(screen.getByRole("button", { name: "Add file" }));
+    expect(api.createKnowledgeDocument).toHaveBeenCalledWith(null, { file_id: "f1" }, expect.any(String));
+    expect(await screen.findByRole("heading", { level: 3, name: "report.pdf" })).toBeInTheDocument();
+    expect(screen.getByLabelText("File")).toHaveValue("");
+  });
+
+  it("says when no file is ready", async () => {
+    api.listFiles.mockResolvedValue(filePage([file("f2", "scan.png", "unsupported")]));
+    await chooseFiles();
+    expect(await screen.findByText("No file is ready to add.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add file" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Upload and manage files" })).toBeInTheDocument();
+  });
+
+  it("reads the next page of files", async () => {
+    api.listFiles
+      .mockResolvedValueOnce(filePage([file("f2", "scan.png", "unsupported")], "c2"))
+      .mockResolvedValueOnce(filePage([file("f1", "report.pdf")]));
+    await chooseFiles();
+    await userEvent.click(await screen.findByRole("button", { name: "More files" }));
+    const select = await screen.findByLabelText("File");
+    expect(within(select).getByRole("option", { name: "report.pdf" })).toBeInTheDocument();
+    await waitFor(() => expect(select).toHaveFocus());
+  });
+
+  it("shows a failed list of files with a way to try again", async () => {
+    api.listFiles
+      .mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", null))
+      .mockResolvedValue(filePage([file("f1", "report.pdf")]));
+    await chooseFiles();
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByLabelText("File")).toBeInTheDocument();
+  });
+});
+
+// pack:scrape:start
+describe("adding a web page", () => {
+  const choosePage = async () => {
+    await renderPanel();
+    await userEvent.click(screen.getByRole("radio", { name: "A web page" }));
+  };
+  const address = () => screen.getByLabelText("Address of the page");
+
+  it("reads it once and lists it", async () => {
+    api.addKnowledgePage.mockResolvedValue(created(doc("d9", "Docs", { source: "url" })));
+    await choosePage();
+    await userEvent.type(address(), "  https://example.com/docs  ");
+    await userEvent.click(screen.getByRole("button", { name: "Add page" }));
+    expect(api.addKnowledgePage).toHaveBeenCalledWith(null, { url: "https://example.com/docs" });
+    expect(await screen.findByRole("heading", { level: 3, name: "Docs" })).toBeInTheDocument();
+    expect(address()).toHaveValue("");
+  });
+
+  it("refuses no address, and puts what the server says beside the field", async () => {
+    api.addKnowledgePage.mockRejectedValue(
+      new ApiError(400, "INVALID_REQUEST", "This page holds no text.", null),
+    );
+    await choosePage();
+    await userEvent.click(screen.getByRole("button", { name: "Add page" }));
+    expect(await screen.findByText("Enter the address of a page.")).toBeInTheDocument();
+    await userEvent.type(address(), "https://example.com/empty");
+    await userEvent.click(screen.getByRole("button", { name: "Add page" }));
+    expect(await screen.findByText("This page holds no text.")).toBeInTheDocument();
+    expect(address()).toHaveValue("https://example.com/empty");
+  });
+
+  it("says in the API's words that reading pages is off", async () => {
+    api.addKnowledgePage.mockRejectedValue(
+      new ApiError(503, "NOT_CONFIGURED", "Reading web pages is off (SCRAPE_MODE=disabled).", null),
+    );
+    await choosePage();
+    await userEvent.type(address(), "https://example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Add page" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("SCRAPE_MODE=disabled");
+  });
+});
+// pack:scrape:end
+
+describe("deleting", () => {
+  it("asks first, deletes, and says so", async () => {
+    api.deleteKnowledgeDocument.mockResolvedValue(undefined);
+    await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Delete Release plan" }));
+    expect(window.confirm).toHaveBeenCalledWith("Delete “Release plan”? This cannot be undone.");
+    expect(await screen.findByText("Deleted “Release plan”.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Documents" })).toHaveFocus();
+  });
+});
+
+describe("asking", () => {
+  const ask = async (words: string) => {
+    await userEvent.type(screen.getByLabelText("Your question"), words);
+    await userEvent.keyboard("{Enter}");
+  };
+
+  it("shows the answer, takes focus to it and announces it", async () => {
+    api.askKnowledge.mockResolvedValue(answer());
+    await renderPanel();
+    await ask("  When do   we ship?  ");
+    expect(api.askKnowledge).toHaveBeenCalledWith(null, { question: "When do we ship?" });
+    const heading = await screen.findByRole("heading", { name: "Answer to “When do we ship?”" });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(screen.getByText("Answer ready, with 2 sources.")).toBeInTheDocument();
+  });
+
+  it("makes each citation a button named after its document, which opens that passage", async () => {
+    api.askKnowledge.mockResolvedValue(answer());
+    await renderPanel();
+    await ask("When?");
+    const first = await screen.findByRole("button", { name: "Source [1]: Release plan · Dates" });
+    expect(screen.getByRole("button", { name: "Source [2]: Team notes" })).toBeInTheDocument();
+    const source = screen.getByRole("group", { name: "[1] Release plan · Dates" }).closest("details")!;
+    expect(source.open).toBe(false);
+    await userEvent.click(first);
+    expect(source.open).toBe(true);
+    expect(within(source).getByText("We ship on Friday.")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "[1] Release plan · Dates" })).toHaveFocus();
+    await userEvent.click(within(source).getByRole("button", { name: "Back to the answer" }));
+    expect(first).toHaveFocus();
+  });
+
+  it("opens a citation from the keyboard", async () => {
+    api.askKnowledge.mockResolvedValue(answer());
+    await renderPanel();
+    await ask("When?");
+    const second = await screen.findByRole("button", { name: "Source [2]: Team notes" });
+    second.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getByRole("group", { name: "[2] Team notes" })).toHaveFocus();
+  });
+
+  it("leaves a number without a citation, and one in code, as text", async () => {
+    api.askKnowledge.mockResolvedValue(
+      answer({
+        text: "See [99], and `rows[1]`.\n\nDone [1].",
+        citations: [{ number: 1, passage: passage("Release plan", "x") }],
+      }),
+    );
+    const { container } = await renderPanel();
+    await ask("When?");
+    await screen.findByRole("button", { name: "Source [1]: Release plan" });
+    expect(screen.getAllByRole("button", { name: /^Source / })).toHaveLength(1);
+    expect(container).toHaveTextContent("See [99], and `rows[1]`.");
+    expect(container.querySelectorAll("p[class]").length).toBeGreaterThan(0);
+  });
+
+  it("says when nothing was found, and counts documents that wait for reindexing", async () => {
+    api.askKnowledge.mockResolvedValue(
+      answer({
+        found: false,
+        citations: [],
+        text: "Nothing in the knowledge base answers this question.",
+        waiting_for_reindex: 2,
+      }),
+    );
+    await renderPanel();
+    await ask("Unknown?");
+    expect(await screen.findByText("Nothing found")).toBeInTheDocument();
+    expect(screen.getByText("Nothing in the knowledge base answers this question.")).toBeInTheDocument();
+    expect(screen.getByText(/2 documents were made with another embedding model/)).toBeInTheDocument();
+    expect(screen.queryByText("Sources")).toBeNull();
+  });
+
+  it("says that an answer was cut, and when it cites nothing", async () => {
+    api.askKnowledge.mockResolvedValue(answer({ cut: true, citations: [], text: "Partly" }));
+    await renderPanel();
+    await ask("When?");
+    expect(await screen.findByText(/cut short/)).toBeInTheDocument();
+    expect(screen.getByText(/cites no passage/)).toBeInTheDocument();
+  });
+
+  it("searches alone, without a language model", async () => {
+    api.searchKnowledge.mockResolvedValue({
+      passages: [passage("Release plan", "We ship on Friday.\nAt noon.", "Dates")],
+      waiting_for_reindex: 1,
+    });
+    await renderPanel();
+    await userEvent.type(screen.getByLabelText("Your question"), "friday");
+    await userEvent.click(screen.getByRole("button", { name: "Search only" }));
+    expect(api.searchKnowledge).toHaveBeenCalledWith(null, { query: "friday", limit: 8 });
+    expect(api.askKnowledge).not.toHaveBeenCalled();
+    expect(await screen.findByRole("heading", { name: "Release plan · Dates" })).toBeInTheDocument();
+    expect(screen.getByText(/We ship on Friday\./)).toHaveTextContent("We ship on Friday. At noon.");
+    expect(screen.getByText("1 passage found.")).toBeInTheDocument();
+    expect(
+      screen.getByText(/1 document was made with another embedding model and is not searched/),
+    ).toBeInTheDocument();
+  });
+
+  it("says when a search finds no passage", async () => {
+    api.searchKnowledge.mockResolvedValue({ passages: [], waiting_for_reindex: 0 });
+    await renderPanel();
+    await userEvent.type(screen.getByLabelText("Your question"), "zz");
+    await userEvent.click(screen.getByRole("button", { name: "Search only" }));
+    expect(await screen.findByText("No passages found")).toBeInTheDocument();
+  });
+
+  it("refuses an empty question, and one that is too long", async () => {
+    await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByText("Type a question.")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText("Your question"));
+    await userEvent.paste("a".repeat(1001));
+    await userEvent.click(screen.getByRole("button", { name: "Search only" }));
+    expect(screen.getByText("Use at most 1000 characters.")).toBeInTheDocument();
+    expect(api.askKnowledge).not.toHaveBeenCalled();
+    expect(api.searchKnowledge).not.toHaveBeenCalled();
+  });
+
+  it("disables both buttons while it waits, and runs one request", async () => {
+    api.askKnowledge.mockReturnValue(new Promise(() => undefined));
+    await renderPanel();
+    await ask("When?");
+    expect(screen.getByRole("button", { name: "Answering…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Search only" })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText("Your question"), "{Enter}");
+    expect(api.askKnowledge).toHaveBeenCalledOnce();
+  });
+
+  it("names the chat model's settings when there is none, while search still works", async () => {
+    api.askKnowledge.mockRejectedValue(
+      new ApiError(
+        503,
+        "NOT_CONFIGURED",
+        "No language model is configured, so no answer can be written.",
+        null,
+      ),
+    );
+    api.searchKnowledge.mockResolvedValue({ passages: [passage("Plan", "words")], waiting_for_reindex: 0 });
+    await renderPanel();
+    await ask("When?");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("No language model is configured");
+    for (const setting of ["LLM_MODE", "LLM_PROVIDER", "LLM_API_KEY", "LLM_MODEL"]) {
+      expect(alert).toHaveTextContent(setting);
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Search only" }));
+    expect(await screen.findByRole("heading", { name: "Plan" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("names the embedding settings when a search is refused for them", async () => {
+    api.searchKnowledge.mockRejectedValue(
+      new ApiError(503, "NOT_CONFIGURED", "The provider refused the key.", null),
+    );
+    await renderPanel();
+    await userEvent.type(screen.getByLabelText("Your question"), "x");
+    await userEvent.click(screen.getByRole("button", { name: "Search only" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("LLM_EMBEDDING_PROVIDER");
+  });
+
+  it("puts what the server says about the question beside it", async () => {
+    api.askKnowledge.mockRejectedValue(rejected("question", "String should have at most 1000 characters"));
+    await renderPanel();
+    await ask("When?");
+    expect(await screen.findByText("String should have at most 1000 characters")).toBeInTheDocument();
+  });
+
+  it("keeps the last answer and offers to try again when a question fails", async () => {
+    api.askKnowledge
+      .mockResolvedValueOnce(answer())
+      .mockRejectedValueOnce(new ApiError(429, "RATE_LIMITED", "Too many.", null, { retryAfterSeconds: 30 }))
+      .mockResolvedValue(answer({ text: "New [1].", citations: [] }));
+    await renderPanel();
+    await ask("First?");
+    await screen.findByRole("heading", { name: "Answer to “First?”" });
+    await userEvent.clear(screen.getByLabelText("Your question"));
+    await ask("Second?");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in about 30 seconds.");
+    expect(screen.getByRole("heading", { name: "Answer to “First?”" })).toBeInTheDocument();
+    expect(screen.queryByText(/^Answer ready/)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "Answer to “Second?”" })).toBeInTheDocument();
+  });
+});
+
+describe("what a document, a page or a model wrote (R5)", () => {
+  const hostile = '<img src="https://evil.example/p.png" onerror="x()"> <a href="javascript:x()">go</a>';
+
+  it("is shown as text, in titles, passages, answers and labels", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue(listing([doc("d1", hostile)]));
+    api.askKnowledge.mockResolvedValue(
+      answer({
+        text: `${hostile} [1]`,
+        citations: [{ number: 1, passage: passage(hostile, hostile, hostile) }],
+      }),
+    );
+    const { container } = await renderPanel();
+    await userEvent.type(screen.getByLabelText("Your question"), "q{Enter}");
+    await screen.findByRole("button", { name: /^Source \[1\]/ });
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+    expect(container).toHaveTextContent('<img src="https://evil.example/p.png"');
+  });
+
+  it("goes into no address, attribute a report copies, or analytics event", async () => {
+    const secret = "zebra-quartz-41";
+    api.listKnowledgeDocuments.mockResolvedValue(listing([doc("d1", `${secret} title`)]));
+    api.askKnowledge.mockResolvedValue(
+      answer({
+        text: `${secret} [1]`,
+        citations: [{ number: 1, passage: passage(`${secret} title`, `${secret} text`) }],
+      }),
+    );
+    api.searchKnowledge.mockResolvedValue({
+      passages: [passage(`${secret} title`, `${secret} text`)],
+      waiting_for_reindex: 0,
+    });
+    const before = window.location.href;
+    const { container } = await renderPanel();
+    await userEvent.type(screen.getByLabelText("Your question"), `${secret}{Enter}`);
+    await userEvent.click(await screen.findByRole("button", { name: /^Source \[1\]/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Search only" }));
+    await screen.findByRole("heading", { name: /^Passages for/ });
+    const attributes = [...container.querySelectorAll("*")].flatMap((element) =>
+      [...element.attributes]
+        .filter(
+          ({ name }) =>
+            ["aria-label", "title", "name", "alt", "href", "id", "class"].includes(name) ||
+            name.startsWith("data-"),
+        )
+        .map(({ value }) => value),
+    );
+    expect(attributes.join(" ")).not.toContain(secret);
+    expect(window.location.href).toBe(before);
+    expect(track).not.toHaveBeenCalled();
+    for (const form of container.querySelectorAll("form")) {
+      // A submit before React runs would put named fields into the address: none of these has a name.
+      expect(form.querySelector("input:not([type=radio])[name], textarea[name], select[name]")).toBeNull();
+    }
+    await act(async () => undefined);
+  });
+});

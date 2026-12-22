@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
 import { IntegrationsPanel } from "@/features/integrations";
+import { KnowledgePanel } from "@/features/knowledge"; // pack:rag
 import { LlmCheck } from "@/features/llm"; // pack:llm
 import { ProjectsPanel } from "@/features/projects";
 import { Workspace } from "@/features/workspace";
@@ -23,6 +24,17 @@ const api = vi.hoisted(() => ({
   createProject: vi.fn(),
   deleteProject: vi.fn(),
   llmCheck: vi.fn(), // pack:llm
+  // pack:rag:start
+  listKnowledgeDocuments: vi.fn(),
+  getKnowledgeDocument: vi.fn(),
+  createKnowledgeDocument: vi.fn(),
+  deleteKnowledgeDocument: vi.fn(),
+  retryKnowledgeDocument: vi.fn(),
+  searchKnowledge: vi.fn(),
+  askKnowledge: vi.fn(),
+  listFiles: vi.fn(),
+  addKnowledgePage: vi.fn(), // pack:scrape
+  // pack:rag:end
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
   // pack:stripe:start
@@ -113,6 +125,44 @@ const signedOut = new ApiError(401, "UNAUTHENTICATED", "Token expired.", null);
 const forbidden = new ApiError(403, "FORBIDDEN", "You may not do this.", null);
 const needsPro = new ApiError(403, "ENTITLEMENT_REQUIRED", "This feature requires the Pro plan.", null); // pack:stripe
 
+// pack:rag:start
+const knowledgeDocument = (over: Partial<Schemas["DocumentOut"]> = {}): Schemas["DocumentOut"] => ({
+  id: "d1",
+  title: "Release plan",
+  source: "text",
+  status: "ready",
+  code: null,
+  url: null,
+  file_id: null,
+  passage_count: 2,
+  embedded_count: 2,
+  organization_scoped: false,
+  created_at: "2026-10-01T00:00:00Z",
+  ready_at: "2026-10-01T00:00:00Z",
+  can_delete: true,
+  ...over,
+});
+const knowledgePage = (
+  items: Schemas["DocumentOut"][],
+  over: Partial<Schemas["DocumentPage"]> = {},
+): Schemas["DocumentPage"] => ({
+  items,
+  next_cursor: null,
+  can: { add: true, delete: true },
+  available: true,
+  ...over,
+});
+const source = { document_id: "d1", title: "Release plan", label: "Dates", text: "Friday.", score: 1 };
+const cited: Schemas["AnswerOut"] = {
+  text: "We ship on Friday [1].",
+  citations: [{ number: 1, passage: source }],
+  cut: true,
+  found: true,
+  waiting_for_reindex: 1,
+};
+const searched: Schemas["SearchOut"] = { passages: [source], waiting_for_reindex: 0 };
+
+// pack:rag:end
 // pack:llm:start
 const connected: Schemas["LLMCheck"] = {
   ok: true,
@@ -178,6 +228,35 @@ beforeEach(() => {
     .mockImplementation(async (_orgId: string | null, name: string) => project("p9", name));
   api.deleteProject.mockReset().mockResolvedValue(undefined);
   api.llmCheck.mockReset().mockResolvedValue(connected); // pack:llm
+  // pack:rag:start
+  api.listKnowledgeDocuments.mockReset().mockResolvedValue(knowledgePage([knowledgeDocument()]));
+  api.getKnowledgeDocument.mockReset().mockReturnValue(never());
+  api.createKnowledgeDocument.mockReset();
+  api.deleteKnowledgeDocument.mockReset().mockResolvedValue(undefined);
+  api.retryKnowledgeDocument.mockReset();
+  api.searchKnowledge.mockReset().mockResolvedValue(searched);
+  api.askKnowledge.mockReset().mockResolvedValue(cited);
+  api.listFiles.mockReset().mockResolvedValue({
+    items: [
+      {
+        id: "f1",
+        name: "report.pdf",
+        status: "ready",
+        can_delete: true,
+        characters: 10,
+        code: null,
+        created_at: "2026-10-01T00:00:00Z",
+        detected_type: "application/pdf",
+        media_type: "application/pdf",
+        organization_scoped: false,
+        size_bytes: 10,
+      },
+    ],
+    next_cursor: "c2",
+    can: { create: true, delete: true },
+  });
+  api.addKnowledgePage.mockReset(); // pack:scrape
+  // pack:rag:end
   api.integrations.mockReset().mockResolvedValue(report);
   api.runIntegrationCheck
     .mockReset()
@@ -477,6 +556,234 @@ describe("projects panel", () => {
     ]);
   });
 });
+
+// pack:rag:start
+describe("knowledge base", () => {
+  const shows = async () => {
+    const { container } = render(<KnowledgePanel />);
+    await screen.findByRole("heading", { name: "Ask" });
+    return container;
+  };
+  const chooses = async (kind: string) => {
+    const container = await shows();
+    await user().click(screen.getByRole("radio", { name: kind }));
+    return container;
+  };
+  const asked = async (button: "Ask" | "Search only") => {
+    const container = await shows();
+    await user().type(screen.getByLabelText("Your question"), "when");
+    await user().click(screen.getByRole("button", { name: button }));
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listKnowledgeDocuments.mockReturnValue(never());
+        const { container } = render(<KnowledgePanel />);
+        await screen.findByText("Loading documents…");
+        return container;
+      },
+    ],
+    [
+      "empty",
+      async () => {
+        api.listKnowledgeDocuments.mockResolvedValue(knowledgePage([]));
+        const container = await shows();
+        await screen.findByText("No documents yet");
+        return container;
+      },
+    ],
+    [
+      "documents in every state, with Load more",
+      async () => {
+        api.listKnowledgeDocuments.mockResolvedValue(
+          knowledgePage(
+            [
+              knowledgeDocument({ id: "d1", title: "Waiting", status: "waiting", passage_count: null }),
+              knowledgeDocument({ id: "d2", title: "Processing", status: "processing" }),
+              knowledgeDocument({ id: "d3", title: "Failed", status: "failed", code: "embedding_failed" }),
+              knowledgeDocument({ id: "d4", title: "Page", source: "url", url: "https://example.com/a" }),
+            ],
+            { next_cursor: "c2" },
+          ),
+        );
+        const container = await shows();
+        await screen.findByRole("button", { name: "Load more" });
+        return container;
+      },
+    ],
+    [
+      "no embedding model",
+      async () => {
+        api.listKnowledgeDocuments.mockResolvedValue(
+          knowledgePage([knowledgeDocument()], { available: false }),
+        );
+        const { container } = render(<KnowledgePanel />);
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+    [
+      "the list failed",
+      async () => {
+        api.listKnowledgeDocuments.mockRejectedValue(serverError);
+        const { container } = render(<KnowledgePanel />);
+        await screen.findByText("Reference: req_500");
+        return container;
+      },
+    ],
+    [
+      "a text with field errors",
+      async () => {
+        const container = await shows();
+        await user().click(screen.getByRole("button", { name: "Add text" }));
+        await screen.findByText("Enter a title.");
+        return container;
+      },
+    ],
+    [
+      "a text being added",
+      async () => {
+        api.createKnowledgeDocument.mockReturnValue(never());
+        const container = await shows();
+        await user().type(screen.getByLabelText("Title"), "T");
+        await user().type(screen.getByLabelText("Text"), "words");
+        await user().click(screen.getByRole("button", { name: "Add text" }));
+        await screen.findByRole("button", { name: "Adding…" });
+        return container;
+      },
+    ],
+    [
+      "a text that could not be added",
+      async () => {
+        api.createKnowledgeDocument.mockRejectedValue(unavailable);
+        const container = await shows();
+        await user().type(screen.getByLabelText("Title"), "T");
+        await user().type(screen.getByLabelText("Text"), "words");
+        await user().click(screen.getByRole("button", { name: "Add text" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "choosing a file",
+      async () => {
+        const container = await chooses("A file");
+        await screen.findByRole("option", { name: "report.pdf" });
+        return container;
+      },
+    ],
+    [
+      "choosing no file",
+      async () => {
+        const container = await chooses("A file");
+        await user().click(await screen.findByRole("button", { name: "Add file" }));
+        await screen.findByText("Choose a file.");
+        return container;
+      },
+    ],
+    [
+      "no file is ready",
+      async () => {
+        api.listFiles.mockResolvedValue({
+          items: [],
+          next_cursor: null,
+          can: { create: true, delete: true },
+        });
+        const container = await chooses("A file");
+        await screen.findByText("No file is ready to add.");
+        return container;
+      },
+    ],
+    // pack:scrape:start
+    [
+      "a web page that could not be read",
+      async () => {
+        api.addKnowledgePage.mockRejectedValue(
+          new ApiError(503, "NOT_CONFIGURED", "Reading web pages is off.", null),
+        );
+        const container = await chooses("A web page");
+        await user().type(screen.getByLabelText("Address of the page"), "https://example.com");
+        await user().click(screen.getByRole("button", { name: "Add page" }));
+        await screen.findByText("Reading web pages is off.");
+        return container;
+      },
+    ],
+    // pack:scrape:end
+    [
+      "asking",
+      async () => {
+        api.askKnowledge.mockReturnValue(never());
+        const container = await asked("Ask");
+        await screen.findByRole("button", { name: "Answering…" });
+        return container;
+      },
+    ],
+    [
+      "an answer with a source open",
+      async () => {
+        const container = await asked("Ask");
+        await user().click(await screen.findByRole("button", { name: /^Source \[1\]/ }));
+        return container;
+      },
+    ],
+    [
+      "an answer that found nothing",
+      async () => {
+        api.askKnowledge.mockResolvedValue({
+          text: "Nothing in the knowledge base answers this question.",
+          citations: [],
+          cut: false,
+          found: false,
+          waiting_for_reindex: 0,
+        });
+        const container = await asked("Ask");
+        await screen.findByText("Nothing found");
+        return container;
+      },
+    ],
+    [
+      "passages of a search",
+      async () => {
+        const container = await asked("Search only");
+        await screen.findByRole("heading", { name: "Release plan · Dates" });
+        return container;
+      },
+    ],
+    [
+      "no chat model",
+      async () => {
+        api.askKnowledge.mockRejectedValue(
+          new ApiError(503, "NOT_CONFIGURED", "No language model is configured.", null),
+        );
+        const container = await asked("Ask");
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+    [
+      "a question refused",
+      async () => {
+        const container = await shows();
+        await user().click(screen.getByRole("button", { name: "Ask" }));
+        await screen.findByText("Type a question.");
+        return container;
+      },
+    ],
+    [
+      "an answer that failed",
+      async () => {
+        api.askKnowledge.mockRejectedValue(unavailable);
+        const container = await asked("Ask");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+// pack:rag:end
 
 // pack:llm:start
 describe("LLM check", () => {
