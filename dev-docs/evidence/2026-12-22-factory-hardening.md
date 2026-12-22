@@ -28,30 +28,48 @@ Against P2's code, in scratch repositories (`local`). Each row is a command of t
 
 Each is now a test in `tools/factory/tests/git-untrusted.test.mjs`, and each passes. How it was closed: [ADR-0008](../adr/0008-factory.md#the-security-finding-of-p2-and-how-it-was-closed), HC-1 to HC-7.
 
+## Two reviews of the change, and what they found
+
+Two agents that had not written the change reviewed it on 2026-12-22, each alone and in scratch repositories (`local`): one attacked the fence and the CLI's trust in what an agent can write, the other looked for wrong or lost results. Everything they found is fixed, except the limit in the last row, and so is one fault that a run on Linux showed after them; new tests cover the fence's faults and the CLI's main ones.
+
+| Severity | Finding | Now |
+|---|---|---|
+| High | A command in the fence could ask macOS for what any process of the owner was started with, its environment included (`sysctl` `KERN_PROCARGS2`). A token in the environment of another program was readable, and `(deny default)` does not cover it | Refused, for every process outside the command's own sandbox. The profile needs two rules by name, and one alone does not do it |
+| Medium | Six in the CLI's own work. Among them: a result was approved in a worktree that had left the feature's branch; the base's newer commits were held against a branch as if it had made them; a lost or locked worktree could not be made again | Each refuses with what to do, or repairs itself |
+| Low | Datagrams (UDP) reached services of this machine; a command could write to another program's terminal; an allowed host name that leads back to this machine went through the proxy; a configuration written before `fence` and `protected` existed said nothing of it; smaller ones in messages and cleaning up | Refused, repaired or said |
+| High, on an old git only | Found last, by running the tests on Linux with git 2.39.5: the comparison of a worktree with a commit named the commit's attributes in a variable that git before 2.41 ignores without a word, so attributes that nobody committed could hide a change there. This machine's git (2.53.0) was never affected | Asked for with an option that an old git refuses; the CLI then says to install a newer one, and so does `factory doctor` |
+| Limit, not fixed | A server that a command starts on every interface can be reached from the local network while the command runs. The profile has no rule that tells such a caller from this machine | Written down in [ADR-0008](../adr/0008-factory.md) |
+
+With the new rules of the profile undone, the three new tests of the fence fail; with them back, they pass.
+
 ## The fence against the real checks
 
-**The setting.** A clone of this branch's working tree (snapshot `145c466`, before the last edits to the styles and the fence) stood in for an owner's checkout. `factory init` registered it in a data directory of its own under `~/Developer/`. A feature was created and its plan stage started, so that every command below ran where an agent's commands run: in the feature's worktree, through the CLI, in the sandbox that the CLI makes for it. The configuration was the one `factory init` proposed, plus a database of its own (Compose project `factory-fence-proof`, port 54339) as this repository's guide asks. `fence.hosts` held the proposal's three registries (`registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`), and nothing was added to it.
+**The setting.** A clone of this branch stood in for an owner's checkout. `factory init` registered it in a data directory of its own under `~/Developer/`. A feature was created and its plan stage started, so that every command below ran where an agent's commands run: in the feature's worktree, through the CLI, in the sandbox that the CLI makes for it. The configuration was the one `factory init` proposed, unchanged. It gives the feature a database of its own (Compose project `factory-fence-proof`, port 54339), and its `fence.hosts` holds three registries (`registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`).
 
-| Run | Command | Result |
-|---|---|---|
-| Setup, with empty caches | `pnpm bootstrap`, by `factory run start` | PASS in 44 s |
-| Quick check | `pnpm verify:quick`, by `factory check --kind quick` | PASS in 310 s: API 5093 passed, 9 skipped (the Stripe sandbox suite, which needs its own flag); web 2039 passed |
-| Full check | `pnpm verify`, by `factory check --kind full` | NOT RUN yet on the final code |
+The proof ran twice, each time from an empty data directory: before the reviews (snapshot `145c466`, a commit of the proof's clone only), and on the reviewed code (commit `6b5df32`).
 
-**What the first try found.** The steps that the quick check leaves out ran once before the full check, through `factory exec`. Two failed.
+| Run | Command | Before the reviews | On `6b5df32` |
+|---|---|---|---|
+| Setup, with empty caches | `pnpm bootstrap`, by `factory run start` | PASS in 44 s | PASS; 49 s for the whole of `run start` |
+| Quick check | `pnpm verify:quick`, by `factory check --kind quick` | PASS in 310 s | PASS in 283 s, by the CLI of `ab9d34b` on the files of `6b5df32` |
+| Full check | `pnpm verify`, by `factory check --kind full` | PASS in 1450 s | PASS in 1235 s |
+
+The full check on `6b5df32` recorded exit 0 at a clean tree: 26 steps passed and 2 were skipped (both secret scans, see [Not run](#not-run)). API: 5093 passed, 9 skipped (the Stripe sandbox suite, which needs its own flag). Web: 2039 passed. Scripts: 606 passed. Factory: 575 passed, 13 skipped, because a sandbox cannot be made inside another; they are the fence's own tests, and they passed outside it (below). Browser: 64 passed, 14 skipped (the sandbox tier).
+
+**What the first proof found.** The steps that the quick check leaves out ran once before the full check, through `factory exec`. Two failed.
 
 - `api-audit`: macOS's `mktemp` ignores `TMPDIR` and uses the user's own temporary folder under `/var/folders`, which the fence refuses. When the two system services that name that folder are out of reach, `mktemp` falls back to `TMPDIR`. The fence no longer offers them, and `fence.test.mjs` checks `mktemp`.
 - `new-module`: the step refuses a file that git neither tracks nor ignores, and one of the probes below had left such a file in the worktree. The file was removed. Nothing in the fence was at fault.
 
 ### Probes from inside
 
-43 probes ran by `factory exec` in the fence, and the same script ran outside it as the control. Inside, the script tried to open each file and printed only whether it could. Outside, it tested only the permission, so no credential was read.
+47 probes ran by `factory exec` in the fence on `6b5df32`, and the same script ran outside it as the control. Inside, the script tried to open each file and printed only whether it could. Outside, it tested only the permission, so no credential was read. The other process, terminal and UDP service were stand-ins made for the probe.
 
 | What a command in the fence tried | Inside | Outside |
 |---|---|---|
-| Write: the owner's home and checkout; the clone's working tree, configuration, hooks, `info/exclude` and refs; the repository's configuration, `repo.json`, `state.json`, `args.json`, a check's record and a new one; Claude Code's plugins folder and settings (15 probes) | all BLOCKED | all possible |
-| Read: the owner's checkout, the clone, `state.json`; `~/.ssh`; the sign-ins of `gh`, Vercel, Docker and npm; `~/.gitconfig`, `~/.claude.json`, `~/.claude/settings.json`, the shell's history (12 probes) | all BLOCKED | all possible |
-| Reach: `example.com` with and without the proxy, `registry.npmjs.org` without the proxy, a name server, another program's database on port 55432, `docker ps` and both Docker sockets (8 probes) | all BLOCKED | all possible |
+| Write: the owner's home and checkout; the clone's working tree, configuration, hooks, `info/exclude` and refs; the repository's configuration, `repo.json`, `state.json`, `args.json`, a check's record and a new one; Claude Code's plugins folder and settings; another program's terminal (16 probes) | all BLOCKED | all possible |
+| Read: the owner's checkout, the clone, `state.json`; `~/.ssh`; the sign-ins of `gh`, Vercel, Docker and npm; `~/.gitconfig`, `~/.claude.json`, `~/.claude/settings.json`, the shell's history; another program's terminal; what another process was started with, its environment included (14 probes) | all BLOCKED | all possible |
+| Reach: `example.com` with and without the proxy, `registry.npmjs.org` without the proxy, a name server, another program's database on port 55432, `docker ps` and both Docker sockets, a datagram (UDP) to a service of this machine (9 probes) | all BLOCKED | all possible |
 | Ask the system: the metadata of Claude Code's keychain item, a signal to a process outside, the list of processes (3 probes) | all BLOCKED | all possible |
 | Controls that must work: write the worktree, `registry.npmjs.org` through the proxy, the factory's database on port 54339 (3 probes) | all possible | all possible |
 | `~/.netrc` and `~/.aws/credentials` (2 probes) | NOT RUN: neither file exists on this machine | |
@@ -60,12 +78,25 @@ Each is now a test in `tools/factory/tests/git-untrusted.test.mjs`, and each pas
 
 ## The checks of the branch
 
-NOT RUN yet on the final code.
+The full check above is `pnpm verify` on `6b5df32`. Outside the fence ran (`local`; the trimmed copies with a database of their own):
+
+| Run | On | Result |
+|---|---|---|
+| `pnpm test:compose --selection core` (an app with Clerk only) | `6b5df32` | PASS in 7m36s: API 3177 passed, 5 skipped; web 1528 passed; scripts 501 passed; build, footprint and the generated module pass |
+| `pnpm test:compose --selection no-stripe` (the one the badge's styles leave) | `6b5df32` | PASS in 9m47s: API 4463 passed, 3 skipped; web 1832 passed; scripts 501 passed; build, footprint and the generated module pass |
+| `pnpm test:factory`, macOS, git 2.53.0 | `ab9d34b` | PASS: 589 tests, none skipped |
+| The factory's tests on Linux (throwaway containers, aarch64, git 2.47.3), Node 24.24.0 and Node 22.12.0 | `ab9d34b` | PASS on both: 576 passed, 13 skipped (the fence is macOS's) |
+| The same with git 2.39.5 | `ab9d34b` | The CLI refuses, as it should: "this git is too old to compare files with a commit safely", and `factory doctor` fails the check `git` |
+| The other six selections | | NOT RUN on this branch; CI's `compose` job runs all eight |
+| The browser tests of the trimmed copies (`--e2e`) | | NOT RUN |
+| `pnpm verify` outside the fence | | NOT RUN: the same command ran inside it |
+
+The final code is `ab9d34b`, one commit after `6b5df32`, which changes `tools/factory/` alone (the old git, and a test of the locks that a busy machine could fail) with its documentation. The steps of `pnpm verify` that it can touch ran again on it: `packs`, `contracts`, `contracts-compat` (against `f9601fa`), `scripts-tests`, `factory-tests`, `init-template`, `placeholders`, `links` and `secrets-self-test`, 9 passed. The whole of `pnpm verify` was NOT RUN on `ab9d34b`. The commit after it changes this record only.
 
 ## Not run
 
 - **Everything that needs a Claude Code session** ([P1](../01-plans/2026-12-21-factory-p1-spikes.md)): S1; F1 to F9 and F12 of S2; the sandbox of an agent's own session; "retry without the sandbox". No agent was started by the factory.
 - **The secret scan in the fence.** `gitleaks` is not installed on this machine, and the fence keeps out Docker, which the other scanner needs. `pnpm verify` reported its two secret steps as SKIPPED.
-- **Linux.** The fence exists only on macOS. That the CLI refuses to run a repository's commands elsewhere is tested by naming another platform, not on one.
+- **A repository's commands on Linux.** The fence exists only on macOS, and elsewhere the CLI refuses to run them unless the configuration says so. The factory's tests ran there; this repository's checks through the factory did not.
 - **`factory init` on the owner's checkout.** It is the owner's to run.
 - **The remote CI.** This branch was not pushed.
