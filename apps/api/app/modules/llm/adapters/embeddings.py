@@ -119,7 +119,10 @@ class HttpEmbeddings(HttpChatModel):
                     continue
                 if verdict in (Verdict.BUSY, Verdict.OVERLOADED):
                     delay = self._retry_delay(response, error, attempt)
-                failure = ProviderRejectedError(_FILTERED) if verdict is Verdict.FILTERED else exception_for(verdict)
+                if verdict is Verdict.FILTERED:
+                    failure = ProviderRejectedError(_FILTERED)
+                else:
+                    failure = exception_for(verdict, self._named_wait(response, error))
                 error_type = error.identifier
                 if may_have_run(error):
                     lost, failure = True, UnansweredError(_UNAVAILABLE)

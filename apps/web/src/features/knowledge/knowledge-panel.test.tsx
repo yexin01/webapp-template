@@ -246,6 +246,10 @@ describe("a document's state, in words to act on", () => {
       { status: "processing", code: "budget_exceeded" },
       "Waiting: the allowance of model tokens is used up. It goes on by itself when there is some again.",
     ],
+    [
+      { status: "processing", code: "embedding_failed", passage_count: 3, embedded_count: 0 },
+      "Waiting: the embedding provider does not answer at the moment. It is tried again by itself.",
+    ],
     [{ status: "ready", passage_count: 1 }, "Ready: 1 passage"],
   ] as const)("shows %o as %s", async (over, line) => {
     api.listKnowledgeDocuments.mockResolvedValue(listing([doc("d1", "Plan", over)]));

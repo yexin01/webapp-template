@@ -16,15 +16,16 @@ nothing of it is sent to a provider. The job ends what waited, after its days.""
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from uuid import UUID
 
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, NotConfiguredError, RateLimitedError
-from app.kernel.events import Delivered, PutOffError, RetryLaterError
+from app.kernel.events import PUT_OFF_LONGEST, Delivered, PutOffError, RetryLaterError
 from app.kernel.ports import Clock, Transactions, Tx
 from app.modules.files.api import FileFailed, FileReady, FileService
-from app.modules.llm.api import Caller, ContextTooLongError, EmbeddingService
+from app.modules.llm.api import BusyError, Caller, ContextTooLongError, EmbeddingService
 from app.modules.rag.domain import (
     MAX_CHUNKS,
     Document,
@@ -49,6 +50,7 @@ BATCHES_PER_STEP = 4  # per event, so that no handler runs for long
 # Without a place, not before this: hundreds of waiting documents then come round less often than one lap through them
 # takes, so other slow events get their turn.
 _PLACE_WAIT_SECONDS = 10
+_BUSY_WAIT_SECONDS = 60  # a provider that says it is busy is not asked again sooner, and later if it named a time
 # No request is made after this long. The pass after a response may start the handler 60 s after it, and a request is
 # waited for up to LLM_ANSWER_TIMEOUT_SECONDS (120 s by default): together within the 300 s a function has (ARCH-15).
 _RUN_TIME = timedelta(seconds=40)
@@ -278,10 +280,12 @@ class Ingestion:
     ) -> None:
         """Run one step of the chain. No place free among the calls of the models, or a budget used up, means that
         nothing was asked: the event is put off until the error says, for a place at least ``_PLACE_WAIT_SECONDS``, and
-        costs no attempt. What another system did not do (the provider is down) is retried with the outbox's backoff and
-        reported as a warning; a missing model or a refused key ends the chain at once, as does a text the model will
-        not take, since it would be refused again; any other failure is an error that the outbox retries. The last
-        attempt ends the chain, and the document says why and can be tried again."""
+        costs no attempt. So does a provider that says it is busy (a ``429``), which did nothing: at least
+        ``_BUSY_WAIT_SECONDS``, or as long as it asked. What another system did not do otherwise (the provider is down)
+        is retried with the outbox's backoff and reported as a warning; a missing model or a refused key ends the chain
+        at once, as does a text the model will not take, since it would be refused again; any other failure is an error
+        that the outbox retries. The last attempt ends the chain, and the document says why and can be tried again.
+        Until then it says whom it waits for, a budget or the provider."""
         last = delivered.attempts >= self._max_attempts
         try:
             work()
@@ -292,10 +296,16 @@ class Ingestion:
             else:  # no place: a person is told a second, a step in the background waits longer
                 seconds = max(seconds, _PLACE_WAIT_SECONDS)
             raise PutOffError("no place or budget", until=self._after(seconds)) from error
+        except BusyError as error:
+            self._note(document_id, step, DocumentCode.EMBEDDING_FAILED)
+            asked = max(error.retry_after_seconds or 0.0, _BUSY_WAIT_SECONDS)
+            seconds = math.ceil(min(asked, PUT_OFF_LONGEST.total_seconds()))  # a provider may name any number
+            raise PutOffError("the embedding provider is busy", until=self._after(seconds)) from error
         except DependencyUnavailableError as error:
             if last:
                 self._fail(document_id, step, DocumentCode.EMBEDDING_FAILED)
                 return
+            self._note(document_id, step, DocumentCode.EMBEDDING_FAILED)
             raise RetryLaterError("the embedding provider did not answer") from error
         except ContextTooLongError as error:  # over LLM_MAX_INPUT_CHARACTERS, or the provider's own limit
             logger.warning(

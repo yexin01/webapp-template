@@ -54,6 +54,16 @@ class UnansweredError(DependencyUnavailableError):
         self.usage = usage or Usage()
 
 
+class BusyError(DependencyUnavailableError):
+    """The provider gets too many requests (a ``429``), still after the adapter's own retries: the call did nothing
+    and cost nothing, so a caller that can come back later may put its work off. ``retry_after_seconds`` is how long
+    the provider asked to be left, None when it did not say."""
+
+    def __init__(self, message: str | None = None, *, retry_after_seconds: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
+
+
 def estimated_tokens(characters: int) -> int:
     """About how many tokens that many characters are, for what a provider did not count. Three characters a token
     is more than English takes (about four): a budget should err on that side."""

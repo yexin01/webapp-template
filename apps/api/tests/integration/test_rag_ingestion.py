@@ -27,7 +27,7 @@ from app.modules.files.api import FileCode, FileFailed
 from app.modules.files.domain import Extraction, FileStatus
 from app.modules.files.service import FileService
 from app.modules.identity.domain import ExternalMembership
-from app.modules.llm.domain import Caller, ContextTooLongError, Usage
+from app.modules.llm.domain import BusyError, Caller, ContextTooLongError, Usage
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import Document, DocumentAdded, DocumentCode, PassagesStored
 from app.modules.rag.service import ingestion
@@ -261,15 +261,19 @@ def test_a_cut_delivered_again_while_the_vectors_are_missing_starts_no_second_ch
 
 
 @pytest.mark.parametrize(
-    ("error", "logged"),
+    ("error", "logged", "noted"),
     [
-        (DependencyUnavailableError("the provider is down"), logging.WARNING),
-        (RuntimeError("a bug"), logging.ERROR),
+        (DependencyUnavailableError("the provider is down"), logging.WARNING, "embedding_failed"),
+        (RuntimeError("a bug"), logging.ERROR, None),
     ],
     ids=["down", "bug"],
 )
 def test_a_step_that_fails_goes_on_where_it_stopped(
-    make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture, error: Exception, logged: int
+    make_harness: Callable[..., Harness],
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    logged: int,
+    noted: str | None,
 ) -> None:
     embedder = Embedder()
     embedder.failures = {3: error}  # after the first event's two batches
@@ -280,7 +284,7 @@ def test_a_step_that_fails_goes_on_where_it_stopped(
 
     stopped = document(h, "user_alice", document_id)
     total = stopped["passage_count"]
-    assert (stopped["status"], stopped["code"], stopped["embedded_count"]) == ("processing", None, 4)
+    assert (stopped["status"], stopped["code"], stopped["embedded_count"]) == ("processing", noted, 4)
     assert vectors(h, document_id) == (4, total)
     assert found(h, "user_alice", "item1") == []  # searched only once complete
     name = "outbox_handler_retry" if logged == logging.WARNING else "outbox_handler_failed"
@@ -350,16 +354,64 @@ def test_a_providers_used_up_quota_is_waited_out_too(make_harness: Callable[...,
     assert document(h, "user_alice", document_id)["status"] == "ready"
 
 
-def test_a_document_that_moves_again_no_longer_says_it_waits(make_harness: Callable[..., Harness]) -> None:
+@pytest.mark.parametrize(
+    ("first", "noted"),
+    [
+        (BudgetExceededError(3600), "budget_exceeded"),
+        (DependencyUnavailableError("down"), "embedding_failed"),
+        (BusyError(), "embedding_failed"),
+    ],
+    ids=["budget", "down", "busy"],
+)
+def test_a_document_that_moves_again_no_longer_says_it_waits(
+    make_harness: Callable[..., Harness], first: Exception, noted: str
+) -> None:
     embedder = Embedder()
-    embedder.failures = {1: BudgetExceededError(3600), 3: DependencyUnavailableError("down")}
+    embedder.failures = {1: first, 3: RuntimeError("a bug stops it halfway")}
     h = make_harness(embedding_model=embedder)
     document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    assert document(h, "user_alice", document_id)["code"] == noted
 
     drain(h)  # one request is answered, the next fails
 
     waiting = document(h, "user_alice", document_id)
     assert (waiting["status"], waiting["code"]) == ("processing", None)
+    assert vectors(h, document_id)[0] == 2  # it moved: that is what took the line away
+
+
+def test_a_busy_provider_costs_a_document_no_attempt(make_harness: Callable[..., Harness]) -> None:
+    """A 429 after the adapter's own retries did nothing: the step is put off, as for a place, even at what would be
+    the last attempt, and the document says whom it waits for."""
+    embedder = Embedder()
+    embedder.failures = {1: DependencyUnavailableError("down"), **{n: BusyError() for n in range(2, 12)}}
+    h = make_harness(embedding_model=embedder, settings_overrides={"outbox_max_attempts": 2})
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    for _ in range(10):
+        drain(h)
+
+    waiting = document(h, "user_alice", document_id)
+    assert (waiting["status"], waiting["code"]) == ("processing", "embedding_failed")
+    assert events(h, "rag.passages_stored") == [("pending", 1)]  # the one the provider did not answer
+    assert len(embedder.batches) == 11
+
+    drain(h)
+
+    assert document(h, "user_alice", document_id)["status"] == "ready"
+
+
+@pytest.mark.parametrize(
+    ("asked", "waited"),
+    [(None, 60), (5.0, 60), (90.5, 91), (600.0, 600), (float("inf"), 86_400)],
+    ids=["did not say", "less than a minute", "not a whole second", "ten minutes", "for ever"],
+)
+def test_a_busy_provider_is_left_alone_for_a_minute_or_as_long_as_it_asked(
+    make_harness: Callable[..., Harness], asked: float | None, waited: int
+) -> None:
+    embedder = Embedder()
+    embedder.failures = {1: BusyError(retry_after_seconds=asked)}
+    h = make_harness(embedding_model=embedder)
+    added(add_text(h, "user_alice", "Long", TEXT))
+    assert due_in(h, "rag.passages_stored") == timedelta(seconds=waited)
 
 
 @pytest.mark.parametrize(
@@ -606,7 +658,7 @@ def test_a_document_nothing_has_moved_for_days_is_failed_so_that_it_can_be_tried
     assert run_job(h) == {"reindexed": 0, "failed": 1}
 
     failed = document(h, "user_alice", document_id)
-    assert (failed["status"], failed["code"]) == ("failed", "processing_failed")
+    assert (failed["status"], failed["code"]) == ("failed", "embedding_failed")  # what it last waited for
     drain(h)  # the event still on its way is left alone
     assert document(h, "user_alice", document_id)["status"] == "failed"
 
@@ -650,6 +702,24 @@ def test_a_document_put_off_for_a_place_all_the_time_is_still_given_up_after_thr
     assert (failed["status"], failed["code"]) == ("failed", "processing_failed")
     drain(h)
     assert embedder.embedded_passages() == []
+
+
+def test_a_document_that_only_waits_for_a_busy_provider_is_still_given_up_after_three_days(
+    make_harness: Callable[..., Harness],
+) -> None:
+    embedder = Embedder()
+    embedder.failures = {n: BusyError() for n in (1, 2)}
+    h = make_harness(embedding_model=embedder, settings_overrides=JOBS)
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
+    drain(h)  # put off once more, which is no progress
+    assert run_job(h) == {"reindexed": 0, "failed": 1}
+
+    failed = document(h, "user_alice", document_id)
+    assert (failed["status"], failed["code"]) == ("failed", "embedding_failed")
+    drain(h)  # the event still on its way finds its step gone
+    assert len(embedder.batches) == 2
+    assert events(h, "rag.passages_stored") == [("processed", 1)]  # of all those rounds, one counted
 
 
 def test_a_new_model_reaches_a_document_whose_adder_has_no_account_any_more(
