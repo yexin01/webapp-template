@@ -152,6 +152,8 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("POST", endpoint, 409, json={**subscription, "revision": 2}, headers=a)
         sweep("POST", f"{endpoint}/secret", 200, headers=a)
         sweep("POST", f"{endpoint}/rotate-secret", 200, json={"version": 1}, headers=a)
+        unreadable = {**a, "Content-Type": "application/json"}
+        sweep("POST", f"{endpoint}/rotate-secret", 400, content=b'{"version": "\xff"}', headers=unreadable)
         delivery = sweep("POST", f"{endpoint}/test", 200, headers=a).json()["id"]
         sweep("GET", f"{endpoint}/deliveries", 200, headers=a)
         sweep("POST", f"{endpoint}/deliveries/{delivery}/redeliver", 200, headers=a)
