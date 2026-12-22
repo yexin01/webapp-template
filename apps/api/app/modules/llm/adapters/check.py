@@ -3,7 +3,10 @@
 The connectivity check retrieves the configured model's metadata. This proves
 the key, network path, and model ID are valid without generating tokens, so
 the check itself is not billed. Only the status line and headers are read,
-never the body. Attempts share the timeout: each one gets what is left of it
+never the body, save where an adapter says a status is not enough (Gemini's
+``400``, a compatible server's ``200``). With a compatible server an OK check
+proves the address and the model, not always the key: a server may show its
+models to anyone, as OpenRouter's public list does. Attempts share the timeout: each one gets what is left of it
 (for connecting, sending, and each read), and a retry happens only if its
 wait fits. It retries at most twice, and only when the provider provably did
 not accept the request (LLM-03): the connection failed before anything was
@@ -118,6 +121,16 @@ class HttpModelCheck:
         logger.warning("llm_check_failed", extra=extra)
         return self._result(False, started, error)
 
+    def _check_error(self, response: httpx.Response, deadline: float) -> str:
+        """The normalized error of an answer to the check that is no ``200``. Only the status is read, except by a
+        provider whose status does not say what is wrong."""
+        return _normalize_status(response.status_code)
+
+    def _doubt(self, response: httpx.Response, deadline: float) -> str | None:
+        """What is wrong with a ``200`` to the check, as a normalized error: nothing, except where a status is not
+        enough."""
+        return None
+
     def _probe(self, deadline: float) -> tuple[str | None, str | None]:
         """The check's requests, retries included: ``(None, None)`` if the model answered, else the normalized error
         and the provider's request ID of the attempt that decided it."""
@@ -131,6 +144,7 @@ class HttpModelCheck:
                 with self._client.stream("GET", self._path(), timeout=remaining) as response:
                     status, guidance = response.status_code, _retry_delay(response)
                     request_id = request_id_of(response, self.request_id_header)
+                    wrong = (self._doubt if status == 200 else self._check_error)(response, deadline)
             except httpx.ConnectTimeout:
                 # Nothing was sent, so the provider never saw the request.
                 error, delay = "timeout", self._backoff(attempt)
@@ -141,9 +155,9 @@ class HttpModelCheck:
             except httpx.HTTPError:
                 error = "unavailable"
             else:
-                if status == 200:
+                if wrong is None:
                     return None, None
-                error, delay = _normalize_status(status), guidance
+                error, delay = wrong, guidance
             if delay is None or attempt == MAX_RETRIES or time.monotonic() + delay >= deadline:
                 break
             self._sleep(delay)

@@ -36,17 +36,16 @@ import httpx
 
 from app.kernel.errors import DependencyUnavailableError, DomainError, ProviderRejectedError
 from app.modules.llm.adapters.check import MAX_RETRIES
+from app.modules.llm.adapters.errors import ProviderError, Verdict, exception_for
 from app.modules.llm.adapters.gemini import GeminiProvider
 from app.modules.llm.adapters.http import (
+    MAX_ANSWER_BYTES,
     BrokenAnswerError,
     Call,
     HttpChatModel,
-    ProviderError,
-    Verdict,
-    _bounded,
-    _error_of_response,
-    _exception,
     _NotSentError,
+    error_of_response,
+    read_bounded,
 )
 from app.modules.llm.adapters.mistral import MistralProvider
 from app.modules.llm.adapters.openai import OpenAIProvider
@@ -87,16 +86,16 @@ class HttpEmbeddings(HttpChatModel):
                 response = self._send(call, min(deadline, time.monotonic() + self._timeout))
                 status = response.status_code
                 if status == 200:
-                    data = _json_of(b"".join(_bounded(response, deadline)))
+                    data = _json_of(b"".join(read_bounded(response, deadline, MAX_ANSWER_BYTES)))
                     return Embeddings(self._vectors(data, len(texts)), self._usage(data), self.provider, self.model)
-                error = _error_of_response(response)
+                error = error_of_response(response, deadline)
                 verdict = self._verdict(error)
                 if "dimensions" in call.carries and _refuses_the_size(status, error, verdict):
                     self._refused |= {"dimensions"}
                     continue
                 if verdict in (Verdict.BUSY, Verdict.OVERLOADED):
                     delay = self._retry_delay(response, error, attempt)
-                failure = ProviderRejectedError(_FILTERED) if verdict is Verdict.FILTERED else _exception(verdict)
+                failure = ProviderRejectedError(_FILTERED) if verdict is Verdict.FILTERED else exception_for(verdict)
                 error_type = error.identifier
             except _NotSentError as exc:
                 delay, failure, error_type = self._backoff(attempt), DependencyUnavailableError(_UNAVAILABLE), str(exc)

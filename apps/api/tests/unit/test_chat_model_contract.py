@@ -130,6 +130,20 @@ def test_calls_in_parallel_and_their_results(dialect: Dialect, stream: bool) -> 
     assert dialect.results_sent(stub.bodies[1]) == [("call00001", "18"), ("call00002", "noon")]
 
 
+@every_adapter
+@both_ways
+@pytest.mark.parametrize("words", ["Rain.", ""], ids=["with words", "with none"])
+def test_a_request_for_no_tool_call_gets_none(dialect: Dialect, stream: bool, words: str) -> None:
+    """LLM-12: a server that ignores ``tool_choice`` cannot keep a tool loop going; the tools are still sent."""
+    asks = Answer(text=words, calls=(Call("get_weather", {"city": "Paris"}),), stop="tool_use")
+    request = request_of(tools=(WEATHER,), tool_choice=ToolChoice.NONE)
+    with provider_stub(dialect.reply(asks, stream=stream)) as stub:
+        result = ask(dialect.model(stub.url), request, stream=stream)
+    assert (result.text, result.tool_calls, result.stop_reason) == (words, (), StopReason.END)
+    assert result.message.raw is None
+    assert stub.bodies[0]["tools"]
+
+
 class City(BaseModel):
     name: str
     population: int
@@ -242,6 +256,17 @@ def test_a_stream_that_ends_without_its_last_event_raises(dialect: Dialect, insi
         stream = dialect.model(stub.url).stream(request_of())
         with pytest.raises(DependencyUnavailableError):
             list(stream)
+
+
+@every_adapter
+def test_a_filter_that_strikes_in_a_stream_keeps_what_was_passed_on(dialect: Dialect) -> None:
+    """LLM-13: the end of the stream is the answer the caller saw, however it ended."""
+    events = dialect.events(Answer(text="Hello there"))
+    chunks = [*events[: len(events) // 2], dialect.stream_error("Output blocked by content filtering policy")]
+    with provider_stub(Reply(chunks=chunks)) as stub:
+        result = ask(dialect.model(stub.url), request_of(), stream=True)
+    assert (result.stop_reason, result.message.raw) == (StopReason.REFUSAL, None)
+    assert result.text.startswith("Hel")
 
 
 @every_adapter

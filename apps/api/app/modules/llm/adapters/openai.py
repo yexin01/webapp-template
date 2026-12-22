@@ -15,23 +15,25 @@ import json
 from collections.abc import Iterator, Sequence
 from typing import Any
 
+from app.modules.llm.adapters.errors import (
+    ReportedError,
+    provider_error,
+)
 from app.modules.llm.adapters.http import (
     BrokenAnswerError,
     Call,
     HttpChatModel,
-    ReportedError,
     ServerSentEvent,
     event_data,
     joined,
-    provider_error,
     tool_output,
 )
 from app.modules.llm.adapters.translate import (
-    CALL_A_TOOL,
     Text,
     as_dict,
     as_list,
     as_str,
+    forced_tool,
     json_words,
     strict_schema,
     tokens,
@@ -47,11 +49,11 @@ from app.modules.llm.domain import (
     StopReason,
     TextDelta,
     ToolCall,
-    ToolChoice,
     ToolResult,
     Usage,
 )
 
+_MIN_OUTPUT_TOKENS = 16  # fewer is refused
 _INCOMPLETE = {"max_output_tokens": StopReason.MAX_TOKENS, "content_filter": StopReason.REFUSAL}
 
 
@@ -68,18 +70,17 @@ class OpenAIProvider(HttpChatModel):
         words: list[str] = []
         body: dict[str, Any] = {"model": self._model, "input": self._input(request.messages), "store": False}
         if request.max_output_tokens is not None:
-            body["max_output_tokens"] = request.max_output_tokens
+            body["max_output_tokens"] = max(request.max_output_tokens, _MIN_OUTPUT_TOKENS)
         if request.tools:
+            # Left out, OpenAI turns strict mode on by itself and then sends ``null`` for an optional parameter.
             body["tools"] = [
                 {"type": "function", "name": t.name, "description": t.description, "parameters": dict(t.input_schema)}
+                | {"strict": False}
                 for t in request.tools
             ]
-            choice = request.tool_choice
-            if choice is ToolChoice.REQUIRED and "tool_choice" in without:
-                choice = ToolChoice.AUTO
-                words.append(CALL_A_TOOL)
-            elif choice is ToolChoice.REQUIRED:
-                carries.add("tool_choice")
+            choice, carried, said = forced_tool(request.tool_choice, without)
+            carries |= carried
+            words += [said] if said else []
             body["tool_choice"] = choice.value
         if request.output_schema is not None:
             if "schema" in without:
@@ -131,7 +132,7 @@ class OpenAIProvider(HttpChatModel):
 
     def _answer(self, data: dict[str, Any]) -> ChatResult:
         if data.get("error") or data.get("status") == "failed":
-            raise ReportedError(provider_error(None, {"error": data.get("error")}))
+            raise ReportedError(provider_error(None, {"error": data.get("error")}), _usage(as_dict(data.get("usage"))))
         words: list[str] = []
         refused: list[str] = []
         for item in map(as_dict, as_list(data.get("output"))):
@@ -189,7 +190,9 @@ class OpenAIProvider(HttpChatModel):
                 yield Completed(self._built(response, done, text.value, refused=refused))
                 return
             elif kind == "response.failed":
-                raise ReportedError(provider_error(None, {"error": as_dict(data.get("response")).get("error")}))
+                failed = as_dict(data.get("response"))
+                usage = _usage(as_dict(failed.get("usage")))
+                raise ReportedError(provider_error(None, {"error": failed.get("error")}), usage)
             elif kind == "error":
                 raise ReportedError(provider_error(None, {"error": data.get("error") or {**data, "type": ""}}))
         raise BrokenAnswerError("cut")

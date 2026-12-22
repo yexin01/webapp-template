@@ -11,7 +11,7 @@ from typing import Any
 
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.errors import RateLimitedError
-from app.modules.llm.domain import Caller, ChatRequest, ContextTooLongError, TextPart, ToolCall
+from app.modules.llm.domain import Caller, ChatRequest, ContextTooLongError, Role, TextPart, ToolCall
 
 
 class CallLimits:
@@ -35,10 +35,10 @@ class CallLimits:
         self._max_input = max_input_characters
         self._max_output = max_output_tokens
 
-    def bounded(self, request: ChatRequest) -> ChatRequest:
-        """``request`` as it may be sent: refused if it is too long, and asking for no more than the most one answer
-        may be."""
-        if self._max_input is not None and sent_characters(request) > self._max_input:
+    def bounded(self, request: ChatRequest, provider: str, model: str) -> ChatRequest:
+        """``request`` as it may be sent to ``provider``'s ``model``: refused if it is too long, and asking for no more
+        than the most one answer may be."""
+        if self._max_input is not None and sent_characters(request, provider, model) > self._max_input:
             raise ContextTooLongError()
         if self._max_output is None:
             return request
@@ -73,16 +73,21 @@ def _once(release: Callable[[], None]) -> Callable[[], None]:
     return give_back
 
 
-def sent_characters(request: ChatRequest) -> int:
-    """How long the request is in characters: what is bounded, and estimated from where a provider counts nothing."""
-    return sum(map(len, _sent(request)))
+def sent_characters(request: ChatRequest, provider: str, model: str) -> int:
+    """How long what the request sends to ``provider``'s ``model`` is, in characters: what is bounded, and estimated
+    from where a provider counts nothing."""
+    return sum(map(len, _sent(request, provider, model)))
 
 
-def _sent(request: ChatRequest) -> Iterator[str]:
-    """The text of every part of a request. A provider's own content (``Message.raw``) is left out: it repeats the
-    parts, with reasoning that the provider itself wrote."""
+def _sent(request: ChatRequest, provider: str, model: str) -> Iterator[str]:
+    """The text of what a request sends. A provider's own content (``Message.raw``) is sent in place of the parts to
+    the model that made it, so there it is what counts, its reasoning included."""
     yield request.system or ""
     for message in request.messages:
+        raw = message.raw
+        if raw and message.role is Role.ASSISTANT and (raw.provider, raw.model) == (provider, model):
+            yield json.dumps(raw.content, ensure_ascii=False)
+            continue
         for part in message.parts:
             if isinstance(part, TextPart):
                 yield part.text

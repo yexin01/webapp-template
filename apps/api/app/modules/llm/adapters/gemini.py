@@ -13,29 +13,37 @@ details, not a rule of the reference.
 
 from __future__ import annotations
 
+import json
 import math
 import uuid
 from collections.abc import Iterator, Sequence
 from typing import Any
 
+import httpx
+
+from app.modules.llm.adapters.errors import (
+    ProviderError,
+    ReportedError,
+    Verdict,
+    provider_error,
+)
 from app.modules.llm.adapters.http import (
+    OTHER_LINES,
     BrokenAnswerError,
     Call,
     HttpChatModel,
-    ProviderError,
-    ReportedError,
     ServerSentEvent,
-    Verdict,
+    error_of_response,
     event_data,
     joined,
-    provider_error,
 )
 from app.modules.llm.adapters.translate import (
-    CALL_A_TOOL,
+    Growing,
     Text,
     as_dict,
     as_list,
     as_str,
+    forced_tool,
     json_words,
     tokens,
     tool_arguments,
@@ -83,12 +91,21 @@ _STOPS = {
 class GeminiProvider(HttpChatModel):
     name = "gemini"
     default_base_url = "https://generativelanguage.googleapis.com"
+    reads_other_lines = True
 
     def headers(self, api_key: str) -> dict[str, str]:
         return {"x-goog-api-key": api_key}
 
     def _path(self) -> str:
         return f"/v1beta/models/{self._model}"
+
+    def _check_error(self, response: httpx.Response, deadline: float) -> str:
+        """A wrong key is a ``400`` here, told from any other by its reason (Google's API errors page)."""
+        if response.status_code == 400:
+            details = as_list(error_of_response(response, deadline).details)
+            if any(as_dict(detail).get("reason") == "API_KEY_INVALID" for detail in details):
+                return "auth_failed"
+        return super()._check_error(response, deadline)
 
     def _call(self, request: ChatRequest, *, stream: bool, without: frozenset[str]) -> Call:
         carries: set[str] = set()
@@ -115,12 +132,9 @@ class GeminiProvider(HttpChatModel):
                 for t in request.tools
             ]
             body["tools"] = [{"functionDeclarations": declarations}]
-            choice = request.tool_choice
-            if choice is ToolChoice.REQUIRED and "tool_choice" in without:
-                choice = ToolChoice.AUTO
-                words.append(CALL_A_TOOL)
-            elif choice is ToolChoice.REQUIRED:
-                carries.add("tool_choice")
+            choice, carried, said = forced_tool(request.tool_choice, without)
+            carries |= carried
+            words += [said] if said else []
             body["toolConfig"] = {"functionCallingConfig": {"mode": _CHOICES[choice]}}
         if system := joined(request.system, *words):
             body["systemInstruction"] = {"parts": [{"text": system}]}
@@ -143,7 +157,7 @@ class GeminiProvider(HttpChatModel):
 
     def _answer(self, data: dict[str, Any]) -> ChatResult:
         if data.get("error"):
-            raise ReportedError(provider_error(None, data))
+            raise ReportedError(provider_error(None, data), _usage(as_dict(data.get("usageMetadata"))))
         candidate = as_dict(next(iter(as_list(data.get("candidates"))), None))
         parts = [dict(part) for part in map(as_dict, as_list(as_dict(candidate.get("content")).get("parts")))]
         finish = as_str(candidate.get("finishReason"))
@@ -171,9 +185,13 @@ class GeminiProvider(HttpChatModel):
         usage: dict[str, Any] = {}
         text = Text()
         for event in events:
+            if event.event == OTHER_LINES:  # the stream ended without a finish
+                if written := _written_error(event.data):
+                    raise ReportedError(written, _usage(usage))
+                continue
             data = event_data(event)
             if data.get("error"):
-                raise ReportedError(provider_error(None, data))
+                raise ReportedError(provider_error(None, data), _usage(usage))
             usage = as_dict(data.get("usageMetadata")) or usage
             candidate = as_dict(next(iter(as_list(data.get("candidates"))), None))
             for part in map(as_dict, as_list(as_dict(candidate.get("content")).get("parts"))):
@@ -189,7 +207,8 @@ class GeminiProvider(HttpChatModel):
         raise BrokenAnswerError("cut")
 
     def _verdict(self, error: ProviderError) -> Verdict:
-        if error.status == 429 and any("PerDay" in as_str(v.get("quotaId")) for v in _violations(error.details)):
+        limited = error.status == 429 or error.code == "429"  # an error inside a stream has only its code
+        if limited and any("PerDay" in as_str(v.get("quotaId")) for v in _violations(error.details)):
             return Verdict.QUOTA
         return super()._verdict(error)
 
@@ -205,6 +224,16 @@ class GeminiProvider(HttpChatModel):
         return None
 
 
+def _written_error(lines: str) -> ProviderError | None:
+    """The error Google writes into a stream as JSON on lines of its own, not as an event: its SDK gathers the lines
+    until they are one JSON object (``_iter_response_stream``, read 2026-12-22)."""
+    try:
+        body = json.loads(lines)
+    except (ValueError, RecursionError):
+        return None
+    return provider_error(None, body) if as_dict(body).get("error") else None
+
+
 def _violations(details: Any) -> Iterator[dict[str, Any]]:
     for detail in map(as_dict, as_list(details)):
         yield from map(as_dict, as_list(detail.get("violations")))
@@ -218,13 +247,15 @@ def _kept(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The parts as they came, for the next request: pieces of plain text put together, empty ones dropped; a part
     with anything else (a signature, a call) is left exactly as it was."""
     kept: list[dict[str, Any]] = []
+    grown = Growing()
     for part in parts:
         if part == {"text": ""}:
             continue
         if set(part) == {"text"} and kept and set(kept[-1]) == {"text"}:
-            kept[-1] = {"text": as_str(kept[-1]["text"]) + as_str(part["text"])}
+            grown.add(kept[-1], "text", as_str(part["text"]))
         else:
-            kept.append(part)
+            kept.append(dict(part))
+    grown.join()
     return kept
 
 

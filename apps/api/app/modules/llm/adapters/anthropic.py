@@ -11,28 +11,32 @@ limit is a ``400`` whose message says the usage limit was reached, a plan's is `
 
 from __future__ import annotations
 
+import hashlib
+import re
 from collections.abc import Iterator, Sequence
 from typing import Any
 
+from app.modules.llm.adapters.errors import (
+    ProviderError,
+    ReportedError,
+    Verdict,
+    provider_error,
+)
 from app.modules.llm.adapters.http import (
     BrokenAnswerError,
     Call,
     HttpChatModel,
-    ProviderError,
-    ReportedError,
     ServerSentEvent,
-    Verdict,
     event_data,
-    joined,
-    provider_error,
 )
 from app.modules.llm.adapters.translate import (
-    CALL_A_TOOL,
+    Growing,
     Text,
     anthropic_schema,
     as_dict,
     as_list,
     as_str,
+    forced_tool,
     json_words,
     tokens,
     tool_arguments,
@@ -55,6 +59,7 @@ from app.modules.llm.domain import (
 
 # Only for a request that names no limit, which the service never sends: the API requires one.
 _DEFAULT_MAX_TOKENS = 8_192
+_CALL_ID = re.compile(r"[a-zA-Z0-9_\-]+")
 _CHOICES = {ToolChoice.AUTO: "auto", ToolChoice.NONE: "none", ToolChoice.REQUIRED: "any"}
 _STOPS = {
     "end_turn": StopReason.END,
@@ -67,55 +72,67 @@ _STOPS = {
 # The structured output could not be enforced: the reference says to discard the answer and run none of its tools.
 _DISCARD = "schema_enforcement_failed"
 _SPEND_CODES = ("enforced_spend_limit_reached", "contract_spend_limit_reached")
-_SPEND_MESSAGE = ("You have reached your specified API usage limits", "You have reached your specified workspace API")
+_SPEND_MESSAGE = (
+    "You have reached your specified API usage limits",
+    "You have reached your specified workspace API",
+    "Your credit balance is too low",  # a 400 users report; the errors page documents only 402 for it
+)
 
 
 class AnthropicProvider(HttpChatModel):
     name = "anthropic"
     request_id_header = "request-id"
     default_base_url = "https://api.anthropic.com"
+    retried_statuses = frozenset({429, 503, 529})
 
     def headers(self, api_key: str) -> dict[str, str]:
+        """``anthropic-version: 2023-06-01``. The API's current version is ``2026-10-21`` (since that date, its name;
+        Anthropic's versioning page, read 2026-12-22), under which any ``temperature``, ``top_p`` or ``top_k`` is a
+        ``400`` on every model. The older one still works and is kept, so that ``temperature`` reaches the models that
+        take it. Moving means sending Anthropic no ``temperature``, and no ``document`` block in the model's turn or
+        citation in a user's text (this adapter sends neither)."""
         return {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
 
     def _path(self) -> str:
         return f"/v1/models/{self._model}"
 
     def _call(self, request: ChatRequest, *, stream: bool, without: frozenset[str]) -> Call:
+        """A thinking block is bound to the system text, the tools and every message before it, so nothing this adapter
+        adds goes into those: a forced tool that is refused is left to the model, and a schema asked for in words is
+        added after the last message, whose answer then keeps nothing to replay."""
         carries: set[str] = set()
-        words: list[str] = []
+        said: str | None = None
+        messages = self._messages(request.messages)
         body: dict[str, Any] = {
             "model": self._model,
             "max_tokens": request.max_output_tokens or _DEFAULT_MAX_TOKENS,
-            "messages": self._messages(request.messages),
+            "messages": messages,
         }
         if request.output_schema is not None:
             schema = None if "schema" in without else anthropic_schema(request.output_schema)
             if schema is None:
-                words.append(json_words(request.output_schema))
+                said = json_words(request.output_schema)
             else:
                 body["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
                 carries.add("schema")
+        if said and messages:  # a request ends with the user's message: after the tool results in it
+            messages[-1]["content"].append({"type": "text", "text": said})
         if request.tools:
             body["tools"] = [
                 {"name": t.name, "description": t.description, "input_schema": dict(t.input_schema)}
                 for t in request.tools
             ]
-            choice = request.tool_choice
-            if choice is ToolChoice.REQUIRED and "tool_choice" in without:
-                choice = ToolChoice.AUTO
-                words.append(CALL_A_TOOL)
-            elif choice is ToolChoice.REQUIRED:
-                carries.add("tool_choice")
+            choice, carried, _words = forced_tool(request.tool_choice, without)
+            carries |= carried
             body["tool_choice"] = {"type": _CHOICES[choice]}
-        if system := joined(request.system, *words):
-            body["system"] = system
+        if request.system:
+            body["system"] = request.system
         if request.temperature is not None and "temperature" not in without:
             body["temperature"] = request.temperature
             carries.add("temperature")
         if stream:
             body["stream"] = True
-        return Call("/v1/messages", body, frozenset(carries))
+        return Call("/v1/messages", body, frozenset(carries), keeps_content=said is None)
 
     def _messages(self, messages: Sequence[Message]) -> list[dict[str, Any]]:
         turns: list[dict[str, Any]] = []
@@ -165,7 +182,7 @@ class AnthropicProvider(HttpChatModel):
         pieces: dict[int, list[str]] = {}
         usage: dict[str, Any] = {}
         stop = ""
-        text = Text()
+        text, grown = Text(), Growing()
         for event in events:
             data = event_data(event)
             kind, index = data.get("type"), data.get("index")
@@ -181,15 +198,15 @@ class AnthropicProvider(HttpChatModel):
                 block = blocks.setdefault(index, {"type": "text", "text": ""})
                 if delta.get("type") == "text_delta":
                     piece = as_str(delta.get("text"))
-                    block["text"] = as_str(block.get("text")) + piece
+                    grown.add(block, "text", piece)
                     if passed := text.add(piece):
                         yield TextDelta(passed)
                 elif delta.get("type") == "input_json_delta":
                     pieces.setdefault(index, []).append(as_str(delta.get("partial_json")))
                 elif delta.get("type") == "thinking_delta":
-                    block["thinking"] = as_str(block.get("thinking")) + as_str(delta.get("thinking"))
+                    grown.add(block, "thinking", as_str(delta.get("thinking")))
                 elif delta.get("type") == "signature_delta":
-                    block["signature"] = as_str(block.get("signature")) + as_str(delta.get("signature"))
+                    grown.add(block, "signature", as_str(delta.get("signature")))
             elif kind == "message_delta":
                 stop = as_str(as_dict(data.get("delta")).get("stop_reason")) or stop
                 usage.update({k: v for k, v in as_dict(data.get("usage")).items() if v is not None})
@@ -198,12 +215,13 @@ class AnthropicProvider(HttpChatModel):
                     raise BrokenAnswerError("no_stop_reason")
                 if rest := text.end():
                     yield TextDelta(rest)
+                grown.join()
                 ordered = sorted(blocks)
                 streamed = {n: "".join(pieces[i]) for n, i in enumerate(ordered) if i in pieces}
                 yield Completed(self._built([blocks[i] for i in ordered], stop, usage, streamed))
                 return
             elif kind == "error":
-                raise ReportedError(provider_error(None, data))
+                raise ReportedError(provider_error(None, data), _usage(usage))
         raise BrokenAnswerError("cut")
 
     def _verdict(self, error: ProviderError) -> Verdict:
@@ -214,6 +232,14 @@ class AnthropicProvider(HttpChatModel):
         return super()._verdict(error)
 
 
+def _call_id(call_id: str) -> str:
+    """An ID of a call as Anthropic takes it (``^[a-zA-Z0-9_-]+$``). One another provider made is mapped, the same way
+    every time, so that a call and its result still meet."""
+    if _CALL_ID.fullmatch(call_id):
+        return call_id
+    return f"toolu_{hashlib.sha256(call_id.encode('utf-8', 'surrogatepass')).hexdigest()[:24]}"
+
+
 def _blocks(message: Message) -> list[dict[str, Any]]:
     """A message rebuilt from its parts: tool results first, then what was written and asked for, in that order."""
     results: list[dict[str, Any]] = []
@@ -221,12 +247,14 @@ def _blocks(message: Message) -> list[dict[str, Any]]:
     for part in message.parts:
         if isinstance(part, ToolResult):
             failed = {"is_error": True} if part.is_error else {}
-            results.append({"type": "tool_result", "tool_use_id": part.call_id, "content": part.content, **failed})
+            call_id = _call_id(part.call_id)
+            results.append({"type": "tool_result", "tool_use_id": call_id, "content": part.content, **failed})
         elif isinstance(part, TextPart):
             if part.text:
                 rest.append({"type": "text", "text": part.text})
         else:
-            rest.append({"type": "tool_use", "id": part.id, "name": part.name, "input": dict(part.arguments)})
+            call = {"id": _call_id(part.id), "name": part.name, "input": dict(part.arguments)}
+            rest.append({"type": "tool_use", **call})
     return results + rest
 
 

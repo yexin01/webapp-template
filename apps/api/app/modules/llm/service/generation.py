@@ -98,7 +98,7 @@ class LanguageModelService:
     def generate(self, caller: Caller, request: ChatRequest) -> ChatResult:
         """The whole answer."""
         model = self._configured()
-        request = self._limits.bounded(request)
+        request = self._limits.bounded(request, model.provider, model.model)
         release = self._limits.enter(caller)
         try:
             count = partial(self._count, self._sending(caller, model, request))
@@ -117,7 +117,7 @@ class LanguageModelService:
         later is raised by the iterator. The call holds its place until the iterator is read to its end or closed:
         close it to stop early."""
         model = self._configured()
-        request = self._limits.bounded(request)
+        request = self._limits.bounded(request, model.provider, model.model)
         release = self._limits.enter(caller)
         try:
             count = partial(self._count, self._sending(caller, model, request))
@@ -133,7 +133,9 @@ class LanguageModelService:
 
     def generate_object[T: BaseModel](self, caller: Caller, request: ChatRequest, schema: type[T]) -> T:
         """An answer that is a ``schema``: validated here, and asked for once more, with what was wrong, when it does
-        not fit. A refusal, or a second answer that does not fit, is a ``DependencyUnavailableError``."""
+        not fit. A refusal, or a second answer that does not fit, is a ``DependencyUnavailableError``. Both questions
+        share the request's ``timeout_seconds``."""
+        started = time.monotonic()
         asked = replace(request, output_schema=schema.model_json_schema())
         result = self.generate(caller, asked)
         if result.stop_reason is StopReason.REFUSAL:  # asking again would be refused again, and billed again
@@ -146,14 +148,20 @@ class LanguageModelService:
         # without its result is refused.
         shown = (result.message,) if result.message.parts and not result.tool_calls else ()
         repair = Message.user(_REPAIR.format(problems=problems))
-        repaired = replace(asked, messages=(*asked.messages, *shown, repair))
+        left = request.timeout_seconds
+        if left is not None:
+            left -= time.monotonic() - started
+            if left <= 0:  # no time to ask again
+                raise DependencyUnavailableError(_UNUSABLE)
+        repaired = replace(asked, messages=(*asked.messages, *shown, repair), timeout_seconds=left)
         try:
             return schema.model_validate_json(_json_of(self.generate(caller, repaired).text))
         except ValidationError as error:
             raise DependencyUnavailableError(_UNUSABLE) from error
 
     def _sending(self, caller: Caller, model: ChatModel, request: ChatRequest) -> _Sent:
-        return _Sent(caller, model, sent_characters(request), request.max_output_tokens, self._monotonic())
+        characters = sent_characters(request, model.provider, model.model)
+        return _Sent(caller, model, characters, request.max_output_tokens, self._monotonic())
 
     def _count(self, sent: _Sent, result: ChatResult | None, written: int, reported: Usage) -> None:
         """One call that reached the provider. ``result`` is None for one that was lost or stopped early, ``written``

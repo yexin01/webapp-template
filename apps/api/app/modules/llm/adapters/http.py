@@ -4,51 +4,68 @@ answer. An adapter only says how its provider words a request, an answer and an 
 
 - **Retries** (LLM-03): at most two, within ``LLM_ANSWER_TIMEOUT_SECONDS``, and only when the request was surely not
   run: the connection failed before anything was sent, or the provider answered ``429`` or ``503`` (Anthropic:
-  ``529``). Its ``Retry-After`` is waited as given if it fits; without one the wait is exponential, spread by
-  jitter. Never after a read timeout, and never once a stream has begun (LLM-13).
-- **A parameter a model refuses** (``temperature``, a forced tool, the newer name of the token limit, a structured
-  output): the request is sent again without it, and what belongs to the model is left out from then on. This is no
-  retry: the provider did not run the refused request.
+  also ``529``). The status alone says so; what the body calls the error only chooses it. A wait the provider names
+  (``retry-after-ms``, ``Retry-After`` in seconds or as a date) is waited as given if it fits; without one the wait
+  is exponential, spread by jitter. Never after a read timeout, and never once a stream has begun (LLM-13).
+- **A parameter a model refuses** (``temperature``, a forced tool, the older name of the token limit,
+  ``stream_options``, a structured output), recognised as ``errors.py`` says: the request is sent again without it, and
+  ``llm_parameter_dropped`` names it in a log line. What belongs to the model is left out from then on, but only once
+  the request without it was answered. This is no retry: the provider did not run the refused request.
+- **No tool call where none was asked for** (LLM-12): some servers ignore ``tool_choice``. The answer to
+  ``ToolChoice.NONE`` loses any call, so that a tool loop ends; its tools are still sent.
 - **Errors** (LLM-02): the kernel's, and nothing of the provider's words. A log line names the provider, the HTTP
   status and the provider's error type, never its message, which can quote what was sent (LLM-07).
-- **Deadline:** one read waits at most as long as was left when the request was sent, and the deadline is checked
-  between reads, so a provider that falls silent just before it can run past it by up to that long.
+- **Deadline:** one for the answer and its retries: the configured time, or the caller's
+  ``ChatRequest.timeout_seconds`` if that is shorter; with none left, nothing is sent. It is checked after every read
+  of an answer, of a refusal and of a list of models, and before a request is sent again. It cannot cut a wait short:
+  connecting, sending, and each read of the headers or of a body wait at most as long as was left when that request was
+  sent, so a provider that falls silent can hold a call for one more such wait past the deadline. Headers, and the line
+  that gives a chunk's size in a chunked body, that arrive a few bytes at a time are not held to it until they are
+  complete (the HTTP library bounds their size).
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import re
+import math
 import time
 import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
-from enum import Enum, auto
-from typing import Any
+from dataclasses import dataclass, field, replace
+from datetime import UTC
+from email.utils import parsedate_to_datetime
+from typing import Any, ClassVar
 
 import httpx
 
-from app.kernel.errors import (
-    BudgetExceededError,
-    DependencyUnavailableError,
-    DomainError,
-    ProviderRejectedError,
-)
+from app.kernel.errors import DependencyUnavailableError, DomainError
 from app.modules.llm.adapters.check import MAX_RETRIES, HttpModelCheck, equal_jitter, request_id_of
+from app.modules.llm.adapters.errors import (
+    OF_THE_REQUEST,
+    UNAVAILABLE_WORDS,
+    ProviderError,
+    ReportedError,
+    Verdict,
+    exception_for,
+    provider_error,
+    refused_part,
+    verdict_of,
+)
 from app.modules.llm.adapters.translate import as_dict, cleaned
 from app.modules.llm.domain import (
     ChatEvent,
     ChatRequest,
     ChatResult,
     Completed,
-    ContextTooLongError,
     Message,
     ProviderContent,
     Role,
     StopReason,
+    TextDelta,
     TextPart,
     ToolCall,
+    ToolChoice,
     UnansweredError,
     Usage,
 )
@@ -60,107 +77,9 @@ logger = logging.getLogger(__name__)
 MAX_ANSWER_BYTES = 16 * 1024 * 1024
 MAX_EVENT_BYTES = 4 * 1024 * 1024
 _MAX_ERROR_BYTES = 64 * 1024  # what of a refusal is read
-_QUOTA_RETRY_SECONDS = 3_600  # when to try again after a used-up quota: nothing says when it returns
-_IDENTIFIER = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
-
-_BUSY = "The language model is busy. Try again shortly."
-_UNAVAILABLE = "The language model is temporarily unavailable. Try again."
-_REJECTED = "The language model refused the request. An operator has to check how it is set up."
-
-_QUOTA_CODES = frozenset(
-    {
-        "insufficient_quota",
-        "credit_balance_exhausted",
-        "organization_spend_limit_exceeded",
-        "project_spend_limit_exceeded",
-        "api_key_spend_limit_exceeded",
-        "organization_usage_limit_exceeded",
-    }
-)
-_TOO_LONG_CODES = frozenset({"context_length_exceeded", "3059"})  # OpenAI's, and Mistral's
-_TOO_LONG_WORDS = (
-    "prompt is too long",
-    "prompt too long",
-    "maximum context length",
-    "context window",
-    "exceed context limit",
-    "input token count",
-    "exceeds the maximum number of tokens",
-)
-_FILTER_CODES = frozenset({"content_filter", "content_policy_violation"})
-_FILTER_WORDS = ("content filtering policy", "content management policy", "safety system", "usage policy")
-_BUSY_KINDS = frozenset({"rate_limit_error", "rate_limit_exceeded", "rate_limited", "RESOURCE_EXHAUSTED"})
-_OVERLOADED_KINDS = frozenset({"overloaded_error", "service_unavailable_error", "server_is_overloaded", "UNAVAILABLE"})
-
-# The words a refusal uses for a part of a request, in the order they are looked for. The first four belong to the
-# model and stay left out; a schema belongs to one request.
-_PARTS = {
-    "temperature": ("temperature",),
-    "tool_choice": ("tool_choice", "tool choice", "toolconfig", "tool_config", "function_calling_config"),
-    "max_tokens": ("max_completion_tokens",),
-    "stream_options": ("stream_options",),
-    "schema": ("response_format", "responseformat", "response_schema", "output_config", "text.format", "json_schema"),
-}
-_OF_THE_REQUEST = frozenset({"schema"})
-
-
-class Verdict(Enum):
-    """What a provider's error means for the caller."""
-
-    QUOTA = auto()  # the account's quota or credit is used up
-    TOO_LONG = auto()  # the model cannot read this much
-    FILTERED = auto()  # a content filter refused it: an answer, not a failure
-    BUSY = auto()  # this key's rate is limited: not run
-    OVERLOADED = auto()  # not run
-    REJECTED = auto()  # the key, the model or the request is refused
-    UNAVAILABLE = auto()  # anything else: it may have run
-
-
-@dataclass(frozen=True, slots=True)
-class ProviderError:
-    """What a provider said went wrong. ``message`` is read to tell the errors apart and goes no further."""
-
-    status: int | None  # None for an error inside a stream or an answer
-    kind: str = ""
-    code: str = ""
-    param: str = ""
-    message: str = ""
-    details: Any = None
-
-    @property
-    def identifier(self) -> str:
-        """The error's name for a log line: bounded, so that a provider can put nothing else there."""
-        return next((value for value in (self.kind, self.code) if _IDENTIFIER.fullmatch(value)), "unknown")
-
-
-def _text(value: Any) -> str:
-    return str(value) if isinstance(value, (str, int)) and not isinstance(value, bool) else ""
-
-
-def provider_error(status: int | None, body: Any) -> ProviderError:
-    """The error in ``body``, in any of the shapes the providers and the compatible servers use."""
-    outer = as_dict(body)
-    inner = outer.get("error")
-    if isinstance(inner, str):
-        return ProviderError(status, message=inner)
-    error = inner if isinstance(inner, dict) else outer
-    said = error.get("message") or error.get("detail") or ""
-    return ProviderError(
-        status,
-        kind=_text(error.get("type")) or _text(error.get("status")),
-        code=_text(error.get("code")),
-        param=_text(error.get("param")),
-        message=said if isinstance(said, str) else json.dumps(said),
-        details=error.get("details"),
-    )
-
-
-class ReportedError(Exception):
-    """An error that arrived inside a stream or a whole answer."""
-
-    def __init__(self, error: ProviderError) -> None:
-        super().__init__(error.identifier)
-        self.error = error
+_UNUSED_FIELDS = frozenset({b"id", b"retry"})  # fields of an event that nothing here reads
+# The name of the event that holds the lines of a stream which are no field: no line of one can hold a newline.
+OTHER_LINES = "\n"
 
 
 class BrokenAnswerError(Exception):
@@ -173,28 +92,38 @@ class ServerSentEvent:
     data: str
 
 
-def server_sent_events(chunks: Iterable[bytes], *, max_event_bytes: int = MAX_EVENT_BYTES) -> Iterator[ServerSentEvent]:
+def server_sent_events(
+    chunks: Iterable[bytes], *, max_event_bytes: int = MAX_EVENT_BYTES, keep_other_lines: bool = False
+) -> Iterator[ServerSentEvent]:
     """The events of a ``text/event-stream``: a line ends with CR, LF or both, a blank line ends an event, a line
     that starts with a colon is a comment, and an event the stream ends inside is dropped. A line is decoded only once
-    it is whole, so a character the network cut in two is never seen half."""
-    pending = b""
+    it is whole, so a character the network cut in two is never seen half.
+
+    With ``keep_other_lines``, the lines that are no field of an event come last, together, as an event named
+    ``OTHER_LINES``: a provider may write an error there. They are held within the same bound as an event."""
+    pending = bytearray()
     name, size = "", 0
     data: list[str] = []
+    other = bytearray()
 
-    def lines_of(buffer: bytes) -> Iterator[bytes]:
+    def lines_of(chunk: bytes) -> Iterator[bytes]:
         nonlocal pending
-        lines = buffer.splitlines(keepends=True)
+        # Only a chunk that can end a line is split: what has come of a long line is not copied for each of its pieces.
+        if b"\n" not in chunk and b"\r" not in chunk and not pending.endswith(b"\r"):
+            pending += chunk
+            return
+        lines = b"".join((pending, chunk)).splitlines(keepends=True)
         # The last piece is not whole yet; one that ends in CR may still get its LF.
-        pending = lines.pop() if lines and not lines[-1].endswith(b"\n") else b""
+        pending = bytearray(lines.pop()) if lines and not lines[-1].endswith(b"\n") else bytearray()
         yield from lines
 
     def ends() -> Iterator[bytes]:
         for chunk in chunks:
-            yield from lines_of(pending + chunk)
+            yield from lines_of(chunk)
             if size + len(pending) > max_event_bytes:  # a line that never ends is held whole, too
                 raise BrokenAnswerError("too_large")
         if pending.endswith(b"\r"):
-            yield pending
+            yield bytes(pending)
 
     for raw in ends():
         line = raw.rstrip(b"\r\n")
@@ -210,8 +139,17 @@ def server_sent_events(chunks: Iterable[bytes], *, max_event_bytes: int = MAX_EV
             elif field_name == b"data":
                 data.append(value.decode("utf-8", "replace"))
                 size += len(value)
-        if size > max_event_bytes:
+            elif keep_other_lines and field_name not in _UNUSED_FIELDS:
+                other += line + b"\n"
+        if size > max_event_bytes or len(other) > max_event_bytes:
             raise BrokenAnswerError("too_large")
+    if keep_other_lines:
+        # The stream may end without ending its last line; an event's unfinished line is dropped as before.
+        last = bytes(pending)
+        if not last.endswith(b"\r") and last.partition(b":")[0] not in {b"", b"data", b"event"} | _UNUSED_FIELDS:
+            other += last + b"\n"
+        if other:
+            yield ServerSentEvent(OTHER_LINES, other.decode("utf-8", "replace"))
 
 
 def event_data(event: ServerSentEvent) -> dict[str, Any]:
@@ -226,12 +164,14 @@ def event_data(event: ServerSentEvent) -> dict[str, Any]:
 
 @dataclass(frozen=True, slots=True)
 class Call:
-    """One request to a provider: its path under the base URL, its JSON body, and the parts it carries that a model
-    may refuse (see ``_PARTS``)."""
+    """One request to a provider: its path under the base URL, its JSON body, the parts it carries that a model may
+    refuse (see ``errors.py``), and whether its answer keeps the provider's content to send back: not where the adapter
+    added words to the request that the next one will not hold."""
 
     path: str
     body: Mapping[str, Any]
     carries: frozenset[str] = field(default_factory=frozenset)
+    keeps_content: bool = True
 
 
 class _NotSentError(Exception):
@@ -269,6 +209,10 @@ class HttpChatModel(HttpModelCheck):
     headers, and how a request, an answer, a stream and an error are worded."""
 
     default_base_url = ""
+    # The statuses that say a request was not run, the only answers after which it is sent again (LLM-03).
+    retried_statuses: ClassVar[frozenset[int]] = frozenset({429, 503})
+    # Whether ``_events`` also gets the lines of a stream that are no event, as an event named ``OTHER_LINES``.
+    reads_other_lines: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -321,23 +265,7 @@ class HttpChatModel(HttpModelCheck):
 
     def _verdict(self, error: ProviderError) -> Verdict:
         """What ``error`` means. A subclass adds its provider's own signs and asks this for the rest."""
-        status, words = error.status, error.message.lower()
-        refusal = status in (400, 422, None)
-        if status == 402 or error.code in _QUOTA_CODES or error.kind in _QUOTA_CODES:
-            return Verdict.QUOTA
-        if status == 413 or error.code in _TOO_LONG_CODES or (refusal and any(w in words for w in _TOO_LONG_WORDS)):
-            return Verdict.TOO_LONG
-        if error.code in _FILTER_CODES or error.kind in _FILTER_CODES:
-            return Verdict.FILTERED
-        if refusal and any(sign in words for sign in _FILTER_WORDS):
-            return Verdict.FILTERED
-        if status == 429 or error.kind in _BUSY_KINDS or error.code in _BUSY_KINDS:
-            return Verdict.BUSY
-        if status == 503 or error.kind in _OVERLOADED_KINDS or error.code in _OVERLOADED_KINDS:
-            return Verdict.OVERLOADED
-        if status is not None and status != 408 and 300 <= status < 500:
-            return Verdict.REJECTED  # a redirect too: it is never followed
-        return Verdict.UNAVAILABLE
+        return verdict_of(error)
 
     def _asked_delay(self, error: ProviderError) -> float | None:
         """A wait the provider names in the error itself rather than in ``Retry-After``."""
@@ -346,19 +274,20 @@ class HttpChatModel(HttpModelCheck):
     # ------------------------------------------------------------------------------------------------------- calls
 
     def complete(self, request: ChatRequest) -> ChatResult:
-        deadline = time.monotonic() + self._answer_timeout
-        response = self._open(request, stream=False, deadline=deadline)
-        if response is None:
+        deadline = self._deadline(request)
+        opened = self._open(request, stream=False, deadline=deadline)
+        if opened is None:
             return self._refusal()
+        response, call = opened
         try:
-            body = b"".join(_bounded(response, deadline))
+            body = b"".join(read_bounded(response, deadline, MAX_ANSWER_BYTES))
             try:
                 data = json.loads(body)
             except (ValueError, RecursionError) as exc:
                 raise BrokenAnswerError("malformed") from exc
-            return self._answer(as_dict(data))
+            return _as_asked(self._answer(as_dict(data)), request, call)
         except ReportedError as reported:
-            return self._reported(reported.error, "answer")
+            return self._reported(reported, "answer")
         except (httpx.HTTPError, BrokenAnswerError) as exc:
             raise self._lost("answer", response, exc) from None
         finally:
@@ -366,28 +295,51 @@ class HttpChatModel(HttpModelCheck):
 
     def stream(self, request: ChatRequest) -> Iterator[ChatEvent]:
         """What refuses the call is raised here; what goes wrong later, by the iterator."""
-        deadline = time.monotonic() + self._answer_timeout
-        response = self._open(request, stream=True, deadline=deadline)
-        if response is None:
+        deadline = self._deadline(request)
+        opened = self._open(request, stream=True, deadline=deadline)
+        if opened is None:
             return AnswerStream(iter([Completed(self._refusal())]), lambda: None)
-        return AnswerStream(self._stream_events(response, deadline), response.close)
+        response, call = opened
+        return AnswerStream(self._stream_events(response, request, call, deadline), response.close)
 
-    def _stream_events(self, response: httpx.Response, deadline: float) -> Iterator[ChatEvent]:
+    def _deadline(self, request: ChatRequest) -> float:
+        """When this call has to be over (LLM-03)."""
+        given = request.timeout_seconds
+        # The configured time comes first in ``min``, so that a value that is no number changes nothing.
+        seconds = self._answer_timeout if given is None else min(self._answer_timeout, given)
+        return time.monotonic() + seconds
+
+    def _stream_events(
+        self, response: httpx.Response, request: ChatRequest, call: Call, deadline: float
+    ) -> Iterator[ChatEvent]:
+        passed: list[str] = []
         try:
-            yield from self._events(server_sent_events(_bounded(response, deadline)))
+            chunks = read_bounded(response, deadline, MAX_ANSWER_BYTES)
+            events = server_sent_events(chunks, keep_other_lines=self.reads_other_lines)
+            for event in self._events(events):
+                if isinstance(event, TextDelta):
+                    passed.append(event.text)
+                else:
+                    event = Completed(_as_asked(event.result, request, call))
+                yield event
         except ReportedError as reported:
-            yield Completed(self._reported(reported.error, "stream"))
+            yield Completed(self._reported(reported, "stream", passed="".join(passed)))
         except (httpx.HTTPError, BrokenAnswerError) as exc:
             raise self._lost("stream", response, exc) from None
         finally:
             response.close()
 
-    def _open(self, request: ChatRequest, *, stream: bool, deadline: float) -> httpx.Response | None:
-        """The provider's ``200`` with its body unread; None when a content filter refused the request."""
+    def _open(self, request: ChatRequest, *, stream: bool, deadline: float) -> tuple[httpx.Response, Call] | None:
+        """The provider's ``200`` with its body unread, and the request that got it; None when a content filter refused
+        the request."""
         action = "stream" if stream else "answer"
         without = self._refused
+        dropped: set[str] = set()
         attempt = 0
         while True:
+            if time.monotonic() >= deadline:  # nothing is sent with no time left to read the answer
+                self._log_failure(action, None, "timeout", None)
+                raise DependencyUnavailableError(UNAVAILABLE_WORDS)
             call = self._call(request, stream=stream, without=without)
             response: httpx.Response | None = None
             status: int | None = None
@@ -396,27 +348,33 @@ class HttpChatModel(HttpModelCheck):
             try:
                 response = self._send(call, deadline)
             except _NotSentError as exc:
-                delay, failure, error_type = self._backoff(attempt), DependencyUnavailableError(_UNAVAILABLE), str(exc)
+                delay, failure, error_type = (
+                    self._backoff(attempt),
+                    DependencyUnavailableError(UNAVAILABLE_WORDS),
+                    str(exc),
+                )
             except httpx.HTTPError as exc:  # sent, perhaps run: a read timeout or a lost connection
-                failure, error_type = UnansweredError(_UNAVAILABLE), type(exc).__name__
+                failure, error_type = UnansweredError(UNAVAILABLE_WORDS), type(exc).__name__
             else:
                 status = response.status_code
                 if status == 200:
-                    return response
-                error = _error_of_response(response)
+                    self._refused |= dropped - OF_THE_REQUEST  # the request without them was answered
+                    return response, call
+                error = error_of_response(response, deadline)
                 verdict = self._verdict(error)
                 if verdict is Verdict.REJECTED and status in (400, 422):
-                    part = _refused_part(error, call.carries - without)
+                    part = refused_part(error, call.carries - without)
                     if part is not None:
                         without |= {part}
-                        if part not in _OF_THE_REQUEST:
-                            self._refused |= {part}
+                        dropped.add(part)
+                        extra = {"provider": self.name, "model": self._model, "parameter": part}
+                        logger.warning("llm_parameter_dropped", extra=extra)
                         continue
                 if verdict is Verdict.FILTERED:
                     return None
-                if verdict in (Verdict.BUSY, Verdict.OVERLOADED):
+                if status in self.retried_statuses and verdict in (Verdict.BUSY, Verdict.OVERLOADED):
                     delay = self._retry_delay(response, error, attempt)
-                failure, error_type = _exception(verdict), error.identifier
+                failure, error_type = exception_for(verdict), error.identifier
             if delay is None or attempt == MAX_RETRIES or time.monotonic() + delay >= deadline:
                 self._log_failure(action, status, error_type, response)
                 raise failure
@@ -440,27 +398,28 @@ class HttpChatModel(HttpModelCheck):
     def _retry_delay(self, response: httpx.Response, error: ProviderError, attempt: int) -> float | None:
         if response.headers.get("x-should-retry") == "false":
             return None
-        given = response.headers.get("retry-after", "")
-        if given.isascii() and given.isdigit():
-            return float(given)
-        asked = self._asked_delay(error)
-        return self._backoff(attempt) if asked is None else asked
+        given = _retry_after(response.headers)
+        if given is None:
+            given = self._asked_delay(error)
+        return self._backoff(attempt) if given is None else given
 
-    def _refusal(self) -> ChatResult:
-        return ChatResult(Message(Role.ASSISTANT, ()), StopReason.REFUSAL, Usage(), self.name, self._model)
+    def _refusal(self, text: str = "", usage: Usage | None = None) -> ChatResult:
+        parts = (TextPart(text),) if text else ()
+        return ChatResult(Message(Role.ASSISTANT, parts), StopReason.REFUSAL, usage or Usage(), self.name, self._model)
 
-    def _reported(self, error: ProviderError, action: str) -> ChatResult:
-        """The answer that stands for an error inside a stream or an answer: a filtered one, else it is raised."""
-        verdict = self._verdict(error)
+    def _reported(self, reported: ReportedError, action: str, *, passed: str = "") -> ChatResult:
+        """The answer that stands for an error inside a stream or an answer: for a filtered one, what was passed on to
+        the caller and the tokens counted by then; else it is raised."""
+        verdict = self._verdict(reported.error)
         if verdict is Verdict.FILTERED:
-            return self._refusal()
-        self._log_failure(action, None, error.identifier, None)
-        raise _exception(verdict) from None
+            return self._refusal(passed, reported.usage)
+        self._log_failure(action, None, reported.error.identifier, None)
+        raise exception_for(verdict) from None
 
     def _lost(self, action: str, response: httpx.Response, exc: Exception) -> UnansweredError:
         error_type = str(exc) if isinstance(exc, BrokenAnswerError) else type(exc).__name__
         self._log_failure(action, response.status_code, error_type, response)
-        return UnansweredError(_UNAVAILABLE)
+        return UnansweredError(UNAVAILABLE_WORDS)
 
     def _log_failure(self, action: str, status: int | None, error_type: str, response: httpx.Response | None) -> None:
         extra = {"provider": self.name, "action": action, "http_status": status, "error_type": error_type}
@@ -469,6 +428,10 @@ class HttpChatModel(HttpModelCheck):
         logger.warning("llm_call_failed", extra=extra)
 
     # ------------------------------------------------------------------------------------------- shared by adapters
+
+    def _kept(self, content: Any) -> Any:
+        """What of an answer's content is kept with its ``Message``, to be sent back."""
+        return content
 
     def _own_content(self, message: Message) -> Any:
         """What this provider and model returned with the answer ``message``, to send back as it is (LLM-16)."""
@@ -494,8 +457,24 @@ class HttpChatModel(HttpModelCheck):
         elif not calls and reason is StopReason.TOOL_USE:
             reason = StopReason.OTHER
         parts = ((TextPart(text),) if text else ()) + tuple(calls)
-        raw = ProviderContent(self.name, self._model, cleaned(content)) if content and parts else None
+        raw = ProviderContent(self.name, self._model, self._kept(cleaned(content))) if content and parts else None
         return ChatResult(Message(Role.ASSISTANT, parts, raw), reason, usage, self.name, self._model)
+
+
+def _as_asked(result: ChatResult, request: ChatRequest, call: Call) -> ChatResult:
+    """The answer as this request may have it, whatever the provider sent."""
+    if not call.keeps_content:
+        result = _without_content(result)
+    if request.tool_choice is ToolChoice.NONE and result.tool_calls:
+        # Without its calls the provider's own content no longer says what the answer does, and would ask for results.
+        parts = tuple(part for part in result.message.parts if isinstance(part, TextPart))
+        reason = StopReason.END if result.stop_reason is StopReason.TOOL_USE else result.stop_reason
+        result = replace(result, message=replace(result.message, parts=parts, raw=None), stop_reason=reason)
+    return result
+
+
+def _without_content(result: ChatResult) -> ChatResult:
+    return replace(result, message=replace(result.message, raw=None))
 
 
 def joined(*parts: str | None) -> str:
@@ -515,6 +494,27 @@ def _encoded(body: Mapping[str, Any]) -> bytes:
         return json.dumps(body, ensure_ascii=True, separators=(",", ":")).encode()
 
 
+def _retry_after(headers: httpx.Headers) -> float | None:
+    """The wait a response names: ``retry-after-ms``, else ``Retry-After`` in seconds or as a date."""
+    try:
+        milliseconds = float(headers.get("retry-after-ms", ""))
+    except ValueError:
+        pass
+    else:
+        if math.isfinite(milliseconds) and milliseconds >= 0:
+            return milliseconds / 1000
+    given = headers.get("retry-after", "").strip()
+    if given.isascii() and given.isdigit():  # ``isdigit`` alone also takes superscripts, which are no number
+        return float(given)
+    try:
+        date = parsedate_to_datetime(given)
+        if date.tzinfo is None:  # a date without a zone is one in UTC
+            date = date.replace(tzinfo=UTC)
+        return max(date.timestamp() - time.time(), 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def raw_chunks(response: httpx.Response) -> Iterator[bytes]:
     """The body as it was sent. No compression is asked for, and an answer that is compressed anyway is not one of the
     provider's: it is never decompressed, since a small one can grow past any bound before the bound counts it."""
@@ -523,51 +523,29 @@ def raw_chunks(response: httpx.Response) -> Iterator[bytes]:
     yield from response.iter_raw()
 
 
-def _bounded(response: httpx.Response, deadline: float) -> Iterator[bytes]:
+def read_bounded(response: httpx.Response, deadline: float, max_bytes: int) -> Iterator[bytes]:
+    """The body as it arrives, for every body that is read: an answer, a refusal, a list of models. It ends past
+    ``max_bytes``, and at the first read that returns after ``deadline``."""
     total = 0
     for chunk in raw_chunks(response):
         total += len(chunk)
-        if total > MAX_ANSWER_BYTES:
+        if total > max_bytes:
             raise BrokenAnswerError("too_large")
         if time.monotonic() > deadline:
             raise BrokenAnswerError("timeout")
         yield chunk
 
 
-def _error_of_response(response: httpx.Response) -> ProviderError:
-    read = bytearray()
+def error_of_response(response: httpx.Response, deadline: float) -> ProviderError:
+    """What a response that is no ``200`` says, read within the bounds of every body, and the response closed."""
     try:
-        for chunk in raw_chunks(response):
-            read += chunk
-            if len(read) >= _MAX_ERROR_BYTES:
-                break
+        read = b"".join(read_bounded(response, deadline, _MAX_ERROR_BYTES))
     except (httpx.HTTPError, BrokenAnswerError):
-        read.clear()  # the status still says what happened
+        read = b""  # the status still says what happened
     finally:
         response.close()
     try:
-        body = json.loads(bytes(read))
+        body = json.loads(read)
     except (ValueError, RecursionError):
         body = None
     return provider_error(response.status_code, body)
-
-
-def _refused_part(error: ProviderError, carried: frozenset[str]) -> str | None:
-    """Which part of the request the refusal is about, if the request carried it."""
-    said = f"{error.param} {error.message}".lower()
-    return next((part for part, words in _PARTS.items() if part in carried and any(w in said for w in words)), None)
-
-
-def _exception(verdict: Verdict) -> DomainError:
-    """The kernel's error for ``verdict``."""
-    match verdict:
-        case Verdict.QUOTA:
-            return BudgetExceededError(_QUOTA_RETRY_SECONDS)
-        case Verdict.TOO_LONG:
-            return ContextTooLongError()
-        case Verdict.BUSY:
-            return DependencyUnavailableError(_BUSY)
-        case Verdict.REJECTED:
-            return ProviderRejectedError(_REJECTED)
-        case _:
-            return DependencyUnavailableError(_UNAVAILABLE)

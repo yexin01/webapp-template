@@ -24,10 +24,28 @@ from app.modules.llm.adapters import (
     OpenAICompatibleProvider,
     OpenAIProvider,
 )
+from app.modules.llm.adapters.http import ServerSentEvent
+from app.modules.llm.domain import ChatResult
 from tests.stub_server import Recorded
 
 KEY = "llm-key-not-real-" + "k" * 12
 MODEL = "model-x"
+
+# A piece of a streamed answer, and how many of them make about the largest answer that is read.
+PIECE = "x" * 1024
+PIECES = 16_000
+# The most CPU time that putting so many together may take: well above what it takes (under a second), for a slow or
+# busy machine, and well below what copying the whole for every piece takes (five seconds and more).
+WITHIN = 3.0
+
+
+def adapted(model: Any, events: Sequence[dict[str, Any] | str]) -> tuple[ChatResult, float]:
+    """What ``model`` makes of the events of a stream, with no network in between, and the CPU time that took: for a
+    test that the work grows as the text does and no faster."""
+    sent = [ServerSentEvent("", data if isinstance(data, str) else json.dumps(data)) for data in events]
+    started = time.thread_time()
+    *_, completed = model._events(iter(sent))
+    return completed.result, time.thread_time() - started
 
 
 @dataclass(frozen=True)
@@ -164,6 +182,10 @@ class Dialect:
     def events(self, answer: Answer) -> list[bytes]:
         raise NotImplementedError
 
+    def stream_error(self, message: str) -> bytes:
+        """An error that arrives once a stream has begun."""
+        raise NotImplementedError
+
     def reply(self, answer: Answer, *, stream: bool) -> Reply:
         return Reply(chunks=self.events(answer)) if stream else Reply(body=self.whole(answer))
 
@@ -274,6 +296,9 @@ class AnthropicDialect(Dialect):
         out.append(event({"type": "message_stop"}))
         return out
 
+    def stream_error(self, message: str) -> bytes:
+        return sse({"type": "error", "error": {"type": "invalid_request_error", "message": message}}, "error")
+
     def calls_sent(self, body: Any) -> list[tuple[str, str, Any]]:
         return [
             (b["id"], b["name"], b["input"]) for m in body["messages"] for b in m["content"] if b["type"] == "tool_use"
@@ -370,6 +395,9 @@ class OpenAIDialect(Dialect):
         out.append(event(final, response=response))
         return out
 
+    def stream_error(self, message: str) -> bytes:
+        return sse({"type": "error", "code": "invalid_request_error", "message": message}, "error")
+
     def calls_sent(self, body: Any) -> list[tuple[str, str, Any]]:
         return [
             (i["call_id"], i["name"], json.loads(i["arguments"])) for i in body["input"] if i["type"] == "function_call"
@@ -426,6 +454,13 @@ class GeminiDialect(Dialect):
         out += [sse(self._chunk([part], answer, final=False)) for part in calls]
         out.append(sse(self._chunk([{"text": ""}], answer, final=True)))
         return out
+
+    def stream_error(self, message: str) -> bytes:
+        return sse({"error": {"code": 400, "message": message, "status": "INVALID_ARGUMENT"}})
+
+    def written_error(self, error: Mapping[str, Any]) -> bytes:
+        """An error after a stream began as Google's SDK reads one: JSON on lines of its own, not an event."""
+        return json.dumps({"error": dict(error)}, indent=2).encode()
 
     def calls_sent(self, body: Any) -> list[tuple[str, str, Any]]:
         return [
@@ -507,6 +542,9 @@ class ChatCompletionsDialect(Dialect):
         )
         out.append(sse("[DONE]"))
         return out
+
+    def stream_error(self, message: str) -> bytes:
+        return sse({"error": {"message": message, "type": "invalid_request_error"}})
 
     def calls_sent(self, body: Any) -> list[tuple[str, str, Any]]:
         return [

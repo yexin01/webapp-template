@@ -17,7 +17,9 @@ from app.modules.llm.api import (
     ChatRequest,
     ContextTooLongError,
     Message,
+    ProviderContent,
     Role,
+    TextPart,
     ToolCall,
     ToolResult,
     ToolSpec,
@@ -141,8 +143,24 @@ def test_calls_are_counted_per_user_and_minute(make_harness: Any) -> None:
         ChatRequest((Message(Role.USER, (ToolResult("1", "look", "x" * 100),)),)),
         ChatRequest((Message.user("x"),), tools=(ToolSpec("look", "y" * 90, {"type": "object"}),)),
         ChatRequest((Message.user("x"),), output_schema={"type": "object", "description": "y" * 100}),
+        ChatRequest(
+            (
+                Message.user("x"),
+                Message(Role.ASSISTANT, (TextPart("y"),), ProviderContent("scripted", "scripted-model", ["y" * 99])),
+                Message.user("z"),
+            )
+        ),
     ],
-    ids=["a message", "with the system prompt", "a history", "a tool call", "a tool result", "a tool", "a schema"],
+    ids=[
+        "a message",
+        "with the system prompt",
+        "a history",
+        "a tool call",
+        "a tool result",
+        "a tool",
+        "a schema",
+        "a provider's own content, sent in place of the parts",
+    ],
 )
 def test_what_is_too_long_is_refused_before_anything_else(make_harness: Any, request_: ChatRequest) -> None:
     """Every part that is sent counts, and a refused request takes neither a place nor a call of the minute."""
@@ -153,6 +171,15 @@ def test_what_is_too_long_is_refused_before_anything_else(make_harness: Any, req
         with pytest.raises(ContextTooLongError):
             service.generate(ana, request_)
     service.generate(ana, ChatRequest((Message.user("x" * 100),)))
+    assert len(model.requests) == 1
+
+
+def test_content_that_is_not_sent_is_not_counted(make_harness: Any) -> None:
+    """Another model is told what the parts say, so the parts are what counts."""
+    _h, service, model = service_of(make_harness, {"llm_max_input_characters": 100})
+    theirs = ProviderContent("another-provider", "another-model", ["y" * 200])
+    history = (Message.user("x"), Message(Role.ASSISTANT, (TextPart("y"),), theirs), Message.user("z"))
+    service.generate(someone(), ChatRequest(history))
     assert len(model.requests) == 1
 
 

@@ -3,12 +3,13 @@ LLM-13, LLM-16). ``test_llm_http.py`` holds what every adapter shares."""
 
 from __future__ import annotations
 
+import re
 from typing import Any, ClassVar
 
 import pytest
 
 from app.kernel.errors import BudgetExceededError, DomainError, ProviderRejectedError
-from app.modules.llm.adapters.translate import CALL_A_TOOL, anthropic_schema, json_words
+from app.modules.llm.adapters.translate import anthropic_schema, json_words
 from app.modules.llm.domain import (
     ChatRequest,
     Message,
@@ -21,7 +22,7 @@ from app.modules.llm.domain import (
     ToolSpec,
     Usage,
 )
-from tests.llm_stubs import KEY, Answer, AnthropicDialect, Reply, provider_stub, sse
+from tests.llm_stubs import KEY, PIECE, PIECES, WITHIN, Answer, AnthropicDialect, Reply, adapted, provider_stub, sse
 
 ANTHROPIC = AnthropicDialect()
 CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
@@ -121,7 +122,24 @@ def test_an_empty_turn_is_left_out_and_turns_of_one_role_are_one() -> None:
     ]
 
 
-def test_a_forced_tool_the_model_refuses_becomes_words() -> None:
+@pytest.mark.parametrize(
+    "said",
+    [
+        'tool_choice: type "tool" and "any" are not supported for this model.',
+        "Thinking may not be enabled when tool_choice forces tool use.",
+    ],
+    ids=["a model that forces none", "with thinking"],
+)
+def test_each_refusal_of_a_forced_tool_is_recognised(said: str) -> None:
+    refused = Reply(status=400, body={"type": "error", "error": {"type": "invalid_request_error", "message": said}})
+    request = ChatRequest((Message.user("x"),), tools=TOOLS, tool_choice=ToolChoice.REQUIRED)
+    _result, [first, again] = answered(request, refused, ANTHROPIC.reply(Answer(text="Hi."), stream=False))
+    assert (first.json()["tool_choice"], again.json()["tool_choice"]) == ({"type": "any"}, {"type": "auto"})
+
+
+def test_a_forced_tool_the_model_refuses_is_left_to_it_and_nothing_else_changes() -> None:
+    """A thinking block is bound to the system text, the tools and the messages before it, so the retry says nothing
+    about the tool in any of them."""
     refused = Reply(
         status=400,
         body={"type": "error", "error": {"type": "invalid_request_error", "message": "tool_choice forces tool use"}},
@@ -129,12 +147,61 @@ def test_a_forced_tool_the_model_refuses_becomes_words() -> None:
     request = ChatRequest((Message.user("x"),), system="S.", tools=TOOLS, tool_choice=ToolChoice.REQUIRED)
     with provider_stub(refused, ANTHROPIC.reply(Answer(text="Hi."), stream=False)) as stub:
         model = ANTHROPIC.model(stub.url)
-        model.complete(request)
+        answer = model.complete(request)
         model.complete(request)
     first, second, third = stub.bodies
     assert first["tool_choice"] == {"type": "any"}
-    assert (second["tool_choice"], second["system"]) == ({"type": "auto"}, f"S.\n\n{CALL_A_TOOL}")
+    assert second == {**first, "tool_choice": {"type": "auto"}}
     assert third == second  # remembered
+    assert answer.message.raw is not None  # nothing was added, so what it answered can go back
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+def test_a_schema_said_in_words_goes_after_the_last_message_and_keeps_nothing_to_replay(stream: bool) -> None:
+    """The system text stays as every turn sends it. The next turn will not hold the words, so the thinking of this
+    answer could not be sent back after them."""
+    schema = {"type": "object", "properties": {"m": {"type": "object"}}}
+    thinking = {"type": "thinking", "thinking": "Hm.", "signature": "c2ln"}
+    content = [thinking, {"type": "text", "text": "{}"}]
+    request = ChatRequest(CONVERSATION, system="S.", tools=TOOLS, output_schema=schema)
+    reply = ANTHROPIC.reply(Answer(text="{}"), stream=True) if stream else answer_with(content)
+    result, [sent] = answered(request, reply, stream=stream)
+    body = sent.json()
+    assert body["system"] == "S."
+    last = body["messages"][-1]
+    assert [block["type"] for block in last["content"]] == ["tool_result", "tool_result", "text", "text"]
+    assert last["content"][-1]["text"] == json_words(schema)
+    assert (result.text, result.message.raw) == ("{}", None)
+
+
+def test_a_schema_the_api_refuses_is_said_the_same_way() -> None:
+    schema = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
+    error = {"type": "invalid_request_error", "message": "output_config.format.schema: it is too complex."}
+    refused = Reply(status=400, body={"type": "error", "error": error})
+    request = ChatRequest((Message.user("x"),), system="S.", output_schema=schema)
+    result, [first, again] = answered(request, refused, ANTHROPIC.reply(Answer(text='{"n": 1}'), stream=False))
+    assert "output_config" in first.json()
+    assert "output_config" not in again.json()
+    assert again.json()["system"] == "S."
+    assert again.json()["messages"] == [
+        {"role": "user", "content": [{"type": "text", "text": "x"}, {"type": "text", "text": json_words(schema)}]}
+    ]
+    assert result.message.raw is None
+
+
+@pytest.mark.parametrize("foreign", ["call:1", "fc.2", "functions.weather:0"])
+def test_an_id_the_api_does_not_take_is_mapped(foreign: str) -> None:
+    history = (
+        Message.user("x"),
+        Message(Role.ASSISTANT, (ToolCall(foreign, "weather", {}), ToolCall("toolu_ok-1", "weather", {}))),
+        Message(Role.USER, (ToolResult(foreign, "weather", "a"), ToolResult("toolu_ok-1", "weather", "b"))),
+    )
+    _result, [sent] = answered(ChatRequest(history, tools=TOOLS))
+    calls = ANTHROPIC.calls_sent(sent.json())
+    results = ANTHROPIC.results_sent(sent.json())
+    mapped = calls[0][0]
+    assert re.fullmatch(r"[a-zA-Z0-9_-]+", mapped)
+    assert [calls[1][0], results[0][0], results[1][0]] == ["toolu_ok-1", mapped, "toolu_ok-1"]
 
 
 class TestStructuredOutput:
@@ -147,6 +214,8 @@ class TestStructuredOutput:
                 "n": {"type": "integer", "minimum": 1, "maximum": 9, "description": "How many."},
                 "tags": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 4},
                 "one": {"oneOf": [{"type": "string"}, {"$ref": "#/$defs/City"}]},
+                "code": {"type": "string", "minLength": 2, "maxLength": 3},
+                "none": {"type": "object", "properties": {}},
             },
             "required": ["n"],
             "$defs": {"City": {"type": "object", "properties": {"name": {"type": "string", "x-extra": 1}}}},
@@ -165,6 +234,8 @@ class TestStructuredOutput:
                             "description": "(maxItems: 4, minItems: 2)",
                         },
                         "one": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/City"}]},
+                        "code": {"type": "string", "description": "(minLength: 2, maxLength: 3)"},
+                        "none": {"type": "object", "properties": {}, "additionalProperties": False},
                     },
                     "required": ["n"],
                     "$defs": {
@@ -185,17 +256,32 @@ class TestStructuredOutput:
         [
             {"type": "object", "properties": {"m": {"type": "object", "additionalProperties": {"type": "string"}}}},
             {"type": "object", "not": {"required": ["a"]}},
+            {"type": "object", "properties": {"m": {"type": "object", "additionalProperties": True}}},
+            {"type": "object", "properties": {"m": {"type": "object"}}},
+            {"type": "object", "properties": {"m": {"type": ["object", "null"]}}},
+            {"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": True},
             {"type": "object", "properties": {"next": {"$ref": "#"}}},
             {"$ref": "#/$defs/Node", "$defs": {"Node": {"properties": {"next": {"$ref": "#/$defs/Node"}}}}},
             {"type": "object", "properties": {"n": {"$ref": "https://example.com/schema"}}},
         ],
-        ids=["a map", "not", "itself", "a recursive definition", "a reference elsewhere"],
+        ids=[
+            "a map",
+            "not",
+            "any object",
+            "an object of nothing",
+            "or nothing",
+            "extra fields",
+            "itself",
+            "a recursive definition",
+            "a reference elsewhere",
+        ],
     )
     def test_a_schema_the_api_cannot_say_is_asked_for_in_words(self, schema: dict[str, Any]) -> None:
         assert anthropic_schema(schema) is None
         _result, [sent] = answered(ChatRequest((Message.user("x"),), output_schema=schema))
         assert "output_config" not in sent.json()
-        assert sent.json()["system"] == json_words(schema)
+        assert "system" not in sent.json()
+        assert sent.json()["messages"][-1]["content"][-1] == {"type": "text", "text": json_words(schema)}
 
     def test_an_answer_the_api_could_not_hold_to_the_schema_runs_no_tool(self) -> None:
         content = [{"type": "tool_use", "id": "toolu_1", "name": "weather", "input": {"city": "T"}}]
@@ -203,6 +289,13 @@ class TestStructuredOutput:
             ChatRequest((Message.user("x"),), tools=TOOLS), answer_with(content, "schema_enforcement_failed")
         )
         assert (result.stop_reason, result.tool_calls, result.message.raw) == (StopReason.OTHER, (), None)
+
+
+def test_a_filtered_stream_counts_the_tokens_it_had_reported() -> None:
+    events = ANTHROPIC.events(Answer(text="Hello there"))
+    chunks = [*events[:5], ANTHROPIC.stream_error("Output blocked by content filtering policy")]
+    result, _ = answered(ChatRequest((Message.user("x"),)), Reply(chunks=chunks), stream=True)
+    assert (result.stop_reason, result.usage) == (StopReason.REFUSAL, Usage(11, 1, 3))
 
 
 class TestWhatComesBack:
@@ -288,6 +381,7 @@ class TestWhatComesBack:
         (400, {"message": "You have reached your specified workspace API usage limits."}, BudgetExceededError),
         (429, {"message": "No.", "details": {"error_code": "enforced_spend_limit_reached"}}, BudgetExceededError),
         (429, {"message": "No.", "details": {"error_code": "contract_spend_limit_reached"}}, BudgetExceededError),
+        (400, {"message": "Your credit balance is too low to access the Anthropic API."}, BudgetExceededError),
         (400, {"message": "temperature: may not be set"}, ProviderRejectedError),  # the request carried none
     ],
 )
@@ -296,3 +390,30 @@ def test_a_spend_limit_is_a_used_up_budget(status: int, error: dict[str, Any], e
     with provider_stub(Reply(status=status, body=body)) as stub, pytest.raises(expected):
         ANTHROPIC.model(stub.url).complete(ChatRequest((Message.user("x"),)))
     assert len(stub.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("block", "delta", "key"),
+    [
+        ({"type": "text", "text": ""}, "text_delta", "text"),
+        ({"type": "thinking", "thinking": ""}, "thinking_delta", "thinking"),
+        ({"type": "thinking", "thinking": ""}, "signature_delta", "signature"),
+    ],
+    ids=["text", "thinking", "a signature"],
+)
+def test_putting_a_streamed_answer_together_grows_no_faster_than_the_answer(
+    block: dict[str, Any], delta: str, key: str
+) -> None:
+    """LLM-13: no piece copies what has come of the answer again."""
+    piece = {"type": "content_block_delta", "index": 0, "delta": {"type": delta, key: PIECE}}
+    events = [
+        {"type": "content_block_start", "index": 0, "content_block": block},
+        *[piece] * PIECES,
+        {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": "."}},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
+        {"type": "message_stop"},
+    ]
+    result, seconds = adapted(ANTHROPIC.model("http://127.0.0.1:9"), events)
+    assert seconds < WITHIN
+    assert result.message.raw
+    assert result.message.raw.content[0][key] == PIECE * PIECES

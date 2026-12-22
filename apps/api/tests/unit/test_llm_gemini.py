@@ -3,13 +3,20 @@ LLM-13, LLM-16). ``test_llm_http.py`` holds what every adapter shares."""
 
 from __future__ import annotations
 
+import time
 from typing import Any, ClassVar
 
 import pytest
 
-from app.kernel.errors import BudgetExceededError, DependencyUnavailableError
+from app.kernel.errors import (
+    BudgetExceededError,
+    DependencyUnavailableError,
+    DomainError,
+    ProviderRejectedError,
+)
 from app.modules.llm.domain import (
     ChatRequest,
+    ContextTooLongError,
     Message,
     Role,
     StopReason,
@@ -20,7 +27,7 @@ from app.modules.llm.domain import (
     ToolSpec,
     Usage,
 )
-from tests.llm_stubs import KEY, Answer, GeminiDialect, Reply, provider_stub, sse
+from tests.llm_stubs import KEY, PIECE, PIECES, WITHIN, Answer, GeminiDialect, Reply, adapted, provider_stub, sse
 
 GEMINI = GeminiDialect()
 CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
@@ -193,10 +200,70 @@ class TestWhatComesBack:
         assert (result.stop_reason, result.message.parts) == (StopReason.REFUSAL, ())
         assert result.usage == Usage(3, 0)
 
-    def test_an_error_inside_a_stream(self) -> None:
-        chunks = [sse(candidate([{"text": "Ra"}], None)), sse({"error": {"code": 503, "status": "UNAVAILABLE"}})]
+    def test_a_filtered_stream_counts_the_tokens_it_had_reported(self) -> None:
+        first = {
+            **candidate([{"text": "Ra"}], None),
+            "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 2},
+        }
+        chunks = [sse(first), GEMINI.stream_error("Output blocked by content filtering policy")]
+        result, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+        assert (result.stop_reason, result.text, result.usage) == (StopReason.REFUSAL, "Ra", Usage(9, 2))
+
+    @pytest.mark.parametrize("written", [False, True], ids=["as an event", "as lines"])
+    @pytest.mark.parametrize(
+        ("error", "expected"),
+        [
+            ({"code": 503, "status": "UNAVAILABLE"}, DependencyUnavailableError),
+            ({"code": 400, "message": "The input token count (9) exceeds the maximum."}, ContextTooLongError),
+            (
+                {
+                    "code": 429,
+                    "status": "RESOURCE_EXHAUSTED",
+                    "details": [{"violations": [{"quotaId": "GenerateRequestsPerDayPerProject"}]}],
+                },
+                BudgetExceededError,
+            ),
+        ],
+        ids=["unavailable", "too long", "the day's quota"],
+    )
+    def test_an_error_inside_a_stream(self, written: bool, error: dict[str, Any], expected: type[DomainError]) -> None:
+        last = GEMINI.written_error(error) if written else sse({"error": error})
+        chunks = [sse(candidate([{"text": "Ra"}], None)), last]
+        with provider_stub(Reply(chunks=chunks)) as stub, pytest.raises(expected):
+            list(GEMINI.model(stub.url).stream(ASK))
+
+    def test_a_filter_written_on_lines_of_its_own_keeps_what_was_passed_on(self) -> None:
+        first = {**candidate([{"text": "Ra"}], None), "usageMetadata": {"promptTokenCount": 9}}
+        written = GEMINI.written_error({"code": 400, "message": "Output blocked by content filtering policy"})
+        result, _ = answered(ASK, Reply(chunks=[sse(first), written]), stream=True)
+        assert (result.stop_reason, result.text, result.usage) == (StopReason.REFUSAL, "Ra", Usage(9, 0))
+
+    def test_lines_that_say_no_error_are_a_stream_cut_short(self) -> None:
+        chunks = [sse(candidate([{"text": "Ra"}], None)), b'{\n  "candidates": []\n}\nand more']
         with provider_stub(Reply(chunks=chunks)) as stub, pytest.raises(DependencyUnavailableError):
             list(GEMINI.model(stub.url).stream(ASK))
+
+
+@pytest.mark.parametrize(
+    ("reason", "code"), [("API_KEY_INVALID", "auth_failed"), ("FIELD_VIOLATION", "invalid_request")]
+)
+def test_a_wrong_key_is_a_400_that_says_so(reason: str, code: str) -> None:
+    info = {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": reason, "domain": "googleapis.com"}
+    error = {"code": 400, "status": "INVALID_ARGUMENT", "message": "API key not valid.", "details": [info]}
+    with provider_stub(Reply(status=400, body={"error": error})) as stub:
+        model = GEMINI.model(stub.url)
+        assert model.check().error_code == code
+        with pytest.raises(ProviderRejectedError):  # a call says the same either way: an operator has to look
+            model.complete(ASK)
+
+
+def test_the_check_reads_a_400_no_longer_than_its_deadline_allows() -> None:
+    chunks: list[bytes | float] = [b'{"error":', *[x for _ in range(8) for x in (0.25, b" ")], b"{}}"]
+    with provider_stub(Reply(status=400, chunks=chunks)) as stub:
+        started = time.monotonic()
+        result = GEMINI.model(stub.url, timeout_seconds=0.5).check()
+        assert time.monotonic() - started < 1.5
+    assert result.error_code == "invalid_request"
 
 
 def limited(*details: dict[str, Any]) -> Reply:
@@ -229,3 +296,13 @@ class TestLimits:
         with provider_stub(limited({"violations": [violation]}, retry), good) as stub:
             assert GEMINI.model(stub.url, sleep=waits.append).complete(ASK).text == "Hi."
         assert waits == [2.0]
+
+
+def test_putting_a_streamed_answer_together_grows_no_faster_than_the_answer() -> None:
+    """LLM-13: the pieces of text that are kept as one are joined once."""
+    piece = {"candidates": [{"content": {"parts": [{"text": PIECE}]}}]}
+    events = [*[piece] * PIECES, {"candidates": [{"finishReason": "STOP"}]}]
+    result, seconds = adapted(GEMINI.model("http://127.0.0.1:9"), events)
+    assert seconds < WITHIN
+    assert result.message.raw
+    assert result.message.raw.content == [{"text": PIECE * PIECES}]

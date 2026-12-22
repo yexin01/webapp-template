@@ -7,9 +7,10 @@ from typing import Any
 
 import pytest
 
-from app.kernel.errors import DependencyUnavailableError
+from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, ProviderRejectedError
 from app.modules.llm.domain import (
     ChatRequest,
+    ContextTooLongError,
     Message,
     Role,
     StopReason,
@@ -20,7 +21,7 @@ from app.modules.llm.domain import (
     ToolSpec,
     Usage,
 )
-from tests.llm_stubs import KEY, Answer, CompatibleDialect, Reply, provider_stub, sse
+from tests.llm_stubs import KEY, PIECE, PIECES, WITHIN, Answer, CompatibleDialect, Reply, adapted, provider_stub, sse
 
 COMPATIBLE = CompatibleDialect()
 CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
@@ -96,17 +97,34 @@ def test_usage_a_server_does_not_send_is_none_counted() -> None:
     assert result.usage == Usage()
 
 
+REASONED = [
+    chunk({"reasoning_content": "Hmm, "}),
+    chunk({"reasoning_content": "rain."}),
+    chunk({"content": "Rain."}, "stop"),
+    sse("[DONE]"),
+]
+
+
 def test_reasoning_a_server_sends_beside_the_answer_goes_back_with_it() -> None:
-    chunks = [
-        chunk({"reasoning_content": "Hmm, "}),
-        chunk({"reasoning_content": "rain."}),
-        chunk({"content": "Rain."}, "stop"),
-        sse("[DONE]"),
-    ]
-    first, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+    with provider_stub(Reply(chunks=REASONED), COMPATIBLE.reply(Answer(text="Hi."), stream=False)) as stub:
+        *_, completed = COMPATIBLE.model(f"{stub.url}/v1").stream(ASK)
+        first = completed.result
+        # the same server, however its URL is written
+        again = ChatRequest((*ASK.messages, first.message, Message.user("y")))
+        COMPATIBLE.model(f"{stub.url}/v1/").complete(again)
     assert first.text == "Rain."
-    _result, [sent] = answered(ChatRequest((*ASK.messages, first.message, Message.user("y"))))
-    assert sent.json()["messages"][1] == {"role": "assistant", "content": "Rain.", "reasoning_content": "Hmm, rain."}
+    turn = stub.bodies[1]["messages"][1]
+    assert turn == {"role": "assistant", "content": "Rain.", "reasoning_content": "Hmm, rain."}
+
+
+def test_what_one_server_returned_is_not_sent_to_another() -> None:
+    """LLM-16: after ``LLM_BASE_URL`` changed, the parts say what was answered, and nothing else is sent."""
+    with provider_stub(Reply(chunks=REASONED)) as one, provider_stub(Reply(body=choice({"content": "Hi."}))) as other:
+        *_, completed = COMPATIBLE.model(f"{one.url}/v1").stream(ASK)
+        history = ChatRequest((*ASK.messages, completed.result.message, Message.user("y")))
+        COMPATIBLE.model(f"{other.url}/v1").complete(history)
+    assert other.bodies[0]["messages"][1] == {"role": "assistant", "content": "Rain."}
+    assert one.url not in repr(completed.result.message.raw)  # the URL is not kept with the answer, a digest of it is
 
 
 class TestToolCalls:
@@ -142,6 +160,46 @@ class TestToolCalls:
         result, _ = answered(ASK, Reply(chunks=chunks), stream=True)
         assert [(c.id, dict(c.arguments)) for c in result.tool_calls] == [("a", {"city": "Turin"}), ("b", {})]
 
+    def test_two_calls_with_one_id_and_no_index_stay_two(self) -> None:
+        def piece(**call: Any) -> bytes:
+            return chunk({"tool_calls": [call]})
+
+        chunks = [
+            piece(id="a", function={"name": "weather", "arguments": '{"city": "Turin"}'}),
+            piece(id="a", function={"name": "weather", "arguments": '{"city": "Rome"}'}),
+            piece(id="a", function={"name": "time", "arguments": ""}),
+            chunk({}, "tool_calls"),
+            sse("[DONE]"),
+        ]
+        result, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+        assert [(c.name, dict(c.arguments)) for c in result.tool_calls] == [
+            ("weather", {"city": "Turin"}),
+            ("weather", {"city": "Rome"}),
+            ("time", {}),
+        ]
+        assert len({c.id for c in result.tool_calls}) == 3
+
+    def test_a_server_that_names_the_tool_with_every_piece_makes_one_call(self) -> None:
+        def piece(**call: Any) -> bytes:
+            return chunk({"tool_calls": [call]})
+
+        chunks = [
+            piece(id="a", function={"name": "weather", "arguments": '{"city": '}),
+            piece(id="a", function={"name": "weather", "arguments": '"Turin"}'}),
+            piece(id="a", function={"name": "weather", "arguments": ""}),
+            chunk({}, "tool_calls"),
+            sse("[DONE]"),
+        ]
+        result, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+        assert [(c.id, dict(c.arguments)) for c in result.tool_calls] == [("a", {"city": "Turin"})]
+
+    def test_ids_that_repeat_in_an_answer_are_made_unique(self) -> None:
+        calls = [{"id": "a", "function": {"name": "weather", "arguments": f'{{"n": {n}}}'}} for n in (1, 2)]
+        first, _ = answered(ASK, Reply(body=choice({"tool_calls": calls}, "tool_calls")))
+        one, two = (c.id for c in first.tool_calls)
+        assert one == "a" != two
+        assert [c["id"] for c in first.message.raw.content["content"]["tool_calls"]] == [one, two]
+
     def test_a_call_without_an_id_gets_one_that_its_result_names(self) -> None:
         message = {"tool_calls": [{"function": {"name": "weather", "arguments": "{}"}}]}
         first, _ = answered(ASK, Reply(body=choice(message, "tool_calls")))
@@ -158,7 +216,7 @@ class TestToolCalls:
         result, _ = answered(ASK, Reply(body=choice(message, finish)))
         [call] = result.tool_calls
         assert (dict(call.arguments), call.malformed) == ({}, malformed)
-        assert result.message.raw.content["tool_calls"][0]["function"]["arguments"] == "{}"  # it can go back
+        assert result.message.raw.content["content"]["tool_calls"][0]["function"]["arguments"] == "{}"  # it can go back
 
     def test_a_call_that_stopped_is_a_call_asked_for(self) -> None:
         """Some servers say ``stop`` of an answer that asks for a tool."""
@@ -237,6 +295,168 @@ class TestTheCheck:
         result, paths = self.check(Reply(status=404, body={}), listed)
         assert (result.ok, result.error_code, len(paths)) == (False, "invalid_request", 2)
 
+    UNKNOWN_ROUTE = Reply(body={"error": "Unexpected endpoint or method. (GET /v1/models/model-x)"})
+
+    @pytest.mark.parametrize(
+        "listed",
+        [UNKNOWN_ROUTE, Reply(body={"data": [{"id": "another"}]})],
+        ids=["no route at all", "another model"],
+    )
+    def test_a_200_that_does_not_show_the_model_is_not_taken_for_it(self, listed: Reply) -> None:
+        """LM Studio answers a route it does not have with a ``200``: nothing is there to say OK for."""
+        result, paths = self.check(self.UNKNOWN_ROUTE, listed)
+        assert (result.ok, result.error_code, paths) == (False, "invalid_request", ["/v1/models/model-x", "/v1/models"])
+
+    @pytest.mark.parametrize(
+        "found",
+        [
+            UNKNOWN_ROUTE,
+            Reply(body={"id": "another"}),
+            Reply(body={"id": ["model-x"]}),
+            Reply(text="<html>"),
+            Reply(text='{"id": "model-x", "pad": "' + "x" * (4 * 1024 * 1024) + '"}'),
+        ],
+        ids=["an error", "another model", "an id that is no text", "not JSON", "too much to read"],
+    )
+    def test_the_list_decides_after_a_200_that_does_not_show_the_model(self, found: Reply) -> None:
+        result, paths = self.check(found, Reply(body={"data": [{"id": "model-x"}]}))
+        assert (result.ok, len(paths)) == (True, 2)
+
     def test_a_key_that_is_refused_is_not_asked_twice(self) -> None:
         result, paths = self.check(Reply(status=401, body={}))
         assert (result.ok, result.error_code, len(paths)) == (False, "auth_failed", 1)
+
+
+def streamed(*deltas: dict[str, Any]) -> tuple[Any, float]:
+    """What the adapter makes of an answer that comes in ``deltas``, and the CPU time that took."""
+    events: list[dict[str, Any] | str] = [{"choices": [{"delta": delta}]} for delta in deltas]
+    events += [{"choices": [{"delta": {}, "finish_reason": "stop"}]}, "[DONE]"]
+    return adapted(COMPATIBLE.model("http://127.0.0.1:9/v1"), events)
+
+
+@pytest.mark.parametrize(
+    ("delta", "length"),
+    [
+        ({"content": PIECE}, lambda result: len(result.message.text)),
+        ({"refusal": PIECE}, lambda result: len(result.message.text)),
+        ({"reasoning_content": PIECE}, lambda result: len(result.message.raw.content["content"]["reasoning_content"])),
+        ({"content": [{"type": "text", "text": PIECE}]}, lambda result: len(result.message.text)),
+        (
+            {"content": [{"type": "thinking", "thinking": [{"type": "text", "text": PIECE}]}]},
+            lambda result: len(result.message.raw.content["content"]["content"][0]["thinking"][0]["text"]),
+        ),
+    ],
+    ids=["text", "a refusal", "reasoning", "text in chunks", "reasoning in chunks"],
+)
+def test_putting_a_streamed_answer_together_grows_no_faster_than_the_answer(delta: Any, length: Any) -> None:
+    """LLM-13: no piece copies what has come of the answer again."""
+    result, seconds = streamed(*[delta] * PIECES, {"content": "."})
+    assert seconds < WITHIN
+    assert length(result) >= PIECES * len(PIECE)
+
+
+@pytest.mark.parametrize(
+    "piece", [PIECE, "{" * 1024, "\u0301" * 512], ids=["one character", "braces never closed", "combining marks"]
+)
+@pytest.mark.parametrize("indexed", [True, False], ids=["with an index", "with the name and no index"])
+def test_putting_streamed_arguments_together_grows_no_faster_than_they_do(piece: str, indexed: bool) -> None:
+    """LLM-12: the arguments are read once, when all of them are here."""
+
+    def part(arguments: str) -> dict[str, Any]:
+        index = {"index": 0} if indexed else {}
+        return {"tool_calls": [{**index, "function": {"name": "weather", "arguments": arguments}}]}
+
+    result, seconds = streamed(part('{"city": "'), *[part(piece)] * PIECES, part('"}'))
+    assert seconds < WITHIN
+    [call] = result.tool_calls
+    assert (call.malformed, dict(call.arguments)) == (False, {"city": piece * PIECES})
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda n: {"id": f"call_{n}", "function": {"name": "weather", "arguments": "{}"}},
+        lambda n: {"function": {"name": "weather", "arguments": "{}"}},
+    ],
+    ids=["each with an id", "each a whole object"],
+)
+def test_telling_streamed_calls_apart_grows_no_faster_than_their_number(call: Any) -> None:
+    """LLM-13: calls without an ``index``, as many as a stream can bring."""
+    result, seconds = streamed(*({"tool_calls": [call(n)]} for n in range(PIECES)))
+    assert seconds < WITHIN
+    assert len({c.id for c in result.tool_calls}) == PIECES
+
+
+def test_streamed_reasoning_details_go_back_with_the_tool_result() -> None:
+    """LLM-16: OpenRouter signs a model's reasoning, and a Gemini model refuses a tool result whose call comes back
+    without it (OpenRouter's page on reasoning, read 2026-12-22)."""
+    first = {"type": "reasoning.text", "text": "Look it up.", "index": 0}
+    second = {"type": "reasoning.encrypted", "data": "c2lnbmF0dXJl", "index": 1}
+    call = {"index": 0, "id": "a", "function": {"name": "weather", "arguments": "{}"}}
+    chunks = [
+        chunk({"reasoning_details": [first]}),
+        chunk({"reasoning_details": [second]}),
+        chunk({"tool_calls": [call]}),
+        chunk({}, "tool_calls"),
+        sse("[DONE]"),
+    ]
+    with provider_stub(Reply(chunks=chunks), COMPATIBLE.reply(Answer(text="Rain."), stream=True)) as stub:
+        model = COMPATIBLE.model(stub.url)
+        *_, asked = model.stream(ChatRequest((Message.user("x"),), tools=TOOLS))
+        history = (Message.user("x"), asked.result.message, Message(Role.USER, (ToolResult("a", "weather", "rain"),)))
+        list(model.stream(ChatRequest(history, tools=TOOLS)))
+    assert stub.bodies[1]["messages"][1]["reasoning_details"] == [first, second]
+
+
+def refused(status: int, **error: Any) -> Reply:
+    return Reply(status=status, body={"error": {"message": "Provider returned error", "code": status, **error}})
+
+
+@pytest.mark.parametrize(
+    ("status", "metadata", "raised"),
+    [
+        (400, {"error_type": "context_length_exceeded"}, ContextTooLongError),
+        (403, {"limit_source": "workspace_budget"}, BudgetExceededError),
+        (403, {"limit_source": "key_limit"}, BudgetExceededError),
+        (429, {"error_type": "rate_limit_exceeded"}, DependencyUnavailableError),
+        (402, {"limit_source": "openrouter_in_flight_budget"}, DependencyUnavailableError),
+        (403, {"limit_source": "something_else"}, ProviderRejectedError),
+        (403, {"error_type": ["not a text"]}, ProviderRejectedError),
+    ],
+)
+def test_openrouters_codes_say_what_went_wrong(status: int, metadata: dict[str, Any], raised: type[Exception]) -> None:
+    """LLM-02: ``error.metadata`` is read before the general rules."""
+    replies = [refused(status, metadata=metadata)] * 3
+    with provider_stub(*replies) as stub, pytest.raises(raised):
+        COMPATIBLE.model(stub.url).complete(ASK)
+
+
+@pytest.mark.parametrize("error_type", ["content_policy_violation", "refusal"])
+def test_openrouters_filter_is_an_answer(error_type: str) -> None:
+    with provider_stub(refused(403, metadata={"error_type": error_type})) as stub:
+        result = COMPATIBLE.model(stub.url).complete(ASK)
+    assert (result.stop_reason, result.text) == (StopReason.REFUSAL, "")
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+def test_a_generation_the_model_failed_is_not_a_setup_error(stream: bool, caplog: pytest.LogCaptureFixture) -> None:
+    """LLM-02: Groq answers a tool call its model could not write with a ``400``. Nothing here sends it again."""
+    failed = refused(400, type="invalid_request_error", failed_generation="the-model's-own-words")
+    with provider_stub(failed) as stub:
+        model = COMPATIBLE.model(stub.url)
+        with pytest.raises(DependencyUnavailableError):
+            list(model.stream(ASK)) if stream else model.complete(ASK)
+    assert len(stub.requests) == 1
+    assert "the-model's-own-words" not in caplog.text + str([record.__dict__ for record in caplog.records])
+
+
+def test_vllms_overflow_of_input_and_output_together_is_too_long() -> None:
+    """LLM-02: the usual overflow there, since a call always names its output limit; the limit is not dropped."""
+    said = (
+        "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 8192 tokens"
+        " and your request has 5 input tokens (8192 > 8192 - 5)."
+    )
+    body = {"error": {"message": said, "type": "BadRequestError", "param": None, "code": 400}}
+    with provider_stub(Reply(status=400, body=body)) as stub, pytest.raises(ContextTooLongError):
+        COMPATIBLE.model(stub.url).complete(ChatRequest((Message.user("x"),), max_output_tokens=8192))
+    assert len(stub.requests) == 1
