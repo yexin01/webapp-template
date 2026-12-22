@@ -151,12 +151,12 @@ function pythonDependencies(root, pack) {
 /** The pack's JSON edits, each with the entries it names as the file holds them. */
 const jsonParts = (root, pack) => pack.edits.map((edit) => ({ ...edit, entries: jsonEntries(edit, readJson(root, edit.file)) }));
 
-/** The commit checked out at `root`, and whether the tree differs from it; null for both outside a repository of its own. */
+/** The commit checked out at `root`, and whether a tracked file differs from it; null for both outside a repository of its own. */
 function readFrom(root) {
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] }).trim();
   try {
     if (realpathSync(git("rev-parse", "--show-toplevel")) !== realpathSync(root)) return { commit: null, uncommittedChanges: null };
-    return { commit: git("rev-parse", "HEAD"), uncommittedChanges: git("status", "--porcelain") !== "" };
+    return { commit: git("rev-parse", "HEAD"), uncommittedChanges: git("status", "--porcelain", "--untracked-files=no") !== "" };
   } catch {
     return { commit: null, uncommittedChanges: null };
   }

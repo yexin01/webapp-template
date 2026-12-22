@@ -44,16 +44,17 @@
  * picked on the first run only (REPO-13): --with keeps the named ones, and what
  * they need (a line says which came along), and removes the others (the files
  * each owns, its marked regions in shared files, its variables in .env.example,
- * its dependencies), and without --with all are kept. The first run also removes the template's own tooling (the internal
- * pack: its design notes, plans and footprint check) unless
- * --keep-template-material, and the new AGENTS.md records the selection
- * (with --keep-template-material, a run that removes integrations appends the
- * record to the template's own AGENTS.md), before it deletes anything. A later
- * run takes the selection from that record (or, in a finished copy without one,
- * from the files the packs own): the same --with changes nothing and another is
- * refused, also after a run that stopped part-way. Before the record, a --with
- * that keeps a pack whose files are all gone is refused (the run cannot bring
- * them back). After integrations are removed, the run brings the lockfiles, the
+ * its dependencies), and without --with all are kept. The first run also removes
+ * the template's own tooling (the internal pack: its design notes, plans and
+ * footprint check) unless --keep-template-material, and the new AGENTS.md
+ * records the selection (with --keep-template-material, a run that removes
+ * integrations appends the record to the template's own AGENTS.md), before it
+ * deletes anything. A later run takes the selection from that record (or, in a
+ * finished copy without one, from the files the packs own): the same --with
+ * changes nothing and another is refused, also after a run that stopped
+ * part-way. Before the record, a --with that keeps a pack whose files are all
+ * gone is refused (the run cannot bring them back). After integrations are
+ * removed, the run brings the lockfiles, the
  * installed dependencies, the formatting and the generated contract in line,
  * and raises API_VERSION when the contract broke; --no-install prints those
  * commands instead, and a command that fails stops the run with the commands

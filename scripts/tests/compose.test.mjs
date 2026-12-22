@@ -18,8 +18,8 @@ const PUBLIC = resolveSelection(undefined).keep;
 const compose = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
 
 /**
- * The on/off states of each pair of packs that none of `specs` (specs for --with; undefined keeps all) realizes. A state
- * in which a pack is on while a pack it needs is off cannot exist, and only those are skipped.
+ * The on/off states of each pair of packs that none of `specs` (specs for --with; undefined keeps all) realizes. A
+ * state in which a pack is on while a pack it needs is off cannot exist, and only those are skipped.
  */
 function missingPairStates(specs, manifest = PACKS) {
   const publicNames = resolveSelection(undefined, manifest).keep;

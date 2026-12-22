@@ -20,18 +20,19 @@
  *   3  every `owns` entry matches at least one tracked path;
  *   4  a pack's identifiers appear only in the files it owns, in ALLOW, and inside its own markers (a match in another
  *      pack's region is a match outside its own); the lines of pyproject.toml's `dependencies` list that name one of
- *      the pack's `python` packages are covered, and a marker on such a line is a problem (the removal would not find it).
- *      The files, regions, dependency lines and JSON entries of a pack that `requires` it, directly or not, may name
- *      them too: removing it removes that pack as well, so nothing is left. Nothing else is relaxed, and not --absent;
+ *      the pack's `python` packages are covered, and a marker on such a line is a problem (the removal would not find
+ *      it). The files, regions, dependency lines and JSON entries of a pack that `requires` it, directly or not, may
+ *      name them too: removing it removes that pack as well, so nothing is left. Nothing else is relaxed, and not
+ *      --absent;
  *   5  every .env.example variable that matches a pack carries `pack=<that pack>` in its tag line;
  *   6  a JSON file with a match is one of the pack's `edits` (or the package.json of one of its `npm` dirs), and then it
  *      is checked after the edits: the pack's edits and npm removals are applied to the parsed file in memory, and every
  *      match they leave is a problem naming its JSON path and its line in the file as it is;
  *   7  every ALLOW entry has a reason (else the check throws) and matches a tracked file.
  * The manifest itself is validated too: `requires` names packs that exist, never the pack itself, the template's own
- * tooling or a cycle (else the check throws), `owns` entries are normalised, a `deleteWhere` has a match, an `npm` dir is `.`
- * or `apps/web`, no edited file lies inside the pack's own folders, an edited JSON file is in the canonical form, every
- * edit applies, and every `npm` and `python` package is in the file the removal takes it from.
+ * tooling or a cycle (else the check throws), `owns` entries are normalised, a `deleteWhere` has a match, an `npm`
+ * dir is `.` or `apps/web`, no edited file lies inside the pack's own folders, an edited JSON file is in the canonical
+ * form, every edit applies, and every `npm` and `python` package is in the file the removal takes it from.
  *
  * `--absent <names>` (a comma-separated list) checks a tree the named packs were removed from: no owned path exists, no
  * marker names them, and their identifiers match nowhere outside ALLOW, markers or not. The record of an initialized

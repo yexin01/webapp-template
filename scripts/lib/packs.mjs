@@ -397,10 +397,10 @@ export function packNamed(word, packs = PACKS) {
 export const packChoices = (packs = PACKS) => publicPacks(packs).map((p) => (p.aliases.length ? `${p.name} (${p.aliases.join(", ")})` : p.name)).join(", ");
 
 /**
- * The selections `pnpm test:compose` runs, as `--with` takes them: the core app, each pack left out alone with the packs
- * that need it (the others listed), and the README's example. Together they put every pair of packs in each on/off state
- * it can be in, where interactions between tools hide: all four for packs that need nothing of each other, and three for
- * a pack and one it needs, directly or not, as it cannot be kept while the other is left out.
+ * The selections `pnpm test:compose` runs, as `--with` takes them: the core app, each pack left out alone with the
+ * packs that need it (the others listed), and the README's example. Together they put every pair of packs in each
+ * on/off state it can be in, where interactions between tools hide: all four for packs that need nothing of each other,
+ * and three for a pack and one it needs, directly or not, as it cannot be kept while the other is left out.
  */
 export function selections(packs = PACKS) {
   const needs = requirements(packs);

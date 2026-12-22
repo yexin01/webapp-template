@@ -148,6 +148,9 @@ test("describePack: what a pack owns, its regions, settings, dependencies, JSON 
   assert.deepEqual(info.migrations, ["supabase/migrations/20260101000000_mail.sql"]);
   assert.equal(info.docs, "docs/features/mail.md");
 
+  // A file git does not track is not read, so it is no change to report.
+  writeFileSync(path.join(dir, "apps/mail/notes.txt"), "mine\n");
+  assert.equal(describePack(dir, "mail", MANIFEST).uncommittedChanges, false);
   writeFileSync(path.join(dir, "apps/mail/send.py"), "x = 3\n");
   assert.equal(describePack(dir, "mail", MANIFEST).uncommittedChanges, true);
   assert.equal(describePack(dir, "queue", MANIFEST).docs, null);
