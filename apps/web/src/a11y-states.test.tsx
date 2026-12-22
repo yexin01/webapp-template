@@ -926,8 +926,8 @@ describe("assistant", () => {
     ],
   ]);
 });
-// pack:assistant:end
 
+// pack:assistant:end
 // pack:websearch:start
 describe("web search", () => {
   const searched = async (query: string) => {
