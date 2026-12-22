@@ -11,7 +11,7 @@ A worked example, with all its code: a user gives the address of a page and a na
 - A run reads at most 25 pages (`PAGES_PER_RUN`), those tried longest ago first. With the job once a day, watching more than 25 pages in the whole app means each is read less than daily: raise the number, or run the job more often. The job's summary counts what a run left unread (`left`).
 - The first reading tells nobody: there is nothing to differ from.
 - A page that cannot be read, its site gone or too slow included, or that shows almost nothing without its scripts, keeps what was read last. After three failures in a row its watcher is told, once. The price: an outage of the app's own network, or a Firecrawl that hangs instead of refusing, counts against the pages.
-- A provider that cannot answer (`ProviderUnavailableError`) is not the page's failure: nothing is counted against the watch, which waits its turn behind the others, and the run goes on. Three such pages in a row end the run (`PROVIDER_FAILURES_THAT_END_A_RUN`): then no page can be read just now. Watches that are due alike are taken in a random order, so a page the provider always fails on neither ends every run nor keeps another page waiting.
+- A provider that cannot answer (`ProviderUnavailableError`) is not the page's failure: nothing is counted against the watch, which waits its turn behind the others, and the run goes on. Three such pages in a row end the run (`PROVIDER_FAILURES_THAT_END_A_RUN`): then no page can be read just now. Watches that are due alike are taken in a random order, so a page the provider always fails on neither ends every run nor keeps another page waiting. The price of ending a run early: pages the provider cannot read, added in numbers just before a run, are taken first, as new pages are, and can end that run, and later ones if there are enough of them, before any other page is read. The others keep their place until a run gets past these.
 - Each reading counts against the watcher's own page limits, of a minute and of a day, and against everyone's limit of a day. A page refused for a limit is not lost: it keeps its place and a later run takes it first. At a limit of one watcher, their other pages wait with it and everyone else's are still read; everyone's limit ends the run.
 - Two runs at once are safe: one change is told once.
 - When an account is deleted, its own watches go. Those it made for an organization stay, unread, until an administrator deletes them.
@@ -753,7 +753,7 @@ and add it to the list in `ui/tools-menu.tsx`:
 
 ## 9. The tests
 
-The generated tests create watches with a name only. Give them an address (the first command leaves the job's test, added below, alone; run it before you create that file):
+The generated tests create watches with a name only. Give them an address (run the first command before you create the job's test below, which it would change too):
 
 ```bash
 perl -pi -e 's#json=\{"name":#json={"url": "https://example.com/article", "name":#g' apps/api/tests/integration/test_page_watches*.py
@@ -1124,6 +1124,33 @@ def test_a_page_the_provider_always_fails_on_holds_up_no_other(
             last_read[url] = run
 
     assert min(last_read.values()) > 20 - 4
+
+
+def test_a_provider_that_answers_a_few_reads_a_run_leaves_no_page_unread(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    urls = [f"https://example.com/page-{n}" for n in range(6)]
+    for url in urls:
+        watch(harness, url, url.rsplit("/", 1)[1])
+    reader = harness.container.scrape.service
+    read = reader.read
+    asked: list[str] = []
+    answered: set[str] = set()
+
+    def answers_three(ctx: TenantContext, url: str) -> ScrapedPage:
+        asked.append(url)
+        if len(asked) > 3:
+            raise ProviderUnavailableError()
+        answered.add(url)
+        return read(ctx, ARTICLE)
+
+    monkeypatch.setattr(reader, "read", answers_three)
+
+    for _ in range(30):
+        asked.clear()
+        assert a_day_later(harness)["tried"] == 6
+
+    assert answered == set(urls)  # all six are due alike: taken in one order, the same three would never be read
 
 
 def test_a_site_that_is_gone_is_counted_and_its_watcher_told(
