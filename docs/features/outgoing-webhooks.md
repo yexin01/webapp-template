@@ -1,0 +1,321 @@
+# Outgoing webhooks
+
+Your customers register an address of their own, choose events, and the app sends each event to it: signed as the [Standard Webhooks specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) describes, retried until it arrives, and turned off when it keeps failing. Pack `outgoing-webhooks` (alias `webhooks`), requirements HOOK-01 to HOOK-08 (§10.9 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+
+In this repository "webhook" alone means one that comes in, from a provider such as Clerk. This feature is the other direction, and says "outgoing webhook" and `webhook_endpoint`.
+
+**What an event holds leaves your application for a server that a customer chose.** Send identifiers and small facts, never personal data.
+
+## What it does
+
+- A page, `/webhooks` ("Webhooks" in the Tools menu): add an address and choose its events, turn it on and off, send a test, see the deliveries of the last 30 days and send one again, show and rotate the signing secret, delete.
+- The same over the API, at `/api/v1/webhook-endpoints` and, for an organization, at `/api/v1/orgs/{org_id}/webhook-endpoints`. In an organization all of it is an administrator's (`webhook:manage`).
+- Events that modules offer: `project.created` today, `<name>.created` for each module that `pnpm new:module` makes, and `endpoint.test`, which anyone can send to try an endpoint.
+- The tool `list_webhook_endpoints`, with which the assistant's model can say what is sent where (host names only). <!-- pack:assistant -->
+- A job, `prune-webhook-deliveries`, and one log line per attempt, `outgoing_webhook_delivery`.
+
+## Use it
+
+### Settings
+
+| Variable | Default | What it is |
+|---|---|---|
+| `OUTGOING_WEBHOOKS_MODE` | `mock` | `mock` records each delivery and sends nothing. `sandbox` and `live` send: `sandbox` is refused in production, `live` outside it. `disabled` makes no delivery, and showing or rotating a secret, a test and a redelivery answer `503 NOT_CONFIGURED`; endpoints can still be seen, changed and deleted |
+| `OUTGOING_WEBHOOKS_SIGNING_KEY` | | At least 32 characters, for example from `openssl rand -hex 32`, one per environment. Every endpoint's secret is derived from it. `sandbox` and `live` refuse to start without it |
+
+The mode is not listed on `/integrations` or by `pnpm check:setup`: there is no provider to check.
+
+**Retries need the outbox's job.** The first attempt is made right after the request that caused the event. A failed one is tried again only by `drain-outbox`, which the shipped `vercel.json` runs once a day. In production, run it every minute if your plan allows ([operations](../operations.md#scheduled-jobs)); by hand it is `cd apps/api && uv run python -m app.cli job drain-outbox`.
+
+### Try it
+
+In `mock` mode, open `/webhooks` in the running app, add any public `https` address, create a project, and look at the endpoint's deliveries: "Not sent (mock mode)".
+
+To send for real, set `OUTGOING_WEBHOOKS_MODE=sandbox` and the key, and register an address that is public. A server on your own machine (`localhost`, a private address) is refused, as it must be. To receive on your machine you need a public address that leads to it, such as a tunnel service of your choice, which then sees what is sent.
+
+### HTTP
+
+```http
+POST /api/v1/webhook-endpoints
+Authorization: Bearer <Clerk session token>
+Content-Type: application/json
+Idempotency-Key: <a key of your own, optional>
+
+{"url": "https://hooks.example.com/in", "events": ["project.created"]}
+```
+
+`201`:
+
+```json
+{
+  "id": "851558c5-1eab-45d3-96f8-658dfc6f012a",
+  "url": "https://hooks.example.com/in",
+  "events": ["project.created"],
+  "enabled": true,
+  "disabled_reason": null,
+  "disabled_at": null,
+  "secret_version": 1,
+  "previous_secret_valid_until": null,
+  "organization_scoped": false,
+  "created_at": "2026-06-01T12:00:00Z"
+}
+```
+
+| Request, under `/api/v1` or `/api/v1/orgs/{org_id}` | What it does |
+|---|---|
+| `GET /webhook-endpoints` | Every endpoint (`items`), what you may do (`can.manage`), the events offered (`events`: name and description) and `sending`: `on`, `mock` or `off` |
+| `POST /webhook-endpoints` | Register one: `url`, `events` (at least one) |
+| `POST /webhook-endpoints/{id}` | Replace `url`, `events` and `enabled` |
+| `DELETE /webhook-endpoints/{id}` | Delete it and its deliveries (`204`). What waits is not sent |
+| `POST /webhook-endpoints/{id}/secret` | `{"secret": "whsec_…", "version": 1, "previous_secret_valid_until": null}`, never cached; recorded in the audit log |
+| `POST /webhook-endpoints/{id}/rotate-secret` | `{"version": <secret_version as you saw it>}`: the next secret; the one before signs too for 24 hours |
+| `POST /webhook-endpoints/{id}/test` | Send `endpoint.test`, even to an endpoint that is off (`201`, the delivery) |
+| `GET /webhook-endpoints/{id}/deliveries` | The last 30 days, newest first, `limit` and `cursor` |
+| `POST /webhook-endpoints/{id}/deliveries/{delivery_id}/redeliver` | Send it again, with the same `webhook-id` |
+
+A delivery:
+
+```json
+{
+  "id": "9f3a26b3-92e6-4dbd-8926-7fc732fafc37",
+  "webhook_id": "msg_9f3a26b392e64dbd89267fc732fafc37",
+  "event": "project.created",
+  "status": "delivered",
+  "attempts": 1,
+  "response_status": 200,
+  "failure": null,
+  "duration_ms": 5,
+  "created_at": "2026-06-01T12:00:00Z",
+  "last_attempt_at": "2026-06-01T12:00:00Z"
+}
+```
+
+`status` is `pending`, `delivered`, `failed` or `mocked`. `failure` is `timeout`, `unreachable`, `certificate`, `redirect`, `status`, `gone`, `endpoint_off` or `sending_off`.
+
+| Status | `code` | When |
+|---|---|---|
+| `400` | `INVALID_REQUEST` | The address is not `https` on port 443, is private or local, or has a user name in it; no event, or one that is not offered |
+| `401` | | Not signed in |
+| `403` | `FORBIDDEN` | A member who is not an administrator, or an impersonated session |
+| `404` | `NOT_FOUND` | No such endpoint or delivery of yours, or you are not a member of the organization |
+| `409` | `CONFLICT` | 10 endpoints already, or the secret was rotated since you looked |
+| `422` | `VALIDATION_FAILED` | A field is missing, too long or not of its type |
+| `429` | `RATE_LIMITED` | Your writes a minute; `Retry-After` |
+| `503` | `NOT_CONFIGURED` | Sending is `disabled` |
+
+### What your customers receive
+
+```http
+POST /in HTTP/1.1
+Content-Type: application/json
+User-Agent: OutgoingWebhooks/1.0
+webhook-id: msg_9f3a26b392e64dbd89267fc732fafc37
+webhook-timestamp: 1780315200
+webhook-signature: v1,<base64>
+
+{"type":"project.created","timestamp":"2026-06-01T12:00:00Z","data":{"project_id":"f5bf868c-09fc-445d-aebe-1c6a1793dd71"}}
+```
+
+Any `2xx` means received. Anything else, a redirect included, is a failure, and `410` means "send nothing more".
+
+### Verify a request
+
+Give these to your customers, or any library of the Standard Webhooks project. Pass the body **as received**, before any JSON parser has touched it, and the headers with lower-case names (the request object of most frameworks finds them in any case). Then:
+
+- Answer `2xx` quickly, and do slow work after.
+- Remember the `webhook-id` of what you have handled: the same one is sent again after a failure or on request, and must count once.
+- Do not rely on the order. Read the current state through the API if it matters.
+- During a rotation two signatures come, separated by a space; either one is enough.
+
+<!-- receiver: python -->
+```python
+import base64
+import hashlib
+import hmac
+import json
+import time
+
+TOLERANCE_SECONDS = 5 * 60
+
+
+def verify(headers, body: bytes, secret: str, now: float | None = None):
+    """The event a request carries; ValueError when it was not signed with ``secret``, or too long ago."""
+    message_id = headers.get("webhook-id")
+    timestamp = headers.get("webhook-timestamp", "")
+    signatures = headers.get("webhook-signature")
+    if not (message_id and signatures and timestamp.isdecimal()):
+        raise ValueError("not a signed request")
+    if abs((time.time() if now is None else now) - int(timestamp)) > TOLERANCE_SECONDS:
+        raise ValueError("signed too long ago, or in the future")
+    key = base64.b64decode(secret.removeprefix("whsec_"))
+    signed = f"{message_id}.{timestamp}.".encode() + body
+    expected = b"v1," + base64.b64encode(hmac.new(key, signed, hashlib.sha256).digest())
+    if not any(hmac.compare_digest(expected, given.encode()) for given in signatures.split(" ")):
+        raise ValueError("the signature does not match")
+    return json.loads(body)
+```
+
+In FastAPI: `verify(request.headers, await request.body(), secret)`.
+
+<!-- receiver: typescript -->
+```ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+const TOLERANCE_SECONDS = 5 * 60;
+
+/** The event a request carries; throws when it was not signed with `secret`, or too long ago. */
+export function verify(
+  headers: Record<string, string | string[] | undefined>,
+  body: string | Buffer,
+  secret: string,
+  now: number = Date.now() / 1000,
+): unknown {
+  const header = (name: string) => {
+    const value = headers[name];
+    return typeof value === "string" ? value : "";
+  };
+  const id = header("webhook-id");
+  const timestamp = header("webhook-timestamp");
+  const signatures = header("webhook-signature");
+  if (!id || !signatures || !/^\d+$/.test(timestamp)) throw new Error("not a signed request");
+  if (Math.abs(now - Number(timestamp)) > TOLERANCE_SECONDS) {
+    throw new Error("signed too long ago, or in the future");
+  }
+  const key = Buffer.from(secret.replace(/^whsec_/, ""), "base64");
+  const signature = createHmac("sha256", key).update(`${id}.${timestamp}.`).update(body).digest("base64");
+  const expected = Buffer.from(`v1,${signature}`);
+  const matches = signatures.split(" ").some((given) => {
+    const actual = Buffer.from(given);
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  });
+  if (!matches) throw new Error("the signature does not match");
+  return JSON.parse(body.toString());
+}
+```
+
+In a Next.js route handler: `verify(Object.fromEntries(request.headers), await request.text(), secret)`. In Express, take the body with `express.raw({ type: "application/json" })`.
+
+### Offer an event from a module
+
+A module says what a customer may subscribe to in its contribution. The `projects` module offers `project.created` like this (`app/modules/projects/module.py`):
+
+```python
+public_events=[PublicEvent("project.created", "A project was created.", ProjectCreated, data=("project_id",))],
+```
+
+To add one of your own:
+
+1. **Have a domain event**, recorded in the transaction that does the work, with the owner's ids on it. The projects use case records `ProjectCreated` this way (`domain.py`, `service.py`):
+
+   ```python
+   @dataclass(frozen=True, slots=True, kw_only=True)
+   class ProjectCreated(DomainEvent):
+       event_type: ClassVar[str] = "projects.created"
+       project_id: UUID
+       user_id: UUID
+       org_id: UUID | None
+       context: ContextKind
+
+   t.record(ProjectCreated(project_id=project.id, user_id=ctx.user_id, org_id=ctx.org_id, context=ctx.kind))
+   ```
+
+2. **Let a request record it.** An event type that a request writes needs a policy on `app.outbox` in your module's migration ([who may record what](../architecture.md#domain-events-and-the-outbox)). A module made by `pnpm new:module` has one for `<name>.created`. `pnpm check:setup` names a missing one.
+3. **Offer it** in `module.py`, in the `Contribution`: `PublicEvent(name, description, event class, data=...)`. The name is lower-case words joined by dots (at most 60 characters) and unique; the description one line, which the page shows; `data` the fields of the event to send, under the same names, with UUIDs and times as text. If the event names the user or the organization in other fields than `user_id` and `org_id`, pass `owner=OwnerFields(user=..., org=...)`. An event with an organization goes to that organization's endpoints, any other to its user's.
+4. **Build order:** the module is built before `outgoing_webhooks` in `app/bootstrap.py`. Modules made by `pnpm new:module` are.
+
+A mistake stops startup and says which event, so nothing half-declared reaches a customer. Test it as a generated module's test does (`test_a_webhook_endpoint_receives_the_created_event`): register an endpoint, do the thing, and read the delivery.
+
+An endpoint that subscribes to an event no module offers any more keeps it, so that it can still be changed; nothing sends it.
+
+### In the UI
+
+`WebhooksPanel` from `@/features/outgoing-webhooks` is the whole page: it mounts anew when the user or the organization changes. To build your own, call `api.listWebhookEndpoints(orgId)`, `createWebhookEndpoint`, `setWebhookEndpoint`, `deleteWebhookEndpoint`, `openWebhookSecret`, `startWebhookSecretRotation`, `createWebhookTest`, `listWebhookDeliveries` and `startWebhookRedelivery` from `useApi()`, and take what may be done from `can`, never from a role.
+
+## Take it elsewhere
+
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show outgoing-webhooks --summary` lists every file and every line of the shared ones. In any other codebase, copy these, with their tests (`apps/api/tests/unit/test_outgoing_webhooks_*.py`, `unit/test_public_events.py`, `apps/api/tests/integration/test_outgoing_webhooks*.py`, the panel's `.test.tsx`), and these files of the core with theirs: `app/kernel/infrastructure/public_http.py` (needs `httpcore`; `unit/test_public_http.py`, `unit/test_public_http_send.py`, `tests/public_web.py`), `app/kernel/web_address.py` (needs `idna`) and `app/kernel/text.py`.
+
+| File under `apps/api/app/` | Needs | In its place |
+|---|---|---|
+| `modules/outgoing_webhooks/domain.py` | The standard library; `Permission`, an error class, `DomainEvent`, `web_address` | Your own error and event base; delete the permission if you have none |
+| `modules/outgoing_webhooks/service.py`, `ports.py` | A transaction that runs as the tenant and one as the system, a transactional outbox with retries, `authorize()`, an audit log, a clock | Any queue that records a job in the same transaction and retries it; the handlers must be safe to run twice |
+| `modules/outgoing_webhooks/adapters.py` | `psycopg`; `PublicHttp`; the row-level security context | Your database layer. Keep the tenant filter in every request's statement |
+| `modules/outgoing_webhooks/routes.py` | FastAPI; authentication, permission, write limit, idempotency keys | Your own |
+| `modules/outgoing_webhooks/settings.py`, `module.py` | `CoreSettings`, `Mode`, `Kernel`, `Contribution` | Your configuration and wiring |
+| `modules/outgoing_webhooks/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
+| `kernel/public_events.py` | `DomainEvent`, `one_line` | Keep it, or list your events in one place with the same fields |
+| `supabase/migrations/20261222000600_outgoing_webhooks.sql` | PostgreSQL with the `app` schema, its roles and `app.ctx_user_id()`/`app.ctx_org_id()` | Your own tables. Keep `FORCE ROW LEVEL SECURITY` and the narrow grants |
+
+The web part is under `apps/web/src/`: `features/outgoing-webhooks/` (React; `useApi`, `useResource`, `useAction`, `TenantScope`, `PanelBoundary`, the state views and the shared classes `card`, `button`, `button-row`, `notice`), `app/webhooks/page.tsx`, the nine client methods in `lib/api/client.ts`, and the `Webhooks` line of `ui/tools-menu.tsx`.
+
+## How it works
+
+1. A use case records its domain event in its own transaction, as for any outbox event. The row exists if and only if the work committed.
+2. `outgoing_webhooks.fan_out` handles each offered event class. For each endpoint of the owner that is on and subscribes, it files one delivery, with the body as it will be sent, and records one `outgoing_webhooks.delivery_due` event. The same event handled twice files nothing more (a unique key on endpoint, source event and name).
+3. `outgoing_webhooks.deliver` handles each of those on its own, so each endpoint has its own retries. It signs the stored body with the current secret, and with the one before it during a rotation, and calls `PublicHttp.send`: `https` on port 443, a public address resolved and checked at this attempt and connected to by its number, the certificate checked against the name, no redirect, no proxy, no cookie, 10 seconds for everything, and only the status of the answer read.
+4. A `2xx` marks it delivered. `410` turns the endpoint off at once. Anything else is a failed attempt: the handler raises `RetryLaterError`, and the outbox tries again after 30 s, 1, 2, 4, 8, 16, 32 minutes and then hourly, 10 attempts in all (`OUTBOX_MAX_ATTEMPTS`), about three hours when the job runs often.
+5. An endpoint is turned off once 20 deliveries in a row have failed for good, over at least a day. A success, a new address or turning it on again starts the count anew. A test or a redelivery that fails does not count.
+
+The secret of an endpoint is `whsec_` and the base64 of HMAC-SHA256(key, a label, the endpoint's id, its version). Nothing of it is stored, so a copy of the database signs nothing. **Changing `OUTGOING_WEBHOOKS_SIGNING_KEY` changes every secret at once**: every receiver then needs its new one, and there is no overlap. Rotate one endpoint's secret to have an overlap.
+
+## Edge cases handled
+
+Tests are under `apps/api/tests/`; without a file they are in `integration/test_outgoing_webhooks.py`. Those marked "panel" are in `apps/web/src/features/outgoing-webhooks/webhooks-panel.test.tsx`.
+
+| Case | What happens | Test |
+|---|---|---|
+| A private, loopback, link-local or local address; another port; a user name in it; `http` | Refused when saved | `test_an_address_must_be_https_and_public` |
+| A name that starts to resolve to a private address | Checked at every attempt: nothing is sent | `test_a_name_that_starts_to_lead_to_a_private_address_is_sent_nothing` |
+| An endpoint that hangs, or drips | Cut at 10 seconds, shown as `timeout` | `unit/test_public_http_send.py`: `test_an_endpoint_that_hangs_is_cut_by_the_deadline`; `unit/test_outgoing_webhooks_sender.py`: `test_an_endpoint_that_hangs_is_a_timeout` |
+| A redirect | Not followed; a failure | `test_a_redirect_is_not_followed_and_counts_as_a_failure` |
+| `410 Gone` | Turned off at once, and says why | `test_an_endpoint_that_answers_410_is_turned_off_at_once` |
+| An answer of 50 MB | Never read: only the status | `unit/test_public_http_send.py`: `test_the_body_of_the_answer_is_not_read` |
+| What an internal address holds | Nothing of it comes back: one word for unresolved, private and refused | `unit/test_outgoing_webhooks_sender.py`: `test_a_private_address_and_a_refused_connection_read_the_same` |
+| One endpoint fails, another does not | Each has its own delivery and retries | `test_one_endpoint_that_fails_holds_back_no_other` |
+| A failed attempt | The same `webhook-id` and body, a new timestamp and signature | `test_a_failed_attempt_is_retried_with_the_same_id_and_a_new_timestamp` |
+| An event handled twice | One delivery | `test_an_event_handled_twice_makes_one_delivery`; `integration/test_outgoing_webhooks_rls.py`: `test_one_outbox_event_makes_one_delivery_of_a_name_for_an_endpoint` |
+| An endpoint deleted while a delivery waits | Nothing is sent, and no event fails | `test_an_endpoint_deleted_while_a_delivery_waits_is_sent_nothing` |
+| Turned off while one waits, or before the event | What waits ends as `endpoint_off`; none is made for a later event. The same when the mode becomes `disabled` | `test_a_delivery_waiting_when_its_endpoint_is_turned_off_is_not_sent`, `test_an_endpoint_that_is_off_gets_nothing`, `test_a_delivery_waiting_when_sending_is_turned_off_ends` |
+| Sent again while retries wait | The earlier round does nothing more | `test_a_redelivery_ends_the_round_of_retries_before_it` |
+| Keeps failing | Turned off after 20 in a row over at least a day, not before | `test_an_endpoint_that_keeps_failing_for_a_day_is_turned_off`, `test_many_failures_within_one_day_leave_the_endpoint_on`, `test_a_success_and_turning_on_again_start_the_run_anew` |
+| A changed signing key | Every secret is new | `test_a_changed_signing_key_changes_every_secret` |
+| Two people rotating at once | The second is told, and ends no secret | `test_two_who_rotate_at_once_end_one_secret_not_two`; panel: "is not rotated twice by two people: the second is told, and sees what is there now" |
+| After a rotation | Both secrets sign for 24 hours | `test_a_rotation_signs_with_both_secrets_for_a_day` |
+| The secret | Never stored, never cached, shown only when asked, hidden when the page is left, audited | `test_the_secret_is_not_stored_and_is_not_cached`; panel: "is hidden when the page is left" |
+| Another tenant's endpoint or delivery | `404` to a request, nothing to its events | `test_no_tenant_reaches_anothers_endpoint`, `test_only_the_owners_endpoints_receive_its_events`; `integration/test_outgoing_webhooks_rls.py` |
+| A member who is not an administrator | `403`; the page says who manages webhooks | `test_only_an_administrator_manages_an_organizations_endpoints`; panel: "is only for administrators of an organization, and says so" |
+| Too many endpoints | `409` at 10, each owner counted alone | `test_endpoints_per_owner_are_bounded` |
+| Add pressed twice | One endpoint | `test_a_create_sent_twice_with_one_key_makes_one_endpoint` |
+| A deleted user | Their own endpoints go; an organization's stay | `test_a_deleted_users_own_endpoints_go_and_an_organizations_stay` |
+| The address or the body in a log line | Never | `test_log_lines_hold_no_address_and_no_body` |
+| A broken event offer | Startup stops | `unit/test_public_events.py`: `test_a_broken_offer_is_refused`, `test_two_offers_cannot_share_a_name` |
+| The signature | The specification project's test vector | `unit/test_outgoing_webhooks_domain.py`: `test_the_specifications_test_vector`; `unit/test_outgoing_webhooks_guide.py` |
+
+**Order is not promised**: a retried event can arrive after a later one.
+
+## Extend it
+
+- **More events:** see [Offer an event](#offer-an-event-from-a-module).
+- **Other limits:** `MAX_ENDPOINTS`, `DELIVERY_TIMEOUT_SECONDS`, `DELIVERY_RETENTION`, `ROTATION_OVERLAP` and the turn-off numbers are constants in `domain.py`; the attempts are `OUTBOX_MAX_ATTEMPTS`, which all events share.
+- **Telling the owner an endpoint was turned off** (an email, a notice): handle it where `_judge` calls `turn_off` in `service.py`, or record an event there.
+- **Custom headers or payload versions:** add them in `_attempt`; keep the three headers of the specification, or receivers' libraries stop working.
+
+## Limits and cost
+
+No account and no fee. Each attempt holds one outbox pass for at most 10 seconds, so a slow endpoint delays the events behind it in that pass by that much and no more. 10 endpoints per user or organization; 10 attempts per delivery; 30 days of deliveries. Writes (adding, changing, testing, sending again) share the user's limit of writes per minute. There is no limit of its own on events per minute: an application that makes events fast sends as fast as the outbox drains.
+
+## What it does not do
+
+It does not keep order, sign with an asymmetric key (`v1a`), let customers set headers or filter by fields, or batch events. It sends to port 443 only. It has no history of an endpoint's answers beyond the status, and no alert when an endpoint is turned off: the page shows it. An attempt whose process is stopped at its last try can leave a delivery shown as `pending` until it is pruned. See [limitations](../limitations.md).
+
+## Evidence
+
+`mocked` and `local`: the delivery against real HTTPS servers on the loopback address, with a certificate authority made for the run; the rules, the tables and their row-level security against local PostgreSQL; the receivers of this page against the signer; the page with its test tools and axe. **No request has gone to anybody's endpoint** (`NOT RUN`), and no receiver library of the specification has been run against it (`NOT RUN`); what is taken from the specification (read on 2026-12-22) is in `domain.py` and [limitations](../limitations.md).
+
+```bash
+cd apps/api && uv run pytest --require-db -q tests/unit/test_outgoing_webhooks_domain.py \
+  tests/unit/test_outgoing_webhooks_settings.py tests/unit/test_outgoing_webhooks_sender.py \
+  tests/unit/test_outgoing_webhooks_guide.py tests/unit/test_public_events.py tests/unit/test_public_http_send.py \
+  tests/integration/test_outgoing_webhooks.py tests/integration/test_outgoing_webhooks_rls.py
+cd ../.. && pnpm --filter web exec vitest run src/features/outgoing-webhooks
+```

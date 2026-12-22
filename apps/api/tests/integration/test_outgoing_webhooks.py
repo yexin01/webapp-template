@@ -398,6 +398,25 @@ def test_an_endpoint_that_is_off_gets_nothing(harness: Harness, receiver: Receiv
     assert (receiver.requests, deliveries(harness, alice, endpoint)) == ([], [])
 
 
+def test_a_delivery_waiting_when_its_endpoint_is_turned_off_is_not_sent(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    receiver.statuses = [500]
+    make_project(harness, alice)
+
+    off = {"url": receiver.url, "events": [CREATED], "enabled": False}
+    assert harness.client.post(f"{PERSONAL}/{endpoint}", json=off, headers=alice).status_code == 200
+    drain(harness)
+
+    [ended] = deliveries(harness, alice, endpoint)
+    assert (ended["status"], ended["failure"], ended["attempts"], len(receiver.requests)) == (
+        "failed",
+        "endpoint_off",
+        1,
+        1,
+    )
+
+
 def test_an_event_handled_twice_makes_one_delivery(harness: Harness, receiver: Receiver) -> None:
     alice, _ = world(harness)
     endpoint = register(harness, alice, receiver.url)["id"]
