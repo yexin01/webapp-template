@@ -49,6 +49,7 @@ from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.billing.module import describe as describe_billing  # pack:stripe
 from app.modules.diagnostics.service import run_probe
 from app.modules.email.module import describe as describe_email  # pack:resend
+from app.modules.files.module import describe as describe_files  # pack:files
 from app.modules.identity.module import clerk_not_configured
 from app.modules.identity.module import describe as describe_identity
 from app.modules.llm.module import describe as describe_llm  # pack:llm
@@ -131,6 +132,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_billing(settings),  # pack:stripe
         describe_email(settings),  # pack:resend
         describe_llm(settings),  # pack:llm
+        describe_files(settings),  # pack:files
         describe_websearch(settings),  # pack:websearch
         describe_scrape(settings),  # pack:scrape
         describe_analytics(settings),  # pack:posthog
@@ -150,6 +152,8 @@ def check_config(env_file: str | None, out: TextIO | None = None, err: TextIO | 
     for info in _infos(settings):
         note = f" - {info.details[0]}" if info.key is IntegrationKey.IDENTITY else ""
         print(f"{info.name:<14} {info.mode.value}{note}", file=out)
+    # Outgoing webhooks call no provider of yours, so they have a mode and no check.  # pack:outgoing-webhooks
+    print(f"{'Webhooks':<14} {settings.outgoing_webhooks_mode.value}", file=out)  # pack:outgoing-webhooks
     if clerk_not_configured(settings):
         print(
             "Note: the Clerk keys are the placeholders from .env.example: sign-in is unavailable, and `pnpm dev` "

@@ -25,18 +25,17 @@ from typing import Annotated, Any
 from fastapi import Depends, Request
 from starlette.concurrency import run_in_threadpool
 
-from app.kernel.application.rate_limit import RateLimiter
+from app.kernel.application.rate_limit import RateLimiter, hit_write_limit
 from app.kernel.tenancy import VerifiedIdentity
 
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-WINDOW_SECONDS = 60
 
 
 def limit_writes(authenticate: Callable[..., VerifiedIdentity], limiter: RateLimiter, per_minute: int) -> Any:
     async def count_write(request: Request, identity: Annotated[VerifiedIdentity, Depends(authenticate)]) -> None:
         # A read costs no thread hop: only a write waits for the counter.
         if request.method in WRITE_METHODS:
-            await run_in_threadpool(limiter.hit, f"writes:user:{identity.external_user_id}", per_minute, WINDOW_SECONDS)
+            await run_in_threadpool(hit_write_limit, limiter, identity.external_user_id, per_minute)
 
     return Depends(count_write)
 
