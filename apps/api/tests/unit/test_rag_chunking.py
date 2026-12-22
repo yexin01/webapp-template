@@ -181,14 +181,12 @@ _WORST = [
 @pytest.mark.parametrize("seed", range(40))
 def test_no_passage_is_ever_longer_than_it_may_be(seed: int) -> None:
     """A property of every text: random mixes of the worst pieces, runs of them short and long."""
-    chance = random.Random(seed)  # noqa: S311 - test data, not a secret
+    chance = random.Random(seed)
     pieces = chance.sample(_WORST, chance.randint(2, 6))
     parts = [
         (
             chance.choice(["", "Page 1", "Page 2"]),
-            "".join(
-                chance.choice(pieces) * chance.choice([1, 2, 7, 300, 2_500]) for _ in range(chance.randint(1, 30))
-            ),
+            "".join(chance.choice(pieces) * chance.choice([1, 2, 7, 300, 2_500]) for _ in range(chance.randint(1, 30))),
         )
         for _ in range(chance.randint(1, 4))
     ]
@@ -205,8 +203,20 @@ def test_no_passage_is_ever_longer_than_it_may_be(seed: int) -> None:
 @pytest.mark.parametrize(
     "piece",
     [".", " ", "\n", "a", "\u0301", "。", "# ", "a\n\n\n\n", ". ", "…", "`", "[1 "],
-    ids=["dots", "spaces", "newlines", "letters", "marks", "stops", "headings", "blank-lines", "sentences",
-         "ellipses", "ticks", "brackets"],
+    ids=[
+        "dots",
+        "spaces",
+        "newlines",
+        "letters",
+        "marks",
+        "stops",
+        "headings",
+        "blank-lines",
+        "sentences",
+        "ellipses",
+        "ticks",
+        "brackets",
+    ],
 )
 def test_cutting_a_megabyte_takes_no_longer_than_its_length(piece: str) -> None:
     """A document's text is from outside: nothing in cutting it may grow faster than it (a quadratic step over a

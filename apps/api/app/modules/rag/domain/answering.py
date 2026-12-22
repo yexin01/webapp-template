@@ -31,11 +31,12 @@ brackets, like [1]. Cite only passages you were given.
 - Answer in the language of the question, and briefly."""
 
 # A citation: [1], [1, 2], [2-4]. Four digits and more are a year or a number, not a passage.
-_CITATION = re.compile(r"\[\s*(\d{1,3}(?:\s*[-–,;]\s*\d{1,3})*)\s*\]")
+_CITATION = re.compile(r"\[\s*(\d{1,3}(?:\s*[-\u2013,;]\s*\d{1,3})*)\s*\]")
 # With the space before it, taken from where the run of spaces begins, so that a long run is read once.
 _SPACED_CITATION = re.compile(rf"(?<![ \t])([ \t]*){_CITATION.pattern}")
 _CODE = re.compile(r"(```.*?(?:```|\Z)|`[^`\n]*`)", re.DOTALL)
-_AFTER_REMOVAL = " \t\n.,;:!?)。，；：！？"
+# The last six are the Chinese and Japanese full stop, comma, semicolon, colon, exclamation and question mark.
+_AFTER_REMOVAL = " \t\n.,;:!?)\u3002\uff0c\uff1b\uff1a\uff01\uff1f"
 
 
 def answer_instructions(boundary: str) -> str:
@@ -91,7 +92,7 @@ def _numbers(written: str, count: int) -> list[int]:
     """The passages a citation names, in the order written, each once; ranges are expanded."""
     numbers: dict[int, None] = {}
     for item in re.split(r"[,;]", "".join(written.split())):
-        ends = [int(end) for end in re.split(r"[-–]", item)]
+        ends = [int(end) for end in re.split(r"[-\u2013]", item)]
         if len(ends) == 2 and ends[0] <= ends[1]:
             numbers.update(dict.fromkeys(range(max(ends[0], 1), min(ends[1], count) + 1)))
         else:

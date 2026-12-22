@@ -273,7 +273,8 @@ def test_no_log_line_holds_the_words_of_a_document_or_a_query(
     assert document(h, "user_alice", document_id)["status"] == "ready"
     said = caplog.text.lower()
     assert "outbox_handler_retry" in said
-    assert "zeppelin" not in said and "flies at dawn" not in said
+    assert "zeppelin" not in said
+    assert "flies at dawn" not in said
 
 
 # -- Another embedding model, and documents nothing moves -----------------------------------------------------------

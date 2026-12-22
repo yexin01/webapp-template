@@ -260,7 +260,8 @@ def test_a_text_that_is_one_huge_paragraph_is_cut_and_searched(harness: Harness)
 
     ready = document(harness, "user_alice", document_id)
 
-    assert ready["status"] == "ready" and ready["passage_count"] > 30
+    assert ready["status"] == "ready"
+    assert ready["passage_count"] > 30
     assert all(len(stored) <= 2_000 for _, stored, _ in passages(harness, document_id))
     assert any("word11999" in found_text for found_text in found(harness, "user_alice", "word11999"))
 
@@ -277,7 +278,8 @@ def test_a_text_without_spaces_between_words_is_cut_and_found(harness: Harness, 
 
     ready = document(harness, "user_alice", document_id)
 
-    assert ready["status"] == "ready" and ready["passage_count"] >= 3
+    assert ready["status"] == "ready"
+    assert ready["passage_count"] >= 3
     assert all(len(stored) <= 2_000 for _, stored, _ in passages(harness, document_id))
     assert found(harness, "user_alice", sentence)
 
@@ -317,13 +319,11 @@ def test_one_users_documents_reach_no_one_else(harness: Harness) -> None:
     assert "4481" not in r.text
 
 
-def test_an_organizations_documents_and_ones_own_are_apart(
-    harness: Harness, people: dict[str, dict[str, str]]
-) -> None:
+def test_an_organizations_documents_and_ones_own_are_apart(harness: Harness, people: dict[str, dict[str, str]]) -> None:
     own = added(add_text(harness, "user_alice", "Own", "My private budget is 90."))
     org = added(add_text(harness, "user_bob", "Ours", "The team budget is 500.", org=ACME))
 
-    assert [p for p in found(harness, "user_alice", "budget")] == ["My private budget is 90."]
+    assert found(harness, "user_alice", "budget") == ["My private budget is 90."]
     assert found(harness, "user_bob", "budget", org=ACME) == ["The team budget is 500."]
     assert found(harness, "user_alice", "budget", org=ACME) == ["The team budget is 500."]
     for name, headers in people.items():

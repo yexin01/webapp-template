@@ -227,7 +227,13 @@ class KnowledgeService:
                 outcome = "succeeded" if allowed else "denied"
                 t.audit(
                     AuditEntry(
-                        ctx.user_id, ctx.org_id, KNOWLEDGE_DELETE.name, "document", str(document_id), outcome, request_id
+                        ctx.user_id,
+                        ctx.org_id,
+                        KNOWLEDGE_DELETE.name,
+                        "document",
+                        str(document_id),
+                        outcome,
+                        request_id,
                     )
                 )
         if not allowed:  # after the block, so that the audit entry commits

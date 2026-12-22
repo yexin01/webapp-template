@@ -48,7 +48,7 @@ def test_what_both_lists_found_comes_first() -> None:
 def test_a_candidate_the_words_found_says_so_and_keeps_its_similarity() -> None:
     only_meaning, both = candidate(position=1, similarity=0.4), candidate(position=5, similarity=0.9)
     by_words = [candidate(position=5, similarity=0.9)]
-    scored = dict((c.position, c) for c, _ in fused([only_meaning, both], by_words))
+    scored = {c.position: c for c, _ in fused([only_meaning, both], by_words)}
     assert not scored[1].lexical
     assert scored[5].lexical
     assert scored[5].similarity == 0.9

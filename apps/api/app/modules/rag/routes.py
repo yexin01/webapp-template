@@ -281,9 +281,7 @@ def build_router(
         responses={**PAGE_ERRORS, **NOT_A_MEMBER},
         dependencies=[requires(KNOWLEDGE_READ)],
     )
-    def list_org_documents(
-        ctx: Organization, limit: Limit = DEFAULT_PAGE_SIZE, cursor: Cursor = None
-    ) -> DocumentPage:
+    def list_org_documents(ctx: Organization, limit: Limit = DEFAULT_PAGE_SIZE, cursor: Cursor = None) -> DocumentPage:
         """List the documents of the organization's knowledge base, newest first, one page at a time."""
         return page(ctx, limit, cursor)
 

@@ -178,7 +178,11 @@ class Ingestion:
             for document_id in stale:
                 with self._tx.as_system() as t:  # one document a transaction: it can hold thousands of passages
                     found = t.repo.load(document_id)
-                    if found is None or found[0].status is not DocumentStatus.READY or found[0].embedding_model == model:
+                    if (
+                        found is None
+                        or found[0].status is not DocumentStatus.READY
+                        or found[0].embedding_model == model
+                    ):
                         continue
                     t.record(PassagesStored(document_id=document_id, step=t.repo.restart_vectors(document_id, model)))
                     counts["reindexed"] += 1

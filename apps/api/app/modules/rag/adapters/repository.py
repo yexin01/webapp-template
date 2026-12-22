@@ -252,9 +252,7 @@ class PgKnowledgeRepository:
         )
         return [_document(row) for row in rows]
 
-    def store_passages(
-        self, document_id: UUID, chunks: Sequence[Chunk], *, content_hash: bytes, model: str
-    ) -> bool:
+    def store_passages(self, document_id: UUID, chunks: Sequence[Chunk], *, content_hash: bytes, model: str) -> bool:
         try:
             with self._conn.transaction():  # a savepoint: a duplicate leaves the transaction usable
                 self._conn.execute(
