@@ -300,11 +300,66 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `modules/llm/settings.py` | `CoreSettings`, `AppEnv`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key or a model in `sandbox` or `live` |
-| `modules/llm/module.py` | `Kernel`, `Contribution`, `pick`, `Job` | `model = AnthropicChatModel(api_key=…, model=…, timeout_seconds=…, max_retries=…)`, `meter = UsageMeter(PgUsageRepository(pool), clock, per_user_per_day=…, global_per_day=…)`, `LanguageModelService(model, usage=meter, limiter=limiter, requests_per_user_per_minute=…)`, `EmbeddingService(…)` the same way; close each adapter at shutdown |
-| `modules/llm/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Two routers over `meter.report(ctx)` and `check.run()`, with your authentication giving a `TenantContext` and your operator check |
+| `modules/llm/module.py` | `Kernel`, `Contribution`, `pick`, `Job` | The block under this table. Call its `close` at shutdown, and `meter.prune(60)` once a day |
+| `modules/llm/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | A `GET` over `meter.today(ctx)`, the signed-in user's own counts. A check of the provider is optional: `LLMService(provider, rate_limiter, analytics, transactions=…, checks_per_user_per_minute=…, checks_global_per_day=…)` with the block's `chat` as `provider`, then `check_as_operator(ctx, request_id)`, for your operators alone (it audits with `transactions.as_tenant(ctx)`) |
 | The limiter the services ask | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, or a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` |
-| The transactions the usage counts use | `adapters/usage.py` asks a psycopg pool | A pool of connections with your roles, on a database that has the migration below |
+| The transactions the usage counts use | `adapters/usage.py` is a repository over one psycopg connection | `as_system()` and `as_tenant(ctx)`, each opening a transaction and giving an object whose `.repo` is `PgUsageRepository(conn)`. `as_system` runs as `app_worker`; `as_tenant` as `app_api` with the setting `app.user_id` set to the user's ID, so that row-level security applies |
 | `supabase/migrations/20261222000100_llm_usage.sql` | `app.users`, `app.organizations`, `app.ctx_user_id()`, the roles `app_api` and `app_worker` | Your own tables of users and organizations under those names, or the same tables written against yours. Apply it before the code that uses it: without it every call fails, because the budget cannot be read |
+
+`module.py` without the template. Every argument below is a bound on what a call may cost:
+
+```python wiring
+from app.modules.llm.adapters import AnthropicProvider, OpenAIEmbeddings
+from app.modules.llm.api import EmbeddingService, LanguageModelService
+from app.modules.llm.service.limits import Places
+from app.modules.llm.service.usage import UsageMeter
+
+
+def build_llm(
+    transactions,  # the last row but one of the table
+    clock,  # an object with now()
+    rate_limiter,  # the row above it
+    *,
+    api_key,
+    model,
+    embedding_key,  # the embeddings provider's own key: never give the chat key to another one
+    embedding_model,
+    base_url=None,
+    embedding_base_url=None,
+):
+    meter = UsageMeter(transactions, clock, tokens_per_user_per_day=500_000, tokens_global_per_day=5_000_000)
+    places = Places(8)  # calls in flight in one instance, answers and embeddings together
+    chat = AnthropicProvider(api_key=api_key, model=model, base_url=base_url, timeout_seconds=30)
+    vectors = OpenAIEmbeddings(
+        api_key=embedding_key, model=embedding_model, base_url=embedding_base_url, timeout_seconds=30
+    )
+    language_model = LanguageModelService(
+        chat,
+        rate_limiter=rate_limiter,
+        calls_per_user_per_minute=60,
+        places=places,
+        max_input_characters=400_000,
+        max_output_tokens=8192,
+        usage=meter,
+    )
+    embeddings = EmbeddingService(vectors, usage=meter, max_input_characters=400_000, places=places)
+
+    def close():
+        chat.close()
+        vectors.close()
+
+    return language_model, embeddings, meter, close
+```
+
+Leave an argument out and its bound is gone, without an error:
+
+- `usage=meter`: nothing is counted, and no budget of a day holds, neither a person's nor everybody's.
+- `rate_limiter=` or `calls_per_user_per_minute=`: one person calls as often as they like.
+- `places=`: any number of calls in flight, each holding a thread. Give both services the same `Places`.
+- `max_input_characters=`: any length of text is sent, and paid for.
+- `max_output_tokens=`: a call may ask for an answer as long as it likes.
+
+Without a key, for local runs, `MockChatModel()` and `MockEmbeddingModel()` of `adapters` take the places of `chat` and `vectors`.
 
 The web part, `apps/web/src/features/llm/`, uses the template's web kit: `useApi`, the state views and the generated types. Write your own panel over the two routes.
 

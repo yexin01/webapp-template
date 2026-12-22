@@ -198,7 +198,7 @@ Write or adapt these:
 |---|---|---|
 | `modules/scrape/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key where Firecrawl needs one |
 | `modules/scrape/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `http = PublicHttp(user_agent)`, `direct = DirectReader(http, Robots(http, product_token), max_bytes=…, timeout_seconds=…)` (or `FirecrawlReader(api_key=…, http=http, robots=…, timeout_seconds=…)` to read), `SiteReader(direct)` to list a site, then `ScrapeService(reader, lister, limiter, clock, pages_per_user_per_minute=…, pages_global_per_day=…, max_concurrent_pages=…)`. `MockReader(http)` is both in `mock`, `None` in `disabled`. Call `reader.close()` at shutdown |
-| `modules/scrape/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving a `TenantContext`, request models that inherit `StrictInput`, and `await OwnThreads(places).run(lambda: …)` around the call of the service |
+| `modules/scrape/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving a `TenantContext`, request models that inherit `StrictInput`, and `await OwnThreads(places).run(lambda: …)` around `service.read(ctx, url)` and `service.list_pages(ctx, url)` |
 | The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
 | `tests/architecture/test_http_clients.py` (optional) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else, which is how every request to a named address stays behind `public_http.py`. Put your source folders and your files in the lists at its top |
 | `modules/scrape/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
@@ -216,7 +216,7 @@ The web part is under `apps/web/src/`:
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `features/scrape/index.ts`, `features/scrape/scrape-panel.tsx` and its `.test.tsx` | React; `useApi`, `useAction`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `ApiError`, `ErrorState` and the generated types | Your fetch call and your form. Keep the rules: a page's text is text, and only an `http(s)` address becomes a link |
+| `features/scrape/index.ts`, `features/scrape/scrape-panel.tsx` and its `.test.tsx` | React; `useApi`, `useAction`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `ApiError`, `ErrorState` and the generated types | Your fetch call and your form. Keep the rules: a page's text is text, and only a web address (`http` or `https`) becomes a link |
 | `features/scrape/scrape.module.css` | CSS modules and the shared classes (`card`, `stack`, `inline-form`, `notice`) | Your own styles |
 | `app/scrape/page.tsx` | The Next.js App Router | A route that renders the panel |
 | `scrapePage` and `listSitePages` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `POST` to your routes |

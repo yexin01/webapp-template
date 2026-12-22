@@ -271,7 +271,7 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `modules/notifications/routes.py` (under `apps/api/app/`) | `AuthDeps`, `requires`, `errors`, `StrictInput`, the page cursors, FastAPI | Your routes over `service.list_notifications(ctx, limit, after)`, `mark_read(ctx, id)`, `mark_read_up_to(ctx, id)`, `preferences(ctx)` and `set_preference(ctx, name, enabled)`, with your authentication giving a personal `TenantContext` |
-| `modules/notifications/module.py` | `Kernel`, `Contribution`, `Job`, `AuthDeps` | `NotificationService(tx=tx, kinds=kinds, clock=clock)`, `service.prune` once a day, and `service` as the `Notifier` of `kernel/notices.py` for your other modules |
+| `modules/notifications/module.py` | `Kernel`, `Contribution`, `Job`, `AuthDeps` | `NotificationService(tx=tx, kinds=kinds, clock=clock)`, where `kinds` is a `NoticeKinds()` on which you `register` every kind that is sent (`notify` refuses one nobody declared), `service.prune` once a day, and `service` as the `Notifier` of `kernel/notices.py` for your other modules |
 | The transactions | `Transactions[NotificationRepository]` | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving an object whose `repo` is `PgNotificationRepository(conn)`: the first as the caller, under row-level security, the second as your worker |
 | `supabase/migrations/20261222000500_notifications.sql` | `app.users` (with `deleted_at`), `app.organizations`, `app.organization_memberships`, the function `app.ctx_user_id()`, the roles `app_api` and `app_worker` | Your tables under those names, or the same rules written against yours |
 

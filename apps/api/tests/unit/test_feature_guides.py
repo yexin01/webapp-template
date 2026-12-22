@@ -317,3 +317,114 @@ def test_a_web_test_brings_the_globals_it_uses(tmp_path: Path) -> None:
     assert check(tree(tmp_path, block, {"apps/web/src/a.test.ts": source}), "pack.md", {}) == [
         "apps/web/src/a.test.ts uses describe and expect without importing them from vitest"
     ]
+
+
+# -- The calls of a guide's tables ------------------------------------------------------------------------------------
+
+WIRING_CODE = """
+from dataclasses import dataclass, field
+
+class Meter:
+    def __init__(self, transactions, clock, *, per_day: int = 1) -> None: ...
+    def today(self, ctx): ...
+
+class Report:
+    def report(self, ctx): ...
+
+class Base:
+    def __init__(self, *, model: str, timeout_seconds: float, api_key=None) -> None: ...
+
+class Provider(Base):
+    pass
+
+class Compatible(Base):
+    def __init__(self, *, base_url=None, **options) -> None:
+        super().__init__(**options)
+
+class Named(Base):
+    def __init__(self, *, api_key: str, **calls) -> None:
+        super().__init__(model="its-own", api_key=api_key, **calls)
+
+@dataclass(frozen=True)
+class Limits:
+    steps: int
+    seconds: int = 1
+    tools: list = field(default_factory=list)
+
+class Service:
+    def list(self, ctx, *, after=None): ...
+"""
+
+
+def wired(tmp_path: Path, *rows: str, outside: str = "") -> list[str]:
+    """The problems of a guide whose table has ``rows``, with the pack ``pack`` and a core file that is listed."""
+    table = "| File | Give it |\n|---|---|\n" + "".join(f"| {row} | x |\n" for row in rows)
+    block = listed("files", "apps/api/app/__init__.py", "apps/api/app/core.py")
+    files = {
+        "docs/features/pack.md": f"# A pack\n\n## Take it elsewhere\n\n```take\n{block}```\n\n{table}{outside}",
+        "apps/api/app/core.py": "class Clock:\n    def now(self): ...\n",
+        "apps/api/app/other.py": "class Elsewhere: ...\n",
+        "apps/api/app/modules/__init__.py": "",
+        "apps/api/app/modules/pack/__init__.py": "",
+        "apps/api/app/modules/pack/module.py": WIRING_CODE,
+    }
+    return check(tree(tmp_path, block, {**files}, guide="unused.md"), "pack.md", {})
+
+
+def test_a_call_that_is_written_as_the_code_has_it(tmp_path: Path) -> None:
+    rows = [
+        "`meter = Meter(transactions, clock, per_day=…)`, then `meter.today(ctx)`",
+        "`Provider(model=\u2026, timeout_seconds=10.0)` or `Compatible(model=…, timeout_seconds=1.0, base_url=…)`",
+        "`Limits(steps=…, tools=[*yours])`, `Limits(…)` and `lambda: Clock().now()`",
+        "`await Service().list(ctx, after=…)`; raises `TypeError(…)` \\| `.now() -> datetime`",
+        "a `repo` with `today(ctx)` and `now()`; `Named(api_key=…, timeout_seconds=1.0)`",
+        "the function `app.ctx_user_id()` of the database, whose schema is called `app` too",
+    ]
+
+    assert wired(tmp_path, *rows) == []
+
+
+@pytest.mark.parametrize(
+    ("row", "says"),
+    [
+        ("`service.documents(ctx)`", "`service.documents(ctx)`: nothing of this pack or of a listed file is documents"),
+        (
+            "`AnthropicChatModel(model=…)`",
+            "`AnthropicChatModel(model=…)`: nothing of this pack or of a listed file is AnthropicChatModel",
+        ),
+        ("`Elsewhere()`", "`Elsewhere()`: nothing of this pack or of a listed file is Elsewhere"),
+        ("`Meter(t, c, per_user_per_day=…)`", "`Meter(t, c, per_user_per_day=…)`: Meter takes no per_user_per_day"),
+        (
+            "`Provider(model=…, timeout_seconds=1, max_retries=…)`",
+            "`Provider(model=…, timeout_seconds=1, max_retries=…)`: Provider takes no max_retries",
+        ),
+        (
+            "`Compatible(model=…, timeout_seconds=1, retries=…)`",
+            "`Compatible(model=…, timeout_seconds=1, retries=…)`: Compatible takes no retries",
+        ),
+        ("`Meter(transactions)`", "`Meter(transactions)`: Meter also needs clock"),
+        ("`Meter(t, c, 5)`", "`Meter(t, c, 5)`: Meter takes 2 arguments by position, not 3"),
+        ("`Limits(seconds=2)`", "`Limits(seconds=2)`: Limits also needs steps"),
+        (
+            "`Named(api_key=1, timeout_seconds=1, model=2)`",
+            "`Named(api_key=1, timeout_seconds=1, model=2)`: Named takes no model",
+        ),
+        ("`documents(ctx)`", "`documents(ctx)`: nothing of this pack or of a listed file is documents"),
+    ],
+)
+def test_a_call_that_the_code_does_not_have(tmp_path: Path, row: str, says: str) -> None:
+    assert wired(tmp_path, row) == [says]
+
+
+def test_a_method_is_of_the_class_its_name_was_made_of(tmp_path: Path) -> None:
+    """``report`` is a method of another class: the row that made a ``Meter`` cannot call it on that."""
+    row = "`meter = Meter(t, c)`, then `meter.report(ctx)`"
+
+    assert wired(tmp_path, row) == ["`meter.report(ctx)`: Meter takes no call report"]
+
+
+def test_only_what_is_to_be_written_is_read(tmp_path: Path) -> None:
+    """A call in another section, or in a fenced block, is not the table's."""
+    outside = "\n```python\nnothing_at_all()\n```\n\n## In the UI\n\n`api.nothing()`\n"
+
+    assert wired(tmp_path, "`Clock().now()`", outside=outside) == []
