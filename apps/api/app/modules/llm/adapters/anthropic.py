@@ -1,0 +1,236 @@
+"""Anthropic's Messages API (LLM-16). Its wire format and errors stay here (ARCH-04).
+
+From Anthropic's API reference (read 2026-12-22; not exercised against an account here): ``POST /v1/messages`` with
+``x-api-key`` and ``anthropic-version: 2023-06-01``; ``max_tokens`` is required; tool results are
+``tool_result`` blocks of the next user message, all of them in one message, before any text; structured output is
+``output_config.format`` and takes a subset of JSON Schema; recent models refuse a forced ``tool_choice`` and some
+refuse ``temperature``; ``input_tokens`` leaves out what was read from or written to the cache; a ``thinking`` block
+is sent back as it came, signature included, while a tool loop goes on; ``529`` means overloaded; a user-set spend
+limit is a ``400`` whose message says the usage limit was reached, a plan's is ``429`` with an ``error_code``.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Sequence
+from typing import Any
+
+from app.modules.llm.adapters.http import (
+    BrokenAnswerError,
+    Call,
+    HttpChatModel,
+    ProviderError,
+    ReportedError,
+    ServerSentEvent,
+    Verdict,
+    event_data,
+    joined,
+    provider_error,
+)
+from app.modules.llm.adapters.translate import (
+    CALL_A_TOOL,
+    Text,
+    anthropic_schema,
+    as_dict,
+    as_list,
+    as_str,
+    json_words,
+    tokens,
+    tool_arguments,
+    whole_characters,
+)
+from app.modules.llm.domain import (
+    ChatEvent,
+    ChatRequest,
+    ChatResult,
+    Completed,
+    Message,
+    StopReason,
+    TextDelta,
+    TextPart,
+    ToolCall,
+    ToolChoice,
+    ToolResult,
+    Usage,
+)
+
+# Only for a request that names no limit, which the service never sends: the API requires one.
+_DEFAULT_MAX_TOKENS = 8_192
+_CHOICES = {ToolChoice.AUTO: "auto", ToolChoice.NONE: "none", ToolChoice.REQUIRED: "any"}
+_STOPS = {
+    "end_turn": StopReason.END,
+    "stop_sequence": StopReason.END,
+    "tool_use": StopReason.TOOL_USE,
+    "max_tokens": StopReason.MAX_TOKENS,
+    "model_context_window_exceeded": StopReason.MAX_TOKENS,
+    "refusal": StopReason.REFUSAL,
+}
+# The structured output could not be enforced: the reference says to discard the answer and run none of its tools.
+_DISCARD = "schema_enforcement_failed"
+_SPEND_CODES = ("enforced_spend_limit_reached", "contract_spend_limit_reached")
+_SPEND_MESSAGE = ("You have reached your specified API usage limits", "You have reached your specified workspace API")
+
+
+class AnthropicProvider(HttpChatModel):
+    name = "anthropic"
+    request_id_header = "request-id"
+    default_base_url = "https://api.anthropic.com"
+
+    def headers(self, api_key: str) -> dict[str, str]:
+        return {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+
+    def _path(self) -> str:
+        return f"/v1/models/{self._model}"
+
+    def _call(self, request: ChatRequest, *, stream: bool, without: frozenset[str]) -> Call:
+        carries: set[str] = set()
+        words: list[str] = []
+        body: dict[str, Any] = {
+            "model": self._model,
+            "max_tokens": request.max_output_tokens or _DEFAULT_MAX_TOKENS,
+            "messages": self._messages(request.messages),
+        }
+        if request.output_schema is not None:
+            schema = None if "schema" in without else anthropic_schema(request.output_schema)
+            if schema is None:
+                words.append(json_words(request.output_schema))
+            else:
+                body["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
+                carries.add("schema")
+        if request.tools:
+            body["tools"] = [
+                {"name": t.name, "description": t.description, "input_schema": dict(t.input_schema)}
+                for t in request.tools
+            ]
+            choice = request.tool_choice
+            if choice is ToolChoice.REQUIRED and "tool_choice" in without:
+                choice = ToolChoice.AUTO
+                words.append(CALL_A_TOOL)
+            elif choice is ToolChoice.REQUIRED:
+                carries.add("tool_choice")
+            body["tool_choice"] = {"type": _CHOICES[choice]}
+        if system := joined(request.system, *words):
+            body["system"] = system
+        if request.temperature is not None and "temperature" not in without:
+            body["temperature"] = request.temperature
+            carries.add("temperature")
+        if stream:
+            body["stream"] = True
+        return Call("/v1/messages", body, frozenset(carries))
+
+    def _messages(self, messages: Sequence[Message]) -> list[dict[str, Any]]:
+        turns: list[dict[str, Any]] = []
+        for message in messages:
+            own = self._own_content(message)
+            blocks = list(own) if own is not None else _blocks(message)
+            if not blocks:
+                continue  # an empty answer: the API refuses a message without content
+            if turns and turns[-1]["role"] == message.role.value:
+                turns[-1]["content"] += blocks
+            else:
+                turns.append({"role": message.role.value, "content": blocks})
+        return turns
+
+    def _answer(self, data: dict[str, Any]) -> ChatResult:
+        if data.get("type") == "error":
+            raise ReportedError(provider_error(None, data))
+        blocks = as_list(data.get("content"))
+        stop = as_str(data.get("stop_reason"))
+        if not stop:
+            raise BrokenAnswerError("no_stop_reason")
+        return self._built(blocks, stop, as_dict(data.get("usage")), {})
+
+    def _built(self, blocks: list[Any], stop: str, usage: dict[str, Any], streamed: dict[int, str]) -> ChatResult:
+        """The answer of the content ``blocks``; ``streamed`` holds, by block, the arguments that arrived in pieces."""
+        cut = _STOPS.get(stop) is StopReason.MAX_TOKENS
+        text: list[str] = []
+        calls: list[ToolCall] = []
+        for index, block in enumerate(map(as_dict, blocks)):
+            if block.get("type") == "text":
+                text.append(as_str(block.get("text")))
+            elif block.get("type") == "tool_use":
+                arguments, malformed = tool_arguments(streamed.get(index, block.get("input")), cut=cut)
+                if index in streamed:
+                    block["input"] = arguments  # what goes back has to be an object
+                calls.append(ToolCall(as_str(block.get("id")), as_str(block.get("name")), arguments, malformed))
+        reason = _STOPS.get(stop, StopReason.OTHER)
+        content: list[Any] | None = blocks
+        if stop == _DISCARD:
+            calls, content = [], None
+        return self._chat_result(
+            text=whole_characters("".join(text)), calls=calls, reason=reason, usage=_usage(usage), content=content
+        )
+
+    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ChatEvent]:
+        blocks: dict[int, dict[str, Any]] = {}
+        pieces: dict[int, list[str]] = {}
+        usage: dict[str, Any] = {}
+        stop = ""
+        text = Text()
+        for event in events:
+            data = event_data(event)
+            kind, index = data.get("type"), data.get("index")
+            index = index if isinstance(index, int) else 0
+            if kind == "message_start":
+                usage.update(as_dict(as_dict(data.get("message")).get("usage")))
+            elif kind == "content_block_start":
+                blocks[index] = dict(as_dict(data.get("content_block")))
+                if blocks[index].get("type") == "tool_use":
+                    pieces[index] = []
+            elif kind == "content_block_delta":
+                delta = as_dict(data.get("delta"))
+                block = blocks.setdefault(index, {"type": "text", "text": ""})
+                if delta.get("type") == "text_delta":
+                    piece = as_str(delta.get("text"))
+                    block["text"] = as_str(block.get("text")) + piece
+                    if passed := text.add(piece):
+                        yield TextDelta(passed)
+                elif delta.get("type") == "input_json_delta":
+                    pieces.setdefault(index, []).append(as_str(delta.get("partial_json")))
+                elif delta.get("type") == "thinking_delta":
+                    block["thinking"] = as_str(block.get("thinking")) + as_str(delta.get("thinking"))
+                elif delta.get("type") == "signature_delta":
+                    block["signature"] = as_str(block.get("signature")) + as_str(delta.get("signature"))
+            elif kind == "message_delta":
+                stop = as_str(as_dict(data.get("delta")).get("stop_reason")) or stop
+                usage.update({k: v for k, v in as_dict(data.get("usage")).items() if v is not None})
+            elif kind == "message_stop":
+                if not stop:
+                    raise BrokenAnswerError("no_stop_reason")
+                if rest := text.end():
+                    yield TextDelta(rest)
+                ordered = sorted(blocks)
+                streamed = {n: "".join(pieces[i]) for n, i in enumerate(ordered) if i in pieces}
+                yield Completed(self._built([blocks[i] for i in ordered], stop, usage, streamed))
+                return
+            elif kind == "error":
+                raise ReportedError(provider_error(None, data))
+        raise BrokenAnswerError("cut")
+
+    def _verdict(self, error: ProviderError) -> Verdict:
+        if as_dict(error.details).get("error_code") in _SPEND_CODES or error.message.startswith(_SPEND_MESSAGE):
+            return Verdict.QUOTA
+        if error.status == 529:
+            return Verdict.OVERLOADED
+        return super()._verdict(error)
+
+
+def _blocks(message: Message) -> list[dict[str, Any]]:
+    """A message rebuilt from its parts: tool results first, then what was written and asked for, in that order."""
+    results: list[dict[str, Any]] = []
+    rest: list[dict[str, Any]] = []
+    for part in message.parts:
+        if isinstance(part, ToolResult):
+            failed = {"is_error": True} if part.is_error else {}
+            results.append({"type": "tool_result", "tool_use_id": part.call_id, "content": part.content, **failed})
+        elif isinstance(part, TextPart):
+            if part.text:
+                rest.append({"type": "text", "text": part.text})
+        else:
+            rest.append({"type": "tool_use", "id": part.id, "name": part.name, "input": dict(part.arguments)})
+    return results + rest
+
+
+def _usage(usage: dict[str, Any]) -> Usage:
+    cached = tokens(usage.get("cache_read_input_tokens"))
+    written = tokens(usage.get("cache_creation_input_tokens"))
+    return Usage(tokens(usage.get("input_tokens")) + written + cached, tokens(usage.get("output_tokens")), cached)

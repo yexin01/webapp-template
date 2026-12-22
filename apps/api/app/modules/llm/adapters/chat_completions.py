@@ -1,0 +1,294 @@
+"""The format of OpenAI's chat completions, which Mistral and most compatible servers speak (LLM-16).
+
+A request is ``messages`` with a ``system`` turn, tool calls as ``tool_calls`` of an assistant turn and each result
+a ``tool`` turn; an answer is ``choices[0]`` with a ``finish_reason``, and a stream is ``chat.completion.chunk``
+events ended by ``data: [DONE]``, its ``tool_calls`` arriving in pieces by ``index``. ``mistral.py`` and
+``openai_compatible.py`` say where they differ.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Iterator, Sequence
+from typing import Any
+
+from app.modules.llm.adapters.http import (
+    BrokenAnswerError,
+    Call,
+    HttpChatModel,
+    ReportedError,
+    ServerSentEvent,
+    event_data,
+    joined,
+    provider_error,
+    tool_output,
+)
+from app.modules.llm.adapters.translate import (
+    CALL_A_TOOL,
+    Text,
+    as_dict,
+    as_list,
+    as_str,
+    json_words,
+    strict_schema,
+    tokens,
+    tool_arguments,
+    whole_characters,
+)
+from app.modules.llm.domain import (
+    ChatEvent,
+    ChatRequest,
+    ChatResult,
+    Completed,
+    Message,
+    Role,
+    StopReason,
+    TextDelta,
+    ToolCall,
+    ToolChoice,
+    ToolResult,
+    Usage,
+)
+
+_DONE = "[DONE]"
+_STOPS = {
+    "stop": StopReason.END,
+    "length": StopReason.MAX_TOKENS,
+    "model_length": StopReason.MAX_TOKENS,
+    "tool_calls": StopReason.TOOL_USE,
+    "content_filter": StopReason.REFUSAL,
+}
+_FAILED = "error"  # a finish reason that says the generation failed
+# Fields of a delta that hold text arriving in pieces, beside ``content``: reasoning some servers send back.
+_PIECES = ("reasoning_content", "reasoning")
+
+
+class ChatCompletionsModel(HttpChatModel):
+    """What differs between the servers that speak this format, as class attributes and two methods."""
+
+    completions_path = "/chat/completions"
+    limit_field = "max_tokens"
+    required_choice = "required"
+    asks_for_stream_usage = False  # ``stream_options``, which a server that sends usage anyway may not take
+    names_tool_results = False
+
+    def call_id(self, call_id: str) -> str:
+        """An ID of a call as this server accepts it; the same for the same ID, so calls and results still meet."""
+        return call_id
+
+    def new_call_id(self) -> str:
+        """For a server that sends none."""
+        return f"call_{uuid.uuid4().hex[:24]}"
+
+    def _call(self, request: ChatRequest, *, stream: bool, without: frozenset[str]) -> Call:
+        carries: set[str] = set()
+        words: list[str] = []
+        body: dict[str, Any] = {"model": self._model}
+        if request.max_output_tokens is not None:
+            # A server that refused the older name gets the newer one.
+            newer = "max_tokens" in without
+            body["max_completion_tokens" if newer else self.limit_field] = request.max_output_tokens
+            if not newer:
+                carries.add("max_tokens")
+        if request.tools:
+            body["tools"] = [
+                {
+                    "type": "function",
+                    "function": {"name": t.name, "description": t.description, "parameters": dict(t.input_schema)},
+                }
+                for t in request.tools
+            ]
+            choice = request.tool_choice
+            if choice is ToolChoice.REQUIRED and "tool_choice" in without:
+                body["tool_choice"] = ToolChoice.AUTO.value
+                words.append(CALL_A_TOOL)
+            elif choice is ToolChoice.REQUIRED:
+                body["tool_choice"] = self.required_choice
+                carries.add("tool_choice")
+            else:
+                body["tool_choice"] = choice.value
+        if request.output_schema is not None:
+            if "schema" in without:
+                words.append(json_words(request.output_schema))
+            else:
+                strict = strict_schema(request.output_schema)
+                schema = strict if strict is not None else dict(request.output_schema)
+                body["response_format"] = {
+                    "type": "json_schema",
+                    "json_schema": {"name": "answer", "schema": schema, "strict": strict is not None},
+                }
+                carries.add("schema")
+        if request.temperature is not None and "temperature" not in without:
+            body["temperature"] = request.temperature
+            carries.add("temperature")
+        if stream:
+            body["stream"] = True
+            if self.asks_for_stream_usage and "stream_options" not in without:
+                body["stream_options"] = {"include_usage": True}
+                carries.add("stream_options")
+        system = joined(request.system, *words)
+        body["messages"] = [{"role": "system", "content": system}] if system else []
+        body["messages"] += self._messages(request.messages)
+        return Call(self.completions_path, body, frozenset(carries))
+
+    def _messages(self, messages: Sequence[Message]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for message in messages:
+            own = self._own_content(message)
+            if own is not None:
+                out.append(dict(own))
+                continue
+            for part in message.parts:
+                if isinstance(part, ToolResult):
+                    named = {"name": part.name} if self.names_tool_results else {}
+                    result = {"role": "tool", "tool_call_id": self.call_id(part.call_id), **named}
+                    out.append({**result, "content": tool_output(part.content, part.is_error)})
+            if message.role is Role.USER:
+                if message.text:
+                    out.append({"role": "user", "content": message.text})
+            elif message.parts:
+                turn: dict[str, Any] = {"role": "assistant", "content": message.text}
+                if message.tool_calls:
+                    turn["tool_calls"] = [
+                        {
+                            "id": self.call_id(call.id),
+                            "type": "function",
+                            "function": {
+                                "name": call.name,
+                                "arguments": json.dumps(dict(call.arguments), ensure_ascii=False),
+                            },
+                        }
+                        for call in message.tool_calls
+                    ]
+                out.append(turn)
+        return out
+
+    def _answer(self, data: dict[str, Any]) -> ChatResult:
+        if data.get("error") or data.get("object") == "error":
+            raise ReportedError(provider_error(None, data))
+        choice = as_dict(next(iter(as_list(data.get("choices"))), None))
+        message = as_dict(choice.get("message"))
+        finish = as_str(choice.get("finish_reason"))
+        if not message or not finish:
+            raise BrokenAnswerError("no_answer")
+        refusal = as_str(message.get("refusal"))
+        return self._built(message, finish, _words(message.get("content")) + refusal, bool(refusal), data.get("usage"))
+
+    def _built(self, message: dict[str, Any], finish: str, text: str, refused: bool, usage: Any) -> ChatResult:
+        if finish == _FAILED:
+            raise BrokenAnswerError("failed")
+        reason = StopReason.REFUSAL if refused else _STOPS.get(finish, StopReason.OTHER)
+        calls: list[ToolCall] = []
+        raw_calls: list[dict[str, Any]] = []
+        for call in map(as_dict, as_list(message.get("tool_calls"))):
+            function = as_dict(call.get("function"))
+            arguments, malformed = tool_arguments(function.get("arguments"), cut=reason is StopReason.MAX_TOKENS)
+            call_id = as_str(call.get("id")) or self.new_call_id()
+            calls.append(ToolCall(call_id, as_str(function.get("name")), arguments, malformed))
+            sent = function.get("arguments")
+            if malformed or not sent:
+                sent = "{}"  # what goes back has to be an object
+            raw_calls.append({**call, "id": call_id, "type": "function", "function": {**function, "arguments": sent}})
+        # As it came, without the empty fields that would only be noise to send back.
+        raw = {key: value for key, value in message.items() if value is not None and value != []}
+        if raw_calls:
+            raw["tool_calls"] = raw_calls
+        return self._chat_result(
+            text=whole_characters(text),
+            calls=calls,
+            reason=reason,
+            usage=_usage(as_dict(usage)),
+            content=raw if raw.get("content") or raw_calls else None,
+        )
+
+    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ChatEvent]:
+        text = Text()
+        message: dict[str, Any] = {"role": "assistant"}
+        chunks: list[dict[str, Any]] = []  # content sent as a list, as Mistral's reasoning models do
+        calls: dict[int, dict[str, Any]] = {}
+        finish, usage, refused = "", {}, False
+        for event in events:
+            if event.data == _DONE:
+                if not finish:
+                    break
+                if rest := text.end():
+                    yield TextDelta(rest)
+                if chunks:
+                    message["content"] = chunks
+                elif text.value:
+                    message["content"] = text.value
+                if calls:
+                    message["tool_calls"] = [calls[index] for index in sorted(calls)]
+                yield Completed(self._built(message, finish, text.value, refused, usage))
+                return
+            data = event_data(event)
+            if data.get("error") or data.get("object") == "error":
+                raise ReportedError(provider_error(None, data))
+            usage = as_dict(data.get("usage")) or usage
+            choice = as_dict(next(iter(as_list(data.get("choices"))), None))
+            delta = as_dict(choice.get("delta"))
+            content = delta.get("content")
+            if isinstance(content, list):
+                for chunk in map(as_dict, content):
+                    _merge(chunks, chunk)
+            elif chunks and as_str(content):
+                _merge(chunks, {"type": "text", "text": content})
+            if passed := text.add(_words(content)):
+                yield TextDelta(passed)
+            if refusal := as_str(delta.get("refusal")):
+                refused = True
+                message["refusal"] = as_str(message.get("refusal")) + refusal
+                if passed := text.add(refusal):
+                    yield TextDelta(passed)
+            for name in _PIECES:
+                if piece := as_str(delta.get(name)):
+                    message[name] = as_str(message.get(name)) + piece
+            for piece in map(as_dict, as_list(delta.get("tool_calls"))):
+                _add_call(calls, piece)
+            finish = as_str(choice.get("finish_reason")) or finish
+        raise BrokenAnswerError("cut")
+
+
+def _words(content: Any) -> str:
+    """The answer's text in ``content``: a string, or a list of chunks whose reasoning is not part of it."""
+    if isinstance(content, str):
+        return content
+    return "".join(as_str(c.get("text")) for c in map(as_dict, as_list(content)) if c.get("type") == "text")
+
+
+def _merge(chunks: list[dict[str, Any]], chunk: dict[str, Any]) -> None:
+    """A streamed piece of a list ``content``, put onto the chunk of its kind, so that it goes back as one."""
+    last = chunks[-1] if chunks else None
+    if last is not None and last.get("type") == chunk.get("type") == "text":
+        last["text"] = as_str(last.get("text")) + as_str(chunk.get("text"))
+    elif last is not None and last.get("type") == chunk.get("type") == "thinking":
+        for inner in map(as_dict, as_list(chunk.get("thinking"))):
+            _merge(last.setdefault("thinking", []), inner)
+        last.update({k: v for k, v in chunk.items() if k not in ("type", "thinking")})
+    else:
+        chunks.append(json.loads(json.dumps(chunk)))  # a copy: the pieces that follow are added to it
+
+
+def _add_call(calls: dict[int, dict[str, Any]], piece: dict[str, Any]) -> None:
+    """One piece of a tool call: its ``index`` says which; without one, a new ``id`` starts the next."""
+    index = piece.get("index")
+    if not isinstance(index, int):
+        last = max(calls, default=-1)
+        new = piece.get("id") and (last < 0 or calls[last].get("id") != piece.get("id"))
+        index = last + 1 if new else max(last, 0)
+    call = calls.setdefault(index, {"type": "function", "function": {"name": "", "arguments": ""}})
+    call.update({k: v for k, v in piece.items() if k not in ("index", "function") and v})
+    function = as_dict(piece.get("function"))
+    if name := as_str(function.get("name")):
+        call["function"]["name"] = name
+    arguments = function.get("arguments")
+    if isinstance(arguments, dict):
+        call["function"]["arguments"] = arguments
+    elif isinstance(arguments, str) and isinstance(call["function"]["arguments"], str):
+        call["function"]["arguments"] += arguments
+
+
+def _usage(usage: dict[str, Any]) -> Usage:
+    cached = as_dict(usage.get("prompt_tokens_details")).get("cached_tokens")
+    return Usage(tokens(usage.get("prompt_tokens")), tokens(usage.get("completion_tokens")), tokens(cached))
