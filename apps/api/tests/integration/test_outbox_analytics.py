@@ -52,6 +52,7 @@ def test_an_unconfirmed_export_is_retried_with_backoff_then_processed(harness: H
         "retried": 1,
         "dead": 0,
         "superseded": 0,
+        "put_off": 0,
         "budget_spent": False,
     }
     _, _, status, attempts, available_at, error = outbox_row(harness)
