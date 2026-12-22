@@ -126,6 +126,7 @@ export function Deliveries({
   }
 
   async function onSendAgain(delivery: Delivery) {
+    announce("");
     panel.clear();
     const result = await sendAgain.run(delivery);
     if (!result) return;

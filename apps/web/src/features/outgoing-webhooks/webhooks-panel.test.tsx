@@ -784,3 +784,48 @@ describe("a delivery that still waits to be sent", () => {
     expect(rows()[1]).toHaveTextContent("Waiting to be sent");
   });
 });
+
+// A screen reader reads a live region when its text changes: the same words twice need it emptied in between.
+describe("what is announced twice", () => {
+  const never = () => new Promise<never>(() => undefined);
+
+  it("is taken back when a further test is sent", async () => {
+    api.startWebhookTest
+      .mockResolvedValueOnce(delivery({ event: "endpoint.test", status: "pending" }))
+      .mockImplementation(never);
+    await renderPanel();
+    await userEvent.click(button(`Send test ${URL_A}`));
+    await waitFor(() => expect(announced()).toHaveTextContent("Test event queued"));
+    await userEvent.click(button(`Send test ${URL_A}`));
+    expect(announced()).toBeEmptyDOMElement();
+  });
+
+  it("is taken back when the secret is copied again", async () => {
+    const user = userEvent.setup();
+    api.openWebhookSecret.mockResolvedValue({
+      secret: SECRET,
+      version: 1,
+      previous_secret_valid_until: null,
+    });
+    await renderPanel();
+    await user.click(button(`Show secret ${URL_A}`));
+    const copy = await screen.findByRole("button", { name: `Copy secret ${URL_A}` });
+    await user.click(copy);
+    await waitFor(() => expect(announced()).toHaveTextContent("Copied"));
+    vi.spyOn(window.navigator.clipboard, "writeText").mockImplementation(never);
+    await user.click(copy);
+    expect(announced()).toBeEmptyDOMElement();
+  });
+
+  it("is taken back when a delivery is sent again once more", async () => {
+    api.startWebhookRedelivery
+      .mockResolvedValueOnce(delivery({ status: "pending", attempts: 0 }))
+      .mockImplementation(never);
+    await renderPanel();
+    await userEvent.click(button(`Deliveries ${URL_A}`));
+    await userEvent.click(await screen.findByRole("button", { name: /^Send again/ }));
+    await waitFor(() => expect(announced()).toHaveTextContent("Sending it again"));
+    await userEvent.click(await screen.findByRole("button", { name: /^Send again/ }));
+    expect(announced()).toBeEmptyDOMElement();
+  });
+});
