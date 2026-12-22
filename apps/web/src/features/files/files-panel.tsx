@@ -114,7 +114,7 @@ function Files({ orgId }: { orgId: string | null }) {
   }
 
   return (
-    <>
+    <div className="stack">
       {(can?.create || uploads.length > 0) && (
         <UploadArea queue={queue} uploads={uploads} canCreate={can?.create ?? false} />
       )}
@@ -156,6 +156,6 @@ function Files({ orgId }: { orgId: string | null }) {
         )}
       </section>
       {open && <FileText key={open.id} orgId={orgId} file={open} onClose={closeText} />}
-    </>
+    </div>
   );
 }
