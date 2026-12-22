@@ -30,20 +30,21 @@ pytestmark = pytest.mark.db
 
 FIXED: dict[str, Any] = {"commit": lambda: "abc1234"}
 # Two modules generated before migration 20261212000100 beside the template's own types: projects.created has its
-# policy, and the types only system work records need none.
+# policy, and the types only system work records need none. Their names are ones no app gives a module: in an app with a
+# module "notes" of its own, whose policy its migration made, the database would rightly allow notes.created.
 REGISTRY = {
     "projects.created": "projects",
-    "notes.created": "notes",
-    "notes.archived": "notes",
-    "tags.created": "tags",
+    "old_notes.created": "old_notes",
+    "old_notes.archived": "old_notes",
+    "old_tags.created": "old_tags",
     "identity.user_deleted": "identity",
     "billing.entitlement_changed": "billing",  # pack:stripe
 }
-NOTES_POLICY = """\
-CREATE POLICY notes_outbox_api_insert ON app.outbox FOR INSERT TO app_api
+OLD_NOTES_POLICY = """\
+CREATE POLICY old_notes_outbox_api_insert ON app.outbox FOR INSERT TO app_api
   WITH CHECK (
     (SELECT app.ctx_user_id()) IS NOT NULL AND status = 'pending' AND attempts = 0
-    AND event_type IN ('notes.archived', 'notes.created')
+    AND event_type IN ('old_notes.archived', 'old_notes.created')
   );"""
 USER_ID = "00000000-0000-4000-8000-00000000a11c"
 # The policy migration 20261014000002 created, before migration 20261212000100 listed the types: any type.
@@ -93,12 +94,17 @@ def test_a_type_a_module_records_in_requests_without_a_policy_is_reported_with_t
 ) -> None:
     check = doctor.check_outbox_policies(harness.container, REGISTRY)
     assert check.outcome is Outcome.FAILED
-    assert dict(check.refused) == {"notes": ("notes.archived", "notes.created"), "tags": ("tags.created",)}
-    assert "notes.archived, notes.created (module notes); tags.created (module tags)" in check.summary
+    assert dict(check.refused) == {
+        "old_notes": ("old_notes.archived", "old_notes.created"),
+        "old_tags": ("old_tags.created",),
+    }
+    assert (
+        "old_notes.archived, old_notes.created (module old_notes); old_tags.created (module old_tags)" in check.summary
+    )
     [notes, tags] = check.policies()
-    assert notes == NOTES_POLICY
-    assert tags.splitlines()[0] == "CREATE POLICY tags_outbox_api_insert ON app.outbox FOR INSERT TO app_api"
-    assert "    AND event_type IN ('tags.created')" in tags.splitlines()
+    assert notes == OLD_NOTES_POLICY
+    assert tags.splitlines()[0] == "CREATE POLICY old_tags_outbox_api_insert ON app.outbox FOR INSERT TO app_api"
+    assert "    AND event_type IN ('old_tags.created')" in tags.splitlines()
     assert outbox_rows(harness) == 0
 
 
@@ -111,8 +117,8 @@ def test_the_database_decides_which_types_are_refused(harness: Harness, dropped:
             conn.execute("DROP POLICY outbox_api_insert ON app.outbox")
         conn.execute("SET LOCAL ROLE app_api")
         conn.execute("SELECT set_config('app.user_id', %s, true)", (USER_ID,))
-        refused = refused_outbox_event_types(conn, ["projects.created", "notes.created", "projects.created"])
-    assert refused == (["notes.created", "projects.created"] if dropped else ["notes.created"])
+        refused = refused_outbox_event_types(conn, ["projects.created", "old_notes.created", "projects.created"])
+    assert refused == (["old_notes.created", "projects.created"] if dropped else ["old_notes.created"])
     assert outbox_rows(harness) == 0
 
 
@@ -140,7 +146,7 @@ def test_the_doctor_reports_a_gap_with_its_fix_and_fails(harness: Harness, monke
     assert status == 1
     lines = section(text).splitlines()
     assert lines[2].startswith("  FAIL     No app_api outbox insert policy allows 3 event types")
-    for line in NOTES_POLICY.splitlines():
+    for line in OLD_NOTES_POLICY.splitlines():
         assert f"             {line}" in lines
     assert any("WORKER_EVENT_TYPES in apps/api/app/doctor.py" in line for line in lines)
     assert any("Migration 20261212000100" in line for line in lines)
@@ -235,7 +241,7 @@ def test_a_missing_insert_privilege_is_named_as_such_and_no_policy_is_offered(ha
         conn.execute("SET LOCAL ROLE app_api")
         conn.execute("SELECT set_config('app.user_id', %s, true)", (USER_ID,))
         with pytest.raises(OutboxInsertNotGrantedError) as raised:
-            refused_outbox_event_types(conn, ["projects.created", "notes.created"])
+            refused_outbox_event_types(conn, ["projects.created", "old_notes.created"])
         assert isinstance(raised.value.__cause__, psycopg.errors.InsufficientPrivilege)
 
     url = harness.database_url
@@ -262,7 +268,7 @@ def test_an_error_other_than_a_refusal_is_raised_not_reported_as_a_missing_polic
         conn.execute("SET LOCAL ROLE app_api")
         conn.execute("SELECT set_config('app.user_id', %s, true)", (USER_ID,))
         with pytest.raises(psycopg.errors.CheckViolation):
-            refused_outbox_event_types(conn, ["Not A Type", "notes.created", "projects.created"])
+            refused_outbox_event_types(conn, ["Not A Type", "old_notes.created", "projects.created"])
     assert outbox_rows(harness) == 0
 
 
