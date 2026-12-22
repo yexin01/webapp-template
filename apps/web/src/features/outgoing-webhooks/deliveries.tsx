@@ -1,9 +1,10 @@
 "use client";
 
-import { useId, useRef } from "react";
+import { useId, useRef, useState } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
+import { useProcessingRefresh } from "@/lib/api/use-processing-refresh";
 import { usePagedList } from "@/lib/use-paged-list";
 import { ErrorState, LoadingState } from "@/ui/state-views";
 import { useAction } from "@/ui/use-action";
@@ -11,6 +12,19 @@ import { useListPanel } from "@/ui/use-list-panel";
 
 import styles from "./webhooks.module.css";
 import { deliveryDetail, deliveryStatus } from "./words";
+
+type Delivery = Schemas["WebhookDelivery"];
+
+/** The longest wait between two looks at deliveries that have not been tried yet. */
+const SLOWEST_LOOK_MS = 30_000;
+/**
+ * Looks that found nothing new before the page stops asking: about five minutes of them. An endpoint that is left alone
+ * keeps its deliveries waiting for as long as it fails.
+ */
+const LOOKS_WITHOUT_NEWS = 15;
+
+/** One that failed is tried again minutes or hours later (HOOK-04), which nothing here waits for. */
+const notYetTried = (delivery: Delivery) => delivery.status === "pending" && delivery.failure === null;
 
 /** A page as the list's hook takes it: each delivery named after its event. */
 const named = (page: Schemas["WebhookDeliveryPage"]) => ({
@@ -50,16 +64,68 @@ export function Deliveries({
   );
   const { headingRef, loadMoreRef, failureRef } = panel;
   const refresh = useRef<HTMLButtonElement>(null);
-  const sendAgain = useAction((delivery: Schemas["WebhookDelivery"]) =>
+  const sendAgain = useAction((delivery: Delivery) =>
     api.startWebhookRedelivery(orgId, endpoint.id, delivery.id),
   );
 
+  // What a later read of the first page found of the deliveries that were waiting, newer than the list has it.
+  const [looked, setLooked] = useState<ReadonlyMap<string, Delivery>>(new Map());
+  const [givenUp, setGivenUp] = useState<ReadonlySet<string>>(new Set());
+  const looksWithoutNews = useRef(0);
+  // Counts the lists read anew: a look asked for before one of them is not shown in it.
+  const [reading, setReading] = useState(0);
+  const { first } = list;
+  const items = list.items.map((delivery) =>
+    notYetTried(delivery) ? (looked.get(delivery.id) ?? delivery) : delivery,
+  );
+  // Those that a read of the first page can answer for.
+  const onFirstPage = new Set(first.data?.items.map((delivery) => delivery.id));
+  const waited = items
+    .filter((delivery) => onFirstPage.has(delivery.id) && !givenUp.has(delivery.id) && notYetTried(delivery))
+    .map((delivery) => delivery.id);
+
+  // The result of a test or a redelivery arrives seconds after it was asked for: the list is read again until it has.
+  useProcessingRefresh(orgId, waited.length > 0 ? [`${endpoint.id}:${reading}`] : [], {
+    slowestMs: SLOWEST_LOOK_MS,
+    read: (_, signal) => {
+      // The one that reaches the limit is still made; no further one is.
+      looksWithoutNews.current += 1;
+      if (looksWithoutNews.current >= LOOKS_WITHOUT_NEWS)
+        setGivenUp((before) => new Set([...before, ...waited]));
+      return api.listWebhookDeliveries(orgId, endpoint.id, null, { signal });
+    },
+    show: (page) => {
+      const over = page.items.filter((delivery) => waited.includes(delivery.id) && !notYetTried(delivery));
+      if (over.length === 0) return "same";
+      looksWithoutNews.current = 0;
+      setLooked((before) => new Map([...before, ...over.map((each) => [each.id, each] as const)]));
+      return { news: over };
+    },
+    gone: () => {
+      setGivenUp((before) => new Set([...before, ...waited]));
+      return undefined;
+    },
+    report: (news) => {
+      const over = news.flat();
+      const [only] = over;
+      announce(
+        over.length === 1 && only
+          ? `The ${only.event} delivery to ${endpoint.url}: ${deliveryStatus(only)}.`
+          : `${over.length} deliveries to ${endpoint.url} have a result.`,
+      );
+    },
+  });
+
   function readAgain() {
     panel.clear();
+    setLooked(new Map());
+    setGivenUp(new Set());
+    looksWithoutNews.current = 0;
+    setReading((count) => count + 1);
     list.restart();
   }
 
-  async function onSendAgain(delivery: Schemas["WebhookDelivery"]) {
+  async function onSendAgain(delivery: Delivery) {
     panel.clear();
     const result = await sendAgain.run(delivery);
     if (!result) return;
@@ -71,7 +137,6 @@ export function Deliveries({
     readAgain();
   }
 
-  const { first, items } = list;
   return (
     <div className={styles.panel}>
       {/* Seen, since Try again leaves the focus here. */}

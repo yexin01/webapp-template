@@ -682,3 +682,105 @@ describe("deliveries", () => {
     expect(await screen.findByRole("list", { name: `Deliveries to ${URL_A}` })).toBeInTheDocument();
   });
 });
+
+describe("a delivery that still waits to be sent", () => {
+  const WAITING = { status: "pending", response_status: null, attempts: 0, last_attempt_at: null } as const;
+  const waiting = delivery({ ...WAITING, failure: null });
+  const rows = () =>
+    within(screen.getByRole("list", { name: `Deliveries to ${URL_A}` })).getAllByRole("listitem");
+  const asked = () => api.listWebhookDeliveries.mock.calls.length;
+  const after = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  async function openDeliveries() {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await renderPanel();
+    await user.click(button(`Deliveries ${URL_A}`));
+    await screen.findByRole("list", { name: `Deliveries to ${URL_A}` });
+    return user;
+  }
+
+  it("shows by itself how it ended, says so, and is asked about no more", async () => {
+    api.listWebhookDeliveries.mockResolvedValueOnce(page([waiting]));
+    await openDeliveries();
+    expect(rows()[0]).toHaveTextContent("Waiting to be sent");
+    await after(2_000);
+    expect(rows()[0]).toHaveTextContent("Delivered");
+    expect(announced()).toHaveTextContent(`The project.created delivery to ${URL_A}: Delivered.`);
+    await after(600_000);
+    expect(asked()).toBe(2);
+  });
+
+  it("is followed when it is the test just sent", async () => {
+    api.startWebhookTest.mockResolvedValue(waiting);
+    const earlier = delivery({ id: "d0" });
+    api.listWebhookDeliveries
+      .mockResolvedValueOnce(page([earlier]))
+      .mockResolvedValueOnce(page([waiting, earlier]))
+      .mockResolvedValueOnce(page([delivery(), earlier]));
+    const user = await openDeliveries();
+    await user.click(button(`Send test ${URL_A}`));
+    await waitFor(() => expect(rows()[0]).toHaveTextContent("Waiting to be sent"));
+    await after(2_000);
+    expect(rows()[0]).toHaveTextContent("Delivered");
+  });
+
+  it("is followed again when it is sent again", async () => {
+    api.startWebhookRedelivery.mockResolvedValue(waiting);
+    api.listWebhookDeliveries
+      .mockResolvedValueOnce(page([delivery({ status: "failed", failure: "status", response_status: 500 })]))
+      .mockResolvedValueOnce(page([waiting]));
+    const user = await openDeliveries();
+    await user.click(screen.getByRole("button", { name: /^Send again/ }));
+    await waitFor(() => expect(rows()[0]).toHaveTextContent("Waiting to be sent"));
+    await after(2_000);
+    expect(rows()[0]).toHaveTextContent("Delivered");
+  });
+
+  // One that failed is tried again minutes or hours later (HOOK-04): the page does not wait for that.
+  it("is asked about no more once an attempt has failed", async () => {
+    const tried = delivery({ ...WAITING, failure: "timeout", attempts: 1 });
+    api.listWebhookDeliveries.mockResolvedValueOnce(page([waiting])).mockResolvedValue(page([tried]));
+    await openDeliveries();
+    await after(2_000);
+    expect(rows()[0]).toHaveTextContent("Will be tried again");
+    expect(announced()).toHaveTextContent("Will be tried again");
+    await after(3_600_000);
+    expect(asked()).toBe(2);
+  });
+
+  // An endpoint that is left alone keeps its deliveries waiting for as long as it fails.
+  it("is given up after some minutes of waiting, until Refresh", async () => {
+    api.listWebhookDeliveries.mockResolvedValue(page([waiting]));
+    const user = await openDeliveries();
+    // In steps, so that the page renders between two looks as it does in a browser.
+    for (let step = 0; step < 20; step += 1) await after(30_000);
+    const times = asked();
+    expect(times).toBeGreaterThan(5);
+    expect(times).toBeLessThan(20);
+    for (let step = 0; step < 20; step += 1) await after(180_000);
+    expect(asked()).toBe(times);
+
+    await user.click(button("Refresh"));
+    await waitFor(() => expect(asked()).toBe(times + 1));
+    await after(2_000);
+    expect(asked()).toBe(times + 2);
+  });
+
+  it("is not overwritten by a look that was asked for before it was sent again", async () => {
+    const other = delivery({ id: "d2", event: "endpoint.test" });
+    let answer: (list: Schemas["WebhookDeliveryPage"]) => void = () => {};
+    api.startWebhookRedelivery.mockResolvedValue(delivery({ ...WAITING, id: "d2", failure: null }));
+    api.listWebhookDeliveries
+      .mockResolvedValueOnce(page([waiting, other]))
+      .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValueOnce(page([waiting, delivery({ ...WAITING, id: "d2", failure: null })]))
+      .mockResolvedValue(page([waiting, delivery({ ...WAITING, id: "d2", failure: null })]));
+    const user = await openDeliveries();
+    await after(2_000);
+    await user.click(screen.getByRole("button", { name: /^Send again endpoint\.test/ }));
+    await waitFor(() => expect(rows()[1]).toHaveTextContent("Waiting to be sent"));
+    await act(async () => answer(page([waiting, other])));
+    expect(rows()[1]).toHaveTextContent("Waiting to be sent");
+  });
+});
