@@ -3,7 +3,8 @@
 # container listens on 127.0.0.1 only.
 services:
   postgres:
-    image: postgres:17.11-alpine
+    # PostgreSQL 17, as Supabase runs it, with the pgvector extension available (no migration of the core creates it).
+    image: pgvector/pgvector:0.8.7-pg17
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -11,7 +12,8 @@ services:
     ports:
       - "127.0.0.1:54329:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # Named for the image's C library: a data directory made on Alpine (musl) sorts text in another order.
+      - pgdata-glibc:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
       interval: 2s
@@ -19,4 +21,4 @@ services:
       retries: 30
 
 volumes:
-  pgdata:
+  pgdata-glibc:

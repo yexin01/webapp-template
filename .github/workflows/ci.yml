@@ -29,7 +29,7 @@ jobs:
       postgres:
         # Keep in step with docker-compose.yml. Dependabot updates that file
         # (docker-compose ecosystem) but not service images in workflows.
-        image: postgres:17.11-alpine
+        image: pgvector/pgvector:0.8.7-pg17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -97,7 +97,7 @@ jobs:
       postgres:
         # Keep in step with docker-compose.yml. Dependabot updates that file
         # (docker-compose ecosystem) but not service images in workflows.
-        image: postgres:17.11-alpine
+        image: pgvector/pgvector:0.8.7-pg17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -227,7 +227,7 @@ jobs:
     services:
       postgres:
         # As the api job's: keep in step with docker-compose.yml.
-        image: postgres:17.11-alpine
+        image: pgvector/pgvector:0.8.7-pg17
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
