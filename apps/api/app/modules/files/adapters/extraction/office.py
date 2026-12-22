@@ -255,6 +255,7 @@ def _shared_strings(archive: Archive) -> list[str]:
         tag = local(name)
         if tag == "si":
             strings.append("".join(current))
+            current.clear()  # an element around this one holds none of it
             if len(strings) > _MAX_SHARED_STRINGS:
                 raise UnreadableError(FileCode.TOO_LARGE)
         elif tag == "rPh":

@@ -178,6 +178,37 @@ def test_the_tabs_between_far_apart_cells_count_against_the_bound_as_the_rows_ar
     assert sum(len(line) for line in reader.lines) <= 200 + 60  # the row that passed the bound is the last
 
 
+# -- The work grows with the file, not faster -----------------------------------------------------------------------
+
+
+def test_a_table_row_of_a_hundred_thousand_cells_is_read_once() -> None:
+    """FILE-06, T-31: a row of an HTML table is not joined again at every cell (over 30 s of work when it was)."""
+    page = b"<!doctype html><table><tr>" + b"<td>x</td>" * 100_000
+    started = time.thread_time()
+    result = extract(page, "text/html")
+    assert time.thread_time() - started < 10
+    assert (result.status, "".join(text for _, text in result.parts).count("x")) == (FileStatus.READY, 100_000)
+
+
+def test_a_namespace_of_thousands_of_characters_is_refused() -> None:
+    """FILE-06, T-31: every element of a namespace carries its whole address, so a long one, a few bytes compressed,
+    multiplies the work of reading. No document needs more than a line."""
+    w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    body = f'<w:document xmlns:w="{w}" xmlns="{"u" * 10_000}"><w:body><w:p><w:r><w:t>x</w:t></w:r></w:p></w:body>' + (
+        "<a/></w:document>"
+    )
+    refused(extract(archive({"word/document.xml": body}), DOCX), FileCode.DAMAGED)
+
+
+def test_a_shared_string_inside_another_is_counted_once() -> None:
+    """FILE-06: what the shared strings hold is kept once however their tags nest, so the bound on their characters
+    bounds their memory, and no string is joined again at every closing tag."""
+    nested = "<sst><si><si><t>Budget</t></si></si></sst>"
+    rows = f"<row>{shared_cell('A1', 0)}{shared_cell('B1', 1)}</row>"
+    result = extract(xlsx([("S", rows)], extra={"xl/sharedStrings.xml": nested}), XLSX)
+    assert result.parts == (("Sheet S", "Budget"),)
+
+
 # -- Text and HTML ---------------------------------------------------------------------------------------------------
 
 
