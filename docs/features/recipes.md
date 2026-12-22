@@ -233,7 +233,7 @@ class PageWatchesRepository(Protocol):
     def release(self, item_id: UUID, now: datetime, tried_before: datetime | None) -> None: ...
     def count_due(self, now: datetime) -> int: ...
     def record_reading(self, item_id: UUID, claimed_hash: str | None, content_hash: str) -> bool: ...
-    def record_failure(self, item_id: UUID) -> int: ...
+    def record_failure(self, item_id: UUID, now: datetime) -> int: ...
     def find(self, item_id: UUID) -> PageWatch | None: ...
     def delete_personal(self, user_id: UUID) -> None: ...
 ```
@@ -356,11 +356,14 @@ and add at the end of the class:
             )
             return cur.rowcount == 1
 
-    def record_failure(self, item_id: UUID) -> int:
-        """The failures in a row, this one included; 0 for a watch that is gone."""
+    def record_failure(self, item_id: UUID, now: datetime) -> int:
+        """Counts a failure for the run that claimed the watch at ``now``. The failures in a row, this one included;
+        0, and nothing counted, when a later run has claimed it or it is gone."""
         with self._conn.cursor() as cur:
             cur.execute(
-                "UPDATE app.page_watches SET failures = failures + 1 WHERE id = %s RETURNING failures", (item_id,)
+                "UPDATE app.page_watches SET failures = failures + 1 WHERE id = %s AND checked_at = %s "
+                "RETURNING failures",
+                (item_id, now),
             )
             row = cur.fetchone()
         return int(row[0]) if row else 0
@@ -526,7 +529,7 @@ class PageWatchesService:
             tried += 1
             if page is None or page.needs_javascript:
                 unreadable += 1
-                self._failed(due)
+                self._failed(due, now)
             else:
                 changed += self._read(due, fingerprint(page.markdown))
         with self._tx.as_system() as t:
@@ -548,10 +551,11 @@ class PageWatchesService:
                 t.record(PageWatchNews(page_watch_id=due.id, changed=True))
         return kept and changed
 
-    def _failed(self, due: DuePage) -> None:
-        """The last reading stays. After ``UNREADABLE_AFTER`` failures in a row the watcher is told, once."""
+    def _failed(self, due: DuePage, now: datetime) -> None:
+        """The last reading stays. After ``UNREADABLE_AFTER`` failures in a row the watcher is told, once. Of two runs
+        that try one page at once, the one that claimed it last counts it."""
         with self._tx.as_system() as t:
-            if t.repo.record_failure(due.id) == UNREADABLE_AFTER:
+            if t.repo.record_failure(due.id, now) == UNREADABLE_AFTER:
                 t.record(PageWatchNews(page_watch_id=due.id, changed=False))
 
     def tell(self, delivered: Delivered[PageWatchNews]) -> None:
@@ -884,7 +888,7 @@ from typing import Any
 
 import pytest
 
-from app.kernel.errors import DependencyUnavailableError, NotConfiguredError
+from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, NotConfiguredError
 from app.kernel.notices import Notice
 from app.kernel.tenancy import Role, TenantContext
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
@@ -1071,6 +1075,46 @@ def test_two_runs_at_once_tell_one_change_once(harness: Harness, told: Told, mon
     assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 0}
     assert second == [{"tried": 1, "changed": 1, "unreadable": 0, "left": 0}]
     assert len(told.notices) == 1
+
+
+def while_a_second_run_reads(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, answer: Callable[[TenantContext, str], ScrapedPage]
+) -> None:
+    """The first read of the next run waits while another run goes by, and is then answered by ``answer``."""
+    reader = harness.container.scrape.service
+    read = reader.read
+
+    def waiting(ctx: TenantContext, url: str) -> ScrapedPage:
+        monkeypatch.setattr(reader, "read", read)  # the second run reads as usual
+        harness.clock.advance(minutes=1)
+        harness.container.kernel.jobs.get("check-watched-pages").run()
+        return answer(ctx, url)
+
+    monkeypatch.setattr(reader, "read", waiting)
+
+
+def test_two_runs_at_once_count_one_bad_page_once(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    watch(harness, MISSING)
+    while_a_second_run_reads(harness, monkeypatch, harness.container.scrape.service.read)
+
+    a_day_later(harness)
+
+    assert rows(harness, "SELECT failures FROM app.page_watches") == [(1,)]
+
+
+def test_a_run_that_gives_a_watch_back_leaves_a_later_runs_mark(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watch(harness)
+
+    def used_up(ctx: TenantContext, url: str) -> ScrapedPage:
+        raise BudgetExceededError(60)
+
+    while_a_second_run_reads(harness, monkeypatch, used_up)
+
+    a_day_later(harness)
+
+    assert rows(harness, "SELECT checked_at IS NULL FROM app.page_watches") == [(False,)]
 
 
 def test_what_fails_on_the_way_to_a_page_is_not_counted_against_it(
