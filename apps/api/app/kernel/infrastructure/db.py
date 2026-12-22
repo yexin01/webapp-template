@@ -432,9 +432,10 @@ class Database:
 
         The mark is this thread's. A system transaction past a limit waits for a place, then for its connection in the
         pool, ``PASS_CONNECTION_WAIT_SECONDS`` for both together, then fails (``DependencyUnavailableError``; past a
-        limit, after the line ``database_pass_connections_exhausted``). A transaction the thread opens inside another
-        takes no place, so that the thread cannot wait for itself: it takes a second connection, which no limit counts
-        and which it waits for no longer than the connect timeout, since it holds one meanwhile.
+        limit, after the line ``database_pass_connections_exhausted``). A transaction the thread opens inside a system
+        one takes no further place, so that the thread cannot wait for itself: it takes a second connection, which no
+        limit counts. A system one inside a tenant transaction does take a place, and may wait the whole time for it
+        with that connection held. No transaction inside another waits in the pool longer than the connect timeout.
         """
         outer: bool | None = getattr(self._thread, "slow", None)  # None: not marked
         self._thread.slow = slow
