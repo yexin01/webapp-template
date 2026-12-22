@@ -12,6 +12,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from app.kernel.errors import (
@@ -22,6 +23,7 @@ from app.kernel.errors import (
 )
 from app.kernel.tenancy import Role
 from app.modules.files.adapters.extractor import ChildProcessExtractor
+from app.modules.files.api import FileCode, FileFailed
 from app.modules.files.domain import Extraction, FileStatus
 from app.modules.files.service import FileService
 from app.modules.identity.domain import ExternalMembership
@@ -31,6 +33,7 @@ from app.modules.rag.domain import Document, DocumentAdded, DocumentCode, Passag
 from app.modules.rag.service import ingestion
 from tests.conftest import Harness, superuser_query
 from tests.llm_fakes import ScriptedChatModel, says
+from tests.lock_waits import wait_for_lock_wait
 from tests.rag_helpers import (
     DOCUMENTS,
     Embedder,
@@ -786,16 +789,69 @@ def test_a_document_whose_file_could_not_be_read_says_so(make_harness: Callable[
     file_id = upload(h, "user_alice", "handbook.txt", b"Refunds are paid within fourteen days.")
     document_id = added(add_file(h, "user_alice", file_id))
 
-    drain(h)  # the files module gives up on the file, and records no event
+    drain(h)  # the files module gives up on the file, and the document ends with it
 
+    stored = superuser_query(h.database_url, "SELECT status, code FROM app.rag_documents")
+    assert stored == [("failed", "file_unreadable")]
     shown = document(h, "user_alice", document_id)
     assert (shown["status"], shown["code"]) == ("failed", "file_unreadable")
     listed = h.client.get(DOCUMENTS, headers=h.login("user_alice")).json()["items"]
     assert [(d["status"], d["code"]) for d in listed] == [("failed", "file_unreadable")]
     superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
-    assert run_job(h) == {"reindexed": 0, "failed": 1}
+    assert run_job(h) == {"reindexed": 0, "failed": 0}  # nothing is left for the job
     r = h.client.post(f"{DOCUMENTS}/{document_id}/retry", headers=h.login("user_alice"))
     assert r.status_code == 409, r.text
+
+
+def test_until_the_files_event_ends_it_a_document_of_a_failed_file_says_so(
+    make_harness: Callable[..., Harness],
+) -> None:
+    h = make_harness(file_extractor=Extractor(failures=1))
+    document_id = added(add_file(h, "user_alice", upload(h, "user_alice", "a.txt", b"Alpha words here.")))
+    superuser_query(h.database_url, "UPDATE app.files SET status = 'failed', code = 'processing_failed'")
+
+    shown = document(h, "user_alice", document_id)
+
+    assert (shown["status"], shown["code"]) == ("failed", "file_unreadable")
+    assert superuser_query(h.database_url, "SELECT status FROM app.rag_documents") == [("waiting",)]
+
+
+def test_a_document_another_handler_is_ending_is_not_ended_a_second_time(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """A cut that finds its file unreadable and the file's own event can run at once: the second waits for the row the
+    first holds, and then finds nothing that waits."""
+    h = make_harness(file_extractor=Extractor(failures=100))  # the file stays in processing
+    file_id = upload(h, "user_alice", "a.txt", b"Alpha words here.")
+    added(add_file(h, "user_alice", file_id))
+    failure = FileFailed(file_id=UUID(file_id), user_id=None, org_id=None, code=FileCode.PROCESSING_FAILED)
+    with h.container.kernel.transactions(PgKnowledgeRepository).as_system() as t:
+        t.record(failure)
+
+    with psycopg.connect(h.database_url) as ending:  # what the other handler has done, and not yet committed
+        ending.execute("UPDATE app.rag_documents SET status = 'failed', code = 'file_unreadable'")
+        handling = threading.Thread(target=drain, args=(h,))
+        handling.start()
+        wait_for_lock_wait(h.database_url)
+        ending.commit()
+    handling.join(timeout=30)
+
+    assert not handling.is_alive()
+    assert events(h, "rag.document_failed") == []
+
+
+def test_a_document_whose_file_is_never_read_is_given_up_by_the_job(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """No event ends a file that stays in processing: the rule of three days is for this."""
+    h = make_harness(settings_overrides=JOBS, file_extractor=Extractor(failures=100))
+    added(add_file(h, "user_alice", upload(h, "user_alice", "a.txt", b"Alpha words here.")))
+    superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
+
+    assert run_job(h) == {"reindexed": 0, "failed": 1}
+
+    stored = superuser_query(h.database_url, "SELECT status, code FROM app.rag_documents")
+    assert stored == [("failed", "file_unreadable")]
 
 
 def test_a_file_that_is_read_brings_back_only_its_own_documents(make_harness: Callable[..., Harness]) -> None:

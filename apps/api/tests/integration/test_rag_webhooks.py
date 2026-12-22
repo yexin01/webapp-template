@@ -24,7 +24,8 @@ from tests.integration.test_outgoing_webhooks import (
     secret_of,
     signed_by,
 )
-from tests.rag_helpers import Embedder, add_text, added, drain
+from tests.integration.test_rag_ingestion import Extractor
+from tests.rag_helpers import Embedder, add_file, add_text, added, drain, upload
 
 pytestmark = pytest.mark.db
 
@@ -40,11 +41,12 @@ REFUNDS = "Refunds are paid within fourteen days."
 def new_harness_fixture(make_harness: Callable[..., Harness], receiver: Receiver) -> Callable[..., Harness]:
     """Alice administers Acme and Bob is a member of it."""
 
-    def factory(model: Embedder | None = None, **settings: Any) -> Harness:
+    def factory(model: Embedder | None = None, *, extractor: Extractor | None = None, **settings: Any) -> Harness:
         h = make_harness(
             {**SANDBOX, **JOBS, **settings},
             outgoing_webhook_http=receiver.http,
             embedding_model=model or Embedder(),
+            **({} if extractor is None else {"file_extractor": extractor}),
         )
         h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
         h.directory.set("user_bob", [ExternalMembership(ACME, Role.MEMBER)])
@@ -134,6 +136,21 @@ def test_embedding_a_document_again_sends_nothing_unless_it_fails(
         ("knowledge.document_ready", {"document_id": document_id}),  # the first time
         ("knowledge.document_failed", {"document_id": document_id, "code": "not_configured"}),
     ]
+
+
+def test_a_document_whose_file_cannot_be_read_is_sent_at_once(
+    new_harness: Callable[..., Harness], receiver: Receiver
+) -> None:
+    h = new_harness(extractor=Extractor(failures=2), outbox_max_attempts=2)
+    subscribe(h, receiver)
+    file_id = upload(h, "user_bob", "handbook.txt", REFUNDS.encode())
+    document_id = added(add_file(h, "user_bob", file_id))
+    assert sent(receiver, "bob") == []
+
+    drain(h)  # the files module gives up on the file
+
+    failed = {"document_id": document_id, "code": "file_unreadable"}
+    assert sent(receiver, "bob") == [("knowledge.document_failed", failed)]
 
 
 def test_what_the_knowledge_events_hold(new_harness: Callable[..., Harness]) -> None:

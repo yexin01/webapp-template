@@ -170,6 +170,13 @@ class FileService:
         with self._tx.as_system() as t:
             return t.repo.ready_text(file_id)
 
+    def will_never_be_read(self, file_id: UUID) -> bool:
+        """For another module's worker: whether the file ended as unsupported or failed. False for one that is still
+        being read, is ready or is gone."""
+        with self._tx.as_system() as t:
+            stored = t.repo.load(file_id)
+        return stored is not None and stored.file.status in (FileStatus.UNSUPPORTED, FileStatus.FAILED)
+
     def capabilities(self, ctx: TenantContext) -> Capabilities:
         """The UI shows actions from this and from each file's own flag, never from a role."""
         return Capabilities(create=is_allowed(ctx, FILE_CREATE), delete=may_delete_any(ctx))

@@ -11,7 +11,7 @@ from app.kernel.infrastructure.config import CoreSettings
 from app.kernel.jobs import Job
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Subscription
-from app.modules.files.api import FileReady, FileService
+from app.modules.files.api import FileFailed, FileReady, FileService
 from app.modules.llm.api import EmbeddingService, LanguageModelService
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import (
@@ -95,6 +95,7 @@ def build_rag(
             Subscription(DocumentAdded, "rag.cut", ingestion.cut, slow=True),
             Subscription(PassagesStored, "rag.embed", ingestion.embed, slow=True),
             Subscription(FileReady, "rag.file_ready", ingestion.file_ready),
+            Subscription(FileFailed, "rag.file_failed", ingestion.file_failed),
             Subscription(DocumentReady, "rag.tell_ready", notices.tell_ready),
             Subscription(DocumentFailed, "rag.tell_failed", notices.tell_failed),
         ],

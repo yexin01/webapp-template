@@ -259,7 +259,7 @@ class PgKnowledgeRepository:
 
     def waiting_for_file(self, file_id: UUID) -> builtins.list[Document]:
         rows = self._rows(
-            f"SELECT {_COLUMNS} FROM app.rag_documents WHERE file_id = %s AND status = 'waiting'",  # noqa: S608
+            f"SELECT {_COLUMNS} FROM app.rag_documents WHERE file_id = %s AND status = 'waiting' FOR UPDATE",  # noqa: S608
             (file_id,),
         )
         return [_document(row) for row in rows]

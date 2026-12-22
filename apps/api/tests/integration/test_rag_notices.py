@@ -19,10 +19,12 @@ from app.kernel.errors import (
 )
 from app.kernel.events import DomainEvent
 from app.kernel.notices import Notice
-from app.kernel.tenancy import Role
+from app.kernel.tenancy import Role, TenantContext
+from app.modules.files.api import FileCode, FileFailed
 from app.modules.identity.domain import ExternalMembership
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import Document, DocumentCode, DocumentFailed, DocumentReady
+from app.modules.rag.ports import NewDocument
 from app.modules.rag.service import ingestion
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_rag_ingestion import Extractor
@@ -316,30 +318,86 @@ def test_a_document_the_job_gives_up_is_told(new_harness: Callable[..., Harness]
     ]
 
 
-def test_a_document_whose_file_could_not_be_read_is_told_when_the_job_gives_it_up(
-    make_harness: Callable[..., Harness], told: Told
-) -> None:
-    """Its page says so at once; nothing ends the document before the job does, and the file tells of itself."""
-    h = make_harness(
+def reading_fails(make_harness: Callable[..., Harness], told: Told) -> Harness:
+    """An application whose reader gives up on a file at its second attempt, the next drain."""
+    return make_harness(
         settings_overrides={**JOBS, "outbox_max_attempts": 2},
         notifier=told,
         embedding_model=Embedder(),
         file_extractor=Extractor(failures=2),
     )
-    added(add_file(h, "user_alice", upload(h, "user_alice", "handbook.txt", REFUNDS.encode())))
-    drain(h)  # the files module gives up on the file
-    assert told.kinds() == ["files.file_failed"]
 
+
+def test_a_document_whose_file_cannot_be_read_is_told_at_once(make_harness: Callable[..., Harness], told: Told) -> None:
+    """The file tells of itself, and the document made of it ends with it: nothing waits for the job."""
+    h = reading_fails(make_harness, told)
+    added(add_file(h, "user_alice", upload(h, "user_alice", "handbook.txt", REFUNDS.encode())))
+    assert told.notices == []
+
+    drain(h)  # the files module gives up on the file
+
+    assert told.kinds() == ["files.file_failed", "rag.document_failed"]
+    assert told.notices[1].body == (
+        "handbook.txt: No text could be read from its file. Delete it, and add a file that holds text."
+    )
     age(h)
-    assert run_job(h) == {"reindexed": 0, "failed": 1}
+    assert run_job(h) == {"reindexed": 0, "failed": 0}
+
+
+def test_a_document_added_as_its_file_fails_ends_when_it_is_cut(
+    make_harness: Callable[..., Harness], told: Told, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file's event was handled before the document existed, so no event will bring the document anything."""
+    h = make_harness(
+        settings_overrides=JOBS, notifier=told, embedding_model=Embedder(), file_extractor=Extractor(failures=1)
+    )
+    file_id = upload(h, "user_alice", "handbook.txt", REFUNDS.encode())  # not read yet: tried again later
+    inserting = PgKnowledgeRepository.insert
+
+    def failed_just_before(repository: PgKnowledgeRepository, ctx: TenantContext, new: NewDocument) -> Document | None:
+        superuser_query(h.database_url, "UPDATE app.files SET status = 'failed', code = 'processing_failed'")
+        return inserting(repository, ctx, new)
+
+    monkeypatch.setattr(PgKnowledgeRepository, "insert", failed_just_before)
+    added(add_file(h, "user_alice", file_id))
     drain(h)
 
-    assert [(n.kind, n.body) for n in told.notices[1:]] == [
-        (
-            "rag.document_failed",
-            "handbook.txt: No text could be read from its file. Delete it, and add a file that holds text.",
-        )
-    ]
+    stored = superuser_query(h.database_url, "SELECT status, code FROM app.rag_documents")
+    assert stored == [("failed", "file_unreadable")]
+    assert told.kinds() == ["rag.document_failed"]
+
+
+def test_the_files_failure_handled_twice_ends_the_document_once(
+    make_harness: Callable[..., Harness], told: Told
+) -> None:
+    h = reading_fails(make_harness, told)
+    file_id = upload(h, "user_alice", "handbook.txt", REFUNDS.encode())
+    added(add_file(h, "user_alice", file_id))
+    drain(h)
+    told.notices.clear()
+
+    again = FileFailed(
+        file_id=UUID(file_id), user_id=user_of(h, "user_alice"), org_id=None, code=FileCode.PROCESSING_FAILED
+    )
+    record(h, again)
+    drain(h)
+
+    assert recorded(h, "rag.document_failed") == [("processed", 1)]
+    assert told.kinds() == ["files.file_failed"]  # the files module's own handler, and nothing about the document
+
+
+def test_a_document_deleted_before_its_file_fails_is_told_of_nothing(
+    make_harness: Callable[..., Harness], told: Told
+) -> None:
+    h = reading_fails(make_harness, told)
+    document_id = added(add_file(h, "user_alice", upload(h, "user_alice", "handbook.txt", REFUNDS.encode())))
+    r = h.client.delete(f"{DOCUMENTS}/{document_id}", headers=h.login("user_alice"))
+    assert r.status_code == 204, r.text
+
+    drain(h)
+
+    assert recorded(h, "rag.document_failed") == []
+    assert told.kinds() == ["files.file_failed"]
 
 
 def test_a_document_given_up_for_a_used_up_budget_is_not_said_to_go_on(
