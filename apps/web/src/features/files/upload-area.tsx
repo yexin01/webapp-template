@@ -1,7 +1,11 @@
 "use client";
 
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from "react";
 
+import { presentError } from "@/lib/api/errors";
+import { signInUrlFor } from "@/lib/page-access";
 import { focusIn, useFocusAfterRender } from "@/ui/use-focus-after-render";
 
 import { formatBytes, uploadProblem } from "./describe";
@@ -83,6 +87,7 @@ export function UploadArea({
   const [problems, setProblems] = useState<Problem[]>([]);
   const [spoken, setSpoken] = useState("");
   const latest = useRef(uploads);
+  const pathname = usePathname();
   const focusAfterRender = useFocusAfterRender();
   const active = notFailed(uploads).length > 0;
   const retryable = uploads.filter((upload) => upload.retryable);
@@ -282,6 +287,13 @@ export function UploadArea({
                     {/* The message is read by itself, so it says which file it is about. */}
                     <span className="visually-hidden">{upload.name}: </span>
                     {uploadProblem(upload.error)}
+                    {/* The way back in, as the other pages' error view gives it. */}
+                    {presentError(upload.error).action === "sign-in" && (
+                      <>
+                        {" "}
+                        <Link href={signInUrlFor(pathname, window.location.search)}>Sign in</Link>
+                      </>
+                    )}
                   </p>
                 ) : (
                   <span className={styles.progress}>

@@ -283,6 +283,20 @@ describe("uploading (FILE-02, FILE-03)", () => {
     expect(within(row("a.txt")).queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("has the way to sign in beside a file refused because the session ended", async () => {
+    api.createFile.mockRejectedValue(
+      new ApiError(401, "UNAUTHENTICATED", "Authentication is required.", "req_1"),
+    );
+    const { choose } = await renderPanel();
+    await choose(textFile("a.txt"));
+    const refusal = await within(row("a.txt")).findByRole("alert");
+    expect(refusal).toHaveTextContent("a.txt: Sign in again to continue.");
+    expect(within(refusal).getByRole("link", { name: "Sign in" })).toHaveAttribute(
+      "href",
+      "/sign-in?redirect_url=%2Ffiles",
+    );
+  });
+
   it("says that uploading is turned off", async () => {
     api.createFile.mockRejectedValue(new ApiError(503, "NOT_CONFIGURED", "Not configured.", "req_1"));
     const { choose } = await renderPanel();
