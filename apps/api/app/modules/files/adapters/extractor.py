@@ -3,7 +3,7 @@
 A hostile file meets a process that is killed after ``FILES_EXTRACT_SECONDS``, gets no setting or secret of the API in
 its environment, and takes its memory limit and its crashes with it. It bounds time and memory and no more: the child
 is not a sandbox, it runs as the same user. A file is never read in the API's process: where no child can be started,
-or one is stopped from outside, the outbox tries again.
+or SIGTERM or SIGINT stops one, the outbox tries again.
 """
 
 from __future__ import annotations

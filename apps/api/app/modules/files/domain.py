@@ -26,8 +26,8 @@ FILE_DELETE = Permission("file:delete", personal=True, org_roles=ALL_ROLES)
 
 MAX_NAME_LENGTH = 255
 DOWNLOAD_TYPE = "application/octet-stream"  # what every file is given back as, whatever it is (FILE-07)
-# A user's uploads declared and not yet completed, in one workspace: bytes that never come still take a row each, and
-# the quota counts bytes only.
+# A user's uploads declared, not yet completed and with an address that still takes bytes, in one workspace: bytes
+# that never come still take a row each, and the quota counts bytes only.
 MAX_PENDING_UPLOADS = 50
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"

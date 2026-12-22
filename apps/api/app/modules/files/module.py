@@ -61,6 +61,7 @@ def build_files(
             max_bytes=settings.files_max_bytes,
             max_total_bytes_per_owner=settings.files_max_total_bytes_per_owner,
             uploads_per_user_per_minute=settings.files_uploads_per_user_per_minute,
+            uploads_per_user_per_day=settings.files_uploads_per_user_per_day,
             writes_per_user_per_minute=core.writes_per_user_per_minute,
             url_ttl_seconds=settings.files_url_ttl_seconds,
             outbox_max_attempts=core.outbox_max_attempts,

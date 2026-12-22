@@ -61,19 +61,21 @@ class FilesProbe:
     def _check_store(self) -> Verdict:
         key = f"probe/{secrets.token_hex(16)}"
         copy = f"{key}-copy"
-        deleted = True
+        refused: Exception | None = None
         try:
             wrong = self._round_trip(key, copy)
         finally:
             for written in (copy, key):  # each on its own: one that fails leaves the other to be deleted
                 try:
                     self._store.delete(written)
-                except Exception:  # noqa: BLE001 - whatever the store raised, the first failure is what is reported
-                    deleted = False
+                except Exception as error:  # noqa: BLE001 - kept: the first failure is what is reported
+                    refused = refused or error
         if wrong is not None:
             return wrong
+        if refused is not None:
+            raise refused  # its own message says why, which for a refusal names the key's permissions
         try:
-            gone = deleted and self._store.stat(key) is None
+            gone = self._store.stat(key) is None
         except ProviderRejectedError:
             return Verdict(Outcome.FAILED, _LIST_BUCKET, "missing_object_refused")
         if not gone:

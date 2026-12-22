@@ -80,7 +80,7 @@ MAX_TEXT_PARTS = 50
 MAX_TEXT_PAGE_CHARACTERS = 500_000
 
 _ABANDONED_AFTER = 24 * 60 * 60  # an upload not completed by then never will be: its address expired long ago
-_STALLED_AFTER = 2 * 24 * 60 * 60  # past every retry of the outbox
+_STALLED_AFTER = 2 * 24 * 60 * 60  # since the last attempt: the outbox never waits that long, even drained daily
 # Past any completion: a queued key is deleted only after the request that may still write it has ended.
 _INTENT_DELAY = 60 * 60
 _RETRY_DELETION_AFTER = 60 * 60
@@ -89,6 +89,7 @@ _SWEEP_BATCH = 500
 # What reading one upload also clears of the queue of deletions, and the time it gives to it.
 _CLEARED_PER_UPLOAD = 10
 _CLEARING_SECONDS = 5.0
+_MINUTE, _DAY = 60, 24 * 60 * 60
 
 _NOT_ARRIVED = "The file's bytes have not arrived. Upload them to the address you were given, then complete."
 _ADDRESS_EXPIRED = "The upload address expired before the bytes arrived. Delete this file and upload it again."
@@ -101,6 +102,7 @@ class FileLimits:
     max_bytes: int
     max_total_bytes_per_owner: int
     uploads_per_user_per_minute: int
+    uploads_per_user_per_day: int
     writes_per_user_per_minute: int
     url_ttl_seconds: int
     outbox_max_attempts: int
@@ -188,7 +190,8 @@ class FileService:
         name = clean_name(name)
         media_type = declared_media_type(media_type)
         size = declared_size(size_bytes, self._limits.max_bytes)
-        self._rate_limiter.hit(f"files:uploads:{ctx.user_id}", self._limits.uploads_per_user_per_minute, 60)
+        self._rate_limiter.hit(f"files:uploads:{ctx.user_id}", self._limits.uploads_per_user_per_minute, _MINUTE)
+        self._rate_limiter.hit(f"files:uploads-day:{ctx.user_id}", self._limits.uploads_per_user_per_day, _DAY)
         file_id = uuid4()
         org_id = ctx.org_id
         key = staging_key(org_id, None if org_id else ctx.user_id, file_id)
@@ -196,7 +199,7 @@ class FileService:
         with self._tx.as_tenant(ctx) as t:
             require_member(t, ctx, FILE_CREATE)
             t.repo.lock_quota(ctx)  # two creates at once cannot both take the last of it
-            if t.repo.pending_uploads(ctx) >= MAX_PENDING_UPLOADS:
+            if t.repo.pending_uploads(ctx, self._clock.now()) >= MAX_PENDING_UPLOADS:
                 raise ConflictError(
                     f"You have {MAX_PENDING_UPLOADS} uploads under way, the most at once. Finish or delete one first."
                 )
