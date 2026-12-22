@@ -509,6 +509,71 @@ def test_one_request_leaves_a_slow_place_free_whatever_was_left_behind(harness: 
     assert statuses(harness, Slow) == [DONE] * 7
 
 
+def test_a_place_that_another_request_gives_back_goes_to_an_event_that_waits(harness: Harness) -> None:
+    """Two other requests hold places, so a request with two slow events gets one run for them. Once the others end,
+    three places are free: the second event does not wait for the first, which still hangs."""
+    others, first, second = Hang(), Hang(), Hang()
+    own = [seeded(harness, Slow) for _ in range(2)]
+    of_its_own = {own[0]: first, own[1]: second}
+
+    def slow(event: Delivered[Slow]) -> None:
+        of_its_own.get(event.id, others)(event)
+
+    with server(harness, dispatcher(harness, slow=slow), others, first, second) as app:
+        waiting = busy_slow_places(harness, app, others, SLOW_PLACES - 2)
+        request = app.request(*((event_id, Slow) for event_id in own))
+        first.await_entered(1)
+        assert not second.entered.acquire(timeout=0.5), "a further run takes the last free place"
+        others.release.set()
+        for other in waiting:
+            other.result(WAIT_SECONDS)
+        second.await_entered(1)
+        first.release.set()
+        second.release.set()
+        request.result(WAIT_SECONDS)
+    assert statuses(harness, Slow) == [DONE] * SLOW_PLACES
+
+
+def test_of_the_passes_that_wait_one_takes_the_place_given_back(harness: Harness) -> None:
+    """Two requests with two slow events each get one run each, beside two other requests. A place that one of those
+    gives back stays free, as a further run leaves one. When the second is given back, one of the two that wait starts
+    its event, not both: that would leave no place for another request."""
+    one, another, first, waiting_events = Hang(), Hang(), Hang(), Hang()
+    passes = [[seeded(harness, Slow) for _ in range(2)] for _ in range(2)]
+    of_its_own = {**{own[0]: first for own in passes}, **{own[1]: waiting_events for own in passes}}
+    other_events = [seeded(harness, Slow) for _ in range(2)]
+    of_its_own |= {other_events[0]: one, other_events[1]: another}
+
+    def slow(event: Delivered[Slow]) -> None:
+        of_its_own[event.id](event)
+
+    with server(harness, dispatcher(harness, slow=slow), one, another, first, waiting_events) as app:
+        others = []
+        for event_id, hang in zip(other_events, (one, another), strict=True):
+            others.append(app.request((event_id, Slow)))
+            hang.await_entered(1)
+        requests = []
+        for own in passes:
+            requests.append(app.request(*((event_id, Slow) for event_id in own)))
+            first.await_entered(1)
+
+        one.release.set()
+        others[0].result(WAIT_SECONDS)
+        assert not waiting_events.entered.acquire(timeout=0.5), "a further run takes the last free place"
+        another.release.set()
+        others[1].result(WAIT_SECONDS)
+        waiting_events.await_entered(1)
+        assert not waiting_events.entered.acquire(timeout=0.5), "two passes took one place"
+
+        first.release.set()
+        waiting_events.release.set()
+        for request in requests:
+            request.result(WAIT_SECONDS)
+        second_part = app._middleware._second
+        assert app._portal.call(lambda: len(second_part._waiting_for_this_loop())) == 0, "a pass that ended is rung"
+    assert statuses(harness, Slow) == [DONE] * 6
+
+
 def test_the_event_of_a_run_that_found_no_place_is_the_next_runs_first(
     make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture
 ) -> None:

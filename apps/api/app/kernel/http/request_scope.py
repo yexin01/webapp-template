@@ -16,7 +16,8 @@ import logging
 import threading
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from functools import partial
 from typing import NamedTuple
@@ -269,7 +270,8 @@ class _Pass:
 
 
 class _Bell:
-    """Wakes a pass on its event loop: rung for each hand-over, and when a part or a run of one ends."""
+    """Wakes a pass on its event loop: rung for each hand-over, when a part or a run of one ends, and, while the pass
+    has an event waiting for a slow place, when any pass gives one back."""
 
     def __init__(self) -> None:
         self._rung = anyio.Event()
@@ -294,6 +296,7 @@ class _Places:
         self._slow = slow
         self._slots: RunVar[anyio.Semaphore] = RunVar(f"dispatch_slots_{id(self)}")
         self._threads: RunVar[anyio.CapacityLimiter] = RunVar(f"dispatch_threads_{id(self)}")
+        self._waiting: RunVar[set[_Bell]] = RunVar(f"dispatch_waiting_{id(self)}")
 
     def take(self, *, leaving: int = 0) -> bool:
         """Take a place if one is free now and ``leaving`` more stay free."""
@@ -304,8 +307,23 @@ class _Places:
         return True
 
     def give_back(self) -> None:
-        """A place that was taken and is not used."""
+        """A place that was taken: to whoever waits for one, else free. The passes with an event waiting for a free
+        place are told, since nothing else would tell them when another request's run ends."""
         self._slots_for_this_loop().release()
+        for bell in self._waiting_for_this_loop():
+            bell.ring()
+
+    @contextmanager
+    def telling(self, bell: _Bell) -> Iterator[None]:
+        """Ring ``bell`` for every place given back while the block runs, which is while its pass has an event that a
+        free place would start. Each rung pass looks for itself, one after another on the loop, so two never take one
+        place."""
+        waiting = self._waiting_for_this_loop()
+        waiting.add(bell)
+        try:
+            yield
+        finally:
+            waiting.discard(bell)
 
     async def wait(self, *, events: int) -> bool:
         """Take a place once one is free. False, with a line in the log, if none is within the wait: ``events`` is
@@ -327,7 +345,7 @@ class _Places:
                 logger.exception("after_response_dispatch_failed", extra={"events": events, "slow": self._slow})
             return False
         finally:
-            self._slots_for_this_loop().release()
+            self.give_back()
         return True
 
     def _on_thread(self, work: Callable[[], None]) -> None:
@@ -340,6 +358,14 @@ class _Places:
         except LookupError:
             created = anyio.Semaphore(self._size)
             self._slots.set(created)
+            return created
+
+    def _waiting_for_this_loop(self) -> set[_Bell]:
+        try:
+            return self._waiting.get()
+        except LookupError:
+            created: set[_Bell] = set()
+            self._waiting.set(created)
             return created
 
     def _threads_for_this_loop(self) -> anyio.CapacityLimiter:
@@ -452,12 +478,13 @@ class AfterResponseDispatch:
     async def _second_part(self, work: _Pass, bell: _Bell, first_over: anyio.Event) -> None:
         """Run the second part for as long as there may be something for it.
 
-        Each slow event that waits gets a run of its own while a place can be had. The event leaves its queue as the
-        run starts, so that no bell starts a second run for it; a run that finds no place puts it back. A further run
-        of the pass leaves a place free. A pass that has had no run looks once, after the first part, for slow events
-        that others left, and only while no slow run goes on in the process: one that does looks for them itself, and
-        a second look would wait for the connection that run works with. After a run that failed there is no other;
-        after one that found no place, none waits for a place again."""
+        Each slow event that waits gets a run of its own while a place can be had, also one that another request's run
+        gives back (``_Places.telling``). The event leaves its queue as the run starts, so that no bell starts a second
+        run for it; a run that finds no place puts it back. A further run of the pass leaves a place free. A pass that
+        has had no run looks once, after the first part, for slow events that others left, and only while no slow run
+        goes on in the process: one that does looks for them itself, and a second look would wait for the connection
+        that run works with. After a run that failed there is no other; after one that found no place, none waits for
+        a place again."""
         going, deferred, failed, looked = 0, False, False, not self._dispatcher.has_slow
 
         async def run(taken: _Taken | None, *, placed: bool) -> None:
@@ -498,4 +525,5 @@ class AfterResponseDispatch:
                     if looked or not in_time or not self._second.take(leaving=SLOW_PLACES - 1):
                         return
                     start(None, placed=True)
-                await news.wait()
+                with self._second.telling(bell) if in_time and work.slow_waiting else nullcontext():
+                    await news.wait()
