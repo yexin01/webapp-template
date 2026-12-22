@@ -37,8 +37,8 @@ module. The first (``dispatch``, then ``dispatch_left``) handles the request's
 events that are not slow, then what their handlers record, step after step, and
 then what others left; it never starts a slow event. The second
 (``dispatch_slow``, then ``dispatch_left`` for the slow kind) handles the slow
-events of the request and those the first part's handlers recorded, with what
-follows from them, and then the slow events others left. "Left" means that no
+events of the request and those the first part's handlers hand over to it, with
+what follows from them, and then the slow events others left. "Left" means that no
 worker has tried them although they have been due for longer than a request
 waits for a free slot. So neither a chain of handlers nor a busy instance waits
 for a schedule. The pass leaves the retries to ``drain-outbox``, so an event
@@ -56,6 +56,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from typing import NamedTuple
 from uuid import UUID
 
@@ -111,6 +112,19 @@ def note_recorded_event(event_id: UUID, event_type: str) -> None:
     recorded = _recorded.get()
     if recorded is not None:
         recorded.append(RecordedEvent(event_id, event_type))
+
+
+# How the pass after a response records what concerns other requests' events. The HTTP layer hands in a way to run it
+# for nobody in particular (``run_unattributed``), so that its log lines carry no request's ID (OBS-04).
+type ForOthers = Callable[[Callable[[], None]], None]
+
+
+def _here(work: Callable[[], None]) -> None:
+    work()
+
+
+def _leave(event_id: UUID) -> None:
+    """Of a slow event that the first part comes upon and nothing takes over: it waits, untried."""
 
 
 def retry_delay(attempt: int) -> timedelta:
@@ -187,13 +201,24 @@ class OutboxDispatcher:
     def is_slow(self, event_type: str) -> bool:
         return self._handlers.is_slow(event_type)
 
+    @property
+    def has_slow(self) -> bool:
+        """Whether this app has a slow handler at all."""
+        return bool(self._handlers.slow_types())
+
     def drain(
-        self, ids: Sequence[UUID] | None = None, *, time_budget_seconds: float | None = None, leave_slow: bool = False
+        self,
+        ids: Sequence[UUID] | None = None,
+        *,
+        time_budget_seconds: float | None = None,
+        leave_slow: bool = False,
+        for_others: ForOthers = _here,
     ) -> DrainReport:
         """Record expired leases, then dispatch due events one at a time.
 
         - With ``ids``: only those events; with ``leave_slow``, of them only those that are not slow (the first part
-          of the pass after a response, ``dispatch``).
+          of the pass after a response, ``dispatch``). The expired leases are
+          then other requests', and are recorded through ``for_others``.
         - Otherwise until no event is due or, with a time budget (the
           ``drain-outbox`` job), until the budget is spent: the report says
           so (``budget_spent``) and the drain logs ``outbox_drain_incomplete``.
@@ -209,9 +234,11 @@ class OutboxDispatcher:
             return report
         deadline = time.monotonic() + time_budget_seconds if time_budget_seconds is not None else None
         with self._tx.as_system() as t:
-            self._expire_leases(t.repo, report)
             if ids is None:
+                self._expire_leases(t.repo, report)
                 self._dead_letter_exhausted(t.repo, report)
+            else:  # other requests' events, whoever comes upon them
+                for_others(partial(self._expire_leases, t.repo, report))
             event = self._claim_next(t.repo, ids, leave_slow=leave_slow)
         while event is not None:
             self._handle(event, report)
@@ -226,65 +253,82 @@ class OutboxDispatcher:
             logger.warning("outbox_drain_incomplete", extra={**report.counts(), "budget_seconds": time_budget_seconds})
         return report
 
-    def dispatch(self, ids: Sequence[UUID], *, deadline: float, slow_to: deque[UUID] | None = None) -> DrainReport:
+    def dispatch(
+        self,
+        ids: Sequence[UUID],
+        *,
+        deadline: float,
+        hand_over: Callable[[UUID], None] | None = None,
+        for_others: ForOthers = _here,
+    ) -> DrainReport:
         """The first part of the pass after a response: of the events a request recorded (``ids``), those that are not
         slow, whatever time they take; then what their handlers record, step after step, until nothing new is recorded
         or the ``deadline`` (of ``time.monotonic()``) has passed.
 
-        It starts no slow event. A slow one that a handler records is added to ``slow_to``, for the second part; the
-        request's own slow events are the caller's to hand to it. An event that fails waits for ``drain-outbox``, and
-        so does one that the deadline leaves.
+        It starts no slow event. A slow one that a handler records is passed to ``hand_over``, for the second part; the
+        request's own slow events are the caller's to give it. An event that fails waits for ``drain-outbox``, and so
+        does one that the deadline leaves.
         """
         with recorded_events() as follow_ups:
-            report = self.drain(ids, leave_slow=True)
-            self._follow_up(follow_ups, deadline, report, slow_to=deque() if slow_to is None else slow_to)
+            report = self.drain(ids, leave_slow=True, for_others=for_others)
+            self._follow_up(follow_ups, deadline, report, hand_over=hand_over or _leave)
         return report
 
-    def dispatch_slow(self, ids: deque[UUID], *, deadline: float) -> DrainReport:
-        """The second part of the pass: the slow events among ``ids``, and then what follows from them, slow or not,
-        since a chain goes on where it is. It starts none once the ``deadline`` has passed, not even the request's own.
+    def dispatch_slow(self, ids: deque[UUID], *, deadline: float, for_others: ForOthers = _here) -> DrainReport:
+        """The second part of the pass: the slow events among ``ids``, each followed by what follows from it, slow or
+        not, since a chain goes on where it is. It starts none once the ``deadline`` has passed, not even the request's
+        own.
 
-        It takes each event from ``ids`` as it starts it, so another thread may add to ``ids`` meanwhile.
+        It takes each event from ``ids`` as it starts it, so other threads may add to ``ids`` and take from it
+        meanwhile.
         """
         report = DrainReport()
         slow = self._handlers.slow_types()
         if not ids or not slow:
             return report
         with self._tx.as_system() as t:
-            self._expire_leases(t.repo, report)
-        with recorded_events() as follow_ups:
-            while ids and time.monotonic() < deadline:
-                with self._tx.as_system() as t:
-                    event = self._claim(t.repo, [ids.popleft()], only_types=slow)
-                if event is not None:
+            for_others(partial(self._expire_leases, t.repo, report))
+        while ids and time.monotonic() < deadline:
+            try:
+                event_id = ids.popleft()
+            except IndexError:  # another run of the second part took the last one
+                break
+            event = self._claim_in_time(deadline, [event_id], only_types=slow)
+            if event is not None:
+                with recorded_events() as follow_ups:
                     self._handle(event, report)
-            self._follow_up(follow_ups, deadline, report)
+                    self._follow_up(follow_ups, deadline, report)
         return report
 
     def dispatch_left(
-        self, *, left_after: timedelta, deadline: float, slow: bool = False, slow_to: deque[UUID] | None = None
+        self,
+        *,
+        left_after: timedelta,
+        deadline: float,
+        slow: bool = False,
+        hand_over: Callable[[UUID], None] | None = None,
+        at_most: int | None = None,
     ) -> DrainReport:
         """Dispatch what others left, and what follows from it, until nothing is left or the ``deadline`` has passed:
-        the events that no worker has tried and that fell due at least ``left_after`` ago, never a retry.
+        the events that no worker has tried and that fell due at least ``left_after`` ago, never a retry. With
+        ``at_most``, no more of them once that many events have been handled.
 
         With ``slow``, the slow ones (the second part), and what follows from them; without, the others (the first
-        part), where a slow event that follows is added to ``slow_to`` instead of being started.
+        part), where a slow event that follows is passed to ``hand_over`` instead of being started.
         """
         report = DrainReport()
         types = self._handlers.slow_types()
         if slow and not types:
             return report
         only, without = (types, ()) if slow else (None, types)
-        aside = None if slow else (deque() if slow_to is None else slow_to)
-        while time.monotonic() < deadline:
-            with self._tx.as_system() as t:
-                since = self._clock.now() - left_after
-                event = self._claim(t.repo, None, untried_since=since, only_types=only, without_types=without)
+        aside = None if slow else hand_over or _leave
+        while time.monotonic() < deadline and (at_most is None or report.claimed < at_most):
+            event = self._claim_in_time(deadline, None, left_after=left_after, only_types=only, without_types=without)
             if event is None:
                 break
             with recorded_events() as follow_ups:
                 self._handle(event, report)
-                self._follow_up(follow_ups, deadline, report, slow_to=aside)
+                self._follow_up(follow_ups, deadline, report, hand_over=aside)
         return report
 
     def _follow_up(
@@ -293,19 +337,35 @@ class OutboxDispatcher:
         deadline: float,
         report: DrainReport,
         *,
-        slow_to: deque[UUID] | None = None,
+        hand_over: Callable[[UUID], None] | None = None,
     ) -> None:
         """Handle the events in ``recorded``, to which their own handlers add, in the order they were recorded. With
-        ``slow_to``, a slow one is added to it instead."""
+        ``hand_over``, a slow one is passed to it instead."""
         while recorded and time.monotonic() < deadline:
             event_id, event_type = recorded.popleft()
-            if slow_to is not None and self._handlers.is_slow(event_type):
-                slow_to.append(event_id)
+            if hand_over is not None and self._handlers.is_slow(event_type):
+                hand_over(event_id)
                 continue
-            with self._tx.as_system() as t:
-                event = self._claim(t.repo, [event_id])
+            event = self._claim_in_time(deadline, [event_id])
             if event is not None:  # else its transaction rolled back, or another worker has it
                 self._handle(event, report)
+
+    def _claim_in_time(
+        self,
+        deadline: float,
+        ids: Sequence[UUID] | None,
+        *,
+        left_after: timedelta | None = None,
+        only_types: Sequence[str] | None = None,
+        without_types: Sequence[str] = (),
+    ) -> StoredEvent | None:
+        """Lease one event of the pass in a transaction of its own, unless the ``deadline`` has passed by the time
+        there is a connection for it: a thread of the pass may wait long for one (``PASS_CONNECTION_WAIT_SECONDS``)."""
+        with self._tx.as_system() as t:
+            if time.monotonic() >= deadline:
+                return None
+            since = None if left_after is None else self._clock.now() - left_after
+            return self._claim(t.repo, ids, untried_since=since, only_types=only_types, without_types=without_types)
 
     def _handle(self, event: StoredEvent, report: DrainReport) -> None:
         """Run a leased event's handlers and commit the outcome."""

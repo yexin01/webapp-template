@@ -41,6 +41,9 @@ logger = logging.getLogger(__name__)
 FEATURE = "rag"  # what the calls of the models are counted under (LLM-15)
 EMBED_BATCH = 64  # passages per call of the embedding model
 BATCHES_PER_STEP = 4  # per event, so that no handler runs for long
+# Without a place, not before this: hundreds of waiting documents then come round less often than one lap through them
+# takes, so other slow events get their turn.
+_PLACE_WAIT_SECONDS = 10
 # No request is made after this long. The pass after a response may start the handler 60 s after it, and a request is
 # waited for up to LLM_ANSWER_TIMEOUT_SECONDS (120 s by default): together within the 300 s a function has (ARCH-15).
 _RUN_TIME = timedelta(seconds=40)
@@ -258,18 +261,21 @@ class Ingestion:
         broken: DocumentCode,
     ) -> None:
         """Run one step of the chain. No place free among the calls of the models, or a budget used up, means that
-        nothing was asked: the event is put off until the error says, and costs no attempt. What another system did not
-        do (the provider is down) is retried with the outbox's backoff and reported as a warning; a missing model or a
-        refused key ends the chain at once, as does a text the model will not take, since it would be refused again; any
-        other failure is an error that the outbox retries. The last attempt ends the chain, and the document says why
-        and can be tried again."""
+        nothing was asked: the event is put off until the error says, for a place at least ``_PLACE_WAIT_SECONDS``, and
+        costs no attempt. What another system did not do (the provider is down) is retried with the outbox's backoff and
+        reported as a warning; a missing model or a refused key ends the chain at once, as does a text the model will
+        not take, since it would be refused again; any other failure is an error that the outbox retries. The last
+        attempt ends the chain, and the document says why and can be tried again."""
         last = delivered.attempts >= self._max_attempts
         try:
             work()
         except RateLimitedError as error:
+            seconds = error.retry_after_seconds
             if isinstance(error, BudgetExceededError):  # a day's, or the provider's quota: the document says so
                 self._note(document_id, step, DocumentCode.BUDGET_EXCEEDED)
-            raise PutOffError("no place or budget", until=self._after(error.retry_after_seconds)) from error
+            else:  # no place: a person is told a second, a step in the background waits longer
+                seconds = max(seconds, _PLACE_WAIT_SECONDS)
+            raise PutOffError("no place or budget", until=self._after(seconds)) from error
         except DependencyUnavailableError as error:
             if last:
                 self._fail(document_id, step, DocumentCode.EMBEDDING_FAILED)

@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, ClassVar
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 
@@ -21,6 +21,7 @@ from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.events import PUT_OFF_LIMIT, Delivered, DomainEvent, EventHandlers, PutOffError, RetryLaterError
 from app.kernel.jobs import Job
 from tests.conftest import Harness, superuser_query
+from tests.outbox_harness import seeded_event
 
 pytestmark = pytest.mark.db
 
@@ -58,14 +59,7 @@ def put_off_for(harness: Harness, wait: timedelta) -> Callable[[Delivered[Any]],
 def seeded(harness: Harness, *, age: timedelta = timedelta(0), due: timedelta = timedelta(0), tried: int = 0) -> UUID:
     """A pending ``Due`` that was recorded ``age`` ago, falls due ``due`` from now and has been tried ``tried``
     times."""
-    event_id, now = uuid4(), harness.clock.now()
-    superuser_query(
-        harness.database_url,
-        "INSERT INTO app.outbox (id, event_type, payload, occurred_at, available_at, attempts) "
-        "VALUES (%s, 'putoff.due', '{}', %s, %s, %s)",
-        (event_id, now - age, now + due, tried),
-    )
-    return event_id
+    return seeded_event(harness, Due.event_type, age=age, due=due, tried=tried)
 
 
 def row(harness: Harness, event_id: UUID) -> tuple[str, int, datetime, datetime | None, str | None]:
@@ -156,9 +150,10 @@ def test_of_several_moments_the_earliest_counts(harness: Harness) -> None:
 def test_the_moment_is_kept_between_a_second_and_a_day_from_now(
     harness: Harness, named: timedelta, kept: timedelta
 ) -> None:
-    """A moment that has passed cannot turn a drain in a loop, and a year named by mistake is asked again tomorrow."""
+    """A moment that has passed cannot turn a drain in a loop, and a year named by mistake is asked again tomorrow.
+    The budget is there for the loop: a drain that goes round in one then fails here instead of never ending."""
     event_id = seeded(harness)
-    assert dispatcher(harness, later=put_off_for(harness, named)).drain().put_off == 1
+    assert dispatcher(harness, later=put_off_for(harness, named)).drain(time_budget_seconds=5).put_off == 1
     assert row(harness, event_id)[2] == harness.clock.now() + kept
 
 

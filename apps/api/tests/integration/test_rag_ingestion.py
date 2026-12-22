@@ -8,6 +8,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -186,6 +187,34 @@ def test_waiting_for_a_place_costs_a_document_no_attempt(make_harness: Callable[
     drain(h)
 
     assert document(h, "user_alice", document_id)["status"] == "ready"
+
+
+def due_in(harness: Harness, event_type: str) -> timedelta:
+    """How long until the one pending event of ``event_type`` falls due."""
+    [(due,)] = superuser_query(
+        harness.database_url,
+        "SELECT available_at FROM app.outbox WHERE event_type = %s AND status = 'pending'",
+        (event_type,),
+    )
+    return due - harness.clock.now()
+
+
+def test_a_step_that_finds_no_place_is_not_asked_again_for_ten_seconds(make_harness: Callable[..., Harness]) -> None:
+    """A person at a chat is told to ask again in a second. Hundreds of waiting documents that came round that often
+    would leave no other slow event its turn."""
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder, settings_overrides={"llm_max_concurrent_calls": 1})
+    with every_place_taken(h, embedder):
+        added(add_text(h, "user_alice", "Long", TEXT))
+        assert due_in(h, "rag.passages_stored") == timedelta(seconds=10)
+
+
+def test_a_used_up_budget_says_itself_when_it_is_asked_again(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    embedder.failures = {1: BudgetExceededError(3)}
+    h = make_harness(embedding_model=embedder)
+    added(add_text(h, "user_alice", "Long", TEXT))
+    assert due_in(h, "rag.passages_stored") == timedelta(seconds=3)
 
 
 def test_an_event_delivered_again_changes_nothing(make_harness: Callable[..., Harness]) -> None:

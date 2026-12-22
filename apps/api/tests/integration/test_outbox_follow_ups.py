@@ -23,12 +23,10 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from app.kernel.application import outbox as outbox_module
 from app.kernel.application.outbox import OutboxDispatcher
 from app.kernel.events import Delivered, DomainEvent, EventHandlers, StoredEvent
 from app.kernel.http import middleware as middleware_module
 from app.kernel.http import request_scope as request_scope_module
-from app.kernel.http.request_scope import run_pass
 from app.kernel.infrastructure.observability import JsonFormatter
 from app.kernel.request_context import (
     RequestTelemetry,
@@ -37,7 +35,8 @@ from app.kernel.request_context import (
     request_telemetry_var,
 )
 from app.modules.projects.domain import ProjectCreated
-from tests.conftest import Harness, superuser_query
+from tests.conftest import Harness
+from tests.outbox_harness import Stopwatch, one_request, rows, seeded_event, stopwatch_for_the_pass
 
 pytestmark = pytest.mark.db
 
@@ -54,22 +53,9 @@ class StepDone(DomainEvent):
     step: int
 
 
-class Stopwatch:
-    """Stands in for a module's ``time``: it moves only when a handler says that it took that long."""
-
-    def __init__(self) -> None:
-        self.now = 1_000.0
-
-    def monotonic(self) -> float:
-        return self.now
-
-
 @pytest.fixture
 def stopwatch(monkeypatch: pytest.MonkeyPatch) -> Stopwatch:
-    watch = Stopwatch()
-    for module in (outbox_module, request_scope_module):
-        monkeypatch.setattr(module, "time", watch)
-    return watch
+    return stopwatch_for_the_pass(monkeypatch)
 
 
 def record_step(harness: Harness, step: int) -> None:
@@ -85,24 +71,15 @@ def dispatcher(harness: Harness, handler: Callable[[Delivered[StepDone]], None])
 
 
 def seeded(harness: Harness, *, due: timedelta = timedelta(0), attempts: int = 0) -> UUID:
-    """A pending event that falls due ``due`` from now and has been tried ``attempts`` times."""
-    event_id, at = uuid4(), harness.clock.now() + due
-    superuser_query(
-        harness.database_url,
-        "INSERT INTO app.outbox (id, event_type, payload, occurred_at, available_at, attempts) "
-        "VALUES (%s, 'chain.step_done', '{\"step\": 0}', %s, %s, %s)",
-        (event_id, at, at, attempts),
-    )
-    return event_id
+    """A pending ``StepDone`` that falls due ``due`` from now and has been tried ``attempts`` times."""
+    return seeded_event(harness, StepDone.event_type, due=due, tried=attempts)
 
 
-def rows(harness: Harness) -> dict[UUID, tuple[str, int]]:
-    found = superuser_query(harness.database_url, "SELECT id, status, attempts FROM app.outbox")
-    return {event_id: (status, attempts) for event_id, status, attempts in found}
-
-
-def pass_over(outbox: OutboxDispatcher, own: list[UUID], budget: float = 60) -> None:
-    run_pass(outbox, own, left_after_seconds=LEFT_AFTER, time_budget_seconds=budget)
+def pass_over(harness: Harness, outbox: OutboxDispatcher, own: list[UUID], budget: float = 60) -> None:
+    """The pass after the response of one request that recorded ``own``, with ``budget`` seconds."""
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(request_scope_module, "TIME_BUDGET_SECONDS", budget)
+        one_request(harness, outbox, [(event_id, StepDone) for event_id in own])
 
 
 def test_what_a_handler_records_is_handled_in_the_same_pass_step_after_step(harness: Harness) -> None:
@@ -139,7 +116,7 @@ def test_what_a_handler_records_before_it_fails_is_handled_once_it_exists(harnes
                 t.record(StepDone(step=2))
                 raise RuntimeError("after the second event, in its transaction")
 
-    pass_over(dispatcher(harness, handler), [seeded(harness)])
+    pass_over(harness, dispatcher(harness, handler), [seeded(harness)])
     assert handled == [0, 1]
     assert sorted(rows(harness).values()) == [("pending", 1), ("processed", 1)]
 
@@ -153,7 +130,7 @@ def test_a_pass_takes_what_others_left_and_leaves_the_retries(harness: Harness) 
     sooner = seeded(harness, due=-timedelta(minutes=2))
     not_due = seeded(harness, due=timedelta(minutes=1))
     handled: list[UUID] = []
-    pass_over(dispatcher(harness, lambda event: handled.append(event.id)), [own])
+    pass_over(harness, dispatcher(harness, lambda event: handled.append(event.id)), [own])
     assert handled == [own, sooner, later]
     done = ("processed", 1)
     assert rows(harness) == {own: done, sooner: done, later: done, retry: ("pending", 1), not_due: ("pending", 0)}
@@ -164,7 +141,7 @@ def test_a_pass_leaves_the_event_of_a_request_that_is_about_to_handle_it(harness
     handle them without the ID of the request they belong to."""
     own = seeded(harness)
     fresh = seeded(harness, due=-timedelta(seconds=LEFT_AFTER - 1))
-    pass_over(dispatcher(harness, lambda event: None), [own])
+    pass_over(harness, dispatcher(harness, lambda event: None), [own])
     assert rows(harness) == {own: ("processed", 1), fresh: ("pending", 0)}
 
 
@@ -177,7 +154,7 @@ def test_what_was_left_is_followed_through_its_steps_too(harness: Harness) -> No
         if event.id == left or event.event.step == 1:
             record_step(harness, event.event.step + 1)
 
-    pass_over(dispatcher(harness, go_on), [own])
+    pass_over(harness, dispatcher(harness, go_on), [own])
     assert handled == [0, 0, 1, 2]
     assert list(rows(harness).values()) == [("processed", 1)] * 4
 
@@ -188,7 +165,7 @@ def test_an_event_that_fails_in_a_pass_is_not_tried_again_by_it(harness: Harness
     def fail(event: Delivered[StepDone]) -> None:
         raise RuntimeError("downstream down")
 
-    pass_over(dispatcher(harness, fail), [own])
+    pass_over(harness, dispatcher(harness, fail), [own])
     assert rows(harness) == {own: ("pending", 1), left: ("pending", 1)}
 
 
@@ -206,7 +183,7 @@ def test_the_requests_own_events_are_handled_whatever_the_time_left(
         record_step(harness, 1)
 
     with caplog.at_level(logging.INFO):
-        pass_over(dispatcher(harness, handler), own, budget=0)
+        pass_over(harness, dispatcher(harness, handler), own, budget=0)
     assert sorted(handled) == sorted(own)
     assert rows(harness)[left] == ("pending", 0)
     assert sorted(rows(harness).values()) == [("pending", 0)] * 3 + [("processed", 1)] * 2
@@ -226,7 +203,7 @@ def test_a_chain_without_an_end_stops_with_the_budget(harness: Harness, stopwatc
         if event.id == first or event.event.step > 0:
             record_step(harness, event.event.step + 1)
 
-    pass_over(dispatcher(harness, again), [own])
+    pass_over(harness, dispatcher(harness, again), [own])
     pending = [("pending", 0)] * (2 if begun_by == "the request" else 1)
     assert sorted(rows(harness).values()) == pending + [("processed", 1)] * 6
 
@@ -252,7 +229,7 @@ def test_what_a_request_began_is_handled_under_its_id_and_what_others_left_under
     telemetry = RequestTelemetry("req-own-events-1", user_id=user)
     id_token, telemetry_token = request_id_var.set("req-own-events-1"), request_telemetry_var.set(telemetry)
     try:
-        pass_over(dispatcher(harness, log), [own])
+        pass_over(harness, dispatcher(harness, log), [own])
         after = (request_id_var.get(), request_telemetry_var.get())
     finally:
         request_telemetry_var.reset(telemetry_token)
