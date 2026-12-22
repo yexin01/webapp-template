@@ -557,7 +557,7 @@ Current behavior:
 - `user.deleted` from Clerk revokes all of the user's organization memberships, and no membership read taken earlier can restore them. The user is marked deleted (`deleted_at`), so their remaining tokens are refused and nothing provisions them again; the mark erases nothing ([above](#a-user-deleted-in-clerk)). Application data is retained.
   Billing expires the user's open Checkout Sessions and sets the user's subscription to end at the period's end; billing records are retained. <!-- pack:stripe -->
 - Webhook ledgers store event IDs and types only, not payloads.
-- The assistant's conversations are kept until the person who started them deletes them; `user.deleted` keeps the user row, and so keeps them. <!-- pack:assistant -->
+- The assistant's conversations are kept until the person who started them deletes them; `user.deleted` keeps the user row, and so keeps them. Somebody who has left an organization can no longer read or delete theirs there (`404`), and no administrator sees them: they stay until the user's or the organization's row is removed. <!-- pack:assistant -->
 - Telemetry retention follows each provider's project settings.
 
 ## Performance testing
