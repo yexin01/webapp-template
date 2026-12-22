@@ -57,7 +57,7 @@ The chat's key is sent to the chat's address only. If `LLM_EMBEDDING_PROVIDER` i
 
 **The budgets.** `LLM_TOKENS_PER_USER_PER_DAY` (500000) and `LLM_TOKENS_GLOBAL_PER_DAY` (5000000), input and output together, a day being a day in UTC. A job that calls a model for no one person passes `Caller(None, org_id, feature)`: the call counts to everyone's day, and no person's budget or calls a minute are asked.
 
-**The other limits**, each in `.env.example`: `LLM_MAX_INPUT_CHARACTERS` (400000), `LLM_MAX_OUTPUT_TOKENS` (8192), `LLM_CALLS_PER_USER_PER_MINUTE` (60), `LLM_MAX_CONCURRENT_CALLS` (8 answers or batches of embeddings at once, per instance), `LLM_ANSWER_TIMEOUT_SECONDS` (120), and for the check `LLM_TIMEOUT_SECONDS` (30, also one attempt of an embedding call), `LLM_CHECKS_PER_USER_PER_MINUTE` (5), `LLM_CHECKS_GLOBAL_PER_DAY` (200) and `LLM_MAX_CONCURRENT_CHECKS` (4).
+**The other limits**, each in `.env.example`: `LLM_MAX_INPUT_CHARACTERS` (400000), `LLM_MAX_OUTPUT_TOKENS` (8192), `LLM_CALLS_PER_USER_PER_MINUTE` (60), `LLM_MAX_CONCURRENT_CALLS` (8 answers or batches of embeddings at once, per instance), `LLM_ANSWER_TIMEOUT_SECONDS` (120; a question's vector has 40 seconds of it at most, retries included), and for the check `LLM_TIMEOUT_SECONDS` (30, also one attempt of an embedding call), `LLM_CHECKS_PER_USER_PER_MINUTE` (5), `LLM_CHECKS_GLOBAL_PER_DAY` (200) and `LLM_MAX_CONCURRENT_CHECKS` (4).
 
 ### A model on your own machine (Ollama)
 

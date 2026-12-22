@@ -15,6 +15,7 @@ from app.kernel.errors import (
     DependencyUnavailableError,
     ProviderRejectedError,
 )
+from app.modules.llm.adapters import embeddings
 from app.modules.llm.adapters.embeddings import (
     CompatibleEmbeddings,
     GeminiEmbeddings,
@@ -253,6 +254,24 @@ class TestRetries:
         busy = Reply(status=429, body={}, headers={"retry-after": "60"})
         with provider_stub(busy) as stub, pytest.raises(DependencyUnavailableError):
             built(OpenAIEmbeddings, stub.url, answer_timeout_seconds=10.0).embed(["a"], QUERY)
+        assert len(stub.requests) == 1
+
+    def test_a_questions_vector_has_less_time_than_a_documents(self) -> None:
+        """A person waits for it: 40 seconds, its retries included, so a wait of 60 is not made."""
+        sleeps: list[float] = []
+        busy = Reply(status=429, body={}, headers={"retry-after": "60"})
+        with provider_stub(busy, Reply(body=openai_answer((1.0,)))) as stub, pytest.raises(BusyError):
+            built(OpenAIEmbeddings, stub.url, sleeps=sleeps, answer_timeout_seconds=120.0).embed(["a"], QUERY)
+        assert (len(stub.requests), sleeps) == (1, [])
+        with provider_stub(busy, Reply(body=openai_answer((1.0,)))) as stub:
+            adapter = built(OpenAIEmbeddings, stub.url, sleeps=sleeps, answer_timeout_seconds=120.0)
+            assert adapter.embed(["a"], DOCUMENT).vectors == ((1.0,),)
+        assert (len(stub.requests), sleeps) == (2, [60.0])
+
+    def test_a_silent_provider_cannot_hold_a_question_for_three_attempts(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(embeddings, "QUERY_SECONDS", 0.2)
+        with provider_stub(Reply(chunks=[0.5, b"{}"])) as stub, pytest.raises(UnansweredError):
+            built(OpenAIEmbeddings, stub.url).embed(["a"], QUERY)
         assert len(stub.requests) == 1
 
     @pytest.mark.parametrize(
