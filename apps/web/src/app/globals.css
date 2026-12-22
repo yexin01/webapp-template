@@ -166,6 +166,20 @@ a {
   display: block;
   padding: 0.4rem 1rem;
 }
+/* On a narrow screen the button can stand anywhere in a wrapped row of links, and a list that began under it could end
+   beyond the screen. There the list begins at the row's left edge instead, still below the button (top: auto). */
+@media (max-width: 40rem) {
+  .nav-links {
+    position: relative;
+  }
+  .nav-menu {
+    position: static;
+  }
+  .nav-menu > ul {
+    top: auto;
+    margin-top: 0.5rem;
+  }
+}
 .nav-actions {
   margin-left: auto;
   display: flex;
