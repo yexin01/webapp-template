@@ -55,11 +55,9 @@ class Layer:
     kernel: tuple[str, ...] = ()
 
 
-KERNEL = Layer("kernel core")
-# Utilities a domain may import besides the standard library: no vendor's SDK among them.
-DOMAIN_UTILITIES: set[str] = set()
-DOMAIN_UTILITIES.add("idna")  # pack:websearch
-DOMAIN = Layer("domain", third_party=frozenset(DOMAIN_UTILITIES))
+# ``idna`` is no vendor's SDK: it is how a browser looks up a host name that is not ASCII (``app.kernel.web_address``).
+KERNEL = Layer("kernel core", third_party=frozenset({"idna"}))
+DOMAIN = Layer("domain")
 USE_CASES = Layer("ports, services and probes", third_party=frozenset({"pydantic"}))
 ROUTES = Layer(
     "routes",

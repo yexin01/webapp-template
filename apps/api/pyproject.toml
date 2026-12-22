@@ -95,7 +95,7 @@ type = "forbidden"
 source_modules = [
   "app.kernel.errors", "app.kernel.tenancy", "app.kernel.authorization", "app.kernel.events",
   "app.kernel.pagination", "app.kernel.ports", "app.kernel.diagnostics", "app.kernel.jobs",
-  "app.kernel.webhooks", "app.kernel.text", "app.kernel.application",
+  "app.kernel.webhooks", "app.kernel.text", "app.kernel.web_address", "app.kernel.application",
 ]
 forbidden_modules = [
   "app.kernel.infrastructure", "app.kernel.http", "app.kernel.wiring",
