@@ -228,7 +228,10 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - Order is not kept: a retried event can arrive after a later one.
 - Addresses on another port than 443 are refused, and a receiver on a private network cannot be reached.
 - The signing key has no overlap when it changes: every endpoint's secret changes at once.
-- No limit of its own bounds events per minute, and customers share the outbox. Many events to an endpoint that hangs, at up to 10 s an attempt, can fill an instance's dispatch passes and use up the time of `drain-outbox`, so that other customers' events and retries wait. Nothing gives each customer a share of its own.
+- No limit of its own bounds events per minute, and the places that send are shared by all owners. An endpoint that does not answer, or takes longer than 5 s to, is set aside for 5 minutes, but one owner whose many deliveries each take a few seconds, or who has many such endpoints, can still make others' work wait; it then goes through `drain-outbox`. A queue for each owner is what an app with that load would add.
+- Deleting an organization at Clerk only marks it here, and records no event: its endpoints stay, nobody can manage them any more, and deliveries already waiting are still sent.
+- An address a former administrator registered for an organization keeps receiving its events. Look at the endpoints when somebody leaves.
+- Nobody is asked to prove that an address is theirs: a user can have events sent to any public `https` server, up to 10 endpoints with 10 attempts for each event. Tests and redeliveries are limited to 10 a minute for each user; events are not.
 - A receiver that does not check the signature can be deceived by anyone who finds its address (T-34).
 
 <!-- pack:outgoing-webhooks:end -->
