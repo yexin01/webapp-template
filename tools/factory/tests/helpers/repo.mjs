@@ -30,13 +30,15 @@ export function makeCheckout(t, { name = "app", root = tempDir(t), files = CHECK
 /**
  * A registered repository, for tests of anything that needs one: a checkout from `makeCheckout`, a data directory
  * `<root>/factory-home`, and `register` run on them (the library function, with git isolated by `gitEnv`).
- * Returns `{root, home, checkout, clone, name, env, result}`: `env` is `gitEnv({FACTORY_HOME: home})` for `runCli`
+ * Its commands run without the fence (`fence.mode` "off", unless `sets` says otherwise), so that the tests run on any
+ * machine and in a sandbox; fence.test.mjs tests the fence.
+ * Returns `{root, home, checkout, clone, agents, name, env, result}`: `env` is `gitEnv({FACTORY_HOME: home})` for `runCli`
  * and for the library functions that take one, and `result` is what `register` returned.
  */
 export function registerFixture(t, { name = "app", files, branch, sets = [] } = {}) {
   const { root, checkout } = makeCheckout(t, { name, files, branch });
   const home = path.join(root, "factory-home");
   const env = gitEnv({ FACTORY_HOME: home });
-  const result = register({ home, checkout, sets, now: FIXED, env });
-  return { root, home, checkout, clone: repoLayout(home, result.name).clone, name: result.name, env, result };
+  const result = register({ home, checkout, sets: ['fence.mode="off"', ...sets], now: FIXED, env });
+  return { root, home, checkout, clone: repoLayout(home, result.name).clone, agents: repoLayout(home, result.name).agents, name: result.name, env, result };
 }

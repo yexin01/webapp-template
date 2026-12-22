@@ -4,16 +4,18 @@
  *
  *   {version: 1, id, repo, kind: "feature" | "review", state, resume, run: null | {id, stage, attempt, startedAt,
  *    sessionId, headAtStart}, attempts: {<stage>: n}, hold, base, baseSha, approved: {<stage>: commit}, branch,
- *    worktree, title, specHash, notes: [], createdAt, updatedAt}
+ *    worktree, title, specHash, notes: [], permits?: [], createdAt, updatedAt}
  *
  * `state`, `resume`, `run`, `attempts`, `baseSha` and `approved` are the machine's (state.mjs); the rest is fixed
  * when the feature is queued. `base` is the branch the feature's branch is made from: `factory/next` in a registered
  * repository, and the owner's main branch (`owner/<main>`) in one that is used on demand. `baseSha` is the commit
  * the branch was made from, where it leaves the base's history, a full object name: null until the feature's first
  * start fixes it (runs.mjs, baseCommit), and never changed after (what the branch changed is told from it, so it is
- * kept here, where only the CLI writes, and not in a ref, which anything that writes to the clone can move).
+ * kept here, where only the CLI writes).
  * `approved` names, for each stage approved so far, the commit it was approved at (the last approval's, for a stage
  * approved again), a full object name: the commit the approval's gates judged (runs.mjs, recordStage).
+ * `permits` are the protected paths that the owner lets the feature change (runs.mjs, permitChange); without any, a
+ * record has no such field.
  * `specHash` is the hash of the spec as it was queued, so that the same spec saved by another editor is the same
  * spec, and another spec under the same id is a different one.
  *
@@ -79,7 +81,8 @@ function isRecord(value, { repo, id }) {
     (value.baseSha === null || isObjectName(value.baseSha)) &&
     isObject(value.approved) &&
     Object.entries(value.approved).every(([stage, commit]) => STAGES.includes(stage) && isObjectName(commit)) &&
-    Array.isArray(value.notes)
+    Array.isArray(value.notes) &&
+    (value.permits === undefined || (Array.isArray(value.permits) && value.permits.every((file) => typeof file === "string")))
   );
 }
 

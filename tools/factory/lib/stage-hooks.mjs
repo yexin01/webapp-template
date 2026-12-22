@@ -11,8 +11,10 @@
  * Both get the same ctx, `{home, repo, config, record, run, result, commit, paths, env, now}`: `repo` is the
  * repository's RepoInfo, `config` its configuration, `result` the result being recorded, `run` the run it ends,
  * `commit` the commit an approval is of (the worktree's HEAD, read once, which the gates judged and the record keeps;
- * undefined for any other outcome), so that a hook judges that commit and not HEAD, `paths` that run's StageArgs
- * paths, `env` the environment the CLI's git runs with, and `record` the feature's record as it is when the hook runs
- * (before the transition for onApproved, after it for onRecorded).
+ * undefined for any other outcome), so that a hook judges that commit and not HEAD, in the clone (`repo.clone`), which
+ * has it, `paths` that run's StageArgs paths, `env` the environment the CLI's git runs with in the clone (never in the
+ * worktree, whose git obeys what an agent configured), and `record` the feature's record as it is when the hook runs
+ * (before the transition for onApproved, after it for onRecorded). `config` and `paths` are null for a result that is
+ * no approval when the repository's configuration has problems.
  */
 export const STAGE_HOOKS = {};

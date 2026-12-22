@@ -137,10 +137,11 @@ test("an fsmonitor hook in the repository's configuration neither hides a change
   // protocol 2: the hook prints a token, a NUL, and the paths changed since the token it was given: here none, ever
   writeFileSync(hook, `#!/bin/sh\necho "$*" >> '${calls}'\nprintf 'token-1\\0'\n`, { mode: 0o755 });
   gitOk(["config", "core.fsmonitor", hook], { cwd: dir, env });
-  // a plain git status, as an agent in a worktree would run it, writes the hook's token into the index
-  gitOk(["status", "--porcelain"], { cwd: dir, env });
+  /** A plain git status, as an agent in a worktree runs it: the factory's own git asks no fsmonitor. */
+  const plainStatus = () => spawnSync("git", ["status", "--porcelain"], { cwd: dir, env, encoding: "utf8" }).stdout;
+  plainStatus(); // writes the hook's token into the index
   write(dir, "a.txt", "changed while the hook says nothing changed\n");
-  assert.equal(gitOk(["status", "--porcelain"], { cwd: dir, env }), "", "git as the repository is configured sees no change");
+  assert.equal(plainStatus(), "", "git as the repository is configured sees no change");
   const ran = readFileSync(calls, "utf8");
   assert.notEqual(ran, "", "the hook ran for that git");
   assert.equal(isDirty(dir, { env }), true);
@@ -242,6 +243,27 @@ test("addWorktree forgets a worktree whose folder was deleted, and makes it agai
   rmSync(wt, { recursive: true });
   assert.deepEqual(addWorktree({ clone, dir: wt, branch: "factory/F-1", base, env }), { created: true });
   assert.ok(existsSync(path.join(wt, "a.txt")));
+});
+
+test("addWorktree makes a worktree again that git holds locked, as a start that was killed leaves it", (t) => {
+  const { root, dir } = repoIn(t);
+  const wt = path.join(root, "wt", "F-1");
+  addWorktree({ clone: dir, dir: wt, branch: "feat/a", base: "HEAD", env });
+  gitOk(["worktree", "lock", "--reason", "initializing", "--", wt], { cwd: dir, env });
+  rmSync(wt, { recursive: true });
+  assert.deepEqual(addWorktree({ clone: dir, dir: wt, branch: "feat/a", base: "HEAD", env }), { created: true });
+  assert.equal(existsSync(path.join(wt, ".git")), true);
+});
+
+test("addWorktree refuses a folder that holds something and is no worktree, says what to do, and leaves it", (t) => {
+  const { root, dir } = repoIn(t);
+  const wt = path.join(root, "wt", "F-1");
+  mkdirSync(wt, { recursive: true });
+  writeFileSync(path.join(wt, "work.txt"), "work\n");
+  assert.throws(() => addWorktree({ clone: dir, dir: wt, branch: "feat/a", base: "HEAD", env }), (error) => error instanceof FactoryError && /is there and is not a worktree of/.test(error.message) && /moves it away/.test(error.hint));
+  assert.equal(readFileSync(path.join(wt, "work.txt"), "utf8"), "work\n");
+  rmSync(path.join(wt, "work.txt"));
+  assert.deepEqual(addWorktree({ clone: dir, dir: wt, branch: "feat/a", base: "HEAD", env }), { created: true }, "an empty one is taken");
 });
 
 test("addWorktree needs a base for a branch it creates", (t) => {

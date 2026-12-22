@@ -2,8 +2,9 @@
  * Recorded checks: a command the configuration names (a test run, a full verification) run in a worktree with a
  * timeout, its output kept in a log, and its outcome stored as a record. An approval is gated on these records, so a
  * record says what ran: the commit it ran at, whether the worktree was clean when it started, whether HEAD or the
- * tracked files had changed when it ended, and how it ended. Clean is as git sees it, through the clone's metadata
- * and the worktree's index, which an agent can write; isDirty (git.mjs) names what it does not catch.
+ * tracked files had changed when it ended, how it ended, and whether it ran in the fence (fence.mjs). Clean is as the
+ * caller reads it (`stateOf`): for a feature's worktree, its files compared with the commit in the factory's own clone
+ * (runs.mjs), which nothing an agent writes in git's metadata changes.
  *
  * A check of run `<runDir>` is two files in `<runDir>/checks/`: `<n>-<kind>.log` (the output) and `<n>-<kind>.json`
  * (the record, written after the log is complete and all at once). `n` counts the records of the run.
@@ -12,7 +13,7 @@
  * while it runs, so that one at a time loads the machine.
  */
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, readdirSync, rmSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 
@@ -34,6 +35,8 @@ const TAIL_READ_BYTES = 1024 * 1024;
 const KIND = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 /** The files of `checks/` that are records: `<n>-<kind>.json`. */
 const RECORD_FILE = /^(\d+)-([A-Za-z0-9][A-Za-z0-9_-]*)\.json$/;
+/** How a command runs without a fence. */
+const UNFENCED = Object.freeze({ fenced: false, launch: (argv) => argv, report: () => [], close: async () => {} });
 /** A full object name (SHA-1 or SHA-256): what `headOf` returns, and the only thing a record's `head` may be. */
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
@@ -109,28 +112,31 @@ function tailOf(file) {
 }
 
 /**
- * Starts `sh -c <command>` in its own process group, with stdout and stderr both going to `fd` (the one open file, so
- * their lines stay in order), and supervises it (see `superviseGroup`): the result is `{exitCode, signal, timedOut,
- * forwarded}`, and nothing of the command is left running when it comes.
+ * Starts `sh -c <command>`, through `launch` (a function from an argument array to the one that is run: the fence's),
+ * in its own process group, with stdout and stderr both going to `fd` (the one open file, so their lines stay in
+ * order), and supervises it (see `superviseGroup`, whose options `supervise` are): the result is `{exitCode, signal,
+ * timedOut, forwarded}`. It closes `fd`, whatever happens.
  */
-async function runShell({ command, cwd, env, fd, timeoutMs, killGraceMs, onSpawn }) {
+export async function runShell({ command, cwd, env, fd, launch = (argv) => argv, ...supervise }) {
   let child;
   try {
-    child = spawn("sh", ["-c", command], { cwd, env, detached: true, stdio: ["ignore", fd, fd] });
+    const [program, ...args] = launch(["sh", "-c", command]);
+    child = spawn(program, args, { cwd, env, detached: true, stdio: ["ignore", fd, fd] });
   } finally {
     closeSync(fd); // the shell has its own copy
   }
-  return superviseGroup({ child, graceMs: killGraceMs, timeoutMs, onSpawn });
+  return superviseGroup({ child, ...supervise });
 }
 
 /**
- * What `cwd` holds once a command has ended: `{headAtEnd, trackedChangedAtEnd}`, the commit it is at and whether a
- * tracked file differs from that commit or an index entry is flagged (isDirty, files that are not tracked left out).
- * When git cannot read them (the command removed the repository, or left HEAD at no commit), both are null.
+ * What the folder holds once a command has ended: `{headAtEnd, trackedChangedAtEnd}`, the commit it is at and whether
+ * a tracked file differs from that commit (`stateOf`, files that are not tracked left out). When git cannot read them
+ * (the command removed the repository, or left HEAD at no commit), both are null.
  */
-function stateAtEnd(cwd, env) {
+function stateAtEnd(stateOf) {
   try {
-    return { headAtEnd: headOf(cwd, { env }), trackedChangedAtEnd: isDirty(cwd, { env, untracked: false }) };
+    const { head, changed } = stateOf({ untracked: false });
+    return { headAtEnd: head, trackedChangedAtEnd: changed };
   } catch (error) {
     if (!(error instanceof FactoryError)) throw error;
     return { headAtEnd: null, trackedChangedAtEnd: null };
@@ -154,12 +160,12 @@ function validate({ command, cwd, runDir, kind, timeoutMs, heavy, home }) {
  *   id          "<n>-<kind>", the name of its two files
  *   kind        what the check is for: "quick", "full", "setup"
  *   command, cwd
- *   head        the commit `cwd` was at when the command started, and `dirty` whether it then had a change to a
- *               tracked file (staged or not), an index entry flagged skip-worktree or assume-unchanged, or a file that
- *               is neither tracked nor ignored (isDirty)
+ *   fenced      whether it ran in the fence
+ *   head        the commit `cwd` was at when the command started, and `dirty` whether a tracked file then differed
+ *               from it, or a file was neither tracked nor ignored
  *   headAtEnd   the commit `cwd` was at when the command had ended, and `trackedChangedAtEnd` whether a tracked file
- *               then differed from that commit or an entry was flagged. Files that are not tracked do not count, so a
- *               check that writes its artifacts does not change itself. Both are null when git could not read them
+ *               then differed from that commit. Files that are not tracked do not count, so a check that writes its
+ *               artifacts does not change itself. Both are null when git could not read them
  *   status      "pass" (exit code 0), "fail" (any other end, a SIGINT, SIGTERM or SIGHUP that this process got
  *               and passed on to the command included), "timeout" (it was stopped)
  *   exitCode    the command's, or null when a signal ended it
@@ -167,7 +173,15 @@ function validate({ command, cwd, runDir, kind, timeoutMs, heavy, home }) {
  *               sent (SIGKILL when it was killed)
  *   startedAt, endedAt  ISO times from `now`; durationMs the time between, measured with the machine's clock
  *   lockWaitMs  the time spent waiting for the heavy lock (0 when it is not heavy, or the lock was free)
- *   logPath     the log of stdout and stderr; tail its last 60 lines (at most 64 KiB) as a string
+ *   logPath     the log of stdout and stderr, and of what the fence refused; tail its last 60 lines (at most 64 KiB)
+ *               as a string
+ *
+ * `fence` makes the fence the command runs in, called once the lock is held: it resolves to what openFence
+ * (fence.mjs) gives, whose environment then stands for `env`, and which is closed when the record is made. Without it
+ * the command runs as this process does. `stateOf({untracked})` reads `cwd` before and
+ * after: `{head, changed}`, the commit it is at and whether its files differ from it (files that are not tracked
+ * counted only with `untracked` true). By default git reads both in `cwd` (headOf and isDirty), which is right for a
+ * repository that nobody but the caller writes.
  *
  * `timeoutMs` (none by default) stops the command with SIGTERM, and with SIGKILL `killGraceMs` later (10 s) if
  * anything of its process group is still there. So does a SIGINT, SIGTERM or SIGHUP that this process gets while
@@ -181,24 +195,26 @@ function validate({ command, cwd, runDir, kind, timeoutMs, heavy, home }) {
  */
 export async function runCheck(opts) {
   validate(opts);
-  const { command, cwd, env, runDir, kind, timeoutMs, heavy = false, home, purpose, lockWaitMs, lockPollMs, killGraceMs = KILL_GRACE_MS, now = () => new Date() } = opts;
+  const { command, cwd, env, runDir, kind, timeoutMs, heavy = false, home, purpose, lockWaitMs, lockPollMs, killGraceMs = KILL_GRACE_MS, now = () => new Date(), fence: openIt = async () => ({ ...UNFENCED, env }) } = opts;
+  const stateOf = opts.stateOf ?? (({ untracked }) => ({ head: headOf(cwd, { env }), changed: isDirty(cwd, { env, untracked }) }));
 
   let lock = null;
+  let fence = null;
   let waitedMs = 0;
   if (heavy) {
     lock = await acquireLock({ home, name: HEAVY_LOCK, purpose: purpose ?? `${kind} check`, waitMs: lockWaitMs ?? timeoutMs ?? 0, pollMs: lockPollMs, now });
     waitedMs = lock.waitedMs;
   }
   try {
+    fence = await openIt();
     // read after the lock: this is the state the command starts in
-    const head = headOf(cwd, { env });
-    const dirty = isDirty(cwd, { env });
+    const { head, changed: dirty } = stateOf({ untracked: true });
     const { id, logPath, recordPath, fd } = claimLog(path.join(runDir, "checks"), kind);
     const startedAt = now().toISOString();
     const startedClock = performance.now();
     let outcome;
     try {
-      outcome = await runShell({ command, cwd, env, fd, timeoutMs, killGraceMs, onSpawn: (pid) => lock?.addChild(pid) });
+      outcome = await runShell({ command, cwd, env: fence.env, fd, launch: fence.launch, timeoutMs, graceMs: killGraceMs, onSpawn: (pid) => lock?.addChild(pid) });
     } catch (error) {
       rmSync(logPath, { force: true });
       throw new FactoryError(`could not run the ${kind} check in ${cwd}: ${error.message}`);
@@ -206,12 +222,15 @@ export async function runCheck(opts) {
     const durationMs = Math.round(performance.now() - startedClock);
     const endedAt = now().toISOString();
     // read when nothing of the command runs any more (superviseGroup): what it changed in the worktree stays changed
-    const { headAtEnd, trackedChangedAtEnd } = stateAtEnd(cwd, env);
+    const { headAtEnd, trackedChangedAtEnd } = stateAtEnd(stateOf);
+    const refused = fence.report();
+    if (refused.length > 0) appendFileSync(logPath, `${refused.join("\n")}\n`);
     const record = {
       id,
       kind,
       command,
       cwd: path.resolve(cwd),
+      fenced: fence.fenced,
       head,
       dirty,
       headAtEnd,
@@ -229,7 +248,11 @@ export async function runCheck(opts) {
     writeJsonAtomic(recordPath, record);
     return record;
   } finally {
-    await lock?.release();
+    try {
+      await fence?.close();
+    } finally {
+      await lock?.release();
+    }
   }
 }
 
@@ -252,11 +275,12 @@ function docsPrefix(docsDir) {
  * that commit: documents moved after a check do not make it stale. A record whose `head` git cannot compare with the
  * commit does not count, nor does one without `headAtEnd` and `trackedChangedAtEnd` (written before the records had
  * them), and neither does one whose `command` is not the command `commands` (the configuration's `checks`, as it is
- * now) gives its kind: a check of another command shows nothing about this one. `null` when none counts. `head` is a
- * full object name, not a ref: the caller reads HEAD once and judges that commit, which HEAD moved meanwhile does not
- * change. `env` is the environment the git commands run with.
+ * now) gives its kind: a check of another command shows nothing about this one. With `fenced`, one that ran outside
+ * the fence does not count either. `null` when none counts. `head` is a full object name, not a ref: the caller reads
+ * HEAD once and judges that commit, which HEAD moved meanwhile does not change. `env` is the environment the git
+ * commands run with.
  */
-export function passingCheckFor({ records, kinds, commands, head, dir, docsDir, env }) {
+export function passingCheckFor({ records, kinds, commands, head, dir, docsDir, fenced = false, env }) {
   if (!(typeof head === "string" && OBJECT_ID.test(head))) throw new TypeError(`head must be the full object name of the commit judged, not ${JSON.stringify(head)}`);
   if (commands === null || typeof commands !== "object" || Array.isArray(commands)) throw new TypeError(`commands must map each kind of check to its command, not ${JSON.stringify(commands)}`);
   const prefix = docsPrefix(docsDir);
@@ -269,6 +293,7 @@ export function passingCheckFor({ records, kinds, commands, head, dir, docsDir, 
       ({ record }) =>
         record.status === "pass" &&
         record.dirty === false &&
+        (!fenced || record.fenced === true) &&
         unchangedWhileItRan(record) &&
         kinds.includes(record.kind) &&
         ranTheCommand(record) &&
