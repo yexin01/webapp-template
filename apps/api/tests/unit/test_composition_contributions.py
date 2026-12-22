@@ -49,6 +49,7 @@ from app.modules.identity.module import build_identity
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ, ProjectCreated
 from app.modules.projects.module import build_projects
+from app.modules.scrape.domain import SCRAPE_RUN  # pack:scrape
 from app.modules.websearch.domain import WEB_SEARCH_RUN  # pack:websearch
 from app.settings import Settings
 from tests.conftest import make_settings
@@ -359,6 +360,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "projects",
             "llm",  # pack:llm
             "websearch",  # pack:websearch
+            "scrape",  # pack:scrape
         } <= owners.keys()
         assert owners.keys().isdisjoint({"settings", "kernel", "closers"})
         # Every field holds a module but the platform's own, which the refusal of a field with no module skips.
@@ -578,6 +580,7 @@ BUILDERS = [
     "build_email",  # pack:resend
     "build_projects",
     "build_websearch",  # pack:websearch
+    "build_scrape",  # pack:scrape
     "build_llm",  # pack:llm
 ]
 
@@ -1250,6 +1253,7 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         PRO_FEATURE_USE,  # pack:stripe
         LLM_CHECK,  # pack:llm
         WEB_SEARCH_RUN,  # pack:websearch
+        SCRAPE_RUN,  # pack:scrape
     } <= registered
     assert registered == {value for _, value in _domain_members() if isinstance(value, Permission)}
     assert UNREGISTERED not in registered

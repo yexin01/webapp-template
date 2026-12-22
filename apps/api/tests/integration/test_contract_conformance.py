@@ -128,6 +128,12 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("POST", f"{api}/websearch", 200, json=query, headers=a)
     sweep("POST", f"{api}/orgs/{ORG}/websearch", 200, json=query, headers=a)
     # pack:websearch:end
+    # pack:scrape:start
+    page = {"url": "https://example.com/article"}
+    for scrape in (f"{api}/scrape", f"{api}/orgs/{ORG}/scrape"):
+        sweep("POST", scrape, 200, json=page, headers=a)
+        sweep("POST", f"{scrape}/pages", 200, json=page, headers=a)
+    # pack:scrape:end
     # pack:notifications:start
     h.container.kernel.notice_kinds.register([NoticeKind("tests.happened", "Something happened")])
     reader = h.context("user_a").user_id
@@ -195,6 +201,10 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("DELETE", f"{api}/projects/{UNKNOWN}", 404, headers=a)
     sweep("POST", f"{api}/llm/check", 404, headers=b)  # pack:llm
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/websearch", 404, json={"query": "x"}, headers=a)  # pack:websearch
+    # pack:scrape:start
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape", 404, json=page, headers=a)
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape/pages", 404, json=page, headers=a)
+    # pack:scrape:end
     sweep("GET", f"{api}/diagnostics/integrations", 404, headers=b)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 404, headers=b)
     sweep("GET", f"{api}/projects?cursor=!!!", 400, headers=a)
