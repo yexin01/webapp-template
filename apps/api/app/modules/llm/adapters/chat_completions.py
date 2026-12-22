@@ -175,7 +175,7 @@ class ChatCompletionsModel(HttpChatModel):
 
     def _answer(self, data: dict[str, Any]) -> ChatResult:
         if data.get("error") or data.get("object") == "error":
-            raise ReportedError(provider_error(None, data))
+            raise ReportedError(provider_error(None, data), _usage(as_dict(data.get("usage"))))
         choice = as_dict(next(iter(as_list(data.get("choices"))), None))
         message = as_dict(choice.get("message"))
         finish = as_str(choice.get("finish_reason"))
@@ -234,7 +234,7 @@ class ChatCompletionsModel(HttpChatModel):
                 return
             data = event_data(event)
             if data.get("error") or data.get("object") == "error":
-                raise ReportedError(provider_error(None, data))
+                raise ReportedError(provider_error(None, data), _usage(usage))
             usage = as_dict(data.get("usage")) or usage
             choice = as_dict(next(iter(as_list(data.get("choices"))), None))
             delta = as_dict(choice.get("delta"))

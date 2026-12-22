@@ -210,7 +210,7 @@ class AnthropicProvider(HttpChatModel):
                 yield Completed(self._built([blocks[i] for i in ordered], stop, usage, streamed))
                 return
             elif kind == "error":
-                raise ReportedError(provider_error(None, data))
+                raise ReportedError(provider_error(None, data), _usage(usage))
         raise BrokenAnswerError("cut")
 
     def _verdict(self, error: ProviderError) -> Verdict:

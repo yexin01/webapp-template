@@ -220,6 +220,13 @@ class TestStructuredOutput:
         assert (result.stop_reason, result.tool_calls, result.message.raw) == (StopReason.OTHER, (), None)
 
 
+def test_a_filtered_stream_counts_the_tokens_it_had_reported() -> None:
+    events = ANTHROPIC.events(Answer(text="Hello there"))
+    chunks = [*events[:5], ANTHROPIC.stream_error("Output blocked by content filtering policy")]
+    result, _ = answered(ChatRequest((Message.user("x"),)), Reply(chunks=chunks), stream=True)
+    assert (result.stop_reason, result.usage) == (StopReason.REFUSAL, Usage(11, 1, 3))
+
+
 class TestWhatComesBack:
     THINKING: ClassVar[dict[str, Any]] = {"type": "thinking", "thinking": "", "signature": "c2lnbmF0dXJl"}
     CALL: ClassVar[dict[str, Any]] = {

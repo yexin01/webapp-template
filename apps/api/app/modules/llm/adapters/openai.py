@@ -133,7 +133,7 @@ class OpenAIProvider(HttpChatModel):
 
     def _answer(self, data: dict[str, Any]) -> ChatResult:
         if data.get("error") or data.get("status") == "failed":
-            raise ReportedError(provider_error(None, {"error": data.get("error")}))
+            raise ReportedError(provider_error(None, {"error": data.get("error")}), _usage(as_dict(data.get("usage"))))
         words: list[str] = []
         refused: list[str] = []
         for item in map(as_dict, as_list(data.get("output"))):
@@ -191,7 +191,9 @@ class OpenAIProvider(HttpChatModel):
                 yield Completed(self._built(response, done, text.value, refused=refused))
                 return
             elif kind == "response.failed":
-                raise ReportedError(provider_error(None, {"error": as_dict(data.get("response")).get("error")}))
+                failed = as_dict(data.get("response"))
+                usage = _usage(as_dict(failed.get("usage")))
+                raise ReportedError(provider_error(None, {"error": failed.get("error")}), usage)
             elif kind == "error":
                 raise ReportedError(provider_error(None, {"error": data.get("error") or {**data, "type": ""}}))
         raise BrokenAnswerError("cut")

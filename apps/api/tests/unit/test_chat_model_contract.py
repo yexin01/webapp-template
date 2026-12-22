@@ -245,6 +245,17 @@ def test_a_stream_that_ends_without_its_last_event_raises(dialect: Dialect, insi
 
 
 @every_adapter
+def test_a_filter_that_strikes_in_a_stream_keeps_what_was_passed_on(dialect: Dialect) -> None:
+    """LLM-13: the end of the stream is the answer the caller saw, however it ended."""
+    events = dialect.events(Answer(text="Hello there"))
+    chunks = [*events[: len(events) // 2], dialect.stream_error("Output blocked by content filtering policy")]
+    with provider_stub(Reply(chunks=chunks)) as stub:
+        result = ask(dialect.model(stub.url), request_of(), stream=True)
+    assert (result.stop_reason, result.message.raw) == (StopReason.REFUSAL, None)
+    assert result.text.startswith("Hel")
+
+
+@every_adapter
 def test_no_answer_holds_the_key(dialect: Dialect) -> None:
     with provider_stub(dialect.reply(Answer(text="Hello."), stream=False)) as stub:
         result = dialect.model(stub.url).complete(request_of())

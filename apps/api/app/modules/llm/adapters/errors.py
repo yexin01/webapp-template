@@ -23,7 +23,7 @@ from app.kernel.errors import (
     ProviderRejectedError,
 )
 from app.modules.llm.adapters.translate import as_dict, as_list, as_str
-from app.modules.llm.domain import ContextTooLongError
+from app.modules.llm.domain import ContextTooLongError, Usage
 
 _QUOTA_RETRY_SECONDS = 3_600  # when to try again after a used-up quota: nothing says when it returns
 _IDENTIFIER = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
@@ -176,11 +176,12 @@ def _violation(details: Any) -> tuple[str, str]:
 
 
 class ReportedError(Exception):
-    """An error that arrived inside a stream or a whole answer."""
+    """An error that arrived inside a stream or a whole answer, with the tokens counted by then."""
 
-    def __init__(self, error: ProviderError) -> None:
+    def __init__(self, error: ProviderError, usage: Usage | None = None) -> None:
         super().__init__(error.identifier)
         self.error = error
+        self.usage = usage or Usage()
 
 
 def verdict_of(error: ProviderError) -> Verdict:

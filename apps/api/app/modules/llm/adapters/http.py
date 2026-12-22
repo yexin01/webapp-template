@@ -58,6 +58,7 @@ from app.modules.llm.domain import (
     ProviderContent,
     Role,
     StopReason,
+    TextDelta,
     TextPart,
     ToolCall,
     Usage,
@@ -253,7 +254,7 @@ class HttpChatModel(HttpModelCheck):
                 raise BrokenAnswerError("malformed") from exc
             return self._answer(as_dict(data))
         except ReportedError as reported:
-            return self._reported(reported.error, "answer")
+            return self._reported(reported, "answer")
         except (httpx.HTTPError, BrokenAnswerError) as exc:
             raise self._lost("answer", response, exc) from None
         finally:
@@ -268,11 +269,15 @@ class HttpChatModel(HttpModelCheck):
         return AnswerStream(self._stream_events(response, deadline), response.close)
 
     def _stream_events(self, response: httpx.Response, deadline: float) -> Iterator[ChatEvent]:
+        passed: list[str] = []
         try:
             chunks = read_bounded(response, deadline, MAX_ANSWER_BYTES)
-            yield from self._events(server_sent_events(chunks))
+            for event in self._events(server_sent_events(chunks)):
+                if isinstance(event, TextDelta):
+                    passed.append(event.text)
+                yield event
         except ReportedError as reported:
-            yield Completed(self._reported(reported.error, "stream"))
+            yield Completed(self._reported(reported, "stream", passed="".join(passed)))
         except (httpx.HTTPError, BrokenAnswerError) as exc:
             raise self._lost("stream", response, exc) from None
         finally:
@@ -351,15 +356,17 @@ class HttpChatModel(HttpModelCheck):
             given = self._asked_delay(error)
         return self._backoff(attempt) if given is None else given
 
-    def _refusal(self) -> ChatResult:
-        return ChatResult(Message(Role.ASSISTANT, ()), StopReason.REFUSAL, Usage(), self.name, self._model)
+    def _refusal(self, text: str = "", usage: Usage | None = None) -> ChatResult:
+        parts = (TextPart(text),) if text else ()
+        return ChatResult(Message(Role.ASSISTANT, parts), StopReason.REFUSAL, usage or Usage(), self.name, self._model)
 
-    def _reported(self, error: ProviderError, action: str) -> ChatResult:
-        """The answer that stands for an error inside a stream or an answer: a filtered one, else it is raised."""
-        verdict = self._verdict(error)
+    def _reported(self, reported: ReportedError, action: str, *, passed: str = "") -> ChatResult:
+        """The answer that stands for an error inside a stream or an answer: for a filtered one, what was passed on to
+        the caller and the tokens counted by then; else it is raised."""
+        verdict = self._verdict(reported.error)
         if verdict is Verdict.FILTERED:
-            return self._refusal()
-        self._log_failure(action, None, error.identifier, None)
+            return self._refusal(passed, reported.usage)
+        self._log_failure(action, None, reported.error.identifier, None)
         raise exception_for(verdict) from None
 
     def _lost(self, action: str, response: httpx.Response, exc: Exception) -> DependencyUnavailableError:

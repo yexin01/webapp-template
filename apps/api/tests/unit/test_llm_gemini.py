@@ -193,6 +193,15 @@ class TestWhatComesBack:
         assert (result.stop_reason, result.message.parts) == (StopReason.REFUSAL, ())
         assert result.usage == Usage(3, 0)
 
+    def test_a_filtered_stream_counts_the_tokens_it_had_reported(self) -> None:
+        first = {
+            **candidate([{"text": "Ra"}], None),
+            "usageMetadata": {"promptTokenCount": 9, "candidatesTokenCount": 2},
+        }
+        chunks = [sse(first), GEMINI.stream_error("Output blocked by content filtering policy")]
+        result, _ = answered(ASK, Reply(chunks=chunks), stream=True)
+        assert (result.stop_reason, result.text, result.usage) == (StopReason.REFUSAL, "Ra", Usage(9, 2))
+
     def test_an_error_inside_a_stream(self) -> None:
         chunks = [sse(candidate([{"text": "Ra"}], None)), sse({"error": {"code": 503, "status": "UNAVAILABLE"}})]
         with provider_stub(Reply(chunks=chunks)) as stub, pytest.raises(DependencyUnavailableError):

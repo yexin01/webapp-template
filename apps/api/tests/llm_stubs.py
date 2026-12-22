@@ -164,6 +164,10 @@ class Dialect:
     def events(self, answer: Answer) -> list[bytes]:
         raise NotImplementedError
 
+    def stream_error(self, message: str) -> bytes:
+        """An error that arrives once a stream has begun."""
+        raise NotImplementedError
+
     def reply(self, answer: Answer, *, stream: bool) -> Reply:
         return Reply(chunks=self.events(answer)) if stream else Reply(body=self.whole(answer))
 
@@ -274,6 +278,9 @@ class AnthropicDialect(Dialect):
         out.append(event({"type": "message_stop"}))
         return out
 
+    def stream_error(self, message: str) -> bytes:
+        return sse({"type": "error", "error": {"type": "invalid_request_error", "message": message}}, "error")
+
     def calls_sent(self, body: Any) -> list[tuple[str, str, Any]]:
         return [
             (b["id"], b["name"], b["input"]) for m in body["messages"] for b in m["content"] if b["type"] == "tool_use"
@@ -370,6 +377,9 @@ class OpenAIDialect(Dialect):
         out.append(event(final, response=response))
         return out
 
+    def stream_error(self, message: str) -> bytes:
+        return sse({"type": "error", "code": "invalid_request_error", "message": message}, "error")
+
     def calls_sent(self, body: Any) -> list[tuple[str, str, Any]]:
         return [
             (i["call_id"], i["name"], json.loads(i["arguments"])) for i in body["input"] if i["type"] == "function_call"
@@ -426,6 +436,9 @@ class GeminiDialect(Dialect):
         out += [sse(self._chunk([part], answer, final=False)) for part in calls]
         out.append(sse(self._chunk([{"text": ""}], answer, final=True)))
         return out
+
+    def stream_error(self, message: str) -> bytes:
+        return sse({"error": {"code": 400, "message": message, "status": "INVALID_ARGUMENT"}})
 
     def calls_sent(self, body: Any) -> list[tuple[str, str, Any]]:
         return [
@@ -507,6 +520,9 @@ class ChatCompletionsDialect(Dialect):
         )
         out.append(sse("[DONE]"))
         return out
+
+    def stream_error(self, message: str) -> bytes:
+        return sse({"error": {"message": message, "type": "invalid_request_error"}})
 
     def calls_sent(self, body: Any) -> list[tuple[str, str, Any]]:
         return [

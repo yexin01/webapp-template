@@ -145,7 +145,7 @@ class GeminiProvider(HttpChatModel):
 
     def _answer(self, data: dict[str, Any]) -> ChatResult:
         if data.get("error"):
-            raise ReportedError(provider_error(None, data))
+            raise ReportedError(provider_error(None, data), _usage(as_dict(data.get("usageMetadata"))))
         candidate = as_dict(next(iter(as_list(data.get("candidates"))), None))
         parts = [dict(part) for part in map(as_dict, as_list(as_dict(candidate.get("content")).get("parts")))]
         finish = as_str(candidate.get("finishReason"))
@@ -175,7 +175,7 @@ class GeminiProvider(HttpChatModel):
         for event in events:
             data = event_data(event)
             if data.get("error"):
-                raise ReportedError(provider_error(None, data))
+                raise ReportedError(provider_error(None, data), _usage(usage))
             usage = as_dict(data.get("usageMetadata")) or usage
             candidate = as_dict(next(iter(as_list(data.get("candidates"))), None))
             for part in map(as_dict, as_list(as_dict(candidate.get("content")).get("parts"))):
