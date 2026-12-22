@@ -38,6 +38,41 @@ describe("an answer's paragraphs and citations", () => {
     ]);
   });
 
+  // The kinds of code the API leaves alone (test_rag_answering.py): a number there cites nothing on the page either.
+  it.each([
+    ["a block between tildes", "~~~\nrows[1]\n~~~"],
+    ["an indented block, closed by a longer fence", "  ~~~python\nrows[1]\n  ~~~~"],
+    ["a block of four backticks that holds three", "````\n```\nrows[1]\n```\n````"],
+    ["a block with CRLF lines", "~~~\r\nrows[1]\r\n~~~"],
+    ["a span of two backticks that holds one", "``rows[1] ` x``"],
+    ["a span over two lines", "``two\nrows[1]``"],
+  ])("leaves a number in %s as text, and reads the one after it", (_name, code) => {
+    const pieces = paragraphsOf(`${code}\nThen [1].`, cited(1)).flat();
+    expect(pieces.filter((piece) => "cite" in piece)).toEqual([{ cite: 1 }]);
+    const words = pieces.map((piece) => ("text" in piece ? piece.text : `[${piece.cite}]`)).join("");
+    expect(words).toBe(`${code}\nThen [1].`);
+  });
+
+  it("takes a block that never closes as code to the end", () => {
+    expect(paragraphsOf("Try [1]:\n~~~\nrows[1]\n\nrows[1]", cited(1))).toEqual([
+      [{ text: "Try " }, { cite: 1 }, { text: ":\n" }, { text: "~~~\nrows[1]\n\nrows[1]" }],
+    ]);
+  });
+
+  it("takes a backtick that nothing closes in its paragraph as a backtick", () => {
+    expect(paragraphsOf("A ` alone [1].\n\nAnother ` alone [1].", cited(1))).toEqual([
+      [{ text: "A ` alone " }, { cite: 1 }, { text: "." }],
+      [{ text: "Another ` alone " }, { cite: 1 }, { text: "." }],
+    ]);
+  });
+
+  it("starts a paragraph after a block that a blank line follows", () => {
+    expect(paragraphsOf("```\nb\n```\n\nDone [1].", cited(1))).toEqual([
+      [{ text: "```\nb\n```" }],
+      [{ text: "Done " }, { cite: 1 }, { text: "." }],
+    ]);
+  });
+
   it("gives nothing for an empty answer", () => {
     expect(paragraphsOf("", cited())).toEqual([]);
   });
@@ -55,6 +90,10 @@ describe("an answer's paragraphs and citations", () => {
     ["newlines and spaces", "\n ".repeat(100_000)],
     ["citations", "[1]".repeat(60_000)],
     ["combining marks", "é".repeat(100_000)],
+    ["tilde fences", "~~~\n".repeat(80_000)],
+    ["spans of two lengths", "` `` ".repeat(60_000)],
+    ["a fence before many blanks", "```" + " ".repeat(100_000) + "`"],
+    ["many runs of different lengths", Array.from({ length: 600 }, (_, n) => "`".repeat(n + 1)).join(" ")],
   ])("reads %s in time that grows with the text", (_name, text) => {
     const before = process.cpuUsage();
     paragraphsOf(text, cited(1));
