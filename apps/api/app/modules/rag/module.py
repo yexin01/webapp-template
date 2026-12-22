@@ -75,7 +75,7 @@ def build_rag(
         jobs=[
             Job(
                 "reindex-knowledge",
-                "Embed again the documents another embedding model made vectors of; fail stalled documents",
+                "Embed again for another embedding model; go on after a used-up budget; fail stalled documents",
                 "50 3 * * *",
                 ingestion.reindex,
             )

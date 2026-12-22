@@ -194,9 +194,10 @@ class Ingestion:
     # -- The job -------------------------------------------------------------------------------------------------
 
     def reindex(self) -> dict[str, int]:
-        """Embed again the documents whose vectors another model made, and fail those that have waited or been
-        processed for days without a change, so that they can be tried again."""
-        counts = {"reindexed": 0, "failed": 0}
+        """Embed again the documents whose vectors another model made, go on with those a used-up budget stopped, and
+        fail those that have waited or been processed for days without a change, so that they can be tried again. Both
+        kinds of restart share the run's bound; a document whose cost nobody can be charged is left as it is."""
+        counts = {"reindexed": 0, "retried": 0, "failed": 0}
         if (model := self._embeddings.model) is not None:
             with self._tx.as_system() as t:
                 stale = t.repo.of_other_models(model, _PER_RUN)
@@ -211,12 +212,32 @@ class Ingestion:
                         continue
                     t.record(PassagesStored(document_id=document_id, step=t.repo.restart_vectors(document_id, model)))
                     counts["reindexed"] += 1
-        with self._tx.as_system() as t:
-            for document in t.repo.unchanged_for(_GIVE_UP_AFTER_HOURS, _PER_RUN):
-                waiting = document.status is DocumentStatus.WAITING
-                t.repo.fail(document.id, DocumentCode.FILE_UNREADABLE if waiting else DocumentCode.PROCESSING_FAILED)
-                counts["failed"] += 1
+            with self._tx.as_system() as t:  # a new day has a new budget: what one stopped goes on by itself
+                for document_id in t.repo.stopped_by_budget(_PER_RUN - counts["reindexed"]):
+                    t.record(DocumentAdded(document_id=document_id, step=t.repo.restart(document_id)))
+                    counts["retried"] += 1
+        counts["failed"] = self._give_up()
         return counts
+
+    def _give_up(self) -> int:
+        with self._tx.as_system() as t:
+            stalled = t.repo.unchanged_for(_GIVE_UP_AFTER_HOURS, _PER_RUN)
+        failed = 0
+        for document in stalled:
+            code = DocumentCode.PROCESSING_FAILED
+            if (
+                document.status is DocumentStatus.WAITING
+                and document.file_id is not None
+                and self._files.read_text(document.file_id) is None  # outside our transaction
+            ):
+                code = DocumentCode.FILE_UNREADABLE
+            with self._tx.as_system() as t:
+                found = t.repo.load(document.id)  # locked
+                if found is None or found[0].updated_at != document.updated_at:
+                    continue  # it moved, or went, while this looked
+                t.repo.fail(document.id, code)
+                failed += 1
+        return failed
 
     # -- When a step does not succeed ----------------------------------------------------------------------------
 

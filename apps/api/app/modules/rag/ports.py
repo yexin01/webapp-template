@@ -118,9 +118,19 @@ class KnowledgeRepository(Protocol):
         ...
 
     def of_other_models(self, model: str, limit: int) -> builtins.list[UUID]:
-        """Ready documents whose vectors another model made, the longest waiting first."""
+        """Ready documents whose vectors another model made and whose cost can be counted to somebody, the longest
+        waiting first."""
         ...
 
     def unchanged_for(self, hours: int, limit: int) -> builtins.list[Document]:
         """Documents that have waited or been processed for ``hours`` without a change, by the database's clock."""
+        ...
+
+    def stopped_by_budget(self, limit: int) -> builtins.list[UUID]:
+        """Failed documents that a used-up budget stopped and whose cost can be counted to somebody, the longest
+        waiting first, locked. What another run has locked is left out."""
+        ...
+
+    def restart(self, document_id: UUID) -> int:
+        """Set a failed document to be processed again, raise the step and return it."""
         ...

@@ -350,7 +350,7 @@ class PgKnowledgeRepository:
             UPDATE app.rag_documents SET status = 'failed', code = %s, step = step + 1, updated_at = now(),
                    embedded_count = (SELECT count(*) FROM app.rag_chunks
                                      WHERE document_id = %s AND embedding IS NOT NULL)
-            WHERE id = %s
+            WHERE id = %s AND status IN ('waiting', 'processing')
             """,
             (code.value, document_id, document_id),
         )
@@ -373,11 +373,34 @@ class PgKnowledgeRepository:
         rows = self._rows(
             """
             SELECT id FROM app.rag_documents WHERE status = 'ready' AND embedding_model IS DISTINCT FROM %s
+              AND COALESCE(requested_by, created_by) IS NOT NULL
             ORDER BY updated_at, id LIMIT %s
             """,
             (model, limit),
         )
         return [row["id"] for row in rows]
+
+    def stopped_by_budget(self, limit: int) -> builtins.list[UUID]:
+        rows = self._rows(
+            """
+            SELECT id FROM app.rag_documents WHERE status = 'failed' AND code = %s
+              AND COALESCE(requested_by, created_by) IS NOT NULL
+            ORDER BY updated_at, id LIMIT %s FOR UPDATE SKIP LOCKED
+            """,
+            (DocumentCode.BUDGET_EXCEEDED.value, limit),
+        )
+        return [row["id"] for row in rows]
+
+    def restart(self, document_id: UUID) -> int:
+        rows = self._rows(
+            """
+            UPDATE app.rag_documents SET status = 'processing', code = NULL, step = step + 1, updated_at = now()
+            WHERE id = %s AND status = 'failed'
+            RETURNING step
+            """,
+            (document_id,),
+        )
+        return int(rows[0]["step"])
 
     def unchanged_for(self, hours: int, limit: int) -> builtins.list[Document]:
         rows = self._rows(
