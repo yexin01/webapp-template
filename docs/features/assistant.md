@@ -179,7 +179,7 @@ What this cannot catch:
 - An address the user writes is opened, even one an answer asked them to write.
 - Honest addresses are sometimes refused (`site:example.com` in a search); pasting the address works.
 - Of a long conversation only the newest addresses are read again (`MAX_REPLAYED_ADDRESSES`, 1,000, among the newest `REPLAYED_USER_CHARS`, 200,000, characters of the user's messages): an older one can be opened once it is written again. The model gets that sentence with the refusal.
-- Once the model has written more than 200,000 characters (`MAX_WRITTEN_CHARS`) or 3,000 different words (`MAX_WRITTEN_WORDS`; a word with letters beyond ASCII, written so or in punycode, counts as four, and more the longer it is) in the arguments of its calls, results teach no more addresses in that conversation; what the user writes is still opened.
+- Once the model has written more than 200,000 characters (`MAX_WRITTEN_CHARS`, the addresses and hosts read out of them counted too) or 3,000 different words (`MAX_WRITTEN_WORDS`) in the arguments of its calls, results teach no more addresses in that conversation; what the user writes is still opened. A word is what stands between spaces. One with letters beyond ASCII, written so or in punycode, counts as four and one more for every four of its characters, so in a language of another script the limit is about 600 different words.
 - The answer's text may hold a link the model composed. The page follows it only on a click and shows where it leads: the whole host, however long, beside any text that hides it.
 
 ## Edge cases handled
