@@ -48,7 +48,7 @@ Content-Type: application/json
 
 `query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space. `count` is 1 to 20 (default 8). `freshness` is optional: `day`, `week`, `month` or `year`. `include_domains` and `exclude_domains` take up to 10 host names each, such as `example.com`, which also covers its subdomains.
 
-A leading `www.` in a domain is ignored, so `www.example.com` covers `docs.example.com` too. `freshness` is asked of the provider and nothing is filtered by date here. Tavily is also asked to leave out pages that have no date, continuously updated ones (prices, weather) among them; with the other providers a result can still come without one (the mock ignores `freshness`). Brave takes at most 75 words, so it is sent the first 75 of a longer query.
+A leading `www.` in a domain is ignored, so `www.example.com` covers `docs.example.com` too. `freshness` is asked of the provider and nothing is filtered by date here. Tavily is also asked to leave out pages that have no date, continuously updated ones (prices, weather) among them; with the other providers a result can still come without one (the mock ignores `freshness`). Brave takes at most 75 words and 600 characters, so it is sent the first 75 of a longer query, and in the room that is left your domains as its search operators (`site:`, `OR`, `NOT`): the wanted ones all together or not at all, the unwanted ones as many as fit.
 
 The mock answers:
 
@@ -207,7 +207,7 @@ Around the files, do what the index lists under [What the template does around e
 |---|---|---|---|
 | Request | `POST /search`, key as `Bearer` | `POST /res/v1/web/search`, `X-Subscription-Token` | `POST /search`, `x-api-key` |
 | Freshness | `time_range`, with `filter_by_published_date` | `freshness`: `pd`, `pw`, `pm`, `py` | `startPublishedDate` |
-| Domain filters | its own | applied here, after asking for 20 results | its own |
+| Domain filters | its own | `site:` operators in `q`, as far as it has room, then applied here, after asking for 20 results | its own |
 | A used-up plan | `432`, `433` | `429 QUOTA_LIMITED`, `402` | `402` |
 
 Each adapter's docstring holds the facts it relies on, with the page they were read on and the date. What was never observed is in [limitations](../limitations.md).
@@ -232,7 +232,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | A host spelled another way (capitals, a final dot, another script) | The filters and duplicates see the name a browser opens | `TestOneSpellingOfAHost`, `TestHostsAsABrowserReadsThem` |
 | A query of more than 75 words, which Brave does not take | Its first 75 are searched | `unit/test_websearch_adapters.py`: `test_it_sends_the_first_75_words` |
 | A Brave plan that does not cover the call (`400 OPTION_NOT_IN_PLAN`) | `503 NOT_CONFIGURED`, logged for the operator, not blamed on the query | `TestBrave`: `test_what_each_answer_means` |
-| A domain filter the provider lacks | Applied to what it returned; fewer results may remain | `unit/test_websearch_adapters.py`: `test_it_asks_for_the_most_results_when_the_domains_are_filtered_here` |
+| A domain filter the provider lacks | Brave is asked with its `site:` operators, and what it returns is filtered here all the same; fewer results may remain | `unit/test_websearch_adapters.py`: `test_it_asks_for_the_most_results_when_the_domains_are_filtered_here`, `test_the_domains_are_asked_for_in_braves_operators_too`, `test_the_words_come_first_and_the_domains_as_far_as_q_has_room`, `test_no_word_of_the_user_widens_what_the_caller_restricted` |
 | Nothing found | An empty list, and the page says so | `test_nothing_in_gives_nothing_out`, `test_a_search_that_found_nothing_is_empty`; panel: "says so when nothing was found" |
 | A `200` that is not a search's answer, such as an error | `503 DEPENDENCY_UNAVAILABLE`, never "nothing found" | `test_an_answer_of_another_shape_is_an_outage`, `test_an_answer_that_is_not_a_search_is_an_outage` |
 | The provider's plan is used up | `429 BUDGET_EXCEEDED`, not an outage | `TestTavily`, `TestBrave`, `TestExa` |
