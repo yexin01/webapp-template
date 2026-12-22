@@ -29,6 +29,7 @@ The part that keeps requests away from your own network, `PublicHttp` (`apps/api
 | `SCRAPE_TIMEOUT_SECONDS` | `15` | For one read, `robots.txt` and redirects included, above 0, up to 60 |
 | `SCRAPE_MAX_BYTES` | `2000000` | Of a page, after decompression; more is cut and the answer says `truncated`. 10,000 to 10,000,000 |
 | `SCRAPE_PAGES_PER_USER_PER_MINUTE` | `20` | 1 to 600 |
+| `SCRAPE_PAGES_PER_USER_PER_DAY` | `1000` | One user's, in every workspace together, 1 to 1,000,000. A day ends at 00:00 UTC |
 | `SCRAPE_PAGES_GLOBAL_PER_DAY` | `5000` | Everyone together, 1 to 1,000,000 |
 | `SCRAPE_MAX_CONCURRENT_PAGES` | `4` | Reads in flight at once per API instance, 1 to 16 |
 
@@ -95,7 +96,7 @@ Content-Type: application/json
 | `401`, `403`, `404` | | Not signed in; not allowed (an impersonated session); not a member of the organization |
 | `422` | `VALIDATION_FAILED` | No `url`, or one longer than 2,048 characters |
 | `429` | `RATE_LIMITED` | The caller's pages a minute, or no free place; `Retry-After` |
-| `429` | `BUDGET_EXCEEDED` | Everyone's pages a day, or the Firecrawl account has no credit; `Retry-After` |
+| `429` | `BUDGET_EXCEEDED` | The caller's pages of the day, everyone's, or the Firecrawl account has no credit; `Retry-After` |
 | `503` | `NOT_CONFIGURED` | `SCRAPE_MODE=disabled`, or Firecrawl refused the key, what it may do, or its account's terms |
 | `503` | `DEPENDENCY_UNAVAILABLE` | The site or Firecrawl could not be reached, was too slow, or failed |
 
@@ -197,7 +198,7 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `modules/scrape/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key where Firecrawl needs one |
-| `modules/scrape/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `http = PublicHttp(user_agent)`, `direct = DirectReader(http, Robots(http, product_token), max_bytes=…, timeout_seconds=…)` (or `FirecrawlReader(api_key=…, http=http, robots=…, timeout_seconds=…)` to read), `SiteReader(direct)` to list a site, then `ScrapeService(reader, lister, limiter, clock, pages_per_user_per_minute=…, pages_global_per_day=…, max_concurrent_pages=…)`. `MockReader(http)` is both in `mock`, `None` in `disabled`. Call `reader.close()` at shutdown |
+| `modules/scrape/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `http = PublicHttp(user_agent)`, `direct = DirectReader(http, Robots(http, product_token), max_bytes=…, timeout_seconds=…)` (or `FirecrawlReader(api_key=…, http=http, robots=…, timeout_seconds=…)` to read), `SiteReader(direct)` to list a site, then `ScrapeService(reader, lister, limiter, clock, pages_per_user_per_minute=…, pages_per_user_per_day=…, pages_global_per_day=…, max_concurrent_pages=…)`. `MockReader(http)` is both in `mock`, `None` in `disabled`. Call `reader.close()` at shutdown |
 | `modules/scrape/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving a `TenantContext`, request models that inherit `StrictInput`, and `await OwnThreads(places).run(lambda: …)` around the call of the service |
 | The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
 | `tests/architecture/test_http_clients.py` (optional) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else, which is how every request to a named address stays behind `public_http.py`. Put your source folders and your files in the lists at its top |
@@ -225,7 +226,7 @@ The web part is under `apps/web/src/`:
 ## How it works
 
 1. The route checks the session, the permission and the length of the address, then gives the read to one of `SCRAPE_MAX_CONCURRENT_PAGES` threads of its own, so that a slow site holds no request thread and no database transaction.
-2. `ScrapeService` checks, in this order: the permission, that reading is enabled, that the address may be requested at all, a free place, the caller's pages this minute, everyone's pages today. Only then is anything asked. One log line, `scrape_page_read`, holds a hash of the host, the site's status, the bytes and the time.
+2. `ScrapeService` checks, in this order: the permission, that reading is enabled, that the address may be requested at all, a free place, the caller's pages this minute and today, everyone's pages today. Only then is anything asked. The log says `scrape_budget_exhausted` once on a day whose pages for everyone are used up. One log line, `scrape_page_read`, holds a hash of the host, the site's status, the bytes and the time.
 3. The `direct` provider reads the site's `robots.txt` before every request it makes to it, redirects included (kept ten minutes per site), then asks for the page with `PublicHttp`, checks what came back by its `Content-Type` and its first bytes, finds the character set (byte order mark, header, `<meta>`, else UTF-8), and writes the Markdown.
 4. `PublicHttp` puts the address into one form (`web_address`), refuses anything but `http` and `https` on their own ports with no credentials, looks the host up itself, refuses it when **any** of its addresses is not on the public internet, and connects to an address it has just checked, never to the name again. It does this again at every redirect (at most 5, never from `https` to `http`), checks the certificate against the host name, decompresses in bounded steps, and cuts the whole exchange at one deadline, however slowly the bytes arrive. It reads no proxy from the environment and sends no cookie, credential or `Referer`.
 5. The converter reads the page into a tree of bounded depth and size (`adapters/page_tree.py`) and writes the Markdown (`adapters/markdown.py`): it takes the page's `<main>`, else its one `<article>`, else its densest block, leaves out scripts, styles, forms, navigation and what is hidden, and writes headings, lists, tables, code, quotes, links and image alternatives, at most 100,000 characters.
@@ -268,6 +269,8 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_public
 | LinkedIn, Instagram, TikTok and X with Firecrawl | Never handed over | `unit/test_scrape_firecrawl.py`: `test_a_site_firecrawl_answers_from_data_brokers_is_never_handed_over` |
 | An international host name | Put into the one form (`xn--`) that is checked and connected to | `test_an_address_is_put_into_one_form` |
 | A limit reached, or no free place | The site is not asked | `unit/test_scrape_service.py`: `test_each_user_has_a_number_of_pages_a_minute`, `test_reads_in_flight_are_bounded_and_a_refused_one_uses_no_allowance` |
+| One person reading all day | They stop at their own number for the day, and the others go on | `integration/test_scrape_routes.py`: `test_a_persons_day_of_pages_is_their_own_and_comes_back_with_the_next_one` |
+| Everyone's pages of the day used up | `429 BUDGET_EXCEEDED`, and one warning in the log | `integration/test_scrape_routes.py`: `test_everyones_used_up_day_of_pages_is_said_in_the_log_once_a_day` |
 | The address or the page in a log line | Never | `unit/test_scrape_service.py`: `test_one_line_is_logged_for_each_read_without_the_address_or_the_page` |
 | A new HTTP client that takes an address from a user | The build fails until it is listed with its fixed host | `architecture/test_http_clients.py`: `test_every_file_that_builds_an_http_client_says_which_host_it_talks_to` |
 | On `/scrape`: a screen reader, reading that is turned off, "Try again" after the field changed, a link named after another site | What happened is announced; said to be not set up; the address that failed is read; the host is shown | panel: "says what was read", "says that reading is not set up here, with nothing to try again", "reads the address that failed when tried again, not what has been typed since", "says where a link leads, whatever the site calls it" |

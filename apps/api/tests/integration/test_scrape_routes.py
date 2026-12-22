@@ -3,6 +3,7 @@ an organization. What a read does is tests/unit/test_scrape_*.py; the pages here
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -139,6 +140,48 @@ def test_the_shared_day_budget_is_spent_by_every_user_and_both_operations(
 
     assert (refused.status_code, refused.json()["code"]) == (429, "BUDGET_EXCEEDED")
     assert superuser_query(h.database_url, "SELECT count(*) FROM app.audit_log") == [(0,)]
+
+
+def test_a_persons_day_of_pages_is_their_own_and_comes_back_with_the_next_one(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """SCR-05: one person cannot use up everyone's pages."""
+    h, headers = member(make_harness, scrape_pages_per_user_per_day=2)
+    assert h.client.post(PERSONAL[0], json=ARTICLE, headers=headers).status_code == 200
+    assert h.client.post(PERSONAL[1], json=ARTICLE, headers=headers).status_code == 200
+
+    refused = h.client.post(ORGANIZATION[0], json=ARTICLE, headers=headers)  # one day for both workspaces
+
+    assert (refused.status_code, refused.json()["code"]) == (429, "BUDGET_EXCEEDED")
+    assert refused.json()["detail"] == "Your web pages for today are used up. Try again later."
+    assert int(refused.headers["retry-after"]) == 86_400 - int(h.clock.now().timestamp()) % 86_400
+    assert h.client.post(PERSONAL[0], json=ARTICLE, headers=h.login("user_b")).status_code == 200
+    h.clock.advance(days=1)
+    assert h.client.post(PERSONAL[0], json=ARTICLE, headers=h.login("user_a")).status_code == 200
+
+
+def test_everyones_used_up_day_of_pages_is_said_in_the_log_once_a_day(
+    make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture
+) -> None:
+    """SCR-05: whoever runs the app hears that nobody can read any more, and not once a request."""
+    h, _ = member(make_harness, scrape_pages_global_per_day=1)
+
+    def read(user: str) -> int:
+        return h.client.post(PERSONAL[0], json=ARTICLE, headers=h.login(user)).status_code
+
+    def lines() -> list[tuple[str, str]]:
+        said = [r for r in caplog.records if r.getMessage() == "scrape_budget_exhausted"]
+        return [(r.levelname, getattr(r, "scope", "")) for r in said]
+
+    with caplog.at_level(logging.WARNING):
+        assert read("user_a") == 200
+        assert lines() == []
+        assert (read("user_b"), read("user_c")) == (429, 429)
+        assert lines() == [("WARNING", "global")]
+
+        h.clock.advance(days=1)
+        assert (read("user_a"), read("user_b")) == (200, 429)
+        assert lines() == [("WARNING", "global")] * 2
 
 
 @pytest.mark.parametrize("path", ROUTES)
