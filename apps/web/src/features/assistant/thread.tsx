@@ -19,8 +19,8 @@ export const BEING_WRITTEN = "An answer is being written. It is shown when it is
  * The messages, oldest first, in a box of their own that scrolls. The view follows an answer while it is written
  * only while the reader is at the end: who scrolled up to read stays where they are, and who sends a message
  * (`sent` counts them) goes to it. Earlier messages loaded above do not move what is being read. The focus that
- * Show earlier messages had (a keyboard's, and in most browsers a click's) goes to the first of them, without
- * scrolling to it (FE-09).
+ * Show earlier messages had (a keyboard's, and in most browsers a click's) goes to the first of them. A keyboard's
+ * press brings that message into view, to show where the focus is; a mouse's scrolls nothing (FE-09).
  */
 export function Thread({
   messages,
@@ -48,9 +48,14 @@ export function Thread({
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const lastSent = useRef(sent);
-  // Where the reader was when earlier messages were asked for, from the end, the first message then shown, and the
-  // focus that Show earlier messages had.
-  const kept = useRef<{ fromEnd: number; first: string | undefined; focus: Element | null } | null>(null);
+  // Where the reader was when earlier messages were asked for, from the end, the first message then shown, the
+  // focus that Show earlier messages had, and whether the keyboard pressed it.
+  const kept = useRef<{
+    fromEnd: number;
+    first: string | undefined;
+    focus: Element | null;
+    byKeyboard: boolean;
+  } | null>(null);
 
   useLayoutEffect(() => {
     const view = box.current;
@@ -61,10 +66,10 @@ export function Thread({
     }
     if (kept.current && messages[0]?.id !== kept.current.first) {
       view.scrollTop = view.scrollHeight - kept.current.fromEnd;
-      const { focus } = kept.current;
+      const { focus, byKeyboard } = kept.current;
       // Only where it was left: never away from where the reader has moved it meanwhile.
       if (focus && (document.activeElement === focus || document.activeElement === document.body)) {
-        view.querySelector("li")?.focus({ preventScroll: true });
+        view.querySelector("li")?.focus({ preventScroll: !byKeyboard });
       }
       kept.current = null;
     } else if (atEnd.current) {
@@ -81,11 +86,13 @@ export function Thread({
     kept.current.focus = null;
   }, [loadingEarlier, earlierRef]);
 
-  function loadEarlier() {
+  /** `press` is the click's `detail`: 0 for a press that no mouse made. */
+  function loadEarlier(press: number) {
     const view = box.current;
     if (view) {
       const fromEnd = view.scrollHeight - view.scrollTop;
-      kept.current = { fromEnd, first: messages[0]?.id, focus: focusIn(earlierRef.current) };
+      const focus = focusIn(earlierRef.current);
+      kept.current = { fromEnd, first: messages[0]?.id, focus, byKeyboard: press === 0 };
     }
     onEarlier();
   }
@@ -107,7 +114,7 @@ export function Thread({
           ref={earlierRef}
           type="button"
           className="button button-small"
-          onClick={loadEarlier}
+          onClick={({ detail }) => loadEarlier(detail)}
           disabled={loadingEarlier}
         >
           {loadingEarlier ? "Loading…" : "Show earlier messages"}

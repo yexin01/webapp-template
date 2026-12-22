@@ -228,6 +228,9 @@ def test_a_rule_that_is_all_an_item_holds_stays_in_the_item() -> None:
         ("<ul><li><ul><ul><li>a</li></ul></ul></li></ul>", "- - a"),
         ("<ol start='9'><li><ul><ul>x</ul></ul><p>y</p></li><li>z</li></ol>", "9. x\n\n   y\n10. z"),
         ("<ol><ul>x</ul><ol><ol><li><pre>y</pre></li></ol></ol></ol>", "x\n\n1. ```\n   y\n   ```"),
+        ("<ul><ul><li>a</li></ul><ul><li>b</li></ul></ul>", "- a\n- b"),
+        ("<ol><ol><li>a</li></ol><ol><li>b</li></ol></ol>", "1. a\n1. b"),
+        ("<ul><li>a</li><ul><li>b</li></ul><ul><li>c</li></ul></ul>", "- a\n  - b\n  - c"),
     ],
     ids=[
         "under an item",
@@ -237,6 +240,9 @@ def test_a_rule_that_is_all_an_item_holds_stays_in_the_item() -> None:
         "first in an item",
         "both",
         "deep, with no item",
+        "two with no item",
+        "two numbered with no item",
+        "two under an item",
     ],
 )
 def test_a_list_directly_in_a_list_is_written_where_markdown_keeps_it(body: str, written: str) -> None:

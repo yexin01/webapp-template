@@ -363,15 +363,18 @@ export function Chat({
       {thread.earlierError ? (
         <ErrorState
           error={thread.earlierError}
-          onRetry={() => {
+          onRetry={(event?: { detail: number }) => {
             if (usable) {
               input.current?.focus();
               void thread.loadEarlier();
               return;
             }
-            // Show earlier messages itself then: it gives the focus to what comes, or takes it back.
+            // Show earlier messages itself then: it gives the focus to what comes, or takes it back. It is pressed
+            // as Try again was, by a mouse or not (`detail`).
             showEarlier.current?.focus();
-            showEarlier.current?.click();
+            showEarlier.current?.dispatchEvent(
+              new MouseEvent("click", { bubbles: true, detail: event?.detail }),
+            );
           }}
         />
       ) : null}
