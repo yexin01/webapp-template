@@ -67,8 +67,8 @@ export function UploadArea({
   const choose = useRef<HTMLButtonElement>(null);
   const zone = useRef<HTMLDivElement>(null);
   const rows = useRef(new Map<string, HTMLLIElement>());
-  /** The place of a row that had focus and is gone, until focus has been moved. */
-  const lost = useRef<number | null>(null);
+  /** What had focus and is gone, until focus has been moved: a row, by its place, or the button that retries all. */
+  const lost = useRef<number | "all" | null>(null);
   const [over, setOver] = useState(false);
   const [problems, setProblems] = useState<string[]>([]);
   const [spoken, setSpoken] = useState("");
@@ -81,12 +81,16 @@ export function UploadArea({
 
   useEffect(() => {
     latest.current = uploads;
-    // A row whose button had focus was finished, cancelled, or removed: focus goes to its neighbor (FE-09).
+    // A row whose button had focus was finished, cancelled, or removed: focus goes to its neighbor (FE-09). Retry
+    // all goes once one failure is left, and that row's Retry takes its place.
     const at = lost.current;
     if (at === null) return;
     lost.current = null;
     if (document.activeElement !== document.body) return;
-    const next = uploads[Math.min(at, uploads.length - 1)];
+    const next =
+      at === "all"
+        ? (uploads.find((upload) => upload.retryable) ?? uploads[0])
+        : uploads[Math.min(at, uploads.length - 1)];
     const button = next && rows.current.get(next.key)?.querySelector("button");
     (button ?? choose.current)?.focus();
   });
@@ -160,6 +164,14 @@ export function UploadArea({
     };
   }
 
+  function retryAllRef(button: HTMLButtonElement | null) {
+    if (!button) return;
+    return () => {
+      // As for a row: also when it only renders again, and then nothing moves.
+      if (button === document.activeElement) lost.current = "all";
+    };
+  }
+
   function retry(key: string, button: Element) {
     const origin = focusIn(button);
     queue.retry(key);
@@ -229,6 +241,7 @@ export function UploadArea({
       {active && <p className="muted">Keep this page open until your uploads finish.</p>}
       {retryable.length > 1 && (
         <button
+          ref={retryAllRef}
           type="button"
           className="button button-small"
           onClick={(event) => retryAll(event.currentTarget)}
