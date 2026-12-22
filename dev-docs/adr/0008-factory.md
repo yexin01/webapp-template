@@ -1,6 +1,6 @@
 # ADR-0008 — The Factory: the Owner's Decisions, and the Calls Adopted by Delegation in Designing It and Building Its CLI Core
 
-- **Status:** Decided, except the items HC-1 to HC-11. The owner gave D1 to D10, and on 2026-12-22 confirmed everything P2 had adopted by delegation (DC-1 to DC-18, DC-18 as amended; PC-1 to PC-6, with newer models; EC-1 to EC-40) and answered the last open question ([the owner's answers of 2026-12-22](#the-owners-answers-of-2026-12-22)). The security finding that P2 left open is closed for what the CLI runs, and [the section about it](#the-security-finding-of-p2-and-how-it-was-closed) says what stays. How it was closed, [HC-1 to HC-11](#what-the-hardening-of-2026-12-22-adds-hc), was built under the scope the owner chose that day; those details are adopted by delegation and stay `OPEN` until the owner confirms them (AGENTS.md rule 3).
+- **Status:** Decided. The owner gave D1 to D10, and on 2026-12-22 confirmed everything P2 had adopted by delegation (DC-1 to DC-18, DC-18 as amended; PC-1 to PC-6, with newer models; EC-1 to EC-40) and answered the last open question ([the owner's answers of 2026-12-22](#the-owners-answers-of-2026-12-22)). The security finding that P2 left open is closed for what the CLI runs, and [the section about it](#the-security-finding-of-p2-and-how-it-was-closed) says what stays. How it was closed, [HC-1 to HC-11](#what-the-hardening-of-2026-12-22-adds-hc), was built under the scope the owner chose that day, adopted by delegation, and confirmed by the owner when it was done, the same day.
 - **Date:** 2026-12-21; amended 2026-12-22
 - **Decided by:** The owner gave D1 to D10 on 2026-12-20 and approved the design on 2026-12-21. The calls the design marks as its own, P2's calls, and the execution rulings were made by agents under the owner's delegation: for each, the option that fits the design and is the most conservative. No call settles an open decision of §3.
 - **Relates to:**
@@ -76,10 +76,11 @@ Decided. Dates are those of the design; times are given where it gives them.
 | The 64 items adopted by delegation (DC-1 to DC-18, PC-1 to PC-6, EC-1 to EC-40) | "Confirm all, new models": all are confirmed, DC-18 as amended, and the default models become Opus 5.6 and Sonnet 5.6 (DC-8, PC-2). Haiku stays `claude-haiku-5-5` |
 | Whether the factory's own commits sign, and which hooks run | "No signing, no hooks": git that the CLI runs signs nothing and runs no hook. Secrets are still scanned by the full check before a merge |
 | What this round covers | "Harden, prove the fence": fix every known gap in the CLI, build the sandbox for the commands it runs, and test it against the real checks. The stages (P3) and the loop (P4 and later) come next, as their own work |
+| The choices made in the hardening (HC-1 to HC-11), asked when it was done, with the recommendation to confirm them | "If the logic is good, do as recommended": all are confirmed |
 
 ## Adopted by delegation
 
-The items DC, PC and EC were adopted by delegation and **confirmed by the owner on 2026-12-22**. They stand as written, except where an HC item says that it changes one. The items HC are `OPEN` until the owner confirms them.
+The items DC, PC, EC and HC were adopted by delegation and **confirmed by the owner on 2026-12-22**. They stand as written, except where an HC item says that it changes one of the others.
 
 ### The design's calls (DC)
 
@@ -188,7 +189,7 @@ Most were found by a review of P2's code, an automated security review among the
 
 ### What the hardening of 2026-12-22 adds (HC)
 
-`OPEN` until the owner confirms them. The owner chose the scope ("Harden, prove the fence"); these are the choices made in building it, each the most conservative that lets the repository's own checks run.
+Confirmed by the owner on 2026-12-22. The owner chose the scope ("Harden, prove the fence"); these are the choices made in building it, each the most conservative that lets the repository's own checks run.
 
 1. **HC-1, two repositories.** `clone/` is the CLI's alone. `agents.git`, a bare repository beside it, owns the agents' worktrees, and agents may write its configuration, hooks and refs. The CLI gives `agents.git` the clone's main and `factory/next`, and takes back only commits: each object is checked against its name as it arrives, and the feature's branch in the clone is the last commit taken. A branch, a worktree or the whole of `agents.git` that is lost is made again from the clone at the next start; a folder that stands where the worktree goes and is none any more is refused, because it may hold work. The clone keeps each approved commit under a ref of its own (`refs/factory/approved/<id>/<stage>`), wherever the branch goes after. This replaces the shared clone of DC-5, EC-31 and EC-33, and it is why the clones of their own that P4 was to give the agents are not needed. (`lib/repos.mjs`, `lib/git.mjs`, `lib/runs.mjs`)
 2. **HC-2, the CLI's git.** Every call drops the variables that point git at a repository (so a CLI started from a git hook works on the right one), runs no hook, signs nothing, asks no fsmonitor, starts no cleanup, fetches only from this disk and never asks for a password. A worktree is compared with a commit through the clone's metadata and an index made for the comparison. Git that must run in `agents.git` or a worktree (a worktree added, a document committed) runs in the fence, without the owner's git configuration; it commits as the identity stored in `agents.git`. A worktree whose `.git` leads elsewhere, or that is not on the feature's branch, gets no check and no approval. (`lib/git.mjs`)
@@ -206,7 +207,7 @@ Most were found by a review of P2's code, an automated security review among the
 
 - **The specification.** §24 holds FAC-01 to FAC-24 for the whole design, and a new table at the end of §21 holds their status after P2: four PASS (local), six PARTIAL and fourteen NOT VERIFIED; the hardening of 2026-12-22 moved FAC-04, FAC-12 and FAC-19. Each later phase moves its own rows. The SEC-12 row counts 15 code-owner paths now. §0.4 lists the design, the plans, `tools/factory/` and this record.
 - **What runs.** `pnpm verify` gains the step `factory-tests` (which also runs in CI's web job). Nothing of the factory writes in the owner's checkout except `factory init`, which adds the `factory` remote and any missing stage folders there, and nothing of it runs unattended. Its other commands write only when someone runs them, and only where the factory keeps its own things: the data directory, the clone and its worktrees (`init`, which creates the data directory, `feature create`, which also clones a checkout that is not registered, the stage-run commands, `lessons merge` and `lock`), and the launcher, by default in `~/.local/bin` (`shim`). Nothing pushes. No command of P2 contacts a provider account.
-- **What stays open.** DEC-001, DEC-006, DEC-013, DEC-014 and DEC-015 stay `OPEN`, and so do the sections of ADR-0004 and ADR-0006. Of this record, the items HC stay `OPEN`; the owner confirms them, or reverses any one, as a normal change.
+- **What stays open.** DEC-001, DEC-006, DEC-013, DEC-014 and DEC-015 stay `OPEN`, and so do the sections of ADR-0004 and ADR-0006. Of this record, nothing is `OPEN`; the owner reverses any item as a normal change.
 - **Costs the items carry.** A feature that must change `.factory/` always parks (EC-29). D8's three parked changes cannot be configured away (EC-28). A first clone of a large repository is slower (EC-10). A repository that commits its lessons gains none automatically until P3 settles the route (EC-21). A check that relies on a background process outliving it loses it (EC-16). A repository that relies on skip-worktree or a sparse checkout gets no passing check and parks, and a check that rewrites tracked files never counts (EC-40). The digest guards against accident, not against an agent that writes results (PC-3).
 - **Follow-ups the later phases carry.**
   1. P1 S2 and P4: the sandbox of the agents' own sessions (FAC-19). The CLI's side is built (HC-1 to HC-5) and proven against `pnpm verify`; the parts of S2 that need a Claude Code session are NOT RUN.
@@ -225,9 +226,9 @@ Most were found by a review of P2's code, an automated security review among the
 
 ## Open for the owner
 
-1. **Confirm or reverse HC-1 to HC-11**, the choices of the hardening. Until confirmed, each stays `OPEN` and stands as built.
-2. **Owner steps that are not decisions.**
-   - The factory has not run against the owner's checkout. `factory init` for this repository is the owner's to run: it creates the data directory, adds the `factory` remote to the checkout and creates any missing stage folders. [The evidence record](../evidence/2026-12-21-factory-p2-cli-core.md#the-proposal-for-this-repository-dry-run) holds the read-only proposal.
-   - Install `gitleaks` (`brew install gitleaks`) before a feature is verified: without it the secret scan is skipped in the fence.
-   - P2's tests ran on Node 25 (macOS), and on Node 24 and Node 22.12, the engines floor, in throwaway Linux containers ([the evidence record](../evidence/2026-12-21-factory-p2-cli-core.md#the-final-reviews-fixes)).
-   - The Linux runs pulled the images `node:24-slim` and `node:22.12-slim`; `docker rmi node:24-slim node:22.12-slim` removes them, if nothing else uses them.
+No decision of this record is open. **Owner steps that are not decisions:**
+
+- The factory has not run against the owner's checkout. `factory init` for this repository is the owner's to run: it creates the data directory, adds the `factory` remote to the checkout and creates any missing stage folders. [The evidence record](../evidence/2026-12-21-factory-p2-cli-core.md#the-proposal-for-this-repository-dry-run) holds the read-only proposal.
+- Install `gitleaks` (`brew install gitleaks`) before a feature is verified: without it the secret scan is skipped in the fence.
+- P2's tests ran on Node 25 (macOS), and on Node 24 and Node 22.12, the engines floor, in throwaway Linux containers ([the evidence record](../evidence/2026-12-21-factory-p2-cli-core.md#the-final-reviews-fixes)).
+- The Linux runs pulled the images `node:24-slim` and `node:22.12-slim`; `docker rmi node:24-slim node:22.12-slim` removes them, if nothing else uses them.
