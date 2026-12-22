@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -337,3 +338,17 @@ def test_different_failing_calls_do_not_end_the_tools() -> None:
 def test_the_label_the_user_sees_is_the_tools_and_an_unknown_tool_has_a_plain_one() -> None:
     tools = gate(the_tool("find", Tool()))
     assert (tools.label("find"), tools.label("launch")) == ("Find", "Unknown tool")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["http://a.example/" + ")" * 500_000, "(" * 500_000, "a.example/" * 50_000, "http://a.example/x " * 10_000],
+    ids=["closing", "opening", "domains", "addresses"],
+)
+def test_a_long_result_is_read_in_time_no_faster_than_its_length(answer: str) -> None:
+    """AST-05: a tool's result comes from outside and is read for addresses before it is cut."""
+    calls = gate(the_tool("find", Tool(lambda args: answer)))
+    started = time.thread_time()
+    outcome = calls.run(asks("find", {"words": "blue"}))
+    assert time.thread_time() - started < 3
+    assert not outcome.result.is_error

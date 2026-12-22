@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
@@ -264,3 +265,16 @@ def test_a_stream_cut_into_pieces_reads_as_the_whole_answer_does(pieces: list[st
 def test_a_title_is_the_first_line_that_shows_something() -> None:
     assert title_from("\u200b\n  What\u00ad is   new? \nmore") == "What is new?"
     assert title_from("x" * 200) == "x" * (MAX_TITLE_CHARS - 1) + "…"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a.example/ " * 180, "http://a.example/" + ")" * 2_000, "http://a.example/x " * 100],
+    ids=["domains", "closing", "addresses"],
+)
+def test_a_full_conversation_is_read_in_time_no_faster_than_its_text(text: str) -> None:
+    messages = [user(text) if n % 2 == 0 else reply(Text(text), call("x"), result("x", text)) for n in range(200)]
+    started = time.thread_time()
+    shortened(build_history(messages))
+    addresses_from(messages, lambda _name: None)
+    assert time.thread_time() - started < 3

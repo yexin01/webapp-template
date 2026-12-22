@@ -538,6 +538,7 @@ def test_reading_a_long_text_for_addresses_takes_time_no_faster_than_the_text(te
     assert seconds(lambda: Addresses().note_arguments({"query": text})) < 1.5
     assert seconds(lambda: Addresses().match(text)) < 1
     assert seconds(lambda: Addresses().learn_from_user(text)) < 1
+    assert seconds(lambda: Addresses().learn_from_result(urls_in(text))) < 1
 
 
 def test_a_run_of_combining_marks_takes_time_no_faster_than_its_length() -> None:
