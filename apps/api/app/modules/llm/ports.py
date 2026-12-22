@@ -9,9 +9,21 @@ no quota left; ``ProviderRejectedError`` when it refuses the key, the model or a
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
+from datetime import date
 from typing import Protocol
+from uuid import UUID
 
-from app.modules.llm.domain import ChatEvent, ChatRequest, ChatResult, EmbeddingPurpose, Embeddings, LLMCheckResult
+from app.modules.llm.domain import (
+    Caller,
+    ChatRequest,
+    ChatResult,
+    EmbeddingPurpose,
+    Embeddings,
+    FeatureUsage,
+    LLMCheckResult,
+    ModelEvent,
+    Usage,
+)
 
 
 class LLMProvider(Protocol):
@@ -33,20 +45,46 @@ class ChatModel(Protocol):
 
     def complete(self, request: ChatRequest) -> ChatResult: ...
 
-    def stream(self, request: ChatRequest) -> Iterator[ChatEvent]:
-        """The answer as it is written: any number of ``TextDelta``, then one ``Completed``. A stream that ends
-        without its last event raises. Closing the iterator closes the connection."""
+    def stream(self, request: ChatRequest) -> Iterator[ModelEvent]:
+        """The answer as it is written: any number of ``TextDelta``, then one ``Completed``, and among them
+        ``Counted`` whenever the provider says what it has used by then. A stream that ends without its last event
+        raises. Closing the iterator closes the connection."""
         ...
 
 
 class EmbeddingModel(Protocol):
-    """One configured model that turns texts into vectors of ``dimensions`` numbers."""
+    """One configured model that turns texts into vectors."""
 
     @property
     def provider(self) -> str: ...
     @property
     def model(self) -> str: ...
     @property
-    def dimensions(self) -> int: ...
+    def max_batch_texts(self) -> int: ...
+    @property
+    def max_batch_characters(self) -> int: ...
 
-    def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings: ...
+    def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings:
+        """One vector per text, in their order, of one batch: at most ``max_batch_texts`` texts, and at most
+        ``max_batch_characters`` characters unless it is a single text. The numbers are the provider's own: the
+        service checks, fills and normalizes them."""
+        ...
+
+
+class UsageStore(Protocol):
+    """The tokens used, per day (UTC). ``add`` and ``prune`` run as the worker; the reads of one user's usage run
+    as the request role too."""
+
+    def add(self, day: date, caller: Caller, provider: str, model: str, usage: Usage) -> None:
+        """One call, added to the user's row and to the day's total for everyone."""
+        ...
+
+    def tokens(self, day: date, user_id: UUID) -> tuple[int, int]:
+        """The tokens of ``day``: the user's, and everyone's."""
+        ...
+
+    def by_feature(self, day: date, user_id: UUID) -> Sequence[FeatureUsage]: ...
+
+    def prune(self, before: date, limit: int) -> int:
+        """Delete up to ``limit`` rows of days before ``before``; returns how many were deleted."""
+        ...

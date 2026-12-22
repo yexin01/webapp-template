@@ -212,6 +212,8 @@ class MockEmbeddingModel:
 
     provider = "mock"
     model = "mock-embedding"
+    max_batch_texts = 256
+    max_batch_characters = 1_000_000
 
     def __init__(self, dimensions: int = 1024) -> None:
         self.dimensions = dimensions

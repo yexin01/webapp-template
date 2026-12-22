@@ -258,6 +258,7 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
       ),
     // pack:stripe:end
     llmCheck: () => send(client.POST("/api/v1/llm/check", viaProvider)), // pack:llm
+    llmUsage: (readOptions?: ReadOptions) => send(client.GET("/api/v1/llm/usage", readInit(readOptions))), // pack:llm
     // pack:websearch:start
     /** One search of the web. The query goes to the search provider. */
     webSearch: (orgId: string | null, body: Schemas["WebSearchRequest"]) =>

@@ -41,11 +41,11 @@ from app.modules.llm.adapters.translate import (
     whole_characters,
 )
 from app.modules.llm.domain import (
-    ChatEvent,
     ChatRequest,
     ChatResult,
     Completed,
     Message,
+    ModelEvent,
     StopReason,
     TextDelta,
     ToolCall,
@@ -168,7 +168,7 @@ class OpenAIProvider(HttpChatModel):
             content=items,
         )
 
-    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ChatEvent]:
+    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ModelEvent]:
         items: dict[int, dict[str, Any]] = {}
         text = Text()
         refused = False

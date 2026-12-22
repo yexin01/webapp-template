@@ -1,0 +1,7 @@
+/* The day's tokens as a bar across the card. Its length says how much is used, and the sentence above it says the
+   same in words, so nothing rests on a color. */
+.bar {
+  display: block;
+  inline-size: 100%;
+  block-size: 0.75rem;
+}

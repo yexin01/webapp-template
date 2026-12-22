@@ -64,6 +64,7 @@ if TYPE_CHECKING:
 JOBS = [
     ("drain-outbox", "15 2 * * *"),
     ("prune-expired", "0 5 * * *"),
+    ("prune-llm-usage", "45 4 * * *"),  # pack:llm
     ("prune-notifications", "30 4 * * *"),  # pack:notifications
     ("reconcile-billing", "0 4 * * *"),  # pack:stripe
     ("reconcile-memberships", "30 3 * * *"),

@@ -1,5 +1,5 @@
-"""LLM_MODE=disabled: the integration is only a connectivity check, so an application that never calls a
-provider runs without a key, in every environment (spec §10 LLM-01, LLM-09)."""
+"""LLM_MODE=disabled: no provider is configured, so an application that never calls one runs without a key, in every
+environment (spec §10 LLM-01, LLM-09)."""
 
 from __future__ import annotations
 

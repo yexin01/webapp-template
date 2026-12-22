@@ -216,8 +216,8 @@ export const PACKS = [
   }),
   pack({
     name: "llm",
-    job: "LLM connectivity check",
-    provider: "Anthropic or OpenAI",
+    job: "Language models: text, tools, embeddings",
+    provider: "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server",
     keys: "LLM_PROVIDER, LLM_API_KEY",
     owns: [
       "apps/api/app/modules/llm/",
@@ -227,6 +227,7 @@ export const PACKS = [
       "apps/api/tests/unit/test_language_model.py",
       "apps/api/tests/unit/test_llm_adapters.py",
       "apps/api/tests/unit/test_llm_anthropic.py",
+      "apps/api/tests/unit/test_llm_embeddings.py",
       "apps/api/tests/unit/test_llm_gemini.py",
       "apps/api/tests/unit/test_llm_http.py",
       "apps/api/tests/unit/test_llm_mistral.py",
@@ -234,13 +235,21 @@ export const PACKS = [
       "apps/api/tests/unit/test_llm_openai_compatible.py",
       "apps/api/tests/unit/test_llm_service.py",
       "apps/api/tests/unit/test_llm_settings.py",
+      "apps/api/tests/unit/test_llm_usage_meter.py",
       "apps/api/tests/integration/test_llm_access.py",
       "apps/api/tests/integration/test_llm_disabled.py",
       "apps/api/tests/integration/test_llm_limits.py",
+      "apps/api/tests/integration/test_llm_usage.py",
       "apps/web/src/features/llm/",
+      "supabase/migrations/20261222000100_llm_usage.sql",
+      "docs/features/llm.md",
     ],
     // Every case runs with LLM_MODE set: a deployment must name each mode, and the API refuses one it lacks.
-    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["LLM_MODE"] }],
+    edits: [
+      { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["LLM_MODE"] },
+      // The prune-llm-usage job's schedule: the root vercel.json lists the registered jobs.
+      { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/prune-llm-usage" } },
+    ],
     // `llm` at the start of a word or after an underscore (`build_llm`, `INCLUDE_LLM`), never inside one
     // (`fullmatch`, `restoreAllMocks`), the providers by name, and what other modules use of it: the services and ports
     // for a chat, an embedding or a language model, and the error for a text that is too long for one.
