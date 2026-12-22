@@ -152,8 +152,9 @@ def as_shown(message: StoredMessage, now: datetime, run_seconds: int) -> StoredM
     died: it failed, and it blocks nothing (AST-07).
 
     A run looks at its time between the model's pieces, its steps and its calls. So what can be under way when the time
-    is up is one call of the model, which gets only the time left and can overrun it by one wait as long as that, or one
-    tool, which has timeouts of its own; then the end is written. Twice the run's time and a minute covers that."""
+    is up is one call of the model or one tool, each bounded by timeouts of its own and not by what is left of the run's
+    time; then the end is written. Twice the run's time and a minute covers that as long as neither timeout is longer
+    than the run's time and a minute."""
     longest = timedelta(seconds=2 * run_seconds + INTERRUPTED_AFTER_SECONDS)
     if message.status is MessageStatus.RUNNING and now - message.created_at > longest:
         return replace(message, status=MessageStatus.FAILED, error_code=ErrorCode.INTERRUPTED)
