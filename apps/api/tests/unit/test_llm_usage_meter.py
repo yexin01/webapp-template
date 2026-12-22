@@ -689,6 +689,16 @@ class TestEmbeddingCalls:
             EmbeddingService(model, max_input_characters=10).embed_documents(CALLER, ["ok", "x" * 11])
         assert model.batches == []
 
+    def test_an_empty_text_is_refused_before_any_call_and_named(self) -> None:
+        """Providers refuse one, with the whole batch it is in: it is a mistake of the calling code."""
+        model = Vectors([1.0], size=1)
+        service = EmbeddingService(model)
+        with pytest.raises(ValueError, match=r"texts\[2\] is empty"):
+            service.embed_documents(CALLER, ["a", "b", "", "d"])
+        with pytest.raises(ValueError, match=r"texts\[0\] is empty"):
+            service.embed_query(CALLER, "")
+        assert model.batches == []
+
     def test_a_batch_that_fails_halfway_leaves_the_earlier_ones_counted(self) -> None:
         store, model = MemoryStore(), Vectors([1.0], DependencyUnavailableError(), size=2)
         with pytest.raises(DependencyUnavailableError):

@@ -243,6 +243,7 @@ For text generation only, leave out `adapters/embeddings.py`, `adapters/usage.py
 | Case | What happens | Test |
 |---|---|---|
 | No texts to embed | No call | `test_no_texts_are_no_call` |
+| An empty text in the list | `ValueError` naming it, before any call: leave it out | `test_an_empty_text_is_refused_before_any_call_and_named` |
 | A text longer than a call may send | `ContextTooLongError`, before any call | `test_a_text_longer_than_a_call_may_send_is_refused_before_any_call` |
 | A text longer than the model reads | `ContextTooLongError` where the provider refuses it; Ollama, and perhaps Gemini, cut it: keep texts under about 8,000 characters | `TestRefusals::test_a_text_longer_than_the_model_reads` |
 | A batch fails halfway | The error is raised; the earlier batches are counted | `test_a_batch_that_fails_halfway_leaves_the_earlier_ones_counted` |

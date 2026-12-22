@@ -29,11 +29,13 @@ class EmbeddingService:
     ``app.modules.llm.ports``.
 
     Every vector has ``EMBEDDING_DIMENSIONS`` numbers and length 1: a shorter one is filled with zeros, which changes
-    no similarity, and a longer one is a ``ProviderRejectedError`` that names the model. ``ContextTooLongError`` for
-    a text of more than ``max_input_characters``, before any call, and for one the provider refuses as too long; Ollama,
-    and perhaps Gemini, cut such a text without a word, so keep a text under about 8,000 characters. The texts go to
-    the provider in batches; before each, ``BudgetExceededError`` when the day's tokens are used up, and after it its
-    tokens are counted (``usage``, LLM-15), so a list that fails halfway has its earlier batches counted, and
+    no similarity, and a longer one is a ``ProviderRejectedError`` that names the model.
+
+    Before any call: ``ValueError`` for an empty text (leave it out), ``ContextTooLongError`` for a text of more than
+    ``max_input_characters``. ``ContextTooLongError`` too for one the provider refuses as too long; Ollama, and perhaps
+    Gemini, cut such a text without a word, so keep a text under about 8,000 characters. The texts go to the provider
+    in batches; before each, ``BudgetExceededError`` when the day's tokens are used up, and after it its tokens are
+    counted (``usage``, LLM-15), so a list that fails halfway has its earlier batches counted, and
     ``embed_in_batches`` has handed their vectors over.
 
     Each batch takes a place of ``places``, which the generations share, for as long as its request runs:
@@ -88,6 +90,9 @@ class EmbeddingService:
         self, caller: Caller, texts: Sequence[str], purpose: EmbeddingPurpose
     ) -> Iterator[tuple[tuple[float, ...], ...]]:
         model = self._configured()
+        empty = next((i for i, text in enumerate(texts) if not text), None)
+        if empty is not None:  # a mistake of the calling code, which a provider would answer by refusing the batch
+            raise ValueError(f"texts[{empty}] is empty: there is nothing to make a vector of")
         if self._max_input is not None and any(len(text) > self._max_input for text in texts):
             raise ContextTooLongError()
         # Cut before the first request, so that what a caller does with its list between two parts changes nothing.
