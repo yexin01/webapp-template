@@ -11,11 +11,13 @@ import pytest
 
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError
 from app.kernel.tenancy import TenantContext
+from app.modules.files.domain import DOCX
 from app.modules.llm.domain import EMBEDDING_DIMENSIONS, ChatRequest, ChatResult, StopReason
 from app.modules.rag.adapters import repository
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import DECLINED, NOTHING_FOUND
 from tests.conftest import Harness, superuser_query
+from tests.files_documents import docx, paragraph
 from tests.llm_fakes import ScriptedChatModel, says
 from tests.rag_helpers import Embedder, add_file, add_text, added, ask, found, passages, search, upload
 
@@ -179,6 +181,59 @@ def test_a_files_name_finds_its_passages(harness: Harness) -> None:
 
     assert titles_that_hold(harness, "Fabrikam") == ["Fabrikam-contract_2026.txt"]
     assert found(harness, "user_alice", "Fabrikam") == ["Payment is due monthly."]
+
+
+def labels(harness: Harness, document_id: str) -> list[str]:
+    rows = superuser_query(
+        harness.database_url,
+        "SELECT label FROM app.rag_chunks WHERE document_id = %s ORDER BY position",
+        (document_id,),
+    )
+    return [label for (label,) in rows]
+
+
+def sentences(about: str, count: int = 30) -> str:
+    """A paragraph of about 40 characters a sentence: 30 make more than half a passage."""
+    return "\n".join(f"Sentence {n} is about the {about}." for n in range(1, count + 1))
+
+
+def added_file(harness: Harness, name: str, content: bytes, media_type: str) -> str:
+    file_id = upload(harness, "user_alice", name, content, media_type=media_type)
+    return added(add_file(harness, "user_alice", file_id))
+
+
+@pytest.mark.parametrize(
+    ("name", "media_type"),
+    [("handbook.txt", "text/plain"), ("handbook.md", "text/markdown")],
+    ids=["a text file", "a Markdown file"],
+)
+def test_a_passage_of_a_file_read_as_one_text_is_labelled_with_its_heading(
+    harness: Harness, name: str, media_type: str
+) -> None:
+    text = f"## Parental leave\n\n{sentences('sixteen weeks')}\n\n## Travel\n\n{sentences('train')}"
+    document_id = added_file(harness, name, text.encode(), media_type)
+
+    assert labels(harness, document_id) == ["Parental leave", "Travel"]  # not "Document"
+    plain = added_file(harness, f"plain-{name}", sentences("office").encode(), media_type)
+    assert labels(harness, plain) == [""]  # with no heading, no place is named
+
+
+def test_a_file_longer_than_a_part_keeps_its_heading_past_the_first_part(harness: Harness) -> None:
+    text = f"## Parental leave\n\n{sentences('sixteen weeks', 2_700)}"  # two parts of a file: over 100,000 characters
+    document_id = added_file(harness, "long.md", text.encode(), "text/markdown")
+
+    [(parts,)] = superuser_query(harness.database_url, "SELECT count(*) FROM app.file_parts")
+    assert parts == 2
+    named = labels(harness, document_id)
+    assert len(named) > 55
+    assert set(named) == {"Parental leave"}
+
+
+def test_what_stands_before_a_words_first_heading_has_no_label(harness: Harness) -> None:
+    body = paragraph(sentences("preface")) + paragraph("Chapter one", "Heading1") + paragraph(sentences("first"))
+    document_id = added_file(harness, "book.docx", docx(body), DOCX)
+
+    assert labels(harness, document_id) == ["", "Chapter one"]
 
 
 def test_a_passage_is_embedded_under_what_it_is_about_and_stored_as_it_is(

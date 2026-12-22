@@ -24,7 +24,7 @@ from uuid import UUID
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, NotConfiguredError, RateLimitedError
 from app.kernel.events import PUT_OFF_LONGEST, Delivered, PutOffError, RetryLaterError
 from app.kernel.ports import Clock, Transactions, Tx
-from app.modules.files.api import FileFailed, FileReady, FileService
+from app.modules.files.api import FileFailed, FileReady, FileService, names_no_place
 from app.modules.llm.api import BusyError, Caller, ContextTooLongError, EmbeddingService
 from app.modules.rag.domain import (
     MAX_CHUNKS,
@@ -111,7 +111,8 @@ class Ingestion:
                 logger.error("rag_file_of_another_owner", extra={"document_id": str(document.id)})
                 self._fail(document.id, document.step, DocumentCode.PROCESSING_FAILED)
                 return
-            parts = [(part.label, part.text) for part in text.parts]
+            # A label that names no place counts as none: a passage then has the heading it stands under.
+            parts = [("" if names_no_place(part.label) else part.label, part.text) for part in text.parts]
         else:
             parts = [("", source_text or "")]
         model = self._embeddings.model
