@@ -41,7 +41,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 1. **A new app.** Keep the features you want when you create it; what they need comes with them:
 
    ```bash
-   git clone <this repository> your-product && cd your-product
+   git clone <this repository> your-product && cd your-product &&
    pnpm init-template --name "Your Product" --slug your-product --with <names>
    ```
 
@@ -49,7 +49,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
 2. **An app that was made from this template.** The app has the template's code as it was then, and a newer feature may need what the core has gained since: copied file by file, it may not even import. Instead, apply to the app what the template did since the app was made, and commit that as your own work.
 
-   Work in the app's folder, on the branch you deploy, with everything committed. `../template` is an up-to-date clone of this repository (`git clone <repository-url> ../template`). Step b makes two more, `../base` and `../update`: neither may exist yet (where one does, use another name throughout), and you delete both at the end. You need what the [quick start](../../README.md#quick-start) needs. Run `pnpm verify` before you start and keep its table: what fails then is not the update's doing.
+   Work in the app's folder, on the branch you deploy, with everything committed. `../template` is an up-to-date clone of this repository with its whole history (`git clone <repository-url> ../template`). Step b makes two more, `../base` and `../update`: neither may exist yet (where one does, use another name throughout), and you delete both at the end. You need what the [quick start](../../README.md#quick-start) needs. Run `pnpm verify` before you start and keep its table: what fails then is not the update's doing. If you paste the blocks into a terminal's zsh, run `setopt interactivecomments` first: they hold comments.
 
    **a. What the app is.** `AGENTS.md`, "Integrations in this app", names the features the app has (the line `<!-- packs: ... -->`) and `<commit>`, the template's commit it was made from.
 
@@ -60,7 +60,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    git -C ../template cat-file -e '<commit>^{commit}'   # must print nothing
    ```
 
-   An `AGENTS.md` without that section belongs to an app that is older than the choice of integrations, or that kept all of the template: ask your owner for the features and the commit. If the last command prints an error, the record names a commit of the app itself (GitHub's "Use this template", or commits made before `init-template`). `<commit>` is then what this prints; if it prints nothing, ask your owner:
+   An `AGENTS.md` without that section belongs to an app that is older than the choice of integrations, or that kept all of the template: ask your owner for the features; the commands below find the commit. If the last command prints an error, the record names a commit of the app itself (GitHub's "Use this template", or commits made before `init-template`). `<commit>` is then what this prints; if it prints nothing, ask your owner:
 
    ```bash
    git fetch -q ../template HEAD && git merge-base HEAD FETCH_HEAD ||   # for an app that began as a clone
@@ -78,7 +78,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    grep ':5432' docker-compose.yml               # --db-port: the number before :5432
    ```
 
-   Give both runs the same options: only `--with` differs, and without `--with` every feature comes in. If the app has `scripts/check-packs.mjs`, it kept the template's material: add `--keep-template-material` to both. Run this as one block, so that nothing runs after a step that failed, or in the wrong folder. If it stops, delete the folders it made, and none that was there before, then run it again. `init-template` ends by saying what comes next for a new app: that is not for these two.
+   Give both runs the same options: only `--with` differs, and without `--with` every feature comes in. Where the first run stops at `Unknown option`, the app is older than that option: leave it out of that run only. Where a `grep` prints nothing, because you rewrote the file, any value will do, the same in both. If the app has `scripts/check-packs.mjs`, it kept the template's material: add `--keep-template-material` to both. Run this as one block, so that nothing runs after a step that failed, or in the wrong folder. If it stops, delete the folders it made, and none that was there before, then run it again. `init-template` ends by saying what comes next for a new app: that is not for these two.
 
    ```bash
    address=$(git -C ../template remote get-url origin) &&
@@ -117,7 +117,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    | `apps/api/uv.lock`, `pnpm-lock.yaml` | `git checkout --theirs <file>`. Step d adds your own packages to it |
    | `package.json`, `apps/web/package.json`, `apps/api/pyproject.toml` | By hand: keep both sides' entries, and where both changed one version, the higher |
    | A list that both added to, such as `apps/api/app/bootstrap.py` or `apps/web/src/lib/api/client.ts` | Keep both sides' lines. Step d formats and sorts the imports |
-   | The record in `AGENTS.md`, between the `packs` lines | Take the other side's lines |
+   | The record in `AGENTS.md`, between the `packs` lines | Take the other side's lines, with the template's address from yours if theirs name none |
    | A text or a page you wrote where the template wrote too, such as the README | Keep your words and add the other side's about the new features |
    | A file you deleted (*deleted by us*) | `git rm <file>` |
    | A file you changed and the template removed (*deleted by them*) | Move your change to where the template has that code now, then `git rm <file>` |
@@ -128,11 +128,11 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    **d. Bring it in line.**
 
    ```bash
-   pnpm install && pnpm api:lock && pnpm bootstrap && pnpm format && pnpm contracts
-   (cd apps/api && uv run ruff check --fix app tests)   # sorts the imports of lists that both added to
+   pnpm install && pnpm api:lock && pnpm bootstrap && pnpm format && pnpm contracts &&
+   (cd apps/api && uv run ruff check --fix app tests) &&   # sorts the imports of lists that both added to
+   git add -A
    git show HEAD:apps/api/app/kernel/http/app.py | grep '^API_VERSION'
    grep '^API_VERSION' apps/api/app/kernel/http/app.py
-   git add -A
    ```
 
    If yours was the higher of the two versions, put it back and run `pnpm contracts` again: a client must never see the version go down. Your own packages were resolved anew: look in `git diff --cached -- pnpm-lock.yaml apps/api/uv.lock` for versions you did not mean to change. The template's new decision records in `dev-docs/adr/` came too: give a record of yours that now shares a number the next free one.
@@ -143,7 +143,10 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    from=HEAD   # on a second run, after the commit: the branch you merged, such as main
    git ls-tree --name-only $from supabase/migrations/ | tail -1                             # its latest
    git diff --cached --no-renames --name-only --diff-filter=A $from -- supabase/migrations  # what came
+   git diff --cached --no-renames --name-only --diff-filter=M $from -- supabase/migrations  # what came changed
    ```
+
+   A database refuses a file it has applied if its text changed. Put each that came changed back as it was: `git checkout HEAD -- <file>`. The next update's list then calls it `not yours`, and may.
 
    If one that came has a lower number than the latest, give all that came later numbers, in their order, before any database applies one of them. Their names also stand in `scripts/lib/packs.mjs` and in the features' guides, which change with them:
 
@@ -162,14 +165,14 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    If Stripe's came, one more step: the migration lint excuses its old file by name. Take the `billing_reconciliation` line out of `.squawk.toml`, and put `-- squawk-ignore prefer-bigint-over-int` above the line of `attempts` in that migration.
 
-   The new numbers are of this minute. If another branch's later migration reaches a database first, `pnpm db:migrate` refuses these: merge that branch, run the block again and commit. Your local database has the old numbers by then: `pnpm db:reset --yes` makes it anew (it deletes local data).
+   The new numbers are of this minute. If another branch's later migration reaches a database first, `pnpm db:migrate` refuses these: merge that branch, run the block again and commit. Your local database has the old numbers by then: `pnpm db:reset --yes` makes it anew. That deletes your local data: ask first.
 
    Your own machine may not show any of this: where `docker-compose.yml` changed the database's image and volume, as pgvector did, `pnpm db:up` starts an empty database, which takes any order. The old volume stays, with its rows (`docker volume ls`). A database that holds your data is not empty.
 
    **f. Check, then commit.**
 
    ```bash
-   git diff --cached --no-renames --name-only --diff-filter=D   # what goes: nothing you wrote, and no file of a feature the app had
+   git diff --cached --no-renames --name-only --diff-filter=D   # what goes: nothing you wrote, and no whole feature (a file or two may have moved)
    grep '<!-- packs: ' AGENTS.md                                # must name every feature the app had, and the new ones
    pnpm db:up && pnpm db:migrate
    pnpm check:setup
@@ -182,11 +185,11 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    git add -A && git commit -qm "Take what the template did since the app was made"
    ```
 
-   It is an ordinary commit: bring its branch into the one you deploy as any other, by a squash or a rebase too. Delete `../base` and `../update`.
+   It is an ordinary commit: bring its branch into the one you deploy as any other, by a squash or a rebase too. Delete the two clones you made in step b.
 
    **Before you deploy.** New settings stand in `.env.example`; your `.env` was not touched. On your machine their defaults are mocks, which need no key. A deployment needs each new `*_MODE` set (production refuses the default, `mock`; the values are in [integrations.md](../integrations.md#modes)), what [deployment.md](../deployment.md) lists for the new features, and its database migrated after the merge and before the new code is promoted ([how](../deployment.md#hosted-database-and-migrations)). That is your owner's step; `pnpm db:migrate --plan --allow-remote` against that database says beforehand what would be refused.
 
-   **The next feature, or the template's next fixes,** come the same way, from step a: `git -C ../template pull` first, new `../base` and `../update`, and another name for the branch if `take-update` is still there.
+   **The next feature, or the template's next fixes,** come the same way, from step a: `git -C ../template pull` first, two new clones in step b, and another name for the branch if `take-update` is still there.
 
    **Copying by hand** fits an app whose core is at the same commit as `../template` (its record names what `git -C ../template rev-parse HEAD` prints), and shows what a feature consists of. In `../template`:
 
@@ -195,7 +198,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    pnpm --silent pack:show <name> <path>      # one shared file's regions, with their text
    ```
 
-   Add `--json` for data. Copy the files, merge the regions and entries, then run `pnpm install`, `pnpm api:lock`, `pnpm contracts` and `pnpm verify`.
+   Add `--json` for data. Copy the files, merge the regions and entries, add the name to the line `<!-- packs: ... -->` in `AGENTS.md`, then run `pnpm install`, `pnpm api:lock`, `pnpm contracts` and `pnpm verify`.
 
 3. **Any other codebase**, with Python 3.12 or newer (tested with 3.12). Read the feature's guide in this folder. Its section *Take it elsewhere* has one block marked `take`: the files to copy as they are, the tests that run there with them, and the packages both need. Tables after it name what you write yourself. A test of this repository holds every such block to what its files import. These commands copy a block's files from a clone of this repository:
 
