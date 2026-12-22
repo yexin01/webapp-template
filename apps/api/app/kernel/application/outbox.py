@@ -22,13 +22,24 @@ killing its worker, holds back a first attempt. Among the retries the due time
 decides, so such an event still holds back the retries due after it, one drain
 per attempt. Under a backlog of first attempts, the retries wait for it to clear.
 
-The pass after a response (``run_pass`` in ``app.kernel.http.request_scope``)
-handles the request's own events, then what their handlers record, step after
-step, and then what others left: events that no worker has tried although they
-have been due for longer than a request waits for a free slot. So neither a
-chain of handlers nor a busy instance waits for a schedule. It leaves the
-retries to ``drain-outbox``, so an event that kills its worker does not take
-down one instance after another that answers requests.
+A type with a slow handler is slow (``app.kernel.events``): its handler waits
+for someone else's server, or works for seconds. A drain takes a slow event only
+when no other is due, so at each step the events that are not slow come first,
+untried ones and retries, and then the slow ones, each kind in the order above.
+
+The pass after a response (``app.kernel.http.request_scope``) has two parts, on
+places of their own, so that a slow event never holds back one of another
+module. The first (``dispatch``, then ``dispatch_left``) handles the request's
+events that are not slow, then what their handlers record, step after step, and
+then what others left; it never starts a slow event. The second
+(``dispatch_slow``, then ``dispatch_left`` for the slow kind) handles the slow
+events of the request and those the first part's handlers recorded, with what
+follows from them, and then the slow events others left. "Left" means that no
+worker has tried them although they have been due for longer than a request
+waits for a free slot. So neither a chain of handlers nor a busy instance waits
+for a schedule. The pass leaves the retries to ``drain-outbox``, so an event
+that kills its worker does not take down one instance after another that answers
+requests.
 """
 
 from __future__ import annotations
@@ -41,6 +52,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import NamedTuple
 from uuid import UUID
 
 from app.kernel.events import EventHandlers, RetryLaterError, StoredEvent
@@ -59,13 +71,22 @@ _PRUNE_BATCH = 1_000
 _EXPIRED_BATCH = 100  # expired leases recorded per drain; the next drain continues
 _LEASE_EXPIRED = "lease expired: the worker stopped or timed out"
 
-_recorded: contextvars.ContextVar[deque[UUID] | None] = contextvars.ContextVar("recorded_events", default=None)
+
+class RecordedEvent(NamedTuple):
+    """An event written to the outbox inside a ``recorded_events`` block. Its type is known where it is written, so
+    the pass after a response tells the slow events from the others without reading the outbox."""
+
+    id: UUID
+    event_type: str
+
+
+_recorded: contextvars.ContextVar[deque[RecordedEvent] | None] = contextvars.ContextVar("recorded_events", default=None)
 
 
 @contextmanager
-def recorded_events() -> Iterator[deque[UUID]]:
-    """Collects the IDs of the events recorded inside the block: by a request, or by the handlers of a pass."""
-    recorded: deque[UUID] = deque()
+def recorded_events() -> Iterator[deque[RecordedEvent]]:
+    """Collects the events recorded inside the block: by a request, or by the handlers of a pass."""
+    recorded: deque[RecordedEvent] = deque()
     token = _recorded.set(recorded)
     try:
         yield recorded
@@ -73,11 +94,11 @@ def recorded_events() -> Iterator[deque[UUID]]:
         _recorded.reset(token)
 
 
-def note_recorded_event(event_id: UUID) -> None:
+def note_recorded_event(event_id: UUID, event_type: str) -> None:
     """Called when an event is written to the outbox, before the transaction commits: the event may never exist."""
     recorded = _recorded.get()
     if recorded is not None:
-        recorded.append(event_id)
+        recorded.append(RecordedEvent(event_id, event_type))
 
 
 def retry_delay(attempt: int) -> timedelta:
@@ -148,15 +169,22 @@ class OutboxDispatcher:
 
         return prune_in_batches(batch, _PRUNE_BATCH, time_budget_seconds)
 
-    def drain(self, ids: Sequence[UUID] | None = None, *, time_budget_seconds: float | None = None) -> DrainReport:
+    def is_slow(self, event_type: str) -> bool:
+        return self._handlers.is_slow(event_type)
+
+    def drain(
+        self, ids: Sequence[UUID] | None = None, *, time_budget_seconds: float | None = None, leave_slow: bool = False
+    ) -> DrainReport:
         """Record expired leases, then dispatch due events one at a time.
 
-        - With ``ids`` (the first part of ``dispatch``): only those events.
+        - With ``ids``: only those events; with ``leave_slow``, of them only those that are not slow (the first part
+          of the pass after a response, ``dispatch``).
         - Otherwise until no event is due or, with a time budget (the
           ``drain-outbox`` job), until the budget is spent: the report says
           so (``budget_spent``) and the drain logs ``outbox_drain_incomplete``.
           This path also dead-letters pending events that have no attempts
           left, which only happens after ``OUTBOX_MAX_ATTEMPTS`` was lowered.
+          It takes a slow event only when no other is due.
 
         An event's outcome is committed on its own, as soon as its handlers
         finish, so a failure while leasing the next event cannot undo it.
@@ -169,7 +197,7 @@ class OutboxDispatcher:
             self._expire_leases(t.repo, report)
             if ids is None:
                 self._dead_letter_exhausted(t.repo, report)
-            event = self._claim(t.repo, ids)
+            event = self._claim_next(t.repo, ids, leave_slow=leave_slow)
         while event is not None:
             self._handle(event, report)
             if ids is not None and report.claimed >= len(ids):
@@ -178,41 +206,89 @@ class OutboxDispatcher:
                 report.budget_spent = True
                 break
             with self._tx.as_system() as t:
-                event = self._claim(t.repo, ids)
+                event = self._claim_next(t.repo, ids, leave_slow=leave_slow)
         if report.budget_spent:
             logger.warning("outbox_drain_incomplete", extra={**report.counts(), "budget_seconds": time_budget_seconds})
         return report
 
-    def dispatch(self, ids: Sequence[UUID], *, deadline: float) -> DrainReport:
-        """Dispatch the events a request recorded (``ids``), whatever time they take, then what their handlers record,
-        step after step, until nothing new is recorded or the ``deadline`` (of ``time.monotonic()``) has passed.
+    def dispatch(self, ids: Sequence[UUID], *, deadline: float, slow_to: deque[UUID] | None = None) -> DrainReport:
+        """The first part of the pass after a response: of the events a request recorded (``ids``), those that are not
+        slow, whatever time they take; then what their handlers record, step after step, until nothing new is recorded
+        or the ``deadline`` (of ``time.monotonic()``) has passed.
 
-        An event that fails waits for ``drain-outbox``, and so does one that the deadline leaves.
+        It starts no slow event. A slow one that a handler records is added to ``slow_to``, for the second part; the
+        request's own slow events are the caller's to hand to it. An event that fails waits for ``drain-outbox``, and
+        so does one that the deadline leaves.
         """
         with recorded_events() as follow_ups:
-            report = self.drain(ids)
+            report = self.drain(ids, leave_slow=True)
+            self._follow_up(follow_ups, deadline, report, slow_to=deque() if slow_to is None else slow_to)
+        return report
+
+    def dispatch_slow(self, ids: deque[UUID], *, deadline: float) -> DrainReport:
+        """The second part of the pass: the slow events among ``ids``, and then what follows from them, slow or not,
+        since a chain goes on where it is. It starts none once the ``deadline`` has passed, not even the request's own.
+
+        It takes each event from ``ids`` as it starts it, so another thread may add to ``ids`` meanwhile.
+        """
+        report = DrainReport()
+        slow = self._handlers.slow_types()
+        if not ids or not slow:
+            return report
+        with self._tx.as_system() as t:
+            self._expire_leases(t.repo, report)
+        with recorded_events() as follow_ups:
+            while ids and time.monotonic() < deadline:
+                with self._tx.as_system() as t:
+                    event = self._claim(t.repo, [ids.popleft()], only_types=slow)
+                if event is not None:
+                    self._handle(event, report)
             self._follow_up(follow_ups, deadline, report)
         return report
 
-    def dispatch_left(self, *, left_after: timedelta, deadline: float) -> DrainReport:
+    def dispatch_left(
+        self, *, left_after: timedelta, deadline: float, slow: bool = False, slow_to: deque[UUID] | None = None
+    ) -> DrainReport:
         """Dispatch what others left, and what follows from it, until nothing is left or the ``deadline`` has passed:
-        the events that no worker has tried and that fell due at least ``left_after`` ago, never a retry."""
+        the events that no worker has tried and that fell due at least ``left_after`` ago, never a retry.
+
+        With ``slow``, the slow ones (the second part), and what follows from them; without, the others (the first
+        part), where a slow event that follows is added to ``slow_to`` instead of being started.
+        """
         report = DrainReport()
+        types = self._handlers.slow_types()
+        if slow and not types:
+            return report
+        only, without = (types, ()) if slow else (None, types)
+        aside = None if slow else (deque() if slow_to is None else slow_to)
         while time.monotonic() < deadline:
             with self._tx.as_system() as t:
-                event = self._claim(t.repo, None, untried_since=self._clock.now() - left_after)
+                since = self._clock.now() - left_after
+                event = self._claim(t.repo, None, untried_since=since, only_types=only, without_types=without)
             if event is None:
                 break
             with recorded_events() as follow_ups:
                 self._handle(event, report)
-                self._follow_up(follow_ups, deadline, report)
+                self._follow_up(follow_ups, deadline, report, slow_to=aside)
         return report
 
-    def _follow_up(self, recorded: deque[UUID], deadline: float, report: DrainReport) -> None:
-        """Handle the events in ``recorded``, to which their own handlers add, in the order they were recorded."""
+    def _follow_up(
+        self,
+        recorded: deque[RecordedEvent],
+        deadline: float,
+        report: DrainReport,
+        *,
+        slow_to: deque[UUID] | None = None,
+    ) -> None:
+        """Handle the events in ``recorded``, to which their own handlers add, in the order they were recorded. With
+        ``slow_to``, a slow one is added to it instead."""
         while recorded and time.monotonic() < deadline:
+            event_id, event_type = recorded.popleft()
+            if slow_to is not None and self._handlers.is_slow(event_type):
+                slow_to.append(event_id)
+                continue
             with self._tx.as_system() as t:
-                event = self._claim(t.repo, [recorded.popleft()])
+                event = self._claim(t.repo, [event_id])
             if event is not None:  # else its transaction rolled back, or another worker has it
                 self._handle(event, report)
 
@@ -223,8 +299,23 @@ class OutboxDispatcher:
         with self._tx.as_system() as t:
             self._record_outcome(t.repo, event, failed, report)
 
+    def _claim_next(self, store: KernelStore, ids: Sequence[UUID] | None, *, leave_slow: bool) -> StoredEvent | None:
+        """The next event of a drain. The job takes one that is slow only when no other is due."""
+        slow = self._handlers.slow_types()
+        if leave_slow:
+            return self._claim(store, ids, without_types=slow)
+        if ids is None and slow:
+            return self._claim(store, None, without_types=slow) or self._claim(store, None, only_types=slow)
+        return self._claim(store, ids)
+
     def _claim(
-        self, store: KernelStore, ids: Sequence[UUID] | None, *, untried_since: datetime | None = None
+        self,
+        store: KernelStore,
+        ids: Sequence[UUID] | None,
+        *,
+        untried_since: datetime | None = None,
+        only_types: Sequence[str] | None = None,
+        without_types: Sequence[str] = (),
     ) -> StoredEvent | None:
         events = store.claim_outbox(
             limit=1,
@@ -233,6 +324,8 @@ class OutboxDispatcher:
             max_attempts=self._max_attempts,
             ids=ids,
             untried_since=untried_since,
+            only_types=only_types,
+            without_types=without_types,
         )
         return events[0] if events else None
 
