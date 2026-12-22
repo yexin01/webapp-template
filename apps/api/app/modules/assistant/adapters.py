@@ -147,9 +147,9 @@ class PgConversationRepository:
 
     def messages(
         self, ctx: TenantContext, conversation_id: UUID, limit: int, before: UUID | None = None
-    ) -> list[StoredMessage]:
+    ) -> Sequence[StoredMessage]:
         mine, params = _mine(ctx)
-        older_sql, older_params = "", ()
+        older_sql, older_params = "", tuple[UUID, ...]()
         if before is not None:
             older_sql = (
                 "AND position < (SELECT position FROM app.assistant_messages WHERE conversation_id = %s AND id = %s)"
@@ -273,7 +273,7 @@ class PgConversationRepository:
             cur.execute(query, params)
             return cur.fetchone()
 
-    def _all(self, query: str, params: tuple[object, ...]) -> list[dict[str, Any]]:
+    def _all(self, query: str, params: tuple[object, ...]) -> Sequence[dict[str, Any]]:
         with self._conn.cursor(row_factory=dict_row) as cur:
             cur.execute(query, params)
             return cur.fetchall()

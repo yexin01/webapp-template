@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import secrets
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -61,6 +61,7 @@ from app.modules.assistant.service.prompt import HeldResult, as_sent, system_pro
 from app.modules.llm.api import (
     Caller,
     ChatRequest,
+    ChatResult,
     ContextTooLongError,
     LanguageModelService,
     Message,
@@ -315,7 +316,7 @@ class _Run:
             turn += [said, Message(Role.USER, tuple(results))]
             step += 1
 
-    def _ask(self, request: ChatRequest) -> Iterator[RunEvent]:
+    def _ask(self, request: ChatRequest) -> Generator[RunEvent, None, ChatResult | None]:
         """Stream one answer of the model; return it, or None when the run stopped or ran out of time meanwhile."""
         stream = self.service.language_model.stream(Caller.of(self.run.ctx, FEATURE), request)
         try:
@@ -335,7 +336,9 @@ class _Run:
             if close := getattr(stream, "close", None):
                 close()
 
-    def _run_calls(self, gate: ToolGate, calls: Sequence[ToolCall]) -> Iterator[RunEvent]:
+    def _run_calls(
+        self, gate: ToolGate, calls: Sequence[ToolCall]
+    ) -> Generator[RunEvent, None, list[HeldResult] | None]:
         """Run the calls one after the other; return what goes back to the model, or None when the run ended."""
         results: list[HeldResult] = []
         for index, call in enumerate(calls):

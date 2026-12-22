@@ -32,7 +32,7 @@ class ConversationRepository(Protocol):
 
     def messages(
         self, ctx: TenantContext, conversation_id: UUID, limit: int, before: UUID | None = None
-    ) -> list[StoredMessage]:
+    ) -> Sequence[StoredMessage]:
         """The newest ``limit`` messages, newest first; with ``before``, those older than that message."""
         ...
 

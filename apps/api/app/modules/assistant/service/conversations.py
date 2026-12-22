@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -55,7 +56,7 @@ class ConversationService:
 
     def messages(
         self, ctx: TenantContext, conversation_id: UUID, limit: int, before: UUID | None
-    ) -> list[StoredMessage]:
+    ) -> Sequence[StoredMessage]:
         authorize(ctx, ASSISTANT_USE)
         with self.tx.as_tenant(ctx) as t:
             if t.repo.get(ctx, conversation_id) is None:
