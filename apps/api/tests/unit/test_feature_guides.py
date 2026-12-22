@@ -554,6 +554,8 @@ JOINED = Path(__file__).parent / "app" / "modules"
 RENAMED = ("app.kernel.errors", "-m", "app.modules.a")
 SQL = "SELECT app.ctx_user_id() FROM app.users"
 OTHER = ("app", "an app", "webapp.", "myapp/x")
+STARTS = __name__.startswith("app")
+FIRST = __name__.split(".")[0] == "app"
 '''
     files = {"apps/api/app/a.py": "from pathlib import Path\n" + source}
     root = tree(tmp_path, listed("files", "apps/api/app/__init__.py", "apps/api/app/a.py"), files)
@@ -563,6 +565,8 @@ OTHER = ("app", "an app", "webapp.", "myapp/x")
         f"apps/api/app/a.py:4: 'app/kernel/errors.py' {said}",
         f"apps/api/app/a.py:5: '/app/modules' {said}",
         f"apps/api/app/a.py:6: 'app' {said}",
+        f"apps/api/app/a.py:10: 'app' {said}",
+        f"apps/api/app/a.py:11: 'app' {said}",
     ]
 
 

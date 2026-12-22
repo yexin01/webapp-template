@@ -227,12 +227,18 @@ def file_problems(
     return problems, used
 
 
-def path_segments(tree: ast.AST) -> Iterator[ast.expr]:
-    """The arguments a path is put together from: around ``/``, and given to ``Path``, ``joinpath`` or ``join``."""
+TAKES_A_NAME = ("Path", "joinpath", "join", "startswith")
+
+
+def bare_names(tree: ast.AST) -> Iterator[ast.expr]:
+    """Where a bare ``app`` is a name: around ``/``, given to ``Path``, ``joinpath``, ``join`` or ``startswith``,
+    and compared."""
     for node in ast.walk(tree):
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        if isinstance(node, ast.Compare):
+            yield from (node.left, *node.comparators)
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
             yield from (node.left, node.right)
-        elif isinstance(node, ast.Call) and dotted(node.func).split(".")[-1] in ("Path", "joinpath", "join"):
+        elif isinstance(node, ast.Call) and dotted(node.func).split(".")[-1] in TAKES_A_NAME:
             yield from node.args
 
 
@@ -245,12 +251,12 @@ def rename_problems(root: Path, listed: set[str]) -> list[str]:
         if not (path.startswith("apps/api/") and path.endswith(".py") and (root / path).is_file()):
             continue
         parsed = ast.parse((root / path).read_text(encoding="utf-8"))
-        segments = {id(node) for node in path_segments(parsed)}
+        names = {id(node) for node in bare_names(parsed)}
         for node in ast.walk(parsed):
             if not (isinstance(node, ast.Constant) and isinstance(node.value, str)) or re.search(r"\s", node.value):
                 continue
             value = node.value
-            a_path = value.startswith("app/") or "/app/" in value or (value == "app" and id(node) in segments)
+            a_path = value.startswith("app/") or "/app/" in value or (value == "app" and id(node) in names)
             if a_path or value == "app.":
                 said = "names the package where the rename of a copy would miss it"
                 problems.append((path, node.lineno, f"{path}:{node.lineno}: {value!r} {said}"))

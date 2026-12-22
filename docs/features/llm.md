@@ -303,7 +303,7 @@ Write or adapt these:
 |---|---|---|
 | `modules/llm/settings.py` | `CoreSettings`, `AppEnv`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and in `sandbox` or `live` without a model and a key; `openai_compatible` needs `LLM_BASE_URL` and no key. Refuse an `LLM_BASE_URL` or `LLM_EMBEDDING_BASE_URL` that is not `https`, or holds credentials, a query or a fragment (`http` only to loopback, in local or test): keys and users' words would cross the network in the clear. Never send the chat key to another provider or address: embeddings there take `LLM_EMBEDDING_API_KEY` |
 | `modules/llm/module.py` | `Kernel`, `Contribution`, `pick`, `Job` | The block under this table. Call its `close` at shutdown, and `meter.prune(60)` once a day |
-| `modules/llm/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | A `GET` over `meter.today(ctx)`, the signed-in user's own counts. A check of the provider is optional: `LLMService(provider, rate_limiter, analytics, transactions=…, checks_per_user_per_minute=…, checks_global_per_day=…)` with the block's `chat` as `provider`, then `check_as_operator(ctx, request_id)`, for your operators alone (it audits with `transactions.as_tenant(ctx)`) |
+| `modules/llm/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | A `GET` over `meter.today(ctx)`, the signed-in user's own counts. A check of the provider is optional: `LLMService(provider, rate_limiter, analytics, transactions=…, checks_per_user_per_minute=…, checks_global_per_day=…)` with the `provider` the block returns, then `check_as_operator(ctx, request_id)`, for your operators alone. `analytics` needs `capture(user_id, event, properties)`, and `as_tenant(ctx)` of `transactions=` needs `audit(entry)`, which the block's `transactions` do not have |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | The limiter the services ask | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day, or a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` |
 | The transactions the usage counts use | `adapters/usage.py` is a repository over one psycopg connection | `as_system()` and `as_tenant(ctx)`, each opening a transaction and giving an object whose `.repo` is `PgUsageRepository(conn)`. `as_system` runs as `app_worker`; `as_tenant` as `app_api` with the setting `app.user_id` set to the user's ID, so that row-level security applies |
@@ -312,7 +312,13 @@ Write or adapt these:
 `module.py` without the template. Every argument below is a bound on what a call may cost:
 
 ```python wiring
-from app.modules.llm.adapters import AnthropicProvider, OpenAIEmbeddings
+from app.modules.llm.adapters import (
+    AnthropicProvider,
+    MockChatModel,
+    MockEmbeddingModel,
+    MockLLMProvider,
+    OpenAIEmbeddings,
+)
 from app.modules.llm.api import EmbeddingService, LanguageModelService
 from app.modules.llm.service.limits import Places
 from app.modules.llm.service.usage import UsageMeter
@@ -323,19 +329,24 @@ def build_llm(
     clock,  # an object with now()
     rate_limiter,  # the row above it
     *,
-    api_key,
-    model,
-    embedding_key,  # the embeddings provider's own key: never give the chat key to another one
-    embedding_model,
+    mock=False,  # a run with no key: the mocks answer and nothing is called. Never in production
+    api_key=None,
+    model=None,
+    embedding_key=None,  # the embeddings provider's own key: never give the chat key to another one
+    embedding_model=None,
     base_url=None,
     embedding_base_url=None,
 ):
     meter = UsageMeter(transactions, clock, tokens_per_user_per_day=500_000, tokens_global_per_day=5_000_000)
     places = Places(8)  # calls in flight in one instance, answers and embeddings together
-    chat = AnthropicProvider(api_key=api_key, model=model, base_url=base_url, timeout_seconds=30)
-    vectors = OpenAIEmbeddings(
-        api_key=embedding_key, model=embedding_model, base_url=embedding_base_url, timeout_seconds=30
-    )
+    if mock:
+        chat, vectors, provider = MockChatModel(), MockEmbeddingModel(), MockLLMProvider()
+    else:
+        chat = AnthropicProvider(api_key=api_key, model=model, base_url=base_url, timeout_seconds=30)
+        vectors = OpenAIEmbeddings(
+            api_key=embedding_key, model=embedding_model, base_url=embedding_base_url, timeout_seconds=30
+        )
+        provider = chat  # what the optional check asks
     language_model = LanguageModelService(
         chat,
         rate_limiter=rate_limiter,
@@ -348,10 +359,11 @@ def build_llm(
     embeddings = EmbeddingService(vectors, usage=meter, max_input_characters=400_000, places=places)
 
     def close():
-        chat.close()
-        vectors.close()
+        if not mock:  # a mock holds no connection and has no close()
+            chat.close()
+            vectors.close()
 
-    return language_model, embeddings, meter, close
+    return language_model, embeddings, meter, provider, close
 ```
 
 Leave an argument out and its bound is gone, without an error:
@@ -362,7 +374,7 @@ Leave an argument out and its bound is gone, without an error:
 - `max_input_characters=`: any length of text is sent, and paid for.
 - `max_output_tokens=`: a call may ask for an answer as long as it likes.
 
-Without a key, for local runs, `MockChatModel()` and `MockEmbeddingModel()` of `adapters` take the places of `chat` and `vectors`.
+Without a key, for local runs, pass `mock=True`. The check then asks `MockLLMProvider()`: `MockChatModel` has no `check()`.
 
 The web part, `apps/web/src/features/llm/`, uses the template's web kit: `useApi`, the state views and the generated types. Write your own panel over the two routes.
 
