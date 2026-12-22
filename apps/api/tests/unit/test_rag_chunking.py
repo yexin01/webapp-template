@@ -3,8 +3,12 @@ nothing of the text is lost or said twice when the passages are put together aga
 
 from __future__ import annotations
 
+import random
+import time
 import unicodedata
 from itertools import pairwise
+
+import pytest
 
 from app.modules.rag.domain import (
     CHUNK_CHARACTERS,
@@ -139,3 +143,78 @@ def test_the_same_content_has_the_same_hash_however_its_lines_end() -> None:
     second = content_hash([("Page 1", "  Refunds take 14 days.\n\nAlways.\x00  ")])
     assert first == second
     assert first != content_hash([("", "Refunds take 30 days.\n\nAlways.")])
+
+
+def test_a_run_of_blank_lines_is_one_paragraph_break() -> None:
+    """Otherwise the blank lines between two pieces could be longer than a passage may be."""
+    gap = "\n" * 3_000 + " \t\u3000\n" * 500 + "\n"
+    assert cut(f"One.{gap}Two.") == [Chunk("", "One.\n\nTwo.", 0)]
+    assert content_hash([("", f"One.{gap}Two.")]) == content_hash([("", "One.\n\nTwo.")])
+
+
+def test_a_long_run_of_spaces_is_one_space() -> None:
+    assert cut("One." + " " * 5_000 + "Two.") == [Chunk("", "One. Two.", 0)]
+
+
+# What could stretch a passage past its length, or make the cutting slow, when mixed.
+_WORST = [
+    "a",
+    "word ",
+    " ",
+    "\n",
+    "\n\n",
+    "\n \n\n",
+    ".",
+    "... ",
+    "。",
+    "# ",
+    "## Title\n",
+    "\u0301",
+    "\u200d",
+    "ก",
+    "\t",
+    "\u3000",
+    "- ",
+]
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_no_passage_is_ever_longer_than_it_may_be(seed: int) -> None:
+    """A property of every text: random mixes of the worst pieces, runs of them short and long."""
+    chance = random.Random(seed)  # noqa: S311 - test data, not a secret
+    pieces = chance.sample(_WORST, chance.randint(2, 6))
+    parts = [
+        (
+            chance.choice(["", "Page 1", "Page 2"]),
+            "".join(
+                chance.choice(pieces) * chance.choice([1, 2, 7, 300, 2_500]) for _ in range(chance.randint(1, 30))
+            ),
+        )
+        for _ in range(chance.randint(1, 4))
+    ]
+    chunks = split_into_passages(parts)
+    for chunk in chunks:
+        assert 0 < len(chunk.text) <= CHUNK_CHARACTERS
+        assert 0 <= chunk.overlap <= OVERLAP_CHARACTERS
+        assert chunk.overlap < len(chunk.text)
+        assert len(chunk.label) <= 200
+    for before, after in pairwise(chunks):
+        assert before.text.endswith(after.text[: after.overlap])
+
+
+@pytest.mark.parametrize(
+    "piece",
+    [".", " ", "\n", "a", "\u0301", "。", "# ", "a\n\n\n\n", ". ", "…", "`", "[1 "],
+    ids=["dots", "spaces", "newlines", "letters", "marks", "stops", "headings", "blank-lines", "sentences",
+         "ellipses", "ticks", "brackets"],
+)
+def test_cutting_a_megabyte_takes_no_longer_than_its_length(piece: str) -> None:
+    """A document's text is from outside: nothing in cutting it may grow faster than it (a quadratic step over a
+    megabyte takes hours; this bound is far above what a slow machine needs for a linear one)."""
+    text = "a" + piece * (1_000_000 // len(piece)) + "a"
+    started = time.thread_time()
+    chunks = split_into_passages([("", text)])
+    content_hash([("", text)])
+    assert time.thread_time() - started < 20
+    for chunk in chunks:
+        assert 0 < len(chunk.text) <= CHUNK_CHARACTERS

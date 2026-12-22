@@ -1,0 +1,358 @@
+"""PostgreSQL adapter for the knowledge base (RAG-01, RAG-05).
+
+A request's statements run as app_api: row-level security filters them by the transaction's context, and the explicit
+tenant filters (``app.kernel.infrastructure.tenant_sql``) are a second, independent guard (DB-02) that also lets the
+owner's indexes serve them. System work runs as app_worker, whose statements name the document they work on. All SQL
+uses bound parameters only; a vector is bound as text and cast.
+
+The vector type and its operators live in the schema the extension was installed in (``public``, or Supabase's
+``extensions``), so statements that name them first set a transaction-local search_path that holds both."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+from uuid import UUID
+
+import psycopg
+from psycopg.rows import dict_row
+
+from app.kernel.infrastructure.tenant_sql import KEYSET_ORDER, keyset_filter, owner_columns, tenant_filter
+from app.kernel.pagination import PageCursor
+from app.kernel.tenancy import TenantContext
+from app.modules.rag.domain import Candidate, Chunk, Document, DocumentCode, DocumentSource, DocumentStatus
+from app.modules.rag.ports import NewDocument
+
+_COLUMNS = (
+    "id, org_id, owner_user_id, created_by, requested_by, source, file_id, url, title, status, code, "
+    "embedding_model, chunk_count, embedded_count, step, ready_at, created_at, updated_at"
+)
+# How far a filtered HNSW scan may look, and how many it keeps at once: pgvector's iterative scans, which read on until
+# enough rows pass the filter, in exact order of distance.
+_EF_SEARCH = 100
+_MAX_SCAN_TUPLES = 40_000
+_VECTOR_SETTINGS = f"""
+    SELECT set_config('search_path', 'pg_catalog, public, extensions', true),
+           set_config('hnsw.iterative_scan', 'strict_order', true),
+           set_config('hnsw.ef_search', '{_EF_SEARCH}', true),
+           set_config('hnsw.max_scan_tuples', '{_MAX_SCAN_TUPLES}', true)
+"""
+# The documents as a search reads them: without their owner columns, so that the tenant filter is the passages'.
+_SEARCHED = "(SELECT id, title, status, embedding_model FROM app.rag_documents) d ON d.id = c.document_id"
+
+
+def _vector(values: Sequence[float]) -> str:
+    return "[" + ",".join(f"{value:.8g}" for value in values) + "]"
+
+
+def _document(row: dict[str, Any]) -> Document:
+    return Document(
+        id=row["id"],
+        org_id=row["org_id"],
+        owner_user_id=row["owner_user_id"],
+        created_by=row["created_by"],
+        requested_by=row["requested_by"],
+        source=DocumentSource(row["source"]),
+        file_id=row["file_id"],
+        url=row["url"],
+        title=row["title"],
+        status=DocumentStatus(row["status"]),
+        code=DocumentCode(row["code"]) if row["code"] is not None else None,
+        embedding_model=row["embedding_model"],
+        chunk_count=row["chunk_count"],
+        embedded_count=row["embedded_count"],
+        step=row["step"],
+        ready_at=row["ready_at"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def _candidate(row: dict[str, Any]) -> Candidate:
+    return Candidate(
+        document_id=row["document_id"],
+        position=row["position"],
+        title=row["title"],
+        label=row["label"],
+        text=row["text"],
+        overlap=row["overlap"],
+        similarity=float(row["similarity"]),
+        lexical=False,
+    )
+
+
+class PgKnowledgeRepository:
+    def __init__(self, conn: psycopg.Connection) -> None:
+        self._conn = conn
+
+    # -- A request -----------------------------------------------------------------------------------------------
+
+    def lock_documents(self, ctx: TenantContext) -> None:
+        org_id, owner_user_id = owner_columns(ctx)
+        owner = f"rag:documents:{org_id or owner_user_id}"
+        self._conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (owner,))
+
+    def count(self, ctx: TenantContext) -> int:
+        tenant_sql, params = tenant_filter(ctx)
+        rows = self._rows(f"SELECT count(*) AS n FROM app.rag_documents WHERE {tenant_sql}", params)  # noqa: S608
+        return int(rows[0]["n"])
+
+    def insert(self, ctx: TenantContext, document: NewDocument) -> Document | None:
+        org_id, owner_user_id = owner_columns(ctx)
+        rows = self._rows(
+            f"""
+            INSERT INTO app.rag_documents (org_id, owner_user_id, created_by, requested_by, source, file_id, url,
+                                           title, source_text, status, content_hash)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT DO NOTHING
+            RETURNING {_COLUMNS}
+            """,  # noqa: S608 - column list is a constant
+            (
+                org_id,
+                owner_user_id,
+                ctx.user_id,
+                ctx.user_id,
+                document.source.value,
+                document.file_id,
+                document.url,
+                document.title,
+                document.source_text,
+                document.status.value,
+                document.content_hash,
+            ),
+        )
+        return _document(rows[0]) if rows else None
+
+    def by_content(self, ctx: TenantContext, content_hash: bytes) -> Document | None:
+        return self._one(ctx, "content_hash = %s", content_hash)
+
+    def by_file(self, ctx: TenantContext, file_id: UUID) -> Document | None:
+        return self._one(ctx, "file_id = %s", file_id)
+
+    def get(self, ctx: TenantContext, document_id: UUID) -> Document | None:
+        return self._one(ctx, "id = %s", document_id)
+
+    def _one(self, ctx: TenantContext, condition: str, value: object) -> Document | None:
+        tenant_sql, params = tenant_filter(ctx)
+        rows = self._rows(
+            f"SELECT {_COLUMNS} FROM app.rag_documents WHERE {condition} AND {tenant_sql}",  # noqa: S608
+            (value, *params),
+        )
+        return _document(rows[0]) if rows else None
+
+    def list(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> list[Document]:
+        tenant_sql, params = tenant_filter(ctx)
+        cursor_sql, cursor_params = keyset_filter(after)
+        rows = self._rows(
+            f"SELECT {_COLUMNS} FROM app.rag_documents WHERE {tenant_sql} {cursor_sql} {KEYSET_ORDER} LIMIT %s",  # noqa: S608
+            [*params, *cursor_params, limit],
+        )
+        return [_document(row) for row in rows]
+
+    def delete(self, ctx: TenantContext, document_id: UUID) -> bool:
+        tenant_sql, params = tenant_filter(ctx)
+        deleted = self._conn.execute(
+            f"DELETE FROM app.rag_documents WHERE id = %s AND {tenant_sql}",  # noqa: S608
+            (document_id, *params),
+        )
+        return deleted.rowcount == 1
+
+    def retry(self, ctx: TenantContext, document_id: UUID, status: DocumentStatus) -> Document | None:
+        tenant_sql, params = tenant_filter(ctx)
+        rows = self._rows(
+            f"""
+            UPDATE app.rag_documents SET status = %s, code = NULL, requested_by = %s, step = step + 1,
+                   updated_at = now()
+            WHERE id = %s AND {tenant_sql} AND status = 'failed'
+            RETURNING {_COLUMNS}
+            """,  # noqa: S608
+            (status.value, ctx.user_id, document_id, *params),
+        )
+        return _document(rows[0]) if rows else None
+
+    def by_meaning(self, ctx: TenantContext, vector: Sequence[float], model: str, limit: int) -> list[Candidate]:
+        tenant_sql, params = tenant_filter(ctx)
+        self._conn.execute(_VECTOR_SETTINGS)
+        literal = _vector(vector)
+        query = f"""
+            SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap,
+                   -(c.embedding <#> %s::vector) AS similarity
+            FROM app.rag_chunks c JOIN {_SEARCHED}
+            WHERE {tenant_sql} AND d.status = 'ready' AND d.embedding_model = %s
+            ORDER BY (c.embedding <#> %s::vector){{exact}}
+            LIMIT %s
+        """  # noqa: S608 - fragments are constants
+        values = (literal, *params, model, literal, limit)
+        rows = self._rows(query.format(exact=""), values)
+        if len(rows) < limit:
+            # The index may have stopped before enough rows passed the filter. "+ 0" keeps the planner off it, so
+            # this finds every row the owner has: as dear as the owner's knowledge base is large, and no dearer.
+            rows = self._rows(query.format(exact=" + 0"), values)
+        return [_candidate(row) for row in rows]
+
+    def by_words(
+        self, ctx: TenantContext, words: str, vector: Sequence[float], model: str, limit: int
+    ) -> list[Candidate]:
+        tenant_sql, params = tenant_filter(ctx)
+        self._conn.execute(_VECTOR_SETTINGS)
+        rows = self._rows(
+            f"""
+            SELECT c.document_id, c.position, d.title, c.label, c.text, c.overlap,
+                   -(c.embedding <#> %s::vector) AS similarity
+            FROM websearch_to_tsquery('simple', %s) AS words,
+                 app.rag_chunks c JOIN {_SEARCHED}
+            WHERE {tenant_sql} AND d.status = 'ready' AND d.embedding_model = %s AND c.search @@ words
+              -- A query of nothing but exclusions ("-draft") asks for every passage without them: not a search.
+              AND querytree(words) NOT IN ('', 'T')
+            ORDER BY ts_rank_cd(c.search, words) DESC, c.document_id, c.position
+            LIMIT %s
+            """,  # noqa: S608
+            (_vector(vector), words, *params, model, limit),
+        )
+        return [_candidate(row) for row in rows]
+
+    def waiting_for_reindex(self, ctx: TenantContext, model: str) -> int:
+        tenant_sql, params = tenant_filter(ctx)
+        rows = self._rows(
+            f"""
+            SELECT count(*) AS n FROM app.rag_documents
+            WHERE {tenant_sql} AND ((status = 'ready' AND embedding_model IS DISTINCT FROM %s)
+                                    OR (status = 'processing' AND ready_at IS NOT NULL))
+            """,  # noqa: S608
+            (*params, model),
+        )
+        return int(rows[0]["n"])
+
+    # -- Ingestion and the job -------------------------------------------------------------------------------------
+
+    def load(self, document_id: UUID) -> tuple[Document, str | None] | None:
+        rows = self._rows(
+            f"SELECT {_COLUMNS}, source_text FROM app.rag_documents WHERE id = %s FOR UPDATE",  # noqa: S608
+            (document_id,),
+        )
+        return (_document(rows[0]), rows[0]["source_text"]) if rows else None
+
+    def waiting_for_file(self, file_id: UUID) -> list[Document]:
+        rows = self._rows(
+            f"SELECT {_COLUMNS} FROM app.rag_documents WHERE file_id = %s AND status = 'waiting'",  # noqa: S608
+            (file_id,),
+        )
+        return [_document(row) for row in rows]
+
+    def store_passages(
+        self, document_id: UUID, chunks: Sequence[Chunk], *, content_hash: bytes, model: str
+    ) -> bool:
+        try:
+            with self._conn.transaction():  # a savepoint: a duplicate leaves the transaction usable
+                self._conn.execute(
+                    """
+                    UPDATE app.rag_documents
+                    SET content_hash = %s, chunk_count = %s, embedded_count = 0, embedding_model = %s,
+                        status = 'processing', code = NULL, source_text = NULL, updated_at = now()
+                    WHERE id = %s
+                    """,
+                    (content_hash, len(chunks), model, document_id),
+                )
+        except psycopg.errors.UniqueViolation:
+            return False
+        with self._conn.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO app.rag_chunks (document_id, position, label, text, overlap) VALUES (%s, %s, %s, %s, %s)",
+                [(document_id, n, c.label, c.text, c.overlap) for n, c in enumerate(chunks, start=1)],
+            )
+        return True
+
+    def pending(self, document_id: UUID, limit: int) -> list[tuple[int, str]]:
+        rows = self._rows(
+            """
+            SELECT position, text FROM app.rag_chunks WHERE document_id = %s AND embedding IS NULL
+            ORDER BY position LIMIT %s
+            """,
+            (document_id, limit),
+        )
+        return [(row["position"], row["text"]) for row in rows]
+
+    def write_vectors(self, document_id: UUID, vectors: Sequence[tuple[int, Sequence[float]]]) -> None:
+        self._conn.execute(_VECTOR_SETTINGS)
+        with self._conn.cursor() as cursor:
+            cursor.executemany(
+                """
+                UPDATE app.rag_chunks SET embedding = %s::vector
+                WHERE document_id = %s AND position = %s AND embedding IS NULL
+                """,
+                [(_vector(vector), document_id, position) for position, vector in vectors],
+            )
+
+    def advance(self, document_id: UUID) -> int:
+        rows = self._rows(
+            """
+            UPDATE app.rag_documents
+            SET step = step + 1, updated_at = now(), embedded_count = (
+              SELECT count(*) FROM app.rag_chunks WHERE document_id = %s AND embedding IS NOT NULL)
+            WHERE id = %s
+            RETURNING step
+            """,
+            (document_id, document_id),
+        )
+        return int(rows[0]["step"])
+
+    def finish(self, document_id: UUID) -> None:
+        self._conn.execute(
+            """
+            UPDATE app.rag_documents
+            SET status = 'ready', code = NULL, embedded_count = chunk_count, ready_at = now(), step = step + 1,
+                updated_at = now()
+            WHERE id = %s
+            """,
+            (document_id,),
+        )
+
+    def fail(self, document_id: UUID, code: DocumentCode) -> None:
+        self._conn.execute(
+            """
+            UPDATE app.rag_documents SET status = 'failed', code = %s, step = step + 1, updated_at = now(),
+                   embedded_count = (SELECT count(*) FROM app.rag_chunks
+                                     WHERE document_id = %s AND embedding IS NOT NULL)
+            WHERE id = %s
+            """,
+            (code.value, document_id, document_id),
+        )
+
+    def restart_vectors(self, document_id: UUID, model: str) -> int:
+        self._conn.execute("UPDATE app.rag_chunks SET embedding = NULL WHERE document_id = %s", (document_id,))
+        rows = self._rows(
+            """
+            UPDATE app.rag_documents
+            SET status = 'processing', code = NULL, embedding_model = %s, embedded_count = 0, step = step + 1,
+                updated_at = now()
+            WHERE id = %s
+            RETURNING step
+            """,
+            (model, document_id),
+        )
+        return int(rows[0]["step"])
+
+    def of_other_models(self, model: str, limit: int) -> list[UUID]:
+        rows = self._rows(
+            """
+            SELECT id FROM app.rag_documents WHERE status = 'ready' AND embedding_model IS DISTINCT FROM %s
+            ORDER BY updated_at, id LIMIT %s
+            """,
+            (model, limit),
+        )
+        return [row["id"] for row in rows]
+
+    def unchanged_for(self, hours: int, limit: int) -> list[Document]:
+        rows = self._rows(
+            f"""
+            SELECT {_COLUMNS} FROM app.rag_documents
+            WHERE status IN ('waiting', 'processing') AND updated_at < now() - make_interval(hours => %s)
+            ORDER BY updated_at, id LIMIT %s
+            """,  # noqa: S608
+            (hours, limit),
+        )
+        return [_document(row) for row in rows]
+
+    def _rows(self, query: str, params: Sequence[object]) -> list[dict[str, Any]]:
+        with self._conn.cursor(row_factory=dict_row) as cursor:
+            return cursor.execute(query, params).fetchall()
