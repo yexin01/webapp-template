@@ -28,6 +28,9 @@ from app.modules.llm.api import Message, Role, TextPart, ToolCall, ToolResult
 
 # What every provider accepts as a tool's name; a model may have asked for one that no tool has.
 _NOT_IN_A_NAME = re.compile(r"[^a-zA-Z0-9_-]")
+# Said for an answer that ended after its tools' results, so that those and the next question never share one turn of
+# the user (some providers refuse it), and the model knows what happened.
+_INTERRUPTED = "(This answer was interrupted.)"
 
 
 def build_history(messages: Sequence[StoredMessage], budget: int = HISTORY_CHARS) -> list[Message]:
@@ -48,8 +51,9 @@ def build_history(messages: Sequence[StoredMessage], budget: int = HISTORY_CHARS
 
 
 def shortened(messages: Sequence[Message]) -> list[Message]:
-    """``messages`` with each long tool result cut, for a model that says the conversation is too long."""
-    return [Message(message.role, tuple(_cut(part) for part in message.parts), message.raw) for message in messages]
+    """``messages`` with each long tool result cut, for a model that says the conversation is too long. None keeps what
+    its provider sent (``raw``), which is bound to every earlier message as it was sent."""
+    return [Message(message.role, tuple(_cut(part) for part in message.parts)) for message in messages]
 
 
 def addresses_from(messages: Sequence[StoredMessage], opens_of: Callable[[str], str | None]) -> Addresses:
@@ -106,12 +110,14 @@ def _replayed(parts: Sequence[Part], ids: _Ids) -> list[Message]:
             continue
         if results:
             flush()
-        if isinstance(part, Text) and part.text:
+        if isinstance(part, Text) and part.text.strip():  # a provider may refuse a blank block
             said.append(TextPart(part.text))
         elif isinstance(part, Call) and part.call_id in answered:
             new_ids[part.call_id] = ids.next()
             said.append(ToolCall(new_ids[part.call_id], _safe(part.name), part.arguments))
     flush()
+    if out and out[-1].role is Role.USER:
+        out.append(Message(Role.ASSISTANT, (TextPart(_INTERRUPTED),)))
     return out
 
 

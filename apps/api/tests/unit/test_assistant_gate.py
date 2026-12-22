@@ -65,11 +65,13 @@ def the_tool(name: str, run: Tool, input: type[StrictInput] = Words, **overrides
     return ModelTool(**(fields | overrides))
 
 
-def allow(_requirement: Permission | Access) -> None:
-    return None
+def allow(_requirement: Permission | Access) -> TenantContext:
+    return ME
 
 
-def gate(*tools: ModelTool, check: Callable[[Permission | Access], None] = allow, max_opens: int = 8) -> ToolGate:
+def gate(
+    *tools: ModelTool, check: Callable[[Permission | Access], TenantContext] = allow, max_opens: int = 8
+) -> ToolGate:
     addresses = Addresses()
     addresses.learn_from_user("read https://docs.example.com/Guide/ for me")
     return ToolGate(ME, {tool.name: tool for tool in tools}, addresses, max_opens, check)
@@ -84,6 +86,15 @@ def test_a_call_runs_the_tool_with_its_validated_arguments() -> None:
     outcome = gate(the_tool("find", run)).run(asks("find", {"words": "  blue  ", "count": 2}))
     assert (outcome.result.content, outcome.result.is_error, outcome.result.name) == ("done", False, "find")
     assert run.given == [Words(words="blue", count=2)]
+
+
+def test_a_result_that_cannot_be_written_is_the_tools_failure() -> None:
+    class Odd(BaseModel):
+        value: Any
+
+    run = Tool(lambda args: Odd(value=object()))
+    outcome = gate(the_tool("find", run)).run(asks("find", {"words": "x"}))
+    assert (outcome.result.is_error, outcome.result.content) == (True, "The tool failed.")
 
 
 def test_a_result_that_is_a_model_is_sent_as_json() -> None:
@@ -127,7 +138,7 @@ def test_a_tool_is_offered_only_to_a_caller_who_meets_its_requirement(
 def test_the_membership_is_checked_before_each_call_with_the_tools_requirement() -> None:
     checked: list[Permission | Access] = []
     run = Tool()
-    tools = gate(the_tool("find", run), check=checked.append)
+    tools = gate(the_tool("find", run), check=lambda requirement: checked.append(requirement) or ME)
     tools.run(asks("find", {"words": "x"}))
     tools.run(asks("find", {"words": "y"}))
     assert checked == [READ, READ]

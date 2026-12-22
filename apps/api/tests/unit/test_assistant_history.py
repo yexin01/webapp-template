@@ -91,9 +91,28 @@ def test_an_answer_that_said_nothing_leaves_two_messages_of_the_user_which_are_o
     assert shape(history) == [("user", ["one", "two"])]
 
 
-def test_an_answer_that_ended_after_its_tools_is_followed_by_the_next_question_in_one_message() -> None:
+def test_an_answer_that_ended_after_its_tools_is_closed_before_the_next_question() -> None:
+    """Stopped, failed or out of time: a turn of results is followed by the model's, never by the next question."""
     history = build_history([user("q"), reply(call("a"), result("a")), user("r")])
-    assert shape(history) == [("user", ["q"]), ("assistant", ["call h00000001"]), ("user", ["result h00000001", "r"])]
+    assert shape(history) == [
+        ("user", ["q"]),
+        ("assistant", ["call h00000001"]),
+        ("user", ["result h00000001"]),
+        ("assistant", ["(This answer was interrupted.)"]),
+        ("user", ["r"]),
+    ]
+
+
+def test_the_words_that_close_an_answer_count_in_what_fits() -> None:
+    turns = [user("q" * 10), reply(call("a"), result("a", "r" * 10)), user("n")]
+    without_them = 10 + len("{}") + 10 + 1
+    assert shape(build_history(turns, budget=without_them)) == [("user", ["n"])]
+
+
+def test_a_piece_of_only_whitespace_is_not_sent_again() -> None:
+    """A provider may refuse a blank block, which would fail every later question of the conversation."""
+    history = build_history([user("q"), reply(Text("\n\n"), call("a"), result("a"), Text("done")), user("r")])
+    assert shape(history)[1] == ("assistant", ["call h00000001"])
 
 
 def test_a_window_that_begins_in_the_middle_of_a_turn_drops_the_answer() -> None:

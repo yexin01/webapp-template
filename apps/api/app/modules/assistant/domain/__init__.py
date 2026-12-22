@@ -4,6 +4,7 @@ each may be (design §9, AST-01 to AST-09)."""
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -34,6 +35,8 @@ MAX_REPLAYED_LINKS = 2_000
 # fail before no more tools are offered.
 MAX_CALLS_PER_STEP = 8
 MAX_FAILURES_OF_A_CALL = 3
+# Deeper than the input of any real tool: past it, a call's arguments are not read, stored or sent back.
+MAX_ARGUMENT_DEPTH = 32
 # How long past ASSISTANT_RUN_SECONDS a message may stay "running" before its server is taken to have died (AST-07).
 INTERRUPTED_AFTER_SECONDS = 60
 
@@ -145,9 +148,13 @@ class Capabilities:
 
 
 def as_shown(message: StoredMessage, now: datetime, run_seconds: int) -> StoredMessage:
-    """``message``, except that one still "running" after the longest a run may take and a minute is one whose server
-    died: it failed, and it blocks nothing (AST-07)."""
-    longest = timedelta(seconds=run_seconds + INTERRUPTED_AFTER_SECONDS)
+    """``message``, except that one still "running" for longer than any run can still write its end is one whose server
+    died: it failed, and it blocks nothing (AST-07).
+
+    A run looks at its time between the model's pieces, its steps and its calls. So what can be under way when the time
+    is up is one call of the model, which gets only the time left and can overrun it by one wait as long as that, or one
+    tool, which has timeouts of its own; then the end is written. Twice the run's time and a minute covers that."""
+    longest = timedelta(seconds=2 * run_seconds + INTERRUPTED_AFTER_SECONDS)
     if message.status is MessageStatus.RUNNING and now - message.created_at > longest:
         return replace(message, status=MessageStatus.FAILED, error_code=ErrorCode.INTERRUPTED)
     return message
@@ -205,6 +212,21 @@ class MessageAlreadySentError(ConflictError):
 
 class RunInProgressError(ConflictError):
     default_message = "An answer is still being written in this conversation. Wait for it to finish."
+
+
+def storable(value: Any) -> bool:
+    """Whether a call's arguments can be stored and sent back: no number that JSON has none for (a model can write
+    "1e999", which reads as infinity), and nothing nested past any real tool's input."""
+    pending = [(value, 0)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, float) and not math.isfinite(item):
+            return False
+        if isinstance(item, Mapping | list | tuple):
+            if depth >= MAX_ARGUMENT_DEPTH:
+                return False
+            pending += [(child, depth + 1) for child in (item.values() if isinstance(item, Mapping) else item)]
+    return True
 
 
 def visible_value(value: Any) -> Any:

@@ -22,7 +22,7 @@ from app.kernel.authorization import Access, Permission, authorize
 from app.kernel.errors import DomainError, ForbiddenError, InvalidRequestError, NotConfiguredError, NotFoundError
 from app.kernel.model_tools import ModelTool
 from app.kernel.ports import Clock, Transactions, Tx
-from app.kernel.tenancy import TenantContext
+from app.kernel.tenancy import ContextKind, TenantContext
 from app.kernel.text import visible
 from app.modules.assistant.domain import (
     ASSISTANT_USE,
@@ -51,6 +51,7 @@ from app.modules.assistant.domain import (
     TooManyRunsError,
     as_shown,
     short_arguments,
+    storable,
     title_from,
     visible_after,
     visible_value,
@@ -193,6 +194,20 @@ class RunService:
         finally:
             run.release()
 
+    def abandon(self, run: PreparedRun) -> None:
+        """A run that never started: its two messages are removed, so that the same one can be sent again."""
+        try:
+            self.remove(run)
+        finally:
+            run.release()
+
+    def remove(self, run: PreparedRun) -> None:
+        with self.tx.as_tenant(run.ctx) as t:
+            t.repo.lock(run.ctx, run.conversation_id)  # before its messages, as a delete and a send take them
+            for message_id in (run.message_id, run.user_message_id):
+                t.repo.remove_message(run.ctx, run.conversation_id, message_id)
+            t.repo.untitle_if_empty(run.ctx, run.conversation_id)
+
     def _refuse_unless_sendable(
         self, t: Tx[ConversationRepository], ctx: TenantContext, conversation_id: UUID, message_id: UUID
     ) -> StoredMessage | None:
@@ -244,7 +259,8 @@ class _Run:
             yield from self._ending(MessageStatus.FAILED, ErrorCode.INTERNAL)
         finally:
             if not self.ended:  # the caller stopped reading
-                self._end(MessageStatus.CANCELLED, None)
+                late = self._out_of_time()
+                self._end(*((MessageStatus.FAILED, ErrorCode.TIME_UP) if late else (MessageStatus.CANCELLED, None)))
 
     def _converse(self) -> Iterator[RunEvent]:
         service, ctx = self.service, self.run.ctx
@@ -270,10 +286,11 @@ class _Run:
         while True:
             if step > 1:
                 self._still_mine()
-            if self.stop.is_set():
-                return
+            # The time before the stop: past it, the response has ended and set the stop, and this is why.
             if self._out_of_time():
                 yield from self._ending(MessageStatus.FAILED, ErrorCode.TIME_UP)
+                return
+            if self.stop.is_set():
                 return
             last = step >= limits.max_steps or gate.exhausted
             request = ChatRequest(
@@ -291,8 +308,8 @@ class _Run:
                 earlier = build_history(history, budget // 2)
                 turn = shortened(turn)
                 continue
-            if result is None:  # stopped, or out of time
-                if not self.stop.is_set():
+            if result is None:  # out of time, or stopped
+                if self._out_of_time():
                     yield from self._ending(MessageStatus.FAILED, ErrorCode.TIME_UP)
                 return
             self.steps = step
@@ -315,7 +332,7 @@ class _Run:
                 else:
                     yield from self._ending(MessageStatus.FAILED, ErrorCode.EMPTY_ANSWER)
                 return
-            said, calls = _with_own_ids(result.message, used_ids)
+            said, calls = _as_kept(result.message, used_ids)
             results = yield from self._run_calls(gate, calls)
             if results is None:
                 return
@@ -350,10 +367,10 @@ class _Run:
         """Run the calls one after the other; return what goes back to the model, or None when the run ended."""
         results: list[HeldResult] = []
         for index, call in enumerate(calls):
-            if self.stop.is_set():
-                return None
             if self._out_of_time():
                 yield from self._ending(MessageStatus.FAILED, ErrorCode.TIME_UP)
+                return None
+            if self.stop.is_set():
                 return None
             name = visible(call.name)[:64]
             # The tool gets what the user is shown: no argument holds anything that does not show.
@@ -369,13 +386,21 @@ class _Run:
             yield RunToolFinished(call.id, not result.is_error, outcome.sources)
         return results
 
-    def _check(self, requirement: Permission | Access) -> None:
+    def _check(self, requirement: Permission | Access) -> TenantContext:
         """Before a tool runs: the run still has its message, the caller is still a member, and still has the tool's
-        permission (a ``ForbiddenError`` refuses the call)."""
-        with self.service.tx.as_tenant(self.run.ctx) as t:
+        permission (a ``ForbiddenError`` refuses the call). Returns the context the tool gets, with the role the
+        caller has now."""
+        ctx = self.run.ctx
+        with self.service.tx.as_tenant(ctx) as t:
             self._require_run(t)
             if isinstance(requirement, Permission):
-                require_member(t, self.run.ctx, requirement)
+                require_member(t, ctx, requirement)
+            if ctx.kind is ContextKind.ORGANIZATION and ctx.org_id is not None:
+                role = t.lock_my_role(ctx.org_id)  # the row that is already locked
+                if role is None:
+                    raise RunGoneError
+                ctx = replace(ctx, role=role)
+        return ctx
 
     def _still_mine(self) -> None:
         with self.service.tx.as_tenant(self.run.ctx) as t:
@@ -415,6 +440,8 @@ class _Run:
         run = self.run
         now = self.service.clock.now()
         with self.service.tx.as_tenant(run.ctx) as t:
+            # Before the message, as a delete and a send take them: otherwise a delete could deadlock with this.
+            t.repo.lock(run.ctx, run.conversation_id)
             stored = t.repo.finish(
                 run.ctx,
                 run.conversation_id,
@@ -442,11 +469,7 @@ class _Run:
 
     def _remove(self) -> None:
         self.ended = True
-        run = self.run
-        with self.service.tx.as_tenant(run.ctx) as t:
-            for message_id in (run.message_id, run.user_message_id):
-                t.repo.remove_message(run.ctx, run.conversation_id, message_id)
-            t.repo.untitle_if_empty(run.ctx, run.conversation_id)
+        self.service.remove(self.run)
 
 
 def _stored(result: Result) -> Result:
@@ -455,20 +478,24 @@ def _stored(result: Result) -> Result:
     return replace(result, content=result.content[:STORED_RESULT_CHARS] + "\n[cut]")
 
 
-def _with_own_ids(message: Message, used: set[str]) -> tuple[Message, list[ToolCall]]:
-    """The model's message and its calls, with each call's ID unique in the run. A provider may repeat an ID or give
-    none; then the message is rebuilt, without the content only that provider reads, which names the old IDs."""
+def _as_kept(message: Message, used: set[str]) -> tuple[Message, list[ToolCall]]:
+    """The model's message and its calls as they are stored and sent back. Each call's ID is unique in the run: a
+    provider may repeat an ID or give none. Arguments that cannot be kept (``storable``) are dropped, and their call
+    is marked as malformed, so that it is not run. A message that had to change is rebuilt without the content only its
+    provider reads, which holds what was changed."""
     calls: list[ToolCall] = []
-    renamed = False
+    changed = False
     for call in message.tool_calls:
         call_id = call.id
         if not call_id or call_id in used:
-            call_id, renamed = f"c{len(used) + 1}", True
+            call_id, changed = f"c{len(used) + 1}", True
             while call_id in used:
                 call_id += "x"
         used.add(call_id)
+        if not storable(call.arguments):
+            call, changed = replace(call, arguments={}, malformed=True), True
         calls.append(replace(call, id=call_id))
-    if not renamed:
+    if not changed:
         return message, calls
     ids = iter(calls)
     parts = tuple(next(ids) if isinstance(part, ToolCall) else part for part in message.parts)
