@@ -3,6 +3,8 @@ it, only for whoever may manage webhooks, and nothing is changed or sent by read
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from app.kernel.authorization import is_allowed
@@ -41,13 +43,27 @@ def test_only_the_host_of_an_address_reaches_the_model(harness: Harness) -> None
     result = the_tool(harness).run(harness.context("user_alice"), WebhookEndpointArguments())
 
     assert result.model_dump() == {
+        "deliveries_are_sent": False,  # the harness records them (OUTGOING_WEBHOOKS_MODE=mock)
         "endpoints": [
             {"host": "hooks.example.com", "events": ["project.created"], "enabled": True, "disabled_reason": None}
-        ]
+        ],
     }
     written = result.model_dump_json()
     assert TOKEN not in written
     assert "/services" not in written
+
+
+@pytest.mark.parametrize(("mode", "sent"), [("sandbox", True), ("mock", False), ("disabled", False)])
+def test_it_says_whether_deliveries_are_sent_at_all(
+    make_harness: Callable[..., Harness], mode: str, sent: bool
+) -> None:
+    """An endpoint that is on receives nothing while the server sends nothing: the model is told so."""
+    settings = {"outgoing_webhooks_mode": mode, "outgoing_webhooks_signing_key": "k" * 32}
+    h = make_harness(settings_overrides=settings)
+
+    result = the_tool(h).run(h.context("user_alice"), WebhookEndpointArguments())
+
+    assert result.model_dump()["deliveries_are_sent"] is sent
 
 
 def test_in_an_organization_it_is_for_administrators(harness: Harness) -> None:
