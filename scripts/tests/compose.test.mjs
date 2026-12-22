@@ -1,5 +1,5 @@
-// The selection runs (scripts/test-compose.mjs): the presets, which together put every pair of packs in each of its
-// four on/off states; the command line; the order of the gates and why one is skipped; the verdict of a selection;
+// The selection runs (scripts/test-compose.mjs): the presets, which together put every pair of packs in each on/off
+// state the pair can have (a pack is never on without what it needs); the command line; the order of the gates and why one is skipped; the verdict of a selection;
 // and the wiring that keeps the harness out of an app (the template pack) and runs every preset on CI.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -8,7 +8,7 @@ import { devNull, tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { PACKS, SELECTIONS, linePacks, resolveSelection } from "../lib/packs.mjs";
+import { PACKS, SELECTIONS, dependentsOf, linePacks, requirements, resolveSelection, selections } from "../lib/packs.mjs";
 import { FAIL, NOT_RUN, PASS, SKIPPED } from "../lib/steps.mjs";
 import { GATE_IDS, footprintArguments, gates, offlineProblem, parseArguments, passedCount, setupSteps, UsageError, verdict } from "../test-compose.mjs";
 
@@ -17,13 +17,19 @@ const script = path.join(repoRoot, "scripts/test-compose.mjs");
 const PUBLIC = resolveSelection(undefined).keep;
 const compose = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
 
-/** The on/off states of each pair of packs that none of `selections` (specs for --with; undefined keeps all) realizes. */
-function missingPairStates(selections) {
-  const kept = selections.map((spec) => new Set(resolveSelection(spec).keep));
+/**
+ * The on/off states of each pair of packs that none of `specs` (specs for --with; undefined keeps all) realizes. A
+ * state in which a pack is on while a pack it needs is off cannot exist, and only those are skipped.
+ */
+function missingPairStates(specs, manifest = PACKS) {
+  const publicNames = resolveSelection(undefined, manifest).keep;
+  const needs = requirements(manifest);
+  const kept = specs.map((spec) => new Set(resolveSelection(spec, manifest).keep));
   const missing = [];
-  for (const [index, a] of PUBLIC.entries()) {
-    for (const b of PUBLIC.slice(index + 1)) {
+  for (const [index, a] of publicNames.entries()) {
+    for (const b of publicNames.slice(index + 1)) {
       for (const [onA, onB] of [[true, true], [true, false], [false, true], [false, false]]) {
+        if ((onA && !onB && needs.get(a).has(b)) || (onB && !onA && needs.get(b).has(a))) continue;
         if (!kept.some((set) => set.has(a) === onA && set.has(b) === onB)) missing.push(`${a} ${onA ? "on" : "off"}, ${b} ${onB ? "on" : "off"}`);
       }
     }
@@ -41,19 +47,37 @@ test("the presets are the core app, each pack left out alone, and the README's e
 
 test("every preset resolves without error", () => {
   for (const [name, spec] of Object.entries(SELECTIONS)) assert.doesNotThrow(() => resolveSelection(spec), `preset ${name}`);
-  assert.deepEqual(resolveSelection(SELECTIONS.core), { keep: [], remove: PUBLIC });
+  assert.deepEqual(resolveSelection(SELECTIONS.core), { keep: [], remove: PUBLIC, added: [] });
   assert.deepEqual(resolveSelection(SELECTIONS["readme-example"]).keep, ["stripe", "sentry"]);
 });
 
-test("no-<pack> removes exactly that pack, and lists every other one", () => {
+test("no-<pack> removes that pack and the packs that need it, and lists every other one", () => {
   for (const name of PUBLIC) {
     const spec = SELECTIONS[`no-${name}`];
-    assert.deepEqual(resolveSelection(spec), { keep: PUBLIC.filter((other) => other !== name), remove: [name] });
-    assert.deepEqual(spec.split(","), PUBLIC.filter((other) => other !== name));
+    const gone = new Set([name, ...dependentsOf(name)]);
+    const kept = PUBLIC.filter((other) => !gone.has(other));
+    // Nothing comes back: the listed packs need none of those left out.
+    assert.deepEqual(resolveSelection(spec), { keep: kept, remove: PUBLIC.filter((other) => gone.has(other)), added: [] }, name);
+    assert.deepEqual(spec, kept.join(",") || "none", name);
   }
 });
 
-test("for every pair of packs, each of the four on/off states is realized by a preset or the complete template", () => {
+test("the presets of a chain of three leave out what needs the pack, and put every possible pair of states", () => {
+  const pack = (name, requires = []) => ({ name, aliases: [], requires });
+  const chain = [pack("a"), pack("b", ["a"]), pack("c", ["b"]), pack("d"), pack("template")];
+  const presets = selections(chain);
+  assert.deepEqual([presets.core, presets["no-a"], presets["no-b"], presets["no-c"], presets["no-d"]], ["clerk", "d", "a,d", "a,b,d", "a,b,c"]);
+  // With every pack needing the first, leaving it out keeps nothing: --with needs a name for that.
+  assert.equal(selections([pack("a"), pack("b", ["a"])])["no-a"], "none");
+  const specs = [undefined, ...Object.entries(presets).filter(([name]) => name === "core" || name.startsWith("no-")).map(([, spec]) => spec)];
+  assert.deepEqual(missingPairStates(specs, chain), []);
+  // The controls: the states a chain cannot have (on without what it needs) are not asked for, and others are.
+  assert.ok(missingPairStates([undefined], chain).includes("a on, b off"));
+  assert.ok(!missingPairStates([undefined], chain).includes("a off, b on"));
+  assert.ok(!missingPairStates([undefined], chain).includes("a off, c on"));
+});
+
+test("for every pair of packs, each on/off state the pair can have is realized by a preset or the complete template", () => {
   assert.deepEqual(missingPairStates([undefined, ...Object.values(SELECTIONS)]), []);
   // The control: without the core preset, pairs miss their off/off state (stripe and sentry, which the README's example
   // keeps, among them).

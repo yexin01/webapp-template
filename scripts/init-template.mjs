@@ -41,19 +41,20 @@
  * initializing is not touched again, so the adopter's later edits stay.
  *
  * The optional integrations are the packs of scripts/lib/packs.mjs. They are
- * picked on the first run only (REPO-13): --with keeps the named ones and
- * removes the others (the files each owns, its marked regions in shared files,
- * its variables in .env.example, its dependencies), and without --with all are
- * kept. The first run also removes the template's own tooling (the internal
- * pack: its design notes, plans and footprint check) unless
- * --keep-template-material, and the new AGENTS.md records the selection
- * (with --keep-template-material, a run that removes integrations appends the
- * record to the template's own AGENTS.md), before it deletes anything. A later
- * run takes the selection from that record (or, in a finished copy without one,
- * from the files the packs own): the same --with changes nothing and another is
- * refused, also after a run that stopped part-way. Before the record, a --with
- * that keeps a pack whose files are all gone is refused (the run cannot bring
- * them back). After integrations are removed, the run brings the lockfiles, the
+ * picked on the first run only (REPO-13): --with keeps the named ones, and what
+ * they need (a line says which came along), and removes the others (the files
+ * each owns, its marked regions in shared files, its variables in .env.example,
+ * its dependencies), and without --with all are kept. The first run also removes
+ * the template's own tooling (the internal pack: its design notes, plans and
+ * footprint check) unless --keep-template-material, and the new AGENTS.md
+ * records the selection (with --keep-template-material, a run that removes
+ * integrations appends the record to the template's own AGENTS.md), before it
+ * deletes anything. A later run takes the selection from that record (or, in a
+ * finished copy without one, from the files the packs own): the same --with
+ * changes nothing and another is refused, also after a run that stopped
+ * part-way. Before the record, a --with that keeps a pack whose files are all
+ * gone is refused (the run cannot bring them back). After integrations are
+ * removed, the run brings the lockfiles, the
  * installed dependencies, the formatting and the generated contract in line,
  * and raises API_VERSION when the contract broke; --no-install prints those
  * commands instead, and a command that fails stops the run with the commands
@@ -81,6 +82,7 @@ import {
   PACKS,
   PYTHON_MANIFEST,
   SelectionError,
+  addedLines,
   bumpApiVersion,
   catalogue,
   contractBreaks,
@@ -89,6 +91,7 @@ import {
   planRemoval,
   pythonDependencyLines,
   removalWrites,
+  requirements,
   resolveSelection,
 } from "./lib/packs.mjs";
 import {
@@ -282,7 +285,8 @@ const firstRun = !renameDone;
 // (initialized before it existed, or with --keep-template-material and nothing removed) shows it in the files its packs
 // own. Once picked, the same --with changes nothing and another is refused: what was removed does not come back this
 // way. A copy not renamed yet and without a record has picked nothing, and any selection goes but one that keeps a pack
-// whose owned paths are all gone: the run would not bring them back. Without --with, such a pack is left out.
+// whose owned paths are all gone: the run would not bring them back. Without --with, such a pack is left out, unless a
+// pack that needs it (`requires`) still has its files: then the run stops and says what to do.
 const current = currentSelection(root);
 const picked = renameDone || current.recorded;
 if (chosen && picked && (chosen.keep.length !== current.keep.length || chosen.keep.some((pack) => !current.keep.includes(pack)))) {
@@ -293,9 +297,21 @@ if (chosen && picked && (chosen.keep.length !== current.keep.length || chosen.ke
 const lost = chosen && !picked ? chosen.keep.filter((pack) => !current.keep.includes(pack)) : [];
 if (lost.length) {
   const [it, its] = lost.length === 1 ? ["it", "its"] : ["them", "their"];
+  const needed = chosen.added.filter((entry) => lost.includes(entry.name)).map((entry) => ` ${entry.neededBy} needs ${entry.name}.`);
   usage(
-    `--with: ${lost.join(", ")} cannot be kept: the files ${lost.length === 1 ? "it owns are" : "they own are"} gone from this copy, and init-template does not bring them back. Leave ${it} out of --with, or restore ${its} files from the template first.`,
+    `--with: ${lost.join(", ")} cannot be kept: the files ${lost.length === 1 ? "it owns are" : "they own are"} gone from this copy, and init-template does not bring them back. Leave ${it} out of --with, or restore ${its} files from the template first.${needed.join("")}`,
   );
+}
+// What a pack needs is kept with it. Only a copy pruned by hand breaks that, and without --with the run would have to
+// guess which of the two packs to follow.
+if (!chosen && !picked) {
+  const needs = requirements();
+  const complete = current.keep.filter((name) => [...needs.get(name)].every((needed) => current.keep.includes(needed)));
+  const half = current.keep.find((name) => !complete.includes(name));
+  if (half) {
+    const gone = [...needs.get(half)].find((needed) => !current.keep.includes(needed));
+    usage(`${half} needs ${gone}, whose files are gone from this copy. Restore the files of ${gone} from the template, or leave out what needs it with --with ${complete.join(",") || "none"}.`);
+  }
 }
 const selection = chosen ?? { keep: current.keep, remove: PUBLIC.filter((pack) => !current.keep.includes(pack)) };
 
@@ -510,8 +526,11 @@ if (!dryRun) {
 }
 
 const changes = new Set(pending.keys());
+// What the named packs needed, which --with keeps with them.
+const added = chosen?.added ?? [];
 const packs = {
   kept: selection.keep,
+  added,
   removed: plan.remove,
   paths: plan.paths,
   // The files whose marked regions went and that stay: not those of a folder the run deletes.
@@ -522,6 +541,7 @@ const packs = {
 console.log(
   JSON.stringify({ dryRun, updated: [...changes].sort(), removed: [...new Set(removals)].sort(), envCreated, packs }, null, 2),
 );
+for (const line of addedLines(added)) console.log(line);
 if (!envCreated && dbPort && changes.has(".env.example")) {
   console.log(`Your existing .env was not changed: update the port in DATABASE_URL to ${dbPort} yourself.`);
 }

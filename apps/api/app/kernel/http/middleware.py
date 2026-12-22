@@ -79,7 +79,9 @@ class RequestContextMiddleware:
     """Assigns a request ID, adds security headers, and writes an access log line.
 
     The access log records method, route path, status, and duration only:
-    no query strings, headers, or bodies.
+    no query strings, headers, or bodies. The duration ends with the response,
+    although the line is written after the event handlers that run behind it
+    (``AfterResponseDispatch``).
 
     It also turns an exception raised outside ``UnhandledExceptionMiddleware``
     into the problem-details ``500``, inside the request context, so the
@@ -119,9 +121,11 @@ class RequestContextMiddleware:
         telemetry = RequestTelemetry(request_id)
         telemetry_token = request_telemetry_var.set(telemetry)
         started = time.monotonic()
+        answered: float | None = None
         status_holder = {"status": 500}
 
         async def send_wrapper(message: Message) -> None:
+            nonlocal answered
             if message["type"] == "http.response.start":
                 status_holder["status"] = message["status"]
                 headers = list(message.get("headers", []))
@@ -130,18 +134,21 @@ class RequestContextMiddleware:
                 headers.append((b"x-request-id", request_id.encode("ascii")))
                 message["headers"] = headers
             await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                answered = time.monotonic()
 
         try:
             await _answer_unhandled_exceptions(self.app, scope, receive, send_wrapper)
         finally:
             route = scope.get("route")
+            ended = time.monotonic() if answered is None else answered
             logger.info(
                 "request",
                 extra={
                     "method": scope.get("method"),
                     "path": getattr(route, "path", None) or "unmatched",
                     "status": status_holder["status"],
-                    "duration_ms": int((time.monotonic() - started) * 1000),
+                    "duration_ms": int((ended - started) * 1000),
                 },
             )
             if telemetry.unsent_telemetry and self._flush_telemetry is not None:

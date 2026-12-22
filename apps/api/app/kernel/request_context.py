@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextvars
+from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -44,3 +45,19 @@ def note_unsent_telemetry() -> None:
     telemetry = request_telemetry_var.get()
     if telemetry is not None:
         telemetry.unsent_telemetry = True
+
+
+def run_unattributed[**P, R](work: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
+    """Run ``work``, on this thread, for nobody in particular: work that the current request happens to do for others.
+
+    What it logs and reports names neither the request nor its user or organization. The telemetry it queues is still
+    sent before the instance idles: the request is marked as if it had queued it.
+    """
+    current, own = request_telemetry_var.get(), RequestTelemetry(request_id="")
+    context = contextvars.Context()
+    context.run(request_telemetry_var.set, own)
+    try:
+        return context.run(work, *args, **kwargs)
+    finally:
+        if own.unsent_telemetry and current is not None:
+            current.unsent_telemetry = True
