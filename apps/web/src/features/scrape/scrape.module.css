@@ -1,0 +1,24 @@
+/* A page's Markdown keeps its lines, and nothing in it widens the screen (WCAG 1.4.10): long words wrap. */
+.text {
+  max-height: 32rem;
+  overflow: auto;
+  margin: 0.75rem 0 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.9rem;
+}
+
+/* Titles and addresses are the site's: a long one without spaces wraps. */
+.external {
+  overflow-wrap: anywhere;
+}
+
+.links {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+  overflow-wrap: anywhere;
+}

@@ -178,6 +178,25 @@ describe("api client", () => {
     expect(await request.text()).toBe(JSON.stringify({ name: "Alpha" }));
   });
 
+  // pack:scrape:start
+  it.each([
+    ["personal", null, ["/api/v1/scrape", "/api/v1/scrape/pages"]],
+    ["organization", "org_1", ["/api/v1/orgs/org_1/scrape", "/api/v1/orgs/org_1/scrape/pages"]],
+  ])("sends a %s page read and site listing with the address in the body", async (_context, orgId, urls) => {
+    const fetchMock = mockFetch(200, {});
+    const client = createApiClient(async () => "t");
+    await client.scrapePage(orgId, "https://example.com/?q=secret");
+    await client.listSitePages(orgId, "https://example.com/?q=secret");
+    // Never in the URL, which servers log.
+    expect(requestedUrls).toEqual(urls);
+    for (const index of [0, 1]) {
+      const request = sentRequest(fetchMock, index);
+      expect(request.method).toBe("POST");
+      expect(await request.text()).toBe(JSON.stringify({ url: "https://example.com/?q=secret" }));
+    }
+  });
+  // pack:scrape:end
+
   // pack:stripe:start
   it("normalizes problem responses", async () => {
     mockFetch(403, {
@@ -976,6 +995,10 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"proInsight">>().toEqualTypeOf<Schemas["ProInsight"]>();
     // pack:stripe:end
     expectTypeOf<Result<"llmCheck">>().toEqualTypeOf<Schemas["LLMCheck"]>(); // pack:llm
+    // pack:scrape:start
+    expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
+    expectTypeOf<Result<"listSitePages">>().toEqualTypeOf<Schemas["SitePageList"]>();
+    // pack:scrape:end
     expectTypeOf<Result<"diagnosticsAccess">>().toEqualTypeOf<Schemas["DiagnosticsAccess"]>();
     expectTypeOf<Result<"integrations">>().toEqualTypeOf<Schemas["IntegrationsReport"]>();
     expectTypeOf<Result<"runIntegrationCheck">>().toEqualTypeOf<Schemas["IntegrationCheck"]>();
