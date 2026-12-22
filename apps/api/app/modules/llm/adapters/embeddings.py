@@ -6,8 +6,9 @@ chat adapter with one more method, so that the key's header, the address and wha
   more than 256 texts, whatever the provider takes, nor more than an answer can be read for: the larger the vectors
   (``EMBEDDING_DIMENSIONS``), the fewer the texts.
 - **Retries** (LLM-03): at most two, within ``LLM_ANSWER_TIMEOUT_SECONDS`` (a question's vector, which a person
-  waits for, within ``QUERY_SECONDS`` at most), each attempt waiting at most ``LLM_TIMEOUT_SECONDS``. Unlike a chat call, an embedding computed twice changes nothing, so a request that timed
-  out or lost its connection after it left is sent again too. Never after a refusal.
+  waits for, within ``QUERY_SECONDS`` at most), each attempt waiting at most ``LLM_TIMEOUT_SECONDS``. Unlike a
+  chat call, an embedding computed twice changes nothing, so a request that timed out or lost its connection after
+  it left is sent again too. Never after a refusal.
 - **A size the model refuses to be asked for** is left out from then on, as for the parts of a chat request, and so
   is Gemini's ``autoTruncate`` where the API says it does not take the field.
 
