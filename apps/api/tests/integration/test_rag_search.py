@@ -68,6 +68,17 @@ def test_a_query_with_a_nul_character_is_refused(h: Harness) -> None:
     assert ask(h, "user_alice", "refunds\x00").status_code == 422
 
 
+def test_a_query_of_stop_words_only_finds_what_holds_them(make_harness: Callable[..., Harness]) -> None:
+    # "simple" keeps every word: under a language's configuration this query would be empty, and match nothing.
+    h = make_harness({"rag_answer_min_similarity": 1.0}, chat_model=ScriptedChatModel(says("So it is written [1].")))
+    added(add_text(h, "user_alice", "Line", "To be or not to be, that is the question."))
+
+    r = ask(h, "user_alice", "to be or not to be")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["found"] is True  # the floor is out of reach, so the words alone passed it
+
+
 @pytest.mark.parametrize("limit", [0, 21])
 def test_a_search_gives_between_one_and_twenty_passages(h: Harness, limit: int) -> None:
     assert search(h, "user_alice", "refunds", limit=limit).status_code == 422
