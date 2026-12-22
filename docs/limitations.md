@@ -1,6 +1,6 @@
 # Limitations
 
-What is verified, what is only assumed, what was deferred, and what the template deliberately does not do. Status on 2026-12-16; update this page when you record your own evidence.
+What is verified, what is only assumed, what was deferred, and what the template deliberately does not do. Status on 2026-12-22; update this page when you record your own evidence.
 
 ## Verification status
 
@@ -27,7 +27,7 @@ Each is true by design or by documentation and has not been observed. What would
 - **Services accepts this configuration.** Services is in Beta on all plans. Vercel's Python guide says to select the **Services** Framework Preset and does not say what happens without it ([deployment.md](deployment.md#what-ships)). Verify: create the project, select the preset, and deploy a preview (check 3 shows the router works). Whether the preset is required has its own optional check ([deployment.md](deployment.md#questions-the-first-preview-can-also-answer)).
 - **The Next.js proxy runs inside the web service.** Vercel documents that middleware is not supported inside a service; a local build shows the proxy emitted as a Node.js function. If the proxy does not run, a signed-out visitor to a protected page gets the page shell and the browser-side page gate redirects after load, and the proxy's `azp` check is not active either. The API authorizes every operation and enforces `azp` on every call regardless, so this affects redirects only. Verify: `curl -sI https://<preview-host>/dashboard` signed out; `307` means the proxy ran, `200` means it did not.
 - **The router sends `/api/v1/*` to the API before the catch-all**, with raw request bodies for webhooks. Verify: `curl -s https://<preview-host>/api/v1/health`; a provider's test webhook delivery.
-- **The four crons register from the root `vercel.json`** and call the routes. Crons run on production deployments only. Verify: a production deployment.
+- **The crons register from the root `vercel.json`** and call the routes. Crons run on production deployments only. Verify: a production deployment.
 - **The API function runs in the configured region** (the build output only carries the field), and **cold starts, duration, memory, payload and the 500 MB bundle limit** hold on the platform (the local bundle was 75.3 MiB on 2026-12-16). Instant Rollback restores web, API and cron definitions together.
 - **Shared environment.** What the web process can read of the API's secrets on the platform is not observed ([deployment.md](deployment.md#variables-which-service-reads-what)). Verify: a working sign-in on a preview shows the web service reads the variables it needs; the optional check in [deployment.md](deployment.md#questions-the-first-preview-can-also-answer) observes the rest.
 - **`VERCEL_URL` and `VERCEL_BRANCH_URL` reach the web build**, and a Vercel custom environment reports `VERCEL_ENV=preview`. Verify: sign in on a preview URL and open `/dashboard`.
