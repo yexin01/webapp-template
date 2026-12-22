@@ -47,6 +47,7 @@ const SERVER_ONLY_NAMES = [
   "WEBSEARCH_API_KEY", // pack:websearch
   "SCRAPE_API_KEY", // pack:scrape
   "RESEND_API_KEY", // pack:resend
+  "OUTGOING_WEBHOOKS_SIGNING_KEY", // pack:outgoing-webhooks
   "SENTRY_AUTH_TOKEN", // pack:sentry
   "CRON_SECRET",
 ];

@@ -197,7 +197,7 @@ def test_a_list_start_of_seven_digits_counts() -> None:
 @pytest.mark.parametrize(
     ("body", "written"),
     [
-        ("<ul><li>Title<hr></li></ul>", "- Title\n\n  ---"),
+        ("<ul><li>Title<hr></li></ul>", "- Title\n\n  ***"),
         ("<ul><li><blockquote>Said.</blockquote>Then.</li></ul>", "- > Said.\n\n  Then."),
         ("<ul><li>a<ul><li>b</li></ul>after</li></ul>", "- a\n  - b\n\n  after"),
         ("<ul><li>a<ol start='3'><li>c</li></ol></li></ul>", "- a\n\n  3. c"),
@@ -213,10 +213,48 @@ def test_the_blocks_of_a_list_item_are_kept_apart(body: str, written: str) -> No
     assert markdown(body) == written
 
 
+def test_a_rule_that_is_all_an_item_holds_stays_in_the_item() -> None:
+    """ "- ---" is not a list item but a rule."""
+    assert markdown("<ul><li><hr></li><li>a</li></ul>") == "- ***\n- a"
+
+
+@pytest.mark.parametrize(
+    ("body", "written"),
+    [
+        ("<ol start='9'><li>a</li><ul><li>b</li></ul><li>c</li></ol>", "9. a\n   - b\n10. c"),
+        ("<ul><li>a</li><ul>x</ul><li>b</li></ul>", "- a\n\n  x\n- b"),
+        ("<ul><ul><li>a</li></ul><li>b</li></ul>", "- a\n- b"),
+        ("<ol start='9'><ul>x</ul><li>y</li></ol>", "x\n\n9. y"),
+        ("<ul><li><ul><ul><li>a</li></ul></ul></li></ul>", "- - a"),
+        ("<ol start='9'><li><ul><ul>x</ul></ul><p>y</p></li><li>z</li></ol>", "9. x\n\n   y\n10. z"),
+        ("<ol><ul>x</ul><ol><ol><li><pre>y</pre></li></ol></ol></ol>", "x\n\n1. ```\n   y\n   ```"),
+        ("<ul><ul><li>a</li></ul><ul><li>b</li></ul></ul>", "- a\n- b"),
+        ("<ol><ol><li>a</li></ol><ol><li>b</li></ol></ol>", "1. a\n1. b"),
+        ("<ul><li>a</li><ul><li>b</li></ul><ul><li>c</li></ul></ul>", "- a\n  - b\n  - c"),
+    ],
+    ids=[
+        "under an item",
+        "text under an item",
+        "first",
+        "text first",
+        "first in an item",
+        "both",
+        "deep, with no item",
+        "two with no item",
+        "two numbered with no item",
+        "two under an item",
+    ],
+)
+def test_a_list_directly_in_a_list_is_written_where_markdown_keeps_it(body: str, written: str) -> None:
+    """A list directly in a list stands under the item before it. With none before it, it is set in under nothing: a
+    line set in from the margin belongs to no item, and the number after it would be read as more of its text."""
+    assert markdown(body) == written
+
+
 def test_past_the_levels_of_marks_written_blocks_are_kept_apart_too() -> None:
     body = "<ul><li>" * 7 + "<p>deep</p><hr>" + "</li></ul>" * 7
 
-    assert "deep\n\n" + "  " * 6 + "---" in markdown(body)
+    assert "deep\n\n" + "  " * 6 + "***" in markdown(body)
 
 
 def test_unclosed_list_items_and_paragraphs_do_not_nest() -> None:

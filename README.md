@@ -9,10 +9,13 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 - **PostHog** analytics <!-- pack:posthog -->
 - **Sentry** error monitoring <!-- pack:sentry -->
 - **language models** of five providers: chat with tools and structured output, embeddings, and daily token budgets <!-- pack:llm -->
+- a **knowledge base**: documents in, passages and answers that cite them out <!-- pack:rag -->
 - an **assistant**: a chat that answers from what you may read, with read-only tools <!-- pack:assistant -->
 - **Web search** through Tavily, Brave or Exa <!-- pack:websearch -->
 - **Web page reading** as Markdown, without reaching your own network <!-- pack:scrape -->
+- **File uploads** straight to an S3-compatible store, with their text read in the background <!-- pack:files -->
 - **in-app notifications**: a bell, a list and the user's own switches <!-- pack:notifications -->
+- **Outgoing webhooks**: your customers register an address and receive your app's events, signed <!-- pack:outgoing-webhooks -->
 
 It is secure by default: every API operation is authorized on the server, and tenants are isolated by the database as well as the application.
 Pro access is granted only from verified Stripe data. Subscriptions belong to individuals: a user's Pro plan covers their own actions in every workspace they belong to and is never shared ([ADR-0002](dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)). <!-- pack:stripe -->
@@ -60,11 +63,13 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `resend` | `email` | Transactional email | Resend | - | The email module: its port, the Resend adapter, the mock and the check | `RESEND_API_KEY`, `EMAIL_FROM` |
 | `llm` | | Language models: text, tools, embeddings | Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server | - | The llm module: chat and embedding models behind one port, the tokens of each day with their budgets and tables, `GET /api/v1/llm/usage`, the `prune-llm-usage` job and its cron, the operators' check and its dashboard card, the usage panel and the guide | `LLM_PROVIDER`, `LLM_API_KEY` |
 | `scrape` | `scraping`, `web-scraping` | Read a web page as Markdown | The API's own fetcher, or Firecrawl | - | The scrape module; `/scrape`; a page's text, title and links, or a site's pages, from a page or from code | `SCRAPE_API_KEY` (Firecrawl only) |
-| `files` | `uploads`, `documents` | Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV) | Any S3-compatible store | - | The files module: signed uploads and downloads, text extraction, the S3 adapter and the local store of `mock`; its tables; the `sweep-files` job and its cron; tools for the assistant to list and read files | `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` |
+| `files` | `uploads`, `documents` | Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV) | Any S3-compatible store | - | The files module: signed uploads and downloads, text extraction, the S3 adapter and the local store of `mock`; the `/files` page; its tables; the `sweep-files` job and its cron; tools for the assistant to list and read files | `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY`, `NEXT_PUBLIC_FILES_ORIGIN` |
+| `rag` | `knowledge`, `knowledge-base` | A knowledge base: documents in, passages and cited answers out | PostgreSQL with pgvector, and the llm pack's models | `llm`, `files` | The rag module: add a text, a file or, with `scrape`, a web page; search the passages; get an answer that cites them; `search_knowledge` for the assistant; its tables under row-level security; the `reindex-knowledge` job | None of its own (the llm pack's) |
 | `mcp` | `agents` | Read-only access for AI agents | MCP with Clerk OAuth | - | The mcp module, Clerk access-token verification, and the agent tools of the modules and of the module generator | `MCP_ENABLED` (Clerk OAuth, no new account) |
 | `websearch` | `search`, `web-search` | Search the web | Tavily, Brave or Exa | - | The websearch module (its port, the three adapters and the mock), the `/web-search` page, the `web_search` tool and the check | `WEBSEARCH_PROVIDER`, `WEBSEARCH_API_KEY` |
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
 | `notifications` | `inbox` | Notifications inside the app: a bell, a list, preferences | None: the app's own database | - | The notifications module and its `prune-notifications` job; the header bell and `/notifications`; the tables; the adapter of the kernel's `Notifier` port ([guide](docs/features/notifications.md)) | None |
+| `outgoing-webhooks` | `webhooks` | Signed events to your customers' servers | None: the customer's server | - | The outgoing_webhooks module; `/webhooks`; the contract by which a module offers an event; signing, retries and turning off; the `prune-webhook-deliveries` job | `OUTGOING_WEBHOOKS_SIGNING_KEY` |
 
 Add `--with` and the names or aliases to keep to the `pnpm init-template` command of the quick start, for example `--with clerk,stripe,sentry`.
 The core names (`clerk`, `postgres`, `supabase`, `vercel`) are accepted and change nothing, so `--with clerk` (or `--with none`) keeps the core alone, and without `--with` every pack stays.
@@ -171,10 +176,13 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `diagnostics`: the operators' integration report and checks
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
   - `llm`: language models, embeddings and token budgets <!-- pack:llm -->
+  - `rag`: the knowledge base: documents, search, cited answers <!-- pack:rag -->
   - `assistant`: the chat, its conversations and the tools its model may call <!-- pack:assistant -->
   - `websearch`: web search through Tavily, Brave or Exa <!-- pack:websearch -->
   - `scrape`: a web page a user names, as Markdown <!-- pack:scrape -->
+  - `files`: file uploads to a store, and the text of each file <!-- pack:files -->
   - `notifications`: what a module tells a user inside the app <!-- pack:notifications -->
+  - `outgoing_webhooks`: your customers' addresses, and the signed events sent to them <!-- pack:outgoing-webhooks -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.
 - `scripts/`: the commands behind the `pnpm` scripts.

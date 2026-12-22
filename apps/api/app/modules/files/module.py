@@ -89,8 +89,10 @@ def build_files(
             )
         ],
         subscriptions=[
-            Subscription(FileUploaded, "files.extract", service.extract),
-            Subscription(FileDeleted, "files.delete_objects", service.delete_objects),
+            # Both wait for the store, and reading a file also for the process that reads it: they run on the places
+            # slow events have, and hold up no other module's (ARCH-15).
+            Subscription(FileUploaded, "files.extract", service.extract, slow=True),
+            Subscription(FileDeleted, "files.delete_objects", service.delete_objects, slow=True),
         ],
         upload_limits=upload_limits,
         model_tools=build_model_tools(service),  # pack:assistant

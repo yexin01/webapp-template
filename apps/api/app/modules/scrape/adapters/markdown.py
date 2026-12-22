@@ -55,6 +55,9 @@ _CODE_EDGE = "\x01"
 _BACKTICKS = re.compile("`+")
 # A list that Markdown lets stand right under a line of text: a bullet, or a number that is 1.
 _LIST_UNDER_TEXT = re.compile(r"(?:- |1\. )")
+_LISTS = ("ul", "ol", "menu")
+# One thing a list is made of: the mark it stands under, "" where none is written, and the blocks under that mark.
+_Entry = tuple[str, list[str]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +192,26 @@ def _joined(blocks: list[str]) -> str:
     return "".join(parts)
 
 
+def _as_list(entries: list[_Entry]) -> str:
+    """The items of a list, each under its mark.
+
+    An item stands right under the one before it: all of that one is set in by its mark, so a mark at the margin ends
+    it, whatever the number. Anything else gets an empty line. Under a line of text Markdown takes only ``- `` or
+    ``1. `` for the start of a list, and reads "9. ```" as more of the text, with what was code after it (SCR-07).
+    Nothing written starts with a space, so the lines of an item are set in by just the width of its mark.
+    """
+    written: list[str] = []
+    marked = False
+    for mark, blocks in entries:
+        if written:
+            written.append("\n" if marked and mark else "\n\n")
+        first, *rest = _joined(blocks).split("\n")
+        indent = " " * len(mark)
+        written.append("\n".join([f"{mark}{first}", *(f"{indent}{line}" if line else "" for line in rest)]))
+        marked = bool(mark)
+    return "".join(written)
+
+
 def _tidy(inline: str) -> str:
     """Lines as a browser would show them: spaces collapsed, none at the ends."""
     lines = (re.sub(" {2,}", " ", line).strip(" ") for line in inline.split("\n"))
@@ -309,8 +332,9 @@ class _Writer:
         if tag in HEADINGS:
             heading = _tidy(self._children_inline(node)).replace("\n", " ")
             return [f"{'#' * int(tag[1])} {heading}"] if heading else []
-        if tag in ("ul", "ol", "menu"):
-            return self._list(node, marks, within_content)
+        if tag in _LISTS:
+            written = _as_list(self._entries(node, marks, within_content))
+            return [written] if written else []
         if tag == "blockquote":
             inner = "\n\n".join(self._blocks(node, marks + 1, within_content))
             if not inner or marks >= MAX_MARKS:
@@ -319,55 +343,49 @@ class _Writer:
         if tag == "pre":
             return self._code_block(node)
         if tag == "hr":
-            return ["---"]
+            return ["***"]  # "- ---" would be a rule, and not an item of a list that holds one
         if tag == "table":
             return self._table(node, marks, within_content)
         return self._blocks(node, marks, within_content)
 
-    def _list(self, node: Node, marks: int, within_content: bool) -> list[str]:
+    def _entries(self, node: Node, marks: int, within_content: bool) -> list[_Entry]:
+        """What a list is made of, in order: its items, and without a mark the text that stands directly in it."""
         ordered = node.tag == "ol"
         start = node.attrs.get("start", "").strip()
         # The site writes it, and ``int`` refuses some of what ``isdigit`` accepts: a superscript, 5,000 digits.
         number = int(start) if len(start) <= 7 and start.isascii() and start.isdigit() else 1
-        items: list[str] = []
-        under = False  # whether a list was written last, so that the next item may stand right under it
-
-        def add(item: str, *, marked: bool, directly: bool = False) -> None:
-            nonlocal under
-            if items:
-                fits = under and marked and (not directly or _LIST_UNDER_TEXT.match(item.lstrip(" ")) is not None)
-                items.append("\n" if fits else "\n\n")
-            items.append(item)
-            under = marked
-
+        entries: list[_Entry] = []
+        own = False  # whether the last entry is an item of this list: no stray text, nor taken over from a list in it
         for child in node.children:
             if self._full():
                 break
             if isinstance(child, str):
                 if text := _paragraph(_text(child)):
-                    add(text, marked=False)
+                    entries.append(("", [text]))
+                    own = False
                 continue
             if self._skips(child, within_content):
                 continue
-            is_list = child.tag in ("ul", "ol", "menu")  # a list directly in a list: indented, without a mark
+            if child.tag in _LISTS:
+                # A list directly in a list stands under the item before it, as if that item held it. With no item
+                # before it there is nothing to stand under, and what it is made of is this list's own.
+                inner = self._entries(child, marks + 1, within_content)
+                if own and entries[-1][0]:
+                    entries[-1][1].append(_as_list(inner))
+                else:
+                    entries.extend(inner)
+                continue
             if child.tag in BLOCKS:
-                blocks = self._block(child, marks + 1, within_content)
+                content = _joined(self._block(child, marks + 1, within_content))
             else:
-                blocks = [_paragraph(self._inline(child))]
-            inner = _joined(blocks)
-            if not inner:
+                content = _paragraph(self._inline(child))
+            if not content:
                 continue
             mark = f"{number}. " if ordered else "- "
-            number += not is_list
-            if marks >= MAX_MARKS:
-                add(inner, marked=False)
-                continue
-            indent = " " * len(mark)
-            lines = inner.split("\n")
-            first = f"{indent}{lines[0]}" if is_list else f"{mark}{lines[0]}"
-            item = "\n".join([first, *(f"{indent}{line}" if line else "" for line in lines[1:])])
-            add(item, marked=True, directly=is_list)
-        return ["".join(items)] if items else []
+            number += 1
+            entries.append((mark if marks < MAX_MARKS else "", [content]))
+            own = True
+        return entries
 
     def _code_block(self, node: Node) -> list[str]:
         parts: list[str] = []

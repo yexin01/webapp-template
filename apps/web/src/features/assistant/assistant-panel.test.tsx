@@ -579,7 +579,7 @@ describe("an answer written elsewhere: the page opened again, or another tab", (
     fakeTimers();
     api.listMessages.mockResolvedValueOnce(written).mockResolvedValueOnce(written).mockResolvedValue(ended);
     await renderPanel();
-    expect(await screen.findByText(/An answer is being written/)).toBeInTheDocument();
+    expect(await within(thread()).findByText(/An answer is being written/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
 
@@ -601,7 +601,7 @@ describe("an answer written elsewhere: the page opened again, or another tab", (
       .mockRejectedValueOnce(ApiError.network())
       .mockResolvedValue(ended);
     await renderPanel();
-    await screen.findByText(/An answer is being written/);
+    await within(thread()).findByText(/An answer is being written/);
     await poll();
     await poll();
     await poll();
@@ -628,6 +628,31 @@ describe("an answer written elsewhere: the page opened again, or another tab", (
 
     await poll();
     expect(await within(thread()).findByText("Done now.")).toBeInTheDocument();
+  });
+});
+
+describe("an answer the API removes while this page waits for it", () => {
+  it("leaves the thread with its question, and the composer is free", async () => {
+    fakeTimers();
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Titled")]));
+    api.listMessages
+      .mockResolvedValueOnce(
+        messages([
+          said("a1", "assistant", "", { status: "running", completed_at: null }),
+          said("u1", "user", "Refused elsewhere"),
+        ]),
+      )
+      .mockResolvedValue(messages([]));
+    await renderPanel();
+    await screen.findByText("Refused elsewhere");
+
+    await poll();
+    expect(screen.queryByText("Refused elsewhere")).toBeNull();
+    expect(screen.queryByText(/An answer is being written/)).toBeNull();
+    expect(sendButton()).toBeEnabled();
+    await poll();
+    await poll();
+    expect(api.listMessages).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -843,6 +868,24 @@ describe("a message the API may or may not have", () => {
   });
 });
 
+describe("a message sent again from a conversation deleted elsewhere", () => {
+  it("gives its words back once, before what was typed since", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Titled")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    await ask("Aaa", user);
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    const again = await ask("Aaa", user);
+    await user.type(box(), "typed since");
+    const gone = new ApiError(404, "NOT_FOUND", "No such conversation.", null);
+    api.listMessages.mockRejectedValue(gone);
+    await again.refuse(gone);
+
+    await screen.findByText(/This conversation was deleted/);
+    expect(box()).toHaveValue("Aaa\n\ntyped since");
+  });
+});
+
 describe("the name of a conversation", () => {
   it("is read again after its first message, when it had none", async () => {
     api.listConversations.mockResolvedValue(conversations([conversation("c1", "")]));
@@ -950,7 +993,7 @@ describe("where the keyboard is after a control has gone", () => {
       .mockRejectedValueOnce(ApiError.network())
       .mockResolvedValue(messages([said("a1", "assistant", "Done."), said("u1", "user", "Q")]));
     await renderPanel();
-    await screen.findByText(/An answer is being written/);
+    await within(thread()).findByText(/An answer is being written/);
     await poll();
     await user.click(tryAgain());
 
@@ -980,6 +1023,123 @@ describe("where the keyboard is after a control has gone", () => {
   });
 });
 
+describe("where the keyboard is when the box is off, for want of a model", () => {
+  const newest = () => messages([said("u2", "user", "Newer")], "older");
+  const open = () =>
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "One")], { available: false }));
+  const retryEarlier = async (user: ReturnType<typeof userEvent.setup>) => {
+    await renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Show earlier messages" }));
+    const alert = await screen.findByRole("alert");
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+  };
+
+  it("goes to the first message that came when Try again reads the earlier ones", async () => {
+    open();
+    api.listMessages
+      .mockResolvedValueOnce(newest())
+      .mockRejectedValueOnce(ApiError.network())
+      .mockResolvedValueOnce(messages([said("u1", "user", "Older")]));
+    await retryEarlier(userEvent.setup());
+    await screen.findByText("Older");
+
+    expect(items()[0]).toHaveFocus();
+  });
+
+  it.each([
+    ["the mouse", true],
+    ["the keyboard", false],
+  ])(
+    "scrolls to it after Try again only for a press by the keyboard, here by %s",
+    async (way, preventScroll) => {
+      open();
+      api.listMessages
+        .mockResolvedValueOnce(newest())
+        .mockRejectedValueOnce(ApiError.network())
+        .mockResolvedValueOnce(messages([said("u1", "user", "Older")]));
+      const user = userEvent.setup();
+      await renderPanel();
+      await user.click(await screen.findByRole("button", { name: "Show earlier messages" }));
+      const again = within(await screen.findByRole("alert")).getByRole("button", { name: "Try again" });
+      const focus = vi.spyOn(HTMLElement.prototype, "focus");
+      if (way === "the mouse") await user.click(again);
+      else {
+        again.focus();
+        await user.keyboard("{Enter}");
+      }
+      await screen.findByText("Older");
+
+      expect(items()[0]).toHaveFocus();
+      expect(focus).toHaveBeenLastCalledWith({ preventScroll });
+      focus.mockRestore();
+    },
+  );
+
+  it("goes to Show earlier messages when Try again cannot read them either", async () => {
+    open();
+    api.listMessages.mockResolvedValueOnce(newest()).mockRejectedValue(ApiError.network());
+    await retryEarlier(userEvent.setup());
+    await waitFor(() => expect(api.listMessages).toHaveBeenCalledTimes(3));
+    await screen.findByRole("alert");
+
+    expect(screen.getByRole("button", { name: "Show earlier messages" })).toHaveFocus();
+  });
+
+  it("goes to the conversation after Try again of an answer written elsewhere", async () => {
+    const user = fakeTimers();
+    open();
+    api.listMessages
+      .mockResolvedValueOnce(
+        messages([said("a1", "assistant", "", { status: "running" }), said("u1", "user", "Q")]),
+      )
+      .mockRejectedValueOnce(ApiError.network())
+      .mockResolvedValue(messages([said("a1", "assistant", "Done."), said("u1", "user", "Q")]));
+    await renderPanel();
+    await within(thread()).findByText(/An answer is being written/);
+    await poll();
+    await user.click(tryAgain());
+
+    expect(thread()).toHaveFocus();
+  });
+});
+
+describe("Show earlier messages and the reader's view", () => {
+  it("gives the first message that came the focus without scrolling to it", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "One")]));
+    api.listMessages
+      .mockResolvedValueOnce(messages([said("u2", "user", "Newer")], "older"))
+      .mockResolvedValueOnce(messages([said("u1", "user", "Older")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    const earlier = await screen.findByRole("button", { name: "Show earlier messages" });
+    // A browser's click focuses the button, as jsdom's does.
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await user.click(earlier);
+    await screen.findByText("Older");
+
+    expect(items()[0]).toHaveFocus();
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    focus.mockRestore();
+  });
+
+  it("brings that message into view for a press by keyboard, which would not see it otherwise", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "One")]));
+    api.listMessages
+      .mockResolvedValueOnce(messages([said("u2", "user", "Newer")], "older"))
+      .mockResolvedValueOnce(messages([said("u1", "user", "Older")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    (await screen.findByRole("button", { name: "Show earlier messages" })).focus();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await user.keyboard("{Enter}");
+    await screen.findByText("Older");
+
+    expect(items()[0]).toHaveFocus();
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: false });
+    focus.mockRestore();
+  });
+});
+
 describe("what a screen reader is told", () => {
   it("says that an answer is coming, once, and then the answer", async () => {
     await renderPanel();
@@ -990,6 +1150,27 @@ describe("what a screen reader is told", () => {
     expect(announced()).toBe("The assistant is answering.");
     await run.emit(completed("a1", "Hi there"));
     expect(announced()).toBe("The assistant answered: Hi there");
+  });
+
+  it("says that an answer written elsewhere is being written, and then the answer", async () => {
+    fakeTimers();
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "One")]));
+    const running = messages([
+      said("a1", "assistant", "", { status: "running", completed_at: null }),
+      said("u1", "user", "Q"),
+    ]);
+    api.listMessages
+      .mockResolvedValueOnce(running)
+      .mockResolvedValueOnce(running)
+      .mockResolvedValue(messages([said("a1", "assistant", "Done."), said("u1", "user", "Q")]));
+    await renderPanel();
+    await screen.findByText("Q");
+    const writing = "An answer is being written. It is shown when it is complete.";
+    expect(announced()).toBe(writing);
+    await poll();
+    expect(announced()).toBe(writing);
+    await poll();
+    expect(announced()).toBe("The assistant answered: Done.");
   });
 
   it("does not go on saying so about a message that was refused", async () => {

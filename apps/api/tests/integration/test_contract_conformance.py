@@ -148,6 +148,24 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("POST", f"{api}/notifications/read-all", 404, json={"up_to": UNKNOWN}, headers=a)
     sweep("PUT", f"{api}/notifications/preferences/tests.nobody", 404, json={"enabled": True}, headers=a)
     # pack:notifications:end
+    # pack:outgoing-webhooks:start
+    # The default mode is mock: a delivery is recorded and nothing is sent.
+    subscription = {"url": "https://example.com/hooks", "events": ["project.created"]}
+    for hooks in (f"{api}/webhook-endpoints", f"{api}/orgs/{ORG}/webhook-endpoints"):
+        created = sweep("POST", hooks, 201, json=subscription, headers=a).json()["id"]
+        endpoint = f"{hooks}/{created}"
+        sweep("GET", hooks, 200, headers=a)
+        sweep("POST", endpoint, 200, json={**subscription, "enabled": True, "revision": 1}, headers=a)
+        sweep("POST", endpoint, 409, json={**subscription, "revision": 2}, headers=a)
+        sweep("POST", f"{endpoint}/secret", 200, headers=a)
+        sweep("POST", f"{endpoint}/rotate-secret", 200, json={"version": 1}, headers=a)
+        unreadable = {**a, "Content-Type": "application/json"}
+        sweep("POST", f"{endpoint}/rotate-secret", 400, content=b'{"version": "\xff"}', headers=unreadable)
+        delivery = sweep("POST", f"{endpoint}/test", 200, headers=a).json()["id"]
+        sweep("GET", f"{endpoint}/deliveries", 200, headers=a)
+        sweep("POST", f"{endpoint}/deliveries/{delivery}/redeliver", 200, headers=a)
+        sweep("DELETE", endpoint, 204, headers=a)
+    # pack:outgoing-webhooks:end
     sweep("GET", f"{api}/diagnostics/access", 200, headers=a)
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 200, headers=a)
@@ -167,6 +185,25 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("POST", f"{file}/download", 200, headers=a)
         sweep("DELETE", file, 204, headers=a)
     # pack:files:end
+    # pack:rag:start
+    from tests.conftest import superuser_query
+
+    for base in (api, f"{api}/orgs/{ORG}"):
+        note = {"title": "Note", "text": "The office opens at nine."}
+        added = sweep("POST", f"{base}/rag/documents", 201, json=note, headers=a).json()["document"]
+        one = f"{base}/rag/documents/{added['id']}"
+        sweep("GET", f"{base}/rag/documents", 200, headers=a)
+        sweep("GET", one, 200, headers=a)
+        sweep("POST", f"{base}/rag/search", 200, json={"query": "office"}, headers=a)
+        sweep("POST", f"{base}/rag/answer", 200, json={"question": "When does the office open?"}, headers=a)
+        fail = "UPDATE app.rag_documents SET status = 'failed', code = 'embedding_failed' WHERE id = %s"
+        superuser_query(h.database_url, fail, (added["id"],))
+        sweep("POST", f"{one}/retry", 200, headers=a)
+        sweep("DELETE", one, 204, headers=a)
+        # pack:scrape:start
+        sweep("POST", f"{base}/rag/pages", 201, json={"url": "https://example.com/article"}, headers=a)
+        # pack:scrape:end
+    # pack:rag:end
     # pack:assistant:start
     for base, headers in ((f"{api}/assistant/conversations", a), (f"{api}/orgs/{ORG}/assistant/conversations", a)):
         conversation = sweep("POST", base, 201, headers=headers).json()["id"]
@@ -216,6 +253,20 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("DELETE", f"{api}/orgs/{OTHER_ORG}/projects/{UNKNOWN}", 404, headers=a)
     sweep("DELETE", f"{api}/projects/{UNKNOWN}", 404, headers=a)
     sweep("POST", f"{api}/llm/check", 404, headers=b)  # pack:llm
+    # pack:rag:start
+    foreign = f"{api}/orgs/{OTHER_ORG}/rag"
+    sweep("GET", f"{foreign}/documents", 404, headers=a)
+    sweep("POST", f"{foreign}/documents", 404, json={"title": "x", "text": "x"}, headers=a)
+    for base in (f"{api}/rag", foreign):
+        sweep("GET", f"{base}/documents/{UNKNOWN}", 404, headers=a)
+        sweep("DELETE", f"{base}/documents/{UNKNOWN}", 404, headers=a)
+        sweep("POST", f"{base}/documents/{UNKNOWN}/retry", 404, headers=a)
+    sweep("POST", f"{foreign}/search", 404, json={"query": "x"}, headers=a)
+    sweep("POST", f"{foreign}/answer", 404, json={"question": "x"}, headers=a)
+    # pack:scrape:start
+    sweep("POST", f"{foreign}/pages", 404, json=page, headers=a)
+    # pack:scrape:end
+    # pack:rag:end
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/websearch", 404, json={"query": "x"}, headers=a)  # pack:websearch
     # pack:scrape:start
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape", 404, json=page, headers=a)

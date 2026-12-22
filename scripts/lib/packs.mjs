@@ -147,8 +147,9 @@ export const PACKS = [
     // the browser SDK's start and checks, the pack's files, and the names only its scrubbers and tracing use. Never the
     // error-reporting port that every app keeps (`ErrorReporter`, `NoopErrorReporter`, `reportError` in
     // lib/error-reporting.ts, `report_server_error`), nor the server's instrumentation, which a lint guard names.
+    // Nor the DOM's `webkitGetAsEntry`, which holds the letters by chance.
     identifiers:
-      /sentry|error_?reporting|\bIntegrationTestError\b|instrumentation-client|\bonRouterTransitionStart\b|\bonRequestError\b|\bsendTestError\b|\bTestErrorResult\b|\bprepareReport\b|\bsourceMapUploadProblems\b|\btag_transaction\b|\btransaction_tag_failed\b|traces_?sample_?rate|\bscrub_(?:event|transaction|breadcrumb)\b/i,
+      /(?<!GetA)sentry|error_?reporting|\bIntegrationTestError\b|instrumentation-client|\bonRouterTransitionStart\b|\bonRequestError\b|\bsendTestError\b|\bTestErrorResult\b|\bprepareReport\b|\bsourceMapUploadProblems\b|\btag_transaction\b|\btransaction_tag_failed\b|traces_?sample_?rate|\bscrub_(?:event|transaction|breadcrumb)\b/i,
   }),
   pack({
     name: "posthog",
@@ -283,9 +284,9 @@ export const PACKS = [
     aliases: ["uploads", "documents"],
     job: "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)",
     provider: "Any S3-compatible store",
-    keys: "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY",
+    keys: "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY, NEXT_PUBLIC_FILES_ORIGIN",
     // The files module (the store adapters, the extraction, the routes and the tools), its tables, and their tests,
-    // with the stub that answers as an S3 store and the documents the tests make.
+    // with the stub that answers as an S3 store and the documents the tests make; the page and its documents.
     owns: [
       "apps/api/app/modules/files/",
       "apps/api/tests/files_documents.py",
@@ -301,6 +302,9 @@ export const PACKS = [
       "apps/api/tests/integration/test_files_model_tools.py",
       "apps/api/tests/integration/test_files_rls.py",
       "supabase/migrations/20261222000200_files.sql",
+      "apps/web/src/features/files/",
+      "apps/web/src/app/files/",
+      "docs/features/files.md",
     ],
     python: ["pypdf"],
     edits: [
@@ -310,9 +314,35 @@ export const PACKS = [
       { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/sweep-files" } },
     ],
     // Its settings (never LOCKFILES or ENV_FILES: the word is everywhere), its module and classes, its integration
-    // key, its tables, its events and job, its routes, and the one library only it uses. Never "files" alone.
+    // key, its tables, its events and job, its routes and page, and the one library only it uses. Never "files" alone.
     identifiers:
-      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b/i,
+      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b|(?:features|app)\/files\b|\bFilesPanel\b|["'`]\/files(?=["'`?#])/i,
+  }),
+  pack({
+    name: "rag",
+    aliases: ["knowledge", "knowledge-base"],
+    job: "A knowledge base: documents in, passages and cited answers out",
+    provider: "PostgreSQL with pgvector, and the llm pack's models",
+    keys: "None of its own (the llm pack's)",
+    requires: ["llm", "files"],
+    // The module (with its tool for the assistant), its tables and their tests, with the helpers they share; the page
+    // /knowledge and the feature's page.
+    owns: [
+      "apps/api/app/modules/rag/",
+      "apps/api/tests/rag_helpers.py",
+      "apps/api/tests/unit/test_rag_*.py",
+      "apps/api/tests/integration/test_rag_*.py",
+      "supabase/migrations/20261222000400_rag.sql",
+      "apps/web/src/features/knowledge/",
+      "apps/web/src/app/knowledge/",
+      "docs/features/rag.md",
+    ],
+    // The reindexing job's schedule, as the files pack has its sweep's.
+    edits: [{ file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/reindex-knowledge" } }],
+    // Its settings, module and classes, tables, permissions, events, routes, page, client calls, job and tool, and
+    // its requirements. Never "knowledge" alone, which is prose.
+    identifiers:
+      /(?<![A-Za-z0-9_])RAG_|(?<![A-Za-z0-9_])rag_(?:documents|chunks|helpers|reservations|searches|max|answer)|modules[./]rag\b|\b(?:KnowledgeService|KnowledgeLimits|RagSettings|RagModule|build_rag)\b|\bKNOWLEDGE_(?:READ|ADD|DELETE)\b|\bknowledge:(?:read|add|delete)\b|\brag\.(?:document_added|passages_stored|cut|embed|file_ready)\b|\/(?:v1|\{org_id\})\/rag\b|\breindex-knowledge\b|\bsearch_knowledge\b|\bRAG-0\d\b|\b(?:list|get|create|delete|retry)KnowledgeDocument|\b(?:addKnowledgePage|searchKnowledge|askKnowledge|KnowledgePanel)\b|(?:features|app)\/knowledge\b|["'`]\/knowledge\b/i,
   }),
   pack({
     name: "mcp",
@@ -361,9 +391,9 @@ export const PACKS = [
     // Every case runs with WEBSEARCH_MODE set: a deployment must name each mode, and the API refuses one it lacks.
     edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["WEBSEARCH_MODE"] }],
     // The pack's own names, in any spelling, and its providers by name. Never "search" or "search the web" alone, which
-    // other features and the specification's prose use.
+    // other features and the specification's prose use. Nor PostgreSQL's `websearch_to_tsquery`, a word search.
     // "exa" but not the first half of a broken "exa mple", which tests of addresses write.
-    identifiers: /web[ _-]?search|tavily|\bbrave(?:search)?\b|\bexa(?:search)?\b(?![\s\\]t?mple)|\bMockSearch\b/i,
+    identifiers: /web[ _-]?search(?!_to_tsquery)|tavily|\bbrave(?:search)?\b|\bexa(?:search)?\b(?![\s\\]t?mple)|\bMockSearch\b/i,
   }),
   pack({
     name: "assistant",
@@ -421,6 +451,43 @@ export const PACKS = [
     // `notice_kinds`), nor the word alone: MCP, Stripe and browsers have notifications of their own.
     identifiers:
       /modules[./]notifications\b|features\/notifications\b|(?<![\w.-])\/notifications\b|\bapp\.notification(?:s|_preferences)\b|\btest_notifications|\bprune[-_]notifications\b|\bbuild_notifications\b|\bNotifications(?:Module|Panel)\b|\bNotification(?:Bell|Page|Service|Preferences?|Repository)\b|\b(?:list|unread)Notifications\b|\bmark(?:All)?Notifications?Read\b|\b(?:set)?[nN]otificationPreferences?\b|\bno-notifications\b|`notifications`/i,
+  }),
+  pack({
+    name: "outgoing-webhooks",
+    aliases: ["webhooks"],
+    job: "Signed events to your customers' servers",
+    provider: "None: the customer's server",
+    keys: "OUTGOING_WEBHOOKS_SIGNING_KEY",
+    // The module, the contract by which a module offers an event (app.kernel.public_events), the two tables, the
+    // page /webhooks, their tests and the guide.
+    owns: [
+      "apps/api/app/modules/outgoing_webhooks/",
+      "apps/api/app/kernel/public_events.py",
+      "apps/api/tests/unit/test_public_events.py",
+      "apps/api/tests/unit/outgoing_webhooks_signed_request.json",
+      "apps/api/tests/unit/test_outgoing_webhooks_composition.py",
+      "apps/api/tests/unit/test_outgoing_webhooks_domain.py",
+      "apps/api/tests/unit/test_outgoing_webhooks_guide.py",
+      "apps/api/tests/unit/test_outgoing_webhooks_sender.py",
+      "apps/api/tests/unit/test_outgoing_webhooks_settings.py",
+      "apps/api/tests/integration/test_outgoing_webhooks.py",
+      "apps/api/tests/integration/test_outgoing_webhooks_model_tools.py",
+      "apps/api/tests/integration/test_outgoing_webhooks_rls.py",
+      "supabase/migrations/20261222000600_outgoing_webhooks.sql",
+      "apps/web/src/features/outgoing-webhooks/",
+      "apps/web/src/app/webhooks/",
+      "docs/features/outgoing-webhooks.md",
+    ],
+    // Every case runs with the mode set (a deployment must name each one); the job that prunes deliveries is one of
+    // the root vercel.json's crons, which list the registered jobs.
+    edits: [
+      { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["OUTGOING_WEBHOOKS_MODE"] },
+      { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/prune-webhook-deliveries" } },
+    ],
+    // Never a bare "webhook": the incoming ones (Stripe's and Clerk's, app/kernel/webhooks.py) are the core's and
+    // Stripe's, and so is the Stripe CLI's `--webhook-endpoint` flag.
+    identifiers:
+      /outgoing[_ -]?webhook|webhook_?(?:endpoint|deliver(?:y|ies))|\/webhook-endpoints\b|webhook:manage|\bWEBHOOK_MANAGE\b|public_?events?\b|\bWebhooksPanel\b/i,
   }),
   pack({
     name: TEMPLATE,

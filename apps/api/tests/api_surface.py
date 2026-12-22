@@ -82,6 +82,32 @@ SURFACE += Counter(
     personal_routes=2,
 )
 # pack:scrape:end
+# pack:rag:start
+SURFACE += Counter(
+    operations=14,
+    secured=14,
+    declares_401=14,
+    pairs=103,
+    declares_422=14,
+    permissions=3,
+    served=14,
+    organization_routes=7,
+    personal_routes=7,
+)
+# pack:scrape:start
+# A knowledge base takes a page by its address.
+SURFACE += Counter(
+    operations=2,
+    secured=2,
+    declares_401=2,
+    pairs=17,
+    declares_422=2,
+    served=2,
+    organization_routes=1,
+    personal_routes=1,
+)
+# pack:scrape:end
+# pack:rag:end
 # pack:assistant:start
 SURFACE += Counter(
     operations=12,
@@ -95,3 +121,16 @@ SURFACE += Counter(
     personal_routes=6,
 )
 # pack:assistant:end
+# pack:outgoing-webhooks:start
+SURFACE += Counter(
+    operations=18,
+    secured=18,
+    declares_401=18,
+    pairs=129,
+    declares_422=17,
+    permissions=1,
+    served=18,
+    organization_routes=9,
+    personal_routes=9,
+)
+# pack:outgoing-webhooks:end

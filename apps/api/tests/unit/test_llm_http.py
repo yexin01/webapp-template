@@ -77,7 +77,7 @@ def events_of(*chunks: bytes, **options: Any) -> list[tuple[str, str]]:
 # How vLLM words an input and an output limit that do not fit together (``serving_engine.py`` of v0.12.0, read
 # 2026-12-22).
 _VLLM_OVERFLOW = (
-    "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 8192 tokens"
+    "'max_tokens' or 'max_completion_tokens' is too large: 4096. This model's maximum context length is 8192 tokens"
 )
 # Characters of two, three and four bytes, and an escaped surrogate pair.
 _TEXT = '{"text":"h\u00e9 \u6f22 \U0001f600 \\ud83d\\ude00"}'
@@ -869,6 +869,7 @@ def test_reading_a_long_line_that_arrives_in_pieces_grows_no_faster_than_the_lin
         "this model " + "model " * 10_000,
         "prompt contains " + "1" * 65536,
         "'max_tokens' or 'max_completion_tokens' is too large: " + "1" * 65536,
+        "this model's maximum context length is 1 tokens " + "(1 in the " * 6_000,
         " " * 65536,
     ],
     ids=[
@@ -879,6 +880,7 @@ def test_reading_a_long_line_that_arrives_in_pieces_grows_no_faster_than_the_lin
         "one word again",
         "a number",
         "a number again",
+        "brackets",
         "only spaces",
     ],
 )

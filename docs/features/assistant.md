@@ -112,7 +112,7 @@ def ask(conversations: ConversationService, runs: RunService, ctx: TenantContext
     conversation = conversations.create(ctx)
     run = runs.prepare(ctx, conversation.id, uuid4(), question)  # raises what refuses it
     answer, failed = None, None
-    for event in runs.events(run, threading.Event()):  # read to the end: that gives the run's place back
+    for event in runs.events(run, threading.Event()):  # to the end: the run's place is free from the last event on
         if isinstance(event, RunCompleted):
             answer = event.message.text
         elif isinstance(event, RunFailed):
@@ -160,11 +160,11 @@ The web part, under `apps/web/src/`:
 2. The run is on a thread of its own, which feeds a queue that the response reads, so a slow model holds no request thread and no database transaction.
 3. Each step sends the model the instructions and the newest turns that fit in about 100,000 characters (tool results cut to 2,000 characters in storage), with the tools this user is offered. The model answers in words, or asks for tools.
 4. Each call goes through one gate (`service/calls.py`): the tool is offered to this user, the arguments validate, the permission still holds, and an address it opens was shown before. The tool runs the module's own use case with the user's context. Its result is cut at 20,000 characters and, when someone else wrote it (`untrusted`), handed to the model between marks with a boundary chosen for the run.
-5. The run ends in one of: an answer, a failure with its code, `cancelled` for a caller who left, or nothing when the server died, which a later read shows as `interrupted`. What was said is written before the last event. Each call of the model gets only the time the run has left, and one cut off by it ends the run `time_up`; a last step that writes nothing ends it `empty_answer`.
+5. The run ends in one of: an answer, a failure with its code, `cancelled` for a caller who left, or nothing when the server died, which a later read shows as `interrupted`. What was said is written, and the run's place given back, before the last event. Each call of the model gets only the time the run has left, and one cut off by it ends the run `time_up`; a last step that writes nothing ends it `empty_answer`.
 
-The page reads the stream through `next`'s rewrite (and Vercel's), renders text as React text through its own Markdown subset (paragraphs, lists, code, bold, links), shows pieces at most every 50 ms, and follows an answer only while the reader is at its end. To a screen reader it says that an answer is coming, and reads the answer once it is complete. An answer it does not stream itself (another tab, the page opened again) is read every 2 seconds until it has ended.
+The page reads the stream through `next`'s rewrite (and Vercel's), renders text as React text through its own Markdown subset (paragraphs, lists, code, bold, links), shows pieces at most every 50 ms, and follows an answer only while the reader is at its end. To a screen reader it says that an answer is coming, and reads the answer once it is complete. An answer it does not stream itself (another tab, the page opened again) is read every 2 seconds until it has ended; if the API removes it meanwhile, it leaves the page with its question.
 
-What the page knows of a message it sent is in `features/assistant/sent.ts`. Until the API says it has it, or a read of the conversation shows it, the message is unconfirmed, and sending the same words again uses the same `id`. Its words leave the box only for the API: when the API has not got them, or the page cannot find out, they go back into the box, before whatever was typed since.
+What the page knows of a message it sent is in `features/assistant/sent.ts`. Until the API says it has it, or a read of the conversation shows it, the message is unconfirmed, and sending the same words again uses the same `id`. When a send fails and the API has not got its words, or the page cannot find out, they go back into the box, before whatever was typed since. A Stop once the request has left keeps them on the thread, unconfirmed, whether or not they arrived. Leaving the conversation or the page drops what the API has not got, as it drops what is in the box.
 
 ### Which addresses a tool may open
 
@@ -199,13 +199,14 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | A very long conversation, or a model that writes very much | Reading them for addresses has a bound: see [above](#which-addresses-a-tool-may-open) | history: `test_only_the_newest_addresses_of_a_conversation_are_read`, `test_only_the_newest_messages_of_the_user_are_read_for_addresses`; addresses: `test_past_the_words_it_reads_the_model_has_written_too_much` |
 | The server dies during a run | Shown `interrupted`; blocks nothing | `test_a_run_whose_server_died_is_shown_interrupted_and_blocks_nothing` |
 | A caller who goes away; the page left | The run stops, what was said is kept | `test_a_client_that_disconnects_stops_the_run`; panel: "stops when the page is left" |
-| A stop before the first word | Cancelled; the page asks what was kept | panel: "stops before the first word"; stream: `test_a_run_stopped_before_it_said_anything_ends_with_a_failure` |
+| A stop before the first word | Cancelled; the page asks what was kept. A message that never reached the API stays on the thread, unconfirmed | panel: "stops before the first word"; stream: `test_a_run_stopped_before_it_said_anything_ends_with_a_failure` |
 | A stop while the conversation is being made, or while a refused message is looked up | The words go back into the box, and the composer is free | panel: "leaves the composer free", "stops asking when a Stop comes while a refused message is looked up" |
 | The page opened again during a run | It shows what is stored and asks again until the run has ended | panel: "is waited for" |
+| The API removes the answer another page waits for (refused before the model's first answer) | The answer and its question leave the thread, and Send works again. What that page sent itself stays | panel: "leaves the thread with its question"; `answer-state.test.ts` |
 | A stream cut without `completed` or `failed`, or silent too long | An interrupted answer | client: "are an interrupted answer when the connection drops", "after a silence longer than the pings allow"; panel: "shows an answer whose stream ends with nothing" |
 | A failure, then Try again | The same words with a new ID; an unconfirmed send keeps its ID | panel: "is asked again with a new ID", "is sent again with the same ID" |
 | The same words sent again after a stop or a lost connection | The same ID while the API may not have the first; a new one once a read shows it. If the API has the first after all, the words come back into the box and the message stays where it was | panel: "is sent anew once a read has shown", "gives the words back when the API says it has them already"; `sent.test.ts` |
-| A message that the API has not got, or the page cannot find out, however it was sent (typed, or Try again) | Its words go back into the box, before what was typed since | panel: "keeps the words of a message asked again", "keeps both when something was typed" |
+| A send that fails, when the API has not got the message or the page cannot find out, however it was sent (typed, or Try again) | Its words go back into the box, before what was typed since, and only once | panel: "keeps the words of a message asked again", "keeps both when something was typed", "gives its words back once" |
 | The conversation left while the API is asked about a message | Nothing is sent | panel: "is not sent once the conversation has been left" |
 | A `401` before the stream | Sent once more with a new token, for the same session only | client: "sends the message once more with a new token after a 401" |
 | An event type this build does not know | Ignored | client: "skip a type this build does not know" |
@@ -217,8 +218,8 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | A tool that fails, or loses the permission mid-run | The model is told, without anything internal; a removed member's run ends | gate: `test_an_unexpected_failure_says_nothing_about_itself_to_the_model_or_the_log`; `test_a_member_removed_during_a_run_gets_no_more_of_the_organizations_data` |
 | A conversation deleted during a run, or elsewhere | The run ends and asks no model; the page says so, in a region that was there before, and keeps the words for a new one | `test_a_conversation_deleted_during_a_run_ends_it`; panel: "in a conversation deleted elsewhere", "in a region that was there before", "of a message asked again has been deleted" |
 | An untitled conversation | Listed as "Untitled conversation", and its name read again after a message | panel: "the name of a conversation" |
-| A control that goes with what it did (Try again, Show earlier messages) | The keyboard goes to the message box, or to the first earlier message that came; never to the page | panel: "where the keyboard is after a control has gone" |
-| What a screen reader is told | "The assistant is answering." once, then the answer once | panel: "says that an answer is coming" |
+| A control that goes with what it did (Try again, Show earlier messages) | The keyboard goes to the message box, or to the first earlier message that came: a press by keyboard brings it into view, a press of a mouse does not move the view. While the box is off (no model): to that message, to Show earlier messages, or to the conversation; never to the page | panel: "where the keyboard is after a control has gone", "when the box is off", "without scrolling to it", "brings that message into view" |
+| What a screen reader is told | "The assistant is answering." once, then the answer once. Of an answer written elsewhere: once that it is being written, then the answer | panel: "says that an answer is coming", "says that an answer written elsewhere" |
 | A long line of code | Wraps: nothing scrolls sideways | panel: "wraps, so that it never scrolls sideways" |
 | Messages and results in logs | Never | `test_no_log_line_holds_what_was_asked_answered_or_passed_to_a_tool` |
 

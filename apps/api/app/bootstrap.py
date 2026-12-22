@@ -61,6 +61,7 @@ from app.kernel.jobs import TIME_BUDGET_SECONDS, Job, JobRegistry
 from app.kernel.model_tools import ModelTool, validate_model_tools  # pack:assistant
 from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
+from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
 from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
@@ -73,8 +74,15 @@ from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
 from app.modules.mcp.service import ServerInfo  # pack:mcp
 from app.modules.notifications.module import NotificationsModule, build_notifications  # pack:notifications
 from app.modules.projects.module import ProjectsModule, build_projects
+from app.modules.rag.module import RagModule, build_rag  # pack:rag
 from app.modules.scrape.module import ScrapeModule, build_scrape  # pack:scrape
 from app.modules.websearch.module import WebSearchModule, build_websearch  # pack:websearch
+
+# pack:outgoing-webhooks:start
+# isort: off
+from app.modules.outgoing_webhooks.module import OutgoingWebhooksModule, build_outgoing_webhooks
+# isort: on
+# pack:outgoing-webhooks:end
 
 # new:module:imports (pnpm new:module adds imports above this line)
 from app.settings import Settings, load_settings, reserved_request_threads
@@ -97,9 +105,11 @@ class Container:
     files: FilesModule  # pack:files
     projects: ProjectsModule
     llm: LLMModule  # pack:llm
+    rag: RagModule  # pack:rag
     websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
     # new:module:fields
+    outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
     closers: list[Callable[[], None]] = field(default_factory=list)
 
     def module_contributions(self) -> list[Contribution]:
@@ -275,6 +285,13 @@ class _Built:
         self._modules.append(module)
         return module
 
+    # pack:outgoing-webhooks:start
+    def public_events(self) -> list[PublicEvent[Any]]:
+        """The events that the modules built so far offer, in the order they were built (HOOK-02)."""
+        return _public_events(c for module in self._modules if (c := getattr(module, "contribution", None)))
+
+    # pack:outgoing-webhooks:end
+
     def close(self) -> None:
         closing = _Closing("startup_close_failed")
         if self.container is not None:
@@ -388,6 +405,27 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         )
     )
     # pack:llm:end
+    # pack:rag:start
+    rag = built.add(
+        build_rag(
+            kernel,
+            identity.auth,
+            settings,
+            settings,
+            files=files.service,
+            embeddings=llm.embeddings,
+            model=llm.language_model,
+            scrape=scrape.service,  # pack:scrape
+        )
+    )
+    # pack:rag:end
+    # pack:outgoing-webhooks:start
+    # After every module that offers an event, since it sends each one to the endpoints that subscribe (HOOK-02).
+    offered = built.public_events()
+    outgoing_webhooks = built.add(
+        build_outgoing_webhooks(settings, settings, kernel, identity.auth, offered, overrides)
+    )
+    # pack:outgoing-webhooks:end
     container = Container(
         settings=settings,
         kernel=kernel,
@@ -398,12 +436,18 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         files=files,  # pack:files
         projects=projects,
         llm=llm,  # pack:llm
+        rag=rag,  # pack:rag
         websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
         # new:module:container
+        outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
         closers=closers,
     )
     built.container = container  # from here on, the container closes what composition opened
+    # pack:outgoing-webhooks:start
+    if len(_public_events(container.contributions())) != len(offered):
+        raise ValueError("a module built after outgoing_webhooks offers public events: build it before")
+    # pack:outgoing-webhooks:end
     # Built now, so a duplicate probe fails at startup, and so does a field that holds no module: the probes come from
     # every module's contribution.
     container.diagnostics  # noqa: B018
@@ -431,6 +475,12 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     return container
 
 
+# pack:outgoing-webhooks:start
+def _public_events(contributions: Iterable[Contribution]) -> list[PublicEvent[Any]]:
+    return [event for contribution in contributions for event in contribution.public_events]
+
+
+# pack:outgoing-webhooks:end
 def registered_permissions() -> frozenset[Permission]:
     """Every permission a module registers: each ``Permission`` that a module's ``domain.py`` defines (TEN-02).
 

@@ -32,6 +32,7 @@ from app.modules.llm.api import (
     ToolSpec,
     Usage,
 )
+from app.modules.llm.domain import EMBEDDING_DIMENSIONS
 from app.modules.llm.service import generation
 from tests.llm_fakes import ScriptedChatModel, call, calls, says
 
@@ -176,6 +177,26 @@ class TestTheMockModel:
         assert first.stop_reason is StopReason.END
         assert first.usage.total_tokens > 0
 
+    def test_it_cites_where_the_system_prompt_shows_a_citation(self) -> None:
+        cited = replace(asking("hello there"), system="Answer from the passages and cite each as [1], [2].")
+        assert MockChatModel().complete(cited).text.endswith("You wrote: hello there [1]")
+        for system in (None, "Answer briefly.", "See note [2]."):  # only the example of one asks for it
+            assert MockChatModel().complete(replace(cited, system=system)).text.endswith("You wrote: hello there")
+
+    def test_of_a_long_text_it_repeats_the_last_paragraph(self) -> None:
+        asked = "A passage about rivers. " * 40 + "\r\n\r\nWhat do otters eat?\n\n"
+        assert MockChatModel().complete(asking(asked)).text.endswith("You wrote: What do otters eat?")
+
+    def test_a_last_paragraph_that_is_long_itself_is_cut(self) -> None:
+        paragraph = "otters " * 60
+        text = MockChatModel().complete(asking(f"A note first.\n \n{paragraph}")).text
+        assert text.endswith(f"You wrote: {paragraph[:300]}…")
+
+    def test_a_text_that_is_not_long_or_has_one_paragraph_is_repeated_from_its_start(self) -> None:
+        short = "Read this.\n\nThen say that."
+        assert MockChatModel().complete(asking(short)).text.endswith(f"You wrote: {short}")
+        assert MockChatModel().complete(asking("x" * 400)).text.endswith(f"You wrote: {'x' * 300}…")
+
     def test_its_stream_is_its_answer_in_pieces(self) -> None:
         request = asking("a question long enough to be cut into several pieces")
         *pieces, last = MockChatModel().stream(request)
@@ -235,12 +256,17 @@ class TestEmbeddings:
 
     def test_every_vector_has_the_length_and_the_dimensions_promised(self) -> None:
         for vector in self.embedded("some words", " ", "!!!", "日本語のテキスト"):
-            assert len(vector) == 1024  # LLM-14: the model's 256, filled with zeros
+            assert len(vector) == EMBEDDING_DIMENSIONS  # LLM-14: the model's 256, filled with zeros
             assert math.isclose(sum(value * value for value in vector), 1.0)
+
+    def test_the_mocks_vectors_fit_the_space_as_it_comes(self) -> None:
+        """A space smaller than its vectors would refuse it."""
+        assert MockEmbeddingModel().dimensions == EMBEDDING_DIMENSIONS
 
     def test_the_space_is_named_by_provider_and_model(self) -> None:
         service = EmbeddingService(MockEmbeddingModel(64))
-        assert (service.available, service.model, service.dimensions) == (True, "mock/mock-embedding", 1024)
+        assert (service.available, service.model) == (True, "mock/mock-embedding")
+        assert service.dimensions == EMBEDDING_DIMENSIONS
 
     def test_no_texts_are_no_call(self) -> None:
         class Refusing(MockEmbeddingModel):

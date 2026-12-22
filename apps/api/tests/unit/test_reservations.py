@@ -35,6 +35,11 @@ DEFAULT_RESERVATIONS = {
     "LLM_MAX_CONCURRENT_CHECKS": 4,  # pack:llm
     "WEBSEARCH_MAX_CONCURRENT_SEARCHES": 0,  # pack:websearch
     "SCRAPE_MAX_CONCURRENT_PAGES": 0,  # pack:scrape
+    # pack:rag:start
+    "RAG_MAX_CONCURRENT_SEARCHES": 0,
+    "RAG_MAX_CONCURRENT_ANSWERS": 0,
+    "RAG_MAX_CONCURRENT_PAGES": 0,  # pack:scrape
+    # pack:rag:end
     "ASSISTANT_MAX_CONCURRENT_RUNS": 0,  # pack:assistant
     "LLM_MAX_CONCURRENT_CALLS": 0,  # pack:llm
 }

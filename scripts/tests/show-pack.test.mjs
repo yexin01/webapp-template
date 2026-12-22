@@ -389,6 +389,17 @@ test("what the removal of a pack deletes and rewrites is what pack:show lists, f
       sorted(requirements(read(PYTHON_MANIFEST)).filter((requirement) => !kept.has(requirement))),
       `${name}: the Python dependencies`,
     );
+    // So are npm dependencies, from the package.json of their app.
+    const dependenciesOf = (rel, text) => ["dependencies", "devDependencies"].flatMap((section) => Object.keys(JSON.parse(text)[section] ?? {}).map((dependency) => `${rel} ${section} ${dependency}`));
+    const lost = rewritten.filter((rel) => path.basename(rel) === "package.json").flatMap((rel) => {
+      const left = new Set(dependenciesOf(rel, writes.get(rel)));
+      return dependenciesOf(rel, read(rel)).filter((dependency) => !left.has(dependency));
+    });
+    assert.deepEqual(
+      sorted(infos.flatMap((info) => info.npm.map((dependency) => `${dependency.file} ${dependency.section} ${dependency.name}`))),
+      sorted(lost),
+      `${name}: the npm dependencies`,
+    );
     for (const rel of rewritten.filter((each) => syntaxFor(each) !== null)) {
       const removed = linePacks(read(rel), rel).flatMap((set, i) => (gone.some((each) => set.has(each)) ? [i + 1] : []));
       const listed = linesOfRegions(infos.flatMap((info) => info.regions.filter((region) => region.file === rel)));

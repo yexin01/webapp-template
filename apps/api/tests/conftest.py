@@ -82,6 +82,8 @@ _ENV_PREFIXES = (
     "FILES_",  # pack:files
     "MCP_",  # pack:mcp
     "SCRAPE_",  # pack:scrape
+    "RAG_",  # pack:rag
+    "OUTGOING_WEBHOOKS_",  # pack:outgoing-webhooks
 )
 
 
@@ -697,6 +699,7 @@ def make_settings(**overrides: Any) -> Settings:
         "email_mode": "mock",  # pack:resend
         "files_mode": "mock",  # pack:files
         "files_local_dir": str(TEST_FILES_DIR),  # pack:files
+        "outgoing_webhooks_mode": "mock",  # pack:outgoing-webhooks
         "analytics_mode": "disabled",  # pack:posthog
         "error_reporting_mode": "disabled",  # pack:sentry
     }

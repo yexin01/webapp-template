@@ -13,7 +13,9 @@ export const PACKS: readonly string[] = [
   "files", // pack:files
   "websearch", // pack:websearch
   "scrape", // pack:scrape
+  "rag", // pack:rag
   "mcp", // pack:mcp
   "assistant", // pack:assistant
   "notifications", // pack:notifications
+  "outgoing-webhooks", // pack:outgoing-webhooks
 ];

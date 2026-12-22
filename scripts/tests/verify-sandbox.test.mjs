@@ -51,6 +51,7 @@ test("the configuration is read from names and modes, with the API's local defau
     clerk: "not set",
     billing: "mock", // pack:stripe
     email: "mock", // pack:resend
+    outgoingWebhooks: "mock", // pack:outgoing-webhooks
     llm: "mock", // pack:llm
     files: "mock", // pack:files
     websearch: "mock", // pack:websearch
@@ -101,6 +102,7 @@ test("the setup check runs once anything is in sandbox mode: Clerk keys, or a sa
     "FILES_MODE", // pack:files
     "WEBSEARCH_MODE", // pack:websearch
     "SCRAPE_MODE", // pack:scrape
+    "OUTGOING_WEBHOOKS_MODE", // pack:outgoing-webhooks
     "ANALYTICS_MODE", // pack:posthog
     "ERROR_REPORTING_MODE", // pack:sentry
   ];

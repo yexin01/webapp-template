@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { hasCode } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
@@ -62,6 +62,12 @@ export function useThread(
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [earlierError, setEarlierError] = useState<unknown>(null);
 
+  // The messages as they are now, for a callback that an earlier render made.
+  const now = useRef<Message[]>([]);
+  useLayoutEffect(() => {
+    now.current = state?.messages ?? [];
+  }, [state]);
+
   const change = (next: (messages: Message[]) => Message[]) =>
     setState((current) => (current ? { ...current, messages: next(current.messages) } : current));
 
@@ -69,7 +75,7 @@ export function useThread(
   async function refresh(id: string, signal?: AbortSignal) {
     const page = await api.listMessages(orgId, id, null, signal && { signal });
     onShown(page.items.map((message) => message.id));
-    change((messages) => merge(messages, page.items));
+    change((messages) => merge(messages, page.items, page.next_cursor === null));
     return page.items;
   }
 
@@ -128,11 +134,15 @@ export function useThread(
     },
     /** Takes a message and its awaited answer off the page: the API did not keep them. */
     discard(id: string) {
+      now.current = discarded(now.current, id);
       change((messages) => discarded(messages, id));
     },
+    /** The messages the API may not have: only this page holds their words. */
+    unconfirmed: () => now.current.filter((message) => message.unconfirmed),
     /** Asks the API a little later what it kept, which a stop or a lost connection does not say. */
     recheck: () => setRechecks(RECHECKS),
     clear() {
+      now.current = [];
       setState(EMPTY);
       setRechecks(0);
       setPollError(null);

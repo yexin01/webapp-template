@@ -13,7 +13,7 @@ import styles from "./assistant.module.css";
 import { Composer, MAX_MESSAGE } from "./composer";
 import { plainText } from "./markdown";
 import { answered, idFor, NOTHING_SENT, returned, sentReducer, type Sent, type SentEvent } from "./sent";
-import { Thread } from "./thread";
+import { BEING_WRITTEN, Thread } from "./thread";
 import { useThread } from "./use-thread";
 
 /** How long pieces of text are collected before they are shown: an answer of thousands of pieces stays smooth. */
@@ -69,6 +69,7 @@ export function Chat({
   const mounted = useRef(true);
   const chat = useRef<HTMLDivElement>(null);
   const loadFailure = useRef<HTMLDivElement>(null);
+  const showEarlier = useRef<HTMLButtonElement>(null);
   // Set by Try again of a conversation that did not load: the button goes, and the box takes nothing yet.
   const reloading = useRef(false);
 
@@ -114,7 +115,7 @@ export function Chat({
 
   function gone(id: string, next: string) {
     // What only this page still held of the conversation goes back into the box.
-    for (const message of thread.messages ?? []) if (message.unconfirmed) giveBack(textOf(message));
+    for (const message of thread.unconfirmed()) giveBack(textOf(message));
     setConversationId(null);
     thread.clear();
     setNotice(`This conversation was deleted. ${next}`);
@@ -336,16 +337,18 @@ export function Chat({
           sent={sent}
           earlier={thread.earlier !== null}
           loadingEarlier={thread.loadingEarlier}
+          earlierRef={showEarlier}
           onEarlier={() => void thread.loadEarlier()}
           onRetry={retryable}
         />
       )}
-      {/* Each Try again goes with its error: the box takes the focus it has. */}
+      {/* Each Try again goes with its error: the focus it has moves on first. */}
       {thread.pollError ? (
         <ErrorState
           error={thread.pollError}
           onRetry={() => {
-            input.current?.focus();
+            // Without a model the box is off: the conversation, where the answer comes, takes the focus.
+            (usable ? input.current : chat.current?.querySelector<HTMLElement>("[role=region]"))?.focus();
             thread.retryPoll();
           }}
         />
@@ -353,9 +356,18 @@ export function Chat({
       {thread.earlierError ? (
         <ErrorState
           error={thread.earlierError}
-          onRetry={() => {
-            input.current?.focus();
-            void thread.loadEarlier();
+          onRetry={(event?: { detail: number }) => {
+            if (usable) {
+              input.current?.focus();
+              void thread.loadEarlier();
+              return;
+            }
+            // Show earlier messages itself then: it gives the focus to what comes, or takes it back. It is pressed
+            // as Try again was, by a mouse or not (`detail`).
+            showEarlier.current?.focus();
+            showEarlier.current?.dispatchEvent(
+              new MouseEvent("click", { bubbles: true, detail: event?.detail }),
+            );
           }}
         />
       ) : null}
@@ -364,9 +376,10 @@ export function Chat({
       <div className={notice ? "notice" : "visually-hidden"} role="status">
         {notice}
       </div>
-      {/* Said once, when an answer is complete: the text arriving letter by letter is not read out. */}
+      {/* That an answer is coming or being written, and the answer once it is complete: the text that arrives
+          is not read out. */}
       <p className="visually-hidden" role="status" aria-label="Latest answer">
-        {announcement}
+        {running && !streaming ? BEING_WRITTEN : announcement}
       </p>
       <Composer
         value={draft}

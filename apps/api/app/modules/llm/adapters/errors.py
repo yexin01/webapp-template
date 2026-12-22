@@ -62,6 +62,18 @@ _TOO_LONG_PATTERN = re.compile(
     r"|'max_tokens' or 'max_completion_tokens' is too large: \d+\. this model's maximum context length is",
     re.S,
 )
+# The sentences that name both the output limit that was asked for and the model's context length, as they start. Where
+# the first is at least the second, no text would be short enough: the setup is wrong, not the user's text.
+_ASKED_AND_CONTEXT = (
+    re.compile(  # vLLM's, as above
+        r"'max_tokens' or 'max_completion_tokens' is too large: (?P<asked>\d{1,12})\."
+        r" this model's maximum context length is (?P<context>\d{1,12})(?!\d)"
+    ),
+    re.compile(  # the older one of OpenAI's format: "(A in the messages, B in the completion)"
+        r"this model's maximum context length is (?P<context>\d{1,12}) tokens\b"
+        r"[^()]{0,120}\([^()]{0,120}?\b(?P<asked>\d{1,12}) in the completion\)"
+    ),
+)
 _FILTER_CODES = frozenset(
     {"content_filter", "content_policy_violation", "bio_policy", "misalignment_policy_violation"}
     | {"image_content_policy_violation"}
@@ -109,7 +121,7 @@ _SAYS_OF_THE_MODEL = r"(?:this|the) (?:model|endpoint|server)\b[^.]{0,80}?(?:doe
 _OUT_OF_RANGE = re.compile(
     r"less than or equal|greater than or equal|must be between|out of range|too (?:large|high|small|low)"
     r"|at (?:most|least) \d|(?:above|below) the (?:maximum|minimum)"
-    r"|(?:greater|less|higher|lower|more) than -?\d|must be (?:in|within) [\[(]"
+    r"|(?:greater|less|higher|lower|more) than -?\d|must be (?:in|within) [\[(]\s*-?\d"  # a list of values is no range
 )
 
 
@@ -204,6 +216,8 @@ def verdict_of(error: ProviderError) -> Verdict:
         return Verdict.UNAVAILABLE
     if status == 402 or error.code in _QUOTA_CODES or error.kind in _QUOTA_CODES:
         return Verdict.QUOTA
+    if refusal and _leaves_no_room(said):  # before the codes, which say "too long" of this too
+        return Verdict.REJECTED
     if (
         status == 413
         or error.code in _TOO_LONG_CODES
@@ -220,6 +234,12 @@ def verdict_of(error: ProviderError) -> Verdict:
     if status is not None and status != 408 and 300 <= status < 500:
         return Verdict.REJECTED  # a redirect too: it is never followed
     return Verdict.UNAVAILABLE
+
+
+def _leaves_no_room(said: str) -> bool:
+    """Whether a message says that the output limit alone takes the model's whole context."""
+    named = (sentence.match(said) for sentence in _ASKED_AND_CONTEXT)
+    return any(found is not None and int(found["asked"]) >= int(found["context"]) for found in named)
 
 
 def refused_part(error: ProviderError, carried: frozenset[str]) -> str | None:

@@ -41,6 +41,8 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S13 | Optional: create a Resend account, verify your sending domain, and create an API key | `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_MODE=sandbox` | [Resend](#resend) | <!-- pack:resend -->
 | S14 | Optional: create a search provider key (Tavily, Brave or Exa) with a spending limit | `WEBSEARCH_API_KEY`, `WEBSEARCH_PROVIDER`, `WEBSEARCH_MODE=sandbox` | [Web search](#web-search) | <!-- pack:websearch -->
 | S15 | Optional: to read real web pages, set `SCRAPE_MODE=sandbox` (no account); for pages drawn by JavaScript, create a Firecrawl key with a spending limit | `SCRAPE_MODE`, `SCRAPE_PROVIDER`, `SCRAPE_API_KEY` | [Reading web pages](#reading-web-pages) | <!-- pack:scrape -->
+| S16 | Optional: create a private bucket of an S3-compatible store, a key for it, and a CORS rule for your web app's origin | `FILES_S3_*`, `NEXT_PUBLIC_FILES_ORIGIN`, `FILES_MODE=sandbox` | [File store](#file-store) | <!-- pack:files -->
+| S17 | Optional: to send webhooks for real, set `OUTGOING_WEBHOOKS_MODE=sandbox` and a signing key | `OUTGOING_WEBHOOKS_MODE`, `OUTGOING_WEBHOOKS_SIGNING_KEY` | [Sending webhooks](#sending-webhooks) | <!-- pack:outgoing-webhooks -->
 
 ### Needed to deploy
 
@@ -64,6 +66,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D16 | Put your Clerk user ID in `DIAGNOSTICS_OPERATOR_IDS` | [Verify the first preview](deployment.md#verify-the-first-preview) |
 | D17 | Make the adopter decisions (contacts, data policy, backups, performance targets) | [Before you launch](deployment.md#before-you-launch) |
 | D18 | Verify the production sending domain in Resend and create a production key, or set `EMAIL_MODE=disabled` | [Resend production](deployment.md#resend-production) | <!-- pack:resend -->
+| D19 | If the app sends webhooks, set the production signing key and mode, and run `drain-outbox` often enough for retries; else set `OUTGOING_WEBHOOKS_MODE=disabled` | [Webhooks production](deployment.md#webhooks-production) | <!-- pack:outgoing-webhooks -->
 
 ### Authorizations only the owner can give
 
@@ -355,6 +358,26 @@ Language models for the app's features, optional ([features/llm.md](features/llm
 Optional. With `LLM_MODE=mock`, the default, it needs no account: run the app, sign in and open `/assistant` ("What time is it?" shows a call of a tool). With a provider (S11), each message goes to it with the conversation and what the tools return ([features/assistant.md](features/assistant.md)).
 
 <!-- pack:assistant:end -->
+<!-- pack:files:start -->
+### File store
+
+Optional: without it, `FILES_MODE=mock` keeps files in a folder on this machine.
+
+1. **[YOU S16]** Create a private bucket, a key that can put, get, delete and list it, and, where the store has the setting, a CORS rule that lets your web app's origin `PUT` to it: the steps for AWS, Cloudflare R2 and Supabase Storage (MinIO for local tries only) are in [features/files.md](features/files.md#set-up-a-store). Then set in `.env` (`FILES_S3_REGION`: `auto` for R2, else the bucket's region on AWS or the project's on Supabase):
+
+   ```
+   FILES_MODE=sandbox
+   FILES_S3_ENDPOINT=https://...
+   FILES_S3_REGION=auto
+   FILES_S3_BUCKET=...
+   FILES_S3_ACCESS_KEY_ID=...
+   FILES_S3_SECRET_ACCESS_KEY=...
+   NEXT_PUBLIC_FILES_ORIGIN=https://...
+   ```
+
+2. Check: **(A3)** `pnpm check:setup` writes, copies, reads and deletes one small object in the bucket, and follows a download address of it. Then upload a file on `/files` and download it: the browser must save it, not open it.
+
+<!-- pack:files:end -->
 <!-- pack:resend:start -->
 ### Resend
 
@@ -373,6 +396,17 @@ Transactional email, optional. The template sends no product email of its own: t
 3. Check: `pnpm check:setup` reads the domain and sends nothing; the Resend row is Passed when the domain is verified for sending. **(A3)** `pnpm check:setup --send-test-events` also sends one email to `delivered@resend.dev`, which reaches no person, and so does the Resend check on `/integrations`. The reference it shows is Resend's ID of the email, which is listed under **Emails** in the Resend dashboard.
 
 <!-- pack:resend:end -->
+<!-- pack:rag:start -->
+### The knowledge base
+
+Optional. With `LLM_MODE=mock`, the default, `/knowledge` adds, searches and answers with models that run inside the API and need no key ([features/rag.md](features/rag.md)).
+
+1. It needs PostgreSQL with `vector` 0.8 or later. The migrations install it where they may: the local database and Supabase have it. On plain PostgreSQL, a superuser runs `CREATE EXTENSION vector` once, before the migrations.
+2. For real search, set up an embedding model, and for real answers a language model, as [the guide](features/rag.md#settings) lists them. Every document's text and every question then go to that provider.
+3. A document is processed after the request that adds it, and a step that fails is tried again by the job `drain-outbox`, once a day as shipped. Schedule it more often if your plan allows ([operations.md](operations.md#scheduled-jobs)).
+4. Check: open `/knowledge`, add a text, wait until it says Ready, and search for a word of it.
+
+<!-- pack:rag:end -->
 <!-- pack:websearch:start -->
 ### Web search
 
@@ -391,6 +425,15 @@ Optional. In `mock` mode, the default, `/scrape` serves made-up pages and reques
 2. Check: open `/scrape` and read a page. With Firecrawl, `pnpm check:setup` also asks for the account's credits, which costs nothing.
 
 <!-- pack:scrape:end -->
+<!-- pack:outgoing-webhooks:start -->
+### Sending webhooks
+
+Optional. In `mock` mode, the default, `/webhooks` records each delivery and sends nothing ([features/outgoing-webhooks.md](features/outgoing-webhooks.md)).
+
+1. **[YOU S17]** To send for real, set `OUTGOING_WEBHOOKS_MODE=sandbox` and `OUTGOING_WEBHOOKS_SIGNING_KEY` (`openssl rand -hex 32`) in `.env`. The address you register must be public: a server on your own machine is refused.
+2. Check: open `/webhooks`, add the address, choose **Send test**, and see the delivery under **Deliveries**. A failed one is tried again by `cd apps/api && uv run python -m app.cli job drain-outbox` once it is due.
+
+<!-- pack:outgoing-webhooks:end -->
 ### You are done with Part 2 when
 
 **(A3)** this command

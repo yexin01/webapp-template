@@ -494,6 +494,86 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           : client.DELETE("/api/v1/files/{file_id}", { params: { path: { file_id: id } } }),
       ),
     // pack:files:end
+    // pack:rag:start
+    /** The documents of a knowledge base, newest first. The page also says what the caller may do there (`can`). */
+    listKnowledgeDocuments: (orgId: string | null, cursor?: string | null, readOptions?: ReadOptions) => {
+      const query = { limit: 20, cursor: cursor || undefined };
+      return send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/rag/documents", {
+              params: { ...org(orgId), query },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/rag/documents", { params: { query }, ...readInit(readOptions) }),
+      );
+    },
+    getKnowledgeDocument: (orgId: string | null, id: string, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/rag/documents/{document_id}", {
+              params: { path: { org_id: orgId, document_id: id } },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/rag/documents/{document_id}", {
+              params: { path: { document_id: id } },
+              ...readInit(readOptions),
+            }),
+      ),
+    /** Adds a file or a text; `idempotencyKey` is the submission's, as for any create (API-05). */
+    createKnowledgeDocument: (
+      orgId: string | null,
+      body: Schemas["NewDocumentRequest"],
+      idempotencyKey: string,
+    ) => {
+      const header = { "Idempotency-Key": idempotencyKey };
+      return send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/rag/documents", { params: { ...org(orgId), header }, body })
+          : client.POST("/api/v1/rag/documents", { params: { header }, body }),
+      );
+    },
+    deleteKnowledgeDocument: (orgId: string | null, id: string): Promise<void> =>
+      send(
+        orgId
+          ? client.DELETE("/api/v1/orgs/{org_id}/rag/documents/{document_id}", {
+              params: { path: { org_id: orgId, document_id: id } },
+            })
+          : client.DELETE("/api/v1/rag/documents/{document_id}", { params: { path: { document_id: id } } }),
+      ),
+    retryKnowledgeDocument: (orgId: string | null, id: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/rag/documents/{document_id}/retry", {
+              params: { path: { org_id: orgId, document_id: id } },
+            })
+          : client.POST("/api/v1/rag/documents/{document_id}/retry", {
+              params: { path: { document_id: id } },
+            }),
+      ),
+    // pack:scrape:start
+    /** Reads a web page, which takes as long as its server does, and adds its text: the longer deadline. */
+    addKnowledgePage: (orgId: string | null, body: Schemas["NewPageRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/rag/pages", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/rag/pages", { body, ...viaProvider }),
+      ),
+    // pack:scrape:end
+    /** Passages near a query: the embedding model is asked, so the longer deadline. The query is in the body. */
+    searchKnowledge: (orgId: string | null, body: Schemas["SearchRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/rag/search", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/rag/search", { body, ...viaProvider }),
+      ),
+    /** An answer that cites its passages: a model writes it, so the longer deadline. */
+    askKnowledge: (orgId: string | null, body: Schemas["AnswerRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/rag/answer", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/rag/answer", { body, ...viaProvider }),
+      ),
+    // pack:rag:end
     // pack:notifications:start
     /** The signed-in user's notifications, newest first, with how many are unread. */
     listNotifications: (cursor?: string | null, readOptions?: ReadOptions) =>
@@ -527,6 +607,118 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
         }),
       ),
     // pack:notifications:end
+    // pack:outgoing-webhooks:start
+    listWebhookEndpoints: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/webhook-endpoints", {
+              params: org(orgId),
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/webhook-endpoints", readInit(readOptions)),
+      ),
+    createWebhookEndpoint: (
+      orgId: string | null,
+      body: Schemas["WebhookEndpointCreate"],
+      idempotencyKey: string,
+    ) => {
+      const header = { "Idempotency-Key": idempotencyKey };
+      return send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/webhook-endpoints", {
+              params: { ...org(orgId), header },
+              body,
+            })
+          : client.POST("/api/v1/webhook-endpoints", { params: { header }, body }),
+      );
+    },
+    setWebhookEndpoint: (orgId: string | null, id: string, body: Schemas["WebhookEndpointChange"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/webhook-endpoints/{endpoint_id}", {
+              params: { path: { org_id: orgId, endpoint_id: id } },
+              body,
+            })
+          : client.POST("/api/v1/webhook-endpoints/{endpoint_id}", {
+              params: { path: { endpoint_id: id } },
+              body,
+            }),
+      ),
+    deleteWebhookEndpoint: (orgId: string | null, id: string): Promise<void> =>
+      send(
+        orgId
+          ? client.DELETE("/api/v1/orgs/{org_id}/webhook-endpoints/{endpoint_id}", {
+              params: { path: { org_id: orgId, endpoint_id: id } },
+            })
+          : client.DELETE("/api/v1/webhook-endpoints/{endpoint_id}", {
+              params: { path: { endpoint_id: id } },
+            }),
+      ),
+    openWebhookSecret: (orgId: string | null, id: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/webhook-endpoints/{endpoint_id}/secret", {
+              params: { path: { org_id: orgId, endpoint_id: id } },
+            })
+          : client.POST("/api/v1/webhook-endpoints/{endpoint_id}/secret", {
+              params: { path: { endpoint_id: id } },
+            }),
+      ),
+    startWebhookSecretRotation: (orgId: string | null, id: string, version: number) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/webhook-endpoints/{endpoint_id}/rotate-secret", {
+              params: { path: { org_id: orgId, endpoint_id: id } },
+              body: { version },
+            })
+          : client.POST("/api/v1/webhook-endpoints/{endpoint_id}/rotate-secret", {
+              params: { path: { endpoint_id: id } },
+              body: { version },
+            }),
+      ),
+    startWebhookTest: (orgId: string | null, id: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/webhook-endpoints/{endpoint_id}/test", {
+              params: { path: { org_id: orgId, endpoint_id: id } },
+            })
+          : client.POST("/api/v1/webhook-endpoints/{endpoint_id}/test", {
+              params: { path: { endpoint_id: id } },
+            }),
+      ),
+    listWebhookDeliveries: (
+      orgId: string | null,
+      id: string,
+      cursor?: string | null,
+      readOptions?: ReadOptions,
+    ) => {
+      const query = { limit: 20, cursor: cursor || undefined };
+      return send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/webhook-endpoints/{endpoint_id}/deliveries", {
+              params: { path: { org_id: orgId, endpoint_id: id }, query },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/webhook-endpoints/{endpoint_id}/deliveries", {
+              params: { path: { endpoint_id: id }, query },
+              ...readInit(readOptions),
+            }),
+      );
+    },
+    startWebhookRedelivery: (orgId: string | null, id: string, deliveryId: string) =>
+      send(
+        orgId
+          ? client.POST(
+              "/api/v1/orgs/{org_id}/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver",
+              {
+                params: { path: { org_id: orgId, endpoint_id: id, delivery_id: deliveryId } },
+              },
+            )
+          : client.POST("/api/v1/webhook-endpoints/{endpoint_id}/deliveries/{delivery_id}/redeliver", {
+              params: { path: { endpoint_id: id, delivery_id: deliveryId } },
+            }),
+      ),
+    // pack:outgoing-webhooks:end
     // new:module:client (pnpm new:module adds methods above this line)
   };
 }

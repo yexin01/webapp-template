@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "mcp", "websearch", "assistant", "notifications"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -78,10 +78,12 @@ test("the manifest holds the public packs in order, then the internal template p
       ["llm", [], "Language models: text, tools, embeddings", "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server"],
       ["scrape", ["scraping", "web-scraping"], "Read a web page as Markdown", "The API's own fetcher, or Firecrawl"],
       ["files", ["uploads", "documents"], "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)", "Any S3-compatible store"],
+      ["rag", ["knowledge", "knowledge-base"], "A knowledge base: documents in, passages and cited answers out", "PostgreSQL with pgvector, and the llm pack's models"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
+      ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -94,11 +96,13 @@ test("the manifest holds the public packs in order, then the internal template p
       "RESEND_API_KEY, EMAIL_FROM",
       "LLM_PROVIDER, LLM_API_KEY",
       "SCRAPE_API_KEY (Firecrawl only)",
-      "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY",
+      "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY, NEXT_PUBLIC_FILES_ORIGIN",
+      "None of its own (the llm pack's)",
       "MCP_ENABLED (Clerk OAuth, no new account)",
       "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
       "None",
+      "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "",
     ],
   );
@@ -288,6 +292,7 @@ test("websearch's identifiers match its module, settings, tool and providers, an
     "const params = useSearchParams();",
     "full-text search over the projects",
     "Search the documents",
+    "FROM websearch_to_tsquery('simple', %s) AS words", // PostgreSQL's own word search
     "an exact example",
     "const hexa = 1;",
     "research and bravery",
@@ -397,6 +402,36 @@ test("files' identifiers match its module, settings, tables, events and routes, 
   }
 });
 
+test("rag's identifiers match its module, settings, tables, events and routes, and never the word knowledge in prose", () => {
+  const rag = PACKS.find((p) => p.name === "rag").identifiers;
+  for (const hit of [
+    "RAG_SEARCHES_PER_USER_PER_MINUTE=20",
+    "rag_max_documents_per_owner: int = 1000",
+    "*rag_reservations(s),",
+    "from app.modules.rag.module import RagModule, build_rag",
+    "from tests.rag_helpers import drain",
+    "service: KnowledgeService",
+    "SELECT * FROM app.rag_chunks",
+    "authorize(ctx, KNOWLEDGE_READ)",
+    '"knowledge:add"',
+    '"rag.passages_stored": "the ingestion handlers"',
+    'client.post("/api/v1/rag/search")',
+    "`/api/v1/orgs/{org_id}/rag/documents`",
+    "/api/v1/jobs/reindex-knowledge",
+    'assert name == "search_knowledge"',
+    "cited answers (RAG-06)",
+    'href: "/knowledge", label: "Knowledge base"',
+    "api.searchKnowledge(orgId, { query })",
+    "await api.listKnowledgeDocuments(orgId)",
+    'import { KnowledgePanel } from "@/features/knowledge";',
+  ]) {
+    assert.match(hit, rag, hit);
+  }
+  for (const miss of ["a knowledge base", "to the best of our knowledge", "drag_over", "storage_key", "def brag()", "the RAGged edge", "rags"]) {
+    assert.doesNotMatch(miss, rag, miss);
+  }
+});
+
 test("notifications' identifiers match its module, routes, tables and names, and never the port that every app keeps", () => {
   const notifications = PACKS.find((p) => p.name === "notifications").identifiers;
   for (const hit of [
@@ -432,6 +467,35 @@ test("notifications' identifiers match its module, routes, tables and names, and
     "Chromium reports this benign layout notification as an uncaught error.",
   ]) {
     assert.doesNotMatch(miss, notifications, miss);
+  }
+});
+
+test("outgoing-webhooks' identifiers match its module, settings and names, and never an incoming webhook", () => {
+  const webhooks = PACKS.find((p) => p.name === "outgoing-webhooks").identifiers;
+  for (const hit of [
+    "from app.modules.outgoing_webhooks.module import build_outgoing_webhooks",
+    "OUTGOING_WEBHOOKS_SIGNING_KEY=",
+    'import { WebhooksPanel } from "@/features/outgoing-webhooks";',
+    "CREATE TABLE app.webhook_endpoints (",
+    "app.webhook_deliveries",
+    'client.GET("/api/v1/webhook-endpoints"',
+    'Schemas["WebhookDelivery"]',
+    'Permission("webhook:manage", personal=True)',
+    "public_events=[PublicEvent(",
+  ]) {
+    assert.match(hit, webhooks, hit);
+  }
+  for (const miss of [
+    "from app.kernel.webhooks import WebhookEvent",
+    "apps/api/app/modules/identity/webhooks.py",
+    "STRIPE_WEBHOOK_SECRET=",
+    "CLERK_WEBHOOK_SIGNING_SECRET=",
+    "Signing secret of the Clerk webhook endpoint of THIS environment (whsec_...).",
+    "/api/v1/webhooks/clerk",
+    "`stripe events resend <event_id> --webhook-endpoint=<endpoint_id>`",
+    "def receive_clerk_webhook(request: Request) -> None:",
+  ]) {
+    assert.doesNotMatch(miss, webhooks, miss);
   }
 });
 
@@ -647,6 +711,8 @@ test("sentry's identifiers match Sentry, its mode, settings, scrubbers and check
     "export function redactText(value: string, maxLength = MAX_TEXT_LENGTH): string {",
     "env.analytics.enabled",
     "IntegrationKey.ANALYTICS",
+    // The DOM's way to tell a dropped folder from a file holds the letters by chance.
+    "const entry = item.webkitGetAsEntry?.();",
   ]) {
     assert.doesNotMatch(miss, sentry, miss);
   }

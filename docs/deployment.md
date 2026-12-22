@@ -109,6 +109,18 @@ Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = f
 | `LLM_TOKENS_PER_USER_PER_DAY`, `LLM_TOKENS_GLOBAL_PER_DAY` | api | config | Optional | What you are prepared to pay for in a day |
 
 <!-- pack:llm:end -->
+<!-- pack:rag:start -->
+**Knowledge base** (no key of its own: the models are the LLM's)
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `RAG_SEARCHES_PER_USER_PER_MINUTE`, `RAG_MAX_DOCUMENTS_PER_OWNER`, `RAG_ANSWER_MIN_SIMILARITY` | api | config | Optional | Optional |
+| `RAG_MAX_CONCURRENT_SEARCHES`, `RAG_MAX_CONCURRENT_ANSWERS` | api | config | Optional | Optional |
+| `RAG_MAX_CONCURRENT_PAGES` | api | config | Optional | Optional | <!-- pack:scrape -->
+
+The migration installs the PostgreSQL extension `vector` where it is missing ([features/rag.md](features/rag.md)).
+
+<!-- pack:rag:end -->
 <!-- pack:assistant:start -->
 **Assistant**
 
@@ -140,6 +152,29 @@ An answer is one request that stays open while it is written, for up to `ASSISTA
 | `SCRAPE_USER_AGENT` | api | config | Optional: a name of your product | Your product's name, so that a site can tell who reads it |
 
 <!-- pack:scrape:end -->
+<!-- pack:files:start -->
+**File store**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `FILES_MODE` | api, web | config, baked | `disabled` or `sandbox` | `disabled` or `live` |
+| `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET` | api | config | With `sandbox` | With `live` |
+| `FILES_S3_REGION` | api | config | Optional | Optional |
+| `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` | api | secret | With `sandbox` | With `live` |
+| `NEXT_PUBLIC_FILES_ORIGIN` | web | public, baked | With `sandbox` | With `live` |
+
+`mock` keeps files on the instance's disk, which a serverless function does not keep: a deployment uses `sandbox`, `live` or `disabled`. The CORS rule of the bucket names the deployment's origin ([features/files.md](features/files.md#set-up-a-store)).
+
+<!-- pack:files:end -->
+<!-- pack:outgoing-webhooks:start -->
+**Outgoing webhooks**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `OUTGOING_WEBHOOKS_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
+| `OUTGOING_WEBHOOKS_SIGNING_KEY` | api | secret | With `sandbox`: a key for Preview | With `live`: a key for Production, never the Preview one |
+
+<!-- pack:outgoing-webhooks:end -->
 **Analytics, errors**
 
 | Variable | Read by | Kind | Preview | Production |
@@ -351,6 +386,12 @@ Go-live is a sequence of steps that need your accounts. Do them in this order; t
 **[YOU D18]** If the app sends email, verify the production sending domain in Resend, a domain of yours ([setup.md](setup.md#resend)), and create an API key for Production: sending access limited to that domain is enough to send, and the `/integrations` check then cannot read the domain's status. Set `EMAIL_MODE=live`, `RESEND_API_KEY` and `EMAIL_FROM` in the Production scope; startup refuses an `EMAIL_FROM` on `resend.dev` in live mode. If it sends none, set `EMAIL_MODE=disabled`. Bounces and complaints are not received: the template has no Resend webhook ([integrations.md](integrations.md#resend)).
 
 <!-- pack:resend:end -->
+<!-- pack:outgoing-webhooks:start -->
+### Webhooks production
+
+**[YOU D19]** If the app sends webhooks, set `OUTGOING_WEBHOOKS_MODE=live` and `OUTGOING_WEBHOOKS_SIGNING_KEY` in the Production scope. Keep the key: a new one changes every endpoint's secret. A failed delivery is tried again only by `drain-outbox`, which the shipped `vercel.json` runs once a day, and one not arrived in 72 hours is given up: run it every minute if your plan allows ([operations.md](operations.md#scheduled-jobs)). If the app sends none, set `OUTGOING_WEBHOOKS_MODE=disabled`.
+
+<!-- pack:outgoing-webhooks:end -->
 ### Live verification
 
 After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=true` temporarily, run these, turn diagnostics off again, and record the result as `live` evidence:
