@@ -10,6 +10,8 @@ A chat inside the app: a language model answers from what the signed-in user may
 - The API, in personal and organization contexts: conversations, their messages, and the answer to a message as a stream of server-sent events.
 - `RunService` and `ConversationService` for your own code, without the page.
 - Tools: `current_time` (its own), `list_projects` (the projects module), and whatever a module offers as a `ModelTool`. The page names no tool: it shows the label and the addresses each event carries.
+  - `web_search`, in an app that has web search <!-- pack:websearch -->
+  - `read_web_page`, in an app that reads web pages <!-- pack:scrape -->
 - A conversation belongs to the person who started it. Nobody else reads it, an administrator of the organization included (row-level security).
 
 Anyone signed in may use it (permission `assistant:use`, personal and every organization role).
@@ -87,6 +89,7 @@ What refuses a message is an ordinary error before the stream begins:
 | `400` | `INVALID_REQUEST`, `CONTEXT_TOO_LONG` | No visible text; the conversation is too long for the model |
 | `401`, `403`, `404` | | Not signed in; not allowed; no such conversation of yours, or not a member |
 | `409` | `CONFLICT` | This `id` was sent already, or an answer of the conversation is still being written |
+| `422` | `VALIDATION_FAILED` | The body does not fit: `id` is no UUID, `text` is empty or longer than 20,000 characters, a NUL character, or a field the API does not know |
 | `429` | `RATE_LIMITED`, `BUDGET_EXCEEDED` | Too many messages or answers at once, or the model's budget; `Retry-After` |
 | `503` | `NOT_CONFIGURED`, `DEPENDENCY_UNAVAILABLE` | No model; the model's provider does not answer |
 
@@ -134,10 +137,10 @@ In an app made from this template, the pack's files and lines come together: see
 
 | File | Needs | In its place |
 |---|---|---|
-| `modules/assistant/domain/__init__.py`, `domain/addresses.py` | `visible` and `one_line` of `kernel/text.py`; `canonical_host` and `web_address` of `kernel/web_address.py` (`idna`); `Permission` and two error classes | Your errors; delete the permission if you have none. Copy the two kernel files too |
-| `service/run.py`, `service/calls.py`, `service/history.py`, `service/prompt.py`, `service/conversations.py` | A chat model that streams (`LanguageModelService.stream` of the `llm` module: pieces of text, then the whole answer with its tool calls); tenant transactions; a rate limiter; a clock; `authorize`, `require_member` | Your model client behind the same two event types, your database, your limiter and permission checks |
-| `ports.py`, `adapters.py`, `supabase/migrations/20261222000300_assistant.sql` | PostgreSQL with the template's row-level security roles and functions | Your tables, with each row's owner checked in every query |
-| `routes.py` | FastAPI; `AuthDeps`, `StrictInput`, the idempotency and rate-limit dependencies | Your authentication. Keep the run on a thread of its own, the queue, the pings and the deadline |
+| `modules/assistant/__init__.py`, `domain/__init__.py`, `domain/addresses.py` | `visible` and `one_line` of `kernel/text.py`; `canonical_host` and `web_address` of `kernel/web_address.py` (`idna`); `Permission`, `ALL_ROLES` and two error classes | Your errors; delete the permission if you have none. Copy the two kernel files too |
+| `service/` (all six files) | A chat model that streams (`LanguageModelService.stream` of the `llm` module: pieces of text, then the whole answer with its tool calls); `TenantContext`, tenant transactions, a rate limiter, a clock; `authorize`, `is_allowed`, `require_member`; the errors of `kernel/errors.py`; `visible` of `kernel/text.py`; `PageCursor` and `bounded_limit` | Your model client behind the same two event types, your database, your limiter and permission checks |
+| `ports.py`, `adapters.py`, `supabase/migrations/20261222000300_assistant.sql` | PostgreSQL (`psycopg`) with the template's row-level security roles and functions; `TenantContext`, `PageCursor`, `keyset_filter` | Your tables, with each row's owner checked in every query |
+| `routes.py` | FastAPI (with `starlette`, `anyio`, `pydantic`); `AuthDeps`, `requires`, `StrictInput`, `errors`, the idempotency dependencies, the page cursors | Your authentication. Keep the run on a thread of its own, the queue, the pings and the deadline |
 | `kernel/model_tools.py` | `TenantContext`, `Permission`, `StrictInput` | Keep it: it is the whole contract of a tool |
 | `module.py`, `settings.py`, `tools.py` | The template's wiring | Your own |
 
@@ -147,8 +150,8 @@ The web part, under `apps/web/src/`:
 |---|---|---|
 | `lib/api/assistant-stream.ts` | Nothing but `ApiError` and the generated types | Your error type and your event types |
 | `listConversations` to `sendMessage` in `lib/api/client.ts` | `openapi-fetch`, the schema of `pnpm contracts`, the client's token and 401 handling | Your fetch with `Accept: text/event-stream` and the body given to `readAnswer` |
-| `features/assistant/markdown.ts`, `markdown-view.tsx` | React | Copy as they are, with `markdown.test.ts` |
-| The rest of `features/assistant/`, `app/assistant/page.tsx` | React, `useApi`, `useResource`, `usePagedList`, `useListPanel`, `TenantScope`, `PanelBoundary`, the state views, the shared classes | Your own data loading and list; keep the rules below |
+| `features/assistant/markdown.ts`, `markdown-view.tsx` and `assistant.module.css`, with `markdown.test.ts` | React, CSS modules | Copy them together. They take the text as the API cleaned it: no bidirectional or other invisible character, and lines that end in `\n`. Without that cleaning, do it before them, or put each link's text in `<bdi>`, so that it cannot reorder the address beside it |
+| The rest of `features/assistant/`, `app/assistant/page.tsx` | React; `Schemas` and `submissionKeys` of the client; `ApiError`, `hasCode` and `presentError`; `useApi`, `useResource`, `usePagedList`, `useListPanel`, `focusIn`, `TenantScope`, `PanelBoundary`, the state views; the shared classes of `app/globals.css` | Your own data loading and list; keep the rules below |
 | The `Assistant` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
 
 ## How it works
@@ -157,9 +160,11 @@ The web part, under `apps/web/src/`:
 2. The run is on a thread of its own, which feeds a queue that the response reads, so a slow model holds no request thread and no database transaction.
 3. Each step sends the model the instructions and the newest turns that fit in about 100,000 characters (tool results cut to 2,000 characters in storage), with the tools this user is offered. The model answers in words, or asks for tools.
 4. Each call goes through one gate (`service/calls.py`): the tool is offered to this user, the arguments validate, the permission still holds, and an address it opens was shown before. The tool runs the module's own use case with the user's context. Its result is cut at 20,000 characters and, when someone else wrote it (`untrusted`), handed to the model between marks with a boundary chosen for the run.
-5. The run ends in one of: an answer, a failure with its code, `cancelled` for a caller who left, or nothing when the server died, which a later read shows as `interrupted`. What was said is written before the last event.
+5. The run ends in one of: an answer, a failure with its code, `cancelled` for a caller who left, or nothing when the server died, which a later read shows as `interrupted`. What was said is written before the last event. Each call of the model gets only the time the run has left, and one cut off by it ends the run `time_up`; a last step that writes nothing ends it `empty_answer`.
 
-The page reads the stream through `next`'s rewrite (and Vercel's), renders text as React text through its own Markdown subset (paragraphs, lists, code, bold, links), shows pieces at most every 50 ms, announces an answer once it is complete, and follows it only while the reader is at its end. An answer it does not stream itself (another tab, the page opened again) is read every 2 seconds until it has ended.
+The page reads the stream through `next`'s rewrite (and Vercel's), renders text as React text through its own Markdown subset (paragraphs, lists, code, bold, links), shows pieces at most every 50 ms, and follows an answer only while the reader is at its end. To a screen reader it says that an answer is coming, and reads the answer once it is complete. An answer it does not stream itself (another tab, the page opened again) is read every 2 seconds until it has ended.
+
+What the page knows of a message it sent is in `features/assistant/sent.ts`. Until the API says it has it, or a read of the conversation shows it, the message is unconfirmed, and sending the same words again uses the same `id`. Its words leave the box only for the API: when the API has not got them, or the page cannot find out, they go back into the box, before whatever was typed since.
 
 ### Which addresses a tool may open
 
@@ -173,6 +178,8 @@ What this cannot catch:
 - A tool that hands the model's own host back in another spelling: with a variation selector after a digit, or an IPv6 address next to punctuation echoed in its short form.
 - An address the user writes is opened, even one an answer asked them to write.
 - Honest addresses are sometimes refused (`site:example.com` in a search); pasting the address works.
+- Of a long conversation only the newest addresses are read again (`MAX_REPLAYED_ADDRESSES`, 1,000, among the newest `REPLAYED_USER_CHARS`, 200,000, characters of the user's messages): an older one can be opened once it is written again. The model gets that sentence with the refusal.
+- Once the model has written more than 200,000 characters (`MAX_WRITTEN_CHARS`) or 3,000 different words (`MAX_WRITTEN_WORDS`; a word with letters beyond ASCII, written so or in punycode, counts as four, and more the longer it is) in the arguments of its calls, results teach no more addresses in that conversation; what the user writes is still opened.
 - The answer's text may hold a link the model composed. The page follows it only on a click and shows where it leads: the whole host, however long, beside any text that hides it.
 
 ## Edge cases handled
@@ -187,13 +194,19 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | A refusal before the model's first answer | An ordinary error; nothing is left behind, the same ID works | `test_what_refuses_the_first_answer_is_an_ordinary_error_and_leaves_nothing_behind` |
 | A conversation too long for the model | Sent once more, shortened | `test_a_conversation_too_long_for_the_model_is_shortened_once` |
 | The model keeps calling tools, or the same call keeps failing | The last step, or the third failure, offers no tools | `test_the_last_step_offers_no_tools_and_ends_the_run`, `test_the_same_failing_call_a_third_time_ends_the_tools` |
-| An answer longer than the time allowed | `failed time_up`, stored | `test_an_answer_that_takes_longer_than_allowed_ends_and_is_stored`; stream: `test_a_run_past_the_deadline_is_ended_and_told_to_stop` |
+| An answer longer than the time allowed | `failed time_up`, stored. Each call of the model is given only the time that is left | `test_an_answer_that_takes_longer_than_allowed_ends_and_is_stored`, `test_each_call_of_the_model_gets_the_time_that_is_left`; stream: `test_a_run_past_the_deadline_is_ended_and_told_to_stop` |
+| A last step that writes nothing | `failed empty_answer`, stored | `test_a_last_step_that_writes_nothing_is_no_finished_reply` |
+| A very long conversation, or a model that writes very much | Reading them for addresses has a bound: see [above](#which-addresses-a-tool-may-open) | history: `test_only_the_newest_addresses_of_a_conversation_are_read`, `test_only_the_newest_messages_of_the_user_are_read_for_addresses`; addresses: `test_past_the_words_it_reads_the_model_has_written_too_much` |
 | The server dies during a run | Shown `interrupted`; blocks nothing | `test_a_run_whose_server_died_is_shown_interrupted_and_blocks_nothing` |
 | A caller who goes away; the page left | The run stops, what was said is kept | `test_a_client_that_disconnects_stops_the_run`; panel: "stops when the page is left" |
 | A stop before the first word | Cancelled; the page asks what was kept | panel: "stops before the first word"; stream: `test_a_run_stopped_before_it_said_anything_ends_with_a_failure` |
+| A stop while the conversation is being made, or while a refused message is looked up | The words go back into the box, and the composer is free | panel: "leaves the composer free", "stops asking when a Stop comes while a refused message is looked up" |
 | The page opened again during a run | It shows what is stored and asks again until the run has ended | panel: "is waited for" |
 | A stream cut without `completed` or `failed`, or silent too long | An interrupted answer | client: "are an interrupted answer when the connection drops", "after a silence longer than the pings allow"; panel: "shows an answer whose stream ends with nothing" |
 | A failure, then Try again | The same words with a new ID; an unconfirmed send keeps its ID | panel: "is asked again with a new ID", "is sent again with the same ID" |
+| The same words sent again after a stop or a lost connection | The same ID while the API may not have the first; a new one once a read shows it. If the API has the first after all, the words come back into the box and the message stays where it was | panel: "is sent anew once a read has shown", "gives the words back when the API says it has them already"; `sent.test.ts` |
+| A message that the API has not got, or the page cannot find out, however it was sent (typed, or Try again) | Its words go back into the box, before what was typed since | panel: "keeps the words of a message asked again", "keeps both when something was typed" |
+| The conversation left while the API is asked about a message | Nothing is sent | panel: "is not sent once the conversation has been left" |
 | A `401` before the stream | Sent once more with a new token, for the same session only | client: "sends the message once more with a new token after a 401" |
 | An event type this build does not know | Ignored | client: "skip a type this build does not know" |
 | A very long answer | Parsed in time that grows with its length; the view moves only while the reader is at its end | Markdown: "work that grows no faster than the text"; panel: "shows a very long answer whole" |
@@ -202,7 +215,11 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | A page tells the model to open an address it composed | Not opened | `test_an_address_a_page_tells_the_model_to_compose_is_not_opened` |
 | Text that tries to close its `<tool-data>` block, or characters that show nothing | It cannot; they are removed | history: `test_a_result_that_holds_the_marks_cannot_close_its_block`; `test_nothing_that_does_not_show_is_stored_sent_or_shown` |
 | A tool that fails, or loses the permission mid-run | The model is told, without anything internal; a removed member's run ends | gate: `test_an_unexpected_failure_says_nothing_about_itself_to_the_model_or_the_log`; `test_a_member_removed_during_a_run_gets_no_more_of_the_organizations_data` |
-| A conversation deleted during a run, or elsewhere | The run ends and asks no model; the page keeps the words for a new one | `test_a_conversation_deleted_during_a_run_ends_it`; panel: "in a conversation deleted elsewhere" |
+| A conversation deleted during a run, or elsewhere | The run ends and asks no model; the page says so, in a region that was there before, and keeps the words for a new one | `test_a_conversation_deleted_during_a_run_ends_it`; panel: "in a conversation deleted elsewhere", "in a region that was there before", "of a message asked again has been deleted" |
+| An untitled conversation | Listed as "Untitled conversation", and its name read again after a message | panel: "the name of a conversation" |
+| A control that goes with what it did (Try again, Show earlier messages) | The keyboard goes to the message box, or to the first earlier message that came; never to the page | panel: "where the keyboard is after a control has gone" |
+| What a screen reader is told | "The assistant is answering." once, then the answer once | panel: "says that an answer is coming" |
+| A long line of code | Wraps: nothing scrolls sideways | panel: "wraps, so that it never scrolls sideways" |
 | Messages and results in logs | Never | `test_no_log_line_holds_what_was_asked_answered_or_passed_to_a_tool` |
 
 ## Extend it
