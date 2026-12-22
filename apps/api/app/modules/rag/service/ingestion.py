@@ -221,18 +221,18 @@ class Ingestion:
             stalled = t.repo.unchanged_for(_GIVE_UP_AFTER_HOURS, _PER_RUN)
         failed = 0
         for document in stalled:
-            code = document.code or DocumentCode.PROCESSING_FAILED  # one that waited for a budget says so
-            if (
+            unreadable = (
                 document.status is DocumentStatus.WAITING
                 and document.file_id is not None
                 and self._files.read_text(document.file_id) is None  # outside our transaction
-            ):
-                code = DocumentCode.FILE_UNREADABLE
+            )
             with self._tx.as_system() as t:
                 found = t.repo.load(document.id)  # locked
                 if found is None or found[0].updated_at != document.updated_at:
                     continue  # it moved, or went, while this looked
-                t.repo.fail(document.id, code)
+                # The locked row's code: a note of a used-up budget moves no date, so the listing may not have it.
+                noted = found[0].code or DocumentCode.PROCESSING_FAILED
+                t.repo.fail(document.id, DocumentCode.FILE_UNREADABLE if unreadable else noted)
                 failed += 1
         return failed
 

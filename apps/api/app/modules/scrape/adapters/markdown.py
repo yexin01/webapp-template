@@ -355,12 +355,14 @@ class _Writer:
         # The site writes it, and ``int`` refuses some of what ``isdigit`` accepts: a superscript, 5,000 digits.
         number = int(start) if len(start) <= 7 and start.isascii() and start.isdigit() else 1
         entries: list[_Entry] = []
+        own = False  # whether the last entry is an item of this list: no stray text, nor taken over from a list in it
         for child in node.children:
             if self._full():
                 break
             if isinstance(child, str):
                 if text := _paragraph(_text(child)):
                     entries.append(("", [text]))
+                    own = False
                 continue
             if self._skips(child, within_content):
                 continue
@@ -368,7 +370,7 @@ class _Writer:
                 # A list directly in a list stands under the item before it, as if that item held it. With no item
                 # before it there is nothing to stand under, and what it is made of is this list's own.
                 inner = self._entries(child, marks + 1, within_content)
-                if entries and entries[-1][0]:
+                if own and entries[-1][0]:
                     entries[-1][1].append(_as_list(inner))
                 else:
                     entries.extend(inner)
@@ -382,6 +384,7 @@ class _Writer:
             mark = f"{number}. " if ordered else "- "
             number += 1
             entries.append((mark if marks < MAX_MARKS else "", [content]))
+            own = True
         return entries
 
     def _code_block(self, node: Node) -> list[str]:

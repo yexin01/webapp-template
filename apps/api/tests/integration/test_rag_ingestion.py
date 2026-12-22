@@ -26,7 +26,7 @@ from app.modules.files.service import FileService
 from app.modules.identity.domain import ExternalMembership
 from app.modules.llm.domain import Caller, ContextTooLongError, Usage
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
-from app.modules.rag.domain import DocumentAdded, DocumentCode, PassagesStored
+from app.modules.rag.domain import Document, DocumentAdded, DocumentCode, PassagesStored
 from app.modules.rag.service import ingestion
 from tests.conftest import Harness, superuser_query
 from tests.llm_fakes import ScriptedChatModel, says
@@ -665,6 +665,30 @@ def test_the_job_leaves_a_document_that_moved_while_it_looked(
 
     assert run_job(h) == {"reindexed": 0, "failed": 0}
     assert document(h, "user_alice", document_id)["status"] == "waiting"
+
+
+def test_a_document_given_up_says_what_was_noted_while_the_job_looked(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    embedder = Embedder()
+    embedder.failures = {1: DependencyUnavailableError("down")}
+    h = make_harness(settings_overrides=JOBS, embedding_model=embedder)
+    document_id = added(add_text(h, "user_alice", "Handbook", "Refunds are paid."))
+    superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
+    listing = PgKnowledgeRepository.unchanged_for
+
+    def noted_after(repository: PgKnowledgeRepository, hours: int, limit: int) -> list[Document]:
+        found = listing(repository, hours, limit)
+        # A step of its chain finds the budget used up, after the job has listed the document: a note moves no date.
+        superuser_query(h.database_url, "UPDATE app.rag_documents SET code = 'budget_exceeded'")
+        return found
+
+    monkeypatch.setattr(PgKnowledgeRepository, "unchanged_for", noted_after)
+
+    assert run_job(h) == {"reindexed": 0, "failed": 1}
+
+    failed = document(h, "user_alice", document_id)
+    assert (failed["status"], failed["code"]) == ("failed", "budget_exceeded")
 
 
 def test_failing_touches_only_a_document_still_being_processed(harness: Harness) -> None:

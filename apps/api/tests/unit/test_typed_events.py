@@ -700,8 +700,8 @@ def test_a_payload_that_does_not_fit_fails_its_handler_and_the_log_names_no_valu
     unused: Any = None  # the transactions and the clock, which running the handlers does not touch
     dispatcher = OutboxDispatcher(unused, handlers, unused, max_attempts=1, lease_seconds=1)
     with caplog.at_level(logging.ERROR):
-        failed = dispatcher._run_handlers(stored("tests.everything", {**PAYLOAD, "at": LEAK}))
-    assert failed == ["tests.reads_event"]
+        failed, put_off = dispatcher._run_handlers(stored("tests.everything", {**PAYLOAD, "at": LEAK}))
+    assert (failed, put_off) == (["tests.reads_event"], {})
     assert "EventPayloadError" in caplog.text  # the traceback is in the log, so the next line proves something
     assert "0f3a9c" not in caplog.text
 
