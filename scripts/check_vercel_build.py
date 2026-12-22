@@ -113,6 +113,7 @@ def registered_jobs(api_dir: Path) -> dict[str, str]:
         email_mode="mock",  # pack:resend
         scrape_mode="mock",  # pack:scrape
         files_mode="mock",  # pack:files
+        outgoing_webhooks_mode="mock",  # pack:outgoing-webhooks
     )
     container = build_container(
         settings,

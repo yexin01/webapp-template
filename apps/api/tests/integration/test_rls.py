@@ -658,6 +658,14 @@ WORKER_REACHES |= {"files": {"SELECT", "UPDATE", "DELETE"}, "file_parts": {"SELE
 # Ingestion and the job reindex-knowledge (migration 20261222000400): test_rag_rls.py pins the columns.
 WORKER_REACHES |= {"rag_documents": {"SELECT", "UPDATE"}, "rag_chunks": {"SELECT", "INSERT", "UPDATE", "DELETE"}}
 # pack:rag:end
+# pack:outgoing-webhooks:start
+# The fan-out and sending handlers, the prune job and a deleted user's endpoints (migration 20261222000600):
+# test_outgoing_webhooks_rls.py pins the columns.
+WORKER_REACHES |= {
+    "webhook_endpoints": {"SELECT", "UPDATE", "DELETE"},
+    "webhook_deliveries": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+}
+# pack:outgoing-webhooks:end
 
 
 def test_the_worker_role_reaches_no_tenant_resource(db: str) -> None:

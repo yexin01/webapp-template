@@ -216,6 +216,50 @@ describe("api client", () => {
   });
   // pack:notifications:end
 
+  // pack:outgoing-webhooks:start
+  it.each([
+    ["personal", null, "/api/v1/webhook-endpoints"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/webhook-endpoints"],
+  ])("asks for each thing about %s webhook endpoints at its path", async (_context, orgId, base) => {
+    const fetchMock = mockFetch(200, {});
+    const client = createApiClient(async () => "t");
+    await client.listWebhookEndpoints(orgId);
+    await client.createWebhookEndpoint(
+      orgId,
+      { url: "https://a.example/h", events: ["a.b"] },
+      "key-12345678",
+    );
+    await client.setWebhookEndpoint(orgId, "e/1", { enabled: false });
+    await client.deleteWebhookEndpoint(orgId, "e/1");
+    await client.openWebhookSecret(orgId, "e/1");
+    await client.startWebhookSecretRotation(orgId, "e/1", 2);
+    await client.startWebhookTest(orgId, "e/1");
+    await client.listWebhookDeliveries(orgId, "e/1", "c u");
+    await client.startWebhookRedelivery(orgId, "e/1", "d/1");
+
+    const one = `${base}/e%2F1`;
+    expect(requestedUrls).toEqual([
+      base,
+      base,
+      one,
+      one,
+      `${one}/secret`,
+      `${one}/rotate-secret`,
+      `${one}/test`,
+      `${one}/deliveries?limit=20&cursor=c%20u`,
+      `${one}/deliveries/d%2F1/redeliver`,
+    ]);
+    const sent = requestedUrls.map((_url, index) => sentRequest(fetchMock, index));
+    expect(sent.map((request) => request.method).join(" ")).toBe(
+      "GET POST POST DELETE POST POST POST GET POST",
+    );
+    expect(sent[1]?.headers.get("Idempotency-Key")).toBe("key-12345678");
+    // Only what is given: a switch must not send back an address the page read earlier.
+    expect(await sent[2]?.text()).toBe(JSON.stringify({ enabled: false }));
+    expect(await sent[5]?.text()).toBe(JSON.stringify({ version: 2 }));
+  });
+  // pack:outgoing-webhooks:end
+
   // pack:stripe:start
   it("sends an idempotency key on checkout", async () => {
     const fetchMock = mockFetch(200, { url: "https://checkout.stripe.com/x" });

@@ -24,6 +24,7 @@ for (const path of [
   "/billing/success", // pack:stripe
   "/notifications", // pack:notifications
   "/scrape", // pack:scrape
+  "/webhooks", // pack:outgoing-webhooks
   "/integrations",
   "/files", // pack:files
 ]) {
