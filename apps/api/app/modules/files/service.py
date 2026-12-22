@@ -30,13 +30,15 @@ from app.kernel.errors import (
 )
 from app.kernel.events import Delivered, RetryLaterError
 from app.kernel.jobs import TIME_BUDGET_SECONDS
+from app.kernel.notices import Notice, Notifier
 from app.kernel.pagination import PageCursor, bounded_limit
-from app.kernel.ports import AuditEntry, Clock, Transactions
+from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.files.domain import (
     DOWNLOAD_TYPE,
     FILE_CREATE,
     FILE_DELETE,
+    FILE_FAILED_NOTICE,
     FILE_READ,
     MAX_PENDING_UPLOADS,
     Capabilities,
@@ -44,6 +46,7 @@ from app.modules.files.domain import (
     File,
     FileCode,
     FileDeleted,
+    FileFailed,
     FilePart,
     FileReady,
     FileStatus,
@@ -60,6 +63,7 @@ from app.modules.files.domain import (
     safe_disposition,
     staging_key,
     unreadable,
+    why_unreadable,
 )
 from app.modules.files.ports import (
     ExtractionPostponedError,
@@ -117,6 +121,7 @@ class FileService:
         rate_limiter: RateLimiter,
         clock: Clock,
         limits: FileLimits,
+        notifier: Notifier,
     ) -> None:
         self._tx = tx
         self._store = store
@@ -124,6 +129,7 @@ class FileService:
         self._rate_limiter = rate_limiter
         self._clock = clock
         self._limits = limits
+        self._notifier = notifier
 
     # -- Reading -------------------------------------------------------------------------------------------------
 
@@ -346,6 +352,30 @@ class FileService:
             if finished and ready:
                 t.repo.add_parts(file.id, result.parts)
                 t.record(FileReady(file_id=file.id, user_id=file.created_by, org_id=file.org_id))
+            elif finished:  # in the same transaction, so that a crash loses neither the state nor the telling of it
+                code = result.code or FileCode.PROCESSING_FAILED
+                t.record(FileFailed(file_id=file.id, user_id=file.created_by, org_id=file.org_id, code=code))
+
+    def tell_failed(self, delivered: Delivered[FileFailed]) -> None:
+        """Outbox handler: tell the uploader that their file cannot be read (NTF-02). The row is read again: a file
+        that is gone, or has no uploader left, tells nobody. The key is the event's, so that a second delivery says
+        nothing new."""
+        with self._tx.as_system() as t:
+            stored = t.repo.load(delivered.event.file_id)
+        if stored is None or (uploader := stored.file.created_by) is None:
+            return
+        file = stored.file
+        self._notifier.notify(
+            Notice(
+                user_id=uploader,
+                org_id=file.org_id,
+                kind=FILE_FAILED_NOTICE.name,
+                title=FILE_FAILED_NOTICE.label,
+                body=why_unreadable(file.name, file.code),
+                link="/files",
+                key=f"{FILE_FAILED_NOTICE.name}:{delivered.id}",
+            )
+        )
 
     # -- Deleting ------------------------------------------------------------------------------------------------
 
@@ -388,8 +418,8 @@ class FileService:
         """The job: uploads never completed, processing that died, and every queued object that is due, batch after
         batch until the run's time is up. It may run as often as daily or hourly."""
         deadline = time.monotonic() + TIME_BUDGET_SECONDS
-        abandoned = self._batches(lambda repo: repo.delete_unfinished_uploads(_ABANDONED_AFTER, _SWEEP_BATCH), deadline)
-        stalled = self._batches(lambda repo: repo.fail_stalled(_STALLED_AFTER, _SWEEP_BATCH), deadline)
+        abandoned = self._batches(lambda t: t.repo.delete_unfinished_uploads(_ABANDONED_AFTER, _SWEEP_BATCH), deadline)
+        stalled = self._batches(self._fail_stalled, deadline)
         deleted = failed = 0
         while time.monotonic() < deadline:
             done, kept = self._delete_due(None, deadline)
@@ -403,12 +433,20 @@ class FileService:
             "objects_failed": failed,
         }
 
-    def _batches(self, one_batch: Callable[[FileRepository], int], deadline: float) -> int:
+    def _fail_stalled(self, t: Tx[FileRepository]) -> int:
+        """A batch of files whose processing has stopped, each marked failed with the event that tells of it."""
+        failed = t.repo.fail_stalled(_STALLED_AFTER, _SWEEP_BATCH)
+        for file in failed:
+            code = FileCode.PROCESSING_FAILED
+            t.record(FileFailed(file_id=file.id, user_id=file.created_by, org_id=file.org_id, code=code))
+        return len(failed)
+
+    def _batches(self, one_batch: Callable[[Tx[FileRepository]], int], deadline: float) -> int:
         """Run ``one_batch``, each in a transaction of its own, until it finds less than a batch or time is up."""
         total = 0
         while True:
             with self._tx.as_system() as t:
-                found = one_batch(t.repo)
+                found = one_batch(t)
             total += found
             if found < _SWEEP_BATCH or time.monotonic() >= deadline:
                 return total

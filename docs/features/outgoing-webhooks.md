@@ -10,7 +10,7 @@ In this repository "webhook" alone means one that comes in, from a provider such
 
 - A page, `/webhooks` ("Webhooks" in the Tools menu): add an address and choose its events, turn it on and off, send a test, see the deliveries of the last 30 days and send one again, show and rotate the signing secret, delete.
 - The same over the API, at `/api/v1/webhook-endpoints` and, for an organization, at `/api/v1/orgs/{org_id}/webhook-endpoints`. In an organization all of it is an administrator's (`webhook:manage`).
-- Events that modules offer: `project.created` today, `<name>.created` for each module that `pnpm new:module` makes, and `endpoint.test`, which anyone can send to try an endpoint.
+- Events that modules offer ([the events](#the-events)), and `endpoint.test`, which anyone can send to try an endpoint.
 - The tool `list_webhook_endpoints`, with which the assistant's model can say what is sent where (host names only). <!-- pack:assistant -->
 - A job, `prune-webhook-deliveries`, and one log line per attempt, `outgoing_webhook_delivery`.
 
@@ -119,6 +119,23 @@ webhook-signature: v1,<base64>
 ```
 
 Any `2xx` means received. Anything else, a redirect included, is a failure, and `410` means "send nothing more".
+
+### The events
+
+An event of an organization goes to that organization's endpoints, a user's own to the user's.
+
+| Event | Sent when | `data` |
+|---|---|---|
+| `project.created` | A project is created | `project_id` |
+| `<name>.created` | A module made with `pnpm new:module` creates a record | the record's ID, such as `note_id` |
+| `file.ready` | A file was read, and its text can be used | `file_id` | <!-- pack:files -->
+| `file.failed` | A file could not be read | `file_id`, `code` ([why](files.md)) | <!-- pack:files -->
+| `file.deleted` | A request deleted a file | `file_id` | <!-- pack:files -->
+| `knowledge.document_ready` | A document of the knowledge base can be searched | `document_id` | <!-- pack:rag -->
+| `knowledge.document_failed` | A document could not be added | `document_id`, `code` | <!-- pack:rag -->
+
+A file that goes with its user's account or with its organization sends no `file.deleted`. <!-- pack:files -->
+Embedding a ready document again, for another embedding model, sends no `knowledge.document_ready`; if it fails, `knowledge.document_failed` is sent. <!-- pack:rag -->
 
 ### Verify a request
 

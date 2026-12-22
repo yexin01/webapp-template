@@ -9,17 +9,25 @@ from app.kernel.http.auth import AuthDeps
 from app.kernel.http.own_threads import OwnThreads
 from app.kernel.infrastructure.config import CoreSettings
 from app.kernel.jobs import Job
+from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Subscription
 from app.modules.files.api import FileReady, FileService
 from app.modules.llm.api import EmbeddingService, LanguageModelService
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
-from app.modules.rag.domain import DocumentAdded, PassagesStored
+from app.modules.rag.domain import (
+    DOCUMENT_FAILED_NOTICE,
+    DOCUMENT_READY_NOTICE,
+    DocumentAdded,
+    DocumentFailed,
+    DocumentReady,
+    PassagesStored,
+)
 from app.modules.rag.routes import (
     build_model_router,
     build_page_router,  # pack:scrape
     build_router,
 )
-from app.modules.rag.service import Ingestion, KnowledgeLimits, KnowledgeService
+from app.modules.rag.service import DocumentNotices, Ingestion, KnowledgeLimits, KnowledgeService
 from app.modules.rag.settings import RagSettings
 from app.modules.rag.tools import build_model_tools  # pack:assistant
 from app.modules.scrape.api import ScrapeService  # pack:scrape
@@ -57,6 +65,7 @@ def build_rag(
         scrape=scrape,  # pack:scrape
     )
     ingestion = Ingestion(tx, files, embeddings, clock=kernel.clock, outbox_max_attempts=core.outbox_max_attempts)
+    notices = DocumentNotices(tx, kernel.notifier)
     write_limit = kernel.limit_writes(auth)
     routers = [
         build_router(service, auth, kernel.request_transaction, write_limit, kernel.idempotent_creates),
@@ -86,7 +95,26 @@ def build_rag(
             Subscription(DocumentAdded, "rag.cut", ingestion.cut, slow=True),
             Subscription(PassagesStored, "rag.embed", ingestion.embed, slow=True),
             Subscription(FileReady, "rag.file_ready", ingestion.file_ready),
+            Subscription(DocumentReady, "rag.tell_ready", notices.tell_ready),
+            Subscription(DocumentFailed, "rag.tell_failed", notices.tell_failed),
         ],
+        notice_kinds=[DOCUMENT_READY_NOTICE, DOCUMENT_FAILED_NOTICE],
         model_tools=build_model_tools(service),  # pack:assistant
+        # pack:outgoing-webhooks:start
+        public_events=[
+            PublicEvent(
+                "knowledge.document_ready",
+                "A document of the knowledge base can be searched.",
+                DocumentReady,
+                data=("document_id",),
+            ),
+            PublicEvent(
+                "knowledge.document_failed",
+                "A document could not be added to the knowledge base.",
+                DocumentFailed,
+                data=("document_id", "code"),
+            ),
+        ],
+        # pack:outgoing-webhooks:end
     )
     return RagModule(service, contribution)
