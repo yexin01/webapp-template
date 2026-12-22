@@ -211,7 +211,8 @@ describe("a document's state, in words to act on", () => {
     ["too_large", "Split it and add the parts", false],
     ["duplicate", "Delete this one", false],
     ["file_unreadable", "add a file that holds text", false],
-    ["budget_exceeded", "goes on tomorrow by itself", true],
+    // Failed for it, it no longer goes on by itself: three days passed without any progress.
+    ["budget_exceeded", "stayed used up for three days. Try again", true],
     ["not_configured", "Ask whoever runs this app", true],
     ["embedding_failed", "Try again later", true],
     ["processing_failed", "Try again", true],
@@ -691,6 +692,29 @@ describe("documents being worked on", () => {
     await act(() => vi.advanceTimersByTimeAsync(2_500));
     expect(screen.queryByRole("heading", { level: 3, name: "T0" })).toBeNull();
     expect(announced()).toContain("“T1”. Ready: 3 passages “T0” is no longer in the knowledge base.");
+  });
+});
+
+describe("asking the mock model (LLM_MODE=mock)", () => {
+  // A short prompt comes back whole, marks and all, and a prompt that shows a citation is answered with [1].
+  const text =
+    "This is the mock model: LLM_MODE is mock, so no provider was called. You wrote: <<passage 1 ab12>>\n" +
+    "From: Release plan (Dates)\n\n# Release\n\nThe release goes out on Friday.\n<<end of passage 1 ab12>>\n\n" +
+    "Question: when [1]";
+
+  it("shows what it sends back as text, with its one citation", async () => {
+    api.askKnowledge.mockResolvedValue(
+      answer({ text, citations: [{ number: 1, passage: passage("Release plan", "Friday.", "Dates") }] }),
+    );
+    await renderPanel();
+    await userEvent.type(screen.getByLabelText("Your question"), "when{Enter}");
+    const source = await screen.findByRole("button", { name: "Source [1]: Release plan · Dates" });
+    const shown = source.closest("div")!;
+    expect(shown).toHaveTextContent("<<passage 1 ab12>>");
+    expect(shown).toHaveTextContent("# Release");
+    expect(shown).toHaveTextContent("Question: when");
+    expect(shown.querySelectorAll("h1, passage, a")).toHaveLength(0);
+    expect(screen.getByText("Answer ready, with 1 source.")).toBeInTheDocument();
   });
 });
 
