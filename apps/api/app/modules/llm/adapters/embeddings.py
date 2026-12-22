@@ -140,10 +140,12 @@ class HttpEmbeddings(HttpChatModel):
             raise BrokenAnswerError("malformed")
         numbers = [item.get("index") for item in items]
         if all(number is None for number in numbers):
-            numbers = list(range(count))
-        elif any(type(number) is not int for number in numbers) or sorted(numbers) != list(range(count)):
-            raise BrokenAnswerError("malformed")
-        placed = dict(zip(numbers, items, strict=True))
+            order = list(range(count))
+        else:
+            order = [number for number in numbers if isinstance(number, int) and not isinstance(number, bool)]
+            if sorted(order) != list(range(count)):  # one has none, one twice, or one that is no number
+                raise BrokenAnswerError("malformed")
+        placed = dict(zip(order, items, strict=True))
         return tuple(_numbers(placed[number].get("embedding")) for number in range(count))
 
     def _usage(self, data: Mapping[str, Any]) -> Usage:
