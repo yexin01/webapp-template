@@ -667,6 +667,15 @@ describe("read a web page", () => {
       },
     ],
     [
+      "not set up",
+      async () => {
+        api.scrapePage.mockRejectedValue(new ApiError(503, "NOT_CONFIGURED", "Off.", "req_1"));
+        const container = await sent("Read page");
+        await screen.findByRole("alert");
+        return container;
+      },
+    ],
+    [
       "a page that needs JavaScript",
       async () => {
         api.scrapePage.mockResolvedValue({ ...webPage, markdown: "", links: [], needs_javascript: true });
