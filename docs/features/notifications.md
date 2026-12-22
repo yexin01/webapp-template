@@ -218,6 +218,8 @@ Billing tells a user of a change of plan, from `billing.entitlement_changed`, of
 
 The files module tells the uploader of a file that cannot be read, of the kind `files.file_failed`, from the event of the same name (`FileService.tell_failed`; [Files](files.md)). <!-- pack:files -->
 
+The knowledge base tells whoever asked for a document how it ended: `rag.document_ready` once it can be searched, `rag.document_failed` with the reason once it cannot be added, each from the event of its name (`DocumentNotices`). A round that is put off for a budget or a busy provider ends nothing and tells nothing, and embedding a ready document again for another model tells nobody when it succeeds. <!-- pack:rag -->
+
 ### In the UI
 
 The bell is in the header of a signed-in user, and links to `/notifications`: the list, "Mark all as read", and the switches under "What to tell you about". Both come from `apps/web/src/features/notifications` (`NotificationBell`, `NotificationsPanel`). The bell asks `GET /api/v1/notifications?limit=1` at most once a minute while its tab is visible, and says nothing when the API does not answer. The list is of every workspace, so a row about another one than the active says "In another workspace" or "In your personal workspace": its link opens in the active one.
@@ -288,6 +290,7 @@ What to put in place elsewhere:
 The API's tests are in `apps/api/tests/integration/test_notifications.py` and `test_notifications_rls.py`, the port's in `tests/unit/test_notices.py`, and the web's beside the feature.
 Billing's are in `apps/api/tests/integration/test_billing_outbox.py`. <!-- pack:stripe -->
 Those of a file that cannot be read are in `apps/api/tests/integration/test_files_notices.py` and `test_files_notifications.py`. <!-- pack:files -->
+Those of how a document ended are in `apps/api/tests/integration/test_rag_notices.py` and `test_rag_notifications.py`. <!-- pack:rag -->
 
 ## Extend it
 

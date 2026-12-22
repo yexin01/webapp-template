@@ -3,17 +3,20 @@ an answer return, and the events ingestion is made of. No frameworks."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from types import MappingProxyType
 from typing import ClassVar
 from uuid import UUID
 
 from app.kernel.authorization import ALL_ROLES, Permission, is_allowed
 from app.kernel.errors import InvalidRequestError
 from app.kernel.events import DomainEvent
+from app.kernel.notices import NoticeKind
 from app.kernel.tenancy import ContextKind, Role, TenantContext
-from app.kernel.text import visible
+from app.kernel.text import one_line, visible
 from app.modules.rag.domain.ranking import Passage
 
 KNOWLEDGE_READ = Permission("knowledge:read", personal=True, org_roles=ALL_ROLES)
@@ -28,6 +31,10 @@ MAX_URL_LENGTH = 2_000  # of a page added by its address
 MAX_QUERY_CHARACTERS = 1_000
 DEFAULT_PASSAGES = 8
 MAX_PASSAGES = 20
+
+# What the person who asked for a document is told (NTF-02): embedding takes a while, and the page need not be open.
+DOCUMENT_READY_NOTICE = NoticeKind("rag.document_ready", "A document can be searched")
+DOCUMENT_FAILED_NOTICE = NoticeKind("rag.document_failed", "A document could not be added")
 
 
 class DocumentSource(StrEnum):
@@ -54,6 +61,37 @@ class DocumentCode(StrEnum):
     EMBEDDING_FAILED = "embedding_failed"  # the provider kept failing
     FILE_UNREADABLE = "file_unreadable"  # no text could be read from its file
     PROCESSING_FAILED = "processing_failed"
+
+
+# Why a document failed, in the words of the knowledge base's page (apps/web/src/features/knowledge/describe.ts holds
+# them), so that a notice and the page it links to say the same.
+REASONS: Mapping[DocumentCode, str] = MappingProxyType(
+    {
+        DocumentCode.NO_TEXT: "No text was found in it. A scanned page holds only a picture: add its text instead.",
+        DocumentCode.TOO_LARGE: ("It is too long: it would make more than 2,000 passages. Split it and add the parts."),
+        DocumentCode.DUPLICATE: "Another document already holds the same content. Delete this one.",
+        # Failed only once it got nowhere for three days: until then it waits and goes on by itself.
+        DocumentCode.BUDGET_EXCEEDED: (
+            "The allowance of model tokens stayed used up for three days. Try again when there is room."
+        ),
+        DocumentCode.NOT_CONFIGURED: (
+            "No embedding model is set up, or its provider refused the server's key. Ask whoever runs this app, then "
+            "try again."
+        ),
+        DocumentCode.EMBEDDING_FAILED: "The embedding provider kept failing. Try again later.",
+        DocumentCode.FILE_UNREADABLE: (
+            "No text could be read from its file. Delete it, and add a file that holds text."
+        ),
+        DocumentCode.PROCESSING_FAILED: "Something went wrong while processing it. Try again.",
+    }
+)
+_UNKNOWN_REASON = "It could not be processed."  # the page's words for a code it does not know
+
+
+def why_failed(title: str, code: DocumentCode | None) -> str:
+    """The body of the notice of a document that failed: its title, on one line, and the reason."""
+    reason = REASONS.get(code, _UNKNOWN_REASON) if code is not None else _UNKNOWN_REASON
+    return f"{one_line(title, MAX_TITLE_LENGTH)}: {reason}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,11 +157,35 @@ class DocumentAdded(DomainEvent):
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PassagesStored(DomainEvent):
-    """Passages of a document are waiting for their vectors."""
+    """Passages of a document are waiting for their vectors. ``reindex``: the job is embedding a ready document anew;
+    nobody asked for it, so its success is told to nobody."""
 
     event_type: ClassVar[str] = "rag.passages_stored"
     document_id: UUID
     step: int
+    reindex: bool = False
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DocumentReady(DomainEvent):
+    """Every passage of a document has its vector: it is searched from now on. ``user_id`` is who asked for the work
+    (None once that account is deleted)."""
+
+    event_type: ClassVar[str] = "rag.document_ready"
+    document_id: UUID
+    user_id: UUID | None
+    org_id: UUID | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DocumentFailed(DomainEvent):
+    """A document ends as failed: ``code`` says why. ``user_id`` is as in ``DocumentReady``."""
+
+    event_type: ClassVar[str] = "rag.document_failed"
+    document_id: UUID
+    user_id: UUID | None
+    org_id: UUID | None
+    code: DocumentCode
 
 
 def may_delete(ctx: TenantContext, *, created_by: UUID | None) -> bool:

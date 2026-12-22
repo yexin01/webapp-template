@@ -82,6 +82,8 @@ HANDLERS = {
     "identity.user_deleted": ["billing.end_deleted_users_subscription"],  # pack:stripe
     "projects.created": ["projects.analytics"],
     "rag.document_added": ["rag.cut"],  # pack:rag
+    "rag.document_failed": ["rag.tell_failed"],  # pack:rag
+    "rag.document_ready": ["rag.tell_ready"],  # pack:rag
     "rag.passages_stored": ["rag.embed"],  # pack:rag
 }
 SLOW_TYPES = [

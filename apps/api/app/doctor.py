@@ -416,6 +416,8 @@ WORKER_EVENT_TYPES: Mapping[str, str] = MappingProxyType(
         "files.file_ready": "the extraction handler (FileService.extract)",  # pack:files
         "files.file_failed": "the extraction handler and the job sweep-files (FileService)",  # pack:files
         "rag.passages_stored": "the ingestion handlers and the job reindex-knowledge",  # pack:rag
+        "rag.document_ready": "the embedding handler (Ingestion.embed)",  # pack:rag
+        "rag.document_failed": "the ingestion handlers and the job reindex-knowledge",  # pack:rag
     }
 )
 

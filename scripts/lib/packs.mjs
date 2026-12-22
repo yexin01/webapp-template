@@ -341,7 +341,7 @@ export const PACKS = [
     // Its settings, module and classes, tables, permissions, events, routes, job and tool, and its requirements. Never
     // "knowledge" alone, which is prose.
     identifiers:
-      /(?<![A-Za-z0-9_])RAG_|(?<![A-Za-z0-9_])rag_(?:documents|chunks|helpers|reservations|searches|max|answer)|modules[./]rag\b|\b(?:KnowledgeService|KnowledgeLimits|RagSettings|RagModule|build_rag)\b|\bKNOWLEDGE_(?:READ|ADD|DELETE)\b|\bknowledge:(?:read|add|delete)\b|\brag\.(?:document_added|passages_stored|cut|embed|file_ready)\b|\/(?:v1|\{org_id\})\/rag\b|\breindex-knowledge\b|\bsearch_knowledge\b|\bRAG-0\d\b/i,
+      /(?<![A-Za-z0-9_])RAG_|(?<![A-Za-z0-9_])rag_(?:documents|chunks|helpers|reservations|searches|max|answer)|modules[./]rag\b|\b(?:KnowledgeService|KnowledgeLimits|RagSettings|RagModule|build_rag)\b|\bKNOWLEDGE_(?:READ|ADD|DELETE)\b|\bknowledge:(?:read|add|delete)\b|\brag\.(?:document_added|document_ready|document_failed|passages_stored|cut|embed|file_ready|tell_ready|tell_failed)\b|\/(?:v1|\{org_id\})\/rag\b|\breindex-knowledge\b|\bsearch_knowledge\b|\bRAG-0\d\b/i,
   }),
   pack({
     name: "mcp",
@@ -438,6 +438,7 @@ export const PACKS = [
     owns: [
       "apps/api/app/modules/notifications/",
       "apps/api/tests/integration/test_files_notifications.py",
+      "apps/api/tests/integration/test_rag_notifications.py",
       "apps/api/tests/integration/test_notifications.py",
       "apps/api/tests/integration/test_notifications_rls.py",
       "supabase/migrations/20261222000500_notifications.sql",
