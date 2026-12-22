@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Iterator
 from typing import Annotated, Any
@@ -20,6 +21,7 @@ from app.bootstrap import build_container, create_app
 from app.kernel.authorization import Access
 from app.kernel.http.app import build_fastapi
 from app.kernel.http.auth import requires
+from app.kernel.http.body_limit import plain_answer
 from app.kernel.http.middleware import SECURITY_HEADERS, RequestContextMiddleware
 from app.kernel.request_context import request_id_var
 from tests.conftest import make_settings
@@ -238,6 +240,8 @@ def test_a_body_over_the_limit_gets_one_413_problem_with_the_cors_headers_whiche
         assert cors == {name: another_error.headers.get(name) for name in CORS_HEADERS}
     allowed = declared.headers.get("access-control-allow-origin")
     assert allowed == (APP_ORIGIN if origin == APP_ORIGIN else None)
+    # The limit's own answer, for an app that takes body_limit.py without this one, says the same.
+    assert json.loads(plain_answer().body) == {**problem_without_request_id(declared), "request_id": None}
 
 
 # -- An exception no handler turned into a response: the 500 problem, with the CORS headers (API-02, API-04) --------

@@ -5,3 +5,10 @@
   inline-size: 100%;
   block-size: 0.75rem;
 }
+
+/* While the figure is first read, the card holds the place of what comes: the sentence, the bar and the line that
+   says when the day starts again, with their margins. Where a line of it wraps, on a narrow phone, the card still
+   grows by that line. */
+.reading {
+  min-block-size: calc(2lh + 3em + 0.75rem);
+}

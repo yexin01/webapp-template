@@ -17,11 +17,13 @@ provider's own guidance is waited as given.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import random
 import re
 import time
 from collections.abc import Callable
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -35,6 +37,17 @@ _MAX_BACKOFF_SECONDS = 5.0
 _REQUEST_ID = re.compile(r"[\x20-\x7e]{1,128}")
 # Not a secret: the system's source needs no seed, and a retry's spread has no use for a reproducible one.
 _RANDOM = random.SystemRandom()
+
+
+def _is_this_machine(host: str) -> bool:
+    """The only one a key or a user's words may be sent to without TLS. The settings hold the same rule of their own:
+    they may import nothing of this package (docs/architecture.md, Module anatomy)."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:  # a name: what it resolves to is not asked
+        return False
 
 
 def _normalize_status(status: int) -> str:
@@ -87,6 +100,9 @@ class HttpModelCheck:
         sleep: Callable[[float], None] = time.sleep,
         jitter: Callable[[float], float] = equal_jitter,
     ) -> None:
+        # The settings refuse this too. An application that has settings of its own is held to it here.
+        if (address := urlsplit(base_url)).scheme == "http" and not _is_this_machine(address.hostname or ""):
+            raise ValueError("A provider's address is https; http is accepted only to this machine.")
         self._model = model
         self._timeout = timeout_seconds
         self._sleep = sleep

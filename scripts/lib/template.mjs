@@ -175,7 +175,7 @@ const linesOf = (text) => text.split("\n").map((line) => line.replace(/\r$/, "")
 /**
  * The record of a selection, for the copy's AGENTS.md: the machine-readable line, the tools kept and left out (job,
  * provider), where the template came from (`origin`, its clone's remote, and `commit`; null when unknown), how to
- * add a tool back, and the line that ends the record.
+ * add a tool back and where to read how newer features come in, and the line that ends the record.
  */
 export function selectionRecord({ keep, remove, origin, commit }) {
   const tools = (names) => (names.length ? names.map(describe).join("; ") : "none");
@@ -188,7 +188,7 @@ export function selectionRecord({ keep, remove, origin, commit }) {
     `- Included: ${tools(keep)}.`,
     `- Left out: ${tools(remove)}.`,
     "",
-    `To add a tool back, copy its manifest entry in \`scripts/lib/packs.mjs\`, the files it owns and its marked regions (the \`pack:<name>\` comments) from ${commit ? "that commit" : "the template"}, then run \`pnpm verify\`.`,
+    `To add a tool back, copy its manifest entry in \`scripts/lib/packs.mjs\`, the files it owns and its marked regions (the \`pack:<name>\` comments) from ${commit ? "that commit" : "the template"}, then run \`pnpm verify\`. A feature newer than this app, and the template's later fixes, come in by a merge instead: in a clone of the template, read "Take a feature" in \`docs/features/README.md\`.`,
     "",
     RECORD_END,
   ].join("\n");
