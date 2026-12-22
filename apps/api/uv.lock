@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 
 [manifest]
@@ -82,7 +82,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.15,<3" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15,<3" },
     { name = "sentry-sdk", extras = ["fastapi"], specifier = ">=2.72,<3" },
-    { name = "stripe", specifier = ">=16,<17" },
+    { name = "stripe", specifier = ">=16,<18" },
     { name = "svix", specifier = ">=2.8,<3" },
 ]
 
@@ -1152,15 +1152,15 @@ wheels = [
 
 [[package]]
 name = "stripe"
-version = "16.0.1"
+version = "17.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "requests" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a3/23/aed4a83f9ab867993a96bb6dc6a4be13b42629fa66362000e7b709218c71/stripe-16.0.1.tar.gz", hash = "sha256:44f20abd85c5cdac1d019c290b2fa055db2b6f4890f7f3b2daa493eb48c9a0d2", size = 1544782, upload-time = "2026-10-27T00:45:50.118Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/49/3e/fc0c249fc117758f511d7e2d2b185e8fa9eb56a9327e8710fa707dd1de46/stripe-17.2.0.tar.gz", hash = "sha256:6ff18e0ddffdefae2f85171fee0c265c0d572efad3c6462bd3c8afda56efc1ff", size = 1747779, upload-time = "2026-12-17T20:47:59.555Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/31/aa/2826a75adb7f9007d713e0a073a70e750d69cf603783b8650d4c5eb757dc/stripe-16.0.1-py3-none-any.whl", hash = "sha256:f87d6aaf6d20c9e788c8532d23511eb42be4602e48cf4f425327e96ccb7e4f00", size = 2424918, upload-time = "2026-10-27T00:45:48.413Z" },
+    { url = "https://files.pythonhosted.org/packages/47/fa/ee61b38d7c7b9afa1ca83e9e0564d37c3daed375e67f6516169a002f7bff/stripe-17.2.0-py3-none-any.whl", hash = "sha256:75c8dff060b32b50fda9d077d02cbc8392828fd462c51b671237521a82ff0919", size = 2923605, upload-time = "2026-12-17T20:47:57.119Z" },
 ]
 
 [[package]]
