@@ -27,6 +27,7 @@ from app.modules.llm.adapters.http import (
     tool_output,
 )
 from app.modules.llm.adapters.translate import (
+    CALL_A_TOOL,
     Text,
     as_dict,
     as_list,
@@ -46,6 +47,7 @@ from app.modules.llm.domain import (
     StopReason,
     TextDelta,
     ToolCall,
+    ToolChoice,
     ToolResult,
     Usage,
 )
@@ -63,9 +65,8 @@ class OpenAIProvider(HttpChatModel):
 
     def _call(self, request: ChatRequest, *, stream: bool, without: frozenset[str]) -> Call:
         carries: set[str] = set()
+        words: list[str] = []
         body: dict[str, Any] = {"model": self._model, "input": self._input(request.messages), "store": False}
-        if system := joined(request.system):
-            body["instructions"] = system
         if request.max_output_tokens is not None:
             body["max_output_tokens"] = request.max_output_tokens
         if request.tools:
@@ -73,12 +74,16 @@ class OpenAIProvider(HttpChatModel):
                 {"type": "function", "name": t.name, "description": t.description, "parameters": dict(t.input_schema)}
                 for t in request.tools
             ]
-            body["tool_choice"] = request.tool_choice.value
-            if request.tool_choice.value == "required":
+            choice = request.tool_choice
+            if choice is ToolChoice.REQUIRED and "tool_choice" in without:
+                choice = ToolChoice.AUTO
+                words.append(CALL_A_TOOL)
+            elif choice is ToolChoice.REQUIRED:
                 carries.add("tool_choice")
+            body["tool_choice"] = choice.value
         if request.output_schema is not None:
             if "schema" in without:
-                body["instructions"] = joined(request.system, json_words(request.output_schema))
+                words.append(json_words(request.output_schema))
             else:
                 strict = strict_schema(request.output_schema)
                 schema = strict if strict is not None else dict(request.output_schema)
@@ -89,6 +94,8 @@ class OpenAIProvider(HttpChatModel):
         if request.temperature is not None and "temperature" not in without:
             body["temperature"] = request.temperature
             carries.add("temperature")
+        if system := joined(request.system, *words):
+            body["instructions"] = system
         if stream:
             body["stream"] = True
         return Call("/v1/responses", body, frozenset(carries))

@@ -128,9 +128,11 @@ class _Holding(Iterator[ChatEvent]):
 
     def close(self) -> None:
         closing = getattr(self._events, "close", None)
-        if closing is not None:
-            closing()
-        self._release()
+        try:
+            if closing is not None:
+                closing()
+        finally:
+            self._release()
 
 
 def _json_of(text: str) -> str:

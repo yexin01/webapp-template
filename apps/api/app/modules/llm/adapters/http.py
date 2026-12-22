@@ -177,7 +177,8 @@ def server_sent_events(chunks: Iterable[bytes], *, max_event_bytes: int = MAX_EV
     that starts with a colon is a comment, and an event the stream ends inside is dropped. A line is decoded only once
     it is whole, so a character the network cut in two is never seen half."""
     pending = b""
-    name, data, size = "", [], 0
+    name, size = "", 0
+    data: list[str] = []
 
     def lines_of(buffer: bytes) -> Iterator[bytes]:
         nonlocal pending
@@ -255,9 +256,11 @@ class AnswerStream:
 
     def close(self) -> None:
         closing = getattr(self._events, "close", None)
-        if closing is not None:
-            closing()
-        self._close()
+        try:
+            if closing is not None:
+                closing()
+        finally:
+            self._close()
 
 
 class HttpChatModel(HttpModelCheck):
@@ -388,6 +391,7 @@ class HttpChatModel(HttpModelCheck):
             response: httpx.Response | None = None
             status: int | None = None
             delay: float | None = None
+            failure: DomainError
             try:
                 response = self._send(call, deadline)
             except _NotSentError as exc:

@@ -134,6 +134,16 @@ class TestCallIds:
         assert _ID.fullmatch(call.id)
         assert result.message.raw.content["tool_calls"][0]["id"] == call.id
 
+    def test_an_answer_sent_back_keeps_its_calls_and_results_together(self) -> None:
+        """Were its own ID of another form, the call and its result would still be given the same one."""
+        call = {"id": "not-nine-long", "function": {"name": "weather", "arguments": "{}"}}
+        first, _ = answered(ASK, Reply(body=choice({"tool_calls": [call]}, "tool_calls")))
+        results = Message(Role.USER, (ToolResult("not-nine-long", "weather", "rain"),))
+        _result, [sent] = answered(ChatRequest((*ASK.messages, first.message, results), tools=TOOLS))
+        _asked, turn, tool = sent.json()["messages"]
+        assert turn["tool_calls"][0]["id"] == tool["tool_call_id"]
+        assert _ID.fullmatch(tool["tool_call_id"])
+
     def test_arguments_may_come_as_an_object(self) -> None:
         call = {"id": "Ab3defGh9", "function": {"name": "weather", "arguments": {"city": "Turin"}}}
         result, _ = answered(ASK, Reply(body=choice({"tool_calls": [call]}, "tool_calls")))
@@ -177,6 +187,20 @@ class TestReasoning:
             {"type": "thinking", "thinking": [{"type": "text", "text": "Let me see."}], "signature": "c2ln"},
             {"type": "text", "text": "Rain."},
         ]
+
+    def test_thinking_of_another_type_than_a_list_is_no_failure_of_ours(self) -> None:
+        def chunk(content: Any, finish: str | None = None) -> bytes:
+            return sse({"choices": [{"index": 0, "delta": {"content": content}, "finish_reason": finish}]})
+
+        chunks = [
+            chunk([{"type": "thinking", "thinking": "oops"}]),
+            chunk([{"type": "thinking", "thinking": [{"type": "text", "text": "Hmm."}]}]),
+            chunk("Rain.", "stop"),
+            sse("[DONE]"),
+        ]
+        with provider_stub(Reply(chunks=chunks)) as stub:
+            *_, completed = MISTRAL.model(stub.url).stream(ASK)
+        assert completed.result.text == "Rain."
 
 
 class TestEndsAndFailures:

@@ -212,6 +212,15 @@ class TestLimits:
             GEMINI.model(stub.url).complete(ASK)
         assert len(stub.requests) == 1
 
+    @pytest.mark.parametrize("asked", ["nans", "soon", "2"])
+    def test_a_wait_that_is_no_number_of_seconds_is_not_one(self, asked: str) -> None:
+        retry = {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": asked}
+        good = GEMINI.reply(Answer(text="Hi."), stream=False)
+        waits: list[float] = []
+        with provider_stub(limited(retry), good) as stub:
+            GEMINI.model(stub.url, sleep=waits.append).complete(ASK)
+        assert waits == [0.5]  # the wait it would have taken without being told
+
     def test_the_wait_it_asks_for_in_the_error_is_waited(self) -> None:
         violation = {"quotaId": "GenerateRequestsPerMinutePerProjectPerModel"}
         retry = {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "2s"}

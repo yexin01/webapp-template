@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from app.modules.llm.adapters.http import (
@@ -137,7 +137,7 @@ class ChatCompletionsModel(HttpChatModel):
         for message in messages:
             own = self._own_content(message)
             if own is not None:
-                out.append(dict(own))
+                out.append(self._replayed(own))
                 continue
             for part in message.parts:
                 if isinstance(part, ToolResult):
@@ -163,6 +163,13 @@ class ChatCompletionsModel(HttpChatModel):
                     ]
                 out.append(turn)
         return out
+
+    def _replayed(self, turn: Mapping[str, Any]) -> dict[str, Any]:
+        """The model's own turn as it came; its calls' IDs in the form their results name them by."""
+        calls = turn.get("tool_calls")
+        if not calls:
+            return dict(turn)
+        return {**turn, "tool_calls": [{**call, "id": self.call_id(call["id"])} for call in calls]}
 
     def _answer(self, data: dict[str, Any]) -> ChatResult:
         if data.get("error") or data.get("object") == "error":
@@ -207,7 +214,8 @@ class ChatCompletionsModel(HttpChatModel):
         message: dict[str, Any] = {"role": "assistant"}
         chunks: list[dict[str, Any]] = []  # content sent as a list, as Mistral's reasoning models do
         calls: dict[int, dict[str, Any]] = {}
-        finish, usage, refused = "", {}, False
+        usage: dict[str, Any] = {}
+        finish, refused = "", False
         for event in events:
             if event.data == _DONE:
                 if not finish:
@@ -244,8 +252,8 @@ class ChatCompletionsModel(HttpChatModel):
             for name in _PIECES:
                 if piece := as_str(delta.get(name)):
                     message[name] = as_str(message.get(name)) + piece
-            for piece in map(as_dict, as_list(delta.get("tool_calls"))):
-                _add_call(calls, piece)
+            for call in map(as_dict, as_list(delta.get("tool_calls"))):
+                _add_call(calls, call)
             finish = as_str(choice.get("finish_reason")) or finish
         raise BrokenAnswerError("cut")
 
@@ -263,8 +271,9 @@ def _merge(chunks: list[dict[str, Any]], chunk: dict[str, Any]) -> None:
     if last is not None and last.get("type") == chunk.get("type") == "text":
         last["text"] = as_str(last.get("text")) + as_str(chunk.get("text"))
     elif last is not None and last.get("type") == chunk.get("type") == "thinking":
+        last["thinking"] = as_list(last.get("thinking"))
         for inner in map(as_dict, as_list(chunk.get("thinking"))):
-            _merge(last.setdefault("thinking", []), inner)
+            _merge(last["thinking"], inner)
         last.update({k: v for k, v in chunk.items() if k not in ("type", "thinking")})
     else:
         chunks.append(json.loads(json.dumps(chunk)))  # a copy: the pieces that follow are added to it

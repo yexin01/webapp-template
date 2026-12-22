@@ -83,6 +83,16 @@ def test_the_tool_choice(choice: ToolChoice) -> None:
     assert sent.json()["tool_choice"] == choice.value
 
 
+def test_a_forced_tool_a_model_refuses_is_asked_for_in_words() -> None:
+    said = {"message": "tool_choice 'required' is not supported.", "param": "tool_choice"}
+    refused = Reply(status=400, body={"error": {"type": "invalid_request_error", **said}})
+    request = ChatRequest(ASK.messages, system="Be brief.", tools=TOOLS, tool_choice=ToolChoice.REQUIRED)
+    _result, [first, again] = answered(request, refused, OPENAI.reply(Answer(text="Hi."), stream=False))
+    assert first.json()["tool_choice"] == "required"
+    assert again.json()["tool_choice"] == "auto"
+    assert again.json()["instructions"] == "Be brief.\n\nAnswer by calling one of the tools."
+
+
 def test_a_stream_is_asked_for() -> None:
     _result, [sent] = answered(ASK, stream=True)
     assert (sent.json()["stream"], sent.path) == (True, "/v1/responses")

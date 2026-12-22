@@ -208,6 +208,28 @@ def test_a_stream_that_breaks_gives_its_place_back(make_harness: Any) -> None:
     service.generate(someone(), ASK)
 
 
+def test_a_stream_that_cannot_close_gives_its_place_back(make_harness: Any) -> None:
+    class Stuck:
+        def __iter__(self) -> Any:
+            return self
+
+        def __next__(self) -> Any:
+            raise StopIteration
+
+        def close(self) -> None:
+            raise OSError("the connection would not close")
+
+    class Model(ScriptedChatModel):
+        def stream(self, request: ChatRequest) -> Any:
+            return Stuck()
+
+    service = make_harness(ONE_PLACE, chat_model=Model(says("Hi."))).container.llm.language_model
+    stream = service.stream(someone(), ASK)  # kept: dropping it would give the place back anyway
+    with pytest.raises(OSError, match="would not close"):
+        stream.close()
+    service.generate(someone(), ASK)
+
+
 def test_a_call_the_minute_refuses_gives_its_place_back(make_harness: Any) -> None:
     _h, service, _model = service_of(make_harness, {"llm_calls_per_user_per_minute": 1, **ONE_PLACE})
     ana = someone()

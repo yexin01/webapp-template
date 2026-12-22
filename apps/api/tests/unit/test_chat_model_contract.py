@@ -31,7 +31,7 @@ from app.modules.llm.api import (
     ToolSpec,
     Usage,
 )
-from tests.llm_stubs import DIALECTS, KEY, MODEL, Answer, Call, Dialect, Reply, provider_stub
+from tests.llm_stubs import DIALECTS, KEY, MODEL, Answer, Call, Dialect, Reply, provider_stub, sse
 
 WEATHER = ToolSpec(
     "get_weather",
@@ -169,6 +169,54 @@ def test_every_stop_reason(dialect: Dialect, stream: bool, stop: str, reason: St
 
 @every_adapter
 @both_ways
+def test_words_and_a_call_in_one_answer(dialect: Dialect, stream: bool) -> None:
+    asks = Answer(text="Let me look.", calls=(Call("get_weather", {"city": "Paris"}),), stop="tool_use")
+    with provider_stub(dialect.reply(asks, stream=stream)) as stub:
+        result = ask(dialect.model(stub.url), request_of(tools=(WEATHER,)), stream=stream)
+    assert result.message.parts == (TextPart("Let me look."), ToolCall("call00001", "get_weather", {"city": "Paris"}))
+    assert result.stop_reason is StopReason.TOOL_USE
+
+
+@every_adapter
+@both_ways
+def test_arguments_that_are_no_object_are_marked_and_never_guessed(dialect: Dialect, stream: bool) -> None:
+    """LLM-12: the call is there to be answered, and its tool must not run."""
+    asks = Answer(calls=(Call("get_weather", '["Paris"]'),), stop="tool_use")
+    with provider_stub(dialect.reply(asks, stream=stream)) as stub:
+        [call] = ask(dialect.model(stub.url), request_of(tools=(WEATHER,)), stream=stream).tool_calls
+    assert (call.name, dict(call.arguments), call.malformed) == ("get_weather", {}, True)
+
+
+@every_adapter
+@both_ways
+def test_an_answer_with_nothing_in_it(dialect: Dialect, stream: bool) -> None:
+    with provider_stub(dialect.reply(Answer(), stream=stream)) as stub:
+        result = ask(dialect.model(stub.url), request_of(), stream=stream)
+    assert (result.message.parts, result.message.raw, result.stop_reason) == ((), None, StopReason.END)
+
+
+@every_adapter
+def test_a_character_cut_in_two_between_events_is_passed_on_whole(dialect: Dialect) -> None:
+    """A pair of UTF-16 halves, each escaped in an event of its own: no piece of text may hold one half."""
+    halves = "ab\ud83d\ude00"  # the stubs cut the text into pieces of three code units
+    with provider_stub(dialect.reply(Answer(text=halves), stream=True)) as stub:
+        *deltas, done = list(dialect.model(stub.url).stream(request_of()))
+    assert [delta.text for delta in deltas] == ["ab", "\U0001f600"]
+    assert done.result.text == "ab\U0001f600"
+
+
+@every_adapter
+def test_keep_alives_and_events_nobody_knows_change_nothing(dialect: Dialect) -> None:
+    noise = b": keep-alive\n\n" + sse({"type": "something_new"}, "something_new")
+    answer = Answer(text="Paris is the capital of France.")
+    noisy = Reply(chunks=[piece for event in dialect.events(answer) for piece in (noise, event)])
+    with provider_stub(noisy) as stub:
+        result = ask(dialect.model(stub.url), request_of(), stream=True)
+    assert (result.text, result.stop_reason, result.usage) == (answer.text, StopReason.END, Usage(11, 7, 3))
+
+
+@every_adapter
+@both_ways
 def test_content_of_another_provider_is_rebuilt_from_the_parts(dialect: Dialect, stream: bool) -> None:
     """LLM-16: what one provider returned goes back to it alone; another is told what the parts say."""
     theirs = Message(
@@ -184,9 +232,12 @@ def test_content_of_another_provider_is_rebuilt_from_the_parts(dialect: Dialect,
 
 
 @every_adapter
-def test_a_stream_that_ends_without_its_last_event_raises(dialect: Dialect) -> None:
+@pytest.mark.parametrize("inside", [False, True], ids=["between events", "inside an event"])
+def test_a_stream_that_ends_without_its_last_event_raises(dialect: Dialect, inside: bool) -> None:
     events = dialect.events(Answer(text="Paris is the capital."))
     cut = events[:-2] if dialect.name in ("mistral", "openai_compatible") else events[:-1]
+    if inside:
+        cut = [*events[:-1], events[-1][: len(events[-1]) // 2]]
     with provider_stub(Reply(chunks=cut)) as stub:
         stream = dialect.model(stub.url).stream(request_of())
         with pytest.raises(DependencyUnavailableError):

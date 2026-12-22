@@ -152,6 +152,14 @@ class TestToolCalls:
         _asked, turn, tool = sent.json()["messages"]
         assert (turn["tool_calls"][0]["id"], tool["tool_call_id"]) == (call.id, call.id)
 
+    @pytest.mark.parametrize(("finish", "malformed"), [("tool_calls", False), ("length", True)])
+    def test_no_arguments_are_an_empty_object_unless_the_answer_was_cut(self, finish: str, malformed: bool) -> None:
+        message = {"tool_calls": [{"id": "a", "function": {"name": "weather", "arguments": ""}}]}
+        result, _ = answered(ASK, Reply(body=choice(message, finish)))
+        [call] = result.tool_calls
+        assert (dict(call.arguments), call.malformed) == ({}, malformed)
+        assert result.message.raw.content["tool_calls"][0]["function"]["arguments"] == "{}"  # it can go back
+
     def test_a_call_that_stopped_is_a_call_asked_for(self) -> None:
         """Some servers say ``stop`` of an answer that asks for a tool."""
         message = {"tool_calls": [{"id": "a", "function": {"name": "weather", "arguments": "{}"}}]}
@@ -171,6 +179,11 @@ class TestEnds:
         ids=["no end marker", "no finish reason", "neither", "cut in an event"],
     )
     def test_a_stream_without_its_end_is_an_error(self, chunks: list[bytes]) -> None:
+        with provider_stub(Reply(chunks=chunks)) as stub, pytest.raises(DependencyUnavailableError):
+            list(COMPATIBLE.model(stub.url).stream(ASK))
+
+    def test_an_error_in_a_stream_after_text(self) -> None:
+        chunks = [chunk({"content": "Ra"}), sse({"error": {"message": "the model crashed", "type": "server_error"}})]
         with provider_stub(Reply(chunks=chunks)) as stub, pytest.raises(DependencyUnavailableError):
             list(COMPATIBLE.model(stub.url).stream(ASK))
 

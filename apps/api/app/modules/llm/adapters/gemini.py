@@ -13,6 +13,7 @@ details, not a rule of the reference.
 
 from __future__ import annotations
 
+import math
 import uuid
 from collections.abc import Iterator, Sequence
 from typing import Any
@@ -197,9 +198,10 @@ class GeminiProvider(HttpChatModel):
             delay = as_str(detail.get("retryDelay"))
             if delay.endswith("s"):
                 try:
-                    return max(float(delay[:-1]), 0.0)
+                    seconds = float(delay[:-1])
                 except ValueError:
                     return None
+                return max(seconds, 0.0) if math.isfinite(seconds) else None
         return None
 
 
