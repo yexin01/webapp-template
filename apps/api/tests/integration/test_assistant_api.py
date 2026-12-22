@@ -6,10 +6,12 @@ the OpenAPI document like any other (tests/openapi_contract.py).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -21,9 +23,11 @@ from app.kernel.errors import BudgetExceededError, DependencyUnavailableError
 from app.kernel.http.schemas import StrictInput
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import Role, TenantContext
+from app.modules.assistant.adapters import PgConversationRepository
 from app.modules.identity.domain import ExternalMembership
 from app.modules.llm.api import (
     ChatRequest,
+    ChatResult,
     ContextTooLongError,
     StopReason,
     TextPart,
@@ -31,7 +35,11 @@ from app.modules.llm.api import (
     ToolResult,
     Usage,
 )
-from app.modules.projects.domain import PROJECT_READ
+from app.modules.llm.api import (
+    Role as TurnRole,
+)
+from app.modules.llm.domain import ProviderContent
+from app.modules.projects.domain import PROJECT_DELETE, PROJECT_READ
 from tests.conftest import Harness, superuser_query
 from tests.idempotency import key_in_flight, key_scope
 from tests.llm_fakes import ScriptedChatModel, call, calls, says
@@ -109,6 +117,10 @@ def page_reader(pages: dict[str, str], opened: list[str]) -> ModelTool:
         untrusted=True,
         opens="url",
     )
+
+
+class NoArguments(StrictInput):
+    pass
 
 
 def results_sent(request: ChatRequest) -> list[ToolResult]:
@@ -304,7 +316,7 @@ def test_the_same_message_sent_again_starts_nothing(make_harness: Callable[..., 
     assert len(messages(harness, conversation)) == 2
 
 
-def test_two_sends_at_once_answer_one(make_harness: Callable[..., Harness]) -> None:
+def test_a_send_while_an_answer_is_written_is_refused(make_harness: Callable[..., Harness]) -> None:
     """AST-02, AST-07: one run for a conversation at a time."""
     harness, _ = harness_with(make_harness, says("hi"))
     conversation = start(harness)
@@ -314,6 +326,30 @@ def test_two_sends_at_once_answer_one(make_harness: Callable[..., Harness]) -> N
     assert response.status_code == 409
     assert "still being written" in response.json()["detail"]
     list(runs.events(run, threading.Event()))
+    assert [message["status"] for message in messages(harness, conversation)] == ["complete", "complete"]
+
+
+def test_two_sends_at_once_answer_one(make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch) -> None:
+    """AST-02, AST-07: two threads send at once; the lock on the conversation lets one of them look first."""
+    harness, _ = harness_with(make_harness, says("hi"))
+    conversation = start(harness)
+    meet = threading.Barrier(2, timeout=1)
+    lock = PgConversationRepository.lock
+
+    def lock_then_meet(self: PgConversationRepository, *args: Any) -> Any:
+        found = lock(self, *args)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            meet.wait()  # with the lock, the other send still waits for it, and this one goes on alone
+        return found
+
+    monkeypatch.setattr(PgConversationRepository, "lock", lock_then_meet)
+    responses: list[Any] = []
+    senders = [threading.Thread(target=lambda: responses.append(post(harness, conversation))) for _ in range(2)]
+    for sender in senders:
+        sender.start()
+    for sender in senders:
+        sender.join(20)
+    assert sorted(response.status_code for response in responses) == [200, 409]
     assert [message["status"] for message in messages(harness, conversation)] == ["complete", "complete"]
 
 
@@ -335,6 +371,18 @@ def test_the_runs_at_once_and_per_minute_are_bounded(
     assert int(refused.headers["retry-after"]) >= 1
     assert messages(harness, second) == []
     list(runs.events(run, threading.Event()))
+
+
+def test_sends_past_the_minutes_limit_are_refused_in_an_organization_too(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """AST-02: the send routes have a limit of their own, which a run that ended still counts against."""
+    harness, _ = harness_with(make_harness, says("a"), settings={"assistant_runs_per_user_per_minute": 1})
+    harness.directory.set(ALICE, [ExternalMembership(ACME, Role.MEMBER)])
+    conversation = start(harness, org=ACME)
+    events_of(post(harness, conversation, org=ACME))
+    refused = post(harness, conversation, org=ACME)
+    assert (refused.status_code, refused.json()["code"]) == (429, "RATE_LIMITED")
 
 
 def test_a_place_is_given_back_when_a_run_ends_and_when_it_is_refused(
@@ -638,7 +686,10 @@ def test_a_run_whose_server_died_is_shown_interrupted_and_blocks_nothing(
     harness.container.assistant.runs.prepare(harness.context(ALICE), UUID(conversation), uuid4(), "lost")
     assert messages(harness, conversation)[-1]["status"] == "running"
     assert post(harness, conversation).status_code == 409
-    harness.clock.advance(seconds=181)
+    harness.clock.advance(seconds=181)  # past its time and a minute: a run may still be writing its end
+    assert messages(harness, conversation)[-1]["status"] == "running"
+    assert post(harness, conversation).status_code == 409
+    harness.clock.advance(seconds=120)  # past twice its time and a minute
     shown = messages(harness, conversation)[-1]
     assert (shown["status"], shown["error_code"]) == ("failed", "interrupted")
     assert events_of(post(harness, conversation))[-1]["type"] == "completed"
@@ -790,3 +841,242 @@ def test_no_log_line_holds_what_was_asked_answered_or_passed_to_a_tool(
     assert "assistant_run_ended" in logged
     for private in ("secret-question", "secret-answer", "secret-page", "private-path"):
         assert private not in logged
+
+
+# ------------------------------------------------------------------------------- what must not block a conversation
+
+
+def with_raw(result: ChatResult, raw: ProviderContent) -> ChatResult:
+    return replace(result, message=replace(result.message, raw=raw))
+
+
+RAW = ProviderContent("scripted", "scripted-model", [{"type": "thinking"}])
+
+
+def nested(depth: int) -> Any:
+    value: Any = 1
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"x": float("inf")}, {"x": float("nan")}, {"x": [{"y": -float("inf")}]}, {"x": nested(2_000)}],
+    ids=["infinity", "not-a-number", "nested-infinity", "nested-past-the-stack"],
+)
+def test_arguments_that_cannot_be_kept_are_not_run_and_block_nothing(
+    make_harness: Callable[..., Harness], arguments: dict[str, Any]
+) -> None:
+    """A model reads "1e999" as infinity, which neither the database nor JSON can hold."""
+    harness, model = harness_with(
+        make_harness, with_raw(calls(call("current_time", arguments)), RAW), says("done"), says("again")
+    )
+    conversation = start(harness)
+    events = events_of(post(harness, conversation))
+    assert [event["type"] for event in events] == ["started", "tool_started", "tool_finished", "text", "completed"]
+    assert events[2]["ok"] is False
+    [_, answer] = messages(harness, conversation)
+    assert (answer["status"], answer["parts"][0]["arguments"]) == ("complete", "{}")
+    turn = model.requests[1].messages[-2]  # the model's own, sent back without what was in it, and without raw
+    assert ([dict(c.arguments) for c in turn.tool_calls], turn.raw) == ([{}], None)
+    assert events_of(post(harness, conversation))[-1]["type"] == "completed"
+
+
+def test_a_run_whose_thread_cannot_start_leaves_nothing_behind(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness, _ = harness_with(make_harness, says("now"), settings={"assistant_max_concurrent_runs": 1})
+    conversation, message_id = start(harness), str(uuid4())
+    begin = threading.Thread.start
+
+    def no_thread(self: threading.Thread) -> None:
+        if self.name == "assistant-run":
+            raise RuntimeError("can't start new thread")
+        begin(self)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(threading.Thread, "start", no_thread)
+        assert post(harness, conversation, "a title", message_id=message_id).status_code == 500
+    assert messages(harness, conversation) == []
+    assert harness.client.get(f"{base()}/{conversation}", headers=harness.login(ALICE)).json()["title"] == ""
+    events_of(post(harness, conversation, "a title", message_id=message_id))  # its place was given back
+    for close in harness.container.assistant.contribution.closers:
+        close()  # no thread that never started is waited for
+
+
+def test_a_place_is_given_back_when_the_rate_limit_refuses(make_harness: Callable[..., Harness]) -> None:
+    harness, _ = harness_with(
+        make_harness,
+        says("a"),
+        settings={"assistant_max_concurrent_runs": 1, "assistant_runs_per_user_per_minute": 1},
+    )
+    conversation = start(harness)
+    events_of(post(harness, conversation))
+    first, second = (post(harness, conversation).json()["detail"] for _ in range(2))
+    assert second == first  # the rate limit again, not "too many answers are being written"
+
+
+def test_after_a_shortening_no_earlier_turn_keeps_what_its_provider_sent(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """The port's rule: ``raw`` is bound to every earlier message as it was sent (a provider may refuse it)."""
+    harness, model = harness_with(
+        make_harness,
+        with_raw(calls(call("current_time", call_id="a")), RAW),
+        with_raw(calls(call("current_time", call_id="b")), RAW),
+        ContextTooLongError(),
+        with_raw(calls(call("current_time", call_id="c")), RAW),
+        says("done"),
+    )
+    events_of(post(harness, start(harness)))
+    raws = [[m.raw for m in request.messages if m.role is TurnRole.ASSISTANT] for request in model.requests]
+    assert raws[2] == [RAW, RAW]
+    assert raws[3] == [None, None]
+    assert raws[4] == [None, None, RAW]  # what was added after the shortening keeps its own
+
+
+# --------------------------------------------------------------------------------------------- the bounds of a run
+
+
+@pytest.mark.parametrize("leaves", ["stop", "close"])
+def test_time_up_is_told_even_when_the_caller_stopped_reading(
+    make_harness: Callable[..., Harness], leaves: str
+) -> None:
+    harness, _ = harness_with(make_harness, says("one two three"))
+    conversation = start(harness)
+    runs = harness.container.assistant.runs
+    run = runs.prepare(harness.context(ALICE), UUID(conversation), uuid4(), "q")
+    stop = threading.Event()
+    events = runs.events(run, stop)
+    next(events), next(events)  # "started" and the first word
+    harness.clock.advance(seconds=121)
+    if leaves == "stop":
+        stop.set()
+        list(events)
+    events.close()
+    [_, stored] = messages(harness, conversation)
+    assert (stored["status"], stored["error_code"]) == ("failed", "time_up")
+
+
+@pytest.mark.parametrize(("why", "ending"), [("time", ("failed", "time_up")), ("stop", ("cancelled", None))])
+def test_no_further_call_runs_once_the_time_is_up_or_the_caller_left(
+    make_harness: Callable[..., Harness], why: str, ending: tuple[str, str | None]
+) -> None:
+    ran: list[str] = []
+    stop = threading.Event()
+    harness: Harness
+
+    def slow(_ctx: TenantContext, _args: Any) -> str:
+        ran.append("slow")
+        if why == "time":
+            harness.clock.advance(seconds=121)
+        else:
+            stop.set()
+        return "ok"
+
+    harness, _ = harness_with(make_harness, calls(call("slow"), call("slow", call_id="call-2")))
+    add_tool(harness, ModelTool("slow", "Slow", "Slow.", NoArguments, PROJECT_READ, slow))
+    conversation = start(harness)
+    runs = harness.container.assistant.runs
+    list(runs.events(runs.prepare(harness.context(ALICE), UUID(conversation), uuid4(), "q"), stop))
+    assert ran == ["slow"]
+    [_, stored] = messages(harness, conversation)
+    assert (stored["status"], stored["error_code"]) == ending
+
+
+def test_a_delete_while_a_run_writes_its_end_deadlocks_nothing(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The end of a run takes the conversation before its message, as a delete and a send do."""
+    harness, _ = harness_with(make_harness, says("done"))
+    conversation = start(harness)
+    written, finish = threading.Event(), PgConversationRepository.finish
+
+    def finish_then_wait(self: PgConversationRepository, *args: Any, **kwargs: Any) -> Any:
+        result = finish(self, *args, **kwargs)
+        written.set()
+        threading.Event().wait(0.5)  # the delete arrives while the end is being written
+        return result
+
+    monkeypatch.setattr(PgConversationRepository, "finish", finish_then_wait)
+    deleted: list[int] = []
+
+    def delete() -> None:
+        assert written.wait(10)
+        deleted.append(harness.client.delete(f"{base()}/{conversation}", headers=harness.login(ALICE)).status_code)
+
+    worker = threading.Thread(target=delete)
+    worker.start()
+    events = events_of(post(harness, conversation))
+    worker.join(20)
+    assert (events[-1]["type"], deleted) == ("completed", [204])
+
+
+def test_a_conversation_deleted_while_a_tool_runs_asks_the_model_nothing_more(
+    make_harness: Callable[..., Harness],
+) -> None:
+    harness: Harness
+
+    def delete_inside(_ctx: TenantContext, _args: Any) -> str:
+        superuser_query(harness.database_url, "DELETE FROM app.assistant_conversations")
+        return "gone"
+
+    harness, model = harness_with(make_harness, calls(call("deleter")), says("never asked for"))
+    add_tool(harness, ModelTool("deleter", "Delete", "Deletes.", NoArguments, PROJECT_READ, delete_inside))
+    events = events_of(post(harness, start(harness)))
+    assert (events[-1]["code"], len(model.requests)) == ("unavailable", 1)
+
+
+def test_a_tool_runs_with_the_role_the_caller_has_now(make_harness: Callable[..., Harness]) -> None:
+    """TEN-07: a role lowered during a run is the role the next call is checked with, and the tool is given."""
+    roles: list[Role | None] = []
+    harness: Harness
+
+    def seen(ctx: TenantContext, _args: Any) -> str:
+        roles.append(ctx.role)
+        return "ok"
+
+    def lower_meanwhile(_request: ChatRequest) -> Any:
+        superuser_query(harness.database_url, "UPDATE app.organization_memberships SET role = 'member'")
+        return calls(call("read_role"), call("admins_only", call_id="call-2"))
+
+    harness, _ = harness_with(make_harness, lower_meanwhile, says("done"))
+    add_tool(harness, ModelTool("read_role", "Read", "Reads.", NoArguments, PROJECT_READ, seen))
+    add_tool(harness, ModelTool("admins_only", "Admin", "Admins.", NoArguments, PROJECT_DELETE, seen))
+    harness.directory.set(ALICE, [ExternalMembership(ACME, Role.ADMIN)])
+    conversation = start(harness, ALICE, ACME)
+    events = events_of(post(harness, conversation, org=ACME))
+    assert [event["ok"] for event in events if event["type"] == "tool_finished"] == [True, False]
+    assert roles == [Role.MEMBER]
+
+
+# --------------------------------------------------------------------------------- an answer cut off after results
+
+
+@pytest.mark.parametrize("how", ["stopped", "failed"])
+def test_an_answer_cut_off_after_its_results_is_closed_before_the_next_question(
+    make_harness: Callable[..., Harness], how: str
+) -> None:
+    """So that results and the next question never share a turn of the user (some providers refuse it)."""
+    steps = [calls(call("current_time"))] + ([DependencyUnavailableError()] if how == "failed" else [])
+    harness, model = harness_with(make_harness, *steps, says("later"))
+    conversation = start(harness)
+    if how == "failed":
+        events_of(post(harness, conversation, "first"))
+    else:
+        runs = harness.container.assistant.runs
+        stop = threading.Event()
+        events = runs.events(runs.prepare(harness.context(ALICE), UUID(conversation), uuid4(), "first"), stop)
+        while type(next(events)).__name__ != "RunToolFinished":
+            pass
+        stop.set()
+        list(events)
+    events_of(post(harness, conversation, "second"))
+    *_, results, closing, question = model.requests[-1].messages
+    assert [type(part) for part in results.parts] == [ToolResult]
+    assert (closing.role, closing.text) == (TurnRole.ASSISTANT, "(This answer was interrupted.)")
+    assert (question.role, [part.text for part in question.parts if isinstance(part, TextPart)]) == (
+        TurnRole.USER,
+        ["second"],
+    )

@@ -65,9 +65,10 @@ class Outcome:
 class ToolGate:
     """The calls of one run.
 
-    ``check`` is asked before a tool runs, with its requirement: it raises ``RunGoneError`` when the run has to end, and
-    ``ForbiddenError`` when the caller lost the permission since the run began. At most ``max_opens`` addresses are
-    opened, since which of the addresses on a page is opened says a little to its owner.
+    ``check`` is asked before a tool runs, with its requirement: it returns the context the tool gets, raises
+    ``RunGoneError`` when the run has to end, and ``ForbiddenError`` when the caller lost the permission since the run
+    began. At most ``max_opens`` addresses are opened, since which of the addresses on a page is opened says a little to
+    its owner.
     """
 
     def __init__(
@@ -76,7 +77,7 @@ class ToolGate:
         offered: Mapping[str, ModelTool],
         addresses: Addresses,
         max_opens: int,
-        check: Callable[[Permission | Access], None],
+        check: Callable[[Permission | Access], TenantContext],
     ) -> None:
         self._ctx = ctx
         self._offered = offered
@@ -120,12 +121,12 @@ class ToolGate:
         except ValidationError as error:
             return Outcome(self._refused(call, _invalid(error), tool))
         try:
-            self._check(tool.requirement)
+            ctx = self._check(tool.requirement)
             if tool.opens is not None:
                 args = self._opened(tool, tool.opens, args, call)
                 if isinstance(args, str):
                     return Outcome(self._refused(call, args, tool))
-            value = tool.run(self._ctx, args)
+            return self._returned(call, tool, tool.run(ctx, args))  # a result that cannot be written fails here
         except RunGoneError:
             raise
         except DomainError as error:
@@ -133,7 +134,6 @@ class ToolGate:
         except Exception as error:  # noqa: BLE001 - the model hears that the tool failed, and the run goes on
             _log_failure(tool.name, error)
             return Outcome(self._refused(call, TOOL_FAILED, tool))
-        return self._returned(call, tool, value)
 
     def _opened(self, tool: ModelTool, opens: str, args: Any, call: ToolCall) -> Any:
         """``args`` with the address in the spelling it was shown in, or why it is not opened."""

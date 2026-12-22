@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
@@ -91,9 +92,28 @@ def test_an_answer_that_said_nothing_leaves_two_messages_of_the_user_which_are_o
     assert shape(history) == [("user", ["one", "two"])]
 
 
-def test_an_answer_that_ended_after_its_tools_is_followed_by_the_next_question_in_one_message() -> None:
+def test_an_answer_that_ended_after_its_tools_is_closed_before_the_next_question() -> None:
+    """Stopped, failed or out of time: a turn of results is followed by the model's, never by the next question."""
     history = build_history([user("q"), reply(call("a"), result("a")), user("r")])
-    assert shape(history) == [("user", ["q"]), ("assistant", ["call h00000001"]), ("user", ["result h00000001", "r"])]
+    assert shape(history) == [
+        ("user", ["q"]),
+        ("assistant", ["call h00000001"]),
+        ("user", ["result h00000001"]),
+        ("assistant", ["(This answer was interrupted.)"]),
+        ("user", ["r"]),
+    ]
+
+
+def test_the_words_that_close_an_answer_count_in_what_fits() -> None:
+    turns = [user("q" * 10), reply(call("a"), result("a", "r" * 10)), user("n")]
+    without_them = 10 + len("{}") + 10 + 1
+    assert shape(build_history(turns, budget=without_them)) == [("user", ["n"])]
+
+
+def test_a_piece_of_only_whitespace_is_not_sent_again() -> None:
+    """A provider may refuse a blank block, which would fail every later question of the conversation."""
+    history = build_history([user("q"), reply(Text("\n\n"), call("a"), result("a"), Text("done")), user("r")])
+    assert shape(history)[1] == ("assistant", ["call h00000001"])
 
 
 def test_a_window_that_begins_in_the_middle_of_a_turn_drops_the_answer() -> None:
@@ -245,3 +265,16 @@ def test_a_stream_cut_into_pieces_reads_as_the_whole_answer_does(pieces: list[st
 def test_a_title_is_the_first_line_that_shows_something() -> None:
     assert title_from("\u200b\n  What\u00ad is   new? \nmore") == "What is new?"
     assert title_from("x" * 200) == "x" * (MAX_TITLE_CHARS - 1) + "…"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a.example/ " * 180, "http://a.example/" + ")" * 2_000, "http://a.example/x " * 100],
+    ids=["domains", "closing", "addresses"],
+)
+def test_a_full_conversation_is_read_in_time_no_faster_than_its_text(text: str) -> None:
+    messages = [user(text) if n % 2 == 0 else reply(Text(text), call("x"), result("x", text)) for n in range(200)]
+    started = time.thread_time()
+    shortened(build_history(messages))
+    addresses_from(messages, lambda _name: None)
+    assert time.thread_time() - started < 3

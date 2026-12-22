@@ -39,7 +39,9 @@ test("the layout follows the design's data directory", () => {
     lessons: "/d/repos/app/lessons.md",
     repoJson: "/d/repos/app/repo.json",
     clone: "/d/repos/app/clone",
+    agents: "/d/repos/app/agents.git",
     wtRoot: "/d/repos/app/wt",
+    fence: "/d/repos/app/fence",
     features: "/d/repos/app/features",
     conductor: "/d/repos/app/conductor.json",
   });

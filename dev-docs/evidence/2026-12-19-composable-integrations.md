@@ -185,7 +185,7 @@ These ran on the staged record and pointers: before the record's first commit, a
 
 ## Left for the owner
 
-- The questions that the work leaves open, with the choices adopted by delegation and `OPEN` until confirmed: [ADR-0007, Open for the owner](../adr/0007-composable-integrations.md#open-for-the-owner).
+- Nothing of ADR-0007 any more: the owner confirmed its choices and answered its questions on 2026-12-22 ([the answers](../adr/0007-composable-integrations.md#the-owners-answers-of-2026-12-22)).
 - The DEC-001 proof fails on `main` and on this branch at step 6, because its two probes start the same job within the job guard's 60 s ([above](#the-dec-001-proof)). In one of the four runs it failed earlier, at step 4 (a `500` where the API logged `413`); 2 of the 3 runs of this branch's code passed that check, and no change of this work touches what it sends or checks, so that failure is not traced to this work, but one run in four does not rule it out. It is local evidence only; repairing it is a change to the proof, not an owner decision.
 
 ## After the final review's fix wave (2026-12-22)
@@ -199,7 +199,7 @@ The branch's final review asked for twelve fixes. They are in `89950bb` (2026-12
 - **`pnpm init-template` refuses a repeated `--with`.** It used to keep the last value. An unknown option, or names separated by spaces, now prints the usage with exit 2 instead of a stack trace. A consistency step whose command cannot start is named with the reason. The comparison of the regenerated contract fails loudly on any error but a document the check has no rule for.
 - **The footprint check reads the root `AGENTS.md`'s record**, so the packs a copy left out count as absent. This matters for a copy that kept the template's material, whose check used to fail with 70 problems. It also refuses a repeated `--absent`.
 - **The bundle scan keeps the key shapes of every provider in every app.** Only the names of the server-only settings go with their packs.
-- **Four shared sentences read correctly without the packs they introduce:** the "Telemetry production" step and its D15 row, the "Integration modes" header of `.env.example`, and the test events of the diagnostics record. [ADR-0007, question 2.8](../adr/0007-composable-integrations.md#open-for-the-owner) asks whether to add a marker form for such a sentence.
+- **Four shared sentences read correctly without the packs they introduce:** the "Telemetry production" step and its D15 row, the "Integration modes" header of `.env.example`, and the test events of the diagnostics record. ADR-0007's question 2.8 asked whether to add a marker form for such a sentence; [the owner's answer of 2026-12-22](../adr/0007-composable-integrations.md#the-owners-answers-of-2026-12-22) is no.
 - **The corrections in the record above:** what the DEC-001 runs support, the restore drill's two changed constants, the documentation gates' times, and the reasons of [Not run](#not-run).
 
 ### Before and after

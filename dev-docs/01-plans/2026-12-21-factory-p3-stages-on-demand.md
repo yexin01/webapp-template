@@ -19,6 +19,12 @@
 ## Global Constraints
 
 - **P2.** Everything in P2's Global Constraints applies here.
+- **The hardening of 2026-12-22** ([ADR-0008](../adr/0008-factory.md#what-the-hardening-of-2026-12-22-adds-hc)) changed what this plan builds on:
+  - The agents' worktrees belong to `repos/<repo>/agents.git`, not to the clone. No agent, session or skill works in the clone or writes it, so G3's nested layout and G4's session "in the clone" are out: a session works in the worktree.
+  - `factory check` and `factory exec` run their command in a sandbox. A command that needs another host or port needs it in the configuration's `fence`, which is the owner's to change.
+  - Approving a build or a verification fails when the branch changes a protected path. The stage then parks with the question whether to permit it. Only the owner runs `factory permit` and `factory answer`: no agent's allow rules hold them, and no prompt suggests them to an agent.
+  - `exec` already takes the heavy lock for a command the configuration calls heavy.
+  - `INSTALL.md` exists for the CLI. Its task adds the plugin's part.
 - **Workflow scripts** (in-product workflow reference):
   - They are plain JavaScript. The file begins with `export const meta = {...}`, a pure literal with `name`, `description`, `whenToUse` and `phases`.
   - They have no filesystem, shell or Node APIs. `Date.now()`, an argless `new Date()` and `Math.random()` throw.
@@ -45,7 +51,7 @@ P1 Task 5 fills in the decided column before Task 1 starts.
 | Gate | Default in this plan | If S2 finds otherwise | Changes | Decided |
 |---|---|---|---|---|
 | G1 Names | Workflows `factory:stage-<name>`; agents `factory:reviewer` and `factory:verifier`; skills `/factory:<folder>` | The names S2 found, in `meta`, `agentType` and the skills' text. Task 1's static test keeps them consistent. | Tasks 1 to 7 | |
-| G2 Model form | Full IDs from the config go to `agent({model})` unchanged. | `buildStageArgs` maps them to aliases (`claude-opus-5-5` → `opus`, and so on). | P2's `stage-args.mjs` | |
+| G2 Model form | Full IDs from the config go to `agent({model})` unchanged. | `buildStageArgs` maps them to aliases (`claude-opus-5-6` → `opus`, and so on). | P2's `stage-args.mjs` | |
 | G3 Worktree layout | Sibling: `repos/<repo>/wt/<id>`. Every editing prompt also reads the rules files. | Nested: `clone/.factory-wt/<id>`, excluded in the clone's `.git/info/exclude`. | P2's `repoLayout().wtRoot` | |
 | G4 On-demand mode | The current session. The skill says once, when needed, to run `/add-dir <wtRoot>`. | `factory session [<repo>]` opens an interactive lean session in the clone, and the skills ask the user to work there. | Task 7 adds the command; Tasks 2, 5 and 7 change their text. | |
 | G5 Validation | `claude plugin validate --strict` passes. | Validate without `--strict`; Task 1's test pins the accepted warnings. | Task 1 | |

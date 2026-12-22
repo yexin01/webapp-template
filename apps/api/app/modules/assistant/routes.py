@@ -62,7 +62,7 @@ _SHUTDOWN_SECONDS = 5.0
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 Cursor = Annotated[str | None, Query(max_length=200)]
 PAGE_ERRORS = errors(400, 401, 403, 503)
-CREATE_ERRORS = errors(400, 401, 403, 429, 503)
+CREATE_ERRORS = errors(401, 403, 429, 503)  # no 400: the route takes no body, so none is read
 READ_ERRORS = errors(401, 403, 404, 503)
 MESSAGES_ERRORS = errors(400, 401, 403, 404, 503)
 DELETE_ERRORS = errors(401, 403, 404, 429, 503)
@@ -294,19 +294,21 @@ class Runs:
         # With the request's context, so that log lines name the request; daemon, so that a shutdown is not held.
         context = contextvars.copy_context()
         thread = threading.Thread(target=context.run, args=(tracked,), name="assistant-run", daemon=True)
-        with self._lock:
+        with self._lock:  # ``tracked`` takes the thread out under this lock, so not before it is in
+            thread.start()  # what never started is not registered: a shutdown would wait for it
             self._running[thread] = stop
-        thread.start()
 
 
 async def answer_stream(
     runs: Runs,
     events: Callable[[threading.Event], Iterator[RunEvent]],
     release: Callable[[], None],
+    abandon: Callable[[], None],
     longest_seconds: float,
 ) -> StreamingResponse:
     """The response that streams ``events(stop)``, once its first event is there: what refuses the run is raised
-    here, as an ordinary error. ``release`` gives the run's place back, also if the run never starts."""
+    here, as an ordinary error. ``release`` gives the run's place back, and ``abandon`` undoes a run that never
+    started. The response ends ``longest_seconds`` after the run started, whatever the run does."""
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[RunEvent | BaseException | None] = asyncio.Queue()
     stop = threading.Event()
@@ -332,10 +334,11 @@ async def answer_stream(
         finally:
             release()
 
+    deadline = loop.time() + longest_seconds  # from the run's start, not from its first event
     try:
         runs.start(work, stop)
     except BaseException:
-        release()
+        await anyio.to_thread.run_sync(abandon)
         raise
     try:
         first = await queue.get()
@@ -344,7 +347,7 @@ async def answer_stream(
         raise
     if isinstance(first, BaseException):
         raise first
-    return _AnswerStream(_frames(first, queue, loop.time() + longest_seconds), stop)
+    return _AnswerStream(_frames(first, queue, deadline), stop)
 
 
 def _frame(event: RunEvent) -> bytes:
@@ -355,9 +358,10 @@ async def _frames(
     first: RunEvent | None, queue: "asyncio.Queue[RunEvent | BaseException | None]", deadline: float
 ) -> AsyncIterator[bytes]:
     """Each event as a ``data:`` line, a comment while nothing happens, and an end by ``deadline`` whatever the run
-    does."""
+    does. The last event is always one that ends the answer."""
     loop = asyncio.get_running_loop()
     item: RunEvent | BaseException | None = first
+    ended = False
     while item is not None:
         if isinstance(item, BaseException):
             # The kind of error only: its message may hold what was asked or answered (AST-09).
@@ -365,6 +369,7 @@ async def _frames(
             yield _frame(RunFailed(ErrorCode.INTERNAL, "Something went wrong while answering."))
             return
         yield _frame(item)
+        ended = isinstance(item, RunCompleted | RunFailed)
         while True:
             left = deadline - loop.time()
             if left <= 0:
@@ -376,6 +381,8 @@ async def _frames(
             except TimeoutError:
                 if loop.time() < deadline:
                     yield _PING
+    if not ended:  # stopped, by a shutdown, before it could say how it ended
+        yield _frame(RunFailed(ErrorCode.UNAVAILABLE, "The answer was stopped."))
 
 
 # ------------------------------------------------------------------------------------------------------- the routes
@@ -433,6 +440,7 @@ def build_router(
             under_way,
             lambda stop: runs.events(run, stop),
             run.release,
+            lambda: runs.abandon(run),
             runs.limits.run_seconds + INTERRUPTED_AFTER_SECONDS,
         )
 
