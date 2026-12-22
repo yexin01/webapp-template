@@ -3,10 +3,10 @@ import userEvent from "@testing-library/user-event";
 
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
+import { FIRST_LOOK_MS } from "@/lib/api/use-processing-refresh";
 
 import { FilesPanel } from "./files-panel";
 import { PROGRESS_EVERY_MS } from "./upload-area";
-import { FIRST_REFRESH_MS } from "./use-processing-refresh";
 import { FakeXhr } from "./xhr.testing";
 
 const api = vi.hoisted(() => ({
@@ -605,9 +605,9 @@ describe("a file being read (FILE-04)", () => {
     api.getFile.mockResolvedValueOnce(reading).mockResolvedValue(fileOut("f1", "a.pdf"));
     await renderPanel();
     expect(api.getFile).not.toHaveBeenCalled();
-    await act(() => vi.advanceTimersByTimeAsync(FIRST_REFRESH_MS));
+    await act(() => vi.advanceTimersByTimeAsync(FIRST_LOOK_MS));
     expect(api.getFile).toHaveBeenCalledOnce();
-    await act(() => vi.advanceTimersByTimeAsync(FIRST_REFRESH_MS * 1.5));
+    await act(() => vi.advanceTimersByTimeAsync(FIRST_LOOK_MS * 1.5));
     expect(screen.getByText("Text ready")).toBeInTheDocument();
     expect(says("“a.pdf”: Text ready.")).toBeDefined();
     // Nothing is being read any more: nothing more is asked.
@@ -628,12 +628,37 @@ describe("a file being read (FILE-04)", () => {
     await waitFor(() => expect(api.getFile).toHaveBeenCalledOnce());
   });
 
+  it("asks once for each when all are read by the next look, and says it in one sentence", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const names: Record<string, string> = { f1: "a.pdf", f2: "b.pdf", f3: "c.pdf" };
+    const signals: AbortSignal[] = [];
+    api.listFiles.mockResolvedValue(
+      listing(Object.entries(names).map(([id, name]) => ({ ...reading, id, name }))),
+    );
+    // The answers arrive one after another, so that the set of files being read shrinks during the look.
+    api.getFile.mockImplementation((_org: string | null, id: string, { signal }: { signal: AbortSignal }) => {
+      signals.push(signal);
+      const found =
+        id === "f3"
+          ? fileOut(id, "c.pdf", { status: "unsupported", code: "no_text" })
+          : fileOut(id, names[id]!);
+      return new Promise((resolve) => setTimeout(() => resolve(found), 40 * Number(id.slice(1))));
+    });
+    await renderPanel();
+    await act(() => vi.advanceTimersByTimeAsync(FIRST_LOOK_MS + 500));
+
+    expect(says("2 files are ready, 1 failed.")).toBeDefined();
+    expect(signals.map((signal) => signal.aborted)).toEqual([false, false, false]);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(api.getFile).toHaveBeenCalledTimes(3);
+  });
+
   it("leaves the list when it is gone", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     api.listFiles.mockResolvedValue(listing([reading]));
     api.getFile.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found.", null));
     await renderPanel();
-    await act(() => vi.advanceTimersByTimeAsync(FIRST_REFRESH_MS));
+    await act(() => vi.advanceTimersByTimeAsync(FIRST_LOOK_MS));
     expect(screen.queryByText("a.pdf")).not.toBeInTheDocument();
     expect(screen.getByText("No files yet")).toBeInTheDocument();
   });

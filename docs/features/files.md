@@ -186,7 +186,7 @@ A file's name and its text were written by people: show them as text, and follow
 
 In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show files --summary` lists every file and every line of the shared ones.
 
-In any other codebase, copy these whole, then add the lines listed under the table: the folder `apps/api/app/modules/files/`, the migration `supabase/migrations/20261222000200_files.sql`, the folder `apps/web/src/features/files/` and `apps/web/src/app/files/page.tsx`. With their tests: `apps/api/tests/integration/test_files_*.py`, `apps/api/tests/unit/test_files_*.py`, `apps/api/tests/files_documents.py` and `apps/api/tests/files_s3_stub.py` (the web app's tests are in the feature's folder).
+In any other codebase, copy these whole, then add the lines listed under the table: the folder `apps/api/app/modules/files/`, the migration `supabase/migrations/20261222000200_files.sql`, the folder `apps/web/src/features/files/`, `apps/web/src/app/files/page.tsx` and the hook that looks again at what is being processed, `apps/web/src/lib/api/use-processing-refresh.ts`. With their tests: `apps/api/tests/integration/test_files_*.py`, `apps/api/tests/unit/test_files_*.py`, `apps/api/tests/files_documents.py` and `apps/api/tests/files_s3_stub.py` (the web app's tests are in the feature's folder, and the hook's beside it).
 
 | Part | Needs | In its place |
 |---|---|---|
