@@ -13,7 +13,7 @@ from functools import partial
 from pydantic import BaseModel, ValidationError
 
 from app.kernel.application.rate_limit import RateLimiter
-from app.kernel.errors import DependencyUnavailableError, NotConfiguredError
+from app.kernel.errors import DependencyUnavailableError, DomainError, NotConfiguredError
 from app.modules.llm.domain import (
     Caller,
     ChatEvent,
@@ -119,7 +119,8 @@ class LanguageModelService:
     def stream(self, caller: Caller, request: ChatRequest) -> Iterator[ChatEvent]:
         """The answer as it is written. What refuses the call is raised here, before the first event; what goes wrong
         later is raised by the iterator. The call holds its place until its ``Completed`` event, its failure or
-        ``close()``.
+        ``close()``. A stream that ends in a refusal the provider names (any ``DomainError`` but ``UnansweredError``)
+        before it passed on a word or said what it used counts nothing, as a whole answer does.
 
         Read the iterator to its end or close it (``contextlib.closing``): ``close()`` is what counts a stream that
         stops early. One that is only dropped gives its place back when it is collected, logs ``llm_stream_dropped``
@@ -213,6 +214,12 @@ class _Answer:
         else:
             self.counted(event.result)
 
+    def refused(self) -> None:
+        """The stream ends in a refusal the provider names. With no word passed on and nothing said to be used, the
+        provider did not run the request: nothing is left to count."""
+        if not self._written and not self._reported.total_tokens:
+            self._count = None
+
     def counted(self, result: ChatResult | None = None) -> None:
         count, self._count = self._count, None
         if count is not None:
@@ -243,7 +250,9 @@ class _Holding(Iterator[ChatEvent]):
         while True:
             try:
                 event = next(self._events)
-            except BaseException:  # its end included
+            except BaseException as failure:  # its end included
+                if isinstance(failure, DomainError) and not isinstance(failure, UnansweredError):
+                    self._answer.refused()
                 self.close()
                 raise
             self._answer.heard(event)  # counts it, at its last event

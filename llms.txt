@@ -11,7 +11,7 @@ If you were asked to build a feature with this repository as the reference, read
 
 - [Every feature, with how to take one](docs/features/README.md): the index; start here
 - [Recipes](docs/features/recipes.md): features combined, such as a chat with your documents, and a worked example
-- [The integrations and their settings](docs/integrations.md): Clerk, Stripe, Supabase, PostHog, Sentry, language models, Resend, web search, MCP
+- [The integrations and their settings](docs/integrations.md): Clerk, Stripe, Supabase, PostHog, Sentry, language models, Resend, file storage, web search, MCP
 - [Reading web pages](docs/features/scrape.md): a page as Markdown, safe against server-side request forgery <!-- pack:scrape -->
 
 ## Architecture and rules

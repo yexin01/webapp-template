@@ -102,9 +102,10 @@ export function useListPanel<P extends Page & { items: readonly Named[] }>(
     }
   }
 
-  async function deleteItem(item: ItemOf<P>) {
+  /** `question`: what the confirmation asks, for a panel whose items are not told apart by their name alone. */
+  async function deleteItem(item: ItemOf<P>, question = `Delete “${item.name}”? This cannot be undone.`) {
     if (deletesRunning.current.has(item.id)) return;
-    if (!window.confirm(`Delete “${item.name}”? This cannot be undone.`)) return;
+    if (!window.confirm(question)) return;
     deletesRunning.current.add(item.id);
     // The button is disabled while the request runs, then removed.
     const origin = focusIn(deleteButtons.current.get(item.id));

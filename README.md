@@ -8,6 +8,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 | **A chat with an AI assistant**: an agent that calls your app's tools and answers as it writes | `assistant` | [Assistant](docs/features/assistant.md) | <!-- pack:assistant -->
 | **Web search** through Tavily, Brave or Exa | `websearch` | [Web search](docs/features/websearch.md) | <!-- pack:websearch -->
 | **Reading a web page**, or a site's pages, as Markdown, without reaching your own network | `scrape` | [Reading web pages](docs/features/scrape.md) | <!-- pack:scrape -->
+| **Uploads** straight to an S3-compatible store, with each file's text read in the background | `files` | [Files](docs/features/files.md) | <!-- pack:files -->
 | **Notifications** inside the app: a bell, a list, each user's switches | `notifications` | [Notifications](docs/features/notifications.md) | <!-- pack:notifications -->
 | **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
 | Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
@@ -66,7 +67,8 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `resend` | `email` | Transactional email | Resend | - | The email module: its port, the Resend adapter, the mock and the check | `RESEND_API_KEY`, `EMAIL_FROM` |
 | `llm` | | Language models: text, tools, embeddings | Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server | - | The llm module: chat and embedding models behind one port, the tokens of each day with their budgets and tables, `GET /api/v1/llm/usage`, the `prune-llm-usage` job and its cron, the operators' check and its dashboard card, the usage panel and the guide | `LLM_PROVIDER`, `LLM_API_KEY` |
 | `scrape` | `scraping`, `web-scraping` | Read a web page as Markdown | The API's own fetcher, or Firecrawl | - | The scrape module; `/scrape`; a page's text, title and links, or a site's pages, from a page or from code | `SCRAPE_API_KEY` (Firecrawl only) |
-| `files` | `uploads`, `documents` | Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV) | Any S3-compatible store | - | The files module: signed uploads and downloads, text extraction, the S3 adapter and the local store of `mock`; its tables; the `sweep-files` job and its cron; tools for the assistant to list and read files | `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` |
+| `files` | `uploads`, `documents` | Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV) | Any S3-compatible store | - | The files module: signed uploads and downloads, text extraction, the S3 adapter and the local store of `mock`; the `/files` page; its tables; the `sweep-files` job and its cron; tools for the assistant to list and read files | `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY`, `NEXT_PUBLIC_FILES_ORIGIN` |
+| `rag` | `knowledge`, `knowledge-base` | A knowledge base: documents in, passages and cited answers out | PostgreSQL with pgvector, and the llm pack's models | `llm`, `files` | The rag module: add a text, a file or, with `scrape`, a web page; search the passages; get an answer that cites them; `search_knowledge` for the assistant; its tables under row-level security; the `reindex-knowledge` job | None of its own (the llm pack's) |
 | `mcp` | `agents` | Read-only access for AI agents | MCP with Clerk OAuth | - | The mcp module, Clerk access-token verification, and the agent tools of the modules and of the module generator | `MCP_ENABLED` (Clerk OAuth, no new account) |
 | `websearch` | `search`, `web-search` | Search the web | Tavily, Brave or Exa | - | The websearch module (its port, the three adapters and the mock), the `/web-search` page, the `web_search` tool and the check | `WEBSEARCH_PROVIDER`, `WEBSEARCH_API_KEY` |
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
@@ -180,6 +182,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `assistant`: the chat, its conversations and the tools its model may call <!-- pack:assistant -->
   - `websearch`: web search through Tavily, Brave or Exa <!-- pack:websearch -->
   - `scrape`: a web page a user names, as Markdown <!-- pack:scrape -->
+  - `files`: file uploads to a store, and the text of each file <!-- pack:files -->
   - `notifications`: what a module tells a user inside the app <!-- pack:notifications -->
 - `packages/contracts/`: the generated OpenAPI document, and the fixtures both apps' configuration tests share.
 - `supabase/`: the migrations (applied by `pnpm db:migrate`, not by the Supabase CLI), `seed.sql`, and `restore/`.

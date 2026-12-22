@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "mcp", "websearch", "assistant", "notifications"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -78,6 +78,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["llm", [], "Language models: text, tools, embeddings", "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server"],
       ["scrape", ["scraping", "web-scraping"], "Read a web page as Markdown", "The API's own fetcher, or Firecrawl"],
       ["files", ["uploads", "documents"], "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)", "Any S3-compatible store"],
+      ["rag", ["knowledge", "knowledge-base"], "A knowledge base: documents in, passages and cited answers out", "PostgreSQL with pgvector, and the llm pack's models"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
@@ -94,7 +95,8 @@ test("the manifest holds the public packs in order, then the internal template p
       "RESEND_API_KEY, EMAIL_FROM",
       "LLM_PROVIDER, LLM_API_KEY",
       "SCRAPE_API_KEY (Firecrawl only)",
-      "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY",
+      "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY, NEXT_PUBLIC_FILES_ORIGIN",
+      "None of its own (the llm pack's)",
       "MCP_ENABLED (Clerk OAuth, no new account)",
       "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
@@ -288,6 +290,7 @@ test("websearch's identifiers match its module, settings, tool and providers, an
     "const params = useSearchParams();",
     "full-text search over the projects",
     "Search the documents",
+    "FROM websearch_to_tsquery('simple', %s) AS words", // PostgreSQL's own word search
     "an exact example",
     "const hexa = 1;",
     "research and bravery",
@@ -353,6 +356,32 @@ test("assistant's identifiers match its module, settings and tools, and never th
     "the models and tools a provider lists",
   ]) {
     assert.doesNotMatch(miss, assistant, miss);
+  }
+});
+
+test("rag's identifiers match its module, settings, tables, events and routes, and never the word knowledge in prose", () => {
+  const rag = PACKS.find((p) => p.name === "rag").identifiers;
+  for (const hit of [
+    "RAG_SEARCHES_PER_USER_PER_MINUTE=20",
+    "rag_max_documents_per_owner: int = 1000",
+    "*rag_reservations(s),",
+    "from app.modules.rag.module import RagModule, build_rag",
+    "from tests.rag_helpers import drain",
+    "service: KnowledgeService",
+    "SELECT * FROM app.rag_chunks",
+    "authorize(ctx, KNOWLEDGE_READ)",
+    '"knowledge:add"',
+    '"rag.passages_stored": "the ingestion handlers"',
+    'client.post("/api/v1/rag/search")',
+    "`/api/v1/orgs/{org_id}/rag/documents`",
+    "/api/v1/jobs/reindex-knowledge",
+    'assert name == "search_knowledge"',
+    "cited answers (RAG-06)",
+  ]) {
+    assert.match(hit, rag, hit);
+  }
+  for (const miss of ["a knowledge base", "to the best of our knowledge", "drag_over", "storage_key", "def brag()", "the RAGged edge", "rags"]) {
+    assert.doesNotMatch(miss, rag, miss);
   }
 });
 
@@ -647,6 +676,8 @@ test("sentry's identifiers match Sentry, its mode, settings, scrubbers and check
     "export function redactText(value: string, maxLength = MAX_TEXT_LENGTH): string {",
     "env.analytics.enabled",
     "IntegrationKey.ANALYTICS",
+    // The DOM's way to tell a dropped folder from a file holds the letters by chance.
+    "const entry = item.webkitGetAsEntry?.();",
   ]) {
     assert.doesNotMatch(miss, sentry, miss);
   }

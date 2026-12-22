@@ -654,6 +654,10 @@ WORKER_REACHES: dict[str, set[str]] = {}
 # the columns.
 WORKER_REACHES |= {"files": {"SELECT", "UPDATE", "DELETE"}, "file_parts": {"SELECT", "INSERT", "DELETE"}}
 # pack:files:end
+# pack:rag:start
+# Ingestion and the job reindex-knowledge (migration 20261222000400): test_rag_rls.py pins the columns.
+WORKER_REACHES |= {"rag_documents": {"SELECT", "UPDATE"}, "rag_chunks": {"SELECT", "INSERT", "UPDATE", "DELETE"}}
+# pack:rag:end
 
 
 def test_the_worker_role_reaches_no_tenant_resource(db: str) -> None:

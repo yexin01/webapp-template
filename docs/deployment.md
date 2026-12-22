@@ -140,6 +140,20 @@ An answer is one request that stays open while it is written, for up to `ASSISTA
 | `SCRAPE_USER_AGENT` | api | config | Optional: a name of your product | Your product's name, so that a site can tell who reads it |
 
 <!-- pack:scrape:end -->
+<!-- pack:files:start -->
+**File store**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `FILES_MODE` | api, web | config, baked | `disabled` or `sandbox` | `disabled` or `live` |
+| `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET` | api | config | With `sandbox` | With `live` |
+| `FILES_S3_REGION` | api | config | Optional | Optional |
+| `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` | api | secret | With `sandbox` | With `live` |
+| `NEXT_PUBLIC_FILES_ORIGIN` | web | public, baked | With `sandbox` | With `live` |
+
+`mock` keeps files on the instance's disk, which a serverless function does not keep: a deployment uses `sandbox`, `live` or `disabled`. The CORS rule of the bucket names the deployment's origin ([features/files.md](features/files.md#set-up-a-store)).
+
+<!-- pack:files:end -->
 **Analytics, errors**
 
 | Variable | Read by | Kind | Preview | Production |

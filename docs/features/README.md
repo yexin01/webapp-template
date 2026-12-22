@@ -18,6 +18,7 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 | Language models: chat with tools and structured output, embeddings, a token budget per day | pack `llm` | the check card on `/dashboard`; `UsagePanel` for your page | `LanguageModelService` and `EmbeddingService` (`app.modules.llm.api`) | [Language models](llm.md) | <!-- pack:llm -->
 | Web search, with Tavily, Brave or Exa | pack `websearch` | `/web-search`, `POST /api/v1/websearch` | `WebSearchService.search(ctx, WebSearch(query=...))` | [Web search](websearch.md) | <!-- pack:websearch -->
 | A web page a user names, as Markdown, and the pages of a site, with `direct` fetching or Firecrawl | pack `scrape` | `/scrape` | `ScrapeService.read(ctx, url)` | [Reading web pages](scrape.md) | <!-- pack:scrape -->
+| File uploads to an S3-compatible store, and each file's text | pack `files` | `/files`, `POST /api/v1/files` | `FileService.read_text(file_id)`, the events `FileReady` and `FileDeleted` | [Files](files.md) | <!-- pack:files -->
 | Read-only access for AI agents outside the app, over MCP | pack `mcp` | `POST /api/v1/mcp` | an `AgentTool` in the module's `Contribution` | [MCP clients](../integrations.md#mcp-clients-optional) | <!-- pack:mcp -->
 | A chat that answers from what the user may read, with read-only tools, as the answer is written | pack `assistant` | `/assistant`, `/api/v1/assistant/conversations` | `RunService.prepare` and `events`; a `ModelTool` in the module's `Contribution` | [Assistant](assistant.md) | <!-- pack:assistant -->
 | Notifications inside the app: a bell, a list, read and unread, preferences | pack `notifications` | the header bell, `/notifications` | `kernel.notifier.notify(Notice(...))` from a handler or a job | [Notifications](notifications.md) | <!-- pack:notifications -->
@@ -25,9 +26,15 @@ What this code can already do. Each row is finished work: its rules, API, page, 
 A **core** feature is in every app. A **pack** can be left out, and its lines in shared files carry its marker, `pack:<name>`, so `git grep -n "pack:<name>"` shows all of it that is not in files of its own ([Packs](../architecture.md#packs)).
 
 <!-- pack:template:start -->
+## Combine features
+
+Asked for a product that needs more than one of them, such as a chat with your documents? [The recipes](recipes.md) say which to keep, what already works together, what is left to write and how to test it, with one worked example in full.
+<!-- pack:template:end -->
+
+<!-- pack:template:start -->
 ## Take a feature
 
-You are asked to "build <feature>" with this repository as the reference. To combine features, start from [the recipes](recipes.md). Take the first way that fits:
+You are asked to "build <feature>" with this repository as the reference. Take the first way that fits:
 
 1. **A new app.** Keep the features you want when you create it; what they need comes with them:
 

@@ -6,6 +6,7 @@ How to combine features, for a coding agent that has never seen this repository.
 
 - **Keep the features** when you create an app: `pnpm init-template --name "Your Product" --slug your-product --with <names>` ([quick start](../../README.md#quick-start)). What a feature needs comes with it. In an app made earlier, take them with `pnpm --silent pack:show <name> --summary` ([Take a feature](README.md#take-a-feature)).
 - **No account of a provider is needed to try one.** The models, the search, the page reader and the file store each have a mock, and the mock is the default (`LLM_MODE`, `WEBSEARCH_MODE`, `SCRAPE_MODE`, `FILES_MODE`). Run the app as in [setup](../setup.md); signing in needs Clerk.
+- **In production** every mode is `live` or `disabled`: `mock` and `sandbox` are refused there, and `live` is refused anywhere else. `sandbox` below means a real provider on your machine or a preview.
 - **Tests:** `cd apps/api && uv run pytest --require-db <files>` needs the local PostgreSQL (`pnpm db:up`); the web's are `pnpm --filter web exec vitest run <paths>`. Before you say that something works, follow [AGENTS.md](../../AGENTS.md), "Verify before claiming anything works".
 - **The assistant only reads.** A tool that changes something is not a recipe here.
 

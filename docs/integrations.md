@@ -20,6 +20,7 @@ Each integration has a mode in `.env`:
 | `LLM_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:llm -->
 | `WEBSEARCH_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:websearch -->
 | `SCRAPE_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:scrape -->
+| `FILES_MODE` | `disabled`, `mock`, `sandbox` | `disabled`, `mock`, `sandbox` | `disabled`, `live` | <!-- pack:files -->
 | `ANALYTICS_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:posthog -->
 | `ERROR_REPORTING_MODE` | `disabled`, `sandbox` | `disabled`, `sandbox` | `disabled`, `live` | <!-- pack:sentry -->
 
@@ -46,6 +47,7 @@ Status in this repository on 2026-12-11. Nothing has been run against a real pro
 | LLM provider | Adapter and limits against loopback stubs. Real model-metadata call | `mocked`. Call `NOT RUN` | `pnpm check:setup` (read only) | <!-- pack:llm -->
 | Web search (Tavily, Brave, Exa) | The adapters' requests, answers and refusals against stubs, the mock, the limits, the cleaning of results and the privacy of the query (`apps/api/tests/unit/test_websearch_adapters.py`, `test_websearch_domain.py`, `tests/integration/test_websearch_routes.py`). A real search | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (one search, with `WEBSEARCH_MODE=sandbox`) | <!-- pack:websearch -->
 | Web page reading: the API's own fetcher, Firecrawl | `PublicHttp` against HTTP and TLS servers on the loopback address; the converter, `robots.txt` and sitemaps; the Firecrawl adapter's requests, retries and refusals against a stub (`apps/api/tests/unit/test_public_http.py`, `test_scrape_*.py`). A real page and a real Firecrawl read | `mocked` and `local`. Real requests `NOT RUN` | `SCRAPE_MODE=sandbox`, then read a page on `/scrape`; with Firecrawl, `pnpm check:setup` checks the key | <!-- pack:scrape -->
+| File store (S3-compatible) | The adapter's signatures and requests against a loopback stub and AWS's published examples, the local store, the three steps of an upload, deletion, and the check (`apps/api/tests/unit/test_files_s3.py`, `test_files_local.py`, `test_files_probe.py`, `tests/integration/test_files_api.py`); the page (`apps/web/src/features/files/*.test.*`). A real store | `mocked` and `local`. Real store `NOT RUN` | `pnpm check:setup` (writes and deletes a small object, with `FILES_MODE=sandbox`) | <!-- pack:files -->
 | Resend | Settings, message limits, the sandbox recipient rule, the adapter's requests, retries and refusals against a stub transport, the mock, and the check (`apps/api/tests/unit/test_email.py`, `tests/integration/test_email_check.py`). A real domain read and send | `mocked`. Real calls `NOT RUN` | `pnpm check:setup` (reads the domain), then `pnpm check:setup --send-test-events` (one email to `delivered@resend.dev`) | <!-- pack:resend -->
 | Vercel | Packaging and routing of the root `vercel.json` with the pinned CLI, no deployment (`pnpm test:vercel-build`) | `local`. The platform: `NOT VERIFIED` | A preview deployment you authorize ([deployment.md](deployment.md#verify-the-first-preview)) |
 
@@ -75,6 +77,7 @@ After filling in `.env` and running `pnpm dev`, sign in and open `/integrations`
 | LLM provider | Retrieves the model's metadata (no tokens generated) | None; counts toward the LLM check limits | <!-- pack:llm -->
 | Web search | Searches for the word `example` and shows that the provider accepted the key | One search of your provider's plan, counted against the application's limits | <!-- pack:websearch -->
 | Web pages | With Firecrawl, asks for the account's credits, which fails on a refused key. With the API's own fetcher there is no account to check: Skipped. No page is read | None | <!-- pack:scrape -->
+| File store | Writes, reads, copies and deletes a small object, checks that a copy conditional on an ETag is refused for another object, and reads a small text in the process that reads files | One small object, deleted again; counts against the diagnostics limits | <!-- pack:files -->
 | PostHog | Sends the allowlisted event `integration_test_sent` and flushes it | One event in your project | <!-- pack:posthog -->
 | Sentry | Sends a synthetic `IntegrationTestError` and flushes it | One issue in your project | <!-- pack:sentry -->
 
@@ -497,6 +500,31 @@ A page a user names, as Markdown (`POST /api/v1/scrape`), or the pages of its si
 | "This address does not lead to a public web server" | A private, local or reserved address, or a name that resolves to one | Expected: nothing on your own network is read |
 
 <!-- pack:scrape:end -->
+<!-- pack:files:start -->
+## File store
+
+Uploads and downloads of a user's files. API: `apps/api/app/modules/files` (the `FileStore` port, an S3 adapter that signs its own requests, a local folder for `mock`, extraction and the check); web: `apps/web/src/features/files`, the page `/files`. The whole feature, with its rules, limits and the setup of AWS, Cloudflare R2 and Supabase Storage (MinIO for local tries only): [features/files.md](features/files.md). Steps: [setup.md](setup.md#file-store).
+
+| Variable | Apps | Notes |
+|---|---|---|
+| `FILES_MODE` | api, web | `mock` (the default: a folder on this machine), `sandbox`, `live` (production only), `disabled` (uploads and downloads answer `503 NOT_CONFIGURED`; files already read can be listed, read and deleted) |
+| `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` | api | Required with `sandbox` and `live`. A private bucket; a key for that bucket only where the provider offers one |
+| `FILES_S3_REGION` | api | `auto` is R2's only; AWS needs the bucket's region, Supabase the project's |
+| `NEXT_PUBLIC_FILES_ORIGIN` | web | With `sandbox` and `live`: the store's origin, for `connect-src`. Baked at build time |
+| `FILES_MAX_BYTES` and the other limits | api | In [`.env.example`](../.env.example) |
+
+The store receives every file, and who can reach the bucket can read them. No object key holds a file's name (keys are made of IDs), but a download address carries it in its query (`response-content-disposition`), so the store receives the name with each download and its access logs may keep it. The adapter's facts come from S3's own specification and examples, and no store has been called: [limitations](limitations.md) lists what was not observed.
+
+| What you see | Why | What to do |
+|---|---|---|
+| The browser reports a CORS error on an upload | The store does not allow your origin, `PUT` or `Content-Type` (AWS and R2: the bucket's rule; MinIO: the server's setting; Supabase: not configurable) | [features/files.md](features/files.md#set-up-a-store) |
+| The page's console reports a Content Security Policy violation | `NEXT_PUBLIC_FILES_ORIGIN` is not the origin of `FILES_S3_ENDPOINT` | Set it and build again |
+| "The file store refused the request" (`not_configured`) | A wrong key, region or bucket, or a key without the permissions | Check `files_store_request_failed` in the logs (`http_status`, `error_code`) |
+| The check says to give the key `s3:ListBucket` (`missing_object_refused`) | On AWS, a missing object answers `403` without it | Add it for the bucket |
+| The check says a download was answered without `Content-Disposition: attachment` (`download_not_attachment`) | The store neither follows the signed address nor keeps the object's disposition: a browser could show a file | Use another store |
+| A file stays "Reading its text" | A step failed, or no place was free, and it waits for the job | Run `drain-outbox` every minute ([operations.md](operations.md#scheduled-jobs)) |
+
+<!-- pack:files:end -->
 ## Callback URL summary
 
 | Provider | URL | Environment |
