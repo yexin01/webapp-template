@@ -297,12 +297,14 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 
 - **More events:** see [Offer an event](#offer-an-event-from-a-module).
 - **Other limits:** `MAX_ENDPOINTS`, `DELIVERY_TIMEOUT_SECONDS`, `DELIVERY_RETENTION`, `ROTATION_OVERLAP` and the turn-off numbers are constants in `domain.py`; the attempts are `OUTBOX_MAX_ATTEMPTS`, which all events share.
-- **Telling the owner an endpoint was turned off** (an email, a notice): handle it where `_judge` calls `turn_off` in `service.py`, or record an event there.
+- **Telling the owner an endpoint was turned off:** record an event where `_judge` calls `turn_off` in `service.py`, and let its handler send a notice through the kernel's `Notifier` port, or an email.
 - **Custom headers or payload versions:** add them in `_attempt`; keep the three headers of the specification, or receivers' libraries stop working.
 
 ## Limits and cost
 
-No account and no fee. Each attempt holds one outbox pass for at most 10 seconds, so a slow endpoint delays the events behind it in that pass by that much and no more. 10 endpoints per user or organization; 10 attempts per delivery; 30 days of deliveries. Writes (adding, changing, testing, sending again) share the user's limit of writes per minute. There is no limit of its own on events per minute: an application that makes events fast sends as fast as the outbox drains.
+No account and no fee. 10 endpoints per user or organization; 10 attempts per delivery; 30 days of deliveries. Writes (adding, changing, testing, sending again) share the user's limit of writes per minute. There is no limit of its own on events per minute: an application that makes events fast sends as fast as the outbox drains.
+
+**An endpoint that hangs.** Each attempt takes at most 10 seconds. A delivery's first attempt is made after the request that caused its event, so one slow attempt does not stand in another customer's way. Many events to an endpoint that hangs can: an instance runs a bounded number of passes at once, a request that finds none free leaves its events to another pass or to `drain-outbox` (the log line `after_response_dispatch_deferred`), and that job makes the retries one after another, each to such an endpoint costing it up to 10 seconds, until the endpoint is turned off. Watch that line and `outbox_drain_incomplete`; nothing here gives each customer a share of its own.
 
 ## What it does not do
 

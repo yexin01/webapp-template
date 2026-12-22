@@ -228,7 +228,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - Order is not kept: a retried event can arrive after a later one.
 - Addresses on another port than 443 are refused, and a receiver on a private network cannot be reached.
 - The signing key has no overlap when it changes: every endpoint's secret changes at once.
-- No limit of its own bounds events per minute, and one owner's slow endpoints delay the events behind theirs in the same outbox pass by up to 10 s each.
+- No limit of its own bounds events per minute, and customers share the outbox. Many events to an endpoint that hangs, at up to 10 s an attempt, can fill an instance's dispatch passes and use up the time of `drain-outbox`, so that other customers' events and retries wait. Nothing gives each customer a share of its own.
 - A receiver that does not check the signature can be deceived by anyone who finds its address (T-34).
 
 <!-- pack:outgoing-webhooks:end -->
