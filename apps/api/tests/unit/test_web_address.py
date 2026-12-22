@@ -93,6 +93,7 @@ def test_an_address_gets_one_form(written: str, address: str) -> None:
         "https://[::1/",
         "https://[fe80::1%25en0]/",
         "https://[1.2.3.4]/",
+        "https://[v1.a]/",
         "https://example.com\u2044evil.example/",
         "https://\u2603.example/",
         "https://example.com/\ud800",

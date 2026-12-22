@@ -19,6 +19,7 @@ import {
   validateGlobalConfig,
   validateRepoConfig,
 } from "../lib/config.mjs";
+import { matchGlob } from "../lib/glob.mjs";
 import { repoLayout } from "../lib/paths.mjs";
 import { tempDir } from "./helpers/tmp.mjs";
 
@@ -87,13 +88,13 @@ test("the defaults are the design's", () => {
   assert.deepEqual(DEFAULT_GLOBAL.ceilings, { fiveHour: 0.99, sevenDay: 0.99 });
   assert.deepEqual(DEFAULT_GLOBAL.limits, { features: 2, perRepo: 2, heavy: 1, loadFactor: 2 });
   assert.deepEqual(DEFAULT_GLOBAL.rounds, { planReview: 3, review: 5, dryRounds: 2, buildFix: 2, verifyFix: 3 });
-  assert.deepEqual(DEFAULT_GLOBAL.models.conductor, { model: "claude-sonnet-5-5", effort: "medium" });
-  assert.deepEqual(DEFAULT_GLOBAL.models.planner, { model: "claude-opus-5-5", effort: "high" });
-  assert.deepEqual(DEFAULT_GLOBAL.models.reviewer, { model: "claude-opus-5-5", effort: "high" });
-  assert.deepEqual(DEFAULT_GLOBAL.models.retro, { model: "claude-opus-5-5", effort: "high" });
-  assert.deepEqual(DEFAULT_GLOBAL.models.verifier, { model: "claude-opus-5-5", effort: "max" });
-  assert.deepEqual(DEFAULT_GLOBAL.models.builder, { model: "claude-sonnet-5-5", effort: "high" });
-  assert.deepEqual(DEFAULT_GLOBAL.models.fixer, { model: "claude-sonnet-5-5", effort: "high" });
+  assert.deepEqual(DEFAULT_GLOBAL.models.conductor, { model: "claude-sonnet-5-6", effort: "medium" });
+  assert.deepEqual(DEFAULT_GLOBAL.models.planner, { model: "claude-opus-5-6", effort: "high" });
+  assert.deepEqual(DEFAULT_GLOBAL.models.reviewer, { model: "claude-opus-5-6", effort: "high" });
+  assert.deepEqual(DEFAULT_GLOBAL.models.retro, { model: "claude-opus-5-6", effort: "high" });
+  assert.deepEqual(DEFAULT_GLOBAL.models.verifier, { model: "claude-opus-5-6", effort: "max" });
+  assert.deepEqual(DEFAULT_GLOBAL.models.builder, { model: "claude-sonnet-5-6", effort: "high" });
+  assert.deepEqual(DEFAULT_GLOBAL.models.fixer, { model: "claude-sonnet-5-6", effort: "high" });
   assert.deepEqual(DEFAULT_GLOBAL.models.runner, { model: "claude-haiku-5-5", effort: "low" });
   assert.deepEqual(Object.keys(DEFAULT_GLOBAL.models), [...ROLES]);
   assert.deepEqual(DEFAULT_GLOBAL.lessons, { brief: 15, cap: 100, retireAfterRetros: 20, promoteAt: 3 });
@@ -153,6 +154,26 @@ test("a repository shaped like webapp-template gets the design's configuration",
   c.park.push("x");
   assert.equal(DEFAULT_PARK.length, 8);
   assert.deepEqual(proposeRepoConfig(dir, { name: "webapp-template" }).park, DEFAULT_PARK);
+});
+
+test("the proposal protects what decides the checks, whether the repository has it yet or not, and what its code owners name", (t) => {
+  const root = tempDir(t);
+  const files = {
+    "package.json": "{}",
+    ".github/workflows/ci.yml": "",
+    ".github/CODEOWNERS": ["# who", "* @o", "/scripts/ @o", "/infra @o", "/vercel.json @o", "tools @o", "*.pem @o", "/supabase/migrations/ @o", "![x] @o", ""].join("\n"),
+    "infra/main.tf": "",
+    "vercel.json": "{}",
+  };
+  for (const [file, contents] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), contents);
+  }
+  const globs = proposeRepoConfig(root, { name: "app" }).protected;
+  const covers = (file) => globs.some((glob) => matchGlob(glob, file));
+  for (const file of ["package.json", "apps/api/pytest.ini", "apps/api/ruff.toml", "vitest.config.ts", "apps/web/tsconfig.json", ".npmrc", ".github/workflows/new.yml", "scripts/x/y.mjs", "infra", "infra/main.tf", "vercel.json", "a/tools/b", "certs/a.pem"]) assert.equal(covers(file), true, file);
+  for (const file of ["src/index.js", "supabase/migrations/1.sql", "vercel.json/x", "infrastructure/x", "README.md"]) assert.equal(covers(file), false, file);
+  assert.deepEqual(validateRepoConfig({ ...proposeRepoConfig(root, { name: "app" }), checks: { quick: "true", full: "true" } }), []);
 });
 
 test("the database rule reads the repository's own files and gives up where they are not what it expects", (t) => {
@@ -345,12 +366,12 @@ test("a path must stay inside the repository, a key must be known, a command mus
 
 test("a repository's models name known roles and efforts, and may set one of the two", () => {
   const problems = (models) => validateRepoConfig({ ...ok, models });
-  assert.deepEqual(problems({ builder: { effort: "max" }, retro: { model: "claude-opus-5-5" } }), []);
+  assert.deepEqual(problems({ builder: { effort: "max" }, retro: { model: "claude-opus-5-6" } }), []);
   assert.deepEqual(problems({ cook: { model: "m" } }), ["models.cook: not a role (conductor, planner, reviewer, verifier, builder, fixer, retro, runner)"]);
   assert.deepEqual(problems({ builder: { effort: "ludicrous" } }), ["models.builder.effort: must be one of low, medium, high, xhigh, max"]);
   assert.deepEqual(problems({ builder: { model: "" } }), ["models.builder.model: must be a model name"]);
   assert.deepEqual(problems({ builder: { tokens: 1 } }), ["models.builder.tokens: unknown key"]);
-  assert.deepEqual(problems({ builder: "claude-opus-5-5" }), ["models.builder: must be an object"]);
+  assert.deepEqual(problems({ builder: "claude-opus-5-6" }), ["models.builder: must be an object"]);
   assert.deepEqual(problems([]), ["models: must be an object"]);
 });
 
@@ -441,10 +462,10 @@ test("the global configuration is the data directory's config.json over the defa
   const home = tempDir(t);
   assert.deepEqual(loadGlobalConfig(home), DEFAULT_GLOBAL);
   assert.notEqual(loadGlobalConfig(home), DEFAULT_GLOBAL);
-  put(home, { "config.json": JSON.stringify({ ceilings: { fiveHour: 0.9 }, models: { builder: { model: "claude-opus-5-5" } } }) });
+  put(home, { "config.json": JSON.stringify({ ceilings: { fiveHour: 0.9 }, models: { builder: { model: "claude-opus-5-6" } } }) });
   const c = loadGlobalConfig(home);
   assert.deepEqual(c.ceilings, { fiveHour: 0.9, sevenDay: 0.99 });
-  assert.deepEqual(c.models.builder, { model: "claude-opus-5-5", effort: "high" });
+  assert.deepEqual(c.models.builder, { model: "claude-opus-5-6", effort: "high" });
   assert.deepEqual(c.rounds, DEFAULT_GLOBAL.rounds);
   assert.deepEqual(validateGlobalConfig(c), []);
   assert.deepEqual(DEFAULT_GLOBAL.ceilings, { fiveHour: 0.99, sevenDay: 0.99 });
@@ -453,7 +474,7 @@ test("the global configuration is the data directory's config.json over the defa
 test("--set values parse as JSON when they can, and a repository's model overrides the global one", () => {
   assert.deepEqual(setPath({}, "limits.features", "3"), { limits: { features: 3 } });
   assert.deepEqual(setPath({}, "checks.full", "pnpm verify"), { checks: { full: "pnpm verify" } });
-  assert.deepEqual(modelFor(DEFAULT_GLOBAL, { models: { builder: { model: "claude-opus-5-5", effort: "high" } } }, "builder"), { model: "claude-opus-5-5", effort: "high" });
+  assert.deepEqual(modelFor(DEFAULT_GLOBAL, { models: { builder: { model: "claude-opus-5-6", effort: "high" } } }, "builder"), { model: "claude-opus-5-6", effort: "high" });
   // Other values: booleans, lists, null, quoted text; text that is not JSON stays text, digits and all.
   assert.deepEqual(setPath({}, "push", "false"), { push: false });
   assert.deepEqual(setPath({}, "heavy", '["a b","c"]'), { heavy: ["a b", "c"] });
@@ -476,12 +497,12 @@ test("--set values parse as JSON when they can, and a repository's model overrid
 });
 
 test("modelFor starts from the global model of the role, and a repository may set the model, the effort or both", () => {
-  assert.deepEqual(modelFor(DEFAULT_GLOBAL, {}, "verifier"), { model: "claude-opus-5-5", effort: "max" });
+  assert.deepEqual(modelFor(DEFAULT_GLOBAL, {}, "verifier"), { model: "claude-opus-5-6", effort: "max" });
   assert.deepEqual(modelFor(DEFAULT_GLOBAL, { models: {} }, "runner"), { model: "claude-haiku-5-5", effort: "low" });
-  assert.deepEqual(modelFor(DEFAULT_GLOBAL, { models: { builder: { effort: "max" } } }, "builder"), { model: "claude-sonnet-5-5", effort: "max" });
+  assert.deepEqual(modelFor(DEFAULT_GLOBAL, { models: { builder: { effort: "max" } } }, "builder"), { model: "claude-sonnet-5-6", effort: "max" });
   assert.deepEqual(modelFor(DEFAULT_GLOBAL, { models: { builder: { model: "x" } } }, "builder"), { model: "x", effort: "high" });
   // Another role's override does not leak in.
-  assert.deepEqual(modelFor(DEFAULT_GLOBAL, { models: { fixer: { model: "x", effort: "low" } } }, "builder"), { model: "claude-sonnet-5-5", effort: "high" });
+  assert.deepEqual(modelFor(DEFAULT_GLOBAL, { models: { fixer: { model: "x", effort: "low" } } }, "builder"), { model: "claude-sonnet-5-6", effort: "high" });
   assert.throws(() => modelFor(DEFAULT_GLOBAL, {}, "cook"), TypeError);
 });
 
