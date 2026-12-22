@@ -120,6 +120,10 @@ async function renderPanel() {
 }
 
 const row = (title: string) => screen.getByRole("heading", { level: 3, name: title }).closest("li")!;
+const ask = async (words: string) => {
+  await userEvent.type(screen.getByLabelText("Your question"), words);
+  await userEvent.keyboard("{Enter}");
+};
 
 describe("knowledge base page", () => {
   it("has its heading and says it is loading until the list answers", async () => {
@@ -825,11 +829,6 @@ describe("asking the mock model (LLM_MODE=mock)", () => {
 });
 
 describe("asking", () => {
-  const ask = async (words: string) => {
-    await userEvent.type(screen.getByLabelText("Your question"), words);
-    await userEvent.keyboard("{Enter}");
-  };
-
   it("shows the answer, takes focus to it and announces it", async () => {
     api.askKnowledge.mockResolvedValue(answer());
     await renderPanel();
@@ -1124,5 +1123,91 @@ describe("what a document, a page or a model wrote (R5)", () => {
       expect(form.querySelector("input:not([type=radio])[name], textarea[name], select[name]")).toBeNull();
     }
     await act(async () => undefined);
+  });
+});
+
+describe("the day's tokens, which the page shows", () => {
+  const Usage = ({ refresh }: { refresh: number }) => <p>Spent here: {refresh}</p>;
+  const spent = () => screen.getByText(/^Spent here:/).textContent;
+  const renderWithUsage = async (heading = "Ask") => {
+    render(<KnowledgePanel Usage={Usage} />);
+    await screen.findByRole("heading", { level: 2, name: heading });
+  };
+  const nothingFound = { passages: [], waiting_for_reindex: 0 };
+
+  it("are read again once a question is answered, not while it waits", async () => {
+    let finish: (value: Schemas["AnswerOut"]) => void = () => undefined;
+    api.askKnowledge.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    await renderWithUsage();
+    await ask("When?");
+    expect(spent()).toBe("Spent here: 0");
+
+    await act(async () => finish(answer()));
+    expect(spent()).toBe("Spent here: 1");
+  });
+
+  it("are read again after a question that failed, and after a search, whether it failed or not", async () => {
+    // A request that fails may have spent tokens before it did: the question is embedded before it is answered.
+    const failed = new ApiError(502, "DEPENDENCY_UNAVAILABLE", "No usable answer.", null);
+    api.askKnowledge.mockRejectedValue(failed);
+    api.searchKnowledge.mockResolvedValueOnce(nothingFound).mockRejectedValue(failed);
+    await renderWithUsage();
+    await ask("When?");
+    await screen.findByRole("alert");
+    expect(spent()).toBe("Spent here: 1");
+
+    await userEvent.click(screen.getByRole("button", { name: "Search only" }));
+    await waitFor(() => expect(spent()).toBe("Spent here: 2"));
+    await userEvent.click(screen.getByRole("button", { name: "Search only" }));
+    await waitFor(() => expect(spent()).toBe("Spent here: 3"));
+  });
+
+  it("are not read again for a question that was never sent", async () => {
+    await renderWithUsage();
+    await userEvent.click(screen.getByRole("button", { name: "Ask" }));
+    expect(screen.getByText("Type a question.")).toBeInTheDocument();
+    expect(spent()).toBe("Spent here: 0");
+  });
+
+  it("are read again when a look finds a document embedded", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const working = doc("d1", "Notes", { status: "processing", passage_count: null, embedded_count: 0 });
+      api.listKnowledgeDocuments.mockResolvedValue(listing([working]));
+      api.getKnowledgeDocument.mockResolvedValueOnce(working).mockResolvedValue(doc("d1", "Notes"));
+      await renderWithUsage();
+      await act(() => vi.advanceTimersByTimeAsync(2_500));
+      expect(spent()).toBe("Spent here: 0"); // still being worked on
+
+      // One act() for each look: what a look finds is on the page only when its act() ends.
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+      expect(spent()).toBe("Spent here: 1");
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(spent()).toBe("Spent here: 1"); // once for each document
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stand after the documents, so that nothing moves when they arrive", async () => {
+    await renderWithUsage();
+    const documents = screen.getByRole("heading", { level: 2, name: "Documents" }).closest("section")!;
+    const shown = screen.getByText(/^Spent here:/);
+    expect(documents.compareDocumentPosition(shown)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("are shown where no chat model is set up: a search embeds its words", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue(listing([], { answers: false }));
+    api.searchKnowledge.mockResolvedValue(nothingFound);
+    await renderWithUsage("Search");
+    await userEvent.type(screen.getByLabelText("Search for"), "ship{Enter}");
+    await waitFor(() => expect(spent()).toBe("Spent here: 1"));
+  });
+
+  it("are not shown where the knowledge base is not set up", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue(listing([], { available: false }));
+    render(<KnowledgePanel Usage={Usage} />);
+    await screen.findByText("No documents yet");
+    expect(screen.queryByText(/^Spent here:/)).toBeNull();
   });
 });
