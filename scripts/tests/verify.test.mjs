@@ -57,6 +57,20 @@ test("every step names a script, file and job that exist", () => {
   }
 });
 
+// The factory is the template's own: a copy without tools/factory (init-template removed it) has no tests of it to run.
+test("the factory's tests are a step after scripts-tests where tools/factory exists, and no step where it does not", (t) => {
+  const ids = (root) => catalog({ root, migrations: [] }).map((step) => step.id);
+  const here = ids(repo);
+  assert.equal(here[here.indexOf("scripts-tests") + 1], "factory-tests");
+  const step = catalog({ root: repo, migrations: [] }).find((candidate) => candidate.id === "factory-tests");
+  assert.deepEqual([step.command, step.args, step.summary], ["pnpm", ["test:factory"], "node-test"]);
+
+  const { root } = scratchRoot(t);
+  assert.ok(!ids(root).includes("factory-tests"), "a root without tools/factory has the step");
+  mkdirSync(path.join(root, "tools/factory"), { recursive: true });
+  assert.ok(ids(root).includes("factory-tests"), "a root with tools/factory lacks the step");
+});
+
 test("the API steps are the ones CI runs from apps/api, with the migrations listed one by one", () => {
   const steps = catalog({ root: repo });
   const squawk = steps.find((step) => step.id === "api-migrations");

@@ -94,6 +94,29 @@ export function holdsContact(text, value) {
   return new RegExp(`(?:^|[\\s*<(\\[])${escaped}(?=$|[\\s*>)\\]])`, "m").test(text);
 }
 
+/**
+ * `text`, the contents of .github/CODEOWNERS, without the rules for the paths in `gone` (repository-relative, no
+ * slashes at the ends) or for anything inside them. A paragraph (lines between blank lines) that has no rule left
+ * loses its comment too; one that keeps a rule keeps its comment.
+ */
+export function dropCodeOwnersRules(text, gone) {
+  const isRule = (line) => line.trim() !== "" && !line.trim().startsWith("#");
+  const goes = (line) => {
+    const target = line.trim().split(/\s+/)[0].replace(/^\/|\/$/g, "");
+    return gone.some((path) => target === path || target.startsWith(`${path}/`));
+  };
+  // The paragraphs and the blank lines between them, alternately.
+  const parts = text.split(/(\n\n+)/);
+  let result = "";
+  for (let i = 0; i < parts.length; i += 2) {
+    const lines = parts[i].split("\n");
+    const kept = lines.filter((line) => !(isRule(line) && goes(line)));
+    if (kept.length < lines.length && !kept.some(isRule)) continue;
+    result += (result ? parts[i - 1] : "") + kept.join("\n");
+  }
+  return text.endsWith("\n") && result && !result.endsWith("\n") ? `${result}\n` : result;
+}
+
 /** Whether a rule of .github/CODEOWNERS has exactly the owners `value`, in any order (GitHub ignores the order). */
 export function holdsCodeOwners(text, value) {
   const owners = (list) => [...list].sort().join(" ");
@@ -107,10 +130,12 @@ export function holdsCodeOwners(text, value) {
 /**
  * The template maintainers' own records. An adopter's copy drops them by default
  * (`--keep-template-material` keeps them): the DEC-001 deployment proof and the
- * integration notes, and the files in the evidence folder, which describe runs
- * of the template itself. The adopter's evidence starts empty.
+ * integration notes, the factory (tools/factory and the plugin that installs it,
+ * .claude-plugin: an adopter's project installs it by reference, with no copy),
+ * and the files in the evidence folder, which describe runs of the template
+ * itself. The adopter's evidence starts empty.
  */
-export const TEMPLATE_ONLY_PATHS = ["proofs", "docs-notes"];
+export const TEMPLATE_ONLY_PATHS = ["proofs", "docs-notes", "tools/factory", ".claude-plugin"];
 export const EVIDENCE_DIR = "dev-docs/evidence";
 
 /** The specification stays as inherited reference; this marks the banner init-template adds to it. */

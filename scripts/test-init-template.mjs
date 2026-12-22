@@ -19,7 +19,7 @@
  * enforced by check-placeholders.
  *
  * Adopter policy: an initialized copy no longer carries the template's own
- * records (the DEC-001 proof, the integration notes, the evidence files) or
+ * records (the DEC-001 proof, the integration notes, the factory, the evidence files) or
  * the template owner's open-decisions regime in AGENTS.md, keeps the
  * specification as inherited reference, drops template-only prose, and still
  * resolves every relative Markdown link; --keep-template-material changes
@@ -229,6 +229,8 @@ try {
   // 1. A real run renames everything and creates .env from the example.
   const dir = copyTrackedFiles();
   dirs.push(dir);
+  const toolsBefore = existsSync(path.join(dir, "tools")) ? readdirSync(path.join(dir, "tools")) : [];
+  const packageBefore = readFileSync(path.join(dir, "package.json"), "utf8");
   const first = init(dir, ["--name", NAME, "--slug", SLUG, "--db-port", PORT, ...CONTACTS]);
   check(first.status === 0, `init failed: ${first.stderr}`);
   for (const rel of walk(dir)) {
@@ -268,7 +270,15 @@ try {
   check(checkPlaceholders(dir) === 0, "check-placeholders failed after init");
 
   // 1a. The adopter policy: the template's own records are gone, its rules for agents are neutral, links hold.
-  for (const gone of ["proofs", "docs-notes"]) check(!existsSync(path.join(dir, gone)), `${gone} was not removed`);
+  for (const gone of ["proofs", "docs-notes", "tools/factory", ".claude-plugin"]) {
+    check(!existsSync(path.join(dir, gone)), `${gone} was not removed`);
+  }
+  // tools/ goes with the factory when the factory was all it held.
+  check(toolsBefore.includes("factory"), "the template has no tools/factory, so its removal was not checked");
+  check(
+    existsSync(path.join(dir, "tools")) === toolsBefore.some((entry) => entry !== "factory"),
+    "tools/ was not removed with tools/factory, or was removed with something else in it",
+  );
   check(
     readdirSync(path.join(dir, "dev-docs/evidence")).join() === "README.md",
     "dev-docs/evidence should hold only the adopter's README",
@@ -294,6 +304,20 @@ try {
     check(pattern.test(agents), `the adopter AGENTS.md lost the rule: ${rule}`);
   }
   const scripts = JSON.parse(read("package.json")).scripts;
+  // No trace of the factory's tests: the script goes with the folder, and nothing else of package.json changes but the
+  // name and the keys the template's own tooling (the manifest's internal pack) deletes.
+  check(!("test:factory" in scripts), "package.json still has the script test:factory, for a folder that was removed");
+  const packageExpected = JSON.parse(packageBefore.replaceAll(ORIGINAL_NAME, NAME).replaceAll(ORIGINAL_SLUG, SLUG));
+  delete packageExpected.scripts["test:factory"];
+  for (const edit of packNamed("template").edits.filter(({ file, op }) => file === "package.json" && op === "deleteKeys")) {
+    const target = edit.at.reduce((node, key) => node?.[key], packageExpected);
+    for (const key of edit.keys) delete target?.[key];
+  }
+  check(
+    read("package.json") === `${JSON.stringify(packageExpected, null, 2)}\n`,
+    "package.json changed in more than the name, the script test:factory and the keys of the template's own tooling",
+  );
+  check(!/tools\/factory/.test(ownersFile), ".github/CODEOWNERS still has a rule or a comment for tools/factory");
   for (const [, command] of agents.matchAll(/pnpm ([a-z][\w:-]*)/g)) {
     check(command in scripts, `the adopter AGENTS.md names pnpm ${command}, which package.json does not define`);
   }
@@ -392,6 +416,7 @@ try {
   const dryRun = init(dry, ["--name", NAME, "--slug", SLUG, "--db-port", PORT, ...CONTACTS, "--dry-run"]);
   check(dryRun.status === 0, `dry run failed: ${dryRun.stderr}`);
   check(report(dryRun)?.removed.includes("proofs"), "the dry run did not list what init would remove");
+  check(report(dryRun)?.removed.includes("tools/factory"), "the dry run did not list tools/factory");
   check(report(dryRun)?.updated.includes(".github/CODEOWNERS"), "the dry run did not list .github/CODEOWNERS");
   check(JSON.stringify(snapshot(dry)) === JSON.stringify(pristine), "dry run changed files");
   check(!existsSync(path.join(dry, ".env")), "dry run created .env");
@@ -541,6 +566,15 @@ try {
     `init with --keep-template-material removed something: ${keptRun.stderr}`,
   );
   check(existsSync(path.join(kept, "proofs/dec-001/README.md")), "--keep-template-material removed the DEC-001 proof");
+  check(existsSync(path.join(kept, "tools/factory/package.json")), "--keep-template-material removed the factory");
+  check(
+    "test:factory" in JSON.parse(readFileSync(path.join(kept, "package.json"), "utf8")).scripts,
+    "--keep-template-material removed the script test:factory, for a folder it kept",
+  );
+  check(
+    readFileSync(path.join(kept, ".github/CODEOWNERS"), "utf8").split("\n").some((line) => line.startsWith("/tools/factory/ ")),
+    "--keep-template-material removed the code owners rule of tools/factory",
+  );
   check(readdirSync(path.join(kept, "dev-docs/evidence")).length > 1, "--keep-template-material removed the template's evidence");
   check(readFileSync(path.join(kept, "AGENTS.md"), "utf8") === keptAgents, "--keep-template-material replaced AGENTS.md");
   check(readFileSync(path.join(kept, "README.md"), "utf8").includes("TEMPLATE ONLY TEXT"), "--keep-template-material dropped template-only prose");
@@ -574,6 +608,23 @@ try {
   check(
     bareRun.status === 0 && !existsSync(path.join(bare, ".github/CODEOWNERS")),
     `init without .github/CODEOWNERS and without --code-owners failed or recreated the file: ${bareRun.stderr.trim()}`,
+  );
+
+  // 6d. The factory goes from tools/ and the plugin folder goes too, but tools/ stays while something else is in it.
+  const tooled = copyTrackedFiles();
+  dirs.push(tooled);
+  mkdirSync(path.join(tooled, ".claude-plugin"), { recursive: true });
+  writeFileSync(path.join(tooled, ".claude-plugin/plugin.json"), "{}\n");
+  mkdirSync(path.join(tooled, "tools"), { recursive: true });
+  writeFileSync(path.join(tooled, "tools/keep.md"), "The adopter's own.\n");
+  const tooledRun = init(tooled, ["--name", NAME, "--slug", SLUG, ...CONTACTS]);
+  check(tooledRun.status === 0, `init with a folder of the adopter's in tools/ failed: ${tooledRun.stderr.trim()}`);
+  for (const gone of ["tools/factory", ".claude-plugin"]) {
+    check(!existsSync(path.join(tooled, gone)), `${gone} was not removed from a copy with a file of the adopter's in tools/`);
+  }
+  check(
+    existsSync(path.join(tooled, "tools/keep.md")) && existsSync(path.join(tooled, "tools")),
+    "tools/ or the adopter's file in it was removed with tools/factory",
   );
 
   // 7. A run that failed part-way is resumed by the same options: an older run
@@ -631,6 +682,24 @@ try {
     chmodSync(bootstrap, 0o644);
     check(refused.status === 2 && /not writable/.test(refused.stderr), "a read-only target was not refused up front");
     check(JSON.stringify(snapshot(locked)) === JSON.stringify(before), "a refused read-only run changed files");
+  }
+
+  // 8b. tools/ is removed with tools/factory, which needs the project folder: refused up front when it is read-only,
+  // even though the other targets are writable and .env exists (otherwise init would fail part-way, at the rmdir).
+  if (process.getuid?.() !== 0) {
+    const sealed = copyTrackedFiles();
+    dirs.push(sealed);
+    for (const gone of ["proofs", "docs-notes"]) rmSync(path.join(sealed, gone), { recursive: true });
+    writeFileSync(path.join(sealed, ".env"), readFileSync(path.join(sealed, ".env.example")));
+    const before = snapshot(sealed);
+    chmodSync(sealed, 0o555);
+    const refused = init(sealed, ["--name", NAME, "--slug", SLUG, ...CONTACTS]);
+    chmodSync(sealed, 0o755);
+    check(
+      refused.status === 2 && /project folder is not writable/.test(refused.stderr),
+      `a read-only project folder was not refused up front: ${refused.stderr.trim()}`,
+    );
+    check(JSON.stringify(snapshot(sealed)) === JSON.stringify(before), "a refused run in a read-only project folder changed files");
   }
 
   // 9. The shared copy helper never reaches back into the repository: a

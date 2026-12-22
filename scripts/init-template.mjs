@@ -29,12 +29,14 @@
  *
  * The template's own records are not the adopter's: unless
  * `--keep-template-material` is given, the first run also removes the DEC-001
- * deployment proof (proofs/), the integration notes (docs-notes/), and the
- * template's evidence files (dev-docs/evidence/, which then holds only a README
- * for the adopter's own); replaces AGENTS.md with a neutral version that keeps the
- * engineering rules but not the template owner's open-decisions regime; adds a
- * banner to the specification, which stays as inherited reference with the ADRs;
- * drops prose wrapped in template-only markers from the Markdown files; and
+ * deployment proof (proofs/), the integration notes (docs-notes/), the
+ * factory (tools/factory/ and .claude-plugin/, then tools/ if nothing else is
+ * left in it), and the template's evidence files (dev-docs/evidence/, which
+ * then holds only a README for the adopter's own); replaces AGENTS.md with a
+ * neutral version that keeps the engineering rules but not the template
+ * owner's open-decisions regime; adds a banner to the specification, which
+ * stays as inherited reference with the ADRs; drops prose wrapped in
+ * template-only markers from the Markdown files; and
  * turns links to the removed files into plain text. A copy that has finished
  * initializing is not touched again, so the adopter's later edits stay.
  *
@@ -67,6 +69,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -102,6 +105,7 @@ import {
   TEMPLATE_ONLY_BLOCK,
   TEMPLATE_ONLY_PATHS,
   currentSelection,
+  dropCodeOwnersRules,
   isValidName,
   isValidSlug,
   placeRecord,
@@ -298,6 +302,26 @@ const selection = chosen ?? { keep: current.keep, remove: PUBLIC.filter((pack) =
 /** Files and folders the copy drops (repository-relative), computed before anything is changed. */
 const removals = [];
 const removing = (rel) => removals.some((gone) => rel === gone || rel.startsWith(`${gone}/`));
+/** The folders above `rel`, nearest first, up to but not including the project folder. */
+function parentFolders(rel) {
+  const parents = [];
+  for (let dir = path.dirname(rel); dir !== "."; dir = path.dirname(dir)) parents.push(dir);
+  return parents;
+}
+// A template-only path takes the folders above it once they are empty (tools/ once tools/factory is gone); a pack's
+// removal leaves the folders above what it deletes as they are.
+const prunesParents = (rel) => TEMPLATE_ONLY_PATHS.includes(rel);
+/** Removes the folders above a removed path while they are empty. */
+function removeEmptyParents(rel) {
+  for (const dir of parentFolders(rel)) {
+    try {
+      rmdirSync(path.join(root, dir));
+    } catch (error) {
+      if (error.code === "ENOTEMPTY" || error.code === "EEXIST") return;
+      throw error;
+    }
+  }
+}
 
 /** New contents by file, computed in full before anything is written. */
 const pending = new Map();
@@ -390,6 +414,15 @@ if (adopterPolicy) {
   rewrite(SPEC_FILE, (text) =>
     text.includes(SPEC_BANNER_MARKER) ? text : text.replace(/^(# .*\n)/, `$1\n${SPEC_BANNER}\n`),
   );
+  // No trace of what the copy does not carry: the script that runs the factory's tests, and the code owners' rules
+  // for its folders. (package.json is still written last: this is part of the same rewrite.)
+  rewrite("package.json", (text) => {
+    const manifest = JSON.parse(text);
+    if (!manifest.scripts || !("test:factory" in manifest.scripts)) return text;
+    delete manifest.scripts["test:factory"];
+    return `${JSON.stringify(manifest, null, 2)}\n`;
+  });
+  rewrite(".github/CODEOWNERS", (text) => dropCodeOwnersRules(text, [...TEMPLATE_ONLY_PATHS, ...removals]));
 } else if (firstRun && selection.remove.length) {
   rewrite("AGENTS.md", (text) => placeRecord(text, record()));
 }
@@ -425,7 +458,13 @@ const steps = firstRun && !dryRun && selection.remove.length ? CONSISTENCY_STEPS
 if (!dryRun) {
   // Check every target first, so a permission problem changes nothing.
   const targets = [...pending.keys()].map((rel) => [rel, constants.W_OK]);
-  for (const rel of removals) targets.push([path.dirname(rel), constants.W_OK | constants.X_OK]);
+  for (const rel of removals) {
+    targets.push([path.dirname(rel), constants.W_OK | constants.X_OK]);
+    // A parent folder that the removal leaves empty is removed too, which needs the folder above it.
+    if (prunesParents(rel)) {
+      for (const parent of parentFolders(rel)) targets.push([path.dirname(parent), constants.W_OK | constants.X_OK]);
+    }
+  }
   if (envCreated) targets.push([".", constants.W_OK | constants.X_OK]);
   for (const [rel, mode] of targets) {
     try {
@@ -449,7 +488,10 @@ if (!dryRun) {
   };
   try {
     for (const rel of order.filter((rel) => rank(rel) < LAST)) write(rel);
-    for (const rel of removals) rmSync(path.join(root, rel), { recursive: true, force: true });
+    for (const rel of removals) {
+      rmSync(path.join(root, rel), { recursive: true, force: true });
+      if (prunesParents(rel)) removeEmptyParents(rel);
+    }
     for (const rel of order.filter((rel) => rank(rel) === LAST)) write(rel);
   } catch (error) {
     console.error(`init-template: stopped part-way: ${error.message}. Fix the cause, then run the same command again to finish.`);

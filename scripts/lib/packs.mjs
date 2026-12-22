@@ -296,6 +296,7 @@ export const ALLOW = [
   { path: "docs-notes/", packs: "*", reason: "the October 2026 review's integration notes are history" },
   { path: "dev-docs/00-brainstorming/", packs: "*", reason: "design notes are history" },
   { path: "dev-docs/01-plans/", packs: "*", reason: "plans are history" },
+  { path: "tools/factory/", packs: ["mcp", "stripe"], reason: "the template's own factory, which init-template removes from an app: billing is one of its classes of risky change, whatever the app holds, and its prose and examples name an agent's fence and features of apps it builds" },
   { path: ".gitleaks.toml", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
   { path: ".gitleaksignore", packs: "*", reason: "secret rules catch a provider's key whatever the app uses" },
   { path: "scripts/check-secret-scan.mjs", packs: ["resend", "posthog", "stripe"], reason: "the self-test of the secret rules (.gitleaks.toml), which every app keeps" },

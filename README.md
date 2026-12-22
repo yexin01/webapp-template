@@ -165,7 +165,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
 - `docs/`: the documentation below. `dev-docs/`: the specification, the ADRs and the evidence records.
 - `perf/`: k6 scenarios and the local performance server.
 <!-- template-only:start -->
-- `proofs/`, `docs-notes/`: the template maintainers' records; `pnpm init-template` removes them from your copy.
+- `proofs/`, `docs-notes/`: the template maintainers' records. `tools/factory/`: the factory's code, the command line of the autonomous development system ([specification §24](dev-docs/engineering-implementation-plan.md#24-developer-system-factory), [its README](tools/factory/README.md)). `pnpm init-template` removes them from your copy, and `tools/` as well when nothing else is left in it.
 <!-- template-only:end -->
 - `.github/`: CI, CodeQL, the **Database migrate** workflow, and the issue and pull request templates.
 - `vercel.json`: one Vercel project with Services (web and API together, and the crons). `docker-compose.yml`: the local database. `.env.example`: every setting, in tiers.

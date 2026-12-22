@@ -48,6 +48,7 @@
     "init-template": "node scripts/init-template.mjs",
     "test:init-template": "node scripts/test-init-template.mjs",
     "test:scripts": "node --test \"scripts/tests/*.test.mjs\"",
+    "test:factory": "node --test \"tools/factory/tests/*.test.mjs\"",
     "check:placeholders": "node scripts/check-placeholders.mjs",
     "check:links": "node scripts/check-doc-links.mjs",
     "check:packs": "node scripts/check-packs.mjs",
