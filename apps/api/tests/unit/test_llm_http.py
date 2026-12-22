@@ -72,6 +72,11 @@ def events_of(*chunks: bytes, **options: Any) -> list[tuple[str, str]]:
     return [(e.event, e.data) for e in server_sent_events(iter(chunks), **options)]
 
 
+# How vLLM words an input and an output limit that do not fit together (``serving_engine.py`` of v0.12.0, read
+# 2026-12-22).
+_VLLM_OVERFLOW = (
+    "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 8192 tokens"
+)
 # Characters of two, three and four bytes, and an escaped surrogate pair.
 _TEXT = '{"text":"h\u00e9 \u6f22 \U0001f600 \\ud83d\\ude00"}'
 
@@ -283,6 +288,12 @@ class TestRefusals:
             ),
             (400, {"error": {"message": "Prompt contains 9 tokens, too large for model with 8"}}, ContextTooLongError),
             (400, {"error": {"type": "exceed_context_size_error", "message": ""}}, ContextTooLongError),
+            (
+                400,
+                {"error": {"message": f"{_VLLM_OVERFLOW} and your request has 5 input tokens."}},
+                ContextTooLongError,
+            ),
+            (400, {"error": {"message": f'Invalid value: "{_VLLM_OVERFLOW}"'}}, ProviderRejectedError),
             (400, {"error": {"message": "messages.1: 'the prompt is too long' is no name"}}, ProviderRejectedError),
             (400, {"error": {"message": "Invalid value: 'how big is a context window?'"}}, ProviderRejectedError),
             (400, {"error": {"message": "Invalid value: 'what is your usage policy?'"}}, ProviderRejectedError),
@@ -624,6 +635,24 @@ class TestAParameterAModelRefuses:
         assert None not in (OPENAI.schema_sent(first), OPENAI.schema_sent(third))
 
     @pytest.mark.parametrize(
+        "said",
+        [
+            "output_config.format.schema: The compiled grammar is too large.",
+            "response_format: a schema may be nested at most 5 levels.",
+        ],
+        ids=["too large", "too deep"],
+    )
+    def test_a_schema_refused_for_its_size_is_said_in_words(self, said: str) -> None:
+        schema = {"type": "object", "properties": {"n": {"type": "integer"}}, "required": ["n"]}
+        request = ChatRequest(messages=HELLO.messages, output_schema=schema)
+        good = OPENAI.reply(Answer(text='{"n": 1}'), stream=False)
+        with provider_stub(Reply(status=400, body={"error": {"message": said}}), good) as stub:
+            OPENAI.model(stub.url).complete(request)
+        first, second = stub.bodies
+        assert OPENAI.schema_sent(first) is not None
+        assert OPENAI.schema_sent(second) is None
+
+    @pytest.mark.parametrize(
         ("said", "param"),
         [
             ("temperature: Input should be less than or equal to 1", ""),
@@ -632,8 +661,19 @@ class TestAParameterAModelRefuses:
             ("temperature: Field required", ""),
             ("messages.0.content: the text 'temperature is not supported' is too odd", ""),
             ("temperature is not supported", "messages"),  # the provider says which part it means
+            ("temperature greater than 1 is not supported.", ""),
+            ("temperature 1.5 is not allowed, it must be in [0, 1].", "temperature"),
         ],
-        ids=["out of range", "range by param", "range and words", "another fault", "quoted", "another part"],
+        ids=[
+            "out of range",
+            "range by param",
+            "range and words",
+            "another fault",
+            "quoted",
+            "another part",
+            "greater than",
+            "an interval",
+        ],
     )
     def test_nothing_is_left_out_for_another_fault(self, said: str, param: str) -> None:
         refused = Reply(status=400, body={"error": {"type": "invalid_request_error", "message": said, "param": param}})
@@ -783,9 +823,19 @@ def test_reading_a_long_line_that_arrives_in_pieces_grows_no_faster_than_the_lin
         "temperature " + "\u0301" * 65536,
         "this model " + "model " * 10_000,
         "prompt contains " + "1" * 65536,
+        "'max_tokens' or 'max_completion_tokens' is too large: " + "1" * 65536,
         " " * 65536,
     ],
-    ids=["spaces", "spaces after a colon", "one word", "combining marks", "one word again", "a number", "only spaces"],
+    ids=[
+        "spaces",
+        "spaces after a colon",
+        "one word",
+        "combining marks",
+        "one word again",
+        "a number",
+        "a number again",
+        "only spaces",
+    ],
 )
 def test_reading_a_refusal_grows_no_faster_than_its_message(message: str) -> None:
     """LLM-02: the words of the largest refusal that is read are matched in a time that grows as they do."""

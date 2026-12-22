@@ -448,3 +448,15 @@ def test_a_generation_the_model_failed_is_not_a_setup_error(stream: bool, caplog
             list(model.stream(ASK)) if stream else model.complete(ASK)
     assert len(stub.requests) == 1
     assert "the-model's-own-words" not in caplog.text + str([record.__dict__ for record in caplog.records])
+
+
+def test_vllms_overflow_of_input_and_output_together_is_too_long() -> None:
+    """LLM-02: the usual overflow there, since a call always names its output limit; the limit is not dropped."""
+    said = (
+        "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 8192 tokens"
+        " and your request has 5 input tokens (8192 > 8192 - 5)."
+    )
+    body = {"error": {"message": said, "type": "BadRequestError", "param": None, "code": 400}}
+    with provider_stub(Reply(status=400, body=body)) as stub, pytest.raises(ContextTooLongError):
+        COMPATIBLE.model(stub.url).complete(ChatRequest((Message.user("x"),), max_output_tokens=8192))
+    assert len(stub.requests) == 1

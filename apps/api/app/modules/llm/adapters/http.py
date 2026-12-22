@@ -19,8 +19,9 @@ answer. An adapter only says how its provider words a request, an answer and an 
   ``ChatRequest.timeout_seconds`` if that is shorter; with none left, nothing is sent. It is checked after every read
   of an answer, of a refusal and of a list of models, and before a request is sent again. It cannot cut a wait short:
   connecting, sending, and each read of the headers or of a body wait at most as long as was left when that request was
-  sent, so a provider that falls silent can hold a call for one more such wait past the deadline. Headers that arrive a
-  few bytes at a time are not held to it until they are complete (the HTTP library bounds their size).
+  sent, so a provider that falls silent can hold a call for one more such wait past the deadline. Headers, and the line
+  that gives a chunk's size in a chunked body, that arrive a few bytes at a time are not held to it until they are
+  complete (the HTTP library bounds their size).
 """
 
 from __future__ import annotations

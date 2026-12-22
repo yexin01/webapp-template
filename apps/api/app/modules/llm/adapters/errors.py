@@ -55,7 +55,13 @@ _TOO_LONG_STARTS = (
     "the request exceeds the available context size",  # llama.cpp
     "prompt too long",
 )
-_TOO_LONG_PATTERN = re.compile(r"prompt contains \d+ tokens.{0,80}?too large for model", re.S)  # Mistral
+# Openings that hold a number, matched at the start of the message like the ones above.
+_TOO_LONG_PATTERN = re.compile(
+    r"prompt contains \d+ tokens.{0,80}?too large for model"  # Mistral
+    # vLLM, when the input and the output limit do not fit together (``serving_engine.py`` of v0.12.0, read 2026-12-22)
+    r"|'max_tokens' or 'max_completion_tokens' is too large: \d+\. this model's maximum context length is",
+    re.S,
+)
 _FILTER_CODES = frozenset(
     {"content_filter", "content_policy_violation", "bio_policy", "misalignment_policy_violation"}
     | {"image_content_policy_violation"}
@@ -98,10 +104,12 @@ _SAYS_FIRST = (
     r"|unrecognized (?:request )?(?:argument|parameter|field)(?: supplied)?)"
 )
 _SAYS_OF_THE_MODEL = r"(?:this|the) (?:model|endpoint|server)\b[^.]{0,80}?(?:does not|doesn't) support"
-# A value that is too large or too small says nothing against the parameter itself.
+# A value that is too large or too small says nothing against the parameter itself. A schema is another matter: one
+# that is too large or too deep is refused, and is then asked for in words.
 _OUT_OF_RANGE = re.compile(
     r"less than or equal|greater than or equal|must be between|out of range|too (?:large|high|small|low)"
     r"|at (?:most|least) \d|(?:above|below) the (?:maximum|minimum)"
+    r"|(?:greater|less|higher|lower|more) than -?\d|must be (?:in|within) [\[(]"
 )
 
 
@@ -220,10 +228,9 @@ def refused_part(error: ProviderError, carried: frozenset[str]) -> str | None:
     Either way they must say that the part is not taken: a value out of range, or any other fault, leaves it in."""
     said, param = _said(error.message), _named(error.param)
     code = error.code in _UNSUPPORTED_CODES
-    if not code and _OUT_OF_RANGE.search(said):
-        return None
+    ranged = not code and _OUT_OF_RANGE.search(said) is not None
     for part, names in _NAMES.items():
-        if part not in carried:
+        if part not in carried or (ranged and part not in OF_THE_REQUEST):
             continue
         if param:
             if re.match(rf"(?:{names})(?![a-z0-9_])", param) and (
