@@ -279,6 +279,42 @@ export const PACKS = [
     identifiers: /(?<![a-z])scrap(?:e|ing)|firecrawl/i,
   }),
   pack({
+    name: "files",
+    aliases: ["uploads", "documents"],
+    job: "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)",
+    provider: "Any S3-compatible store",
+    keys: "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY",
+    // The files module (the store adapters, the extraction, the routes and the tools), its tables, and their tests,
+    // with the stub that answers as an S3 store and the documents the tests make.
+    owns: [
+      "apps/api/app/modules/files/",
+      "apps/api/tests/files_documents.py",
+      "apps/api/tests/files_s3_stub.py",
+      "apps/api/tests/unit/test_files_domain.py",
+      "apps/api/tests/unit/test_files_extraction.py",
+      "apps/api/tests/unit/test_files_extractor.py",
+      "apps/api/tests/unit/test_files_local.py",
+      "apps/api/tests/unit/test_files_probe.py",
+      "apps/api/tests/unit/test_files_s3.py",
+      "apps/api/tests/unit/test_files_settings.py",
+      "apps/api/tests/integration/test_files_api.py",
+      "apps/api/tests/integration/test_files_model_tools.py",
+      "apps/api/tests/integration/test_files_rls.py",
+      "supabase/migrations/20261222000200_files.sql",
+    ],
+    python: ["pypdf"],
+    edits: [
+      // Every case runs with FILES_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+      { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["FILES_MODE"] },
+      // The sweep-files job's schedule, as billing's reconcile job has its own.
+      { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/sweep-files" } },
+    ],
+    // Its settings (never LOCKFILES or ENV_FILES: the word is everywhere), its module and classes, its integration
+    // key, its tables, its events and job, its routes, and the one library only it uses. Never "files" alone.
+    identifiers:
+      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b/i,
+  }),
+  pack({
     name: "mcp",
     aliases: ["agents"],
     job: "Read-only access for AI agents",

@@ -28,6 +28,7 @@ class IntegrationKey(StrEnum):
     BILLING = "billing"  # pack:stripe
     EMAIL = "email"  # pack:resend
     LLM = "llm"  # pack:llm
+    FILES = "files"  # pack:files
     WEB_SEARCH = "web_search"  # pack:websearch
     SCRAPE = "scrape"  # pack:scrape
     ANALYTICS = "analytics"  # pack:posthog

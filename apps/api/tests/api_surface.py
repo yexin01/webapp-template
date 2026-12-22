@@ -40,6 +40,19 @@ SURFACE += Counter(
     personal_routes=5,
 )
 # pack:stripe:end
+# pack:files:start
+SURFACE += Counter(
+    operations=14,
+    secured=14,
+    declares_401=14,
+    pairs=102,
+    declares_422=14,
+    permissions=3,
+    served=16,  # with the two of the local store, which mock mode alone mounts
+    organization_routes=7,
+    personal_routes=7,
+)
+# pack:files:end
 # pack:websearch:start
 SURFACE += Counter(
     operations=2,

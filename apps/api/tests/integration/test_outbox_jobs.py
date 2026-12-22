@@ -373,6 +373,7 @@ def test_cli_lists_jobs(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.
         "prune-notifications",  # pack:notifications
         "reconcile-billing",  # pack:stripe
         "reconcile-memberships",
+        "sweep-files",  # pack:files
     }
 
 

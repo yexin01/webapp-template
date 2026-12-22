@@ -193,6 +193,11 @@ class _Recorder:
 
 def claim_plan(harness: Harness, *, untried_since: datetime | None = None) -> dict[str, Any]:
     """The executed plan of the drain's claim (one event), as the worker runs it, rolled back."""
+    return cast(dict[str, Any], explain_claim(harness, untried_since=untried_since)["Plan"])
+
+
+def explain_claim(harness: Harness, *, untried_since: datetime | None = None, **of_types: Any) -> dict[str, Any]:
+    """What EXPLAIN ANALYZE says of the drain's claim: its plan and its times."""
     recorder = _Recorder()
     PgKernelStore(cast(psycopg.Connection, recorder)).claim_outbox(
         limit=1,
@@ -201,12 +206,13 @@ def claim_plan(harness: Harness, *, untried_since: datetime | None = None) -> di
         max_attempts=10,
         ids=None,
         untried_since=untried_since,
+        **of_types,
     )
     ((query, params),) = recorder.sent
     with psycopg.connect(harness.database_url) as conn, conn.transaction(force_rollback=True):
         conn.execute("SET LOCAL ROLE app_worker")
         [(explained,)] = conn.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + query, params).fetchall()
-    return cast(dict[str, Any], explained[0]["Plan"])
+    return cast(dict[str, Any], explained[0])
 
 
 def outbox_scans(plan: dict[str, Any]) -> list[dict[str, Any]]:
@@ -306,3 +312,46 @@ def test_a_claim_of_untried_events_does_not_read_the_retries(harness: Harness, u
     assert buffers(claim[0]) <= 8, (buffers(claim[0]), shape(plan))
     assert claim[0]["Actual Rows"] == min(untried, 1)
     assert sum(rows_read(scan) for scan in scans) <= 2, shape(plan)
+
+
+@pytest.mark.parametrize("untried_only", [False, True], ids=["drain", "after-response"])
+def test_a_claim_of_one_kind_reads_past_the_events_of_the_other_that_wait(harness: Harness, untried_only: bool) -> None:
+    """Slow events are claimed apart from the others, and the type is no column of the index, so a claim of the events
+    that are not slow reads every slow one that fell due before the one it takes. Ten thousand of them cost ten
+    thousand rows, read once in the index's order with nothing sorted: a few tens of milliseconds at most on a local
+    PostgreSQL 17 (measured: 13 to 18 ms), and nothing when none wait. A claim of the slow ones reads the first."""
+    seed(harness, first_due=0, retries_due=0, retries_later=0)  # the processed events that the table keeps
+    now = harness.clock.now()
+    superuser_query(
+        harness.database_url,
+        "INSERT INTO app.outbox (id, event_type, occurred_at, available_at) "
+        "SELECT gen_random_uuid(), 'chain.slow', at, at FROM ("
+        "  SELECT %s::timestamptz - interval '3 hours' + make_interval(secs => g) AS at FROM generate_series(1, %s) g"
+        ") AS slow ORDER BY md5(at::text)",
+        (now, BACKLOG),
+    )
+    record(harness, "user_quick")  # due after all of them
+    superuser_query(harness.database_url, "ANALYZE app.outbox")
+    since = now if untried_only else None
+
+    explained = explain_claim(harness, untried_since=since, without_types=["chain.slow"])
+    plan = explained["Plan"]
+    claim = [scan for scan in outbox_scans(plan) if scan.get("Index Name") == "outbox_claim_order_idx"]
+    assert len(claim) == 1, shape(plan)
+    assert "Sort" not in shape(plan), shape(plan)
+    assert rows_read(claim[0]) == BACKLOG + 1, shape(plan)
+    assert explained["Execution Time"] < 1_000, shape(plan)  # generous: this machine may be busy
+    with harness.container.kernel.store.as_system() as t:
+        [event] = t.repo.claim_outbox(
+            limit=1,
+            now=now,
+            lease_seconds=LEASE_SECONDS,
+            max_attempts=10,
+            ids=None,
+            untried_since=since,
+            without_types=["chain.slow"],
+        )
+    assert event.event_type == "projects.created"
+
+    plan = explain_claim(harness, untried_since=since, only_types=["chain.slow"])["Plan"]
+    assert sum(rows_read(scan) for scan in outbox_scans(plan)) <= 2, shape(plan)
