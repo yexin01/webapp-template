@@ -10,7 +10,9 @@ What the model wrote is the text of every argument of every call of the conversa
 address a tool opens (the tool gets the shown spelling instead) and an argument that is letter for letter an address
 already shown. Both sides are compared percent-decoded to the end, with "+" as a space, in one Unicode form, without the
 characters that show nothing (``app.kernel.text``), letters folded, punycode read, and without tabs and line breaks. A
-result's address is not learned when:
+host can be spelled more than one way (``app.kernel.web_address``), so the one form of each address and host that the
+model wrote is searched too, and a result's address is checked as the result spelled it and in its one form. It is not
+learned when:
 
 * it holds an empty path segment ("//") or parameter ("&&"), or more parameters than any honest address;
 * nobody showed its origin (scheme, host and port) and the model wrote its host;
@@ -26,8 +28,8 @@ that what was matched is exactly what is opened, and the model's own letters and
 such form is no address at all, whoever wrote it: one with a user name or a password, for one.
 
 What remains: which of the addresses shown the model opens says a little to their owner (at most
-``ASSISTANT_MAX_STEPS`` times a run), and an address the user themselves writes is opened, even one an answer asked
-them to write.
+``ASSISTANT_MAX_STEPS`` times a run); an address the user themselves writes is opened, even one an answer asked them to
+write; and what this cannot catch is a page that encodes what it was sent into the addresses it shows.
 
 An address is ``http`` or ``https``. In what the user wrote, a domain with a path counts too ("example.com/pricing");
 in what a tool returned only an address with its scheme does.
@@ -42,7 +44,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from app.kernel.text import visible
-from app.kernel.web_address import web_address
+from app.kernel.web_address import canonical_host, web_address
 
 # Each learned address is looked for in all the model wrote; past this much, results teach nothing more.
 MAX_WRITTEN_CHARS = 200_000
@@ -53,6 +55,8 @@ _MAX_PARAMETERS = 50
 
 # Characters that end an address in prose, in Markdown or in JSON: a backslash is how JSON writes a line break.
 _URL = re.compile(r"https?://[^\s<>\"`\\{}|^]+", re.IGNORECASE)
+# What may be one address or host: a run without those characters.
+_RUN = re.compile(r"[^\s<>\"`\\{}|^]+")
 # A domain that nothing before it joins to a word, a path or an e-mail address: "example.com/pricing".
 _DOMAIN = re.compile(
     r"(?<![\w@./:-])"
@@ -165,6 +169,16 @@ def _host(form: str) -> str:
     return _canonical(urlsplit(form).hostname or "")
 
 
+def _one_forms(text: str) -> Iterable[str]:
+    """The one form of each address and host that ``text`` holds, as the comparison reads it."""
+    runs = (_trimmed(run.lstrip("('*")) for run in _RUN.findall(text))
+    for run in (*urls_in(text), *runs):
+        bare = run[1:-1] if run.startswith("[") and run.endswith("]") else run  # an IPv6 address
+        for form in (web_address(run), web_address(f"https://{run}"), canonical_host(bare)):
+            if form is not None:
+                yield _canonical(form)
+
+
 def _origin(form: str) -> tuple[str, str, int | None]:
     """Of an address in its one form, which leaves out the port its scheme implies."""
     parts = urlsplit(form)
@@ -179,7 +193,8 @@ class Addresses:
         self._folded: dict[str, str] = {}
         self._seen: set[str] = set()
         self._origins: set[tuple[str, str, int | None]] = set()
-        self._written = ""
+        self._written = ""  # the texts, as the comparison reads them
+        self._forms = ""  # the one form of each address and host they hold
         self._written_chars = 0
 
     def learn_from_user(self, text: str) -> None:
@@ -189,8 +204,8 @@ class Addresses:
 
     def learn_from_result(self, urls: Iterable[str]) -> list[str]:
         """Learn what of ``urls`` the model could not have put there, and return it as a tool would get it."""
-        forms = (form for form in map(opened, urls) if form is not None)
-        learned = list(dict.fromkeys(form for form in forms if not self._model_could_have_put_there(form)))
+        pairs = ((url, form) for url in urls if (form := opened(url)) is not None)
+        learned = list(dict.fromkeys(form for url, form in pairs if not self._model_could_have_put_there(url, form)))
         for form in learned:
             self._learn(form)
         return learned
@@ -199,8 +214,13 @@ class Addresses:
         """Remember what the model wrote into a call. Call it before the call's result is learned."""
         texts = [text for text in _strings(arguments) if text.strip() not in self._seen]
         self._written_chars += sum(map(len, texts))
+        if self._written_chars > MAX_WRITTEN_CHARS:
+            return  # too much to search, or to read for addresses: results teach nothing from here on
+        forms = dict.fromkeys(form for text in texts for form in _one_forms(visible(text)))
+        self._written_chars += sum(map(len, forms))
         if self._written_chars <= MAX_WRITTEN_CHARS:
             self._written = "\n".join((self._written, *map(_canonical, texts)))
+            self._forms = "\n".join((self._forms, *forms))
 
     def match(self, requested: str) -> str | None:
         """The spelling, as shown, of the address ``requested`` names; None when nobody showed it."""
@@ -221,23 +241,32 @@ class Addresses:
         self._exact.setdefault(form, spelled)
         self._folded.setdefault(form.casefold(), spelled)
 
-    def _model_could_have_put_there(self, spelled: str) -> bool:
-        """Of an address as a tool would get it."""
+    def _model_could_have_put_there(self, url: str, spelled: str) -> bool:
+        """Of a result's address, ``url`` as the result spelled it and ``spelled`` as a tool would get it: what either
+        holds of the model's words is enough."""
         parts = urlsplit(spelled)
         parameters = parts.query.split("&") if parts.query else []
         if "//" in parts.path or "" in parameters or len(parameters) > _MAX_PARAMETERS:
             return True
         if self._written_chars > MAX_WRITTEN_CHARS:
             return True
-        if _origin(spelled) not in self._origins and _host(spelled) in self._written:
+        new_origin = _origin(spelled) not in self._origins
+        return any(self._holds_what_was_written(form, new_origin) for form in (url, normalized(url) or spelled))
+
+    def _holds_what_was_written(self, address: str, new_origin: bool) -> bool:
+        parts = urlsplit(address)
+        whole = _canonical(address.partition("#")[0].rstrip("/"))
+        # A host and a whole address are looked for in the one forms too. Not the parts of a path or a query: the one
+        # form of a word is a host's ("https://pricing/"), which would read as a path "/pricing".
+        if new_origin and (_host(address) in self._written or _host(address) in self._forms):
             return True
-        if _canonical(normalized(spelled) or spelled) in self._written:
+        if whole in self._written or whole in self._forms:
             return True
         # The first part of the path: a longer start of it is written only where this one is.
         first = next((part for part in _canonical(parts.path).split("/") if part), "")
         if first and f"/{first}" in self._written:
             return True
-        for parameter in parameters:
+        for parameter in parts.query.split("&") if parts.query else []:
             value = _canonical(parameter.partition("=")[2])
             if _canonical(parameter) in self._written or (len(value) >= _MIN_VALUE_CHARS and value in self._written):
                 return True

@@ -685,7 +685,10 @@ def test_a_caller_who_stops_reading_leaves_what_was_said(
         assert model.closed_early == 1  # the provider's connection is not left open
 
 
-def test_a_client_that_disconnects_stops_the_run(make_harness: Callable[..., Harness]) -> None:
+@pytest.mark.parametrize("before_the_first_byte", [False, True], ids=["after-the-first-event", "before-the-first-byte"])
+def test_a_client_that_disconnects_stops_the_run(
+    make_harness: Callable[..., Harness], before_the_first_byte: bool
+) -> None:
     """AST-07: through the application, with a server that reports the client gone."""
     harness: Harness
     gone = threading.Event()
@@ -721,6 +724,8 @@ def test_a_client_that_disconnects_stops_the_run(make_harness: Callable[..., Har
     async def drive() -> None:
         requests = [{"type": "http.request", "body": body, "more_body": False}]
         left = anyio.Event()
+        if before_the_first_byte:
+            left.set()
 
         async def receive() -> dict[str, Any]:
             if requests:

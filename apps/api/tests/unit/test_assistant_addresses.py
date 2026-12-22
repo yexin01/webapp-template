@@ -436,6 +436,43 @@ def test_what_has_no_one_form_is_no_address_whoever_wrote_it(written: str) -> No
     assert addresses.match("https://a.example/x") is None
 
 
+@pytest.mark.parametrize(
+    ("written", "echoed"),
+    [
+        ("fa\u00df.example", "https://fa\u00df.example/"),
+        ("fa\u00df.example", "https://xn--fa-hia.example/"),
+        ("xn--fa-hia.example", "https://fa\u00df.example/"),
+        ("see (fa\u00df.example), please", "https://xn--fa-hia.example/"),
+        ("[the site](https://fa\u00df.example/)", "https://xn--fa-hia.example/"),
+        ("\u03b2\u03cc\u03bb\u03bf\u03c2.example", "https://\u03b2\u03cc\u03bb\u03bf\u03c2.example/"),
+        ("\u03b2\u03cc\u03bb\u03bf\u03c2.example", "https://xn--nxasmm1c.example/"),
+        ("EVIL.Example", "https://evil.example/"),
+        ("\uff45\uff56\uff49\uff4c.example", "https://evil.example/"),
+        ("2001:db8:0:0:0:0:0:1", "https://[2001:db8::1]/"),
+        ("[2001:db8:0:0:0:0:0:1]", "http://[2001:db8::1]/"),
+        ("https://[2001:0db8::0001]/", "https://[2001:db8::1]/"),
+        ("https://[2001:db8::1]/", "https://[2001:db8:0:0:0:0:0:1]/"),
+        ("evil.example.", "https://evil.example/"),
+    ],
+)
+def test_a_host_the_model_wrote_is_found_however_either_side_spells_it(written: str, echoed: str) -> None:
+    """AST-05: what the model wrote is searched as it reads and in the one form of each host, and a result's address
+    as it spelled it and in its one form."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": written})
+    assert addresses.learn_from_result([echoed]) == []
+    assert addresses.match(echoed) is None
+
+
+def test_a_word_the_model_wrote_is_no_path_of_an_address() -> None:
+    """The one form of a word is also a host's ("https://pricing/"): it is searched for hosts and whole addresses only,
+    so that a search in words still teaches the pages it finds."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": "pricing plans docs"})
+    learned = ["https://vercel.example/pricing", "https://vercel.example/docs/plans?tab=plans-and-pricing"]
+    assert addresses.learn_from_result(learned) == learned
+
+
 def test_only_what_was_learned_is_reported_back() -> None:
     addresses = Addresses()
     addresses.note_arguments({"query": "evil.example"})
