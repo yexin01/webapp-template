@@ -57,7 +57,10 @@ CREATE TABLE app.rag_documents (
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT rag_documents_single_tenant CHECK ((org_id IS NULL) <> (owner_user_id IS NULL)),
-  CONSTRAINT rag_documents_reason CHECK ((status = 'failed') = (code IS NOT NULL)),
+  -- A failed document says why; one being processed may, while it waits (for a budget of the day).
+  CONSTRAINT rag_documents_reason CHECK (
+    (status <> 'failed' OR code IS NOT NULL) AND (status IN ('processing', 'failed') OR code IS NULL)
+  ),
   CONSTRAINT rag_documents_file CHECK ((source = 'file') = (file_id IS NOT NULL)),
   CONSTRAINT rag_documents_url CHECK ((source = 'url') = (url IS NOT NULL))
 );

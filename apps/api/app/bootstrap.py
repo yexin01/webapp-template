@@ -70,6 +70,7 @@ from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
 from app.modules.mcp.service import ServerInfo  # pack:mcp
 from app.modules.projects.module import ProjectsModule, build_projects
+from app.modules.rag.module import RagModule, build_rag  # pack:rag
 from app.modules.scrape.module import ScrapeModule, build_scrape  # pack:scrape
 
 # new:module:imports (pnpm new:module adds imports above this line)
@@ -92,6 +93,7 @@ class Container:
     files: FilesModule  # pack:files
     projects: ProjectsModule
     llm: LLMModule  # pack:llm
+    rag: RagModule  # pack:rag
     scrape: ScrapeModule  # pack:scrape
     # new:module:fields
     closers: list[Callable[[], None]] = field(default_factory=list)
@@ -362,6 +364,20 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         )
     )
     # pack:llm:end
+    # pack:rag:start
+    rag = built.add(
+        build_rag(
+            kernel,
+            identity.auth,
+            settings,
+            settings,
+            files=files.service,
+            embeddings=llm.embeddings,
+            model=llm.language_model,
+            scrape=scrape.service,  # pack:scrape
+        )
+    )
+    # pack:rag:end
     container = Container(
         settings=settings,
         kernel=kernel,
@@ -371,6 +387,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         files=files,  # pack:files
         projects=projects,
         llm=llm,  # pack:llm
+        rag=rag,  # pack:rag
         scrape=scrape,  # pack:scrape
         # new:module:container
         closers=closers,

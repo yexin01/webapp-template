@@ -24,6 +24,7 @@ KNOWLEDGE_DELETE = Permission("knowledge:delete", personal=True, org_roles=ALL_R
 MAX_TITLE_LENGTH = 200
 # A text typed or pasted in: the request body is bounded too (MAX_REQUEST_BODY_BYTES).
 MAX_TEXT_CHARACTERS = 200_000
+MAX_URL_LENGTH = 2_000  # of a page added by its address
 MAX_QUERY_CHARACTERS = 1_000
 DEFAULT_PASSAGES = 8
 MAX_PASSAGES = 20

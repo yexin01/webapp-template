@@ -79,6 +79,7 @@ _ENV_PREFIXES = (
     "FILES_",  # pack:files
     "MCP_",  # pack:mcp
     "SCRAPE_",  # pack:scrape
+    "RAG_",  # pack:rag
 )
 
 

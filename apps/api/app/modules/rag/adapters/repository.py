@@ -290,11 +290,16 @@ class PgKnowledgeRepository:
                 [(_vector(vector), document_id, position) for position, vector in vectors],
             )
 
+    def note(self, document_id: UUID, code: DocumentCode) -> None:
+        self._conn.execute(
+            "UPDATE app.rag_documents SET code = %s, updated_at = now() WHERE id = %s", (code.value, document_id)
+        )
+
     def advance(self, document_id: UUID) -> int:
         rows = self._rows(
             """
             UPDATE app.rag_documents
-            SET step = step + 1, updated_at = now(), embedded_count = (
+            SET step = step + 1, code = NULL, updated_at = now(), embedded_count = (
               SELECT count(*) FROM app.rag_chunks WHERE document_id = %s AND embedding IS NOT NULL)
             WHERE id = %s
             RETURNING step

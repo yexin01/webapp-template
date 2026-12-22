@@ -31,6 +31,7 @@ from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET
 from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
 from app.modules.mcp.settings import McpSettings, mcp_problems  # pack:mcp
+from app.modules.rag.settings import RagSettings, rag_reservations  # pack:rag
 from app.modules.scrape.settings import ScrapeSettings, scrape_problems, scrape_reservations  # pack:scrape
 
 # The fewest request threads that must stay free for threads waiting for a database connection.
@@ -46,6 +47,7 @@ class Settings(
     EmailSettings,  # pack:resend
     FilesSettings,  # pack:files
     LLMSettings,  # pack:llm
+    RagSettings,  # pack:rag
     ScrapeSettings,  # pack:scrape
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
@@ -79,6 +81,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
     """
     return [
         *llm_reservations(s),  # pack:llm
+        *rag_reservations(s),  # pack:rag
         *billing_reservations(s, s),  # pack:stripe
         *identity_reservations(s),
         *email_reservations(s),  # pack:resend

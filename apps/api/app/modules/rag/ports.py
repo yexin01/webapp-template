@@ -93,6 +93,10 @@ class KnowledgeRepository(Protocol):
         """Vectors for passages that have none."""
         ...
 
+    def note(self, document_id: UUID, code: DocumentCode) -> None:
+        """What a document that is still being processed waits for."""
+        ...
+
     def advance(self, document_id: UUID) -> int:
         """Record how far the vectors are, raise the step and return it."""
         ...
