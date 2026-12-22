@@ -541,6 +541,69 @@ describe("adding a web page", () => {
 });
 
 // pack:scrape:end
+describe("another kind chosen while one is being added", () => {
+  /** A request that this test answers. */
+  function held() {
+    const request = {} as { resolve: (value: unknown) => void; reject: (error: unknown) => void };
+    const sent = new Promise((resolve, reject) => Object.assign(request, { resolve, reject }));
+    return { sent, ...request };
+  }
+  const choose = (kind: string) => userEvent.click(screen.getByRole("radio", { name: kind }));
+  async function addFile() {
+    await renderPanel();
+    await choose("A file");
+    await userEvent.selectOptions(await screen.findByLabelText("File"), "f1");
+    await userEvent.click(screen.getByRole("button", { name: "Add file" }));
+  }
+
+  it("keeps the file's form, and lists what it added", async () => {
+    const request = held();
+    api.createKnowledgeDocument.mockReturnValue(request.sent);
+    await addFile();
+    await choose("A text");
+    await act(async () => request.resolve(created(doc("d9", "report.pdf", { source: "file" }))));
+
+    expect(screen.getByRole("heading", { level: 3, name: "report.pdf" })).toBeInTheDocument();
+    expect(screen.getByText("Added “report.pdf”. Its progress is shown under Documents.")).toBeVisible();
+    await choose("A file");
+    expect(screen.getByLabelText("File")).toHaveValue("");
+    expect(api.listFiles).toHaveBeenCalledOnce();
+  });
+
+  it("says that a file was refused, and why beside it", async () => {
+    const request = held();
+    api.createKnowledgeDocument.mockReturnValue(request.sent);
+    await addFile();
+    await choose("A text");
+    await userEvent.type(screen.getByLabelText("Title"), "Plan");
+    await act(async () =>
+      request.reject(new ApiError(400, "INVALID_REQUEST", "This file holds no text.", null)),
+    );
+
+    expect(screen.getByText("Not added from “A file”: This file holds no text.")).toBeVisible();
+    // What is being typed stays, with the focus.
+    expect(screen.getByLabelText("Title")).toHaveValue("Plan");
+    expect(screen.getByLabelText("Title")).toHaveFocus();
+    await choose("A file");
+    expect(screen.getByLabelText("File")).toHaveValue("f1");
+    expect(screen.getByRole("alert")).toHaveTextContent("This file holds no text.");
+  });
+
+  it("says of a text too that it was refused", async () => {
+    const request = held();
+    api.createKnowledgeDocument.mockReturnValue(request.sent);
+    await renderPanel();
+    await userEvent.type(screen.getByLabelText("Title"), "Plan");
+    await userEvent.type(screen.getByLabelText("Text"), "words");
+    await userEvent.click(screen.getByRole("button", { name: "Add text" }));
+    await choose("A file");
+    await act(async () =>
+      request.reject(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Try again later.", "req_503")),
+    );
+    expect(screen.getByText("Not added from “A text”: Try again later.")).toBeVisible();
+  });
+});
+
 describe("deleting", () => {
   it("asks first, deletes, and says so", async () => {
     api.deleteKnowledgeDocument.mockResolvedValue(undefined);

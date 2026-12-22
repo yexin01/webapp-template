@@ -28,16 +28,25 @@ const KINDS = [
   { value: "page", label: "A web page" }, // pack:scrape
 ] as const;
 
+type Kind = (typeof KINDS)[number]["value"];
+
+/** What the status region says: an addition that went through, or one refused while its form was not shown. */
+type Said = { text: string; refused?: boolean };
+const NOTHING: Said = { text: "" };
+
 type Forms = {
   orgId: string | null;
   /** A submission begins: what the last one said goes. */
   onStart: () => void;
   onAdded: (created: Schemas["CreatedDocument"]) => void;
+  /** The server refused what this form sent: said here when another form is the one shown. */
+  onRefused: (error: unknown) => void;
 };
 
 /**
- * The ways to add a document: a text, one of the tenant's files, or a web page. The typed forms stay in the page
- * while another is chosen, so that switching loses nothing; the files are asked for only when they are chosen.
+ * The ways to add a document: a text, one of the tenant's files, or a web page. A form stays in the page while another
+ * is chosen, so that switching loses nothing and what it sent is still answered. The files are asked for only when
+ * they are first chosen.
  */
 export function AddDocument({
   orgId,
@@ -48,22 +57,31 @@ export function AddDocument({
 }) {
   const headingId = useId();
   const radios = useId();
-  const [kind, setKind] = useState<(typeof KINDS)[number]["value"]>("text");
-  const [said, setSaid] = useState("");
+  const [kind, setKind] = useState<Kind>("text");
+  // The kind shown now, for an answer that arrives later.
+  const shown = useRef<Kind>("text");
+  const [filesWanted, setFilesWanted] = useState(false);
+  const [said, setSaid] = useState<Said>(NOTHING);
 
-  const forms: Forms = {
+  const forms = (of: Kind): Forms => ({
     orgId,
-    onStart: () => setSaid(""),
+    onStart: () => setSaid(NOTHING),
     onAdded: (created) => {
       onAdded(created);
       const { title } = created.document;
-      setSaid(
-        created.already_added
+      setSaid({
+        text: created.already_added
           ? `“${title}” is already in the knowledge base.`
           : `Added “${title}”. Its progress is shown under Documents.`,
-      );
+      });
     },
-  };
+    onRefused: (error) => {
+      if (shown.current === of) return; // the form says it itself
+      const label = KINDS.find((option) => option.value === of)?.label;
+      const why = error instanceof ApiError ? error.message : "something went wrong.";
+      setSaid({ text: `Not added from “${label}”: ${why}`, refused: true });
+    },
+  });
 
   return (
     <section className="card" aria-labelledby={headingId}>
@@ -78,8 +96,10 @@ export function AddDocument({
               value={option.value}
               checked={kind === option.value}
               onChange={() => {
+                shown.current = option.value;
                 setKind(option.value);
-                setSaid("");
+                if (option.value === "file") setFilesWanted(true);
+                setSaid(NOTHING);
               }}
             />
             {option.label}
@@ -87,16 +107,24 @@ export function AddDocument({
         ))}
       </fieldset>
       {/* Stays mounted, so each result is read. */}
-      <p className={said ? "notice notice-success" : "visually-hidden"} role="status" aria-live="polite">
-        {said}
+      <p
+        className={said.text ? `notice notice-${said.refused ? "warning" : "success"}` : "visually-hidden"}
+        role="status"
+        aria-live="polite"
+      >
+        {said.text}
       </p>
       <div hidden={kind !== "text"}>
-        <TextForm {...forms} />
+        <TextForm {...forms("text")} />
       </div>
-      {kind === "file" && <FileForm {...forms} />}
+      {filesWanted && (
+        <div hidden={kind !== "file"}>
+          <FileForm {...forms("file")} />
+        </div>
+      )}
       {/* pack:scrape:start */}
       <div hidden={kind !== "page"}>
-        <PageForm {...forms} />
+        <PageForm {...forms("page")} />
       </div>
       {/* pack:scrape:end */}
     </section>
@@ -147,7 +175,7 @@ function Failed({ error, onRetry }: { error: unknown; onRetry: () => void }) {
 
 const TEXT_FIELDS = ["title", "text"] as const;
 
-function TextForm({ orgId, onStart, onAdded }: Forms) {
+function TextForm({ orgId, onStart, onAdded, onRefused }: Forms) {
   const api = useApi();
   const textId = useId();
   const errorId = useId();
@@ -176,7 +204,10 @@ function TextForm({ orgId, onStart, onAdded }: Forms) {
     refusal.clear();
     const result = await add.run(body);
     if (!result) return;
-    if (!result.ok) return refusal.show(result.error);
+    if (!result.ok) {
+      onRefused(result.error);
+      return refusal.show(result.error);
+    }
     keys.succeeded();
     setTitle("");
     setText("");
@@ -234,7 +265,7 @@ function TextForm({ orgId, onStart, onAdded }: Forms) {
   );
 }
 
-function FileForm({ orgId, onStart, onAdded }: Forms) {
+function FileForm({ orgId, onStart, onAdded, onRefused }: Forms) {
   const api = useApi();
   const selectId = useId();
   const errorId = useId();
@@ -262,7 +293,10 @@ function FileForm({ orgId, onStart, onAdded }: Forms) {
     refusal.clear();
     const result = await add.run(fileId);
     if (!result) return;
-    if (!result.ok) return refusal.show(result.error);
+    if (!result.ok) {
+      onRefused(result.error);
+      return refusal.show(result.error);
+    }
     keys.succeeded();
     setChosen("");
     onAdded(result.value);
@@ -352,7 +386,7 @@ function FileForm({ orgId, onStart, onAdded }: Forms) {
 }
 // pack:scrape:start
 
-function PageForm({ orgId, onStart, onAdded }: Forms) {
+function PageForm({ orgId, onStart, onAdded, onRefused }: Forms) {
   const api = useApi();
   const button = useRef<HTMLButtonElement>(null);
   const [url, setUrl] = useState("");
@@ -367,7 +401,10 @@ function PageForm({ orgId, onStart, onAdded }: Forms) {
     refusal.clear();
     const result = await add.run(address);
     if (!result) return;
-    if (!result.ok) return refusal.show(result.error);
+    if (!result.ok) {
+      onRefused(result.error);
+      return refusal.show(result.error);
+    }
     setUrl("");
     onAdded(result.value);
   }
