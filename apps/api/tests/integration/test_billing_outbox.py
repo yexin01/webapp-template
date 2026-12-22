@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
+from app.kernel.notices import Notice
 from app.modules.billing.domain import SubscriptionStatus
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_billing import customer_of, event_payload, make_pro, send_webhook, snapshot
@@ -27,6 +30,34 @@ def test_billing_sync_emits_entitlement_change_once(harness: Harness) -> None:
     plans = [r[3]["plan"] for r in outbox_rows(harness) if r[0] == "billing.entitlement_changed"]
     assert plans == ["pro", "free"]
     assert customer_of(harness, "user_a") == customer
+
+
+def test_a_change_of_plan_tells_the_user_once_for_each_change(make_harness: Callable[..., Harness]) -> None:
+    """NTF-02: billing says it through the kernel's port, whatever is behind it. The key is the event's, so that a
+    delivery that happens twice is one notice."""
+    told: list[Notice] = []
+
+    class Recording:
+        def notify(self, notice: Notice) -> None:
+            told.append(notice)
+
+    harness = make_harness(notifier=Recording())
+    customer = make_pro(harness, "user_a")
+    harness.billing.set_subscriptions(customer, [snapshot(customer, SubscriptionStatus.CANCELED)])
+    assert send_webhook(harness, event_payload(customer)).json()["status"] == "processed"
+
+    events = superuser_query(
+        harness.database_url,
+        "SELECT id, payload->>'user_id' FROM app.outbox WHERE event_type = 'billing.entitlement_changed' "
+        "ORDER BY occurred_at",
+    )
+    assert [(str(n.user_id), n.kind, n.title, n.link, n.org_id, n.key) for n in told] == [
+        (user, "billing.plan_changed", f"Your plan is now {plan}", "/billing", None, f"billing.plan_changed:{event}")
+        for (event, user), plan in zip(events, ("Pro", "Free"), strict=True)
+    ]
+    assert all(notice.body for notice in told)
+    kinds = {kind.name: kind.label for kind in harness.container.kernel.notice_kinds.all()}
+    assert kinds["billing.plan_changed"] == "Changes of your plan"
 
 
 def test_reconcile_billing_job_reports_without_applying_by_default(cron: Harness) -> None:

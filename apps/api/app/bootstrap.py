@@ -59,6 +59,7 @@ from app.kernel.infrastructure.sentry import (  # pack:sentry
 from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.jobs import TIME_BUDGET_SECONDS, Job, JobRegistry
 from app.kernel.model_tools import ModelTool, validate_model_tools  # pack:assistant
+from app.kernel.notices import NoopNotifier, NoticeKinds
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
@@ -294,6 +295,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     analytics_events = AnalyticsEvents()
     analytics: Analytics = pick(overrides, "analytics", lambda: _analytics(settings, analytics_events))
     built.analytics = analytics
+    notice_kinds = NoticeKinds()
     error_reporter: ErrorReporter = pick(overrides, "error_reporter", lambda: _error_reporter(settings))
     handlers = EventHandlers()
     jobs = JobRegistry()
@@ -311,6 +313,9 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         analytics=analytics,
         analytics_events=analytics_events,
         error_reporter=error_reporter,
+        notice_kinds=notice_kinds,
+        # Tells nobody: a module that stores notices puts its own adapter here.
+        notifier=pick(overrides, "notifier", lambda: NoopNotifier(notice_kinds)),
         rate_limiter=rate_limiter,
         store=store,
         handlers=handlers,
@@ -375,6 +380,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # which the handlers of one event type run.
     for contribution in container.contributions():
         analytics_events.register(contribution.analytics_events)
+        notice_kinds.register(contribution.notice_kinds)
         for job in contribution.jobs:
             jobs.register(job)
         for subscription in contribution.subscriptions:

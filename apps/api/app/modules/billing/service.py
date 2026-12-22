@@ -28,20 +28,23 @@ from app.kernel.errors import (
     InvalidRequestError,
     NotConfiguredError,
 )
-from app.kernel.events import StoredEvent
+from app.kernel.events import Delivered, StoredEvent
 from app.kernel.jobs import TIME_BUDGET_SECONDS, JobSummary
+from app.kernel.notices import Notice, Notifier
 from app.kernel.ports import Analytics, Clock, Transactions, Tx
 from app.kernel.tenancy import TenantContext
 from app.kernel.webhooks import EventStatus
 from app.modules.billing.domain import (
     BILLING_MANAGE,
     FINAL_STATUSES,
+    PLAN_CHANGED_NOTICE,
     PRO_FEATURE_USE,
     BillingSummary,
     CheckoutBlock,
     EntitlementChanged,
     EntitlementDecision,
     EntitlementRequiredError,
+    Plan,
     PlanKey,
     PriceCatalog,
     SubscriptionSnapshot,
@@ -151,6 +154,7 @@ class BillingService:
         urls: BillingUrls,
         clock: Clock,
         analytics: Analytics,
+        notifier: Notifier,
         rate_limiter: RateLimiter,
         checkouts_per_hour: int,
         portal_sessions_per_hour: int,
@@ -168,6 +172,7 @@ class BillingService:
         self._urls = urls
         self._clock = clock
         self._analytics = analytics
+        self._notifier = notifier
         self._rate_limiter = rate_limiter
         self._checkouts_per_hour = checkouts_per_hour
         self._portal_sessions_per_hour = portal_sessions_per_hour
@@ -699,6 +704,26 @@ class BillingService:
         )
         if not self._analytics.flush():
             raise DependencyUnavailableError("Analytics export could not be confirmed.")
+
+    def notify_plan_change(self, delivered: Delivered[EntitlementChanged]) -> None:
+        """Outbox handler: tell the user their plan changed (NTF-02). The key is the event's, so that a delivery
+        that happens again tells them nothing new."""
+        changed = delivered.event
+        name, body = (
+            ("Pro", "Pro features are on for your account.")
+            if changed.plan is Plan.PRO
+            else ("Free", "Pro features are off. The billing page shows your subscription.")
+        )
+        self._notifier.notify(
+            Notice(
+                user_id=changed.user_id,
+                kind=PLAN_CHANGED_NOTICE.name,
+                title=f"Your plan is now {name}",
+                body=body,
+                link="/billing",
+                key=f"{PLAN_CHANGED_NOTICE.name}:{delivered.id}",
+            )
+        )
 
     def end_deleted_users_subscription(self, event: StoredEvent) -> None:
         """Outbox handler for ``identity.user_deleted`` (BILL-16): the user can no longer sign in, so nobody can
