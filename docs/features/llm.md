@@ -222,7 +222,9 @@ It shows "12,400 of 500,000 tokens used today", a bar, when the count starts aga
 
 ## Take it elsewhere
 
-In this repository, `pnpm --silent pack:show llm --summary` lists the files to copy whole and the shared files to merge; without `--summary` it also prints the lines to merge. In any other codebase, copy the files of this list as they are, then write what the table names. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+In this repository, `pnpm --silent pack:show llm --summary` lists the files to copy whole and the shared files to merge; without `--summary` it also prints the lines to merge. <!-- pack:template -->
+In any other codebase, copy the files of this list as they are, then write what the table names.
+[The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
 files:
@@ -299,12 +301,80 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/llm/settings.py` | `CoreSettings`, `AppEnv`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key or a model in `sandbox` or `live` |
-| `modules/llm/module.py` | `Kernel`, `Contribution`, `pick`, `Job` | `model = AnthropicChatModel(api_key=…, model=…, timeout_seconds=…, max_retries=…)`, `meter = UsageMeter(PgUsageRepository(pool), clock, per_user_per_day=…, global_per_day=…)`, `LanguageModelService(model, usage=meter, limiter=limiter, requests_per_user_per_minute=…)`, `EmbeddingService(…)` the same way; close each adapter at shutdown |
-| `modules/llm/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Two routers over `meter.report(ctx)` and `check.run()`, with your authentication giving a `TenantContext` and your operator check |
-| The limiter the services ask | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, or a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` |
-| The transactions the usage counts use | `adapters/usage.py` asks a psycopg pool | A pool of connections with your roles, on a database that has the migration below |
+| `modules/llm/settings.py` | `CoreSettings`, `AppEnv`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and in `sandbox` or `live` without a model and a key; `openai_compatible` needs `LLM_BASE_URL` and no key. Refuse an `LLM_BASE_URL` or `LLM_EMBEDDING_BASE_URL` that is not `https`, or holds credentials, a query or a fragment (`http` only to loopback, in local or test): keys and users' words would cross the network in the clear. Never send the chat key to another provider or address: embeddings there take `LLM_EMBEDDING_API_KEY` |
+| `modules/llm/module.py` | `Kernel`, `Contribution`, `pick`, `Job` | The block under this table. Call its `close` at shutdown, and `meter.prune(60)` once a day |
+| `modules/llm/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | A `GET` over `meter.today(ctx)`, the signed-in user's own counts. A check of the provider is optional: `LLMService(provider, rate_limiter, analytics, transactions=…, checks_per_user_per_minute=…, checks_global_per_day=…)` with the `provider` the block returns, then `check_as_operator(ctx, request_id)`, for your operators alone. `analytics` needs `capture(user_id, event, properties)`, and `as_tenant(ctx)` of `transactions=` needs `audit(entry)`, which the block's `transactions` do not have |
+| Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
+| The limiter the services ask | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, and whose `.repo.prune_counters(older_than, limit) -> int` drops the old counts when `prune(60)` runs, once a day, or a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` |
+| The transactions the usage counts use | `adapters/usage.py` is a repository over one psycopg connection | `as_system()` and `as_tenant(ctx)`, each opening a transaction and giving an object whose `.repo` is `PgUsageRepository(conn)`. `as_system` runs as `app_worker`; `as_tenant` as `app_api` with the setting `app.user_id` set to the user's ID, so that row-level security applies |
 | `supabase/migrations/20261222000100_llm_usage.sql` | `app.users`, `app.organizations`, `app.ctx_user_id()`, the roles `app_api` and `app_worker` | Your own tables of users and organizations under those names, or the same tables written against yours. Apply it before the code that uses it: without it every call fails, because the budget cannot be read |
+
+`module.py` without the template. Every argument below is a bound on what a call may cost:
+
+```python wiring
+from app.modules.llm.adapters import (
+    AnthropicProvider,
+    MockChatModel,
+    MockEmbeddingModel,
+    MockLLMProvider,
+    OpenAIEmbeddings,
+)
+from app.modules.llm.api import EmbeddingService, LanguageModelService
+from app.modules.llm.service.limits import Places
+from app.modules.llm.service.usage import UsageMeter
+
+
+def build_llm(
+    transactions,  # the last row but one of the table
+    clock,  # an object with now()
+    rate_limiter,  # the row above it
+    *,
+    mock=False,  # a run with no key: the mocks answer and nothing is called. Never in production
+    api_key=None,
+    model=None,
+    embedding_key=None,  # the embeddings provider's own key: never give the chat key to another one
+    embedding_model=None,
+    base_url=None,
+    embedding_base_url=None,
+):
+    meter = UsageMeter(transactions, clock, tokens_per_user_per_day=500_000, tokens_global_per_day=5_000_000)
+    places = Places(8)  # calls in flight in one instance, answers and embeddings together
+    if mock:
+        chat, vectors, provider = MockChatModel(), MockEmbeddingModel(), MockLLMProvider()
+    else:
+        chat = AnthropicProvider(api_key=api_key, model=model, base_url=base_url, timeout_seconds=30)
+        vectors = OpenAIEmbeddings(
+            api_key=embedding_key, model=embedding_model, base_url=embedding_base_url, timeout_seconds=30
+        )
+        provider = chat  # what the optional check asks
+    language_model = LanguageModelService(
+        chat,
+        rate_limiter=rate_limiter,
+        calls_per_user_per_minute=60,
+        places=places,
+        max_input_characters=400_000,
+        max_output_tokens=8192,
+        usage=meter,
+    )
+    embeddings = EmbeddingService(vectors, usage=meter, max_input_characters=400_000, places=places)
+
+    def close():
+        if not mock:  # a mock holds no connection and has no close()
+            chat.close()
+            vectors.close()
+
+    return language_model, embeddings, meter, provider, close
+```
+
+Leave an argument out and its bound is gone, without an error:
+
+- `usage=meter`: nothing is counted, and no budget of a day holds, neither a person's nor everybody's.
+- `rate_limiter=` or `calls_per_user_per_minute=`: one person calls as often as they like.
+- `places=`: any number of calls in flight, each holding a thread. Give both services the same `Places`.
+- `max_input_characters=`: any length of text is sent, and paid for.
+- `max_output_tokens=`: a call may ask for an answer as long as it likes.
+
+Without a key, for local runs, pass `mock=True`. The check then asks `MockLLMProvider()`: `MockChatModel` has no `check()`.
 
 The web part, `apps/web/src/features/llm/`, uses the template's web kit: `useApi`, the state views and the generated types. Write your own panel over the two routes.
 
@@ -313,8 +383,10 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `tests/unit/test_llm_adapters.py` | Builds the template's configuration and wiring | A call is tried again within its time limit, the provider's request ID is logged, and the clients are closed at shutdown |
-| `tests/unit/test_llm_settings.py` | Builds the template's configuration | Each refusal of the table's first row |
+| `tests/unit/test_llm_settings.py` | Builds the template's configuration | Each refusal of the table's first row, among them a plain `http` address of another machine and the chat key taken to another address |
 | `tests/integration/test_llm_*.py` | The app harness and the database | A user sees their own counts alone, a budget that is used up refuses the next call, and a deleted user's call still counts for the day |
+| `tests/integration/test_packs_together.py` | The app harness and five other packs; an app without one of them has no such file | One run through your product, with the tokens counted to whoever asked |
+| `features/llm/llm-check.test.tsx`, `features/llm/usage-panel.test.tsx` | The template's web kit | A new check hides the earlier answer, two clicks start one check, and the day's count is said in words |
 
 For text generation only, leave out `adapters/embeddings.py`, `adapters/usage.py` and `service/embeddings.py`, their tests (`test_llm_embeddings.py`, `test_llm_usage_meter.py`), and delete their imports and names from `adapters/__init__.py`, `service/__init__.py` and `api.py`. Keep `service/usage.py`: `generation.py` imports it, and a `LanguageModelService` built without a meter counts nothing, so no daily budget holds either.
 
@@ -337,6 +409,7 @@ Around the files, do what the index lists under [What the template does around e
 
 | Case | What happens | Test |
 |---|---|---|
+| A plain `http` address of another machine | The settings stop the start, and an adapter given one raises `ValueError` | `test_an_adapter_sends_no_key_in_the_clear_to_another_machine` |
 | No texts to embed | No call | `test_no_texts_are_no_call` |
 | An empty text in the list | `ValueError` naming it, before any call: leave it out | `test_an_empty_text_is_refused_before_any_call_and_named` |
 | A text longer than a call may send | `ContextTooLongError`, before any call | `test_a_text_longer_than_a_call_may_send_is_refused_before_any_call` |
@@ -368,7 +441,8 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 1. Add its name to `LLMProviderName` in `settings.py`, and to `_EMBEDDING_MODELS` there if it makes vectors.
 2. Write `adapters/<name>.py`: subclass `HttpChatModel` (or `ChatCompletionsModel`, if it speaks that format) with `name`, `default_base_url`, its headers, how a request, an answer, a stream and an error are worded, and the model lookup the check uses (`mistral.py` is the short example).
 3. Export it in `adapters/__init__.py` and add it to `_ADAPTERS` in `module.py`; for vectors, a class in `embeddings.py` and an entry in `_EMBEDDING_ADAPTERS`.
-4. Add its dialect to `tests/llm_stubs.py`, so that `test_chat_model_contract.py` runs every case against it, a test file of its own for the request it sends, and its name to `PROVIDERS` in `test_llm_settings.py`. Add the file to the pack's `owns` in `scripts/lib/packs.mjs`.
+4. Add its dialect to `tests/llm_stubs.py`, so that `test_chat_model_contract.py` runs every case against it, a test file of its own for the request it sends, and its name to `PROVIDERS` in `test_llm_settings.py`.
+   Add the file to the pack's `owns` in `scripts/lib/packs.mjs`. <!-- pack:template -->
 
 **Another tool** for a model is the caller's: pass a `ToolSpec` in the request, run the tool when the answer holds a `ToolCall`, and send its `ToolResult` back in the next user message. The `raw` content of the answer goes back with it, unchanged.
 
@@ -393,4 +467,4 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 
 ## Evidence
 
-`mocked` and `local`, recorded in [`dev-docs/evidence/`](../../dev-docs/evidence/): each adapter against a loopback stub in the shape of its provider's reference, the counts and row-level security against a local PostgreSQL. No provider, no gateway and no model server was called (`NOT RUN`), and no page was seen with a signed-in user. Where a provider publishes two forms, the one of its REST reference is sent and was not tried: Gemini's size and task type go into `embedContentConfig`. To verify against a provider, set its keys and run `pnpm check:setup`, which retrieves the chat model and generates no token. It does not try the embedding settings: the first `embed_query` does.
+`mocked` and `local`, recorded with the template's evidence ([`dev-docs/evidence/`](../../dev-docs/evidence/)): each adapter against a loopback stub in the shape of its provider's reference, the counts and row-level security against a local PostgreSQL. No provider, no gateway and no model server was called (`NOT RUN`), and no page was seen with a signed-in user. Where a provider publishes two forms, the one of its REST reference is sent and was not tried: Gemini's size and task type go into `embedContentConfig`. To verify against a provider, set its keys and run `pnpm check:setup`, which retrieves the chat model and generates no token. It does not try the embedding settings: the first `embed_query` does.

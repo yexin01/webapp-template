@@ -255,9 +255,10 @@ An endpoint that subscribes to an event no module offers any more keeps it, so t
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show outgoing-webhooks --summary` lists every file and every line of the shared ones.
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show outgoing-webhooks --summary` lists every file and every line of the shared ones. <!-- pack:template -->
 
-In any other codebase, copy the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+In any other codebase, copy the files of this list as they are, then write what the tables below name.
+[The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
 files:
@@ -316,12 +317,13 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/outgoing_webhooks/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret` | `outgoing_webhooks_mode` and `outgoing_webhooks_signing_key`. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key of at least 32 characters in `sandbox` or `live` |
-| `modules/outgoing_webhooks/module.py` | `Kernel`, `Contribution`, `pick`, `Job`, `Subscription`, `AuthDeps` | `http = PublicHttp("YourApp/1.0")`, then `WebhookService(tx, clock, PublicHttpSender(http, deadline_seconds=10.0), http.normalize_url, limiter, events=offers, signing_key=key, sending=Sending.ON, max_attempts=10)`. For `mock`, `Sending.MOCK` with `MOCK_SIGNING_KEY`; for `disabled`, `Sending.OFF`. Call `validate_public_events(offers)` at startup, and `service.prune(30)` once a day |
+| `modules/outgoing_webhooks/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret` | `outgoing_webhooks_mode` and `outgoing_webhooks_signing_key`. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, a key shorter than 32 characters in any mode, and `sandbox` or `live` without one. Never quote the key. Keep it: every endpoint's secret is derived from it, so whoever has it can sign as you |
+| `modules/outgoing_webhooks/module.py` | `Kernel`, `Contribution`, `pick`, `Job`, `Subscription`, `AuthDeps` | `http = PublicHttp("YourApp/1.0")`, then `WebhookService(tx, clock, PublicHttpSender(http, deadline_seconds=10.0), http.normalize_url, limiter, events=offers, signing_key=key, sending=Sending.ON, max_attempts=10)`, with the key as bytes, not as text. For `mock`, `Sending.MOCK` with `MOCK_SIGNING_KEY`; for `disabled`, `Sending.OFF`. Call `validate_public_events(offers)` at startup, and `service.prune(30)` once a day |
 | `modules/outgoing_webhooks/routes.py` | `AuthDeps`, the write limit, the idempotency dependencies, the page cursors, `request_context`, FastAPI | Your router: `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, then `service.create(ctx, url, events, request_id)`, `change`, `delete`, `secret`, `rotate`, `test`, `deliveries` and `redeliver`. A request model inherits `StrictInput`. The answer with a secret says `Cache-Control: no-store` |
-| The queue | `tx.record(event)` and `Subscription` | A queue that records in the same transaction and retries a handler that raised, after a growing wait. It calls `service.fan_out(delivered)` for each class of event you offer, `service.deliver(delivered)` for `DeliveryDue`, and `service.forget_user(delivered)` for `UserDeleted`: publish that one when you remove a user. On `PutOffError(until=…)` it tries again at `until` and counts no attempt. `deliver` waits for a customer's server: give it workers of its own |
+| Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
+| The queue | `tx.record(event)` and `Subscription` | A queue that records in the same transaction and retries a handler that raised, after a growing wait. It calls `service.fan_out(delivered)` for each class of event you offer, `service.deliver(delivered)` for `DeliveryDue`, and `service.forget_user(delivered)` for `UserDeleted`: publish that one when you remove a user. On a `PutOffError` it tries again at the error's `until` and counts no attempt. `deliver` waits for a customer's server: give it workers of its own |
 | The transactions and `supabase/migrations/20261222000600_outgoing_webhooks.sql` | `adapters.py` asks a psycopg connection; the migration names the template's users, organizations, roles and `app.ctx_*()` functions | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgWebhookRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`, the first under row-level security as the caller. Your tables under the same rule: keep `FORCE ROW LEVEL SECURITY` and the narrow grants |
-| The limiter | `RateLimiter(tx, clock)` | A `hit(bucket, limit, window_seconds)` that raises `RateLimitedError(retry_after_seconds=…)`, or `rate_limit.py` with a store of counters your instances share |
+| The limiter | `RateLimiter(tx, clock)` | A `hit(bucket, limit, window_seconds)` that raises `RateLimitedError(retry_after_seconds=…)`, or `rate_limit.py` with a store of counters your instances share, and `prune(60)` of it once a day, or the counts pile up |
 | The events you offer | `public_events.py`, which is in the list | `PublicEvent("project.created", "A project was created.", ProjectCreated, data=("project_id",))`, where `ProjectCreated` is a `DomainEvent` that names its `user_id` or `org_id` |
 | `modules/outgoing_webhooks/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
 
@@ -343,6 +345,7 @@ Tests that stay behind, and what to test in their place:
 | `tests/unit/test_outgoing_webhooks_composition.py` | Builds the template's app | Startup stops for a name offered twice, and `deliver` runs on workers of its own |
 | `tests/unit/test_outgoing_webhooks_guide.py`, `features/outgoing-webhooks/guide.test.ts` | They run the receivers written in this page | A receiver you publish, against `signed_headers` with the request in `tests/unit/outgoing_webhooks_signed_request.json` |
 | `tests/integration/test_outgoing_webhooks.py`, `test_outgoing_webhooks_rls.py` | The app harness and the database | One delivery for each subscribed endpoint of the owner and none of another's; a retry keeps its `webhook-id`; a hanging endpoint holds up no other; `410` turns it off; a private address is sent nothing; no address or body in a log line; another owner's endpoint is not found |
+| `tests/integration/test_*_webhooks.py`, `tests/integration/test_packs_together.py` | The app harness, the database and the packs whose events are sent; an app without them has no such files | Each event of yours reaches its owner's endpoints and no other, with its ID and no content |
 | `tests/integration/test_outgoing_webhooks_model_tools.py` | The assistant and the harness | The tool gives the host of an address, never its path or query | <!-- pack:assistant -->
 | `features/outgoing-webhooks/webhooks-panel.test.tsx` | The template's web kit | The secret is hidden when the page is left or its tab hidden; a save after someone else's change is refused |
 

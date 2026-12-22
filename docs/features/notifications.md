@@ -226,11 +226,12 @@ The bell is in the header of a signed-in user, and links to `/notifications`: th
 
 ## Take it elsewhere
 
-**In a new app**, keep it when you create the app: `pnpm init-template --with notifications`.
+**In a new app**, keep it when you create the app: `pnpm init-template --with notifications`. <!-- pack:template -->
 
-**In an app made from this template**, run `pnpm --silent pack:show notifications --summary` in a clone of this repository: it lists the files to copy and the lines of shared files to merge. An app made before the port existed also needs the core's part, which the list leaves out because every app has it: `apps/api/app/kernel/notices.py` and `app/kernel/text.py`, the `notifier` and `notice_kinds` lines of `app/kernel/wiring.py` and `app/bootstrap.py`, the `signedIn` slot of `apps/web/src/ui/site-header.tsx`, and the `rowOf` argument of `apps/web/src/ui/use-list-panel.ts`.
+**In an app made from this template**, the pack's files and lines come in with one merge: see [the features index](README.md#take-a-feature). `pnpm --silent pack:show notifications --summary`, in a clone of this repository, lists every file and every line of the shared ones. <!-- pack:template -->
 
-**In another codebase**, copy the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+**In another codebase**, copy the files of this list as they are, then write what the tables below name.
+[The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
 
 ```take
 files:
@@ -271,7 +272,8 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `modules/notifications/routes.py` (under `apps/api/app/`) | `AuthDeps`, `requires`, `errors`, `StrictInput`, the page cursors, FastAPI | Your routes over `service.list_notifications(ctx, limit, after)`, `mark_read(ctx, id)`, `mark_read_up_to(ctx, id)`, `preferences(ctx)` and `set_preference(ctx, name, enabled)`, with your authentication giving a personal `TenantContext` |
-| `modules/notifications/module.py` | `Kernel`, `Contribution`, `Job`, `AuthDeps` | `NotificationService(tx=tx, kinds=kinds, clock=clock)`, `service.prune` once a day, and `service` as the `Notifier` of `kernel/notices.py` for your other modules |
+| Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
+| `modules/notifications/module.py` | `Kernel`, `Contribution`, `Job`, `AuthDeps` | `NotificationService(tx=tx, kinds=kinds, clock=clock)`, where `kinds` is a `NoticeKinds()` on which you `register` every kind that is sent (`notify` refuses one nobody declared), `service.prune` once a day, and `service` as the `Notifier` of `kernel/notices.py` for your other modules |
 | The transactions | `Transactions[NotificationRepository]` | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving an object whose `repo` is `PgNotificationRepository(conn)`: the first as the caller, under row-level security, the second as your worker |
 | `supabase/migrations/20261222000500_notifications.sql` | `app.users` (with `deleted_at`), `app.organizations`, `app.organization_memberships`, the function `app.ctx_user_id()`, the roles `app_api` and `app_worker` | Your tables under those names, or the same rules written against yours |
 
@@ -284,6 +286,7 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `tests/integration/test_notifications*.py` | The app harness and the database | The same key twice, also at once, is one notification; a kind turned off is not stored; a deleted user and a non-member get nothing; nobody reads another's; the count stops at 99; "mark all as read" leaves what arrived after the reader looked |
+| `tests/integration/test_*_notifications.py`, `tests/integration/test_packs_together.py` | The app harness, the database and the packs that send a notice; an app without them has no such files | Whoever a notice is about finds it, and nobody else |
 | The `*.test.tsx` files of the feature | The template's web kit | The bell's count and the list after each change |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Notifications call no provider and hold no secret: what applies is the rows about owners, row-level security, request bodies and writes.
@@ -366,4 +369,5 @@ Those of how a document ended are in `apps/api/tests/integration/test_rag_notice
 
 ## Evidence
 
-`local` only: there is no provider. The runs, and what was not run: [dev-docs/evidence/2026-12-22-toolkit-notifications.md](../../dev-docs/evidence/2026-12-22-toolkit-notifications.md).
+`local` only: there is no provider. The template's evidence records the runs, and what was not run.
+In this repository: [dev-docs/evidence/2026-12-22-toolkit-notifications.md](../../dev-docs/evidence/2026-12-22-toolkit-notifications.md). <!-- pack:template -->

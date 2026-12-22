@@ -26,6 +26,7 @@ from app.kernel.errors import (
     DomainError,
     ProviderRejectedError,
 )
+from app.modules.llm.adapters import CompatibleEmbeddings, OpenAICompatibleProvider
 from app.modules.llm.adapters import http as llm_http
 from app.modules.llm.adapters.errors import ProviderError, refused_part, verdict_of
 from app.modules.llm.adapters.http import (
@@ -899,3 +900,18 @@ def test_reading_a_refusal_grows_no_faster_than_its_message(message: str) -> Non
     verdict_of(error)
     refused_part(error, carried)
     assert time.thread_time() - started < 1.0
+
+
+@pytest.mark.parametrize(
+    "address", ["http://models.example.com/v1", "http://10.0.0.1:8000", "http://localhost.example.com"]
+)
+def test_an_adapter_sends_no_key_in_the_clear_to_another_machine(address: str) -> None:
+    """The settings of an application refuse such an address; an adapter refuses it too, for one that has its own."""
+    for adapter in (OpenAICompatibleProvider, CompatibleEmbeddings):
+        with pytest.raises(ValueError, match="https"):
+            adapter(model="model-x", timeout_seconds=1.0, api_key=KEY, base_url=address)
+
+
+@pytest.mark.parametrize("address", ["http://localhost:1", "http://127.1.2.3:1", "http://[::1]:1", "https://a.example"])
+def test_an_adapter_may_be_given_this_machine_without_tls(address: str) -> None:
+    OpenAICompatibleProvider(model="model-x", timeout_seconds=1.0, base_url=address).close()

@@ -41,6 +41,8 @@ _ERROR_CODE = re.compile(rb"<Code>([A-Za-z0-9]{1,64})</Code>")
 _RETRIED_CODES = frozenset({"InternalError", "SlowDown", "ServiceUnavailable", "RequestTimeout"})
 _UNAVAILABLE = "The file store is temporarily unavailable."
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+# This machine: the only one whose store may be spoken to without TLS. The settings hold the same three.
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 def _answer(response: httpx.Response, deadline: float) -> bytes:
@@ -101,6 +103,9 @@ class S3FileStore:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         split = urlsplit(endpoint)
+        # The settings refuse this too. An application that has settings of its own is held to it here.
+        if split.scheme == "http" and split.hostname not in _LOCAL_HOSTS:
+            raise ValueError("A store's endpoint is https; http is accepted only to this machine.")
         netloc = split.netloc
         if split.port is not None and split.port == _DEFAULT_PORTS.get(split.scheme):
             netloc = netloc.rsplit(":", 1)[0]  # a client leaves a default port out of Host, which is signed
