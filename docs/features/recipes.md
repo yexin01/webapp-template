@@ -22,7 +22,7 @@ How to combine features, for a coding agent that has never seen this repository.
 - A file is read in the background after its upload, and a document added while its file is still being read waits, then goes on by itself.
 - Files and documents belong to a person or an organization, and the database enforces it. Conversations belong to one person.
 - With `notifications` kept, a user is told "A file could not be read" (`files.file_failed`), "A document can be searched" (`rag.document_ready`) and "A document could not be added" (`rag.document_failed`).
-- With `outgoing-webhooks` kept, the endpoints are sent `file.ready`, `file.failed`, `file.deleted`, `knowledge.document_ready` and `knowledge.document_failed`, with IDs, and a failure's code.
+- With `outgoing-webhooks` kept, the endpoints are sent `file.ready`, `file.failed`, `file.deleted`, `knowledge.document_ready` and `knowledge.document_failed`, with IDs, and a failure's code ([Outgoing webhooks](outgoing-webhooks.md)).
 
 **Left to write:** your own instructions, in `ASSISTANT_INSTRUCTIONS` (who the app serves, what to help with). The assistant is asked to cite documents by their title; the numbered citations `[1]` are those of the Ask box on `/knowledge`.
 
