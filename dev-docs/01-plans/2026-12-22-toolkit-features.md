@@ -355,3 +355,28 @@ Then everything the pack touches and `docs/features/assistant.md`, with a recipe
 **Requirement IDs:** NTF-02, HOOK-02, and the ones of the packs it touches; no new ones.
 
 **Done when:** the checks of the Global Constraints pass for `files` and `rag`, and every selection that keeps some of these packs and not the others composes (`node scripts/check-packs.mjs`; `pnpm test:compose` for `no-notifications` and `no-outgoing-webhooks`).
+
+### Task 15: slow work has places of its own
+
+Added on 2026-12-22, after the review of Task 13 showed that a few endpoints which accept a webhook and never answer hold every place of the pass after a response, so that no event of any module is handled meanwhile. Reading a file (up to a minute) and embedding a document hold the same places.
+
+**Goal:** an event whose handler waits for someone else's server, or works for seconds, never holds back an event of another module.
+
+**Read first:** `app/kernel/application/outbox.py`, `app/kernel/http/request_scope.py` (`run_pass`, `AfterResponseDispatch`), `claim_outbox` in `app/kernel/infrastructure/store.py`, `app/kernel/events.py` (`EventHandlers`), `app/kernel/wiring.py` (`Subscription`), and their tests `test_outbox_*.py`; ARCH-15; ADR-0009, F6 item 5; `docs/architecture.md`, "Domain events and the outbox".
+
+**Build**
+
+1. `Subscription(event, name, handler, slow=False)`. `slow=True` says that the handler waits for a system that is not ours or a user's, or works for seconds. A type with a slow handler is slow as a whole, because an event is claimed as a whole. A type nobody subscribes to is not slow. A slow handler holds no database connection while it waits.
+2. **The pass after a response** has two parts, each on places and threads of its own per event loop, and one deadline over both (60 s, as now):
+   - the first, on the places there are today (`DATABASE_WORKER_POOL_MAX_SIZE - 1`): the request's own events that are not slow, whatever time they take, what follows from them, and then what others left, never a slow event;
+   - the second, on `SLOW_PLACES = 4`: the slow events of the request and those the first part's handlers recorded, what follows from them (slow or not: a chain goes on where it is), and then the slow events that others left. It starts none after the deadline, not even the request's own.
+   A request without events of one kind takes no place for it. A part that finds no free place within the wait there is today is left to others, and that does not stop the other part.
+3. **`drain-outbox`** takes a slow event only when no other is due: at each step first the untried and the retries that are not slow, then the slow ones, each kind in the order there is today. One budget over all.
+4. Whatever counts on the number of dispatches at once is checked and corrected (`app/kernel/infrastructure/posthog.py` names one in a comment; readiness and the rate limits count on a free worker connection).
+5. ARCH-15 and its §21 row, ADR-0009 F6 item 5, `docs/architecture.md` (what is slow, how a module says so, what it may count on), `docs/operations.md` ("Outbox": which events wait for which), `docs/limitations.md` if something is left.
+
+**Edge cases, each with a test:** a slow handler that hangs on every slow place while other requests' events go on; all places of the first part taken, and a slow event still handled; a chain from a quick event over a slow one to a quick one, in one pass; a request that records five slow events when the first takes the whole budget; a job's response after which a hundred slow events are recorded; a retry that is not slow against a slow event nobody has tried; an event left by another request, of each kind; 10,000 slow events waiting, and what a claim of the first kind then costs (the plan and the time).
+
+**Requirement IDs:** ARCH-15.
+
+**Done when:** the existing tests of the outbox pass with their meaning unchanged, and the checks of the Global Constraints pass. The packs mark their own handlers when they merge this.
