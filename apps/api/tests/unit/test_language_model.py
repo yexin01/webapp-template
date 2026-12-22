@@ -198,8 +198,10 @@ class TestTheMockModel:
         assert MockChatModel().complete(asking(short)).text.endswith("You wrote: Then say that.")
 
     def test_a_text_of_one_paragraph_is_repeated_from_its_start(self) -> None:
-        assert MockChatModel().complete(asking("Read this,\nthen say that.")).text.endswith(
-            "You wrote: Read this,\nthen say that."
+        assert (
+            MockChatModel()
+            .complete(asking("Read this,\nthen say that."))
+            .text.endswith("You wrote: Read this,\nthen say that.")
         )
         assert MockChatModel().complete(asking("x" * 400)).text.endswith(f"You wrote: {'x' * 300}…")
 
