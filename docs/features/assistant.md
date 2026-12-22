@@ -129,7 +129,7 @@ def ask(conversations: ConversationService, runs: RunService, ctx: TenantContext
 
 ### In the UI
 
-`AssistantPanel` from `@/features/assistant` is the whole page: it mounts anew when the user or the organization changes. To build your own, the API client has `listConversations`, `getConversation`, `createConversation`, `deleteConversation`, `listMessages` and `sendMessage(orgId, conversationId, {id, text}, {signal, onEvent})`, which resolves to the `completed` or `failed` event, or to `null` for an interrupted answer, and rejects with an `ApiError` for what refused the run, or with the abort.
+`AssistantPanel` from `@/features/assistant` is the whole page: it mounts anew when the user or the organization changes. Its prop `Usage` is a component shown below the conversation and told when an answer has ended (`refresh` counts them), and `app/assistant/page.tsx` hands it the `UsagePanel` of the `llm` pack, so the day's tokens are read where they are spent. To build your own, the API client has `listConversations`, `getConversation`, `createConversation`, `deleteConversation`, `listMessages` and `sendMessage(orgId, conversationId, {id, text}, {signal, onEvent})`, which resolves to the `completed` or `failed` event, or to `null` for an interrupted answer, and rejects with an `ApiError` for what refused the run, or with the abort.
 
 ## Take it elsewhere
 
@@ -151,7 +151,7 @@ The web part, under `apps/web/src/`:
 | `lib/api/assistant-stream.ts` | Nothing but `ApiError` and the generated types | Your error type and your event types |
 | `listConversations` to `sendMessage` in `lib/api/client.ts` | `openapi-fetch`, the schema of `pnpm contracts`, the client's token and 401 handling | Your fetch with `Accept: text/event-stream` and the body given to `readAnswer` |
 | `features/assistant/markdown.ts`, `markdown-view.tsx` and `assistant.module.css`, with `markdown.test.ts` | React, CSS modules | Copy them together. They take the text as the API cleaned it: no bidirectional or other invisible character, and lines that end in `\n`. Without that cleaning, do it before them, or put each link's text in `<bdi>`, so that it cannot reorder the address beside it |
-| The rest of `features/assistant/`, `app/assistant/page.tsx` | React; `Schemas` and `submissionKeys` of the client; `ApiError`, `hasCode` and `presentError`; `useApi`, `useResource`, `usePagedList`, `useListPanel`, `focusIn`, `TenantScope`, `PanelBoundary`, the state views; the shared classes of `app/globals.css` | Your own data loading and list; keep the rules below |
+| The rest of `features/assistant/`, `app/assistant/page.tsx` | React; `UsagePanel` of the `llm` pack (`features/llm`), which the page hands the panel; `Schemas` and `submissionKeys` of the client; `ApiError`, `hasCode` and `presentError`; `useApi`, `useResource`, `usePagedList`, `useListPanel`, `focusIn`, `TenantScope`, `PanelBoundary`, the state views; the shared classes of `app/globals.css` | Your own data loading and list; keep the rules below |
 | The `Assistant` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
 
 ## How it works

@@ -1016,6 +1016,63 @@ describe("what a screen reader is told", () => {
   });
 });
 
+describe("the day's tokens, which the page shows", () => {
+  const Usage = ({ refresh }: { refresh: number }) => <p>Answers ended: {refresh}</p>;
+  const ended = () => screen.getByText(/^Answers ended:/).textContent;
+  const renderWithUsage = async () => {
+    render(<AssistantPanel Usage={Usage} />);
+    await screen.findByRole("region", { name: "Conversation" });
+  };
+
+  it("are read again once an answer has ended, not while it is written", async () => {
+    await renderWithUsage();
+    const run = await ask("Hello");
+    await run.emit(started(run), textEvent("Hi"));
+    await within(thread()).findByText("Hi");
+    expect(ended()).toBe("Answers ended: 0");
+
+    await run.emit(completed("a1", "Hi"));
+    expect(ended()).toBe("Answers ended: 1");
+  });
+
+  it("are read again when an answer is stopped", async () => {
+    const user = userEvent.setup();
+    await renderWithUsage();
+    const run = await ask("Count", user);
+    await run.emit(started(run), textEvent("One,"));
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(ended()).toBe("Answers ended: 1"));
+  });
+
+  it("are read again when an answer that was written elsewhere has ended", async () => {
+    fakeTimers();
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Still going?")]));
+    api.listMessages
+      .mockResolvedValueOnce(
+        messages([
+          said("a1", "assistant", "Working", { status: "running", completed_at: null }),
+          said("u1", "user", "Still going?"),
+        ]),
+      )
+      .mockResolvedValue(
+        messages([said("a1", "assistant", "Done now."), said("u1", "user", "Still going?")]),
+      );
+    await renderWithUsage();
+    expect(ended()).toBe("Answers ended: 0");
+
+    await poll();
+    expect(await within(thread()).findByText("Done now.")).toBeInTheDocument();
+    expect(ended()).toBe("Answers ended: 1");
+  });
+
+  it("stand after the conversation, so that nothing moves when they arrive", async () => {
+    await renderWithUsage();
+    const shown = screen.getByText(/^Answers ended:/);
+    expect(thread().compareDocumentPosition(shown)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(box().compareDocumentPosition(shown)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+});
+
 describe("a code block", () => {
   it("wraps, so that it never scrolls sideways and needs no tab stop", () => {
     const css = readFileSync(path.join(import.meta.dirname, "assistant.module.css"), "utf8");
