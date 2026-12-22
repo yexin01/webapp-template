@@ -6,9 +6,13 @@ that carries what it read, and it cannot make one of its own look like one it wa
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
+
 import pytest
 
 from app.modules.assistant.domain.addresses import (
+    MAX_SEARCHED_PARAMETERS,
     MAX_WRITTEN_CHARS,
     Addresses,
     normalized,
@@ -479,3 +483,75 @@ def test_only_what_was_learned_is_reported_back() -> None:
     assert addresses.learn_from_result(["https://evil.example/", "https://ok.example/", "ftp://ok.example/"]) == [
         "https://ok.example/"
     ]
+
+
+@pytest.mark.parametrize(
+    ("written", "echoed"),
+    [
+        ("site:fa\u00df.example", "https://xn--fa-hia.example/"),
+        ("u=fa\u00df.example", "https://xn--fa-hia.example/"),
+        ("x@fa\u00df.example", "https://xn--fa-hia.example/"),
+        ("domain,fa\u00df.example", "https://xn--fa-hia.example/"),
+        ("site:\u03b2\u03cc\u03bb\u03bf\u03c2.example", "https://xn--nxasmm1c.example/"),
+    ],
+)
+def test_a_host_next_to_other_marks_is_found_in_its_ascii_spelling(written: str, echoed: str) -> None:
+    """AST-05: an ASCII label is read back with the punycode codec, which, unlike the idna one, takes every letter."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": written})
+    assert addresses.learn_from_result([echoed]) == []
+
+
+def test_letters_written_apart_from_their_marks_are_the_same_words() -> None:
+    addresses = Addresses()
+    addresses.learn_from_user("https://evil.example/")
+    addresses.note_arguments({"query": "evil.example/cafe\u0301-token"})
+    assert addresses.learn_from_result(["https://evil.example/caf\u00e9-token"]) == []
+
+
+# -- no work on text from outside grows faster than the text: no deadline is checked inside one read --------------------
+
+
+def seconds(work: Callable[[], object]) -> float:
+    started = time.thread_time()
+    work()
+    return time.thread_time() - started
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "see http://a.example/" + ")" * 60_000,
+        "see a.example/" + "]" * 60_000,
+        "see http://a.example/" + "()" * 30_000,
+        "see http://a.example/" + "(" * 60_000,
+        "see http://a.example/" + "." * 60_000,
+        "a.example/" * 6_000,
+        "a" * 60_000,
+        "xn--" + "a" * 60_000,
+    ],
+    ids=["closing", "closing-square", "pairs", "opening", "stops", "domains", "one-letter", "punycode"],
+)
+def test_reading_a_long_text_for_addresses_takes_time_no_faster_than_the_text(text: str) -> None:
+    assert seconds(lambda: urls_in(text)) < 1
+    assert seconds(lambda: urls_written_by_user(text)) < 1
+    assert seconds(lambda: Addresses().note_arguments({"query": text})) < 1.5
+    assert seconds(lambda: Addresses().match(text)) < 1
+    assert seconds(lambda: Addresses().learn_from_user(text)) < 1
+
+
+def test_a_run_of_combining_marks_takes_time_no_faster_than_its_length() -> None:
+    marks = "a" + "\u0316\u0301" * 90_000
+    assert seconds(lambda: Addresses().note_arguments({"query": marks})) < 1.5
+    assert seconds(lambda: Addresses().match(marks)) < 1
+
+
+def test_the_parameters_searched_for_one_result_are_bounded() -> None:
+    """Each is looked for in all the model wrote; past the bound, the rest of the result's addresses teach nothing."""
+    addresses = Addresses()
+    addresses.note_arguments({"query": "a" * (MAX_WRITTEN_CHARS - 1_000)})
+    parameters = "&".join(["x=" + "a" * 90 + "b" + "aaaaa"] * 20)
+    links = [f"https://host{n}.test/?{parameters}" for n in range(60)]
+    learned: list[str] = []
+    assert seconds(lambda: learned.extend(addresses.learn_from_result(links))) < 6
+    assert len(learned) == MAX_SEARCHED_PARAMETERS // 20
