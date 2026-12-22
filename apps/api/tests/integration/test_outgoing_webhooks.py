@@ -923,6 +923,12 @@ def test_ten_real_sends_however_many_rounds_were_put_off(harness: Harness, recei
 # ------------------------------------------------------------------------------- an end by age (GIVE_UP_AFTER)
 
 
+def failures_in_a_row(harness: Harness) -> int:
+    """What the only endpoint's count towards being turned off stands at."""
+    [(count,)] = superuser_query(harness.database_url, "SELECT consecutive_failures FROM app.webhook_endpoints")
+    return count
+
+
 def left_alone_again(harness: Harness, headers: dict[str, str], endpoint: str, receiver: Receiver) -> None:
     """A test by hand that gets no answer: the endpoint is left alone for the next five minutes."""
     silent(receiver)
@@ -937,7 +943,8 @@ def not_tests(harness: Harness, headers: dict[str, str], endpoint: str) -> list[
 def test_a_delivery_that_has_not_arrived_in_three_days_is_given_up_without_being_sent(
     harness: Harness, receiver: Receiver
 ) -> None:
-    """Sent before, it fails with what that attempt met; never sent, as ``paused``. Both count against the endpoint."""
+    """Sent before, it fails with what that attempt met and counts against the endpoint. Never sent, it fails as
+    ``paused`` and says nothing about the endpoint."""
     alice, _ = world(harness)
     endpoint = register(harness, alice, receiver.url)["id"]
     silent(receiver)
@@ -955,7 +962,7 @@ def test_a_delivery_that_has_not_arrived_in_three_days_is_given_up_without_being
     harness.container.kernel.outbox.drain()
 
     assert not_tests(harness, alice, endpoint) == [("failed", "unreachable", 1), ("failed", "paused", 0)]
-    assert superuser_query(harness.database_url, "SELECT consecutive_failures FROM app.webhook_endpoints") == [(2,)]
+    assert failures_in_a_row(harness) == 1
 
 
 def test_a_delivery_three_days_old_is_given_up_when_its_attempt_fails(harness: Harness, receiver: Receiver) -> None:
@@ -986,15 +993,20 @@ def test_a_delivery_asked_for_again_has_three_days_more(harness: Harness, receiv
     assert states(harness, alice, endpoint) == [("pending", "status", 2)]
 
 
-def test_a_queue_given_up_by_age_turns_a_dead_endpoint_off(
+def test_a_dead_endpoint_with_a_long_queue_is_turned_off_by_what_was_sent(
     harness: Harness, receiver: Receiver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """What was sent and is given up by age counts. What waited behind it and never was does not."""
     monkeypatch.setattr(webhooks_domain, "TURN_OFF_AFTER_FAILURES", 3)
     monkeypatch.setattr(webhooks_domain, "TURN_OFF_AFTER", timedelta(0))
     alice, _ = world(harness)
     endpoint = register(harness, alice, receiver.url)["id"]
     silent(receiver)
-    for name in ("one", "two", "three"):
+    for name in ("one", "two", "three"):  # each is sent once: the wait after the one before is over
+        harness.clock.advance(minutes=6)
+        make_project(harness, alice, name)
+    for name in ("four", "five", "six", "seven"):  # behind the wait: never sent
+        harness.clock.advance(seconds=1)
         make_project(harness, alice, name)
     assert enabled(harness, alice) == (True, None)
 
@@ -1003,7 +1015,32 @@ def test_a_queue_given_up_by_age_turns_a_dead_endpoint_off(
     harness.container.kernel.outbox.drain()
 
     assert enabled(harness, alice) == (False, "failing")
-    assert [status for status, _, _ in not_tests(harness, alice, endpoint)] == ["failed"] * 3
+    assert not_tests(harness, alice, endpoint) == [("failed", "unreachable", 1)] * 3 + [("failed", "paused", 0)] * 4
+    assert failures_in_a_row(harness) == 3
+
+
+@pytest.mark.parametrize("bad_day", [4, 5])
+def test_a_working_endpoint_stays_on_after_a_backlog_given_up_by_age_and_one_failure(
+    one_attempt: Harness, slow_receiver: Receiver, monkeypatch: pytest.MonkeyPatch, bad_day: int
+) -> None:
+    """Behind the daily drain a slow endpoint's backlog is given up unsent. That is no failure of the endpoint, so the
+    one request it fails a day or more later does not turn it off."""
+    monkeypatch.setattr(webhooks_domain, "TURN_OFF_AFTER_FAILURES", 3)
+    harness = one_attempt  # the failed request is its delivery's last attempt, whichever delivery it is
+    alice, _ = world(harness)
+    register(harness, alice, slow_receiver.url)
+    for day in range(1, bad_day + 1):
+        for number in range(8):
+            make_project(harness, alice, f"d{day}-{number}")
+        if day == bad_day:
+            slow_receiver.statuses = [500]  # the drain's one request of that day, and only that one
+        drain(harness, days=1)
+
+    sql = "SELECT count(*) FROM app.webhook_deliveries WHERE status = 'failed' AND attempts = 0"
+    [(never_sent,)] = superuser_query(harness.database_url, sql)
+    assert never_sent >= 3  # enough to have turned it off, had they counted
+    assert failures_in_a_row(harness) == 1
+    assert enabled(harness, alice) == (True, None)
 
 
 @pytest.mark.parametrize(
