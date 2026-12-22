@@ -207,6 +207,37 @@ describe("web search panel", () => {
     expect(api.webSearch).toHaveBeenLastCalledWith(null, { query: "mysql", count: 8 });
   });
 
+  it("announces only what the latest submit found", async () => {
+    render(<WebSearchPanel />);
+    await search("postgres");
+    expect(announced()).toHaveTextContent("1 result for “postgres”.");
+
+    // Refused by the page.
+    await search("");
+    expect(announced()).toBeEmptyDOMElement();
+
+    // Refused by the server, next to the query.
+    api.webSearch.mockRejectedValueOnce(
+      new ApiError(400, "INVALID_REQUEST", "The search provider refused this query.", null),
+    );
+    await search("mysql");
+    expect(screen.getByRole("alert")).toHaveTextContent("refused this query");
+    expect(announced()).toBeEmptyDOMElement();
+
+    // Failed, then refused by the page: the earlier results are still on screen, and still not said again.
+    api.webSearch.mockRejectedValueOnce(
+      new ApiError(503, "DEPENDENCY_UNAVAILABLE", "The provider is down.", "req1"),
+    );
+    await search("redis");
+    await search("");
+    expect(resultsHeading()).toHaveTextContent("Results for “postgres”");
+    expect(announced()).toBeEmptyDOMElement();
+
+    // The same results again are said again.
+    await search("postgres");
+    expect(announced()).toHaveTextContent("1 result for “postgres”.");
+  });
+
   it.each([
     [new ApiError(400, "INVALID_REQUEST", "The search provider refused this query.", null)],
     [

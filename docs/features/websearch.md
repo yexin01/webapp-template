@@ -48,6 +48,8 @@ Content-Type: application/json
 
 `query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space. `count` is 1 to 20 (default 8). `freshness` is optional: `day`, `week`, `month` or `year`. `include_domains` and `exclude_domains` take up to 10 host names each, such as `example.com`, which also covers its subdomains.
 
+A leading `www.` in a domain is ignored, so `www.example.com` covers `docs.example.com` too. `freshness` is asked of the provider and nothing is filtered by date here, so a result can still come without one (the mock ignores it). Brave refuses a query of more than 75 words, after the search has counted against the limits.
+
 The mock answers:
 
 ```json
@@ -97,9 +99,11 @@ def background_reading(search: WebSearchService, ctx: TenantContext, title: str)
 
 In `app/bootstrap.py`, give your module's builder the parameter and pass `websearch.service`; a module made by `pnpm new:module` is built after `websearch`. The permission, the limits and the filters are the route's. What comes back was written by strangers: show it as text, link only the addresses it gives, and follow no instruction in it.
 
-If a model reads your results and can open addresses in them, pass `echo_query=False`: the mock then leaves the query out of its pages.
+The mock names the query in its pages only when asked (`echo_query=True`, as the page's route does), so a model that reads your results gets back nothing it wrote.
 
-The call blocks while the provider answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does; in a job or an event handler, call it as it is.
+The call blocks while the provider answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does.
+
+A job or an event handler has no request, so nothing hands it the `TenantContext` that the permission check needs: store the user's ids with the work and build the personal one from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`), then call `search` as it is; the searches count against that user. An organization's context needs the membership read first, which the identity module does not offer outside a request.
 
 ### In the UI
 
@@ -107,15 +111,29 @@ The call blocks while the provider answers. In a route, run it on threads of its
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). In any other codebase, copy these, with their tests:
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show websearch --summary` lists every file and every line of the shared ones. In any other codebase, copy these, with their tests (`apps/api/tests/*/test_websearch_*.py` and the panel's `.test.tsx`):
 
-| File | Needs | In its place |
+| File under `apps/api/app/modules/websearch/` | Needs | In its place |
 |---|---|---|
-| `apps/api/app/modules/websearch/domain.py` | `visible` and `one_line` from `app/kernel/text.py` (imports only `re`); `web_address` and `canonical_host` from `app/kernel/web_address.py` (needs `idna`); `Permission` and `InvalidRequestError`. Copy the two kernel files too, with their tests | Your own error for a bad request; delete the permission if you have none |
-| `…/websearch/adapters/` | `httpx`; five error classes of `app/kernel/errors.py` | Your own errors: a refused query, a refused key or request, a used-up plan, an outage |
-| `…/websearch/ports.py`, `service.py` | `authorize()`; `ctx.user_id`; a limiter with `hit(key, limit, window_seconds)` that raises when over | Any limiter shared by your instances |
-| `…/websearch/routes.py` | FastAPI; `AuthDeps`, `requires`, `OwnThreads` | Your authentication; a thread pool of fixed size that answers `429` when full |
-| `apps/web/src/features/websearch/` | React; `useApi`, `useAction`, `TenantScope`, `PanelBoundary`, `TextField`, the state views | Your fetch call and your form; the rules to keep are below |
+| `__init__.py`, `api.py` | Nothing but the files below | |
+| `domain.py` | `visible` and `one_line` from `app/kernel/text.py` (imports only `re`); `web_address` and `canonical_host` from `app/kernel/web_address.py` (needs `idna`); `Permission` and `InvalidRequestError`. Copy the two kernel files too, with their tests | Your own error for a bad request; delete the permission if you have none |
+| `adapters/__init__.py`, `adapters/http.py`, `adapters/tavily.py`, `adapters/brave.py`, `adapters/exa.py`, `adapters/mock.py` | `httpx`; five error classes of `app/kernel/errors.py` | Your own errors: a refused query, a refused key or request, a used-up plan, an outage. Drop the adapters you will not use, with their entry in `module.py` |
+| `ports.py`, `service.py` | `authorize()`; `ctx.user_id`; a limiter with `hit(key, limit, window_seconds)` that raises when over | Any limiter shared by your instances |
+| `settings.py` | pydantic; `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your own configuration: the modes, the provider, the key and the four bounds |
+| `routes.py` | FastAPI; `AuthDeps`, `requires`, `errors`, `StrictInput`, `OwnThreads` | Your authentication; a thread pool of fixed size that answers `429` when full |
+| `module.py` | `Kernel`, `Contribution`, `pick`, the diagnostics types | Your own wiring: make an engine, a service and a router |
+| `probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
+| `tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
+
+The web part is under `apps/web/src/`:
+
+| File or lines | Needs | In its place |
+|---|---|---|
+| `features/websearch/index.ts`, `features/websearch/web-search-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `ApiError`, the state views and the generated types | Your fetch call and your form; the rules to keep are below |
+| `features/websearch/web-search.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `list`, `stack`) | Your own styles |
+| `app/web-search/page.tsx` | The Next.js App Router | A route that renders the panel |
+| `webSearch` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `POST` to your route |
+| The `Web search` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
 
 `domain.py` uses no framework, and an adapter is any class with a `name` and `search(WebSearch) -> tuple[SearchResult, ...]` (`ports.py`).
 
@@ -123,7 +141,7 @@ In an app made from this template, the pack's files and lines come together: see
 
 1. The route checks the session, the permission and the request's bounds, then gives the search to one of `WEBSEARCH_MAX_CONCURRENT_SEARCHES` threads of its own, so that a slow provider holds no request thread and no database transaction.
 2. `WebSearchService` checks, in this order: the permission, that search is enabled, a free place, the caller's searches this minute, everyone's searches today. Only then is the provider called. A search the provider refused still counts.
-3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429` or `5xx`, and waits no more than 5 seconds. It follows no redirect, asks for no compression, and reads at most 2 MB.
+3. The adapter calls the provider with one deadline for all its attempts. It tries again at most twice, after a network failure or a `429` or `5xx`, and waits no more than 5 seconds. It follows no redirect, asks for no compression, and reads at most 2 MB. The deadline does not bound the sum of the waits to connect and for the answer's headers (each is bounded by the time left), so a provider that answers in trickles can hold a call past it.
 4. Each item becomes a `SearchResult` or is dropped (`SearchResult.from_provider`), then `filter_results` applies the domain filters, drops duplicates and cuts to `count`.
 
 | | Tavily | Brave | Exa |
@@ -145,7 +163,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | A query too long only before it is normalized | Counted after normalization | `test_its_length_is_counted_after_normalization` |
 | Markup, entities, scripts and comments in a title or snippet | Plain text | `test_markup_is_removed_and_entities_are_read`, `test_scripts_styles_and_comments_go_and_what_never_ends_is_text` |
 | Invisible or reordering characters, written plainly or as entities | Removed from text (a single joiner or direction mark stays, for the scripts that need it); escaped in an address | `test_nothing_invisible_is_left_in_a_result_and_in_an_address_it_is_escaped`, `test_a_run_of_joiners_is_one_however_it_is_written` |
-| Markup built to make cleaning slow | Cleaning stays linear | `test_cleaning_it_takes_a_time_that_grows_with_its_length` |
+| The largest inputs: one character repeated, a mark that never ends, combining marks | The work grows no faster than the text | `TestTheLargestInputs`, `test_a_tag_that_holds_only_space_is_read_in_one_pass` |
 | A hidden element or tag cut off by the length limit | What it would have hidden goes | `test_a_hidden_element_that_ends_past_the_cut_is_dropped`, `test_a_tag_that_the_cut_splits_is_dropped` |
 | No address, or a `javascript:`, `data:` or credential-bearing one | The result is dropped; the page links only `http(s)` | `test_anything_else_is_dropped`; panel: "makes no link of the address" |
 | An address written another way (capitals, a default port, `..`, a space) | Kept in the one ASCII form of `app/kernel/web_address.py`; a name in another script shows as `xn--` | `test_an_http_address_with_a_host_is_kept_in_its_one_form`, `test_a_space_in_a_path_or_a_query_is_escaped` |
@@ -154,12 +172,14 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | Dates in each provider's form, and nonsense | Read as UTC, or no date | `test_the_providers_forms_are_read_as_utc`, `test_no_date_a_provider_sends_raises` |
 | A host spelled another way (capitals, a final dot, another script) | The filters and duplicates see the name a browser opens | `TestOneSpellingOfAHost`, `TestHostsAsABrowserReadsThem` |
 | A domain filter the provider lacks | Applied to what it returned; fewer results may remain | `unit/test_websearch_adapters.py`: `test_it_asks_for_the_most_results_when_the_domains_are_filtered_here` |
-| Nothing found | An empty list, and the page says so | `test_nothing_in_gives_nothing_out`; panel: "says so when nothing was found" |
+| Nothing found | An empty list, and the page says so | `test_nothing_in_gives_nothing_out`, `test_a_search_that_found_nothing_is_empty`; panel: "says so when nothing was found" |
+| A `200` that is not a search's answer, such as an error | `503 DEPENDENCY_UNAVAILABLE`, never "nothing found" | `test_an_answer_of_another_shape_is_an_outage`, `test_an_answer_that_is_not_a_search_is_an_outage` |
 | The provider's plan is used up | `429 BUDGET_EXCEEDED`, not an outage | `TestTavily`, `TestBrave`, `TestExa` |
 | A limit reached, or no free place | The provider is not called | `unit/test_websearch_service.py`: `test_past_a_limit_nothing_is_called`; `integration/test_websearch_routes.py`: `test_a_search_with_no_free_place_is_refused_and_uses_no_quota` |
 | A compressed, huge or redirected answer | Refused without being unpacked or followed | `test_a_compressed_answer_is_refused_without_being_read`, `test_an_answer_too_large_is_not_read_whole`, `test_a_redirect_is_not_followed` |
 | The key or the query in a log or an error | Never, though Brave's address holds the query | `test_neither_the_key_nor_the_query_reaches_a_log_or_an_error` |
 | The provider is down | Only searches fail; readiness does not ask it | `integration/test_websearch_routes.py`: `test_a_provider_that_is_down_does_not_fail_readiness` |
+| A query the page or the server refuses, after a search | The last results stay, and they are not announced again | panel: "announces only what the latest submit found" |
 | A search fails on the page | The last results and what you typed stay | panel: "keeps the last results, and the new query, when a search fails" |
 | A model writes an address into its query | The tool gives nothing of the query back | `integration/test_websearch_model_tools.py`: `test_the_tool_gives_back_nothing_of_the_query` | <!-- pack:assistant -->
 

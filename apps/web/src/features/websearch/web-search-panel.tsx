@@ -58,6 +58,9 @@ function Search({ orgId }: { orgId: string | null }) {
   const [errors, setErrors] = useState(NO_ERRORS);
   const [failure, setFailure] = useState<unknown>(null);
   const [found, setFound] = useState<Found | null>(null);
+  // Whether the latest submit was answered: only then are its results announced, so that a refused query, or one that
+  // failed, does not read out the earlier ones.
+  const [answered, setAnswered] = useState(false);
   const search = useAction((text: string) => api.webSearch(orgId, { query: text, count: RESULTS }));
   // Declared after useAction, whose move back to the button comes first: this one then takes focus to the results.
   const focusAfterRender = useFocusAfterRender();
@@ -65,6 +68,7 @@ function Search({ orgId }: { orgId: string | null }) {
   async function run() {
     const text = query.replace(/\s+/gu, " ").trim();
     setFailure(null);
+    setAnswered(false);
     if (!text) {
       setErrors(aboutQuery("Enter something to search for."));
       return;
@@ -79,6 +83,7 @@ function Search({ orgId }: { orgId: string | null }) {
     if (!answer) return;
     if (answer.ok) {
       setFound({ query: text, results: answer.value.results });
+      setAnswered(true);
       if (origin) focusAfterRender(() => heading.current, origin);
       return;
     }
@@ -117,7 +122,7 @@ function Search({ orgId }: { orgId: string | null }) {
         </form>
         {/* Stays mounted, so each result is read. */}
         <p className="visually-hidden" role="status" aria-live="polite">
-          {found && !search.pending && failure === null ? howMany(found) : ""}
+          {answered && found ? howMany(found) : ""}
         </p>
         {search.pending && <LoadingState label="Searching…" />}
         {notSetUp && (
