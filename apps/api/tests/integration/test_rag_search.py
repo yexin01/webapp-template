@@ -11,7 +11,7 @@ import pytest
 
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError
 from app.kernel.tenancy import TenantContext
-from app.modules.llm.domain import ChatRequest, ChatResult, StopReason
+from app.modules.llm.domain import EMBEDDING_DIMENSIONS, ChatRequest, ChatResult, StopReason
 from app.modules.rag.adapters import repository
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import DECLINED, NOTHING_FOUND
@@ -123,10 +123,10 @@ def insert_big_knowledge_base(harness: Harness, ctx: TenantContext, count: int) 
         """
         INSERT INTO app.rag_chunks (document_id, position, label, text, overlap, embedding)
         SELECT %s, n, '', 'filler ' || n, 0,
-               l2_normalize(ARRAY(SELECT random() - 0.5 + n * 0 FROM generate_series(1, 1024))::vector)
+               l2_normalize(ARRAY(SELECT random() - 0.5 + n * 0 FROM generate_series(1, %s))::vector)
         FROM generate_series(1, %s) AS n
         """,
-        (document_id, count),
+        (document_id, EMBEDDING_DIMENSIONS, count),
     )
 
 
