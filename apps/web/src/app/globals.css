@@ -66,6 +66,11 @@ a {
   border-radius: 4px;
 }
 
+/* The words a link to another site has for screen readers (ui/outside-link.tsx): not part of what is copied. */
+.new-tab-words {
+  user-select: none;
+}
+
 .skip-link {
   position: absolute;
   left: -9999px;

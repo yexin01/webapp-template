@@ -952,7 +952,7 @@ describe("web search", () => {
       "results",
       async () => {
         const container = await searched("postgres");
-        await screen.findByRole("link", { name: "Postgres indexes" });
+        await screen.findByRole("link", { name: "Postgres indexes (opens in a new tab)" });
         return container;
       },
     ],

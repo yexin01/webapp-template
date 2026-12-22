@@ -5,6 +5,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError, type FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
+import { OutsideLink } from "@/ui/outside-link";
 import { PanelBoundary } from "@/ui/panel-boundary";
 import { ErrorState } from "@/ui/state-views";
 import { TenantScope } from "@/ui/tenant-scope";
@@ -190,9 +191,9 @@ function hostOf(url: string): string | null {
 function ExternalLink({ url, text }: { url: string; text?: string }) {
   if (!/^https?:\/\//.test(url)) return <span className={styles.external}>{text || url}</span>;
   return (
-    <a className={styles.external} href={url} rel="noopener noreferrer nofollow">
+    <OutsideLink className={styles.external} href={url}>
       {text || url}
-    </a>
+    </OutsideLink>
   );
 }
 

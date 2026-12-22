@@ -346,8 +346,9 @@ describe("a message and its answer", () => {
     expect(others).toHaveLength(0);
     // The address is shown beside a text that hides it, and is followed only on a click.
     expect(link).toHaveAttribute("href", "https://a.example/x");
-    expect(answer).toHaveTextContent("docs (https://a.example/x)");
+    expect(answer).toHaveTextContent("docs (opens in a new tab) (https://a.example/x)");
     expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
+    expect(link).toHaveAttribute("target", "_blank");
   });
 
   it("shows the whole host beside a link's text, however long it is", async () => {
@@ -359,7 +360,7 @@ describe("a message and its answer", () => {
       completed("a1", `Sign in at [your bank](https://${host}/${"p".repeat(300)}).`),
     );
     const answer = within(thread()).getAllByRole("listitem").at(-1)!;
-    expect(answer).toHaveTextContent(`your bank (https://${host}/…)`);
+    expect(answer).toHaveTextContent(`your bank (opens in a new tab) (https://${host}/…)`);
     // What a screen reader is told names the host too.
     expect(announced()).toContain(`https://${host}/`);
   });

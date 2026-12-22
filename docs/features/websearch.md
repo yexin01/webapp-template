@@ -6,7 +6,7 @@ Search the web from a page or from your own code, through Tavily, Brave or Exa, 
 
 ## What it does
 
-- A page, `/web-search`, in the Tools menu: a form, and the results as links with their site and date.
+- A page, `/web-search`, in the Tools menu: a form, and the results as links, which open in a new tab, with their site and date.
 - `POST /api/v1/websearch`, and `POST /api/v1/orgs/{org_id}/websearch` in an organization.
 - `WebSearchService.search(ctx, WebSearch(...))` for your own modules.
 - The tool `web_search`, for the assistant's model. <!-- pack:assistant -->

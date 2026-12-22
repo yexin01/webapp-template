@@ -99,19 +99,18 @@ describe("reading a page", () => {
 
     await actor.click(await screen.findByText("Links (3)"));
 
-    expect(screen.getByRole("link", { name: "The next one" })).toHaveAttribute(
-      "rel",
-      "noopener noreferrer nofollow",
-    );
-    expect(screen.getByRole("link", { name: "The next one" }).closest("li")).toHaveTextContent(
-      "The next one (example.com)",
-    );
-    expect(screen.getByRole("link", { name: "https://example.com/unnamed" })).toBeInTheDocument();
+    const next = screen.getByRole("link", { name: "The next one (opens in a new tab)" });
+    expect(next).toHaveAttribute("rel", "noopener noreferrer nofollow");
+    expect(next.closest("li")).toHaveTextContent("The next one (opens in a new tab) (example.com)");
+    expect(
+      screen.getByRole("link", { name: "https://example.com/unnamed (opens in a new tab)" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Not a web address" })).toBeNull();
     expect(screen.getByText("Not a web address")).toBeInTheDocument();
     for (const link of screen.getAllByRole("link")) {
       expect(link.getAttribute("href")).toMatch(/^https:\/\//);
       expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
+      expect(link).toHaveAttribute("target", "_blank");
     }
   });
 
@@ -124,7 +123,9 @@ describe("reading a page", () => {
 
     await actor.click(await screen.findByText("Links (1)"));
 
-    expect(screen.getByRole("listitem")).toHaveTextContent("https://bank.example/ (evil.example)");
+    expect(screen.getByRole("listitem")).toHaveTextContent(
+      "https://bank.example/ (opens in a new tab) (evil.example)",
+    );
   });
 
   it("says when the page was cut", async () => {

@@ -311,9 +311,10 @@ describe("a document's state, in words to act on", () => {
       ]),
     );
     await renderPanel();
-    const link = screen.getByRole("link", { name: "https://example.com/a" });
+    const link = screen.getByRole("link", { name: "https://example.com/a (opens in a new tab)" });
     expect(link).toHaveAttribute("href", "https://example.com/a");
     expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
+    expect(link).toHaveAttribute("target", "_blank");
     expect(within(row("Odd")).queryByRole("link")).toBeNull();
     expect(within(row("Odd")).getByText("javascript:alert(1)")).toBeInTheDocument();
   });

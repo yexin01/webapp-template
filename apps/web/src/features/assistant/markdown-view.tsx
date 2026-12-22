@@ -1,5 +1,7 @@
 import { memo, useMemo, type ReactNode } from "react";
 
+import { OutsideLink } from "@/ui/outside-link";
+
 import styles from "./assistant.module.css";
 import {
   addressBeside,
@@ -14,17 +16,14 @@ import {
 } from "./markdown";
 
 /**
- * A link a model or a tool gave: followed only when the reader clicks it, in another tab, so that the page and an
- * answer under way stay; nothing is loaded before (AST-08). Text that hides where it leads is shown with the real
- * address (addressBeside).
+ * A link a model or a tool gave: followed only when the reader clicks it, and nothing is loaded before (AST-08).
+ * Text that hides where it leads is shown with the real address (addressBeside).
  */
-function OutsideLink({ href, label, children }: { href: string; label: string; children: ReactNode }) {
+function GivenLink({ href, label, children }: { href: string; label: string; children: ReactNode }) {
   const address = label.trim() ? addressBeside(label, href) : null;
   return (
     <>
-      <a href={href} rel="noopener noreferrer nofollow" target="_blank">
-        {label.trim() ? children : href}
-      </a>
+      <OutsideLink href={href}>{label.trim() ? children : href}</OutsideLink>
       {address && <span className={styles.address}> ({address})</span>}
     </>
   );
@@ -35,9 +34,9 @@ export function Source({ address }: { address: string }) {
   const href = safeHref(address);
   if (!href) return <span className={styles.address}>{address}</span>;
   return (
-    <OutsideLink href={href} label={address}>
+    <GivenLink href={href} label={address}>
       {address}
-    </OutsideLink>
+    </GivenLink>
   );
 }
 
@@ -47,9 +46,9 @@ function inline(nodes: Inline[]): ReactNode[] {
     if (node.kind === "code") return <code key={index}>{node.text}</code>;
     if (node.kind === "bold") return <strong key={index}>{inline(node.children)}</strong>;
     return (
-      <OutsideLink key={index} href={node.href} label={labelOf(node.children)}>
+      <GivenLink key={index} href={node.href} label={labelOf(node.children)}>
         {inline(node.children)}
-      </OutsideLink>
+      </GivenLink>
     );
   });
 }
