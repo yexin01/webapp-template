@@ -3,8 +3,9 @@ HOOK-08).
 
 One domain event that a module offers (``app.kernel.public_events``) becomes one delivery for each endpoint of its
 owner that subscribes, each with an event of its own that sends it. So each endpoint has its own retries, with the
-outbox's backoff. One that does not answer, or takes long to, is set aside for a while (``PAUSE``), since the places
-that send are shared by all owners.
+outbox's backoff. Sending is slow work (``module.py`` subscribes it with ``slow=True``): it runs on places of its own,
+so no event that is not slow waits for a customer's server. All owners share those places, so an endpoint that does not
+answer, or takes long to, is set aside for a while (``PAUSE``).
 """
 
 from __future__ import annotations
