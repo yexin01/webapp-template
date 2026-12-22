@@ -371,6 +371,7 @@ def test_cli_lists_jobs(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.
         "prune-expired",
         "prune-llm-usage",  # pack:llm
         "prune-notifications",  # pack:notifications
+        "prune-webhook-deliveries",  # pack:outgoing-webhooks
         "reconcile-billing",  # pack:stripe
         "reconcile-memberships",
         "reindex-knowledge",  # pack:rag

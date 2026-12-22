@@ -68,6 +68,7 @@ JOBS = [
     ("prune-expired", "0 5 * * *"),
     ("prune-llm-usage", "45 4 * * *"),  # pack:llm
     ("prune-notifications", "30 4 * * *"),  # pack:notifications
+    ("prune-webhook-deliveries", "30 5 * * *"),  # pack:outgoing-webhooks
     ("reconcile-billing", "0 4 * * *"),  # pack:stripe
     ("reconcile-memberships", "30 3 * * *"),
     ("reindex-knowledge", "50 3 * * *"),  # pack:rag
@@ -86,12 +87,18 @@ HANDLERS = {
     "rag.document_ready": ["rag.tell_ready"],  # pack:rag
     "rag.passages_stored": ["rag.embed"],  # pack:rag
 }
+# pack:outgoing-webhooks:start
+HANDLERS["projects.created"].append("outgoing_webhooks.fan_out")
+HANDLERS.setdefault("identity.user_deleted", []).append("outgoing_webhooks.forget_user")
+HANDLERS["outgoing_webhooks.delivery_due"] = ["outgoing_webhooks.deliver"]
+# pack:outgoing-webhooks:end
 SLOW_TYPES = [
     # The types with a slow handler, whose events run apart from the others (ARCH-15): a module that subscribes one as
     # slow adds its type here. (The comment also keeps the list's shape when every pack's line is removed.)
     "files.file_deleted",  # pack:files
     "files.uploaded",  # pack:files
     "identity.user_deleted",  # pack:stripe
+    "outgoing_webhooks.delivery_due",  # pack:outgoing-webhooks
     "rag.document_added",  # pack:rag
     "rag.passages_stored",  # pack:rag
 ]
@@ -481,7 +488,13 @@ def test_a_built_container_has_the_jobs_and_handlers_it_had_when_the_builders_re
     try:
         kernel = container.kernel
         assert [(registered.name, registered.schedule) for registered in kernel.jobs.all()] == JOBS
-        assert subscribed(kernel.handlers) == HANDLERS
+        found = subscribed(kernel.handlers)
+        # pack:outgoing-webhooks:start
+        # The fan-out of outgoing webhooks handles every event a module offers, one made by pnpm new:module too: an
+        # event that only it handles is not listed above.
+        found = {event: handlers for event, handlers in found.items() if handlers != ["outgoing_webhooks.fan_out"]}
+        # pack:outgoing-webhooks:end
+        assert found == HANDLERS
         for event_type, expected in HANDLERS.items():
             assert names(kernel.handlers, event_type) == expected
         assert kernel.handlers.slow_types() == SLOW_TYPES
@@ -641,6 +654,7 @@ BUILDERS = [
     "build_scrape",  # pack:scrape
     "build_llm",  # pack:llm
     "build_rag",  # pack:rag
+    "build_outgoing_webhooks",  # pack:outgoing-webhooks
 ]
 
 

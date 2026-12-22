@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.kernel.http.auth import AuthDeps
+from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Subscription
 from app.modules.projects.adapters import PgProjectRepository
 from app.modules.projects.domain import ProjectCreated
@@ -33,5 +34,8 @@ def build_projects(kernel: Kernel, auth: AuthDeps) -> ProjectsModule:
         subscriptions=[Subscription(ProjectCreated, "projects.analytics", service.capture_created)],
         agent_tools=build_tools(service),  # pack:mcp
         model_tools=build_model_tools(service),  # pack:assistant
+        # pack:outgoing-webhooks:start
+        public_events=[PublicEvent("project.created", "A project was created.", ProjectCreated, data=("project_id",))],
+        # pack:outgoing-webhooks:end
     )
     return ProjectsModule(service, contribution)
