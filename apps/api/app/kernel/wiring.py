@@ -27,6 +27,7 @@ from app.kernel.infrastructure.observability import AnalyticsEvents
 from app.kernel.jobs import Job, JobRegistry
 from app.kernel.model_tools import ModelTool  # pack:assistant
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
+from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 
 R = TypeVar("R")
 
@@ -105,6 +106,11 @@ class Contribution:
     # (``app.kernel.model_tools``).
     model_tools: list[ModelTool] = field(default_factory=list)
     # pack:assistant:end
+    # pack:outgoing-webhooks:start
+    # The events a customer may subscribe an address of their own to (HOOK-02). Startup checks them, and the
+    # outgoing_webhooks module sends each to the endpoints of its owner (``app.kernel.public_events``).
+    public_events: list[PublicEvent[Any]] = field(default_factory=list)
+    # pack:outgoing-webhooks:end
 
 
 class Overrides(Mapping[str, Any]):
