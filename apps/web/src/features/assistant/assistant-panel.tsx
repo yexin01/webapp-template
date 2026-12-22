@@ -1,6 +1,6 @@
 "use client";
 
-import { type ComponentType, useId, useState } from "react";
+import { type ComponentType, type MouseEvent, useId, useState } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { hasCode } from "@/lib/api/errors";
@@ -12,7 +12,7 @@ import { TenantScope } from "@/ui/tenant-scope";
 import { useListPanel } from "@/ui/use-list-panel";
 
 import styles from "./assistant.module.css";
-import { Chat } from "./chat";
+import { Chat, type Arrival } from "./chat";
 
 /** What a conversation is called until its first message has named it; not the name of the button that makes one. */
 const NO_TITLE = "Untitled conversation";
@@ -53,8 +53,11 @@ export function AssistantPanel({ Usage }: { Usage?: ComponentType<{ refresh: num
   );
 }
 
-/** What is open: `key` starts a new Chat; `loadId` is what it loads, `id` the conversation it shows by now. */
-type View = { key: number; loadId: string | null; id: string | null };
+/**
+ * What is open: `key` starts a new Chat; `loadId` is what it loads, `id` the conversation it shows by now; `arrival`,
+ * that the person asked for it here.
+ */
+type View = { key: number; loadId: string | null; id: string | null; arrival?: Arrival };
 
 const opened = (before: View | null, id: string | null): View => ({
   key: (before?.key ?? 0) + 1,
@@ -93,6 +96,16 @@ function Assistant({ orgId, onAnswerEnd }: { orgId: string | null; onAnswerEnd: 
 
   const can = first.data?.can;
 
+  /** Opens a conversation, or a new one (null). The chat is told also when what was asked for is open already. */
+  function choose(id: string | null, event: MouseEvent<HTMLButtonElement>) {
+    // A click that counted no press of a button came from the keyboard.
+    const from = event.detail === 0 ? event.currentTarget : null;
+    setView((current) => {
+      const next = current && current.id === id ? current : opened(current, id);
+      return { ...next, arrival: { count: (current?.arrival?.count ?? 0) + 1, from } };
+    });
+  }
+
   return (
     <div className={styles.layout}>
       <section className={styles.sidebar} aria-labelledby={`${rowId}-title`}>
@@ -103,9 +116,7 @@ function Assistant({ orgId, onAnswerEnd }: { orgId: string | null; onAnswerEnd: 
           type="button"
           className="button"
           disabled={view === null}
-          onClick={() =>
-            setView((current) => (current && current.id === null ? current : opened(current, null)))
-          }
+          onClick={(event) => choose(null, event)}
         >
           New conversation
         </button>
@@ -130,11 +141,7 @@ function Assistant({ orgId, onAnswerEnd }: { orgId: string | null; onAnswerEnd: 
                   type="button"
                   className={styles.open}
                   aria-current={conversation.id === view?.id ? "true" : undefined}
-                  onClick={() =>
-                    setView((current) =>
-                      current?.id === conversation.id ? current : opened(current, conversation.id),
-                    )
-                  }
+                  onClick={(event) => choose(conversation.id, event)}
                 >
                   {conversation.name}
                 </button>
@@ -177,6 +184,7 @@ function Assistant({ orgId, onAnswerEnd }: { orgId: string | null; onAnswerEnd: 
           available={first.data?.available}
           canUse={can?.use}
           onAnswerEnd={onAnswerEnd}
+          arrival={view.arrival}
           onConversation={(conversation) => {
             list.add(named(conversation));
             setView((current) => (current?.key === view.key ? { ...current, id: conversation.id } : current));

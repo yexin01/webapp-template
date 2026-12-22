@@ -24,6 +24,18 @@ const NO_MODEL =
   "an account, or LLM_MODE=sandbox (live in production) with LLM_PROVIDER, LLM_API_KEY and LLM_MODEL, then " +
   "restart the API.";
 
+/** The stylesheet puts the chat under the list of conversations at this width (assistant.module.css). */
+const STACKED = "(max-width: 44rem)";
+
+/** The person asked for this conversation: `count` says how often, `from` is the button when a key pressed it. */
+export type Arrival = { count: number; from: HTMLElement | null };
+
+/** Where a reader goes on in a chat: Try again of one that did not load, the box, or else what was said. */
+function goOn(failed: HTMLElement | null, box: HTMLTextAreaElement | null, chat: HTMLElement | null) {
+  const usable = box && !box.disabled ? box : chat?.querySelector<HTMLElement>("[role=region]");
+  (failed?.querySelector("button") ?? usable)?.focus();
+}
+
 /**
  * One conversation: its messages and the box to write in. It stays while the conversation it began with does not
  * exist yet: the first message makes one (`onConversation`). Leaving it stops an answer it is reading (AST-07).
@@ -35,6 +47,7 @@ export function Chat({
   available,
   canUse,
   onAnswerEnd,
+  arrival,
   onConversation,
   onGone,
 }: {
@@ -47,6 +60,7 @@ export function Chat({
   canUse: boolean | undefined;
   /** An answer of this conversation is no longer being written, however it ended: tokens were spent. */
   onAnswerEnd: () => void;
+  arrival?: Arrival;
   /** A conversation made here, or read again for the name its first message gave it. */
   onConversation: (conversation: Schemas["Conversation"]) => void;
   /** The open conversation turned out to be deleted. */
@@ -111,11 +125,23 @@ export function Chat({
   useEffect(() => {
     if (!reloading.current || (thread.messages === null && thread.error === undefined)) return;
     reloading.current = false;
-    if (document.activeElement !== document.body) return;
-    if (thread.error !== undefined) loadFailure.current?.querySelector("button")?.focus();
-    else if (usable) input.current?.focus();
-    else chat.current?.querySelector<HTMLElement>("[role=region]")?.focus();
+    if (document.activeElement === document.body) goOn(loadFailure.current, input.current, chat.current);
   }, [thread.messages, thread.error, usable]);
+
+  const ready = thread.messages !== null || thread.error !== undefined;
+  const arrived = useRef(0);
+  useEffect(() => {
+    if (!arrival || arrived.current === arrival.count) return;
+    // Under the list, the chat is out of sight and choosing would seem to do nothing. Once more when its messages are
+    // there: until then the page can be too short to bring it up.
+    if (window.matchMedia?.(STACKED).matches) chat.current?.scrollIntoView({ block: "start" });
+    if (!ready) return;
+    arrived.current = arrival.count;
+    const active = document.activeElement;
+    if (arrival.from && (active === arrival.from || active === document.body)) {
+      goOn(loadFailure.current, input.current, chat.current);
+    }
+  }, [arrival, ready]);
 
   const giveBack = (words: string) => setDraft((current) => returned(current, words));
 

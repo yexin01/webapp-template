@@ -1279,3 +1279,103 @@ describe("a code block", () => {
     expect(rule).toMatch(/overflow-wrap:\s*anywhere;/);
   });
 });
+
+// Below 44rem the two columns are one, and the chat stands under the list (assistant.module.css).
+describe("choosing a conversation", () => {
+  const scrolled = vi.fn();
+  const screenIsNarrow = (narrow: boolean) =>
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: narrow && query === "(max-width: 44rem)",
+    }));
+  const chosen = (name: string) => screen.getByRole("button", { name });
+  /** What was brought into view, as far as it holds the conversation. */
+  const inView = () => scrolled.mock.contexts.at(-1) as HTMLElement;
+
+  beforeEach(() => {
+    scrolled.mockReset();
+    Element.prototype.scrollIntoView = scrolled;
+    api.listConversations.mockResolvedValue(
+      conversations([conversation("c1", "One"), conversation("c2", "Two")]),
+    );
+  });
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    vi.unstubAllGlobals();
+  });
+
+  it("brings the chat into view on a narrow screen, again once its messages are there", async () => {
+    screenIsNarrow(true);
+    await renderPanel();
+    // The conversation that is open at first was chosen by nobody: the page stays where it is.
+    expect(scrolled).not.toHaveBeenCalled();
+
+    let arrive: (page: Schemas["MessagePage"]) => void = () => {};
+    api.listMessages.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
+    await userEvent.click(chosen("Two"));
+    expect(scrolled).toHaveBeenLastCalledWith({ block: "start" });
+    const before = scrolled.mock.calls.length;
+    await act(async () => arrive(messages([said("u2", "user", "Second")])));
+    expect(scrolled.mock.calls.length).toBeGreaterThan(before);
+    expect(inView()).toContainElement(thread());
+    // A tap leaves the focus: moving it to the box would raise the on-screen keyboard.
+    expect(chosen("Two")).toHaveFocus();
+  });
+
+  it("goes to the message box, once the conversation is there, when chosen with the keyboard", async () => {
+    screenIsNarrow(false);
+    await renderPanel();
+    let arrive: (page: Schemas["MessagePage"]) => void = () => {};
+    api.listMessages.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
+    chosen("Two").focus();
+    await userEvent.keyboard("{Enter}");
+    expect(chosen("Two")).toHaveFocus();
+    await act(async () => arrive(messages([])));
+    expect(box()).toHaveFocus();
+
+    chosen("New conversation").focus();
+    await userEvent.keyboard("{Enter}");
+    expect(box()).toHaveFocus();
+  });
+
+  it("changes nothing for a mouse on a wide screen", async () => {
+    screenIsNarrow(false);
+    await renderPanel();
+    await userEvent.click(chosen("Two"));
+    await screen.findByRole("region", { name: "Conversation" });
+    expect(chosen("Two")).toHaveFocus();
+    await userEvent.click(chosen("New conversation"));
+    expect(chosen("New conversation")).toHaveFocus();
+    expect(scrolled).not.toHaveBeenCalled();
+  });
+
+  it.each(["One", "New conversation"])(
+    "brings the chat into view although what is chosen is already open: %s",
+    async (name) => {
+      screenIsNarrow(true);
+      await renderPanel();
+      await userEvent.click(chosen(name));
+      const once = scrolled.mock.calls.length;
+      await userEvent.click(chosen(name));
+      expect(scrolled.mock.calls.length).toBeGreaterThan(once);
+    },
+  );
+
+  it("moves nothing when the open conversation is deleted", async () => {
+    screenIsNarrow(true);
+    await renderPanel();
+    await userEvent.click(chosen("Two"));
+    await screen.findByRole("region", { name: "Conversation" });
+    scrolled.mockClear();
+    await userEvent.click(screen.getByRole("button", { name: "Delete Two" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Two" })).toBeNull());
+    await screen.findByRole("region", { name: "Conversation" });
+    expect(scrolled).not.toHaveBeenCalled();
+    expect(box()).not.toHaveFocus();
+  });
+
+  it("gives the list a height of its own where the chat stands under it", () => {
+    const css = readFileSync(path.join(import.meta.dirname, "assistant.module.css"), "utf8");
+    const narrow = /@media \(max-width: 44rem\) \{([\s\S]*?\n)\}/.exec(css)![1];
+    expect(narrow).toMatch(/\.sidebar ul\s*\{[^}]*max-height:\s*40vh;[^}]*overflow-y:\s*auto;/);
+  });
+});
