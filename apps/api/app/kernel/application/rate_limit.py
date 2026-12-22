@@ -10,6 +10,7 @@ from app.kernel.ports import Clock, KernelStore, Transactions
 
 _RETENTION = timedelta(days=2)
 _PRUNE_BATCH = 1_000
+_WRITE_WINDOW_SECONDS = 60
 
 
 class RateLimiter:
@@ -39,3 +40,8 @@ class RateLimiter:
                 return t.repo.prune_counters(cutoff, _PRUNE_BATCH)
 
         return prune_in_batches(batch, _PRUNE_BATCH, time_budget_seconds)
+
+
+def hit_write_limit(limiter: RateLimiter, external_user_id: str, per_minute: int) -> None:
+    """Count one of a user's writes, under the one counter and window that all of them share (SEC-09, DEC-011)."""
+    limiter.hit(f"writes:user:{external_user_id}", per_minute, _WRITE_WINDOW_SECONDS)

@@ -25,7 +25,7 @@ from app.kernel.diagnostics import (
     Verdict,
 )
 from app.kernel.errors import DependencyUnavailableError
-from app.kernel.infrastructure.config import REPO_ROOT, AppEnv, ConfigError
+from app.kernel.infrastructure.config import REPO_ROOT, AppEnv, ConfigError, Mode
 from tests.conftest import make_settings
 
 assert REPO_ROOT is not None
@@ -81,6 +81,18 @@ def test_the_shipped_env_example_is_valid_and_reports_clerk_as_not_configured() 
     assert "Clerk          mock - Not configured" in out
     assert "placeholders" in out
     assert "(docs/setup.md#clerk)" in out
+
+
+def test_every_integration_has_its_line() -> None:
+    assert {info.key for info in doctor._infos(make_settings())} == set(IntegrationKey)
+
+
+def test_every_mode_of_its_own_shows_in_the_report(env_file: Callable[[str], str]) -> None:
+    """A pack with a ``..._MODE`` of its own is read at once from what is printed: switching it changes the report."""
+    modes = [name.upper() for name, field in type(make_settings()).model_fields.items() if field.annotation is Mode]
+    for name in modes:
+        reports = [run(doctor.check_config, example_with(env_file, **{name: mode}))[1] for mode in ("mock", "disabled")]
+        assert reports[0] != reports[1], name
 
 
 def test_the_shipped_placeholder_pair_cannot_start_in_production(env_file: Callable[[str], str]) -> None:

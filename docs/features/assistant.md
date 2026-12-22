@@ -10,8 +10,9 @@ A chat inside the app: a language model answers from what the signed-in user may
 - The API, in personal and organization contexts: conversations, their messages, and the answer to a message as a stream of server-sent events.
 - `RunService` and `ConversationService` for your own code, without the page.
 - Tools: `current_time` (its own), `list_projects` (the projects module), and whatever a module offers as a `ModelTool`. The page names no tool: it shows the label and the addresses each event carries.
-  - `web_search`, in an app that has web search <!-- pack:websearch -->
-  - `read_web_page`, in an app that reads web pages <!-- pack:scrape -->
+  - `web_search`, in an app that has web search, unless it is switched off <!-- pack:websearch -->
+  - `read_web_page`, in an app that reads web pages, unless reading is switched off <!-- pack:scrape -->
+  - `search_knowledge`, in an app with a knowledge base, while an embedding model is configured <!-- pack:rag -->
 - A conversation belongs to the person who started it. Nobody else reads it, an administrator of the organization included (row-level security).
 
 Anyone signed in may use it (permission `assistant:use`, personal and every organization role).

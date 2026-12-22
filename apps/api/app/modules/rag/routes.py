@@ -396,7 +396,7 @@ def build_page_router(knowledge: KnowledgeService, auth: AuthDeps, pages: OwnThr
     # Reading a page waits for someone else's server: a thread of its own and no request-scoped transaction. So there
     # is no Idempotency-Key here (a repeated request reads the page again and finds the document its content is in),
     # and no write limit, which is counted in the request's transaction: the limits of page reading (a user's per
-    # minute, everyone's per day) bound it.
+    # minute and per day, everyone's per day) bound it.
     router = APIRouter(tags=["knowledge"], dependencies=[Depends(auth.authenticate)])
     Personal = Annotated[TenantContext, Depends(auth.personal)]
     Organization = Annotated[TenantContext, Depends(auth.organization)]
