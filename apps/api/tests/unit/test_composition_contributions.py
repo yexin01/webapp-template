@@ -49,6 +49,7 @@ from app.modules.identity.module import build_identity
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ, ProjectCreated
 from app.modules.projects.module import build_projects
+from app.modules.websearch.domain import WEB_SEARCH_RUN  # pack:websearch
 from app.settings import Settings
 from tests.conftest import make_settings
 
@@ -362,6 +363,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
             "email",  # pack:resend
             "projects",
             "llm",  # pack:llm
+            "websearch",  # pack:websearch
         } <= owners.keys()
         assert owners.keys().isdisjoint({"settings", "kernel", "closers"})
         # Every field holds a module but the platform's own, which the refusal of a field with no module skips.
@@ -603,6 +605,7 @@ BUILDERS = [
     "build_billing",  # pack:stripe
     "build_email",  # pack:resend
     "build_projects",
+    "build_websearch",  # pack:websearch
     "build_llm",  # pack:llm
 ]
 
@@ -1136,6 +1139,7 @@ def test_the_refusal_names_each_method_of_a_route_and_only_the_permission_no_mod
     [
         PROJECT_READ,
         LLM_CHECK,  # pack:llm
+        WEB_SEARCH_RUN,  # pack:websearch
         Access.OWN_ACCOUNT,
         Access.ANY_MEMBER,
     ],
@@ -1273,6 +1277,7 @@ def test_the_registered_permissions_are_the_permissions_the_modules_domains_defi
         BILLING_MANAGE,  # pack:stripe
         PRO_FEATURE_USE,  # pack:stripe
         LLM_CHECK,  # pack:llm
+        WEB_SEARCH_RUN,  # pack:websearch
     } <= registered
     assert registered == {value for _, value in _domain_members() if isinstance(value, Permission)}
     assert UNREGISTERED not in registered

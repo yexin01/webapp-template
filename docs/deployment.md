@@ -105,6 +105,16 @@ Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = f
 | `LLM_API_KEY` | api | secret | With `sandbox` | With `live` |
 
 <!-- pack:llm:end -->
+<!-- pack:websearch:start -->
+**Web search**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `WEBSEARCH_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
+| `WEBSEARCH_PROVIDER` | api | config | With `sandbox` | With `live` |
+| `WEBSEARCH_API_KEY` | api | secret | With `sandbox` | With `live` |
+
+<!-- pack:websearch:end -->
 **Analytics, errors**
 
 | Variable | Read by | Kind | Preview | Production |

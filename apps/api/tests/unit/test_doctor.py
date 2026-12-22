@@ -73,6 +73,7 @@ def test_the_shipped_env_example_is_valid_and_reports_clerk_as_not_configured() 
         "Clerk",
         "Stripe",  # pack:stripe
         "LLM provider",  # pack:llm
+        "Web search",  # pack:websearch
         "PostHog",  # pack:posthog
         "Sentry",  # pack:sentry
     ):
@@ -196,6 +197,7 @@ def sandbox_probes() -> dict[IntegrationKey, FakeProbe]:
         IntegrationKey.BILLING: IntegrationMode.SANDBOX,  # pack:stripe
         IntegrationKey.EMAIL: IntegrationMode.SANDBOX,  # pack:resend
         IntegrationKey.LLM: IntegrationMode.SANDBOX,  # pack:llm
+        IntegrationKey.WEB_SEARCH: IntegrationMode.SANDBOX,  # pack:websearch
         IntegrationKey.ANALYTICS: IntegrationMode.SANDBOX,  # pack:posthog
         IntegrationKey.ERROR_REPORTING: IntegrationMode.SANDBOX,  # pack:sentry
     }
@@ -421,6 +423,7 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
         (IntegrationKey.IDENTITY, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),
         (IntegrationKey.BILLING, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:stripe
         (IntegrationKey.LLM, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:llm
+        (IntegrationKey.WEB_SEARCH, IntegrationMode.MOCK, Outcome.SKIPPED, "x"),  # pack:websearch
         (IntegrationKey.ANALYTICS, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),  # pack:posthog
         (IntegrationKey.ERROR_REPORTING, IntegrationMode.DISABLED, Outcome.SKIPPED, "x"),  # pack:sentry
     )
@@ -430,6 +433,7 @@ def test_manual_steps_follow_what_was_skipped_or_failed() -> None:
         "Clerk: create a free development instance",
         "pnpm setup:stripe",  # pack:stripe
         "LLM_MODE=sandbox",  # pack:llm
+        "WEBSEARCH_MODE=sandbox",  # pack:websearch
         "PostHog (optional)",  # pack:posthog
         "Sentry (optional)",  # pack:sentry
         "Fix the FAIL lines",
@@ -452,6 +456,7 @@ def test_manual_steps_name_what_no_api_can_check_once_keys_are_in() -> None:
         (IntegrationKey.IDENTITY, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),
         (IntegrationKey.BILLING, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:stripe
         (IntegrationKey.LLM, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:llm
+        (IntegrationKey.WEB_SEARCH, IntegrationMode.SANDBOX, Outcome.PASSED, "x"),  # pack:websearch
         (IntegrationKey.ANALYTICS, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),  # pack:posthog
         (IntegrationKey.ERROR_REPORTING, IntegrationMode.SANDBOX, Outcome.SKIPPED, "x"),  # pack:sentry
     )
