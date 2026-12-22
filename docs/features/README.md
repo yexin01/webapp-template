@@ -101,8 +101,9 @@ You are asked to "build <feature>" with this repository as the reference. Take t
 
    ```bash
    git fetch -q ../update HEAD &&
-   git cherry-pick --no-commit "$(git commit-tree 'FETCH_HEAD^{tree}' -p take-base -m "$(git log -1 --format=%s FETCH_HEAD)")"
-   git branch -q -D take-base
+   newer=$(git commit-tree 'FETCH_HEAD^{tree}' -p take-base -m "$(git log -1 --format=%s FETCH_HEAD)") &&
+   git branch -q -D take-base &&
+   git cherry-pick --no-commit "$newer"
    ```
 
    Where both you and the template wrote, it says `could not apply`, and `git status` lists the places:
