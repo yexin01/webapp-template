@@ -50,6 +50,11 @@ def _fitting(passages: Sequence[Passage], waiting: int) -> FoundPassages:
     return result
 
 
+def _titles(found: FoundPassages) -> list[str]:
+    """The documents of the passages given, best first: the assistant shows them with the answer."""
+    return [passage.title for passage in found.passages]
+
+
 def build_model_tools(knowledge: KnowledgeService) -> list[ModelTool]:
     def search_knowledge(ctx: TenantContext, args: SearchKnowledge) -> FoundPassages:
         found = knowledge.search(ctx, args.query, args.limit)
@@ -66,5 +71,6 @@ def build_model_tools(knowledge: KnowledgeService) -> list[ModelTool]:
             requirement=KNOWLEDGE_READ,
             run=search_knowledge,
             untrusted=True,  # whoever wrote a document wrote what it says
+            documents=_titles,
         )
     ]

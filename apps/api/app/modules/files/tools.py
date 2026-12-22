@@ -89,6 +89,11 @@ def _piece(found: FilePart, start: int, room: int) -> ReadPart | None:
     return upto(end) if end else None
 
 
+def _read_from(read: ReadText) -> list[str]:
+    """The file's name, when the result holds text of it: the assistant shows it with the answer."""
+    return [read.name] if any(part.text.strip() for part in read.parts) else []
+
+
 def build_model_tools(files: FileService) -> list[ModelTool]:
     def list_files(ctx: TenantContext, args: ListFiles) -> ListedFiles:
         found = files.list(ctx, args.limit + 1, None)
@@ -154,5 +159,6 @@ def build_model_tools(files: FileService) -> list[ModelTool]:
             requirement=FILE_READ,
             run=read_file,
             untrusted=True,  # whoever wrote the file wrote what it says
+            documents=_read_from,
         ),
     ]
