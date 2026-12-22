@@ -1,6 +1,6 @@
 # Files
 
-Upload files from a page or from your own code, straight to an S3-compatible store (AWS S3, Cloudflare R2, Supabase Storage, MinIO or another), with a folder on your machine as the mock. The text of a file is read in the background and kept for other modules. Pack `files` (aliases `file`, `uploads`), requirements FILE-01 to FILE-09 (§10.5 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+Upload files from a page or from your own code, straight to an S3-compatible store (AWS S3, Cloudflare R2, Supabase Storage or another), with a folder on your machine as the mock. The text of a file is read in the background and kept for other modules. Pack `files` (aliases `file`, `uploads`), requirements FILE-01 to FILE-09 (§10.5 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
 
 **Whoever holds a signed address can use it until it expires** (10 minutes by default). Do not log or share one.
 
@@ -41,7 +41,9 @@ A file belongs to a user or to an organization, and the database enforces it (ro
 
 ### Set up a store
 
-You need: a **private** bucket, a key that can put, get and delete its objects, a CORS rule that lets your web app's origin `PUT` to it, the variables above, then the checks. The page sends one header with the upload, `Content-Type`, and no credentials, so this is all the CORS rule has to allow. Downloads are plain links and need no CORS.
+You need: a **private** bucket, a key for it that can put, get, delete and list, where the store has such a setting a CORS rule that lets your web app's origin `PUT` to it, the variables above, then the checks. The page sends one header with the upload, `Content-Type`, and no credentials, so this is all a CORS rule has to allow. Downloads are plain links and need no CORS.
+
+On AWS S3 and Cloudflare R2 the rule belongs to the bucket:
 
 ```json
 [
@@ -56,7 +58,15 @@ You need: a **private** bucket, a key that can put, get and delete its objects, 
 
 List the exact origins of your web app (production, and each other one you use, such as `http://localhost:3000` for a local build against a real store). Do not use `*`.
 
-What follows was read on the providers' pages on 2026-12-22. No store was called (see [Evidence](#evidence)).
+What follows was read on 2026-12-22 in the stores' documentation and, where it says so, in their source code. **None of it was tried against a store**: the adapter's tests are `mocked`, and a live check is `NOT RUN` (see [Evidence](#evidence)).
+
+| | AWS S3 | Cloudflare R2 | Supabase Storage | MinIO |
+|---|---|---|---|---|
+| A key for one bucket only | yes (IAM) | yes | **no** | yes (policy) |
+| CORS for your origin | a rule of the bucket | a rule of the bucket | **not configurable** | for the whole server |
+| `FILES_S3_REGION` | the bucket's | `auto` | the project's | any, unless the server is configured with one |
+| A copy conditional on the object's ETag | yes | yes | yes | yes |
+| A download address can ask for `attachment` | yes | **not documented** | yes (source) | yes (source) |
 
 **AWS S3.** Create a bucket and leave public access blocked. Put the JSON above in the bucket's CORS setting (the console takes JSON only). Make an IAM access key with this policy, for this bucket only:
 
@@ -70,31 +80,18 @@ What follows was read on the providers' pages on 2026-12-22. No store was called
 }
 ```
 
-`s3:ListBucket` is needed: without it, asking for an object that is not there answers `403` instead of `404`, and the check of the store fails. The copy that completes an upload needs `s3:GetObject` on the source and `s3:PutObject` on the target. Then `FILES_S3_ENDPOINT=https://s3.<region>.amazonaws.com`, `FILES_S3_REGION=<region>`, `NEXT_PUBLIC_FILES_ORIGIN=https://s3.<region>.amazonaws.com` (the adapter puts the bucket in the path). Sources: [CORS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ManageCorsUsing.html), [HeadObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html), [CopyObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html).
+`s3:ListBucket` is needed: without it, asking for an object that is not there answers `403` instead of `404`, which reads as a refused key, and the check of the store fails. The copy that completes an upload needs `s3:GetObject` on the source and `s3:PutObject` on the target. The region is the bucket's own (`auto` is not an AWS region): `FILES_S3_ENDPOINT=https://s3.<region>.amazonaws.com`, `FILES_S3_REGION=<region>`, `NEXT_PUBLIC_FILES_ORIGIN=https://s3.<region>.amazonaws.com` (the adapter puts the bucket in the path). Sources: [CORS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ManageCorsUsing.html), [HeadObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_HeadObject.html), [CopyObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_CopyObject.html), [GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html).
 
-**Cloudflare R2.** Create a bucket (private by default). In the dashboard: R2 object storage, the bucket, Settings, CORS Policy, Add, the JSON tab; paste the rule above. Create an API token with **Object Read & Write**, limited to that bucket, and use its Access Key ID and Secret Access Key. Then `FILES_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com` (a jurisdictional bucket uses its jurisdiction's address), `FILES_S3_REGION=auto`, `NEXT_PUBLIC_FILES_ORIGIN=https://<account-id>.r2.cloudflarestorage.com`. Sources: [CORS](https://developers.cloudflare.com/r2/buckets/cors/), [tokens](https://developers.cloudflare.com/r2/api/tokens/), [S3 compatibility](https://developers.cloudflare.com/r2/api/s3/api/).
+**Cloudflare R2.** Create a bucket (private by default). In the dashboard: R2 object storage, the bucket, Settings, CORS Policy, Add, the JSON tab; paste the rule above. Create an API token with **Object Read & Write** for that one bucket, and use its Access Key ID and Secret Access Key. Then `FILES_S3_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com` (a jurisdictional bucket uses its jurisdiction's address), `FILES_S3_REGION=auto`, `NEXT_PUBLIC_FILES_ORIGIN=https://<account-id>.r2.cloudflarestorage.com`. Sources: [CORS](https://developers.cloudflare.com/r2/buckets/cors/), [tokens](https://developers.cloudflare.com/r2/api/tokens/), [S3 compatibility](https://developers.cloudflare.com/r2/api/s3/api/).
 
-**Supabase Storage.** Create a private bucket. In the project's Storage settings turn on the S3 connection and generate S3 access keys. **Those keys reach every bucket of the project and bypass row-level security**: they are for the API only, and no key limited to one bucket is offered. Then `FILES_S3_ENDPOINT=https://<project-ref>.storage.supabase.co/storage/v1/s3`, `FILES_S3_REGION=<the project's region>`, `NEXT_PUBLIC_FILES_ORIGIN=https://<project-ref>.storage.supabase.co`. Its documentation names no per-bucket CORS setting for this address, so whether a browser's upload from your origin is accepted is **NOT VERIFIED**: try one upload first, and use another store if the browser reports a CORS error. Sources: [authentication](https://supabase.com/docs/guides/storage/s3/authentication), [compatibility](https://supabase.com/docs/guides/storage/s3/compatibility).
+**Supabase Storage.** Create a private bucket. In the project's Storage settings turn on the S3 connection and generate S3 access keys. **Those keys open every bucket of the project and pass row-level security**, and they cannot be limited to one: give the files a Supabase project of their own. Then `FILES_S3_ENDPOINT=https://<project-ref>.storage.supabase.co/storage/v1/s3`, `FILES_S3_REGION=<the project's region>`, `NEXT_PUBLIC_FILES_ORIGIN=https://<project-ref>.storage.supabase.co`. Its CORS cannot be configured, and whether it lets a browser on your origin upload to this address is **NOT VERIFIED**: try one upload first, and use another store if the browser reports a CORS error. Sources: [authentication](https://supabase.com/docs/guides/storage/s3/authentication), [compatibility](https://supabase.com/docs/guides/storage/s3/compatibility), [the server's source](https://github.com/supabase/storage).
 
-**MinIO.** Create a private bucket and a key whose policy allows the four actions of the AWS example on that bucket only. In the current MinIO AIStor documentation, CORS is either global (`MINIO_API_CORS_ALLOW_ORIGIN`, whose default allows **every** origin) or per bucket, which takes precedence:
-
-```xml
-<CORSConfiguration>
-  <CORSRule>
-    <AllowedOrigin>https://app.example.com</AllowedOrigin>
-    <AllowedMethod>PUT</AllowedMethod>
-    <AllowedHeader>Content-Type</AllowedHeader>
-    <MaxAgeSeconds>3600</MaxAgeSeconds>
-  </CORSRule>
-</CORSConfiguration>
-```
-
-`mc cors set ALIAS/BUCKET cors.xml`. An older or community server can differ: check its documentation. Then `FILES_S3_ENDPOINT=https://minio.example.com`, `FILES_S3_REGION=<the server's region>`, `NEXT_PUBLIC_FILES_ORIGIN=https://minio.example.com`. Source: [CORS configuration](https://docs.min.io/aistor/administration/cors-configuration/).
+**MinIO, for tries on your own machine only.** Its community repository was archived on 2026-04-25 and is read-only, so it gets no more fixes: do not keep an app's files in it. The server refuses a CORS rule for a bucket; `MINIO_API_CORS_ALLOW_ORIGIN` sets it for the whole server, and its default allows **every** origin. Make a private bucket and a key whose policy allows the four actions of the AWS example on it. Then `FILES_MODE=sandbox`, `FILES_S3_ENDPOINT=http://localhost:9000` (plain `http` is accepted on this machine only) and `NEXT_PUBLIC_FILES_ORIGIN=http://localhost:9000`. Source: [the repository](https://github.com/minio/minio).
 
 ### Check it
 
-1. `pnpm check:setup` (it contacts a store only when `FILES_MODE` is `sandbox`) or `/integrations` when signed in: the check writes, reads, copies and deletes a small object, verifies that a copy conditional on an ETag is refused for another object, and reads a small text in the process that reads files.
-2. In the app, upload one file and then **download it**: the browser must save it, not open it. A download asks the store to answer with `Content-Disposition: attachment` and a neutral type through `response-content-disposition` and `response-content-type`. AWS documents both ([GetObject](https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html)); R2's and Supabase's compatibility pages do not list them, so for those stores it is **NOT VERIFIED**.
+1. `pnpm check:setup` (it contacts a store only when `FILES_MODE` is `sandbox`) or `/integrations` when signed in: the check writes, reads, copies and deletes a small object, verifies that a copy conditional on an ETag is refused for another object, reads its object back through a signed download address and fails when the answer is not an attachment, and reads a small text in the process that reads files.
+2. In the app, upload one file and then **download it**: the browser must save it, not open it. The object that is kept says `application/octet-stream` and `Content-Disposition: attachment` itself, and a download address asks for both once more (`response-content-type`, `response-content-disposition`, with the file's name), so a store that ignores what an address asks still sends an attachment, without the name.
 
 ### HTTP
 
@@ -198,7 +195,7 @@ In an app made from this template, the pack's files and lines come together: see
 
 1. `POST /files` checks the name, the declared type and size, the user's rate and the owner's quota (and the number of uploads under way), stores a `pending` row and signs an address for a **staging** key, fixed to that size and type.
 2. The browser sends the bytes to the store. They never pass through the API: the platform limits a request body to 4.5 MB.
-3. `POST /files/{id}/complete` compares what arrived with what was declared and copies exactly that object, conditional on its ETag, to a new final key that no signed address can write. An address still valid cannot change the file, and two completions make one file.
+3. `POST /files/{id}/complete` compares what arrived with what was declared and copies exactly that object, conditional on its ETag, to a new final key that no signed address can write, as `application/octet-stream` with `Content-Disposition: attachment` (the declared type stays in the row). An address still valid cannot change the file, and two completions make one file.
 4. The completion records `files.uploaded`; its handler reads the file in a child process (no settings or secrets in its environment, killed after `FILES_EXTRACT_SECONDS`, memory-limited where the system can) and stores the text in parts. The type comes from the bytes. Where no child can be started the file is retried and ends as `processing_failed`: it stays stored and can be downloaded.
 5. Deleting a row, by a cascade too, queues the object's deletion in the same transaction. A handler deletes it at once; reading an upload clears a few deletions that are due; and the daily job `sweep-files` deletes what is left, batch after batch, with the uploads nobody completed.
 
@@ -214,7 +211,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 |---|---|---|
 | Too large a file | Refused at declaration, before a byte is sent | panel: "refuses a file that is too large before anything of it is sent"; `unit/test_files_domain.py`: `test_an_empty_or_too_large_file_is_refused` |
 | The quota, or the 50 uploads under way | The page shows the API's message for that file, and goes on with the rest | panel: "says for each file what the API refused it for"; `integration/test_files_api.py`: `test_an_owner_over_the_quota_is_refused`, `test_a_user_has_at_most_fifty_uploads_under_way` |
-| A key on AWS without `s3:ListBucket` | The check of the store says which permission is missing | `unit/test_files_probe.py`: `test_a_key_without_list_bucket_is_told_so` |
+| A key on AWS without `s3:ListBucket` | The check of the store says which permission is missing, and a missing object is never taken for gone | `unit/test_files_probe.py`: `test_a_key_without_list_bucket_is_told_so`; `integration/test_files_api.py`: `test_a_key_without_list_bucket_is_named_and_nothing_is_taken_for_gone` |
 | Two declarations at once taking the last of the quota | Only one gets it | `integration/test_files_api.py`: `test_two_declarations_at_once_cannot_both_take_the_last_of_it` |
 | The same file twice | Not added while it is uploading; added again once it failed or is done | queue: "does not add the same file twice, and adds it again once it has failed or is done"; panel: "does not take the same file twice" |
 | An empty file | Not added | queue: "does not add a file that is empty" |
@@ -236,6 +233,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | The store is down | A completion answers `503`; reading and deleting are retried | `integration/test_files_api.py`: `test_a_store_that_fails_leaves_the_upload_to_be_completed_again`, `test_a_deletion_while_the_store_is_down_is_retried_soon` |
 | Another user's or organization's file | `404`, and no row is visible to the database role | `integration/test_files_api.py`: `test_one_owners_files_are_not_found_by_another`; `integration/test_files_rls.py`: `test_a_request_reads_its_own_owners_files_and_text_only` |
 | A download | An attachment with a safe name; the page follows only `http(s)` addresses | `unit/test_files_s3.py`: `test_a_download_address_downloads_and_never_displays`; panel: "follows no address that is not a web one" |
+| A store that ignores what a download address asks | The object itself says `attachment`; the check of the store fails where a download is not one | `unit/test_files_s3.py`: `test_the_kept_copy_is_a_download_even_where_an_address_cannot_say_so`; `unit/test_files_probe.py`: `test_a_download_that_is_not_an_attachment_fails_the_check` |
 | Names, addresses or contents in logs | In none | `integration/test_files_api.py`: `test_names_addresses_and_contents_stay_out_of_the_logs` |
 
 ## Extend it
@@ -262,4 +260,4 @@ The defaults bound one file to 20 MB, one owner to 1 GB and 50 uploads under way
 
 ## Evidence
 
-On 2026-12-22, on one machine: the API's tests and the web app's tests of the feature (`local`; the S3 adapter `mocked`, against a loopback stub that checks its signatures and AWS's published examples). The page was exercised in a browser against the mock store (`local`). **No store was called**: AWS, R2, Supabase Storage and MinIO are **NOT VERIFIED**, their CORS rules included.
+On 2026-12-22, on one machine: the API's tests and the web app's tests of the feature (`local`; the S3 adapter `mocked`, against a loopback stub that checks its signatures and AWS's published examples). The page was exercised in a browser against the mock store (`local`). **No store was called** (a live check is `NOT RUN`): AWS, R2, Supabase Storage and MinIO are **NOT VERIFIED**, their CORS rules included.

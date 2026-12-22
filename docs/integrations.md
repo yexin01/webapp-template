@@ -436,13 +436,13 @@ Before any call the service refuses a message Resend would refuse (1 to 50 recip
 <!-- pack:files:start -->
 ## File store
 
-Uploads and downloads of a user's files. API: `apps/api/app/modules/files` (the `FileStore` port, an S3 adapter that signs its own requests, a local folder for `mock`, extraction and the check); web: `apps/web/src/features/files`, the page `/files`. The whole feature, with its rules, limits and the setup of AWS, Cloudflare R2, Supabase Storage and MinIO: [features/files.md](features/files.md). Steps: [setup.md](setup.md#file-store).
+Uploads and downloads of a user's files. API: `apps/api/app/modules/files` (the `FileStore` port, an S3 adapter that signs its own requests, a local folder for `mock`, extraction and the check); web: `apps/web/src/features/files`, the page `/files`. The whole feature, with its rules, limits and the setup of AWS, Cloudflare R2 and Supabase Storage (MinIO for local tries only): [features/files.md](features/files.md). Steps: [setup.md](setup.md#file-store).
 
 | Variable | Apps | Notes |
 |---|---|---|
 | `FILES_MODE` | api, web | `mock` (the default: a folder on this machine), `sandbox`, `live` (production only), `disabled` (uploads and downloads answer `503 NOT_CONFIGURED`; files already read can be listed, read and deleted) |
 | `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` | api | Required with `sandbox` and `live`. A private bucket; a key for that bucket only where the provider offers one |
-| `FILES_S3_REGION` | api | `auto` for R2 |
+| `FILES_S3_REGION` | api | `auto` is R2's only; AWS needs the bucket's region, Supabase the project's |
 | `NEXT_PUBLIC_FILES_ORIGIN` | web | With `sandbox` and `live`: the store's origin, for `connect-src`. Baked at build time |
 | `FILES_MAX_BYTES` and the other limits | api | In [`.env.example`](../.env.example) |
 
@@ -450,10 +450,11 @@ The store receives every file and its name in no address (object keys are identi
 
 | What you see | Why | What to do |
 |---|---|---|
-| The browser reports a CORS error on an upload | The bucket's CORS rule does not allow your origin, `PUT` or `Content-Type` | The rule in [features/files.md](features/files.md#set-up-a-store) |
+| The browser reports a CORS error on an upload | The store does not allow your origin, `PUT` or `Content-Type` (AWS and R2: the bucket's rule; MinIO: the server's setting; Supabase: not configurable) | [features/files.md](features/files.md#set-up-a-store) |
 | The page's console reports a Content Security Policy violation | `NEXT_PUBLIC_FILES_ORIGIN` is not the origin of `FILES_S3_ENDPOINT` | Set it and build again |
 | "The file store refused the request" (`not_configured`) | A wrong key, region or bucket, or a key without the permissions | Check `files_store_request_failed` in the logs (`http_status`, `error_code`) |
 | The check says to give the key `s3:ListBucket` (`missing_object_refused`) | On AWS, a missing object answers `403` without it | Add it for the bucket |
+| The check says a download was answered without `Content-Disposition: attachment` (`download_not_attachment`) | The store neither follows the signed address nor keeps the object's disposition: a browser could show a file | Use another store |
 | A file stays "Reading its text" | A step failed and waits for the job | Run `drain-outbox` every minute ([operations.md](operations.md#scheduled-jobs)) |
 
 <!-- pack:files:end -->

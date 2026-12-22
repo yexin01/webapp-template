@@ -353,7 +353,7 @@ A connectivity check only, optional.
 
 Optional: without it, `FILES_MODE=mock` keeps files in a folder on this machine.
 
-1. **[YOU S16]** Create a private bucket, a key that can put, get and delete its objects, and a CORS rule that lets your web app's origin `PUT` to it: the steps for AWS, Cloudflare R2, Supabase Storage and MinIO are in [features/files.md](features/files.md#set-up-a-store). Then set in `.env`:
+1. **[YOU S16]** Create a private bucket, a key that can put, get, delete and list it, and, where the store has the setting, a CORS rule that lets your web app's origin `PUT` to it: the steps for AWS, Cloudflare R2 and Supabase Storage (MinIO for local tries only) are in [features/files.md](features/files.md#set-up-a-store). Then set in `.env` (`FILES_S3_REGION`: `auto` for R2, else the bucket's region on AWS or the project's on Supabase):
 
    ```
    FILES_MODE=sandbox
@@ -365,7 +365,7 @@ Optional: without it, `FILES_MODE=mock` keeps files in a folder on this machine.
    NEXT_PUBLIC_FILES_ORIGIN=https://...
    ```
 
-2. Check: **(A3)** `pnpm check:setup` writes, copies, reads and deletes one small object in the bucket. Then upload a file on `/files` and download it: the browser must save it, not open it.
+2. Check: **(A3)** `pnpm check:setup` writes, copies, reads and deletes one small object in the bucket, and follows a download address of it. Then upload a file on `/files` and download it: the browser must save it, not open it.
 
 <!-- pack:files:end -->
 <!-- pack:resend:start -->
