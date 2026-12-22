@@ -12,6 +12,7 @@ from app.modules.__module__.routes import (
     build_tools,  # pack:mcp
 )
 from app.modules.__module__.service import __Module__Service
+from app.modules.__module__.tools import build_model_tools  # pack:assistant
 
 
 @dataclass
@@ -37,5 +38,7 @@ def build___module__(kernel: Kernel, auth: AuthDeps) -> __Module__Module:
         # What AI agents may call (DEC-016): the read of the list routes, served only while MCP_ENABLED is true.
         agent_tools=build_tools(service),
         # pack:mcp:end
+        # What the assistant's model may call, each with the permission its use case checks (tools.py).
+        model_tools=build_model_tools(service),  # pack:assistant
     )
     return __Module__Module(service, contribution)
