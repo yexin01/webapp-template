@@ -43,7 +43,8 @@ function fileOut(id: string, name: string, patch: Partial<FileOut> = {}): FileOu
     detected_type: "text/plain",
     characters: 40,
     organization_scoped: false,
-    created_at: "2026-12-22T10:00:00Z",
+    // A file still being read was added just now: the words for it depend on how long ago.
+    created_at: patch.status === "processing" ? new Date().toISOString() : "2026-12-22T10:00:00Z",
     can_delete: true,
     ...patch,
   };
@@ -629,6 +630,28 @@ describe("a file being read (FILE-04)", () => {
     await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(api.getFile).toHaveBeenCalledTimes(2);
     expect(api.listFiles).toHaveBeenCalledOnce();
+  });
+
+  it("says, ten minutes after it was added, that it takes longer than usual and needs nothing done", async () => {
+    const later =
+      "Reading its text is taking longer than usual. It is tried again by itself: nothing has to be done.";
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-22T10:09:55Z"));
+    const added = (id: string, name: string, at: string) => ({ ...reading, id, name, created_at: at });
+    const files = [
+      added("f1", "a.pdf", "2026-12-22T10:00:00Z"),
+      added("f2", "old.pdf", "2026-12-22T09:00:00Z"),
+    ];
+    api.listFiles.mockResolvedValue(listing(files));
+    api.getFile.mockImplementation(async (_org: string | null, id: string) => ({
+      ...files.find((file) => file.id === id)!,
+    }));
+    await renderPanel();
+    expect(within(row("a.pdf")).getByText("Reading its text…")).toBeInTheDocument();
+    expect(within(row("old.pdf")).getByText(later)).toBeInTheDocument();
+    // The words change at the next look: the page asks no more than it did.
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(within(row("a.pdf")).getByText(later)).toBeInTheDocument();
   });
 
   it("is not looked at while the tab is hidden, and at once when it is seen again", async () => {
