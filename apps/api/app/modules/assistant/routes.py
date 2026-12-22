@@ -62,7 +62,7 @@ _SHUTDOWN_SECONDS = 5.0
 Limit = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 Cursor = Annotated[str | None, Query(max_length=200)]
 PAGE_ERRORS = errors(400, 401, 403, 503)
-CREATE_ERRORS = errors(400, 401, 403, 429, 503)
+CREATE_ERRORS = errors(401, 403, 429, 503)  # no 400: the route takes no body, so none is read
 READ_ERRORS = errors(401, 403, 404, 503)
 MESSAGES_ERRORS = errors(400, 401, 403, 404, 503)
 DELETE_ERRORS = errors(401, 403, 404, 429, 503)

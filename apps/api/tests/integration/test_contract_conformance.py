@@ -137,6 +137,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         sweep("GET", f"{base}/{conversation}/messages", 200, headers=headers)
         sweep("DELETE", f"{base}/{conversation}", 204, headers=headers)
         sweep("GET", f"{base}/{conversation}", 404, headers=headers)
+        sweep("POST", f"{base}/{conversation}/messages", 404, json=question, headers=headers)
 
     # pack:assistant:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.

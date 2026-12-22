@@ -373,6 +373,18 @@ def test_the_runs_at_once_and_per_minute_are_bounded(
     list(runs.events(run, threading.Event()))
 
 
+def test_sends_past_the_minutes_limit_are_refused_in_an_organization_too(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """AST-02: the send routes have a limit of their own, which a run that ended still counts against."""
+    harness, _ = harness_with(make_harness, says("a"), settings={"assistant_runs_per_user_per_minute": 1})
+    harness.directory.set(ALICE, [ExternalMembership(ACME, Role.MEMBER)])
+    conversation = start(harness, org=ACME)
+    events_of(post(harness, conversation, org=ACME))
+    refused = post(harness, conversation, org=ACME)
+    assert (refused.status_code, refused.json()["code"]) == (429, "RATE_LIMITED")
+
+
 def test_a_place_is_given_back_when_a_run_ends_and_when_it_is_refused(
     make_harness: Callable[..., Harness],
 ) -> None:
