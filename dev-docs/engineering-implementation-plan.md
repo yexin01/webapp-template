@@ -1457,10 +1457,10 @@ These are initial engineering defaults, held in configuration. They are **not** 
 | Files | 20 MB a file, 1 GB per owner, 20 uploads per user per minute and 500 a day (so bytes sent for deleted files are at most 500 times the size limit for each person and day, until the sweep removes them); signed addresses last 10 minutes; extraction stops at 60 s, 2,000 pages, 200 MB decompressed or 5,000,000 characters |
 | Knowledge base | 1,000 documents per owner, 2,000 passages per document, at most 20 passages per search |
 | Assistant runs | 8 steps, 120 s, 10 per user per minute |
-| Outgoing webhooks | 10 endpoints per owner; 10 s a delivery; retried for about three hours; the list of deliveries is kept for 30 days |
+| Outgoing webhooks | 10 endpoints per owner; 10 s a delivery; retried for about three hours, and given up 72 hours after it was made or last asked for again (it may wait while its endpoint is left alone); the list of deliveries is kept for 30 days |
 | Retries for idempotent outbound calls | At most 2, exponential backoff with jitter (the LLM and Resend clients: equal jitter, between half and all of the delay, on a wait the provider gave no guidance for; a provider's `Retry-After` is waited as given) |
 | Per-instance LLM concurrency | Small fixed bound for the check (set at P5); 8 generations or embeddings at once |
-| Per-instance concurrency of the other features | 4 searches, 4 page reads, 4 assistant runs, 8 calls of the file store, on threads outside the request threads |
+| Per-instance concurrency of the other features | 4 web searches, 4 page reads, 4 assistant runs, 8 calls of the file store, and of the knowledge base 8 searches, 4 answers and 4 pages being added, on threads outside the request threads |
 | Writes per signed-in user | 60 a minute (`WRITES_PER_USER_PER_MINUTE`), on routes with no limit of their own |
 | Runs of one job started over HTTP | One at a time; at least 60 s between starts (`JOB_MIN_SPACING_SECONDS`) |
 

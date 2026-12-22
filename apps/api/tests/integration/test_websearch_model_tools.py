@@ -56,6 +56,7 @@ def test_the_tool_searches_as_the_caller_and_returns_title_address_passage_and_d
     one = the_tool(harness).run(harness.context("user_alice"), SearchTheWeb(query="postgres", count=1))
     assert isinstance(one, FoundPages)
     assert len(one.results) == 1
+    assert one.left_out == 0
 
 
 @pytest.mark.parametrize(
@@ -146,11 +147,15 @@ class LongestResults:
 
 
 def test_what_the_tool_returns_is_never_more_than_the_assistant_keeps(make_harness: Callable[..., Harness]) -> None:
-    """AST-04, WEB-06: ten results as long as they come are fewer results, the first ones, not a cut one."""
+    """AST-04, WEB-06: ten results as long as they come are fewer results, the first ones, not a cut one, and the model
+    is told how many were left out."""
     h = make_harness({}, search_engine=LongestResults())
 
     written = assert_result_is_kept_whole(the_tool(h), h.context("user_alice"), {"query": "x", "count": 10})
 
-    addresses = [page["url"].split("/")[3] for page in json.loads(written)["results"]]
+    result = json.loads(written)
+    addresses = [page["url"].split("/")[3] for page in result["results"]]
     assert addresses == [str(number) for number in range(len(addresses))]
     assert 1 <= len(addresses) < 10
+    assert result["left_out"] == 10 - len(addresses)
+    assert written.index('"left_out"') < written.index('"results"')

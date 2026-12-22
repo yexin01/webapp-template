@@ -48,18 +48,20 @@ class FoundPage(BaseModel):
 
 
 class FoundPages(BaseModel):
+    left_out: int  # pages found that one result of the tool has no room for
     results: list[FoundPage]
 
 
 def _fitting(found: list[FoundPage]) -> FoundPages:
     """The first of ``found`` whose JSON stays within ``MAX_RESULT_CHARACTERS``. One page of a search always does."""
-    result = FoundPages(results=[])
-    size = len(result.model_dump_json())
+    result = FoundPages(left_out=len(found), results=[])
+    size = len(result.model_dump_json())  # no shorter than with any count it ends with
     for page in found:
         size += len(page.model_dump_json()) + 1  # and the comma before it
         if size > MAX_RESULT_CHARACTERS:
             break
         result.results.append(page)
+    result.left_out = len(found) - len(result.results)
     return result
 
 

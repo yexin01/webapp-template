@@ -40,6 +40,8 @@ pnpm hooks:install    # once per clone: scans staged changes for secrets before 
 - `pnpm check:setup` checks the configuration and the integration probes without signing in; it contacts only the providers whose mode is `sandbox`. Commands that contact a provider or create objects in an account need the owner's authorization (rule 1):
   `pnpm verify:sandbox`, `E2E_SANDBOX=1 pnpm test:e2e` (it creates a Clerk test user), `pnpm check:setup --send-test-events`,
   `pnpm setup:stripe`, `pnpm test:stripe-sandbox`, <!-- pack:stripe -->
+  `pnpm check:setup` with `FILES_MODE=sandbox` (it writes and deletes an object in the bucket), <!-- pack:files -->
+  `pnpm check:setup` with `WEBSEARCH_MODE=sandbox` (it spends a search), <!-- pack:websearch -->
   and anything with `--allow-remote`.
 - A provider's MCP server or CLI (Clerk, Vercel, Supabase, or any other) is covered by the same rule: a tool that changes an account is an A3 step ([docs/setup.md](docs/setup.md#authorizations-only-the-owner-can-give)), and having it connected is not an authorization.
   Stripe's are among them. <!-- pack:stripe -->

@@ -243,7 +243,7 @@ A feature's files rely on a few things that sit around them. An app made from th
 |---|---|---|
 | A request body is at most 1 MB (`MAX_REQUEST_BODY_BYTES`) | `kernel/http/body_limit.py` | Copy that file, with its test `tests/unit/test_body_size_limit.py` (starlette alone; the test, `pytest` and `anyio` too), and `app.add_middleware(BodySizeLimitMiddleware, max_bytes=1_000_000)` inside CORS. Or set a limit in your proxy: uvicorn has none. A field's own bound is checked only after the whole body is in memory |
 | A refusal is answered with its status, code and message | `kernel/http/problem.py` | Add the two handlers below. Without the first, the routes you write answer `500` to every refusal a feature raises |
-| A `422` says where and why, never a value that was sent | `kernel/http/problem.py` | Add the second handler below: FastAPI's own answer repeats the input |
+| A `422` says where and why, never FastAPI's `input` | `kernel/http/problem.py` | Add the second handler below: FastAPI's own answer repeats the input |
 | A request body refuses unknown fields and NUL characters, and loses the spaces around its text | `StrictInput` (`kernel/strict_input.py`), the base of the request models | Copy that file: it needs pydantic alone |
 | Slow work runs on threads of each feature's own, and past their number the caller gets `429` | `OwnThreads` (`kernel/http/own_threads.py`) | Copy that file (with `kernel/errors.py`; it needs `anyio`). Without it a slow provider takes every request thread |
 | `httpx` and `httpcore` write warnings only | `configure_logging` (`kernel/infrastructure/observability.py`) | `logging.getLogger(name).setLevel(logging.WARNING)` for both. Below that they write the address or the host of each request, which can be one a person typed |
@@ -271,7 +271,7 @@ def answer_errors(app: FastAPI) -> None:
 
     @app.exception_handler(RequestValidationError)
     def invalid(request: Request, error: RequestValidationError) -> JSONResponse:
-        # Where and why, never a value that was sent.
+        # Where and why, never FastAPI's ``input``. A message may still name a wrong tag or a bad character.
         found = [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in error.errors()[:20]]
         return JSONResponse({"code": "VALIDATION_FAILED", "errors": found}, status_code=422)
 ```
