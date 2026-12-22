@@ -10,8 +10,8 @@ import zipfile
 import pytest
 from pypdf import PdfWriter
 
-from app.modules.files.adapters.extraction import extract
-from app.modules.files.adapters.extraction.common import Parts
+from app.modules.files.adapters.extraction import extract, office
+from app.modules.files.adapters.extraction.common import Parts, UnreadableError, feed, xml_parser
 from app.modules.files.domain import DOCX, PPTX, XLSX, Extraction, FileCode, FileStatus
 from tests.files_documents import (
     archive,
@@ -164,6 +164,18 @@ def test_a_far_column_does_not_pad_without_end() -> None:
     assert text.startswith("1\t")
     assert text.endswith("2")
     assert len(text) < 100
+
+
+def test_the_tabs_between_far_apart_cells_count_against_the_bound_as_the_rows_are_built() -> None:
+    """A row of two cells far apart is mostly tabs: counted with its values, so the sheet stops at the bound."""
+    row = f'<row r="1">{number_cell("A1", "1")}{number_cell("AZ1", "2")}</row>'
+    reader = office._Sheet([], 200)
+    parser = xml_parser()
+    parser.StartElementHandler, parser.EndElementHandler = reader.start, reader.end
+    parser.CharacterDataHandler = reader.data
+    with pytest.raises(UnreadableError):
+        feed(parser, iter([f"<sheetData>{row * 100}</sheetData>".encode()]))
+    assert sum(len(line) for line in reader.lines) <= 200 + 60  # the row that passed the bound is the last
 
 
 # -- Text and HTML ---------------------------------------------------------------------------------------------------

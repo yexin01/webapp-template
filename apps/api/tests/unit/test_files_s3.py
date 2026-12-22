@@ -202,14 +202,25 @@ def test_copy_takes_exactly_the_object_whose_etag_was_read(stub: S3Stub) -> None
     files = store(stub)
     stub.objects[SOURCE] = StoredObject(b"first", "text/plain")
     etag = stub.objects[SOURCE].etag
-    files.copy(SOURCE, KEY, etag=etag)
+    files.copy(SOURCE, KEY, etag=etag, media_type="text/plain")
     assert stub.objects[KEY].data == b"first"
     stub.objects[SOURCE] = StoredObject(b"other", "text/plain")
     with pytest.raises(ObjectChangedError):
-        files.copy(SOURCE, f"{KEY}0", etag=etag)
+        files.copy(SOURCE, f"{KEY}0", etag=etag, media_type="text/plain")
     assert f"{KEY}0" not in stub.objects
     with pytest.raises(ObjectMissingError):
-        files.copy("staging/user/6f1c/none", f"{KEY}1", etag=etag)
+        files.copy("staging/user/6f1c/none", f"{KEY}1", etag=etag, media_type="text/plain")
+
+
+def test_the_copy_carries_the_checked_type_and_no_other_header_of_the_upload(stub: S3Stub) -> None:
+    """FILE-03, FILE-07: what an uploader added beyond the signed headers does not reach the file that is kept."""
+    files = store(stub)
+    upload = files.upload_url(SOURCE, media_type="text/plain", size=5, expires_in=600)
+    headers = {**dict(upload.headers), "Content-Encoding": "gzip"}
+    assert httpx.put(upload.url, content=b"hello", headers=headers).status_code == 200
+    assert stub.objects[SOURCE].content_encoding == "gzip"
+    files.copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="text/plain")
+    assert (stub.objects[KEY].media_type, stub.objects[KEY].content_encoding) == ("text/plain", None)
 
 
 def test_a_copy_that_fails_inside_a_200_answer_is_an_error(stub: S3Stub) -> None:
@@ -217,7 +228,7 @@ def test_a_copy_that_fails_inside_a_200_answer_is_an_error(stub: S3Stub) -> None
     stub.objects[SOURCE] = StoredObject(b"first", "text/plain")
     stub.faults.append(Fault("PUT", code="InternalError", body_in_200=True, times=9))
     with pytest.raises(DependencyUnavailableError):
-        store(stub).copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag)
+        store(stub).copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="text/plain")
     assert KEY not in stub.objects
 
 

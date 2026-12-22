@@ -301,9 +301,10 @@ def build_router(
     return router
 
 
-def build_completion_router(files: FileService, auth: AuthDeps, write_limit: Any, threads: OwnThreads) -> APIRouter:
-    # Completing waits for the store: no request transaction, and threads of their own.
-    router = APIRouter(tags=["files"], dependencies=[Depends(auth.authenticate), write_limit])
+def build_completion_router(files: FileService, auth: AuthDeps, threads: OwnThreads) -> APIRouter:
+    # Completing waits for the store: no request transaction, and threads of their own. The service counts the write
+    # there, since there is no transaction's admission for a burst to queue at before the counter.
+    router = APIRouter(tags=["files"], dependencies=[Depends(auth.authenticate)])
     Personal = Annotated[TenantContext, Depends(auth.personal)]
     Organization = Annotated[TenantContext, Depends(auth.organization)]
 

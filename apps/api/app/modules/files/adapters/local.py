@@ -96,8 +96,8 @@ class LocalFileStore:
             return None
         return ObjectInfo(len(data), self._etag(data), media_type)
 
-    def copy(self, source: str, target: str, *, etag: str) -> None:
-        media_type, data = self._load(source)
+    def copy(self, source: str, target: str, *, etag: str, media_type: str) -> None:
+        data = self._load(source)[1]
         if self._etag(data) != etag:
             raise ObjectChangedError()
         self.write(target, data, media_type=media_type)  # the bytes that were just checked, not the file again

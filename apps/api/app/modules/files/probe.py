@@ -30,7 +30,7 @@ class FilesProbe:
             if info is None or info.size != len(_CONTENT) or self._store.read(key, limit=1024) != _CONTENT:
                 return Verdict(Outcome.FAILED, "The store did not give back what was written.", "content_differs")
             try:
-                self._store.copy(key, copy, etag='"0000"')
+                self._store.copy(key, copy, etag='"0000"', media_type="text/plain")
             except ObjectChangedError:
                 pass
             else:
@@ -40,7 +40,7 @@ class FilesProbe:
                     "uploads rely on.",
                     "conditional_copy",
                 )
-            self._store.copy(key, copy, etag=info.etag)
+            self._store.copy(key, copy, etag=info.etag, media_type="text/plain")
         except ObjectMissingError:
             return Verdict(Outcome.FAILED, "An object the check had just written was gone.", "object_missing")
         finally:

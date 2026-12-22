@@ -105,12 +105,12 @@ def test_a_copy_takes_exactly_the_object_that_was_seen(tmp_path: Path) -> None:
     assert seen is not None
     store.write(KEY, b"other", media_type=PDF)  # the same size, other bytes
     with pytest.raises(ObjectChangedError):
-        store.copy(KEY, FINAL, etag=seen.etag)
+        store.copy(KEY, FINAL, etag=seen.etag, media_type=PDF)
     assert store.stat(FINAL) is None
 
     now = store.stat(KEY)
     assert now is not None
-    store.copy(KEY, FINAL, etag=now.etag)
+    store.copy(KEY, FINAL, etag=now.etag, media_type=PDF)
     store.write(KEY, b"later", media_type=PDF)
     assert store.read(FINAL, limit=100) == b"other"
     copied = store.stat(FINAL)
@@ -118,7 +118,7 @@ def test_a_copy_takes_exactly_the_object_that_was_seen(tmp_path: Path) -> None:
     assert copied.media_type == PDF
     store.delete(KEY)
     with pytest.raises(ObjectMissingError):
-        store.copy(KEY, FINAL, etag=now.etag)
+        store.copy(KEY, FINAL, etag=now.etag, media_type=PDF)
 
 
 @pytest.mark.parametrize(

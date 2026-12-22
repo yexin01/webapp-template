@@ -92,6 +92,7 @@ class FileLimits:
     max_bytes: int
     max_total_bytes_per_owner: int
     uploads_per_user_per_minute: int
+    writes_per_user_per_minute: int
     url_ttl_seconds: int
     outbox_max_attempts: int
 
@@ -206,6 +207,8 @@ class FileService:
         first and taken off the queue in the transaction that points the file at it, so that a crash between the two
         leaves no object behind."""
         authorize(ctx, FILE_CREATE)
+        # One of the user's writes, in the window that every other one counts in (SEC-09): it asks the store.
+        self._rate_limiter.hit(f"writes:user:{ctx.external_user_id}", self._limits.writes_per_user_per_minute, 60)
         stored = self._stored(ctx, file_id)
         if stored.file.status is not FileStatus.PENDING:
             return stored.file
@@ -226,7 +229,7 @@ class FileService:
         with self._tx.as_tenant(ctx) as t:
             intent = t.repo.queue_deletion(file_id, final, delay_seconds=_INTENT_DELAY)
         try:
-            self._store.copy(staging, final, etag=info.etag)
+            self._store.copy(staging, final, etag=info.etag, media_type=stored.file.media_type)
         except (ObjectChangedError, ObjectMissingError):
             # Replaced since the check (nothing was copied), or another completion has taken it.
             if (done := self._completed_meanwhile(ctx, file_id)) is not None:

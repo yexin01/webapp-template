@@ -61,6 +61,7 @@ def build_files(
             max_bytes=settings.files_max_bytes,
             max_total_bytes_per_owner=settings.files_max_total_bytes_per_owner,
             uploads_per_user_per_minute=settings.files_uploads_per_user_per_minute,
+            writes_per_user_per_minute=core.writes_per_user_per_minute,
             url_ttl_seconds=settings.files_url_ttl_seconds,
             outbox_max_attempts=core.outbox_max_attempts,
         ),
@@ -68,7 +69,7 @@ def build_files(
     write_limit = kernel.limit_writes(auth)
     routers = [
         build_router(service, auth, kernel.request_transaction, write_limit, kernel.idempotent_creates),
-        build_completion_router(service, auth, write_limit, OwnThreads(settings.files_max_concurrent_store_calls)),
+        build_completion_router(service, auth, OwnThreads(settings.files_max_concurrent_store_calls)),
     ]
     upload_limits = {}
     if isinstance(store, LocalFileStore):  # mock only: no other mode has the route

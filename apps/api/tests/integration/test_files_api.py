@@ -697,6 +697,16 @@ def test_a_user_has_a_limit_of_uploads_a_minute(new_harness: Callable[..., Harne
     declare(h, h.login("user_bob"))
 
 
+def test_a_completion_counts_as_a_write_of_the_user(new_harness: Callable[..., Harness]) -> None:
+    """FILE-05, SEC-09: completing asks the store, so it has the same bound per user as every other write."""
+    h = new_harness(settings_overrides={"writes_per_user_per_minute": 2})
+    alice = h.login("user_alice")
+    file = f"{FILES}/{declare(h, alice)['file']['id']}"  # the first write
+    assert h.client.post(f"{file}/complete", headers=alice).status_code == 409  # the second: nothing has arrived
+    refused = h.client.post(f"{file}/complete", headers=alice)
+    assert refused.status_code == 429 and refused.headers["retry-after"]
+
+
 def test_a_repeated_declaration_with_one_idempotency_key_is_one_file(h: Harness, alice: dict[str, str]) -> None:
     """A retried create answers the same file and address."""
     body = {"name": "plan.txt", "media_type": "text/plain", "size_bytes": len(TEXT)}
