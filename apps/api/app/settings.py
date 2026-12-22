@@ -32,6 +32,10 @@ from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET
 from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
 from app.modules.mcp.settings import McpSettings, mcp_problems  # pack:mcp
+from app.modules.outgoing_webhooks.settings import (  # pack:outgoing-webhooks
+    OutgoingWebhooksSettings,  # pack:outgoing-webhooks
+    outgoing_webhooks_problems,  # pack:outgoing-webhooks
+)  # pack:outgoing-webhooks
 from app.modules.rag.settings import RagSettings, rag_reservations  # pack:rag
 from app.modules.scrape.settings import ScrapeSettings, scrape_problems, scrape_reservations  # pack:scrape
 from app.modules.websearch.settings import (  # pack:websearch
@@ -39,12 +43,6 @@ from app.modules.websearch.settings import (  # pack:websearch
     websearch_problems,  # pack:websearch
     websearch_reservations,  # pack:websearch
 )  # pack:websearch
-
-# pack:outgoing-webhooks:start
-# isort: off
-from app.modules.outgoing_webhooks.settings import OutgoingWebhooksSettings, outgoing_webhooks_problems
-# isort: on
-# pack:outgoing-webhooks:end
 
 # The fewest request threads that must stay free for threads waiting for a database connection.
 MIN_WAITER_PLACES = 8
