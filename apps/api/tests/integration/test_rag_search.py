@@ -164,6 +164,22 @@ def test_a_tenant_with_three_passages_beside_thousands_gets_all_three(
     assert sorted(c.title for c in nearest(alices)[0]) == ["Small 0", "Small 1", "Small 2"]
 
 
+def test_words_rank_no_more_matches_than_they_may(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    for n in range(5):
+        added(add_text(harness, "user_alice", f"Log {n}", f"Sighting {n} of a zeppelin."))
+    alices = harness.context("user_alice")
+    tx = harness.container.kernel.transactions(PgKnowledgeRepository)
+
+    def by_words() -> list[Any]:
+        with tx.as_tenant(alices) as t:
+            return t.repo.by_words(alices, "zeppelin", [1.0, *([0.0] * 1023)], "mock/mock-embedding", 50)
+
+    assert len(by_words()) == 5
+    # A common word in a large knowledge base matches most of it: only so many matches are ranked, any of them.
+    monkeypatch.setattr(repository, "_RANKED_MATCHES", 2)
+    assert len(by_words()) == 2
+
+
 # -- Answers --------------------------------------------------------------------------------------------------------
 
 
