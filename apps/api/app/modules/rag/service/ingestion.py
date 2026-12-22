@@ -8,7 +8,10 @@ one finds is left alone, and so is a document that has been deleted.
 
 A document that ends, ready or failed, records an event of its own in that transaction (NTF-02), which its notice is
 sent from. A round that is put off ends nothing, and records none. A document waiting for a file that cannot be read
-ends as soon as that is known."""
+ends as soon as that is known.
+
+A person or an organization that is marked deleted can read their documents no more, and no step is given one of them:
+nothing of it is sent to a provider. The job ends what waited, after its days."""
 
 from __future__ import annotations
 
@@ -35,7 +38,7 @@ from app.modules.rag.domain import (
     content_hash,
     split_into_passages,
 )
-from app.modules.rag.ports import KnowledgeRepository
+from app.modules.rag.ports import KnowledgeRepository, Stored
 
 logger = logging.getLogger(__name__)
 
@@ -77,12 +80,10 @@ class Ingestion:
         passages are stored already (tried again) goes straight on to the vectors it lacks."""
         event = delivered.event
         with self._tx.as_system() as t:
-            found = t.repo.load(event.document_id)
+            found = self._stored(t, event.document_id, event.step, _CUTTABLE)
             if found is None:
-                return  # deleted
-            document, source_text = found
-            if document.step != event.step or document.status not in _CUTTABLE:
                 return
+            document, source_text, _ = found
             if document.chunk_count is not None:
                 t.record(PassagesStored(document_id=document.id, step=t.repo.advance(document.id)))
                 return
@@ -156,12 +157,13 @@ class Ingestion:
                 t.record(PassagesStored(document_id=document_id, step=restarted, reindex=reindex))
                 return
             batch = t.repo.pending(document_id, EMBED_BATCH)
-        user_id = document.requested_by or document.created_by
-        if batch and user_id is None:
+        # The job's work is the application's own, counted to nobody: whoever added the document may have left its
+        # organization since, or may have no account any more.
+        user_id = None if reindex else document.requested_by or document.created_by
+        if batch and user_id is None and not reindex:
             self._fail(document_id, step, DocumentCode.PROCESSING_FAILED)  # nobody to count it to: try it again
             return
-        parts = () if user_id is None else self._vectors(Caller(user_id, document.org_id, FEATURE), document_id, batch)
-        for part in parts:
+        for part in self._vectors(Caller(user_id, document.org_id, FEATURE), document_id, batch):
             with self._tx.as_system() as t:
                 if (current := self._current(t, document_id, step, _EMBEDDABLE)) is None:
                     return  # deleted, failed or tried again while the provider was called: ask it for nothing more
@@ -219,8 +221,8 @@ class Ingestion:
 
     def reindex(self) -> dict[str, int]:
         """Embed again the documents whose vectors another model made, and fail those that have waited or been
-        processed for days without progress, so that they can be tried again. A document whose cost nobody can be
-        charged is left as it is."""
+        processed for days without progress, so that they can be tried again. The new vectors count to everyone's day
+        alone; the documents of a deleted person or organization keep the old ones."""
         counts = {"reindexed": 0, "failed": 0}
         if (model := self._embeddings.model) is not None:
             with self._tx.as_system() as t:
@@ -230,8 +232,9 @@ class Ingestion:
                     found = t.repo.load(document_id)
                     if (
                         found is None
-                        or found[0].status is not DocumentStatus.READY
-                        or found[0].embedding_model == model
+                        or found.owner_deleted
+                        or found.document.status is not DocumentStatus.READY
+                        or found.document.embedding_model == model
                     ):
                         continue
                     restarted = t.repo.restart_vectors(document_id, model)
@@ -317,11 +320,21 @@ class Ingestion:
     def _current(
         self, t: Tx[KnowledgeRepository], document_id: UUID, step: int, statuses: frozenset[DocumentStatus]
     ) -> Document | None:
-        """The document, locked, when the event that brought the handler here is still its current one."""
+        """The document of ``_stored``, when there is one."""
+        found = self._stored(t, document_id, step, statuses)
+        return None if found is None else found.document
+
+    def _stored(
+        self, t: Tx[KnowledgeRepository], document_id: UUID, step: int, statuses: frozenset[DocumentStatus]
+    ) -> Stored | None:
+        """The document, locked, when the event that brought the handler here is still its current one and its owner
+        is not marked deleted."""
         found = t.repo.load(document_id)
-        if found is None or found[0].step != step or found[0].status not in statuses:
+        if found is None or found.owner_deleted:
             return None
-        return found[0]
+        if found.document.step != step or found.document.status not in statuses:
+            return None
+        return found
 
     def _fail(self, document_id: UUID, step: int, code: DocumentCode) -> None:
         with self._tx.as_system() as t:

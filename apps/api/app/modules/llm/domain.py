@@ -175,9 +175,11 @@ class ChatRequest:
 
 @dataclass(frozen=True, slots=True)
 class Caller:
-    """Who a call is made for and counted against (LLM-15). ``feature`` is the name of the module that makes it."""
+    """Who a call is made for and counted against (LLM-15). ``feature`` is the name of the module that makes it.
+    ``user_id`` is None for the application's own work, such as a job that makes vectors again: it counts to everyone's
+    day alone, and nobody's own budget or calls a minute are asked."""
 
-    user_id: UUID
+    user_id: UUID | None
     org_id: UUID | None
     feature: str
 
