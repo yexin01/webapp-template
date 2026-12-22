@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections import deque
 from collections.abc import Iterator, Sequence
+from functools import partial
 
 from app.kernel.text import one_line, visible
 from app.modules.rag.domain.ranking import Passage
@@ -39,6 +40,11 @@ _CITATION = re.compile(
     r"(\d{1,3}(?:\s*[-\u2013,;\u3001\uff0c\uff1b]\s*\d{1,3})*)"
     r"\s*[\]\u3011\uff3d]",
     re.IGNORECASE,
+)
+# Where a line begins, after spaces and the marks of a list or a heading, a number in the full-width brackets numbers
+# a section, as in Chinese and Japanese text: a citation comes after what it proves. It ends where the bracket is.
+_SECTION_NUMBER = re.compile(
+    r"^(?:[^\S\n]*+(?:[-*+]|\d{1,9}[.)]|#{1,6})(?=[^\S\n]))*+[^\S\n]*+(?=[\u3010\uff3b])", re.MULTILINE
 )
 # With the space before it, taken from where the run of spaces begins, so that a long run is read once.
 _SPACED_CITATION = re.compile(rf"(?<![ \t])([ \t]*){_CITATION.pattern}", re.IGNORECASE)
@@ -84,10 +90,14 @@ def within(passages: Sequence[Passage], limit: int = MAX_PASSAGE_CHARACTERS) -> 
 
 def keep_citations(answer: str, count: int) -> tuple[str, tuple[int, ...]]:
     """``answer`` with only the citations of passages 1 to ``count``, each in brackets of its own, and the numbers it
-    cites. What stands in code is left as it is: ``rows[9]`` cites nothing."""
+    cites. What stands in code is left as it is: ``rows[9]`` cites nothing. So is the number of a section."""
     cited: set[int] = set()
+    # Found in the whole answer: a piece of it may begin in the middle of a line.
+    sections = {match.end() for match in _SECTION_NUMBER.finditer(answer)}
 
-    def keep(match: re.Match[str]) -> str:
+    def keep(begins: int, match: re.Match[str]) -> str:
+        if begins + match.end(1) in sections:
+            return match.group()
         lead, numbers = match.group(1), _numbers(match.group(2), count)
         if numbers:
             cited.update(numbers)
@@ -95,7 +105,10 @@ def keep_citations(answer: str, count: int) -> tuple[str, tuple[int, ...]]:
         after = match.string[match.end() : match.end() + 1]
         return "" if not after or after in _AFTER_REMOVAL else lead
 
-    pieces = [piece if code else _SPACED_CITATION.sub(keep, piece) for piece, code in _by_code(answer)]
+    pieces, begins = list[str](), 0
+    for piece, code in _by_code(answer):
+        pieces.append(piece if code else _SPACED_CITATION.sub(partial(keep, begins), piece))
+        begins += len(piece)
     return "".join(pieces).strip(), tuple(sorted(cited))
 
 
