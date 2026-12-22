@@ -157,6 +157,10 @@ class Names:
         }
         self.calls: list[str] = []
 
+    def point(self, host: str, *addresses: str) -> None:
+        """Change what a name answers, from now on."""
+        self._answers[host] = [list(addresses)]
+
     def __call__(self, host: str, port: int) -> list[str]:
         self.calls.append(host)
         answers = self._answers.get(host)

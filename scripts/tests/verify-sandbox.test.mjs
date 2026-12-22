@@ -51,6 +51,7 @@ test("the configuration is read from names and modes, with the API's local defau
     clerk: "not set",
     billing: "mock", // pack:stripe
     email: "mock", // pack:resend
+    outgoingWebhooks: "mock", // pack:outgoing-webhooks
     llm: "mock", // pack:llm
     analytics: "disabled", // pack:posthog
     errors: "disabled", // pack:sentry
@@ -92,6 +93,7 @@ test("the setup check runs once anything is in sandbox mode: Clerk keys, or a sa
     "BILLING_MODE", // pack:stripe
     "EMAIL_MODE", // pack:resend
     "LLM_MODE", // pack:llm
+    "OUTGOING_WEBHOOKS_MODE", // pack:outgoing-webhooks
     "ANALYTICS_MODE", // pack:posthog
     "ERROR_REPORTING_MODE", // pack:sentry
   ];

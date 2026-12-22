@@ -160,6 +160,7 @@ def cmd_env(args: argparse.Namespace) -> None:
         "STRIPE_WEBHOOK_SECRET": proof["webhook_secret"],  # pack:stripe
         "LLM_MODE": "mock",  # pack:llm
         "EMAIL_MODE": "mock",  # pack:resend
+        "OUTGOING_WEBHOOKS_MODE": "mock",  # pack:outgoing-webhooks
         "ANALYTICS_MODE": "disabled",  # pack:posthog
         "ERROR_REPORTING_MODE": "disabled",  # pack:sentry
         "CRON_SECRET": proof["cron_secret"],

@@ -40,3 +40,16 @@ SURFACE += Counter(
 # pack:llm:start
 SURFACE += Counter(operations=1, secured=1, declares_401=1, pairs=6, permissions=1, served=1, personal_routes=1)
 # pack:llm:end
+# pack:outgoing-webhooks:start
+SURFACE += Counter(
+    operations=18,
+    secured=18,
+    declares_401=18,
+    pairs=129,
+    declares_422=17,
+    permissions=1,
+    served=18,
+    organization_routes=9,
+    personal_routes=9,
+)
+# pack:outgoing-webhooks:end

@@ -85,6 +85,13 @@ class DisabledReason(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class Capabilities:
+    """What the caller may do, one field per permission verb the write routes declare."""
+
+    manage: bool
+
+
+@dataclass(frozen=True, slots=True)
 class Endpoint:
     id: UUID
     org_id: UUID | None

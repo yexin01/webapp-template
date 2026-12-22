@@ -85,6 +85,7 @@ export default defineConfig({
             BILLING_MODE: "mock", // pack:stripe
             LLM_MODE: "mock", // pack:llm
             EMAIL_MODE: "mock", // pack:resend
+            OUTGOING_WEBHOOKS_MODE: "mock", // pack:outgoing-webhooks
             ANALYTICS_MODE: "disabled", // pack:posthog
             ERROR_REPORTING_MODE: "disabled", // pack:sentry
           },

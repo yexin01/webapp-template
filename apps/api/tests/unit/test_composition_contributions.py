@@ -54,6 +54,7 @@ if TYPE_CHECKING:
 JOBS = [
     ("drain-outbox", "15 2 * * *"),
     ("prune-expired", "0 5 * * *"),
+    ("prune-webhook-deliveries", "30 5 * * *"),  # pack:outgoing-webhooks
     ("reconcile-billing", "0 4 * * *"),  # pack:stripe
     ("reconcile-memberships", "30 3 * * *"),
 ]
@@ -62,6 +63,11 @@ HANDLERS = {
     "identity.user_deleted": ["billing.end_deleted_users_subscription"],  # pack:stripe
     "projects.created": ["projects.analytics"],
 }
+# pack:outgoing-webhooks:start
+HANDLERS["projects.created"].append("outgoing_webhooks.fan_out")
+HANDLERS.setdefault("identity.user_deleted", []).append("outgoing_webhooks.forget_user")
+HANDLERS["outgoing_webhooks.delivery_due"] = ["outgoing_webhooks.deliver"]
+# pack:outgoing-webhooks:end
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -384,7 +390,13 @@ def test_a_built_container_has_the_jobs_and_handlers_it_had_when_the_builders_re
     try:
         kernel = container.kernel
         assert [(registered.name, registered.schedule) for registered in kernel.jobs.all()] == JOBS
-        assert subscribed(kernel.handlers) == HANDLERS
+        found = subscribed(kernel.handlers)
+        # pack:outgoing-webhooks:start
+        # The fan-out of outgoing webhooks handles every event a module offers, one made by pnpm new:module too: an
+        # event that only it handles is not listed above.
+        found = {event: handlers for event, handlers in found.items() if handlers != ["outgoing_webhooks.fan_out"]}
+        # pack:outgoing-webhooks:end
+        assert found == HANDLERS
         for event_type, expected in HANDLERS.items():
             assert names(kernel.handlers, event_type) == expected
     finally:
@@ -507,6 +519,7 @@ BUILDERS = [
     "build_email",  # pack:resend
     "build_projects",
     "build_llm",  # pack:llm
+    "build_outgoing_webhooks",  # pack:outgoing-webhooks
 ]
 
 

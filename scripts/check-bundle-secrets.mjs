@@ -42,6 +42,7 @@ const SERVER_ONLY_NAMES = [
   "API_DB_PASSWORD",
   "LLM_API_KEY", // pack:llm
   "RESEND_API_KEY", // pack:resend
+  "OUTGOING_WEBHOOKS_SIGNING_KEY", // pack:outgoing-webhooks
   "SENTRY_AUTH_TOKEN", // pack:sentry
   "CRON_SECRET",
 ];
