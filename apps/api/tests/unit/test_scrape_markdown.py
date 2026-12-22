@@ -147,6 +147,31 @@ def test_a_list_start_of_seven_digits_counts() -> None:
     assert markdown("<ol start=' 1234567 '><li>a</li></ol>") == "1234567. a"
 
 
+@pytest.mark.parametrize(
+    ("body", "written"),
+    [
+        ("<ul><li>Title<hr></li></ul>", "- Title\n\n  ---"),
+        ("<ul><li><blockquote>Said.</blockquote>Then.</li></ul>", "- > Said.\n\n  Then."),
+        ("<ul><li>a<ul><li>b</li></ul>after</li></ul>", "- a\n  - b\n\n  after"),
+        ("<ul><li>a<ol start='3'><li>c</li></ol></li></ul>", "- a\n\n  3. c"),
+        ("<ul><li>a</li><ol start='3'><li>c</li></ol></ul>", "- a\n\n  3. c"),
+        ("<ul><li>a<ol><li>c</li></ol></li></ul>", "- a\n  1. c"),
+        ("<ul><li>a</li>stray<li>b</li></ul>", "- a\n\nstray\n\n- b"),
+        ("<ul><li><h2>Head</h2><p>One.</p><p>Two.</p></li></ul>", "- ## Head\n\n  One.\n\n  Two."),
+    ],
+    ids=["a rule", "a quote", "a list", "a list from 3", "a list in a list", "a list from 1", "stray text", "blocks"],
+)
+def test_the_blocks_of_a_list_item_are_kept_apart(body: str, written: str) -> None:
+    """A rule under a line of text makes a heading of it, and text after a quote or a list is read as part of it."""
+    assert markdown(body) == written
+
+
+def test_past_the_levels_of_marks_written_blocks_are_kept_apart_too() -> None:
+    body = "<ul><li>" * 7 + "<p>deep</p><hr>" + "</li></ul>" * 7
+
+    assert "deep\n\n" + "  " * 6 + "---" in markdown(body)
+
+
 def test_unclosed_list_items_and_paragraphs_do_not_nest() -> None:
     assert markdown("<ul><li>a<li>b<li>c</ul><p>x<p>y") == "- a\n- b\n- c\n\nx\n\ny"
 

@@ -46,6 +46,8 @@ _PIPE = re.compile(r"(?<!\\)(\\*)\|")
 _LINK_MARK = "\x00"
 _CODE_EDGE = "\x01"
 _BACKTICKS = re.compile("`+")
+# A list that Markdown lets stand right under a line of text: a bullet, or a number that is 1.
+_LIST_UNDER_TEXT = re.compile(r"(?:- |1\. )")
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,12 +178,16 @@ def _destination(url: str) -> str:
 
 
 def _joined(blocks: list[str]) -> str:
-    """The blocks of one list item, one under the other. A table gets an empty line after it, so that it does not take
-    the next line for one of its rows."""
+    """The blocks of one list item, one under the other.
+
+    An empty line keeps each what it is: a rule under a line of text would make a heading of it, and text after a quote,
+    a list or a table would be read as part of it. Only a list that Markdown lets stand under a line of text goes right
+    under it.
+    """
     parts: list[str] = []
     for block in filter(None, blocks):
         if parts:
-            parts.append("\n\n" if parts[-1].rsplit("\n", 1)[-1].lstrip().startswith("|") else "\n")
+            parts.append("\n" if _LIST_UNDER_TEXT.match(block) else "\n\n")
         parts.append(block)
     return "".join(parts)
 
@@ -327,12 +333,22 @@ class _Writer:
         # The site writes it, and ``int`` refuses some of what ``isdigit`` accepts: a superscript, 5,000 digits.
         number = int(start) if len(start) <= 7 and start.isascii() and start.isdigit() else 1
         items: list[str] = []
+        under = False  # whether a list was written last, so that the next item may stand right under it
+
+        def add(item: str, *, marked: bool, directly: bool = False) -> None:
+            nonlocal under
+            if items:
+                fits = under and marked and (not directly or _LIST_UNDER_TEXT.match(item.lstrip(" ")) is not None)
+                items.append("\n" if fits else "\n\n")
+            items.append(item)
+            under = marked
+
         for child in node.children:
             if self._full():
                 break
             if isinstance(child, str):
                 if text := _paragraph(_text(child)):
-                    items.append(text)
+                    add(text, marked=False)
                 continue
             if self._skips(child, within_content):
                 continue
@@ -347,13 +363,14 @@ class _Writer:
             mark = f"{number}. " if ordered else "- "
             number += not is_list
             if marks >= MAX_MARKS:
-                items.append(inner)
+                add(inner, marked=False)
                 continue
             indent = " " * len(mark)
             lines = inner.split("\n")
             first = f"{indent}{lines[0]}" if is_list else f"{mark}{lines[0]}"
-            items.append("\n".join([first, *(f"{indent}{line}" if line else "" for line in lines[1:])]))
-        return ["\n".join(items)] if items else []
+            item = "\n".join([first, *(f"{indent}{line}" if line else "" for line in lines[1:])])
+            add(item, marked=True, directly=is_list)
+        return ["".join(items)] if items else []
 
     def _code_block(self, node: Node) -> list[str]:
         parts: list[str] = []
