@@ -40,6 +40,7 @@ from app.modules.llm.domain import (
     ChatRequest,
     Completed,
     ContextTooLongError,
+    Counted,
     Message,
     Role,
     StopReason,
@@ -256,8 +257,8 @@ class TestRetries:
             stream = ANTHROPIC.model(stub.url).stream(HELLO)
             with pytest.raises(DependencyUnavailableError):
                 seen.extend(stream)
-        assert seen
-        assert all(isinstance(event, TextDelta) for event in seen)
+        assert any(isinstance(event, TextDelta) for event in seen)
+        assert all(isinstance(event, TextDelta | Counted) for event in seen)  # never ``Completed``
         assert len(stub.requests) == 1
 
     def test_the_whole_stream_shares_one_deadline(self) -> None:
@@ -794,7 +795,7 @@ class TestStreams:
         with provider_stub(Reply(chunks=[*events[:4], 2.0, *events[4:]])) as stub:
             started = time.monotonic()
             stream = ANTHROPIC.model(stub.url).stream(HELLO)
-            assert next(stream) == TextDelta("Hel")
+            assert next(event for event in stream if not isinstance(event, Counted)) == TextDelta("Hel")
             assert time.monotonic() - started < 1.5
             stream.close()
 

@@ -53,6 +53,7 @@ from app.modules.llm.domain import (
     ChatRequest,
     ChatResult,
     Completed,
+    Counted,
     Message,
     ModelEvent,
     Role,
@@ -192,7 +193,9 @@ class GeminiProvider(HttpChatModel):
             data = event_data(event)
             if data.get("error"):
                 raise ReportedError(provider_error(None, data), _usage(usage))
-            usage = as_dict(data.get("usageMetadata")) or usage
+            if said := as_dict(data.get("usageMetadata")):
+                usage = said
+                yield Counted(_usage(usage))  # before the words of this chunk: its reader may stop at any of them
             candidate = as_dict(next(iter(as_list(data.get("candidates"))), None))
             for part in map(as_dict, as_list(as_dict(candidate.get("content")).get("parts"))):
                 parts.append(dict(part))

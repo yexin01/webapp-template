@@ -46,6 +46,7 @@ from app.modules.llm.domain import (
     ChatRequest,
     ChatResult,
     Completed,
+    Counted,
     Message,
     ModelEvent,
     StopReason,
@@ -189,6 +190,8 @@ class AnthropicProvider(HttpChatModel):
             index = index if isinstance(index, int) else 0
             if kind == "message_start":
                 usage.update(as_dict(as_dict(data.get("message")).get("usage")))
+                if usage:  # said before any word of the answer: what a stream stopped early is counted by
+                    yield Counted(_usage(usage))
             elif kind == "content_block_start":
                 blocks[index] = dict(as_dict(data.get("content_block")))
                 if blocks[index].get("type") == "tool_use":
@@ -209,7 +212,9 @@ class AnthropicProvider(HttpChatModel):
                     grown.add(block, "signature", as_str(delta.get("signature")))
             elif kind == "message_delta":
                 stop = as_str(as_dict(data.get("delta")).get("stop_reason")) or stop
-                usage.update({k: v for k, v in as_dict(data.get("usage")).items() if v is not None})
+                if said := {k: v for k, v in as_dict(data.get("usage")).items() if v is not None}:
+                    usage.update(said)
+                    yield Counted(_usage(usage))
             elif kind == "message_stop":
                 if not stop:
                     raise BrokenAnswerError("no_stop_reason")

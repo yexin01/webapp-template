@@ -215,7 +215,8 @@ def test_a_character_cut_in_two_between_events_is_passed_on_whole(dialect: Diale
     """A pair of UTF-16 halves, each escaped in an event of its own: no piece of text may hold one half."""
     halves = "ab\ud83d\ude00"  # the stubs cut the text into pieces of three code units
     with provider_stub(dialect.reply(Answer(text=halves), stream=True)) as stub:
-        *deltas, done = list(dialect.model(stub.url).stream(request_of()))
+        stream = dialect.model(stub.url).stream(request_of())
+        *deltas, done = [event for event in stream if not isinstance(event, Counted)]
     assert [delta.text for delta in deltas] == ["ab", "\U0001f600"]
     assert done.result.text == "ab\U0001f600"
 

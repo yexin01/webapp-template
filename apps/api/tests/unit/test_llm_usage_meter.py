@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime
 from types import SimpleNamespace
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -25,8 +26,12 @@ from app.kernel.errors import (
     RateLimitedError,
 )
 from app.modules.llm.adapters import MockEmbeddingModel
+from app.modules.llm.adapters.anthropic import AnthropicProvider
 from app.modules.llm.adapters.embeddings import OpenAIEmbeddings
+from app.modules.llm.adapters.gemini import GeminiProvider
+from app.modules.llm.adapters.mistral import MistralProvider
 from app.modules.llm.adapters.openai import OpenAIProvider
+from app.modules.llm.adapters.openai_compatible import OpenAICompatibleProvider
 from app.modules.llm.api import (
     Caller,
     ChatRequest,
@@ -364,6 +369,80 @@ class TestALostEmbeddingAttempt:
         error, usages = embedded_of(Reply(body={"data": [], "usage": {"prompt_tokens": 1000}}))
         assert isinstance(error, UnansweredError)
         assert usages == [Usage(1000)]
+
+
+def _anthropic(kind: str, **data: Any) -> bytes:
+    return sse({"type": kind, **data}, kind)
+
+
+# What each provider that says so before the end writes first: 5,000 tokens of input, then a word.
+STARTS: list[tuple[type[Any], list[bytes]]] = [
+    (
+        AnthropicProvider,
+        [
+            _anthropic(
+                "message_start",
+                message={"usage": {"input_tokens": 4000, "cache_read_input_tokens": 1000, "output_tokens": 1}},
+            ),
+            _anthropic("content_block_start", index=0, content_block={"type": "text", "text": ""}),
+            _anthropic("content_block_delta", index=0, delta={"type": "text_delta", "text": "Hello"}),
+        ],
+    ),
+    (
+        GeminiProvider,
+        [
+            sse(
+                {
+                    "candidates": [{"content": {"role": "model", "parts": [{"text": "Hello"}]}}],
+                    "usageMetadata": {"promptTokenCount": 5000, "cachedContentTokenCount": 1000},
+                }
+            )
+        ],
+    ),
+    *(
+        (
+            adapter,
+            [
+                sse(
+                    {
+                        "choices": [{"index": 0, "delta": {"content": "Hello"}}],
+                        "usage": {"prompt_tokens": 5000, "prompt_tokens_details": {"cached_tokens": 1000}},
+                    }
+                )
+            ],
+        )
+        for adapter in (OpenAICompatibleProvider, MistralProvider)
+    ),
+]
+
+
+class TestWhatAStreamHadUsed:
+    """A provider that says during a stream what it has used is believed when the stream does not reach its end."""
+
+    @pytest.mark.parametrize(("adapter", "start"), STARTS, ids=lambda value: getattr(value, "name", ""))
+    def test_a_stream_closed_halfway_counts_the_input_the_provider_reported(
+        self, adapter: type[Any], start: list[bytes]
+    ) -> None:
+        store = MemoryStore()
+        with provider_stub(Reply(chunks=start)) as stub:
+            model = adapter(base_url=stub.url, **OPTIONS)
+            events = LanguageModelService(model, usage=meter(store), monotonic=still).stream(CALLER, HELLO)
+            assert next(events) == TextDelta("Hello")
+            events.close()
+        assert store.usages == [Usage(5000, estimated_tokens(5), 1000)]
+
+    def test_what_anthropic_says_at_the_end_of_the_words_counts_too(self) -> None:
+        # The connection is lost between the last words and the last event.
+        cut = [
+            *STARTS[0][1],
+            _anthropic("message_delta", delta={"stop_reason": "end_turn"}, usage={"output_tokens": 300}),
+        ]
+        store = MemoryStore()
+        with provider_stub(Reply(chunks=cut)) as stub:
+            model = AnthropicProvider(base_url=stub.url, **OPTIONS)
+            with pytest.raises(UnansweredError):
+                list(LanguageModelService(model, usage=meter(store), monotonic=still).stream(CALLER, HELLO))
+        assert store.usages == [Usage(5000, 300, 1000)]
 
 
 class Stopwatch:
