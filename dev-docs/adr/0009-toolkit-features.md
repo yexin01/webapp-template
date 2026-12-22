@@ -55,8 +55,9 @@ Rules for reading this record:
 1. Every provider is called over `httpx`, without its SDK: one adapter each behind a port of ours. An SDK per provider would add five dependency trees to each app, retries and timeouts of its own, and types that cross the boundary ARCH-04 draws.
 2. No framework for agents, retrieval or model routing. The loop, the ranking and the translation between providers are small, and in this repository they are where the security rules live (F11). A developer reads one file instead of a framework's internals.
 3. The features are in the API, in Python, and not in the web server: secrets, tenancy, limits and the database are there (FE-02).
-4. Two dependencies are new: `pypdf`, to read PDF files, and the PostgreSQL extension `vector`.
+4. Two dependencies are new: `pypdf`, to read PDF files, and the PostgreSQL extension `vector`. `idna` and `httpcore`, which `httpx` brings in every app, are now named too, because code of the core uses them directly.
 5. Text from outside (a page, a search result, a file, a model's answer) loses the characters that hide or reorder text before anyone reads it, by one function of the core (`app/kernel/text.py`). It removes more than the MCP endpoint does (DEC-016, unchanged): the blank fillers, and runs of variation selectors and joiners, which can spell out hidden data. What emoji and scripts need stays.
+6. An address from outside has one form, given by one function of the core (`app/kernel/web_address.py`): ASCII, the host as a browser looks it up, no user name or password, nothing invisible. Search results, links on a page, sources of documents and receivers of webhooks go through it, because each of them reading addresses by rules of its own is how what was checked and what is opened come apart. What it refuses and a browser would open (a host with a character that IDNA 2008 does not allow, such as an emoji) is left out.
 
 ## F5 — The database image
 
