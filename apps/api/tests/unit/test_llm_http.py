@@ -172,6 +172,17 @@ class TestRetries:
         assert isinstance(outcome, DependencyUnavailableError)
         assert (waits, sent) == ([], 1)
 
+    @pytest.mark.parametrize("stream", [False, True])
+    def test_a_compatible_server_says_529_when_it_is_overloaded_too(self, stream: bool) -> None:
+        waits: list[float] = []
+        with provider_stub(Reply(status=529, body={}), COMPATIBLE.reply(Answer(text="Hi."), stream=stream)) as stub:
+            model = COMPATIBLE.model(stub.url, sleep=waits.append)
+            if stream:
+                list(model.stream(HELLO))
+            else:
+                assert model.complete(HELLO).text == "Hi."
+        assert (len(stub.requests), len(waits)) == (2, 1)
+
     @pytest.mark.parametrize("status", [500, 502, 504, 408])
     def test_a_failure_that_may_have_run_is_not_sent_again(self, status: int) -> None:
         outcome, waits, sent = sleeps_of(refusal(status), GOOD)
@@ -186,9 +197,8 @@ class TestRetries:
             (COMPATIBLE, 502, {"type": "service_unavailable_error"}),
             (COMPATIBLE, 500, {"code": "rate_limit_exceeded"}),
             (COMPATIBLE, 408, {"type": "rate_limit_error"}),
-            (COMPATIBLE, 529, {}),  # Anthropic's status, from a server that is not Anthropic
         ],
-        ids=["overloaded", "unavailable", "service unavailable", "rate limit code", "rate limit type", "529"],
+        ids=["overloaded", "unavailable", "service unavailable", "rate limit code", "rate limit type"],
     )
     def test_the_status_alone_says_that_a_request_was_not_run(
         self, dialect: Dialect, status: int, error: dict[str, Any]

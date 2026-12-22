@@ -41,6 +41,8 @@ class OpenAICompatibleProvider(ChatCompletionsModel):
     name = "openai_compatible"
     request_id_header = "x-request-id"
     asks_for_stream_usage = True
+    # A server in this format, or a gateway in front of one, may say ``529`` for overloaded, as Anthropic does.
+    retried_statuses = frozenset({429, 503, 529})
 
     def __init__(self, *, base_url: str | None = None, **options: Any) -> None:
         super().__init__(base_url=base_url, **options)
@@ -64,6 +66,8 @@ class OpenAICompatibleProvider(ChatCompletionsModel):
             return Verdict.BUSY
         if limit.endswith(("_budget", "_limit")):  # a budget of the key, the workspace or a guardrail is spent
             return Verdict.QUOTA
+        if error.status == 529:
+            return Verdict.OVERLOADED
         return super()._verdict(error)
 
     def _path(self) -> str:

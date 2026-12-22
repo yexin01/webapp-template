@@ -207,6 +207,12 @@ class TestRetries:
             assert built(OpenAIEmbeddings, stub.url, sleeps=sleeps).embed(["a"], QUERY).vectors == ((1.0,),)
         assert (len(stub.requests), sleeps) == (2, [2.0])
 
+    def test_an_overloaded_compatible_server_is_asked_again(self) -> None:
+        sleeps: list[float] = []
+        with provider_stub(Reply(status=529, body={}), Reply(body=openai_answer((1.0,)))) as stub:
+            assert built(CompatibleEmbeddings, stub.url, sleeps=sleeps).embed(["a"], QUERY).vectors == ((1.0,),)
+        assert (len(stub.requests), len(sleeps)) == (2, 1)
+
     def test_a_read_timeout_is_retried_for_an_embedding_changes_nothing(self) -> None:
         slow = Reply(chunks=[0.5, b"{}"])
         with provider_stub(slow, Reply(body=openai_answer((1.0,)))) as stub:
