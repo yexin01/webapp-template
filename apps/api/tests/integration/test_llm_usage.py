@@ -118,12 +118,12 @@ class Asked(MockEmbeddingModel):
 
 
 def test_a_call_that_could_not_be_counted_is_not_made(make_harness: Callable[..., Harness]) -> None:
-    """An agent tool's transactions are read-only (``read_only_transactions``). The count of a call made there could
+    """Some work runs with read-only transactions (``read_only_transactions``). The count of a call made there could
     never be written, so the provider is not asked at all: the budget is not passed by what nobody counts."""
     model = Asked()
     h = make_harness(embedding_model=model)
     who = caller(h, "user_a", "search")
-    with read_only_transactions("Agent tool 'search'"), pytest.raises(ReadOnlyTransactionError):
+    with read_only_transactions("a task that only reads"), pytest.raises(ReadOnlyTransactionError):
         h.container.llm.embeddings.embed_query(who, "a question")
     assert model.batches == []
     assert rows(h) == []

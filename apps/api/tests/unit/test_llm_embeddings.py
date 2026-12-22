@@ -161,12 +161,30 @@ class TestWhatEachProviderAnswers:
             [{"index": 0, "embedding": "AAAA"}],  # base64 was not asked for
             [{"index": 0, "embedding": [True]}],
             [{"index": 0, "embedding": []}],
-            [{"embedding": [1.0]}],  # no index to put it back by
         ],
     )
     def test_an_answer_that_is_not_one_vector_per_text_is_refused(self, data: list[Any]) -> None:
         with provider_stub(Reply(body={"data": data})) as stub, pytest.raises(UnansweredError):
             built(OpenAIEmbeddings, stub.url).embed(["a"], DOCUMENT)
+
+    def test_an_answer_that_numbers_nothing_is_taken_in_the_order_asked(self) -> None:
+        answer = {"data": [{"embedding": [1.0, 0.0]}, {"index": None, "embedding": [0.0, 1.0]}]}
+        with provider_stub(Reply(body=answer)) as stub:
+            result = built(CompatibleEmbeddings, stub.url).embed(["a", "b"], DOCUMENT)
+        assert result.vectors == ((1.0, 0.0), (0.0, 1.0))
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            [{"index": 0, "embedding": [1.0]}, {"embedding": [1.0]}],  # numbers on some only
+            [{"index": 1, "embedding": [1.0]}, {"index": 1, "embedding": [1.0]}],  # one twice
+            [{"index": 0, "embedding": [1.0]}, {"index": "1", "embedding": [1.0]}],  # no number
+            [{"embedding": [1.0]}],  # unnumbered, and one too few
+        ],
+    )
+    def test_an_answer_numbered_wrongly_is_refused(self, data: list[Any]) -> None:
+        with provider_stub(Reply(body={"data": data})) as stub, pytest.raises(UnansweredError):
+            built(CompatibleEmbeddings, stub.url).embed(["a", "b"], DOCUMENT)
 
     def test_gemini_with_a_vector_too_few_is_refused(self) -> None:
         with provider_stub(Reply(body=gemini_answer((1.0,)))) as stub, pytest.raises(UnansweredError):
@@ -283,7 +301,7 @@ class TestBatchSizes:
             for model in [built(adapter, "http://127.0.0.1:1")]
         }
         assert sizes == {
-            "openai": (2048, 250_000),
+            "openai": (2048, 150_000),
             "gemini": (100, 1_000_000),
             "mistral": (64, 16_000),
             "openai_compatible": (32, 500_000),

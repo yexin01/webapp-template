@@ -72,7 +72,7 @@ class HttpEmbeddings(HttpChatModel):
 
     path = "/v1/embeddings"
     max_batch_texts = 2048
-    max_batch_characters = 250_000
+    max_batch_characters = 150_000  # OpenAI takes 300,000 tokens a request; this stays under it at two a character
 
     def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings:
         deadline = time.monotonic() + self._answer_timeout
@@ -133,16 +133,18 @@ class HttpEmbeddings(HttpChatModel):
         return "dimensions"
 
     def _vectors(self, data: Mapping[str, Any], count: int) -> tuple[tuple[float, ...], ...]:
-        """One vector for each of the ``count`` texts, put back in their order by the ``index`` each carries."""
-        placed: dict[int, tuple[float, ...]] = {}
-        for item in map(as_dict, as_list(data.get("data"))):
-            index = item.get("index")
-            if type(index) is not int or not 0 <= index < count or index in placed:
-                raise BrokenAnswerError("malformed")
-            placed[index] = _numbers(item.get("embedding"))
-        if len(placed) != count:
+        """One vector for each of the ``count`` texts. Each item says by ``index`` which text it answers, and is put
+        back there; a server that numbers none of them is taken to answer in the order asked."""
+        items = [as_dict(item) for item in as_list(data.get("data"))]
+        if len(items) != count:
             raise BrokenAnswerError("malformed")
-        return tuple(placed[index] for index in range(count))
+        numbers = [item.get("index") for item in items]
+        if all(number is None for number in numbers):
+            numbers = list(range(count))
+        elif any(type(number) is not int for number in numbers) or sorted(numbers) != list(range(count)):
+            raise BrokenAnswerError("malformed")
+        placed = dict(zip(numbers, items, strict=True))
+        return tuple(_numbers(placed[number].get("embedding")) for number in range(count))
 
     def _usage(self, data: Mapping[str, Any]) -> Usage:
         usage = as_dict(data.get("usage"))
@@ -175,7 +177,9 @@ class GeminiEmbeddings(HttpEmbeddings, GeminiProvider):
 
     def _embed_call(self, texts: Sequence[str], purpose: EmbeddingPurpose, *, without: frozenset[str]) -> Call:
         document = purpose is EmbeddingPurpose.DOCUMENT
-        config: dict[str, Any] = {"autoTruncate": False}  # a text too long is refused, never cut in silence
+        # Asks for a text that is too long to be refused and not cut. The reference lists the field, Google's SDK says
+        # this API does not take it, and no call was made to settle it: the guide says to keep a text short.
+        config: dict[str, Any] = {"autoTruncate": False}
         if "dimensions" not in without:
             config = {"outputDimensionality": EMBEDDING_DIMENSIONS, **config}
         if "gemini-embedding-2" in self.model:  # no task type: the task is part of the text

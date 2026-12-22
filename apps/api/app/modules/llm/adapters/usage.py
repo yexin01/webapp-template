@@ -32,8 +32,8 @@ INSERT INTO app.llm_usage_days AS d (day, tokens) VALUES (%(day)s, %(total)s)
 ON CONFLICT (day) DO UPDATE SET tokens = d.tokens + excluded.tokens
 """
 # Read before every call. The update in it writes no row, and makes the statement one that a read-only transaction
-# refuses (an agent tool's, ``read_only_transactions``): a count that could never be written is refused here, before the
-# provider is asked, and not lost after it has billed.
+# refuses (``read_only_transactions``): a count that could never be written is refused here, before the provider is
+# asked, and not lost after it has billed.
 _TOKENS = """
 WITH countable AS (UPDATE app.llm_usage_days SET tokens = tokens WHERE false)
 SELECT (SELECT coalesce(sum(input_tokens + output_tokens), 0) FROM app.llm_usage
