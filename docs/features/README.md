@@ -59,7 +59,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    git log -1 --grep='^The template at ' --format=%h
    ```
 
-   If the last command prints a commit, you have done this before, and that is `<first>`. If it prints nothing, `<first>` is the commit that holds the app as `init-template` left it:
+   An `AGENTS.md` without that section belongs to an app older than the choice of integrations: these steps do not cover it, so ask your owner. If the last command prints a commit, you have done this before, and that is `<first>`. If it prints nothing, `<first>` is the commit that holds the app as `init-template` left it:
 
    ```bash
    git log -G'^<!-- packs: ' --reverse --format=%h -- AGENTS.md | head -1
@@ -87,7 +87,7 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    cd -
    ```
 
-   If `git cat-file -e <first>:scripts/show-pack.mjs` succeeds, the app kept the template's material: add `--keep-template-material`.
+   If `git cat-file -e <first>:scripts/check-packs.mjs` succeeds, the app kept the template's material: add `--keep-template-material`.
 
    **c. Merge.**
 
@@ -104,7 +104,8 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    | `apps/api/uv.lock`, `pnpm-lock.yaml` | `git checkout --theirs <file>`. Step d adds your own packages to it |
    | `package.json`, `apps/web/package.json`, `apps/api/pyproject.toml` | By hand: keep both sides' entries, and where both changed one version, the higher |
    | A list that both added to, such as `apps/api/app/bootstrap.py` or `apps/web/src/lib/api/client.ts` | Keep both sides' lines. Step d formats; `(cd apps/api && uv run ruff check --fix app tests)` sorts the imports |
-   | A text or a page you rewrote, or a file you deleted | Keep yours, or delete it again (`git rm <file>`). Take over what the other side says about the new features |
+   | The record in `AGENTS.md`, between the `packs` lines (after *Without such a commit*) | Take the other side's lines |
+   | A text or a page you wrote where the template wrote too, such as the README; a file you deleted | Keep your words and add the other side's about the new features; delete a deleted file again (`git rm <file>`) |
 
    `git add` each file you resolved.
 
@@ -152,17 +153,25 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    git commit --no-edit
    ```
 
-   Until that commit, `git merge --abort` gives you the app back as it was. Merge the branch `take-update` with a merge commit: a squash or a rebase loses the tie to the template, and the next time you are without such a commit.
+   What fails here is fixed before the commit. Until that commit, `git merge --abort` gives you the app back as it was. Merge the branch `take-update` with a merge commit: a squash or a rebase loses the tie to the template, and the next time you are without such a commit.
 
-   **Before you deploy.** New settings stand in `.env.example`; your `.env` was not touched. On your machine their defaults are mocks, which need no key. A deployment needs each new `*_MODE` set to `live` or `disabled` (production refuses the default, `mock`), what [deployment.md](../deployment.md) lists for the new features, and its database migrated: that is your owner's step, and `pnpm db:migrate --plan` says beforehand what would be refused.
+   **Before you deploy.** New settings stand in `.env.example`; your `.env` was not touched. On your machine their defaults are mocks, which need no key. A deployment needs each new `*_MODE` set to `live` or `disabled` (production refuses the default, `mock`), what [deployment.md](../deployment.md) lists for the new features, and its database migrated. That is your owner's step; `pnpm db:migrate --plan --allow-remote` against that database says beforehand what would be refused.
 
-   **The next feature, or the template's next fixes,** come the same way, from step a, with `git -C ../template pull` first and a new `../update`.
+   **The next feature, or the template's next fixes,** come the same way, from step a: `git -C ../template pull` first, a new `../update`, and another name for the branch if `take-update` is still there.
 
-   **Without such a commit** (your own work was committed with what `init-template` wrote, or the history was squashed): make one from the template, and tie it in. No file of yours changes. Take the options of step b from your files as they are, and name in `--with` the features the app has, without the new ones:
+   **Without such a commit** (your own work was committed with what `init-template` wrote, or the history was squashed): make one from the template and tie it in. No file of yours changes.
+
+   First find the template's commit: the one `AGENTS.md` names. If `git -C ../template cat-file -e '<that commit>^{commit}'` fails (GitHub's "Use this template" records the app's own first commit), take the template's commit with the same files (no commit named, or none found: ask your owner which it was):
+
+   ```bash
+   git -C ../template log --format='%h %T' | grep "$(git rev-parse '<that commit>^{tree}')"
+   ```
+
+   Then run `init-template` there with the options of step b, read from your files as they are, and name in `--with` the features the app has, without the new ones:
 
    ```bash
    git clone -q ../template ../base && cd ../base
-   git checkout -q <the commit AGENTS.md names>
+   git checkout -q <the template's commit>
    pnpm init-template <the options of step b> --with <the features the app has>
    git add -A && git commit -qm "The template at $(git rev-parse --short HEAD), as this app was made"
    cd -
@@ -170,9 +179,9 @@ You are asked to "build <feature>" with this repository as the reference. Take t
    git merge -q -s ours --allow-unrelated-histories -m "Tie in the template as this app was made" FETCH_HEAD
    ```
 
-   Then `<first>` is what step a's `git log -1 --grep` prints. If `../template` does not have the commit that `AGENTS.md` names (GitHub's "Use this template" records the app's own first commit there), take the template's commit with the same files: `git -C ../template log --format='%h %T' | grep "$(git rev-parse '<that commit>^{tree}')"`.
+   `<first>` is now what step a's `git log -1 --grep` prints. `git diff --stat <first> HEAD` lists what you changed since the app was made; the record in `AGENTS.md`, lockfiles and generated files may differ too. If it lists other files you never touched, that was not the commit the app was made from, and the merge would drop files without a conflict: take the tie back with `git reset --keep HEAD^1` and ask your owner. Delete `../base` and go on with step b.
 
-   **Copying by hand** fits an app whose core is at the same commit as `../template`, and shows what a feature consists of. In `../template`:
+   **Copying by hand** fits an app whose core is at the same commit as `../template` (its record names what `git -C ../template rev-parse HEAD` prints), and shows what a feature consists of. In `../template`:
 
    ```bash
    pnpm --silent pack:show <name> --summary   # what to copy, and which lines of shared files to merge
