@@ -1296,7 +1296,9 @@ try {
       `a run that cannot empty ${ownedFolder(lastGone)}/ did not stop part-way through its deletions, saying how to finish (exit ${haltedRun.status}): ${haltedRun.stderr.trim()}`,
     );
     check((textIn(halted, "AGENTS.md") ?? "").split("\n").includes(RECORD_LINE), "a run that stopped part-way through its deletions left no record of its selection");
-    check(textIn(halted, keptFile) === template[keptFile], `the marked region of ${keptFile} was not removed before the stop, so this case does not cover a repeated run that finds it gone`);
+    // The file has lines of packs of its own too, and those of the ones left out went with the probe.
+    const keptStripped = stripPacks(template[keptFile], keptFile, new Set([...CHOSEN.remove, "template"]));
+    check(textIn(halted, keptFile) === keptStripped, `the marked regions of ${keptFile} were not removed before the stop, so this case does not cover a repeated run that finds them gone`);
     check(formats(haltedRun.stderr), `the stop does not name the formatting the run still needs:\n${haltedRun.stderr.trim()}`);
     const halfway = snapshot(halted);
     check(
