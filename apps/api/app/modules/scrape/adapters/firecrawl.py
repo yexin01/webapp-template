@@ -120,7 +120,7 @@ class FirecrawlReader:
         html = data.get("html")
         if not isinstance(html, str):
             raise DependencyUnavailableError(_UNAVAILABLE)
-        written = read_html(html, final_url, deadline=deadline)
+        written = read_html(html, final_url, asked=url, deadline=deadline)
         return PageContent(
             final_url=final_url,
             title=one_line(_first(metadata.get("title")), 300),

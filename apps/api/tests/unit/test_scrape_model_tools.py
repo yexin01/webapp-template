@@ -73,33 +73,36 @@ def test_the_address_asked_for_is_not_given_back(asked: str) -> None:
     assert "site.test" not in result.model_dump_json()
 
 
-@pytest.mark.parametrize(
-    ("markdown", "shown"),
-    [
-        ("[Top](http://site.test/page#top) and [more](http://site.test/more)", "Top and [more](http://site.test/more)"),
-        ("[here](http://site.test/page) [again](page) [end](/page#end)", "here again end"),
-        ("See [http://site.test/page](http://site.test/page).", "See  ."),
-        ("`a`[`b`](http://site.test/page)`c`", "`a` `b` `c`"),
-        ("`a`[http://SITE.test/page](http://site.test/page)`c`", "`a` `c`"),
-        (r"\[not a link](http://site.test/page)", r"\[not a link](http://site.test/page)"),
-        ("[paren](http://site.test/page%28%29)", "[paren](http://site.test/page%28%29)"),
-    ],
-)
-def test_a_link_to_the_page_itself_is_shown_as_its_text(markdown: str, shown: str) -> None:
-    reader = _Reader(content(final_url="http://site.test/page", markdown=markdown))
+def test_a_redirect_to_another_spelling_of_the_address_is_not_told() -> None:
+    """Written as a link writes it, the other spelling is the address the model asked for."""
+    reader = _Reader(content(final_url="http://site.test/p(x)", markdown="Words."))
 
-    assert run(read_tool(reader), "http://site.test/page").markdown == shown
+    result = run(read_tool(reader), "http://site.test/p%28x%29")
+
+    assert result.redirected_to is None
 
 
-def test_after_a_redirect_neither_address_is_linked_to() -> None:
-    markdown = "[old](http://site.test/old) [new](http://site.test/new) [other](http://site.test/x)"
-    reader = _Reader(content(final_url="http://site.test/new", markdown=markdown))
+def test_a_page_that_links_to_itself_gives_back_no_address_the_model_asked_for() -> None:
+    """The result holds a link to neither the address asked for nor the one it led to (SCR-07, T-28), and the page's
+    code is left as it is."""
+    body = (
+        b"<main><h1>Moved</h1><p><a href='/old?k=v'>old</a> <a href='/new'>http://site.test/new</a> "
+        b"<a href='#top'>top</a> <code>[x](new)</code> <a href='/x'>other</a></p></main>"
+    )
 
-    result = run(read_tool(reader), "http://site.test/old")
+    def respond(seen):
+        if seen.path == "/robots.txt":
+            return reply(404)
+        return redirect("/new") if seen.path == "/old" else reply(body=body)
+
+    with web_server(respond) as site:
+        http = client(Names({"site.test": ["127.0.0.1"]}), http=site)
+        direct = DirectReader(http, Robots(http, "TestReader"), max_bytes=10_000, timeout_seconds=5)
+        result = run(read_tool(direct), "http://site.test/old?k=v")
 
     assert (result.redirected_to, result.markdown) == (
         "http://site.test/new",
-        "old new [other](http://site.test/x)",
+        "# Moved\n\nold top `[x](new)` [other](http://site.test/x)",
     )
 
 

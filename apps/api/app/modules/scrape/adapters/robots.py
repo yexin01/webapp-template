@@ -18,7 +18,7 @@ from typing import ClassVar
 from urllib.parse import quote, urlsplit
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
-from app.kernel.infrastructure.public_http import PublicHttp
+from app.kernel.infrastructure.public_http import BeforeRequest, PublicHttp
 
 MAX_ROBOTS_BYTES = 512_000  # 500 KiB, the least RFC 9309 asks a reader to take
 CACHE_SECONDS = 600
@@ -150,29 +150,36 @@ class Robots:
         self._sites: OrderedDict[str, tuple[float, int, Rules]] = OrderedDict()
         self.remembered_bytes = 0
 
-    def require_allowed(self, url: str, *, deadline_seconds: float) -> None:
-        """Raise unless the rules of the site at ``url``, an address in its requested form, allow it."""
+    def require_allowed(
+        self, url: str, *, deadline_seconds: float, before_request: BeforeRequest | None = None
+    ) -> None:
+        """Raise unless the rules of the site at ``url``, an address in its requested form, allow it.
+
+        ``before_request`` is called before each request made for the rules, as ``PublicHttp.get`` calls it.
+        """
         parts = urlsplit(url)
-        rules = self.rules(f"{parts.scheme}://{parts.netloc}", deadline_seconds=deadline_seconds)
+        site = f"{parts.scheme}://{parts.netloc}"
+        rules = self.rules(site, deadline_seconds=deadline_seconds, before_request=before_request)
         if not rules.allows(parts.path + (f"?{parts.query}" if parts.query else "")):
             raise InvalidRequestError(_DISALLOWED)
 
-    def rules(self, site: str, *, deadline_seconds: float) -> Rules:
+    def rules(self, site: str, *, deadline_seconds: float, before_request: BeforeRequest | None = None) -> Rules:
         """The rules of ``site`` (scheme and host), from memory or from the site."""
         with self._lock:
             known = self._sites.get(site)
             if known is not None and known[0] > self._clock():
                 return known[2]
-        rules, size = self._fetch(site, deadline_seconds)
+        rules, size = self._fetch(site, deadline_seconds, before_request)
         self._remember(site, size, rules)
         return rules
 
-    def _fetch(self, site: str, deadline_seconds: float) -> tuple[Rules, int]:
+    def _fetch(self, site: str, deadline_seconds: float, before_request: BeforeRequest | None) -> tuple[Rules, int]:
         page = self._http.get(
             f"{site}/robots.txt",
             accept="text/plain,*/*;q=0.1",
             max_bytes=MAX_ROBOTS_BYTES,
             deadline_seconds=deadline_seconds,
+            before_request=before_request,
         )
         if 400 <= page.status < 500:
             return Rules(), 0

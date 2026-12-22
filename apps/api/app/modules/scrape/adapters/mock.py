@@ -27,7 +27,7 @@ _ARTICLE = """<!doctype html>
     <h1>How to read a page</h1>
     <p>This page is a sample. The mock serves it without asking anyone.</p>
     <h2>What is kept</h2>
-    <ul><li>Headings and paragraphs</li><li>Lists and <a href="/article">links</a></li><li>Tables and code</li></ul>
+    <ul><li>Headings and paragraphs</li><li>Lists and <a href="/javascript">links</a></li><li>Tables and code</li></ul>
     <table>
       <tr><th>Part</th><th>Kept</th></tr>
       <tr><td>Main text</td><td>yes</td></tr>

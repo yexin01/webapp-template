@@ -114,10 +114,10 @@ class OneSite:
         self._sitemap = sitemap
         self.check_url = PublicHttp("TestReader").normalize_url
 
-    def fetch(self, url: str, *, accept: str, deadline: float) -> Page:
+    def fetch(self, url: str, *, accept: str, deadline: float, **_limits: object) -> Page:
         return Page(url, 200, {}, self._sitemap if url.endswith(".xml") else b"", False)
 
-    def rules(self, site: str, *, deadline: float):
+    def rules(self, site: str, *, deadline: float, **_limits: object):
         return parse_robots(b"", "reader")
 
 

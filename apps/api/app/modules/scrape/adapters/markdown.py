@@ -15,7 +15,14 @@ from dataclasses import dataclass, field
 from app.kernel.text import one_line, visible
 from app.kernel.web_address import web_address
 from app.modules.scrape.adapters.page_tree import BLOCKS, HEADINGS, SPACE, Clock, Node, Tree, measure, names, walk
-from app.modules.scrape.domain import MAX_LINKS, MAX_MARKDOWN, Link, cut_markdown
+from app.modules.scrape.domain import (
+    MAX_LINKS,
+    MAX_MARKDOWN,
+    Link,
+    cut_markdown,
+    destination,
+    page_form,
+)
 
 MAX_MARKS = 6  # levels of quote and list marks written: every level repeats its mark on every line
 _MAX_COLUMNS = 50
@@ -46,6 +53,8 @@ _PIPE = re.compile(r"(?<!\\)(\\*)\|")
 _LINK_MARK = "\x00"
 _CODE_EDGE = "\x01"
 _BACKTICKS = re.compile("`+")
+# A list that Markdown lets stand right under a line of text: a bullet, or a number that is 1.
+_LIST_UNDER_TEXT = re.compile(r"(?:- |1\. )")
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,8 +90,9 @@ def fenced_text(text: str) -> tuple[str, bool]:
     return f"{fence}\n{kept}\n{fence}", cut
 
 
-def read_html(html: str, url: str, *, deadline: float | None = None) -> Document:
-    """The page at ``url``, read. Past ``deadline`` (``time.monotonic``), what was written by then, as a cut page."""
+def read_html(html: str, url: str, *, asked: str | None = None, deadline: float | None = None) -> Document:
+    """The page at ``url``, read. A link to itself, to ``url`` or to the address that was ``asked`` for and led there,
+    is written as its text. Past ``deadline`` (``time.monotonic``), what was written by then, as a cut page."""
     clock = Clock(deadline)
     tree = Tree()
     tree.read(html, clock)
@@ -90,7 +100,8 @@ def read_html(html: str, url: str, *, deadline: float | None = None) -> Document
     measure(tree.root, clock)
     if clock.late():
         return Document(*meta, "", (), truncated=True, needs_javascript=False)
-    writer = _Writer(_base(tree, url), clock)
+    itself = frozenset(map(page_form, (url, asked or url)))
+    writer = _Writer(_base(tree, url), itself, clock)
     body = next((node for node in walk(tree.root) if node.tag == "body"), tree.root)
     needs_javascript = tree.has_script and body.size < _ALMOST_NO_TEXT
     # Once more over the whole text: what hides in two pieces of it shows nothing wrong in either (app.kernel.text).
@@ -163,18 +174,17 @@ def _cell(inline: str) -> str:
     return _PIPE.sub(lambda found: found[1] + ("|" if len(found[1]) % 2 else "\\|"), inline.replace("\n", " "))
 
 
-def _destination(url: str) -> str:
-    """A web address as the destination of a link, where a parenthesis could end it."""
-    return url.replace("(", "%28").replace(")", "%29")
-
-
 def _joined(blocks: list[str]) -> str:
-    """The blocks of one list item, one under the other. A table gets an empty line after it, so that it does not take
-    the next line for one of its rows."""
+    """The blocks of one list item, one under the other.
+
+    An empty line keeps each what it is: a rule under a line of text would make a heading of it, and text after a quote,
+    a list or a table would be read as part of it. Only a list that Markdown lets stand under a line of text goes right
+    under it.
+    """
     parts: list[str] = []
     for block in filter(None, blocks):
         if parts:
-            parts.append("\n\n" if parts[-1].rsplit("\n", 1)[-1].lstrip().startswith("|") else "\n")
+            parts.append("\n" if _LIST_UNDER_TEXT.match(block) else "\n\n")
         parts.append(block)
     return "".join(parts)
 
@@ -208,8 +218,9 @@ class _LinkText:
 
 
 class _Writer:
-    def __init__(self, base: str, clock: Clock) -> None:
+    def __init__(self, base: str, itself: frozenset[str], clock: Clock) -> None:
         self._base = base
+        self._itself = itself  # the addresses of the page, as ``page_form`` gives them
         self._clock = clock
         self._written = 0
         self._form_limit = 0
@@ -319,12 +330,22 @@ class _Writer:
         # The site writes it, and ``int`` refuses some of what ``isdigit`` accepts: a superscript, 5,000 digits.
         number = int(start) if len(start) <= 7 and start.isascii() and start.isdigit() else 1
         items: list[str] = []
+        under = False  # whether a list was written last, so that the next item may stand right under it
+
+        def add(item: str, *, marked: bool, directly: bool = False) -> None:
+            nonlocal under
+            if items:
+                fits = under and marked and (not directly or _LIST_UNDER_TEXT.match(item.lstrip(" ")) is not None)
+                items.append("\n" if fits else "\n\n")
+            items.append(item)
+            under = marked
+
         for child in node.children:
             if self._full():
                 break
             if isinstance(child, str):
                 if text := _paragraph(_text(child)):
-                    items.append(text)
+                    add(text, marked=False)
                 continue
             if self._skips(child, within_content):
                 continue
@@ -339,13 +360,14 @@ class _Writer:
             mark = f"{number}. " if ordered else "- "
             number += not is_list
             if marks >= MAX_MARKS:
-                items.append(inner)
+                add(inner, marked=False)
                 continue
             indent = " " * len(mark)
             lines = inner.split("\n")
             first = f"{indent}{lines[0]}" if is_list else f"{mark}{lines[0]}"
-            items.append("\n".join([first, *(f"{indent}{line}" if line else "" for line in lines[1:])]))
-        return ["\n".join(items)] if items else []
+            item = "\n".join([first, *(f"{indent}{line}" if line else "" for line in lines[1:])])
+            add(item, marked=True, directly=is_list)
+        return ["".join(items)] if items else []
 
     def _code_block(self, node: Node) -> list[str]:
         parts: list[str] = []
@@ -439,10 +461,17 @@ class _Writer:
         url = None if href is None else web_address(href, self._base)
         if url is None:
             return self._children_inline(node)
+        itself = destination(url.partition("#")[0]) in self._itself
+        # Where the text is the page's own address too, neither is written: a result never tells it back.
+        if itself and page_form(_one_line(_plain(node))) in self._itself:
+            return ""
         self._linking = True
-        text = _tidy(self._children_inline(node)).replace("\n", " ")
+        text = self._children_inline(node)
         self._linking = False
-        return f"{_LINK_MARK}[{text}]({_destination(url)})" if text else ""
+        if itself:
+            return text
+        text = _tidy(text).replace("\n", " ")
+        return f"{_LINK_MARK}[{text}]({destination(url)})" if text else ""
 
     def links(self, root: Node) -> tuple[Link, ...]:
         """Every web address the page links to, once, navigation included: what a reader could follow from here.

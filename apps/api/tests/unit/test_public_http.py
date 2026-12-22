@@ -275,6 +275,9 @@ def test_a_local_name_is_refused_before_it_is_looked_up(url: str) -> None:
         "http://[64:ff9b::a9fe:a9fe]/",
         "http://[64:ff9b:1::a9fe:a9fe]/",
         "http://[2002:7f00:1::]/",
+        "http://[2606:4700::5efe:7f00:1]/",
+        "http://[2606:4700::200:5efe:a9fe:a9fe]/",
+        "http://192.0.0.192/",
         "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/",
         "http://[fe80::1]/",
         "http://[fec0::1]/",
@@ -311,7 +314,16 @@ def test_a_number_that_a_resolver_would_read_its_own_way_is_refused(url: str) ->
 
 @pytest.mark.parametrize(
     "address",
-    ["93.184.216.34", "8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "::ffff:8.8.8.8", "64:ff9b::808:808"],
+    [
+        "93.184.216.34",
+        "8.8.8.8",
+        "1.1.1.1",
+        "2606:4700:4700::1111",
+        "::ffff:8.8.8.8",
+        "64:ff9b::808:808",
+        "2606:4700::5efe:808:808",  # ISATAP of a public address
+        "2606:4700::200:5efe:808:808",
+    ],
 )
 def test_a_public_address_is_public(address: str) -> None:
     assert is_public_address(address)
@@ -325,6 +337,11 @@ def test_a_public_address_is_public(address: str) -> None:
         "169.254.169.254",
         "100.100.100.200",
         "168.63.129.16",
+        "192.0.0.1",
+        "::ffff:192.0.0.192",  # Oracle's metadata address, mapped
+        "2606:4700::5efe:a00:1",  # ISATAP of 10.0.0.1
+        "2606:4700::200:5efe:7f00:1",
+        "2606:4700:1:2:0:5efe:c0a8:1",
         "192.0.0.192",
         "198.18.0.1",
         "203.0.113.7",
@@ -367,6 +384,15 @@ def test_an_ipv4_address_inside_ipv6_is_judged_whatever_the_tables_say(monkeypat
     assert not is_public_address("2001:0:808:808:8000:63bf:80ff:fffe")  # Teredo, its client is 127.0.0.1
     assert not is_public_address("2001:0:a00:1:8000:63bf:f7f7:f7f7")  # Teredo, its server is 10.0.0.1
     assert is_public_address("2002:808:808::")
+
+
+def test_the_metadata_address_of_the_ietf_block_is_refused_whatever_the_tables_say(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SCR-01: Python 3.12.0 to 3.12.3 call 192.0.0.192 global."""
+    monkeypatch.setattr(ipaddress.IPv4Address, "is_global", property(lambda _self: True))
+
+    assert not is_public_address("192.0.0.192")
 
 
 def test_the_system_resolver_gives_the_addresses_of_a_name() -> None:

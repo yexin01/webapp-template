@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import re
 import time
+from urllib.parse import urlsplit
 
-from app.kernel.infrastructure.public_http import Page, PublicHttp
+from app.kernel.errors import InvalidRequestError
+from app.kernel.infrastructure.public_http import BeforeRequest, Page, PublicHttp
 from app.modules.scrape.adapters.markdown import Document, fenced_text, read_html
 from app.modules.scrape.adapters.robots import Robots, Rules
 from app.modules.scrape.domain import NoPageError, PageContent, SiteFailedError
@@ -65,26 +67,46 @@ class DirectReader:
     def check_url(self, url: str) -> str:
         return self._http.normalize_url(url)
 
-    def fetch(self, url: str, *, accept: str, deadline: float) -> Page:
-        """A successful answer for ``url``, within the site's rules, by ``deadline`` (``time.monotonic``)."""
+    def fetch(
+        self,
+        url: str,
+        *,
+        accept: str,
+        deadline: float,
+        host: str | None = None,
+        count: BeforeRequest | None = None,
+    ) -> Page:
+        """A successful answer for ``url``, within the site's rules, by ``deadline`` (``time.monotonic``).
+
+        Where ``host`` is given, a redirect to another one is not followed. ``count`` is called before every request
+        that is made, those for ``robots.txt`` included, and stops it by raising.
+        """
+
+        def before(address: str, seconds: float) -> None:
+            if host is not None and urlsplit(address).hostname != host:
+                raise InvalidRequestError("The address redirects to another host.")
+            self._robots.require_allowed(address, deadline_seconds=seconds, before_request=count)
+            if count is not None:
+                count(address, seconds)
+
         page = self._http.get(
             url,
             accept=accept,
             max_bytes=self.max_bytes,
             deadline_seconds=deadline - time.monotonic(),
-            before_request=lambda address, seconds: self._robots.require_allowed(address, deadline_seconds=seconds),
+            before_request=before,
         )
         require_success(page.status)
         return page
 
-    def rules(self, site: str, *, deadline: float) -> Rules:
+    def rules(self, site: str, *, deadline: float, count: BeforeRequest | None = None) -> Rules:
         """The ``robots.txt`` rules of ``site`` (scheme and host)."""
-        return self._robots.rules(site, deadline_seconds=deadline - time.monotonic())
+        return self._robots.rules(site, deadline_seconds=deadline - time.monotonic(), before_request=count)
 
     def read(self, url: str) -> PageContent:
         deadline = time.monotonic() + self.timeout_seconds  # over the fetch and the reading of what came
         page = self.fetch(url, accept=ACCEPT, deadline=deadline)
-        document = _document(page, deadline)
+        document = _document(page, url, deadline)
         return PageContent(
             final_url=page.url,
             title=document.title,
@@ -121,7 +143,7 @@ def is_text_type(content_type: str) -> bool:
     return not media_type or media_type in _HTML_TYPES or media_type.startswith("text/")
 
 
-def _document(page: Page, deadline: float) -> Document:
+def _document(page: Page, asked: str, deadline: float) -> Document:
     media_type = page.headers.get("content-type", "").split(";", 1)[0].split(",", 1)[0].strip().lower()
     if not is_text_type(media_type):
         raise NoPageError(_NOT_TEXT, page.status)
@@ -130,7 +152,7 @@ def _document(page: Page, deadline: float) -> Document:
         raise NoPageError(_NOT_TEXT, page.status)
     text = _decode(page)
     if media_type in _HTML_TYPES or (not media_type and text.lstrip().startswith("<")):
-        return read_html(text, page.url, deadline=deadline)
+        return read_html(text, page.url, asked=asked, deadline=deadline)
     markdown, truncated = fenced_text(text)
     return Document("", "", "", markdown, (), truncated, needs_javascript=False)
 
