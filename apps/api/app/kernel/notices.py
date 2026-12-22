@@ -2,7 +2,8 @@
 
 A module calls ``kernel.notifier.notify(Notice(...))`` from an outbox handler or a job, never from a request, and
 declares the kinds of its notices in ``Contribution.notice_kinds``, so that a user can turn each off. The port is in
-every app: where nothing stores notices, ``NoopNotifier`` is behind it and a module needs no ``if``.
+every app: where nothing stores notices, ``NoopNotifier`` is behind it and a module needs no ``if``. What a module is
+handed is a ``NotifierOutlet``, to which a module that stores notices connects.
 
 The rules of a notice are here, not in what stores it, so that a module that breaks one fails in every app.
 """
@@ -136,3 +137,18 @@ class NoopNotifier:
 
     def notify(self, notice: Notice) -> None:
         self._kinds.require(notice.kind)
+
+
+class NotifierOutlet:
+    """The ``Notifier`` the modules are handed: it passes each notice to what is connected to it, which tells nobody
+    until a module that stores notices connects. A module keeps the outlet when it is built, so the order in which the
+    modules are built does not decide which of them reach a user."""
+
+    def __init__(self, kinds: NoticeKinds) -> None:
+        self.target: Notifier = NoopNotifier(kinds)
+
+    def connect(self, notifier: Notifier) -> None:
+        self.target = notifier
+
+    def notify(self, notice: Notice) -> None:
+        self.target.notify(notice)

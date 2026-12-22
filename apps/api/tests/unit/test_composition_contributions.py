@@ -33,7 +33,11 @@ from app.kernel.infrastructure.db import API_ROLE, WORKER_ROLE, Database
 from app.kernel.infrastructure.observability import AnalyticsEvents
 from app.kernel.jobs import Job, JobRegistry
 from app.kernel.model_tools import ModelTool  # pack:assistant
-from app.kernel.notices import Notice, NoticeKind
+from app.kernel.notices import (
+    Notice,
+    NoticeKind,
+    NotifierOutlet,  # pack:notifications
+)
 from app.kernel.ports import Analytics
 from app.kernel.tenancy import TenantContext
 from app.kernel.wiring import Contribution, Subscription
@@ -326,6 +330,18 @@ def test_a_test_can_put_its_own_notifier_behind_the_port() -> None:
         container.close()
 
 
+# pack:notifications:start
+def test_what_the_modules_tell_reaches_the_store_wherever_in_the_build_they_are() -> None:
+    container = build_container(make_settings())
+    try:
+        notifier = container.kernel.notifier
+        assert isinstance(notifier, NotifierOutlet)
+        assert notifier.target is container.notifications.service
+    finally:
+        container.close()
+
+
+# pack:notifications:end
 def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_order() -> None:
     container = build_container(make_settings())
     try:

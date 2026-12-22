@@ -59,7 +59,7 @@ from app.kernel.infrastructure.sentry import (  # pack:sentry
 from app.kernel.infrastructure.store import PgKernelStore
 from app.kernel.jobs import TIME_BUDGET_SECONDS, Job, JobRegistry
 from app.kernel.model_tools import ModelTool, validate_model_tools  # pack:assistant
-from app.kernel.notices import NoopNotifier, NoticeKinds
+from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
@@ -298,6 +298,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     analytics: Analytics = pick(overrides, "analytics", lambda: _analytics(settings, analytics_events))
     built.analytics = analytics
     notice_kinds = NoticeKinds()
+    # Tells nobody until a module that stores notices connects to it.
+    notices = NotifierOutlet(notice_kinds)
     error_reporter: ErrorReporter = pick(overrides, "error_reporter", lambda: _error_reporter(settings))
     handlers = EventHandlers()
     jobs = JobRegistry()
@@ -316,8 +318,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         analytics_events=analytics_events,
         error_reporter=error_reporter,
         notice_kinds=notice_kinds,
-        # Tells nobody: a module that stores notices puts its own adapter here.
-        notifier=pick(overrides, "notifier", lambda: NoopNotifier(notice_kinds)),
+        notifier=pick(overrides, "notifier", lambda: notices),
         rate_limiter=rate_limiter,
         store=store,
         handlers=handlers,
@@ -347,9 +348,8 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # that a later failure closes it.
     identity = built.add(build_identity(settings, settings, kernel, overrides))
     # pack:notifications:start
-    # Before the modules that send notices, so that each takes this adapter and not the one that tells nobody.
     notifications = built.add(build_notifications(kernel, identity.auth))
-    kernel.notifier = pick(overrides, "notifier", lambda: notifications.service)
+    notices.connect(notifications.service)
     # pack:notifications:end
     billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))  # pack:stripe
     email = built.add(build_email(settings, overrides))  # pack:resend

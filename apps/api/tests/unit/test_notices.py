@@ -16,6 +16,7 @@ from app.kernel.notices import (
     Notice,
     NoticeKind,
     NoticeKinds,
+    NotifierOutlet,
 )
 
 KIND = NoticeKind("tests.happened", "Something happened")
@@ -71,8 +72,8 @@ def test_a_notice_without_a_title_is_refused(title: str) -> None:
     "link",
     [
         "/",
-        "/billing",
-        "/billing/",
+        "/dashboard",
+        "/dashboard/",
         "/projects?tab=all#top",
         "/projects/4f1c2a9e-0000-4000-8000-000000000000",
         "/search?q=a%2Fb&next=https://example.com",
@@ -87,9 +88,9 @@ def test_a_link_is_a_path_of_this_application(link: str) -> None:
     "link",
     [
         "",
-        "billing",
-        " /billing",
-        "https://evil.example/billing",
+        "dashboard",
+        " /dashboard",
+        "https://evil.example/dashboard",
         "//evil.example",
         "///evil.example",
         "/\\evil.example",
@@ -160,3 +161,28 @@ def test_the_port_that_stores_nothing_still_refuses_a_kind_nobody_declared() -> 
     notifier.notify(notice())
     with pytest.raises(ValueError, match=r"no module declared the notice kind 'tests\.nobody'"):
         notifier.notify(notice(kind="tests.nobody"))
+
+
+def test_a_module_that_took_the_outlet_reaches_what_is_connected_to_it_later() -> None:
+    """So that the order in which modules are built does not decide which of them tell a user anything."""
+
+    class Recording:
+        def __init__(self) -> None:
+            self.told: list[Notice] = []
+
+        def notify(self, notice: Notice) -> None:
+            self.told.append(notice)
+
+    outlet = NotifierOutlet(declared(KIND))
+    taken_by_a_module = outlet
+    taken_by_a_module.notify(notice())
+    stored = Recording()
+    outlet.connect(stored)
+    sent = notice()
+    taken_by_a_module.notify(sent)
+    assert stored.told == [sent]
+
+
+def test_an_outlet_with_nothing_connected_keeps_the_rules_of_the_port() -> None:
+    with pytest.raises(ValueError, match=r"no module declared the notice kind 'tests\.nobody'"):
+        NotifierOutlet(declared(KIND)).notify(notice(kind="tests.nobody"))
