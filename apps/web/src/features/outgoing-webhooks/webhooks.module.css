@@ -42,6 +42,10 @@
 .choices .choice input {
   flex: none;
   height: 1.5rem;
+  margin: 0;
+  /* The form's text inputs are taller than this box would be. */
+  min-height: 0;
+  padding: 0;
   width: 1.5rem;
 }
 
