@@ -21,6 +21,7 @@ import idna
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import InvalidRequestError
+from app.kernel.text import one_line, visible
 
 # Anyone signed in may search: a search reads nothing of a tenant, and its cost is bounded by limits.
 WEB_SEARCH_RUN = Permission("websearch:run", personal=True, org_roles=ALL_ROLES)
@@ -51,38 +52,10 @@ class Freshness(StrEnum):
     YEAR = "year"
 
 
-# -- What a reader cannot see --------------------------------------------------------------------------------------
-
-# The two joiners, which Persian and Indic words and emoji sequences need.
-_JOINERS = re.compile("[\u200c\u200d]+")
-
-
-def _is_invisible(c: str) -> bool:
-    """Whether ``c`` shows nothing, or changes how what is around it reads: a control, a surrogate or a format
-    character (the joiners apart), and the whole tag and supplementary variation selector blocks, which carry text a
-    person cannot see and a model reads."""
-    if "\U000e0000" <= c <= "\U000e01ef":
-        return True
-    return unicodedata.category(c) in ("Cc", "Cf", "Cs") and c not in "\u200c\u200d"
-
-
-def _visible(text: str) -> str:
-    """``text`` without what a reader cannot see. Whitespace stays, for the caller to collapse. A run of joiners is
-    one, and a joiner next to an ASCII character goes: no script needs it there, and it could carry a message."""
-    kept = "".join(c for c in text if c.isspace() or not _is_invisible(c))
-
-    def joiner(run: re.Match[str]) -> str:
-        before = kept[run.start() - 1] if run.start() else " "
-        after = kept[run.end()] if run.end() < len(kept) else " "
-        return "" if before.isascii() or after.isascii() else run[0][0]
-
-    return _JOINERS.sub(joiner, kept)
-
-
 def normalize_query(text: str) -> str:
-    """``text`` as it is searched: without control or invisible characters, composed (NFC), each run of whitespace
-    one space."""
-    return " ".join(unicodedata.normalize("NFC", _visible(text)).split())
+    """``text`` as it is searched: without the characters that hide or reorder text (``kernel.text.visible``),
+    composed (NFC), each run of whitespace one space."""
+    return " ".join(unicodedata.normalize("NFC", visible(text)).split())
 
 
 _DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -139,6 +112,9 @@ class WebSearch:
     freshness: Freshness | None = None
     include_domains: tuple[str, ...] = field(default=(), repr=False)
     exclude_domains: tuple[str, ...] = field(default=(), repr=False)
+    # Whether the mock may repeat the query in the pages it makes up. A caller whose results a model reads, and may
+    # open addresses of, says no: an address the model wrote would come back as one a result showed (AST-05).
+    echo_query: bool = True
 
     def __post_init__(self) -> None:
         query = normalize_query(self.query) if len(self.query) <= MAX_RAW_QUERY_LENGTH else ""
@@ -187,7 +163,7 @@ def web_url(value: object) -> str | None:
     url = value.strip()
     if not url or len(url) > MAX_URL_LENGTH:
         return None
-    if any(c.isspace() or c == "\\" or _is_invisible(c) for c in url):
+    if any(c.isspace() or c == "\\" for c in url) or visible(url) != url:
         return None
     try:
         parts = urlsplit(url)
@@ -256,10 +232,11 @@ _INLINE_TAG = re.compile(rf"</?(?:{_INLINE_ELEMENTS}){_TAG_END}", re.IGNORECASE)
 
 
 def plain_text(value: object, limit: int) -> str:
-    """``value`` as plain text of at most ``limit`` characters (ending in an ellipsis where it was cut).
+    """``value`` as plain text on one line, of at most ``limit`` characters (ending in an ellipsis where it was cut).
 
-    HTML tags, comments and scripts go, entities are read, and nothing invisible is left (``_visible``). What reads
-    like an entity after that stays as it is: the pages show text only.
+    HTML tags, comments and scripts go, entities are read, and then what hides or reorders text goes
+    (``kernel.text.one_line``), so that writing it as an entity does not keep it. What reads like an entity after that
+    stays as it is: the pages show text only.
     """
     if not isinstance(value, str):
         return ""
@@ -272,8 +249,7 @@ def plain_text(value: object, limit: int) -> str:
     # An entity with a number of thousands of digits, which Python refuses to read, stays as text.
     with contextlib.suppress(ValueError):
         text = html.unescape(text)
-    text = " ".join(_visible(text).split())
-    return text if len(text) <= limit else text[: limit - 1].rstrip() + "\u2026"
+    return one_line(text, limit)
 
 
 def parse_published(value: object) -> datetime | None:

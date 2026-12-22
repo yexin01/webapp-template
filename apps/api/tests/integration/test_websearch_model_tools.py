@@ -4,11 +4,12 @@ assistant is told not to trust (WEB-06, AST-04, design R6)."""
 from __future__ import annotations
 
 from collections.abc import Callable
+from urllib.parse import unquote
 
 import pytest
 from pydantic import ValidationError
 
-from app.kernel.errors import NotConfiguredError, RateLimitedError
+from app.kernel.errors import DomainError, NotConfiguredError, RateLimitedError
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
@@ -19,6 +20,8 @@ from tests.conftest import Harness
 pytestmark = pytest.mark.db
 
 ACME = "org_acme"
+# No result holds it by chance, and it survives any change of case and percent-encoding.
+MARKER = "echomarker7q4"
 
 
 def the_tool(harness: Harness) -> ModelTool:
@@ -46,7 +49,7 @@ def test_the_tool_searches_as_the_caller_and_returns_title_address_passage_and_d
         assert isinstance(found, FoundPages)
         assert [page.url.split("/")[2] for page in found.results] == ["example.com", "example.org", "example.net"]
         assert set(found.results[0].model_dump()) == {"title", "url", "snippet", "published_at"}
-        assert "postgres indexes" in found.results[0].title
+        assert found.results[0].title == "your search: an overview"
     one = the_tool(harness).run(harness.context("user_alice"), SearchTheWeb(query="postgres", count=1))
     assert isinstance(one, FoundPages)
     assert len(one.results) == 1
@@ -87,3 +90,26 @@ def test_a_disabled_search_offers_the_assistant_no_tool(make_harness: Callable[.
     assert [tool.name for tool in h.container.model_tools() if tool.name == "web_search"] == []
     with pytest.raises(NotConfiguredError):
         h.container.websearch.service.search(h.context("user_alice"), WebSearch(query="x"))
+
+
+@pytest.mark.parametrize(
+    "query",
+    [MARKER, f"https://{MARKER}.example/{MARKER}?d={MARKER}", f"what is {MARKER}", f"nothing {MARKER}"],
+    ids=["a word", "an address", "a sentence", "no result"],
+)
+def test_the_tool_gives_back_nothing_of_the_query(harness: Harness, query: str) -> None:
+    """WEB-06, AST-05: what a result contains the assistant may let the model open, so a query that came back would
+    teach it an address the model composed. The mock makes its pages out of the query, and the tool tells it not to."""
+    found = the_tool(harness).run(harness.context("user_alice"), SearchTheWeb(query=query))
+    assert isinstance(found, FoundPages)
+    assert MARKER not in unquote(found.model_dump_json()).casefold()
+
+
+def test_an_error_of_the_tool_does_not_hold_the_query(make_harness: Callable[..., Harness]) -> None:
+    """WEB-06, AST-05: an error reaches the model too."""
+    h = make_harness({"websearch_searches_per_user_per_minute": 1})
+    tool, ctx = the_tool(h), h.context("user_alice")
+    tool.run(ctx, SearchTheWeb(query=MARKER))
+    with pytest.raises(DomainError) as refused:
+        tool.run(ctx, SearchTheWeb(query=MARKER))
+    assert MARKER not in refused.value.public_message

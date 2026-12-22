@@ -232,8 +232,9 @@ class TestText:
         assert plain_text("a <strongly worded> note", 100) == "a <strongly worded> note"
 
     def test_control_and_reordering_characters_are_removed(self) -> None:
-        """WEB-04: what reorders or hides the text around it has no place in a result."""
-        assert plain_text("a\x00b\x1b[31mc\u202e\u2066d\u200fe&#8238;f", 100) == "ab[31mcdef"
+        """WEB-04: what reorders or hides the text around it has no place in a result. One directional mark stays:
+        right-to-left scripts need it (``kernel.text``)."""
+        assert plain_text("a\x00b\x1b[31mc\u202e\u2066d\u200fe&#8238;f", 100) == "ab[31mcd\u200fef"
         assert plain_text("x\ud800y", 100) == "xy"
 
     def test_whitespace_is_one_space(self) -> None:
@@ -432,7 +433,16 @@ class TestHostileText:
             "\u2064",
             "\ufeff",
             "\u00ad",
-            "\u180e",
+            "\u034f",  # the combining grapheme joiner, and the other characters Unicode says to show nothing for
+            "\u115f",
+            "\u1160",
+            "\u17b4",
+            "\u17b5",
+            "\u3164",
+            "\uffa0",
+            "\ufe0f",  # a variation selector that selects nothing
+            "\u180b",
+            "\U000e0fff",
             "\u202e",
             "\u2066",
             "\u206f",
@@ -460,9 +470,10 @@ class TestHostileText:
         assert plain_text(persian, 100) == persian
         assert plain_text(f"a {family} b", 100) == f"a {family} b"
 
-    def test_joiners_between_latin_letters_or_in_a_run_hide_nothing(self) -> None:
-        """T-28: a run of joiners, or joiners between ASCII letters, could carry a message."""
-        assert plain_text("a\u200cb\u200d\u200cc&zwj;&zwnj;d \u200d", 100) == "abcd"
+    def test_a_run_of_joiners_is_one_however_it_is_written(self) -> None:
+        """T-28: a run of joiners means nothing, and could carry a message. A single one stays, as the kernel's rule
+        for all text from outside has it."""
+        assert plain_text("a\u200c\u200d\u200c&zwj;&zwnj;b", 100) == "a\u200cb"
         assert plain_text("\u0645\u200c\u200d\u200c\u200d\u0645", 100) == "\u0645\u200c\u0645"
 
 

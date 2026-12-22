@@ -499,6 +499,12 @@ class TestMock:
         assert sum(r.published_at is not None for r in found) == 1
         assert found != MockSearch().search(WebSearch(query="otters"))
 
+    def test_it_does_not_repeat_the_query_when_the_caller_says_not_to(self) -> None:
+        """AST-05: for a caller whose results may teach a model an address."""
+        found = MockSearch().search(WebSearch(query="red.example/kites", echo_query=False))
+        assert len(found) == 3
+        assert not any("kites" in f"{r.title} {r.url} {r.snippet}" for r in found)
+
     @pytest.mark.parametrize("query", ["nothing", "Nothing to see", "there is nothing here"])
     def test_a_query_with_nothing_in_it_finds_nothing(self, query: str) -> None:
         """So that the empty state can be seen."""

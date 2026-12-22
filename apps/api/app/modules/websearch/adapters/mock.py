@@ -1,4 +1,5 @@
-"""The mock search: made-up pages about the query, the same every time, without a key or a call (WEB-01)."""
+"""The mock search: made-up pages about the query, the same every time, without a key or a call (WEB-01). A caller
+that may not get the query back (``WebSearch.echo_query``) gets the same pages about "your search"."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ class MockSearch:
     def search(self, search: WebSearch) -> tuple[SearchResult, ...]:
         if NOTHING in search.query.lower():
             return ()
-        topic = search.query[:_TOPIC_LENGTH]
+        topic = search.query[:_TOPIC_LENGTH] if search.echo_query else "your search"
         made = "The mock provider made this up."
         pages = (
             (
