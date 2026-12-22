@@ -59,6 +59,8 @@ _KEPT_ATTRIBUTES = names(
 )
 _DATA_SCRIPTS = frozenset({"application/json", "application/ld+json", "speculationrules"})
 SPACE = re.compile(r"[ \t\n\r\f\v]+")
+# The identifier React gives a part of a page that came late, sent hidden until its script moves it into place.
+_STREAMED = re.compile(r"S:[0-9a-f]{1,8}")
 
 
 class Node:
@@ -122,6 +124,7 @@ class Tree(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.root = Node("#root", {}, hidden=False)
         self.metadata: list[Node] = []  # meta, base, title and html, wherever they stand
+        self.streamed: list[Node] = []  # the blocks React sent late, in the order of the page
         self.has_script = False
         self.truncated = False
         self._stack = [self.root]
@@ -203,6 +206,9 @@ class Tree(HTMLParser):
             self._end({"p"}, _AROUND_PARAGRAPH)
         if tag in _IMPLIED_END:
             self._end(*_IMPLIED_END[tag])
+        streamed = tag == "div" and "hidden" in kept and _STREAMED.fullmatch(given.get("id") or "") is not None
+        if streamed:
+            del kept["hidden"]  # a browser shows it: only that is undone, not what else would hide it
         node = Node(tag, kept, _is_hidden(tag, kept) or tag in _UNREAD)
         says_about_the_page = tag in ("meta", "base", "title", "html")
         if says_about_the_page:
@@ -219,6 +225,8 @@ class Tree(HTMLParser):
                 self._beyond[tag] = self._beyond.get(tag, 0) + 1
             return
         self._add(node)
+        if streamed:
+            self.streamed.append(node)
         self._stack.append(node)
 
     def handle_endtag(self, tag: str) -> None:

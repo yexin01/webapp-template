@@ -9,7 +9,7 @@ from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
 from app.modules.projects.tools import ListProjects
 from tests.conftest import Harness
-from tests.model_tool_rules import assert_never_repeats_arguments
+from tests.model_tool_rules import assert_never_repeats_arguments, assert_result_is_kept_whole
 
 pytestmark = pytest.mark.db
 
@@ -58,3 +58,11 @@ def test_what_it_returns_repeats_no_argument(harness: Harness) -> None:
     """AST-05: what a result contains may be opened, so an argument never comes back."""
     create(harness, "user_alice", "first")
     assert_never_repeats_arguments(the_tool(harness), harness.context("user_alice"), {"limit": 1})
+
+
+def test_what_it_returns_is_never_more_than_the_assistant_keeps(harness: Harness) -> None:
+    """AST-04: as many projects as one answer lists, under the longest names."""
+    for number in range(50):
+        create(harness, "user_alice", f"{number:02d}" + '"' * 118)
+
+    assert_result_is_kept_whole(the_tool(harness), harness.context("user_alice"), {"limit": 50})

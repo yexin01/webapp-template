@@ -15,6 +15,7 @@ from app.modules.identity.domain import ExternalMembership
 from app.modules.rag.domain import KNOWLEDGE_READ
 from app.modules.rag.tools import MAX_RESULT_CHARACTERS, SearchKnowledge
 from tests.conftest import Harness
+from tests.model_tool_rules import assert_result_is_kept_whole
 from tests.rag_helpers import add_text, added
 
 pytestmark = pytest.mark.db
@@ -69,6 +70,7 @@ def test_its_answer_is_bounded_with_everything_around_the_passages(harness: Harn
     written = result.model_dump_json()  # as the assistant passes it on, which cuts a result at 20,000
     assert 12_000 < len(written) <= MAX_RESULT_CHARACTERS == 18_000
     assert json.loads(written)["documents_waiting_for_reindex"] == 0
+    assert_result_is_kept_whole(the_tool(harness), harness.context("user_alice"), {"query": "warranty", "limit": 10})
 
 
 @pytest.mark.parametrize(

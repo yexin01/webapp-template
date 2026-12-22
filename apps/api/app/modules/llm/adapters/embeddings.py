@@ -8,7 +8,8 @@ chat adapter with one more method, so that the key's header, the address and wha
 - **Retries** (LLM-03): at most two, within ``LLM_ANSWER_TIMEOUT_SECONDS``, each attempt waiting at most
   ``LLM_TIMEOUT_SECONDS``. Unlike a chat call, an embedding computed twice changes nothing, so a request that timed
   out or lost its connection after it left is sent again too. Never after a refusal.
-- **A size the model refuses to be asked for** is left out from then on, as for the parts of a chat request.
+- **A size the model refuses to be asked for** is left out from then on, as for the parts of a chat request, and so
+  is Gemini's ``autoTruncate`` where the API says it does not take the field.
 
 From the providers' documentation (read 2026-12-22; not exercised against any account or server here):
 
@@ -39,7 +40,7 @@ import httpx
 
 from app.kernel.errors import DependencyUnavailableError, DomainError, ProviderRejectedError
 from app.modules.llm.adapters.check import MAX_RETRIES
-from app.modules.llm.adapters.errors import ProviderError, Verdict, exception_for, may_have_run
+from app.modules.llm.adapters.errors import ProviderError, Verdict, exception_for, may_have_run, says_not_taken
 from app.modules.llm.adapters.gemini import GeminiProvider
 from app.modules.llm.adapters.http import (
     MAX_ANSWER_BYTES,
@@ -112,9 +113,9 @@ class HttpEmbeddings(HttpChatModel):
                     return Embeddings(vectors, usage, self.provider, self.model)
                 error = error_of_response(response, deadline)
                 verdict = self._verdict(error)
-                if "dimensions" in call.carries and _refuses_the_size(status, error, verdict):
-                    without |= {"dimensions"}
-                    extra = {"provider": self.name, "model": self.model, "parameter": "dimensions"}
+                if (field := _refused_field(status, error, verdict, call.carries)) is not None:
+                    without |= {field}
+                    extra = {"provider": self.name, "model": self.model, "parameter": field}
                     logger.warning("llm_parameter_dropped", extra=extra)
                     continue
                 if verdict in (Verdict.BUSY, Verdict.OVERLOADED):
@@ -205,21 +206,23 @@ class GeminiEmbeddings(HttpEmbeddings, GeminiProvider):
 
     def _embed_call(self, texts: Sequence[str], purpose: EmbeddingPurpose, *, without: frozenset[str]) -> Call:
         document = purpose is EmbeddingPurpose.DOCUMENT
-        # Asks for a text that is too long to be refused and not cut. The reference lists the field, Google's SDK says
-        # this API does not take it, and no call was made to settle it: the guide says to keep a text short.
-        config: dict[str, Any] = {"autoTruncate": False}
+        config: dict[str, Any] = {}
         if "dimensions" not in without:
-            config = {"outputDimensionality": EMBEDDING_DIMENSIONS, **config}
+            config["outputDimensionality"] = EMBEDDING_DIMENSIONS
+        # Asks for a text that is too long to be refused and not cut. The reference lists the field, Google's SDK says
+        # this API does not take it, and no call was made to settle it: refused, it is left out from then on.
+        if "autoTruncate" not in without:
+            config["autoTruncate"] = False
         if "gemini-embedding-2" in self.model:  # no task type: the task is part of the text
             word = "title: none | text: " if document else "task: search result | query: "
             texts = [word + text for text in texts]
         else:
             config["taskType"] = "RETRIEVAL_DOCUMENT" if document else "RETRIEVAL_QUERY"
+        configured = {"embedContentConfig": config} if config else {}
         requests = [
-            {"model": f"models/{self.model}", "content": {"parts": [{"text": text}]}, "embedContentConfig": config}
-            for text in texts
+            {"model": f"models/{self.model}", "content": {"parts": [{"text": text}]}, **configured} for text in texts
         ]
-        carries = frozenset() if "dimensions" in without else frozenset({"dimensions"})
+        carries = frozenset({"dimensions", "autoTruncate"}) - without
         return Call(f"/v1beta/models/{self.model}:batchEmbedContents", {"requests": requests}, carries)
 
     def _vectors(self, data: Mapping[str, Any], count: int) -> tuple[tuple[float, ...], ...]:
@@ -241,10 +244,17 @@ def _ending(failure: DomainError) -> DomainError:
     return failure if isinstance(failure, UnansweredError) else UnansweredError(_UNAVAILABLE)
 
 
-def _refuses_the_size(status: int, error: ProviderError, verdict: Verdict) -> bool:
-    return (
-        status in (400, 422) and verdict is Verdict.REJECTED and "dimension" in f"{error.param} {error.message}".lower()
-    )
+def _refused_field(status: int, error: ProviderError, verdict: Verdict, carried: frozenset[str]) -> str | None:
+    """Which field of an embedding request the provider does not take, if the request carried it."""
+    if status not in (400, 422) or verdict is not Verdict.REJECTED:
+        return None
+    said = f"{error.param} {error.message}".lower()
+    if "dimensions" in carried and "dimension" in said:
+        return "dimensions"
+    # Only in words that say it is not taken: a refusal of a text that is too long may speak of it, and it stays then.
+    if "autoTruncate" in carried and ("autotruncate" in said or "auto_truncate" in said) and says_not_taken(said):
+        return "autoTruncate"
+    return None
 
 
 def _json_of(body: bytes) -> dict[str, Any]:

@@ -196,6 +196,18 @@ def test_the_model_is_told_who_it_is_the_date_that_tools_only_read_and_that_resu
     assert prompt.endswith("Answer in French.")
 
 
+def test_the_model_is_told_what_the_chat_shows_and_when_it_does_not_know() -> None:
+    """A heading or a table would show as its marks; and a model that says "I do not know" of the world is no use."""
+    prompt = system_prompt(date(2026, 12, 22), BOUNDARY, None)
+    for said in (
+        "The chat shows paragraphs, lists, code, bold and links: write no headings, tables, images or italics",
+        "A general question may be answered from what you know.",
+        "For anything about this user, their data or their files, and for anything a tool was asked for, rely only",
+        "say that you do not know",
+    ):
+        assert said in prompt
+
+
 @pytest.mark.parametrize("instructions", [None, "", "   "])
 def test_no_instructions_of_the_operator_add_nothing(instructions: str | None) -> None:
     assert system_prompt(date(2026, 12, 22), BOUNDARY, instructions) == system_prompt(

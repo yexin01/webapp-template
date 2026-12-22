@@ -328,6 +328,48 @@ class TestRefusals:
         assert ["dimensions" in body for body in stub.bodies] == [True, False, True]
 
 
+def unknown_auto_truncate() -> str:
+    return "Invalid JSON payload received. Unknown name \"autoTruncate\" at 'requests[0].embed_content_config'."
+
+
+@pytest.mark.parametrize(
+    "said",
+    [unknown_auto_truncate(), "auto_truncate parameter is not supported in Gemini API."],
+    ids=["an unknown field", "as Google's SDK says it"],
+)
+def test_the_field_that_asks_gemini_not_to_cut_is_left_out_where_the_api_does_not_take_it(
+    said: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Every embedding would fail otherwise."""
+
+    def respond(sent: Recorded) -> Reply:
+        if "autoTruncate" in sent.json()["requests"][0].get("embedContentConfig", {}):
+            return Reply(status=400, body={"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": said}})
+        return Reply(body=gemini_answer((1.0,)))
+
+    with provider_stub(respond) as stub, caplog.at_level(logging.WARNING, logger="app.modules.llm"):
+        model = built(GeminiEmbeddings, stub.url, model="gemini-embedding-2")
+        assert model.embed(["a"], DOCUMENT).vectors == ((1.0,),)
+        model.embed(["b"], DOCUMENT)
+    asked = ["autoTruncate" in body["requests"][0]["embedContentConfig"] for body in stub.bodies]
+    assert asked == [True, False, False]
+    assert stub.bodies[1]["requests"][0]["embedContentConfig"] == {"outputDimensionality": EMBEDDING_DIMENSIONS}
+    [record] = [r for r in caplog.records if r.getMessage() == "llm_parameter_dropped"]
+    assert record.__dict__["parameter"] == "autoTruncate"
+
+
+def test_a_refusal_that_only_speaks_of_cutting_leaves_the_field_in() -> None:
+    """A text too long is what the field is for: asking again without it would cut the text, and from then on."""
+    said = "The input is longer than the model reads, and autoTruncate is false."
+    refused = Reply(status=400, body={"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": said}})
+    with provider_stub(refused, Reply(body=gemini_answer((1.0,)))) as stub:
+        model = built(GeminiEmbeddings, stub.url)
+        with pytest.raises(ProviderRejectedError):
+            model.embed(["a"], DOCUMENT)
+        model.embed(["b"], DOCUMENT)
+    assert ["autoTruncate" in body["requests"][0]["embedContentConfig"] for body in stub.bodies] == [True, True]
+
+
 # How many texts each provider takes in one request, and how many characters.
 _PROVIDERS_LIMITS = {
     OpenAIEmbeddings: (256, 150_000),
