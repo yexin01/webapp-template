@@ -317,11 +317,12 @@ def _plain(value: float) -> str:
 
 
 def _shown(value: str, shows: _Format | None, date1904: bool) -> str:
-    """A number as its sheet shows it, as far as that says what it is: a decimal as it was typed rather than as binary
-    writes it, a date, a time, a percentage. What is no number, and a number the format cannot show, stays."""
+    """A number as its sheet shows it, as far as that says what it is: a decimal to the 15 digits Excel keeps rather
+    than as binary writes it, a date, a time, a percentage. What is no number, and a number the format cannot show,
+    stays."""
     if _NUMBER.fullmatch(value) is None:
         return value
-    number = float(value)
+    number = float(f"{float(value):.15g}")  # what a formula leaves past them is noise: 1072.1100000000001 is 1072.11
     if not math.isfinite(number):
         return value
     if shows is not None:
@@ -337,8 +338,8 @@ def _moment(number: float, shows: _Format, date1904: bool) -> str | None:
     """The date or time that ``number`` counts in days, or None when it is none."""
     if not 0 <= number < 3_000_000:  # past the year 9999, in either calendar
         return None
-    days, seconds = divmod(round(number * 86_400), 86_400)
-    hours, rest = divmod(seconds, 3_600)
+    days, rest = divmod(round(number * 86_400_000), 86_400_000)  # to the millisecond: 23:59:59.999 is this day's
+    hours, rest = divmod(rest // 1_000, 3_600)
     minutes, seconds = divmod(rest, 60)
     if shows.kind == "elapsed":
         hours += days * 24
