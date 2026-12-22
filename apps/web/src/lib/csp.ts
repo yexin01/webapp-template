@@ -51,6 +51,8 @@ export type CspInput = {
   clerkPublishableKey: string;
   posthogHost?: string | undefined; // pack:posthog
   sentryDsn?: string | undefined; // pack:sentry
+  /** The file store's origin, validated by env.server.ts: where the browser sends a file's bytes. */
+  filesOrigin?: string | undefined; // pack:files
   isDev: boolean;
 };
 
@@ -142,6 +144,7 @@ export function buildContentSecurityPolicy(input: CspInput): string {
       `${CLERK_PROTECT}:*`,
       ...posthog.connect, // pack:posthog
       sentry, // pack:sentry
+      input.filesOrigin ?? null, // pack:files
       input.isDev && "ws:",
     ),
     "img-src": list("'self'", "data:", "https://img.clerk.com"),

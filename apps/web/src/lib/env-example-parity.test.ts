@@ -143,6 +143,7 @@ const BASE: Record<string, string> = {
   CLERK_SECRET_KEY: `sk_test_${"a".repeat(24)}`,
   NEXT_PUBLIC_POSTHOG_KEY: `phc_${"a".repeat(24)}`, // pack:posthog
   NEXT_PUBLIC_SENTRY_DSN: "https://publickey@o1.ingest.sentry.io/2", // pack:sentry
+  NEXT_PUBLIC_FILES_ORIGIN: "https://bucket.example.com", // pack:files
 };
 /** For each variable the web app loads from the root .env: an environment with only that variable changed. */
 const CHANGED: Record<string, Record<string, string>> = {
@@ -157,6 +158,7 @@ const CHANGED: Record<string, Record<string, string>> = {
   CLERK_SECRET_KEY: { CLERK_SECRET_KEY: `sk_test_${"b".repeat(24)}` },
   CLERK_JWT_KEY: { CLERK_JWT_KEY: publicKey },
   STRIPE_CUSTOM_DOMAIN: { STRIPE_CUSTOM_DOMAIN: "payments.example.com" }, // pack:stripe
+  FILES_MODE: { FILES_MODE: "sandbox" }, // pack:files
 };
 
 /** next.config.ts under a clean environment: what `next build` fixes into the bundle, the rewrite and the CSP. */

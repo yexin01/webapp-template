@@ -82,6 +82,7 @@ function nextConfig(phase: string): NextConfig {
     clerkPublishableKey: env.clerkPublishableKey,
     posthogHost: env.analytics.enabled ? env.analytics.host : undefined, // pack:posthog
     sentryDsn: env.errorReporting.enabled ? env.errorReporting.dsn : undefined, // pack:sentry
+    filesOrigin: env.filesOrigin ?? undefined, // pack:files
     isDev,
   });
 

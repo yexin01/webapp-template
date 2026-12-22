@@ -36,6 +36,7 @@ export const SERVER_VARIABLES = [
   "CLERK_SECRET_KEY",
   "CLERK_JWT_KEY",
   "STRIPE_CUSTOM_DOMAIN", // pack:stripe
+  "FILES_MODE", // pack:files
 ] as const;
 
 export function isWebVariable(name: string): boolean {
@@ -73,6 +74,10 @@ export type ServerEnv = Readonly<{
   /** The Stripe custom domain of Checkout and the Customer Portal, if the account has one. */
   stripeCustomDomain: string | null;
   // pack:stripe:end
+  // pack:files:start
+  /** The origin of the file store the browser uploads to; null unless FILES_MODE names a store of its own. */
+  filesOrigin: string | null;
+  // pack:files:end
   /**
    * Whether `next dev` serves Next.js's own MCP endpoint, /_next/mcp (NEXT_DEV_MCP_ENABLED). It asks for no
    * credentials and `next dev` listens on every interface, so it is off unless turned on; `next build` and
@@ -347,6 +352,38 @@ function clerkProblems(source: (name: string) => string | undefined, appEnv: App
   return problems;
 }
 
+// pack:files:start
+/**
+ * The store's origin, which joins connect-src so that the browser can send a file's bytes to the signed address
+ * (FILE-02). Needed in sandbox and live only: in mock the address is on the app's own origin, and disabled has none.
+ * Plain http is accepted for a store on this machine only. It is an origin and nothing more, so no wildcard and no
+ * path can widen the policy. Messages name the variable and never its value.
+ */
+function filesOriginSettings(
+  source: (name: string) => string | undefined,
+  problems: string[],
+): string | null {
+  const mode = source("FILES_MODE");
+  if (mode !== "sandbox" && mode !== "live") return null;
+  const raw = source("NEXT_PUBLIC_FILES_ORIGIN");
+  if (raw === undefined) {
+    problems.push("NEXT_PUBLIC_FILES_ORIGIN is required when FILES_MODE is sandbox or live");
+    return null;
+  }
+  const origin = browserOrigin(raw);
+  if (origin === null) {
+    problems.push(
+      "NEXT_PUBLIC_FILES_ORIGIN must be an origin (scheme, host, optional port; no path or credentials)",
+    );
+  } else if (origin.startsWith("http:") && !isLoopbackOrigin(origin)) {
+    problems.push(
+      "NEXT_PUBLIC_FILES_ORIGIN must use https (http is accepted for a store on this machine only)",
+    );
+  }
+  return origin;
+}
+// pack:files:end
+
 // pack:posthog:start
 /**
  * PostHog's project token (phc_...) is public and ships in every browser bundle, whatever
@@ -411,6 +448,8 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
   }
   // pack:stripe:end
 
+  const filesOrigin = filesOriginSettings(source, problems); // pack:files
+
   const rawDevMcp = source("NEXT_DEV_MCP_ENABLED") ?? "false";
   if (rawDevMcp !== "true" && rawDevMcp !== "false")
     problems.push("NEXT_DEV_MCP_ENABLED must be true or false");
@@ -456,6 +495,7 @@ export function loadServerEnv(env: Source, options: LoadOptions): ServerEnv {
     clerkAuthorizedParties: Object.freeze(origins.parties),
     clerkJwtKey: clerkJwtKey(source),
     stripeCustomDomain, // pack:stripe
+    filesOrigin, // pack:files
     devMcpServer: rawDevMcp === "true",
     analytics: Object.freeze({ mode: analyticsMode, enabled: analyticsEnabled, host: posthogHost }), // pack:posthog
     // pack:sentry:start
