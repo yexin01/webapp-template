@@ -19,7 +19,7 @@ from app.modules.websearch.service import WebSearchService
 from app.modules.websearch.settings import SearchProviderName, WebSearchSettings
 from app.modules.websearch.tools import build_model_tools  # pack:assistant
 
-_ADAPTERS = {
+_ADAPTERS: Mapping[SearchProviderName, Callable[..., SearchEngine]] = {
     SearchProviderName.TAVILY: TavilySearch,
     SearchProviderName.BRAVE: BraveSearch,
     SearchProviderName.EXA: ExaSearch,
