@@ -1,0 +1,139 @@
+# ADR-0009 — Toolkit Features: Common Features, Ready Made, as Packs
+
+- **Status:** The features are the owner's (2026-12-22). How each is built was handed over, so the choices below are **adopted by delegation** and `OPEN` until the owner confirms them (AGENTS.md rule 3; DEC-017 in the specification's register). [Open for the owner](#open-for-the-owner) lists what to confirm and the questions the work raised.
+- **Date:** 2026-12-22
+- **Decided by:** The owner asked for the features and named most of them. Agents chose the details under the owner's delegation: for each, the most conservative option that still gives a feature that works on the first run.
+- **Relates to:**
+  - specification §2, DEC-017 (§3), §10.1 and §10.3 to §10.7 (the requirements LLM-11 to LLM-17, WEB, SCR, FILE, RAG and AST), SEC-01, the threats T-28 to T-33 (§13.2), §15.3, §16.4, REPO-14, D-004 (§18) and §21;
+  - the design, [`00-brainstorming/2026-12-22-toolkit-features-design.md`](../00-brainstorming/2026-12-22-toolkit-features-design.md), and its plan, [`01-plans/2026-12-22-toolkit-features.md`](../01-plans/2026-12-22-toolkit-features.md);
+  - [ADR-0007](0007-composable-integrations.md), whose packs these features are.
+- **Amends:**
+  - ADR-0007, C2 item 1 ("the developer picks jobs, never providers"): for language models, web search, page reading and file storage, a setting picks one of the providers the pack ships. Its C7 and C8: the supported selections grow with the packs, and a pack may require others ([F2](#f2--packs-that-need-others-and-packshow)).
+  - The specification's SEC-01 (one exception, [F9](#f9--reading-pages-and-requests-to-addresses-people-give)), LLM-01 (generation has its requirements now) and D-004 (the database image, [F5](#f5--the-database-image)).
+
+## Context
+
+On 2026-12-22 the owner wrote (quoted as written):
+
+> "in the toolkits we should also develop pre made common features needed. so i want you to be the orchestrator and develop in parallel work […] for each useful function/features."
+
+> "this is a toolkit, so for any external coding agent, they can ask use as reference this public repo, and build me name of feature wanted. and modular."
+
+> "so i thought of online search, website scraping, RAG, basic AI agent model agnostic (anthropic, openai, gemini, minstral etc), document/file upload and ingestions, or anything else needed."
+
+Until then the packs were integrations: a provider, wired. A developer who wanted a feature built on one had to write it. The `llm` pack could only check a connection, no code read an address a user gave (SEC-01), and no file could be uploaded.
+
+Rules for reading this record:
+
+- **Labels.** F1 to F12 name the choices; the items under each are numbered, so that each can be confirmed or reversed alone, as in "F7, item 3". The labels are not requirement IDs.
+- **Evidence.** All evidence is `mocked` or `local`. No provider was called, and nothing was pushed or deployed. What was taken from a provider's documentation and never observed is listed in [`docs/limitations.md`](../../docs/limitations.md). A confirmation records a decision, not a verification.
+- **What did not change.** The behavior of every earlier integration, the tenancy and authorization rules, and the owner's decisions of §3.
+
+## F1 — The features, their packs and their names
+
+1. Six packs: `llm` (extended), `websearch`, `scrape`, `files`, `rag` and `assistant`. Each is one feature with an API module, a page, tests, settings and one documentation page. An app without a pack has no trace of it (REPO-14).
+2. Aliases are the words people use: `search` and `web-search`; `scraping` and `web-scraping`; `uploads` and `documents`; `knowledge` and `knowledge-base`; `ai-agent` and `chat`.
+3. The agent inside the app is called the *assistant*, in names and in text. `agents` stays the alias of `mcp`, which lets agents outside the app read it, and the footprint check keeps the two apart.
+4. Every feature works on the first run without an account: `mock` is its default mode, and the mock's answers are deterministic and useful enough to build a page against.
+5. `rag` and `assistant` have no mode of their own. They work when the models of the `llm` pack do, and say what to set when those are off.
+
+## F2 — Packs that need others, and `pack:show`
+
+1. A pack names the packs it cannot do without (`requires`): `assistant` needs `llm`; `rag` needs `llm` and `files`. `--with rag` keeps all three and says so.
+2. The preset `no-<name>` leaves out the pack and whatever requires it. A state that `requires` makes impossible is not a missing test.
+3. Code of a pack may name what the packs it requires brought. Nothing else in the footprint check is relaxed.
+4. `pnpm --silent pack:show <name> [--json]` prints all that a pack is: its files, its regions of shared files with their text, its settings, dependencies and JSON entries. An agent that adds a feature to an app made from the template earlier copies from that, so adding a pack back stays a guided copy (ADR-0007, C3 item 4) but nothing has to be searched for.
+
+## F3 — Written for agents that have never seen the repository
+
+1. `docs/features/README.md` is the entry: one row per feature, and the three ways to take one (a new app, an app made from the template, any other codebase). `docs/features/<pack>.md` has the same headings for every feature, "Take it elsewhere" and "Edge cases handled" among them.
+2. The root `llms.txt` points an agent that opens the repository to that entry. It belongs to the template and does not go into an app.
+3. The index of features is part of every app, with one row per pack kept.
+
+## F4 — Providers: plain HTTP behind ports, and no agent framework
+
+1. Every provider is called over `httpx`, without its SDK: one adapter each behind a port of ours. An SDK per provider would add five dependency trees to each app, retries and timeouts of its own, and types that cross the boundary ARCH-04 draws.
+2. No framework for agents, retrieval or model routing. The loop, the ranking and the translation between providers are small, and in this repository they are where the security rules live (F11). A developer reads one file instead of a framework's internals.
+3. The features are in the API, in Python, and not in the web server: secrets, tenancy, limits and the database are there (FE-02).
+4. Two dependencies are new: `pypdf`, to read PDF files, and the PostgreSQL extension `vector`.
+
+## F5 — The database image
+
+1. The local and CI database is `pgvector/pgvector:0.8.7-pg17` for every app, whatever its packs: the same PostgreSQL 17 with one more extension available. A choice of image per selection would have to edit the Compose file, CI and the volume when a pack is removed or added. Only the migration of `rag` creates the extension. Supabase has it too.
+2. The local volume has a new name (`pgdata-glibc`), because the earlier image sorted text by another C library and an index built by one is not valid for the other. The earlier volume is neither used nor deleted: `pnpm db:up && pnpm db:migrate` gives an empty, migrated database.
+
+## F6 — Slow calls, limits and budgets
+
+1. A route that calls a slow provider runs it on threads of its own, a small number per feature, and answers `429` when they are taken. It holds no request thread and no request-scoped transaction, so a slow provider cannot stop the rest of the API.
+2. The order is the same everywhere: permission, input limits, a place, the user's rate limit, the day's shared budget, the provider.
+3. The defaults are in §15.3 of the specification. They are guesses that keep a mistake cheap, not measurements.
+4. Per-day limits use the shared rate limiter of the database; tokens have tables of their own, because they are also shown to the user.
+
+## F7 — Language models
+
+1. Text comes from Anthropic (Messages), OpenAI (Responses), Gemini (`generateContent`), Mistral (chat completions), or any server with OpenAI's chat-completions format, chosen by `LLM_PROVIDER`; `LLM_BASE_URL` points to a gateway or a local model. The default provider stays Anthropic. An app uses one provider at a time; the end user does not choose the model.
+2. Embeddings have settings of their own, because Anthropic offers none. Left alone, they follow `LLM_PROVIDER` where it has them, and are off where it has not.
+3. Every vector has 1,024 numbers and length 1. The three hosted providers with embeddings can produce that size; a shorter vector from another model is filled with zeros, which changes no similarity, and a longer one is refused.
+4. What a provider returned with an answer (thinking and its signature) is kept with the message and goes back unchanged to that provider and model only.
+5. Structured output is validated on our side, whatever the provider promises, with one repair round.
+6. Tokens are counted per day, user, organization, feature and model, for 400 days, without any text; users see their own use. A call is recorded after it ends, in a transaction of its own: a crash in between loses that one count, which is accepted.
+7. A budget is read before a call and not reserved, so calls under way may pass it by their own size. A reservation would refuse calls that would have fitted.
+
+## F8 — Web search
+
+1. Tavily is the default; Brave and Exa are the alternatives. All three have a search API meant for programs.
+2. A search is a `POST`. Queries say much about a person, and an address with the query in it reaches access logs.
+3. A search the provider refused counts against the limits: the request was made, and whether the provider bills it is not for the API to guess.
+4. A filter one provider lacks is applied to its results afterwards, so an answer may hold fewer results than asked.
+
+## F9 — Reading pages, and requests to addresses people give
+
+1. `PublicHttp`, in the kernel of every app, is the only client that is given an address from a user, a model or a document. It resolves the name itself, refuses the host when *any* of its addresses is not public, and connects to an address it checked, which leaves no second lookup to deceive. It is in the core rather than in `scrape`, so that a feature an adopter writes has a safe way to do this too.
+2. `robots.txt` is obeyed, with a parser of our own for RFC 9309: the standard library's, in Python 3.12, does not know `*`, `$` and the longest match. When a site's server fails to answer for its rules, the page is not read.
+3. HTML becomes Markdown with the standard library's parser, over a bounded tree. Pages that only a browser can render need Firecrawl, and the answer says so instead of returning an empty text.
+4. An address goes to Firecrawl only after the same checks.
+5. The host of a page read is logged as a hash.
+
+## F10 — Files
+
+1. A file goes from the browser straight to the store. The platform limits a request body to 4.5 MB, and a file that passes through the API would hold its memory and a thread.
+2. Any S3-compatible store works, with Signature Version 4 from the standard library. In `mock` the store is a local folder behind a signed route that exists in no other mode.
+3. The signed address writes to a staging key. Completing the upload checks the object and copies exactly that one, by its ETag, to its final key. A link that is still valid can then change nothing that was checked.
+4. Text is extracted after the response, by an outbox handler, in a child process that is killed when it takes too long. Where the platform starts no child process, it runs in the handler, and a warning says so.
+5. A trigger queues the deletion of an object in the transaction that deletes its row, whatever deletes it. A foreign key alone would leave the object behind.
+6. Files are given back only as downloads. Showing them in the page would run what is in them in the app's origin.
+7. Files are not scanned for malware ([question 4](#open-for-the-owner)).
+
+## F11 — The assistant
+
+1. Tools only read. A tool runs the use case of the module's own route with the user's own rights, so the assistant can never see more than its user.
+2. What a tool returns is wrapped as data, with a boundary drawn at random for each run. This lowers the risk of prompt injection and does not remove it; the rules in items 1 and 3 hold whatever the model does.
+3. A tool that opens an address opens only one the user wrote or an earlier result contained. Otherwise a page could ask the model to send data away in an address it composes.
+4. A conversation is visible only to the user who started it, in an organization too, and to no administrator.
+5. The client chooses the ID of a message, so a request sent twice starts one run. One run at a time per conversation; a run whose server died is shown as interrupted after its time and a minute.
+6. The answer streams as server-sent events, from a thread of the run's own, with a comment every 15 seconds to keep the connection open. The events are declared in the OpenAPI document, so the web client is typed.
+7. An answer is rendered with a small Markdown subset of our own: no HTML, no images, no new dependency.
+8. A last step without tools makes a run end in an answer rather than in an error.
+
+## F12 — The knowledge base
+
+1. pgvector in the application's own database, and no vector service: row-level security holds for passages as it does for projects, a deletion is a deletion, and an app has nothing more to run.
+2. A person adds each document. Uploading a file does not add it, so nobody makes a private file searchable for an organization by accident.
+3. Search joins vectors (HNSW, inner product, with iterative scans so that the owner's filter cannot empty a result) and full text by reciprocal rank (k = 60). Full text uses the configuration `simple`, because the language of a document is not known.
+4. Every vector is labelled with its model. After a change of model, old documents are left out of the search, counted in the answer, and embedded again by a job.
+5. An answer comes only from the passages found and cites them. When nothing is near enough, it says so without asking a model.
+
+## What was not built, on purpose
+
+Tools of the assistant that change something; a choice of model for the end user; images, audio and video; reading text out of scanned pages; crawls on a schedule; a browser of our own; sharing a conversation; permissions per file or per document; a queue beside the outbox.
+
+## Open for the owner
+
+1. **Confirm or reverse the choices adopted by delegation**, item by item: F1 to F12. Until confirmed, each stays `OPEN` and stands as built.
+2. **Answer the questions of [DEC-017](../engineering-implementation-plan.md#33-decision-entries).** What stands meanwhile follows each.
+   1. **Providers.** Are the defaults right (Anthropic, Tavily, the API's own fetcher)? They stand.
+   2. **Budgets.** Are the daily budgets of §15.3 right? They stand; each is a setting.
+   3. **Tools that change something.** May the assistant get them, each confirmed by the person before it runs? Every tool only reads.
+   4. **Malware.** Should a file be scanned before it can be downloaded again? It is not.
+   5. **Sandbox keys.** For which providers first (DEC-006)? None was called.
+3. **CI's `compose` job.** Each pack adds one selection to its matrix, a full set of gates on its own copy. ADR-0007's question 2.5 (required, on a schedule, or as it is) covers these too.
