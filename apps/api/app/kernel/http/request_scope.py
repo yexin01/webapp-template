@@ -337,7 +337,8 @@ class AfterResponseDispatch:
             await self._dispatch(list(recorded))
 
     async def _dispatch(self, recorded: list[RecordedEvent]) -> None:
-        own, own_slow = [], []
+        own: list[UUID] = []
+        own_slow: list[UUID] = []
         for event in recorded:
             (own_slow if self._dispatcher.is_slow(event.event_type) else own).append(event.id)
         work = _Pass(
