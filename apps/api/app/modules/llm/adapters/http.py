@@ -19,30 +19,33 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import time
 import weakref
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from enum import Enum, auto
 from typing import Any
 
 import httpx
 
-from app.kernel.errors import (
-    BudgetExceededError,
-    DependencyUnavailableError,
-    DomainError,
-    ProviderRejectedError,
-)
+from app.kernel.errors import DependencyUnavailableError, DomainError
 from app.modules.llm.adapters.check import MAX_RETRIES, HttpModelCheck, equal_jitter, request_id_of
+from app.modules.llm.adapters.errors import (
+    OF_THE_REQUEST,
+    UNAVAILABLE_WORDS,
+    ProviderError,
+    ReportedError,
+    Verdict,
+    exception_for,
+    provider_error,
+    refused_part,
+    verdict_of,
+)
 from app.modules.llm.adapters.translate import as_dict, cleaned
 from app.modules.llm.domain import (
     ChatEvent,
     ChatRequest,
     ChatResult,
     Completed,
-    ContextTooLongError,
     Message,
     ProviderContent,
     Role,
@@ -59,107 +62,6 @@ logger = logging.getLogger(__name__)
 MAX_ANSWER_BYTES = 16 * 1024 * 1024
 MAX_EVENT_BYTES = 4 * 1024 * 1024
 _MAX_ERROR_BYTES = 64 * 1024  # what of a refusal is read
-_QUOTA_RETRY_SECONDS = 3_600  # when to try again after a used-up quota: nothing says when it returns
-_IDENTIFIER = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
-
-_BUSY = "The language model is busy. Try again shortly."
-_UNAVAILABLE = "The language model is temporarily unavailable. Try again."
-_REJECTED = "The language model refused the request. An operator has to check how it is set up."
-
-_QUOTA_CODES = frozenset(
-    {
-        "insufficient_quota",
-        "credit_balance_exhausted",
-        "organization_spend_limit_exceeded",
-        "project_spend_limit_exceeded",
-        "api_key_spend_limit_exceeded",
-        "organization_usage_limit_exceeded",
-    }
-)
-_TOO_LONG_CODES = frozenset({"context_length_exceeded", "3059"})  # OpenAI's, and Mistral's
-_TOO_LONG_WORDS = (
-    "prompt is too long",
-    "prompt too long",
-    "maximum context length",
-    "context window",
-    "exceed context limit",
-    "input token count",
-    "exceeds the maximum number of tokens",
-)
-_FILTER_CODES = frozenset({"content_filter", "content_policy_violation"})
-_FILTER_WORDS = ("content filtering policy", "content management policy", "safety system", "usage policy")
-_BUSY_KINDS = frozenset({"rate_limit_error", "rate_limit_exceeded", "rate_limited", "RESOURCE_EXHAUSTED"})
-_OVERLOADED_KINDS = frozenset({"overloaded_error", "service_unavailable_error", "server_is_overloaded", "UNAVAILABLE"})
-
-# The words a refusal uses for a part of a request, in the order they are looked for. The first four belong to the
-# model and stay left out; a schema belongs to one request.
-_PARTS = {
-    "temperature": ("temperature",),
-    "tool_choice": ("tool_choice", "tool choice", "toolconfig", "tool_config", "function_calling_config"),
-    "max_tokens": ("max_completion_tokens",),
-    "stream_options": ("stream_options",),
-    "schema": ("response_format", "responseformat", "response_schema", "output_config", "text.format", "json_schema"),
-}
-_OF_THE_REQUEST = frozenset({"schema"})
-
-
-class Verdict(Enum):
-    """What a provider's error means for the caller."""
-
-    QUOTA = auto()  # the account's quota or credit is used up
-    TOO_LONG = auto()  # the model cannot read this much
-    FILTERED = auto()  # a content filter refused it: an answer, not a failure
-    BUSY = auto()  # this key's rate is limited: not run
-    OVERLOADED = auto()  # not run
-    REJECTED = auto()  # the key, the model or the request is refused
-    UNAVAILABLE = auto()  # anything else: it may have run
-
-
-@dataclass(frozen=True, slots=True)
-class ProviderError:
-    """What a provider said went wrong. ``message`` is read to tell the errors apart and goes no further."""
-
-    status: int | None  # None for an error inside a stream or an answer
-    kind: str = ""
-    code: str = ""
-    param: str = ""
-    message: str = ""
-    details: Any = None
-
-    @property
-    def identifier(self) -> str:
-        """The error's name for a log line: bounded, so that a provider can put nothing else there."""
-        return next((value for value in (self.kind, self.code) if _IDENTIFIER.fullmatch(value)), "unknown")
-
-
-def _text(value: Any) -> str:
-    return str(value) if isinstance(value, (str, int)) and not isinstance(value, bool) else ""
-
-
-def provider_error(status: int | None, body: Any) -> ProviderError:
-    """The error in ``body``, in any of the shapes the providers and the compatible servers use."""
-    outer = as_dict(body)
-    inner = outer.get("error")
-    if isinstance(inner, str):
-        return ProviderError(status, message=inner)
-    error = inner if isinstance(inner, dict) else outer
-    said = error.get("message") or error.get("detail") or ""
-    return ProviderError(
-        status,
-        kind=_text(error.get("type")) or _text(error.get("status")),
-        code=_text(error.get("code")),
-        param=_text(error.get("param")),
-        message=said if isinstance(said, str) else json.dumps(said),
-        details=error.get("details"),
-    )
-
-
-class ReportedError(Exception):
-    """An error that arrived inside a stream or a whole answer."""
-
-    def __init__(self, error: ProviderError) -> None:
-        super().__init__(error.identifier)
-        self.error = error
 
 
 class BrokenAnswerError(Exception):
@@ -320,23 +222,7 @@ class HttpChatModel(HttpModelCheck):
 
     def _verdict(self, error: ProviderError) -> Verdict:
         """What ``error`` means. A subclass adds its provider's own signs and asks this for the rest."""
-        status, words = error.status, error.message.lower()
-        refusal = status in (400, 422, None)
-        if status == 402 or error.code in _QUOTA_CODES or error.kind in _QUOTA_CODES:
-            return Verdict.QUOTA
-        if status == 413 or error.code in _TOO_LONG_CODES or (refusal and any(w in words for w in _TOO_LONG_WORDS)):
-            return Verdict.TOO_LONG
-        if error.code in _FILTER_CODES or error.kind in _FILTER_CODES:
-            return Verdict.FILTERED
-        if refusal and any(sign in words for sign in _FILTER_WORDS):
-            return Verdict.FILTERED
-        if status == 429 or error.kind in _BUSY_KINDS or error.code in _BUSY_KINDS:
-            return Verdict.BUSY
-        if status == 503 or error.kind in _OVERLOADED_KINDS or error.code in _OVERLOADED_KINDS:
-            return Verdict.OVERLOADED
-        if status is not None and status != 408 and 300 <= status < 500:
-            return Verdict.REJECTED  # a redirect too: it is never followed
-        return Verdict.UNAVAILABLE
+        return verdict_of(error)
 
     def _asked_delay(self, error: ProviderError) -> float | None:
         """A wait the provider names in the error itself rather than in ``Retry-After``."""
@@ -395,9 +281,13 @@ class HttpChatModel(HttpModelCheck):
             try:
                 response = self._send(call, deadline)
             except _NotSentError as exc:
-                delay, failure, error_type = self._backoff(attempt), DependencyUnavailableError(_UNAVAILABLE), str(exc)
+                delay, failure, error_type = (
+                    self._backoff(attempt),
+                    DependencyUnavailableError(UNAVAILABLE_WORDS),
+                    str(exc),
+                )
             except httpx.HTTPError as exc:  # sent, perhaps run: a read timeout or a lost connection
-                failure, error_type = DependencyUnavailableError(_UNAVAILABLE), type(exc).__name__
+                failure, error_type = DependencyUnavailableError(UNAVAILABLE_WORDS), type(exc).__name__
             else:
                 status = response.status_code
                 if status == 200:
@@ -405,17 +295,17 @@ class HttpChatModel(HttpModelCheck):
                 error = _error_of_response(response)
                 verdict = self._verdict(error)
                 if verdict is Verdict.REJECTED and status in (400, 422):
-                    part = _refused_part(error, call.carries - without)
+                    part = refused_part(error, call.carries - without)
                     if part is not None:
                         without |= {part}
-                        if part not in _OF_THE_REQUEST:
+                        if part not in OF_THE_REQUEST:
                             self._refused |= {part}
                         continue
                 if verdict is Verdict.FILTERED:
                     return None
                 if verdict in (Verdict.BUSY, Verdict.OVERLOADED):
                     delay = self._retry_delay(response, error, attempt)
-                failure, error_type = _exception(verdict), error.identifier
+                failure, error_type = exception_for(verdict), error.identifier
             if delay is None or attempt == MAX_RETRIES or time.monotonic() + delay >= deadline:
                 self._log_failure(action, status, error_type, response)
                 raise failure
@@ -454,12 +344,12 @@ class HttpChatModel(HttpModelCheck):
         if verdict is Verdict.FILTERED:
             return self._refusal()
         self._log_failure(action, None, error.identifier, None)
-        raise _exception(verdict) from None
+        raise exception_for(verdict) from None
 
     def _lost(self, action: str, response: httpx.Response, exc: Exception) -> DependencyUnavailableError:
         error_type = str(exc) if isinstance(exc, BrokenAnswerError) else type(exc).__name__
         self._log_failure(action, response.status_code, error_type, response)
-        return DependencyUnavailableError(_UNAVAILABLE)
+        return DependencyUnavailableError(UNAVAILABLE_WORDS)
 
     def _log_failure(self, action: str, status: int | None, error_type: str, response: httpx.Response | None) -> None:
         extra = {"provider": self.name, "action": action, "http_status": status, "error_type": error_type}
@@ -549,24 +439,3 @@ def _error_of_response(response: httpx.Response) -> ProviderError:
     except (ValueError, RecursionError):
         body = None
     return provider_error(response.status_code, body)
-
-
-def _refused_part(error: ProviderError, carried: frozenset[str]) -> str | None:
-    """Which part of the request the refusal is about, if the request carried it."""
-    said = f"{error.param} {error.message}".lower()
-    return next((part for part, words in _PARTS.items() if part in carried and any(w in said for w in words)), None)
-
-
-def _exception(verdict: Verdict) -> DomainError:
-    """The kernel's error for ``verdict``."""
-    match verdict:
-        case Verdict.QUOTA:
-            return BudgetExceededError(_QUOTA_RETRY_SECONDS)
-        case Verdict.TOO_LONG:
-            return ContextTooLongError()
-        case Verdict.BUSY:
-            return DependencyUnavailableError(_BUSY)
-        case Verdict.REJECTED:
-            return ProviderRejectedError(_REJECTED)
-        case _:
-            return DependencyUnavailableError(_UNAVAILABLE)

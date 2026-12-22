@@ -18,17 +18,19 @@ import uuid
 from collections.abc import Iterator, Sequence
 from typing import Any
 
+from app.modules.llm.adapters.errors import (
+    ProviderError,
+    ReportedError,
+    Verdict,
+    provider_error,
+)
 from app.modules.llm.adapters.http import (
     BrokenAnswerError,
     Call,
     HttpChatModel,
-    ProviderError,
-    ReportedError,
     ServerSentEvent,
-    Verdict,
     event_data,
     joined,
-    provider_error,
 )
 from app.modules.llm.adapters.translate import (
     CALL_A_TOOL,
