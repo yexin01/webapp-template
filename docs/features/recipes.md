@@ -111,6 +111,7 @@ A worked example, with all its code: a user gives the address of a page and a na
 - A run reads at most 25 pages (`PAGES_PER_RUN`), those tried longest ago first. With the job once a day, watching more than 25 pages in the whole app means each is read less than daily: raise the number, or run the job more often. The job's summary counts what a run left unread (`left`).
 - The first reading tells nobody: there is nothing to differ from.
 - A page that cannot be read, or that shows almost nothing without its scripts, keeps what was read last. After three failures in a row its watcher is told, once.
+- A reading that failed on the way is not one of them: the provider is down or has no room, or the site cannot be connected to, which the job cannot tell apart. The watch waits its turn behind the others. The price: **a site whose server is gone for good is never reported.**
 - Each reading counts against the watcher's own page limit of a minute, and the day's limit of everyone. A page refused for a limit is not lost: it keeps its place and a later run takes it first, and the watcher's other pages wait with it.
 - Two runs at once are safe: one change is told once.
 - When an account is deleted, its own watches go. Those it made for an organization stay, unread, until an administrator deletes them.
@@ -232,7 +233,7 @@ class PageWatchesRepository(Protocol):
     def release(self, item_id: UUID, now: datetime, tried_before: datetime | None) -> None: ...
     def count_due(self, now: datetime) -> int: ...
     def record_reading(self, item_id: UUID, claimed_hash: str | None, content_hash: str) -> bool: ...
-    def record_failure(self, item_id: UUID) -> int: ...
+    def record_failure(self, item_id: UUID, now: datetime) -> int: ...
     def find(self, item_id: UUID) -> PageWatch | None: ...
     def delete_personal(self, user_id: UUID) -> None: ...
 ```
@@ -355,11 +356,14 @@ and add at the end of the class:
             )
             return cur.rowcount == 1
 
-    def record_failure(self, item_id: UUID) -> int:
-        """The failures in a row, this one included; 0 for a watch that is gone."""
+    def record_failure(self, item_id: UUID, now: datetime) -> int:
+        """Counts a failure for the run that claimed the watch at ``now``. The failures in a row, this one included;
+        0, and nothing counted, when a later run has claimed it or it is gone."""
         with self._conn.cursor() as cur:
             cur.execute(
-                "UPDATE app.page_watches SET failures = failures + 1 WHERE id = %s RETURNING failures", (item_id,)
+                "UPDATE app.page_watches SET failures = failures + 1 WHERE id = %s AND checked_at = %s "
+                "RETURNING failures",
+                (item_id, now),
             )
             row = cur.fetchone()
         return int(row[0]) if row else 0
@@ -392,6 +396,7 @@ from app.kernel.application.tenant_writes import guarded_write, require_member
 from app.kernel.authorization import authorize, is_allowed
 from app.kernel.errors import (
     BudgetExceededError,
+    DependencyUnavailableError,
     DomainError,
     NotConfiguredError,
     NotFoundError,
@@ -485,7 +490,8 @@ class PageWatchesService:
 
         It bounds its time: no page is started after ``TIME_BUDGET_SECONDS``, and each read ends within
         ``SCRAPE_TIMEOUT_SECONDS``. A watch that is not read (its watcher's limit of a minute, everyone's limit of a
-        day, reading switched off) keeps its place, so that a later run takes it first.
+        day, reading switched off) keeps its place, so that a later run takes it first. One whose reading failed on the
+        way is not blamed, and waits its turn behind the others.
         """
         now = self._clock.now()
         deadline = time.monotonic() + TIME_BUDGET_SECONDS
@@ -510,12 +516,20 @@ class PageWatchesService:
                 self._release(due, now)
                 waiting.add(due.user_id)
                 continue
+            except DependencyUnavailableError as error:
+                if type(error) is DependencyUnavailableError:
+                    # The provider is down or has no room, or the site cannot be connected to: the two read the same,
+                    # so neither counts against the page. It keeps its mark of this run, and so its next turn comes
+                    # after the others': one that never answers holds nobody up.
+                    tried += 1
+                    continue
+                page = None  # a kind of its own is about the site: it failed, its certificate, no answer in time
             except DomainError:
                 page = None
             tried += 1
             if page is None or page.needs_javascript:
                 unreadable += 1
-                self._failed(due)
+                self._failed(due, now)
             else:
                 changed += self._read(due, fingerprint(page.markdown))
         with self._tx.as_system() as t:
@@ -537,10 +551,11 @@ class PageWatchesService:
                 t.record(PageWatchNews(page_watch_id=due.id, changed=True))
         return kept and changed
 
-    def _failed(self, due: DuePage) -> None:
-        """The last reading stays. After ``UNREADABLE_AFTER`` failures in a row the watcher is told, once."""
+    def _failed(self, due: DuePage, now: datetime) -> None:
+        """The last reading stays. After ``UNREADABLE_AFTER`` failures in a row the watcher is told, once. Of two runs
+        that try one page at once, the one that claimed it last counts it."""
         with self._tx.as_system() as t:
-            if t.repo.record_failure(due.id) == UNREADABLE_AFTER:
+            if t.repo.record_failure(due.id, now) == UNREADABLE_AFTER:
                 t.record(PageWatchNews(page_watch_id=due.id, changed=False))
 
     def tell(self, delivered: Delivered[PageWatchNews]) -> None:
@@ -873,13 +888,14 @@ from typing import Any
 
 import pytest
 
-from app.kernel.errors import NotConfiguredError
+from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, NotConfiguredError
 from app.kernel.notices import Notice
 from app.kernel.tenancy import Role, TenantContext
 from app.modules.identity.adapters.clerk import ClerkWebhookVerifier
 from app.modules.identity.domain import ExternalMembership
 from app.modules.page_watches import service
 from app.modules.scrape.api import ScrapedPage
+from app.modules.scrape.domain import SiteFailedError
 from tests.conftest import Harness, superuser_query
 from tests.integration.test_platform import SVIX_SECRET, clerk_send
 
@@ -1059,6 +1075,104 @@ def test_two_runs_at_once_tell_one_change_once(harness: Harness, told: Told, mon
     assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 0}
     assert second == [{"tried": 1, "changed": 1, "unreadable": 0, "left": 0}]
     assert len(told.notices) == 1
+
+
+def while_a_second_run_reads(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, answer: Callable[[TenantContext, str], ScrapedPage]
+) -> None:
+    """The first read of the next run waits while another run goes by, and is then answered by ``answer``."""
+    reader = harness.container.scrape.service
+    read = reader.read
+
+    def waiting(ctx: TenantContext, url: str) -> ScrapedPage:
+        monkeypatch.setattr(reader, "read", read)  # the second run reads as usual
+        harness.clock.advance(minutes=1)
+        harness.container.kernel.jobs.get("check-watched-pages").run()
+        return answer(ctx, url)
+
+    monkeypatch.setattr(reader, "read", waiting)
+
+
+def test_two_runs_at_once_count_one_bad_page_once(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    watch(harness, MISSING)
+    while_a_second_run_reads(harness, monkeypatch, harness.container.scrape.service.read)
+
+    a_day_later(harness)
+
+    assert rows(harness, "SELECT failures FROM app.page_watches") == [(1,)]
+
+
+def test_a_run_that_gives_a_watch_back_leaves_a_later_runs_mark(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watch(harness)
+
+    def used_up(ctx: TenantContext, url: str) -> ScrapedPage:
+        raise BudgetExceededError(60)
+
+    while_a_second_run_reads(harness, monkeypatch, used_up)
+
+    a_day_later(harness)
+
+    assert rows(harness, "SELECT checked_at IS NULL FROM app.page_watches") == [(False,)]
+
+
+def test_what_fails_on_the_way_to_a_page_is_not_counted_against_it(
+    harness: Harness, told: Told, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watch(harness)
+
+    def down(ctx: TenantContext, url: str) -> ScrapedPage:
+        raise DependencyUnavailableError()  # the plain error: the provider is down or has no room
+
+    monkeypatch.setattr(harness.container.scrape.service, "read", down)
+
+    for _ in range(3):
+        assert a_day_later(harness) == {"tried": 1, "changed": 0, "unreadable": 0, "left": 0}
+
+    assert told.notices == []
+    assert rows(harness, "SELECT failures FROM app.page_watches") == [(0,)]
+
+
+def test_a_site_that_cannot_give_its_page_is_counted_against_it(
+    harness: Harness, told: Told, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watch(harness)
+
+    def failed(ctx: TenantContext, url: str) -> ScrapedPage:
+        raise SiteFailedError("The site could not give the page just now.", 503)
+
+    monkeypatch.setattr(harness.container.scrape.service, "read", failed)
+
+    for _ in range(3):
+        assert a_day_later(harness)["unreadable"] == 1
+
+    assert [n.kind for n in told.notices] == ["page_watches.unreadable"]
+
+
+def test_a_page_that_is_never_answered_does_not_hold_up_the_others(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "PAGES_PER_RUN", 1)
+    silent = "https://example.com/silent"
+    watch(harness, silent, "Silent")
+    watch(harness)
+    # The other was read before, so that the silent one is taken first.
+    rows(harness, "UPDATE app.page_watches SET checked_at = '2000-01-01' WHERE url = %s RETURNING id", ARTICLE)
+    reader = harness.container.scrape.service
+    read = reader.read
+
+    def silent_for_one(ctx: TenantContext, url: str) -> ScrapedPage:
+        if url == silent:
+            raise DependencyUnavailableError()
+        return read(ctx, url)
+
+    monkeypatch.setattr(reader, "read", silent_for_one)
+
+    a_day_later(harness)
+    a_day_later(harness)
+
+    assert rows(harness, "SELECT url FROM app.page_watches WHERE content_hash IS NOT NULL") == [(ARTICLE,)]
 
 
 def test_a_watch_deleted_before_its_news_is_delivered_tells_nobody(harness: Harness, told: Told) -> None:

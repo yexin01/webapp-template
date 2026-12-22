@@ -55,7 +55,11 @@ function UsageCard({ refresh }: { refresh: number | string }) {
       <h2 id={title} ref={heading} tabIndex={-1}>
         Token usage
       </h2>
-      {loading && !data && <LoadingState label="Loading token usage…" />}
+      {loading && !data && (
+        <div className={styles.reading}>
+          <LoadingState label="Loading token usage…" />
+        </div>
+      )}
       {error !== undefined && (
         <ErrorState
           error={error}

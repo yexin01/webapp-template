@@ -17,6 +17,10 @@ import { requireGitRepository, untrackedFilesProblem } from "./lib/tracked-copy.
 
 export const GUIDE = "docs/features/recipes.md";
 const SECTION = "## Tell me when this page changes";
+/** The blocks the replay reads: fenced by three backticks, unindented, with at most a language's name after them. */
+const FENCED = /^```\w*\n([\s\S]*?)^```$/gm;
+/** Any other fence, with what it holds: indented, of tildes, or with more after it. */
+const UNREAD = /^[ \t]*(```|~~~).*(?:\n[\s\S]*?^[ \t]*\1[ \t]*$)?/gm;
 
 const firstLine = (text) => text.trim().split("\n")[0];
 const found = (text, anchor, times = 1) => text.split(anchor).length - 1 === times;
@@ -48,14 +52,17 @@ const whole = { anchor: "", put: (_text, code) => code };
 /**
  * The files of the copy as the guide leaves them, computed without writing: `files` (path, text) to write before the
  * guide's `perl` command, `late` after it, `commands` the guide's `perl` and test blocks, and `problems`, empty when
- * every place was found and every block of the section used.
+ * every place was found and every block of the section read and used.
  */
 export function applyRecipe(dir, guide) {
   const section = guide.split(`\n${SECTION}\n`)[1]?.split(/^## /m)[0] ?? "";
-  const blocks = [...section.matchAll(/^```\w*\n([\s\S]*?)^```$/gm)].map((match) => ({ text: match[1], used: false }));
+  const blocks = [...section.matchAll(FENCED)].map((match) => ({ text: match[1], used: false }));
   const files = new Map();
   const late = new Map();
   const problems = [];
+  for (const [block] of section.replace(FENCED, "").matchAll(UNREAD)) {
+    problems.push(`${GUIDE}: a block of "${SECTION.slice(3)}" is not read, for how it is fenced: "${firstLine(block)}"`);
+  }
   const read = (file) => files.get(file) ?? readFileSync(path.join(dir, file), "utf8");
   const take = (starts) => {
     const matching = blocks.filter((block) => !block.used && block.text.startsWith(starts));
@@ -109,7 +116,8 @@ export function applyRecipe(dir, guide) {
   b("        notice_kinds=", wiring, through("        # Outbox handlers are subscribed", "        # )],\n"));
   p("apps/api/app/bootstrap.py", "build_page_watches(kernel, identity.auth))", "build_page_watches(kernel, identity.auth, scrape.service))");
   const doctor = "apps/api/app/doctor.py";
-  b('        "page_watches.news": "the job', doctor, after(/^ *"identity\.user_deleted": .*\n/m.exec(read(doctor))?.[0] ?? "identity.user_deleted"));
+  const deleted = /^ *"identity\.user_deleted": .*\n/m.exec(read(doctor))?.[0];
+  b('        "page_watches.news": "the job', doctor, deleted ? after(deleted) : { anchor: '"identity.user_deleted":', put: () => null });
 
   const routes = api("routes.py");
   b("from app.kernel.errors import InvalidRequestError\n", routes, after("from app.kernel.tenancy import TenantContext\n"));
@@ -128,8 +136,9 @@ export function applyRecipe(dir, guide) {
   b("    {\n", "vercel.json", after('  "crons": [\n'));
 
   const client = web("lib/api/client.ts");
-  const calls = /^ {4}createPageWatch:[\s\S]*?(?=^ {4}deletePageWatch:)/m.exec(read(client))?.[0] ?? "createPageWatch:";
-  p(client, calls, calls.replace("name: string,", 'body: Schemas["PageWatchCreate"],').replaceAll("body: { name }", "body"));
+  const calls = /^ {4}createPageWatch:[\s\S]*?(?=^ {4}deletePageWatch:)/m.exec(read(client))?.[0];
+  if (calls) p(client, calls, calls.replace("name: string,", 'body: Schemas["PageWatchCreate"],').replaceAll("body: { name }", "body"));
+  else problems.push(`${GUIDE}, a step said in words: ${client} has no "createPageWatch:" before "deletePageWatch:"`);
   const panel = web("features/page-watches/page-watches-panel.tsx");
   b("const NO_ERRORS", panel, instead('const NO_ERRORS: FormErrors<"name"> = { fields: {}, form: null };\n'));
   b("  const [url, setUrl]", panel, after('  const [name, setName] = useState("");\n'));
@@ -185,11 +194,16 @@ export function runChecks(dir, checks) {
   return failures;
 }
 
-// The API tests that list something of every module or pack, beside the ones the guide names.
+// The API tests that read something of every module or pack (its routes, tools, settings, events, errors, tables),
+// beside the ones the guide names. A test of that kind that is missing here lets a module pass which turns the suite
+// red: add it. `pnpm test:new-module` runs the whole suite instead, which takes too long for this check.
 const LISTING = [
-  ...["app_factory", "authorization", "config", "env_example", "platform_config", "typed_events"].map((name) => `tests/unit/test_${name}.py`),
-  ...["capabilities_convention", "composition", "deleted_user_block", "diagnostics", "document_metadata", "hostile_input", "job_guard",
-    "outbox_policy_check", "platform", "runtime_roles", "schema_invariants", "write_limit"].map((name) => `tests/integration/test_${name}.py`),
+  ...["app_factory", "authorization", "bootstrap", "config", "env_example", "error_codes", "platform_config", "typed_events"].map(
+    (name) => `tests/unit/test_${name}.py`,
+  ),
+  ...["assistant_api", "capabilities_convention", "composition", "deleted_user_block", "diagnostics", "document_metadata",
+    "hostile_input", "job_guard", "mcp", "outbox_policy_check", "platform", "route_contexts", "runtime_roles",
+    "schema_invariants", "transport_security", "write_limit"].map((name) => `tests/integration/test_${name}.py`),
 ];
 
 function checksOf(dir, run) {

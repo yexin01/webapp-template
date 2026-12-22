@@ -76,12 +76,14 @@ export function Composer({
         Enter sends. Shift+Enter starts a new line.
       </p>
       <div className="button-row">
+        {/* Keyed, so Send is never Stop's element under another type: the answer can end while Stop is pressed,
+            and the press would then submit the form. */}
         {streaming ? (
-          <button ref={stopRef} type="button" className="button" onClick={onStop}>
+          <button key="stop" ref={stopRef} type="button" className="button" onClick={onStop}>
             Stop
           </button>
         ) : (
-          <button type="submit" className="button button-primary" disabled={disabled || waiting}>
+          <button key="send" type="submit" className="button button-primary" disabled={disabled || waiting}>
             Send
           </button>
         )}
