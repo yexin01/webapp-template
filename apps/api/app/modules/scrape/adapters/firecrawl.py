@@ -1,11 +1,13 @@
-"""The ``firecrawl`` provider: Firecrawl loads the page in a browser of its own and answers Markdown, so a page that
-draws itself with scripts is read too.
+"""The ``firecrawl`` provider: Firecrawl loads the page in a browser of its own and gives its HTML, so a page that
+draws itself with scripts is read too. The Markdown is written here, by the pack's own converter, as for a page the API
+fetched itself: Firecrawl's Markdown is not asked for, so what a page holds cannot become markup by way of it.
 
 From Firecrawl's API reference (read 2026-12-22; never exercised against an account here): ``POST
-https://api.firecrawl.dev/v2/scrape`` with ``Authorization: Bearer fc-...``; ``formats`` asks for Markdown and links;
+https://api.firecrawl.dev/v2/scrape`` with ``Authorization: Bearer fc-...``; ``formats`` asks for the page's cleaned
+HTML (scripts, styles and ``head`` removed, addresses made absolute) and its links, at the same one credit a page;
 ``maxAge: 0`` asks for a fresh page instead of a copy up to two days old, ``storeInCache: false`` not to keep it, and
-``parsers: []`` not to turn PDFs and pictures into text; the answer is ``{"success": true, "data": {"markdown",
-"links", "metadata": {"title", "description", "language", "statusCode", "contentType", "url"}}}``. ``401`` is a bad
+``parsers: []`` not to turn PDFs and pictures into text; the answer is ``{"success": true, "data": {"html", "links",
+"metadata": {"title", "description", "language", "statusCode", "contentType", "url"}}}``. ``401`` is a bad
 key, ``402`` an account without credit, ``429`` and ``503`` have a ``Retry-After`` where Firecrawl can give one.
 
 The address is checked as ``PublicHttp`` checks it, and against the site's ``robots.txt``, before it is handed over
@@ -35,14 +37,14 @@ from app.kernel.infrastructure.public_http import PublicHttp
 from app.kernel.text import one_line
 from app.kernel.web_address import web_address
 from app.modules.scrape.adapters.direct import is_text_type, require_success
-from app.modules.scrape.adapters.markdown import language_tag, plain_text
+from app.modules.scrape.adapters.markdown import language_tag, read_html
 from app.modules.scrape.adapters.robots import Robots
 from app.modules.scrape.domain import MAX_LINKS, Link, NoPageError, PageContent
 
 logger = logging.getLogger(__name__)
 
 FIRECRAWL_API = "https://api.firecrawl.dev"
-MAX_ANSWER_BYTES = 8_000_000  # the Markdown, the links and the metadata of one page, as JSON
+MAX_ANSWER_BYTES = 8_000_000  # the HTML, the links and the metadata of one page, as JSON
 _MAX_RETRIES = 2
 _MAX_BACKOFF_SECONDS = 5.0
 _LINKS_LOOKED_AT = 20 * MAX_LINKS  # the page decides what its links are
@@ -115,18 +117,18 @@ class FirecrawlReader:
         ended_at = _first(metadata.get("url"))
         if ended_at and ended_at != url:
             final_url = self._require_readable(ended_at, deadline)
-        markdown = data.get("markdown")
-        if not isinstance(markdown, str):
+        html = data.get("html")
+        if not isinstance(html, str):
             raise DependencyUnavailableError(_UNAVAILABLE)
-        text, cut = plain_text(markdown)
+        written = read_html(html, final_url, deadline=deadline)
         return PageContent(
             final_url=final_url,
             title=one_line(_first(metadata.get("title")), 300),
             description=one_line(_first(metadata.get("description")), 1_000),
             language=language_tag(_first(metadata.get("language"))),
-            markdown=text,
+            markdown=written.markdown,
             links=_links(data.get("links"), final_url),
-            truncated=cut or metadata.get("partial") is True,
+            truncated=written.truncated or metadata.get("partial") is True,
             needs_javascript=False,
             status=status,
             received=received,
@@ -167,7 +169,7 @@ class FirecrawlReader:
             raise DependencyUnavailableError(_UNAVAILABLE)
         request = {
             "url": url,
-            "formats": ["markdown", "links"],
+            "formats": ["html", "links"],
             "onlyMainContent": True,
             "maxAge": 0,
             "storeInCache": False,

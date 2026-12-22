@@ -11,7 +11,7 @@ import re
 import time
 
 from app.kernel.infrastructure.public_http import Page, PublicHttp
-from app.modules.scrape.adapters.markdown import Document, plain_text, read_html
+from app.modules.scrape.adapters.markdown import Document, fenced_text, read_html
 from app.modules.scrape.adapters.robots import Robots, Rules
 from app.modules.scrape.domain import NoPageError, PageContent, SiteFailedError
 
@@ -131,7 +131,7 @@ def _document(page: Page, deadline: float) -> Document:
     text = _decode(page)
     if media_type in _HTML_TYPES or (not media_type and text.lstrip().startswith("<")):
         return read_html(text, page.url, deadline=deadline)
-    markdown, truncated = plain_text(text)
+    markdown, truncated = fenced_text(text)
     return Document("", "", "", markdown, (), truncated, needs_javascript=False)
 
 

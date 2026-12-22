@@ -18,8 +18,8 @@ import pytest
 
 from app.kernel.web_address import web_address
 from app.modules.scrape.adapters import page_tree
-from app.modules.scrape.adapters.markdown import read_html
-from app.modules.scrape.domain import cut_markdown
+from app.modules.scrape.adapters.markdown import fenced_text, read_html
+from app.modules.scrape.domain import MAX_MARKDOWN, cut_markdown
 
 URL = "https://site.test/docs/page"
 
@@ -193,6 +193,66 @@ def test_code_that_holds_markup_stays_code_wherever_it_stands(around: str, hosti
 )
 def test_how_markup_of_the_pages_text_is_written(body: str, written: str) -> None:
     assert read_html(body, URL).markdown == written
+
+
+TEXTS = [
+    f"![x]({_EVIL})",
+    "<img src=x onerror=alert(1)>",
+    "[x](javascript:alert(1))",
+    f"```\n![x]({_EVIL})",
+    f"````\n``` \n![x]({_EVIL})\n`````",
+    f"~~~\n![x]({_EVIL})\n~~~",
+    f"    ![x]({_EVIL})",
+    f"a`b![x]({_EVIL})`",
+    f"> ```\n![x]({_EVIL})",
+    f"\r\n```\r![x]({_EVIL})\r\n\u2028```\u2029![x]({_EVIL})",
+    f"`\x00``\n![x]({_EVIL})",
+]
+
+
+@pytest.mark.parametrize("text", TEXTS, ids=ascii)
+def test_text_that_is_not_html_writes_no_markup(text: str) -> None:
+    """SCR-07: a CSV or a Markdown file is shown as what it says, not as what it would draw."""
+    written, truncated = fenced_text(text)
+
+    assert reading(written) == []
+    assert truncated is False
+    assert "![x]" in written or "<img" in written or "[x]" in written  # nothing of what it says is lost
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "x" * (2 * MAX_MARKDOWN),
+        "`" * (2 * MAX_MARKDOWN),
+        "a ``` b\n" * 30_000,
+        "`" * 60_000 + f"\n![x]({_EVIL})",
+        f"![x]({_EVIL})\n" + "`" * MAX_MARKDOWN,
+    ],
+    ids=["long", "backticks", "many fences", "a long run", "a long run at the end"],
+)
+def test_a_text_too_long_is_cut_inside_its_block(text: str) -> None:
+    written, truncated = fenced_text(text)
+
+    assert truncated is True
+    assert len(written) <= MAX_MARKDOWN
+    lines = written.split("\n")
+    assert lines[0] == lines[-1]
+    assert set(lines[0]) == {"`"}
+    assert max(map(len, re.findall("`+", "\n".join(lines[1:-1]))), default=0) < len(lines[0])
+    assert reading(written) == []
+
+
+def test_a_text_that_says_nothing_is_nothing() -> None:
+    assert fenced_text(" \n\n\u200b") == ("", False)
+
+
+def test_a_cut_of_a_block_of_text_leaves_no_markup_behind() -> None:
+    """The model's tool cuts what it shows: a block whose end is cut off stays a block."""
+    written, _truncated = fenced_text(f"``` ![x]({_EVIL})\n" * 2_000)
+
+    for limit in (10, 100, 20_000, len(written) - 2):
+        assert reading(cut_markdown(written, limit)) == []
 
 
 _ALPHABET = [

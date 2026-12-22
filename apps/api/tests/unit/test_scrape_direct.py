@@ -115,12 +115,13 @@ def test_html_is_read_as_html_whether_or_not_the_site_says_it_is(content_type: s
 
 
 @pytest.mark.parametrize("content_type", ["text/plain; charset=utf-8", "text/markdown", None])
-def test_text_is_answered_as_it_is(content_type: str | None) -> None:
+def test_text_that_is_not_html_is_answered_as_one_block_of_code(content_type: str | None) -> None:
+    """SCR-07: a text file writes no markup of its own."""
     body = b"Plain words.\r\n\r\n<h1>not a heading</h1>" if content_type else b"Plain words.\n\n<h1>not a heading</h1>"
 
     page = read(reply(body=body, content_type=content_type))
 
-    assert page.markdown == "Plain words.\n\n<h1>not a heading</h1>"
+    assert page.markdown == "```\nPlain words.\n\n<h1>not a heading</h1>\n```"
     assert (page.links, page.title) == ((), "")
 
 

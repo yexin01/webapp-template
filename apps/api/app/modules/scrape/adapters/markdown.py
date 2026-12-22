@@ -45,6 +45,7 @@ _PIPE = re.compile(r"(?<!\\)(\\*)\|")
 # write either.
 _LINK_MARK = "\x00"
 _CODE_EDGE = "\x01"
+_BACKTICKS = re.compile("`+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,10 +59,26 @@ class Document:
     needs_javascript: bool
 
 
-def plain_text(text: str) -> tuple[str, bool]:
-    """A text file as it is, but for what hides or reorders text; and whether it was cut."""
-    cleaned = visible(text).strip("\n")
-    return cut_markdown(cleaned, MAX_MARKDOWN), len(cleaned) > MAX_MARKDOWN
+def _fence(code: str) -> str:
+    """A fence of backticks longer than any run of them in ``code``, so that no line of the code can end it."""
+    return "`" * max(3, max(map(len, _BACKTICKS.findall(code)), default=0) + 1)
+
+
+def fenced_text(text: str) -> tuple[str, bool]:
+    """A text that is not HTML (plain text, Markdown, CSV) as one block of code, and whether it was cut.
+
+    Nothing in it is markup then: a text file is shown as what it says, not as what it would draw (SCR-07). What hides
+    or reorders text is taken out; a text too long is cut inside the block.
+    """
+    kept = visible(text).strip("\n")
+    if not kept.strip():
+        return "", False
+    cut = len(kept) > MAX_MARKDOWN
+    kept = kept[:MAX_MARKDOWN]
+    while (over := len(kept) + 2 * len(fence := _fence(kept)) + 2 - MAX_MARKDOWN) > 0:
+        # Never below half at once: a text of little but backticks has a fence about as long as what is left of it.
+        kept, cut = kept[: max(len(kept) - over, len(kept) // 2)], True
+    return f"{fence}\n{kept}\n{fence}", cut
 
 
 def read_html(html: str, url: str, *, deadline: float | None = None) -> Document:
@@ -348,8 +365,7 @@ class _Writer:
         if not code.strip():
             return []
         language = next((found[1] for name in classes if (found := _CODE_LANGUAGE.search(name))), "")
-        # A fence longer than any run of backticks in the code, so that the code cannot end it.
-        fence = "`" * max(3, max(map(len, re.findall("`+", code)), default=0) + 1)
+        fence = _fence(code)
         self._written += len(code)
         return [f"{fence}{language}\n{code}\n{fence}"]
 
