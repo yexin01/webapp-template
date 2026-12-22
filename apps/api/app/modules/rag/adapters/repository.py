@@ -308,13 +308,12 @@ class PgKnowledgeRepository:
                 """,
                 [(_vector(vector), document_id, position) for position, vector in vectors],
             )
-        # Progress: the job gives up only a document that gets nowhere for days.
-        self._conn.execute("UPDATE app.rag_documents SET updated_at = now() WHERE id = %s", (document_id,))
+        # Progress: the job gives up only a document that gets nowhere for days, and this one waits for nothing now.
+        self._conn.execute("UPDATE app.rag_documents SET code = NULL, updated_at = now() WHERE id = %s", (document_id,))
 
     def note(self, document_id: UUID, code: DocumentCode) -> None:
-        self._conn.execute(
-            "UPDATE app.rag_documents SET code = %s, updated_at = now() WHERE id = %s", (code.value, document_id)
-        )
+        # No progress: ``updated_at`` stays, so that the job still gives up a document that only waits.
+        self._conn.execute("UPDATE app.rag_documents SET code = %s WHERE id = %s", (code.value, document_id))
 
     def advance(self, document_id: UUID) -> int:
         rows = self._rows(
@@ -327,10 +326,6 @@ class PgKnowledgeRepository:
             """,
             (document_id, document_id),
         )
-        return int(rows[0]["step"])
-
-    def requeue(self, document_id: UUID) -> int:
-        rows = self._rows("UPDATE app.rag_documents SET step = step + 1 WHERE id = %s RETURNING step", (document_id,))
         return int(rows[0]["step"])
 
     def finish(self, document_id: UUID) -> None:
@@ -379,28 +374,6 @@ class PgKnowledgeRepository:
             (model, limit),
         )
         return [row["id"] for row in rows]
-
-    def stopped_by_budget(self, limit: int) -> builtins.list[UUID]:
-        rows = self._rows(
-            """
-            SELECT id FROM app.rag_documents WHERE status = 'failed' AND code = %s
-              AND COALESCE(requested_by, created_by) IS NOT NULL
-            ORDER BY updated_at, id LIMIT %s FOR UPDATE SKIP LOCKED
-            """,
-            (DocumentCode.BUDGET_EXCEEDED.value, limit),
-        )
-        return [row["id"] for row in rows]
-
-    def restart(self, document_id: UUID) -> int:
-        rows = self._rows(
-            """
-            UPDATE app.rag_documents SET status = 'processing', code = NULL, step = step + 1, updated_at = now()
-            WHERE id = %s AND status = 'failed'
-            RETURNING step
-            """,
-            (document_id,),
-        )
-        return int(rows[0]["step"])
 
     def unchanged_for(self, hours: int, limit: int) -> builtins.list[Document]:
         rows = self._rows(
