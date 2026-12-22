@@ -23,6 +23,7 @@ Day-two procedures for adopters: health checks, provider outages, routine tasks,
   Sentry's SDK drops an event it cannot send and logs nothing. <!-- pack:sentry -->
   The API logs a report that raised (`error_report_failed`) and a flush after a response that did not finish (`telemetry_flush_incomplete`, `telemetry_flush_skipped`, `telemetry_flush_failed`).
 - **LLM provider.** Only the connectivity check reports failure. `llm_check_failed` carries `provider_request_id` when the provider sent one (printable ASCII, at most 128 characters). A `429` or `503` is retried only when the provider's `Retry-After` (whole seconds) is at most 5 s, and the wait is used as given; a retry after a failed connection waits an exponential delay with equal jitter (between half and all of it, spec §15.3). <!-- pack:llm -->
+- **The assistant's model.** Before the model's first answer a message is refused (`429`, `503`) and nothing is stored. Later the answer ends `failed` with its code, is stored and can be asked again; `assistant_run_ended` names the code. Nothing else depends on the model, and readiness does not check it. <!-- pack:assistant -->
 - **Resend.** A send fails with `503`; an outbox handler that sends is retried with backoff and is dead-lettered after `OUTBOX_MAX_ATTEMPTS`. Nothing else depends on email, and readiness does not check it. A used-up quota is not retried within a send. Within a send, a wait Resend gives (`Retry-After`, whole seconds) is used as given when it is at most 5 s, and a longer one ends the retries; a wait without one is exponential with equal jitter. <!-- pack:resend -->
 
 Each `503` the API chooses (a dependency outage, a missing configuration) is logged as `dependency_or_configuration_error`, which carries the cause type.
@@ -264,6 +265,8 @@ The application limits these. Counters live in PostgreSQL, so every limit holds 
 | Writes (`POST`, `PUT`, `PATCH`, `DELETE`) of one signed-in user on routes with no limit of their own: projects and generated modules. One count across the personal context and every organization | 60 a minute | `WRITES_PER_USER_PER_MINUTE` | `429`, `Retry-After` |
 | Checkout sessions, portal sessions, billing re-reads, per user | 10, 20 and 30 an hour | `CHECKOUTS_PER_USER_PER_HOUR`, `PORTAL_SESSIONS_PER_USER_PER_HOUR`, `BILLING_SYNCS_PER_USER_PER_HOUR` | `429`, `Retry-After` | <!-- pack:stripe -->
 | LLM checks (operators only) | 5 a minute per user; 200 a day for everyone | `LLM_CHECKS_PER_USER_PER_MINUTE`, `LLM_CHECKS_GLOBAL_PER_DAY` | `429`; the daily budget answers code `BUDGET_EXCEEDED` | <!-- pack:llm -->
+| Messages to the assistant | 10 a minute per user; 4 answers at once per instance; one at a time in a conversation. A conversation created or deleted is a write (the row above) | `ASSISTANT_RUNS_PER_USER_PER_MINUTE` (1 to 600), `ASSISTANT_MAX_CONCURRENT_RUNS` (1 to 16) | `429`, `Retry-After`; `409` while an answer of the conversation is written | <!-- pack:assistant -->
+| One answer of the assistant | 8 calls of the model; 120 s | `ASSISTANT_MAX_STEPS` (1 to 16), `ASSISTANT_RUN_SECONDS` (10 to 600) | The last call offers no tools; past the time the answer ends `failed` (`time_up`) | <!-- pack:assistant -->
 | Integration checks | 20 a minute per user; 1,000 a day for everyone | `DIAGNOSTICS_RUNS_PER_USER_PER_MINUTE`, `DIAGNOSTICS_RUNS_GLOBAL_PER_DAY` | `429`; the daily budget answers code `BUDGET_EXCEEDED` |
 | Requests to the MCP endpoint (AI agents; only while `MCP_ENABLED=true`), per user | 60 a minute | `MCP_REQUESTS_PER_USER_PER_MINUTE` (1 to 600) | `429`, `Retry-After` | <!-- pack:mcp -->
 | A job started over HTTP | One run at a time; 60 s between starts | `JOB_MIN_SPACING_SECONDS` (0: only the one-at-a-time rule) | `409` while it runs; `429`, `Retry-After` when too soon |
@@ -414,6 +417,10 @@ Loggers: `app.access` and `app.errors` are the request middleware's; every other
 | `resend_request_failed` | WARNING | `modules.email.adapters` | `action`, then `http_status` and `error_name` (Resend answered), or `error_type` (no answer) | A Resend request refused or failed in transport (retried within the deadline when safe). | <!-- pack:resend -->
 | `email_mock_sent` | INFO | `modules.email.adapters` | `recipients` (a count) | Mock mode only: an email the mock sender recorded instead of sending. | <!-- pack:resend -->
 | `llm_check_failed` | WARNING | `modules.llm.adapters` | `provider`, `error_code`, `provider_request_id` (when sent) | The LLM connectivity check failed. | <!-- pack:llm -->
+| `assistant_run_ended` | INFO | `modules.assistant.service.run` | `conversation_id`, `status`, `code`, `steps`, `tool_calls`, `seconds` | An answer ended: complete, failed or cancelled. Never what was asked or answered. | <!-- pack:assistant -->
+| `assistant_run_failed` | ERROR | `modules.assistant.service.run` | `conversation_id`, `error_type` | An error nobody expected ended an answer that had begun; the caller gets `internal_error`. | <!-- pack:assistant -->
+| `assistant_stream_failed` | ERROR | `modules.assistant.routes` | `error_type` | The thread of a run died with an error; the stream ends with `internal_error`. | <!-- pack:assistant -->
+| `assistant_tool_failed` | WARNING | `modules.assistant.service.calls` | `tool`, `error_type`, `at` (file and line) | A tool raised something that is not an error of the API; the model is told only that it failed. | <!-- pack:assistant -->
 | `mcp_request` | INFO | `modules.mcp.routes` | `mcp_method`, `mcp_tool`, `mcp_outcome`, `mcp_error_code`, `mcp_tool_error`, `mcp_protocol_version`, `mcp_client_id`, `mcp_status` | After every MCP request (only while `MCP_ENABLED=true`): known names and codes only, never arguments or results. | <!-- pack:mcp -->
 | `mcp_admission_timeout` | WARNING | `modules.mcp.routes` | `limit` | No MCP place came free in time; the request gets `503`. | <!-- pack:mcp -->
 
@@ -481,6 +488,7 @@ Current behavior:
 - `user.deleted` from Clerk revokes all of the user's organization memberships, and no membership read taken earlier can restore them. The user is marked deleted (`deleted_at`), so their remaining tokens are refused and nothing provisions them again; the mark erases nothing ([above](#a-user-deleted-in-clerk)). Application data is retained.
   Billing expires the user's open Checkout Sessions and sets the user's subscription to end at the period's end; billing records are retained. <!-- pack:stripe -->
 - Webhook ledgers store event IDs and types only, not payloads.
+- The assistant's conversations are kept until the person who started them deletes them; `user.deleted` keeps the user row, and so keeps them. <!-- pack:assistant -->
 - Telemetry retention follows each provider's project settings.
 
 ## Performance testing

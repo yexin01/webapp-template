@@ -105,6 +105,16 @@ Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = f
 | `LLM_API_KEY` | api | secret | With `sandbox` | With `live` |
 
 <!-- pack:llm:end -->
+<!-- pack:assistant:start -->
+**Assistant**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `ASSISTANT_INSTRUCTIONS`, `ASSISTANT_MAX_STEPS`, `ASSISTANT_RUN_SECONDS`, `ASSISTANT_RUNS_PER_USER_PER_MINUTE`, `ASSISTANT_MAX_CONCURRENT_RUNS` | api | config | Optional | Optional |
+
+An answer is one request that stays open while it is written, for up to `ASSISTANT_RUN_SECONDS`: keep that under the API function's maximum duration (the root `vercel.json` sets none, so the platform's default, 300 s). That Vercel passes the stream on as it is written is NOT VERIFIED.
+
+<!-- pack:assistant:end -->
 **Analytics, errors**
 
 | Variable | Read by | Kind | Preview | Production |

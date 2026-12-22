@@ -976,6 +976,13 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"proInsight">>().toEqualTypeOf<Schemas["ProInsight"]>();
     // pack:stripe:end
     expectTypeOf<Result<"llmCheck">>().toEqualTypeOf<Schemas["LLMCheck"]>(); // pack:llm
+    // pack:assistant:start
+    expectTypeOf<Result<"listConversations">>().toEqualTypeOf<Schemas["ConversationPage"]>();
+    expectTypeOf<Result<"getConversation">>().toEqualTypeOf<Schemas["Conversation"]>();
+    expectTypeOf<Result<"createConversation">>().toEqualTypeOf<Schemas["Conversation"]>();
+    expectTypeOf<Result<"deleteConversation">>().toEqualTypeOf<void>();
+    expectTypeOf<Result<"listMessages">>().toEqualTypeOf<Schemas["MessagePage"]>();
+    // pack:assistant:end
     expectTypeOf<Result<"diagnosticsAccess">>().toEqualTypeOf<Schemas["DiagnosticsAccess"]>();
     expectTypeOf<Result<"integrations">>().toEqualTypeOf<Schemas["IntegrationsReport"]>();
     expectTypeOf<Result<"runIntegrationCheck">>().toEqualTypeOf<Schemas["IntegrationCheck"]>();
@@ -992,6 +999,17 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Args<"billingStatus">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"proInsight">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>();
     // pack:stripe:end
+    // pack:assistant:start
+    expectTypeOf<Args<"listConversations">>().toEqualTypeOf<
+      [orgId: string | null, cursor?: string | null, readOptions?: ReadOptions]
+    >();
+    expectTypeOf<Args<"getConversation">>().toEqualTypeOf<
+      [orgId: string | null, id: string, readOptions?: ReadOptions]
+    >();
+    expectTypeOf<Args<"listMessages">>().toEqualTypeOf<
+      [orgId: string | null, id: string, cursor?: string | null, readOptions?: ReadOptions]
+    >();
+    // pack:assistant:end
     expectTypeOf<Args<"diagnosticsAccess">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"integrations">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<ReadOptions>().toEqualTypeOf<{ signal?: AbortSignal }>();

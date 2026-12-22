@@ -347,6 +347,12 @@ A connectivity check only, optional.
 2. Check: `pnpm check:setup` retrieves the model's metadata and generates no tokens.
 
 <!-- pack:llm:end -->
+<!-- pack:assistant:start -->
+### Assistant
+
+Optional. With `LLM_MODE=mock`, the default, it needs no account: run the app, sign in and open `/assistant` ("What time is it?" shows a call of a tool). With a provider (S11), each message goes to it with the conversation and what the tools return ([features/assistant.md](features/assistant.md)).
+
+<!-- pack:assistant:end -->
 <!-- pack:resend:start -->
 ### Resend
 

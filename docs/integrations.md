@@ -376,6 +376,10 @@ The check retrieves the model's metadata and generates no tokens. With `LLM_MODE
 
 It is an operator tool, like the Integrations page, and for the same reason: every account would spend one daily budget (`LLM_CHECKS_GLOBAL_PER_DAY`). `POST /api/v1/llm/check` follows the [diagnostics policy](#the-integrations-page): a caller who may not use diagnostics gets the `404` the diagnostics routes give, and the refused call uses no limit. That includes every caller in production while `DIAGNOSTICS_ENABLED` is not `true`. The dashboard card appears for the same callers.
 
+<!-- pack:assistant:start -->
+The [assistant](features/assistant.md) uses these settings too: it needs a model that streams for the mode in use (`LLM_MODE=mock` has one and needs no account), one answer is up to `ASSISTANT_MAX_STEPS` calls of it, and the provider receives the conversation, the instructions and what the tools return. Its own settings are in the guide.
+
+<!-- pack:assistant:end -->
 <!-- pack:llm:end -->
 <!-- pack:resend:start -->
 ## Resend

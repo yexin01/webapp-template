@@ -292,6 +292,7 @@ export const PACKS = [
       "apps/web/src/lib/api/assistant-stream.test.ts",
       "apps/web/src/features/assistant/",
       "apps/web/src/app/assistant/",
+      "docs/features/assistant.md",
       "scripts/templates/module/api/tools.py.tmpl",
       "scripts/templates/module/test_model_tools.py.tmpl",
     ],
