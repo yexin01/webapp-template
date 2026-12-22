@@ -69,8 +69,8 @@ class NoticeKind:
 class Notice:
     """One thing to tell one user.
 
-    ``key`` makes it one notification: the same key for the same user is stored once, so a handler that runs twice,
-    as outbox handlers may, tells them once. Build it from what happened, such as the event's id.
+    ``key`` makes it one notice: the same key for the same user is stored once, so a handler that runs twice, as
+    outbox handlers may, tells them once. Build it from what happened, such as the event's id.
 
     ``title`` and ``body`` are plain text: each becomes one line, and what is too long is cut. ``link`` is a path of
     this application. ``org_id`` names the organization the notice is about; its user sees it only while a member.

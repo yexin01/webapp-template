@@ -73,7 +73,7 @@ def test_a_notice_without_a_title_is_refused(title: str) -> None:
         "/",
         "/billing",
         "/billing/",
-        "/notifications?tab=all#top",
+        "/projects?tab=all#top",
         "/projects/4f1c2a9e-0000-4000-8000-000000000000",
         "/search?q=a%2Fb&next=https://example.com",
         "/x" * (MAX_LINK_LENGTH // 2),
@@ -155,7 +155,7 @@ def test_a_kind_declared_twice_is_refused(register: Callable[[NoticeKinds], obje
 
 
 def test_the_port_that_stores_nothing_still_refuses_a_kind_nobody_declared() -> None:
-    """NTF-02, NTF-03: so that a module's mistake shows in an app without the notifications too."""
+    """NTF-02, NTF-03: so that a module's mistake shows in an app where nothing stores notices too."""
     notifier = NoopNotifier(declared(KIND))
     notifier.notify(notice())
     with pytest.raises(ValueError, match=r"no module declared the notice kind 'tests\.nobody'"):

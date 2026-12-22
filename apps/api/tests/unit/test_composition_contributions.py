@@ -56,6 +56,7 @@ if TYPE_CHECKING:
 JOBS = [
     ("drain-outbox", "15 2 * * *"),
     ("prune-expired", "0 5 * * *"),
+    ("prune-notifications", "30 4 * * *"),  # pack:notifications
     ("reconcile-billing", "0 4 * * *"),  # pack:stripe
     ("reconcile-memberships", "30 3 * * *"),
 ]
@@ -298,7 +299,7 @@ def test_a_notice_kind_declared_twice_stops_startup_and_closes_the_container(
 def test_the_notifier_of_a_built_container_knows_the_kinds_the_modules_declare(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """NTF-02: with the notifications or without them, a module may send only a kind it declared. Nothing here
+    """NTF-02: whether or not anything stores notices, a module may send only a kind it declared. Nothing here
     reaches the database: the kind is checked first."""
     also_contribute(monkeypatch, "build_projects", notice_kinds=[NoticeKind("tests.declared", "Declared")])
     container = build_container(make_settings())
@@ -335,6 +336,7 @@ def test_module_contributions_are_those_of_the_fields_that_have_one_in_field_ord
         }
         assert {
             "identity",
+            "notifications",  # pack:notifications
             "billing",  # pack:stripe
             "email",  # pack:resend
             "projects",
@@ -552,6 +554,7 @@ def test_closing_a_built_container_runs_every_closer_once_in_order(monkeypatch: 
 # The module builders, in the order build_container calls them.
 BUILDERS = [
     "build_identity",
+    "build_notifications",  # pack:notifications
     "build_billing",  # pack:stripe
     "build_email",  # pack:resend
     "build_projects",

@@ -69,6 +69,7 @@ from app.modules.identity.module import IdentityModule, build_identity
 from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
 from app.modules.mcp.service import ServerInfo  # pack:mcp
+from app.modules.notifications.module import NotificationsModule, build_notifications  # pack:notifications
 from app.modules.projects.module import ProjectsModule, build_projects
 
 # new:module:imports (pnpm new:module adds imports above this line)
@@ -86,6 +87,7 @@ class Container:
     settings: Settings
     kernel: Kernel
     identity: IdentityModule
+    notifications: NotificationsModule  # pack:notifications
     billing: BillingModule  # pack:stripe
     email: EmailModule  # pack:resend
     projects: ProjectsModule
@@ -344,6 +346,11 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # No container exists yet to close what a builder opens (pools, threads, clients): ``built`` keeps each module, so
     # that a later failure closes it.
     identity = built.add(build_identity(settings, settings, kernel, overrides))
+    # pack:notifications:start
+    # Before the modules that send notices, so that each takes this adapter and not the one that tells nobody.
+    notifications = built.add(build_notifications(kernel, identity.auth))
+    kernel.notifier = pick(overrides, "notifier", lambda: notifications.service)
+    # pack:notifications:end
     billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))  # pack:stripe
     email = built.add(build_email(settings, overrides))  # pack:resend
     projects = built.add(build_projects(kernel, identity.auth))
@@ -365,6 +372,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         settings=settings,
         kernel=kernel,
         identity=identity,
+        notifications=notifications,  # pack:notifications
         billing=billing,  # pack:stripe
         email=email,  # pack:resend
         projects=projects,
