@@ -5,6 +5,7 @@ import { useId, useRef, useState } from "react";
 import type { Schemas } from "@/lib/api/client";
 import { hasCode } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
+import { severalFinished, useProcessingRefresh } from "@/lib/api/use-processing-refresh";
 import { usePagedList } from "@/lib/use-paged-list";
 import { PanelBoundary } from "@/ui/panel-boundary";
 import { EmptyState, ErrorState, LoadingState } from "@/ui/state-views";
@@ -17,14 +18,24 @@ import { Ask } from "./ask";
 import { isUnderWay, statusLine } from "./describe";
 import { DocumentRow } from "./document-row";
 import { NotSetUp } from "./not-set-up";
-import { useDocumentRefresh } from "./use-document-refresh";
+
+/** The longest wait between two looks at documents being processed: it takes from a second to many minutes. */
+const SLOWEST_LOOK_MS = 30_000;
 
 type KnowledgeDocument = Schemas["DocumentOut"];
+/** What one look says of a document: that it is done, and how, or that it is gone. */
+type News = { sentence: string; outcome: "ready" | "failed" | "gone" };
 /** A row of the list: a list panel names what it deletes by `name`, which for a document is its title. */
 type Row = KnowledgeDocument & { name: string };
 
 const toRow = (document: KnowledgeDocument): Row => ({ ...document, name: document.title });
 const rows = (page: Schemas["DocumentPage"]) => ({ ...page, items: page.items.map(toRow) });
+
+/** Whether a later look found a document further on than it was. */
+const movedOn = (before: KnowledgeDocument, after: KnowledgeDocument) =>
+  (["status", "code", "passage_count", "embedded_count"] as const).some(
+    (field) => before[field] !== after[field],
+  );
 
 /**
  * The knowledge base of the active tenant (RAG-01 to RAG-08). What may be done comes from the API's `can`, each
@@ -75,32 +86,46 @@ function Knowledge({ orgId }: { orgId: string | null }) {
   const see = (document: KnowledgeDocument) =>
     setLooked((before) => new Map(before).set(document.id, document));
 
-  function gone(id: string) {
+  /** Takes a document that is not there any more off the list, and says what to say of it. */
+  function gone(id: string): News | undefined {
     const document = shown.find((each) => each.id === id);
-    if (!document) return;
+    if (!document) return undefined;
     // Focus that stood on the row goes to the list's heading with it (FE-09).
     const row = [...(listRef.current?.querySelectorAll<HTMLElement>("li[data-document]") ?? [])].find(
       (each) => each.dataset.document === id,
     );
     const origin = focusIn(row);
     list.remove(id);
-    panel.announce(`“${document.title}” is no longer in the knowledge base.`);
     if (origin) focusAfterRender(() => headingRef.current, origin);
+    return { sentence: `“${document.title}” is no longer in the knowledge base.`, outcome: "gone" };
   }
 
-  useDocumentRefresh(
+  useProcessingRefresh<KnowledgeDocument, News>(
     orgId,
     shown.filter(isUnderWay).map((document) => document.id),
     {
-      changed: (document) => {
+      slowestMs: SLOWEST_LOOK_MS,
+      read: (id, signal) => api.getKnowledgeDocument(orgId, id, { signal }),
+      show: (document) => {
         const before = shown.find((each) => each.id === document.id);
-        if (!before) return; // deleted meanwhile
+        if (!before) return "same"; // deleted meanwhile
         see(document);
-        if (before.status !== document.status && !isUnderWay(document)) {
-          panel.announce(`“${document.title}”. ${statusLine(document)}`);
-        }
+        if (isUnderWay(document)) return movedOn(before, document) ? "changed" : "same";
+        const sentence = `“${document.title}”. ${statusLine(document)}`;
+        return { news: { sentence, outcome: document.status === "ready" ? "ready" : "failed" } };
       },
       gone,
+      report: (news) => {
+        const finished = news.filter((each) => each.outcome !== "gone");
+        const ready = finished.filter((each) => each.outcome === "ready").length;
+        const said = news.filter((each) => each.outcome === "gone").map((each) => each.sentence);
+        const [only] = finished;
+        if (only) {
+          const several = severalFinished("document", ready, finished.length - ready);
+          said.unshift(finished.length === 1 ? only.sentence : several);
+        }
+        panel.announce(said.join(" "));
+      },
     },
   );
 
@@ -113,6 +138,12 @@ function Knowledge({ orgId }: { orgId: string | null }) {
     panel.clear();
     see(await api.retryKnowledgeDocument(orgId, document.id));
     panel.announce(`Trying “${document.title}” again.`);
+  }
+
+  function retryFailed(id: string, error: unknown) {
+    if (!hasCode(error, "NOT_FOUND")) return panel.fail(error);
+    const said = gone(id);
+    if (said) panel.announce(said.sentence);
   }
 
   return (
@@ -161,9 +192,7 @@ function Knowledge({ orgId }: { orgId: string | null }) {
                   deleteRef={panel.deleteButton(row.id)}
                   onDelete={() => void panel.deleteItem(row)}
                   retry={() => retry(document)}
-                  onRetryFailed={(error) =>
-                    hasCode(error, "NOT_FOUND") ? gone(document.id) : panel.fail(error)
-                  }
+                  onRetryFailed={(error) => retryFailed(document.id, error)}
                 />
               );
             })}

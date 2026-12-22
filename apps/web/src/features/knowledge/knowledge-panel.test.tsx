@@ -552,6 +552,84 @@ describe("deleting", () => {
   });
 });
 
+describe("documents being worked on", () => {
+  const working = (count: number) =>
+    Array.from({ length: count }, (_, at) =>
+      doc(`d${at}`, `T${at}`, { status: "processing", passage_count: null, embedded_count: 0 }),
+    );
+  /** Every `GET` sent, with its signal. */
+  let sent: { orgId: string | null; id: string; signal: AbortSignal }[] = [];
+
+  /** Answers each document's `GET` with `found(id)`, one after another, 40 ms apart, unless it is cancelled. */
+  function answers(found: (id: string) => Doc | ApiError) {
+    api.getKnowledgeDocument.mockImplementation(
+      (orgId: string | null, id: string, { signal }: { signal: AbortSignal }) => {
+        sent.push({ orgId, id, signal });
+        const result = found(id);
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(
+            () => (result instanceof ApiError ? reject(result) : resolve(result)),
+            40 * (Number(id.slice(1)) + 1),
+          );
+          signal.addEventListener("abort", () => clearTimeout(timer));
+        });
+      },
+    );
+  }
+
+  beforeEach(() => {
+    sent = [];
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const announced = () => screen.getAllByRole("status").map((each) => each.textContent);
+
+  it("ends after one look when all of them are ready by then, and says it in one sentence", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue(listing(working(10)));
+    answers((id) => doc(id, `T${id.slice(1)}`));
+    await renderPanel();
+    await act(() => vi.advanceTimersByTimeAsync(2_500));
+
+    expect(screen.getAllByText("Ready: 3 passages")).toHaveLength(10);
+    expect(announced()).toContain("10 documents are ready.");
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(sent).toHaveLength(10);
+    expect(sent.filter(({ signal }) => signal.aborted)).toEqual([]);
+  });
+
+  it("says how many are ready and how many failed, and names one alone", async () => {
+    clerk.organization = { id: "org_1", name: "Acme" };
+    api.listKnowledgeDocuments.mockResolvedValue(listing(working(3)));
+    let second = false;
+    answers((id) => {
+      if (id === "d2" && !second) return doc(id, "T2", { status: "processing", passage_count: null });
+      if (id === "d1") return doc(id, "T1", { status: "failed", code: "embedding_failed" });
+      return doc(id, `T${id.slice(1)}`);
+    });
+    await renderPanel();
+    await act(() => vi.advanceTimersByTimeAsync(2_500));
+    expect(announced()).toContain("1 document is ready, 1 failed.");
+    expect(sent.map(({ orgId }) => orgId)).toEqual(["org_1", "org_1", "org_1"]);
+
+    second = true;
+    await act(() => vi.advanceTimersByTimeAsync(2_500));
+    expect(announced()).toContain("“T2”. Ready: 3 passages");
+    expect(sent).toHaveLength(4);
+  });
+
+  it("says which one is gone, in the sentence of its look", async () => {
+    api.listKnowledgeDocuments.mockResolvedValue(listing(working(2)));
+    answers((id) =>
+      id === "d0" ? new ApiError(404, "NOT_FOUND", "Gone.", null) : doc(id, `T${id.slice(1)}`),
+    );
+    await renderPanel();
+    await act(() => vi.advanceTimersByTimeAsync(2_500));
+    expect(screen.queryByRole("heading", { level: 3, name: "T0" })).toBeNull();
+    expect(announced()).toContain("“T1”. Ready: 3 passages “T0” is no longer in the knowledge base.");
+  });
+});
+
 describe("asking", () => {
   const ask = async (words: string) => {
     await userEvent.type(screen.getByLabelText("Your question"), words);
