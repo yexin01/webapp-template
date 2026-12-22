@@ -262,6 +262,11 @@ def refused_part(error: ProviderError, carried: frozenset[str]) -> str | None:
     return None
 
 
+def says_not_taken(said: str) -> bool:
+    """Whether words, in lower case, say that something of a request is not taken."""
+    return re.search(_NOT_TAKEN, said) is not None
+
+
 def _said(message: str) -> str:
     """A message as it is matched: in lower case, without the path Google's messages start with."""
     return re.sub(r"^[\s*]*(?:generatecontentrequest\.)?(?:generation_?config\.)?", "", message.lower())
