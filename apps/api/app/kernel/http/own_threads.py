@@ -13,12 +13,30 @@ from the client and hold its connection.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 import anyio
 import anyio.to_thread
 
 from app.kernel.errors import RateLimitedError
+
+_NO_REQUEST_THREAD = "takes_no_request_thread"
+
+
+@contextmanager
+def off_the_request_threads() -> Iterator[None]:
+    """For work on a thread that takes none of the request threads: says so of the thread while the block runs. The
+    database keeps its waiter places for request threads (``app.kernel.infrastructure.db``, which reads the attribute
+    by name, so that this file needs no other to be taken elsewhere), so such a thread waits for a connection instead
+    of being refused one."""
+    thread = threading.current_thread()
+    before = getattr(thread, _NO_REQUEST_THREAD, False)
+    setattr(thread, _NO_REQUEST_THREAD, True)
+    try:
+        yield
+    finally:
+        setattr(thread, _NO_REQUEST_THREAD, before)
 
 
 class OwnThreads:
@@ -38,8 +56,13 @@ class OwnThreads:
         """What ``work()`` returns or raises; ``RateLimitedError`` (429) while every place is taken."""
         if not self._places.acquire(blocking=False):
             raise RateLimitedError(retry_after_seconds=1)
+
+        def apart() -> T:
+            with off_the_request_threads():
+                return work()
+
         try:
             # A limiter of its own: the default one counts the request threads.
-            return await anyio.to_thread.run_sync(work, limiter=anyio.CapacityLimiter(1))
+            return await anyio.to_thread.run_sync(apart, limiter=anyio.CapacityLimiter(1))
         finally:
             self._places.release()

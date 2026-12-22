@@ -11,6 +11,7 @@ import json
 import logging
 import threading
 from collections.abc import AsyncIterator, Callable
+from concurrent.futures import Future
 from dataclasses import replace
 from typing import Any
 from uuid import UUID, uuid4
@@ -48,6 +49,7 @@ from tests.conftest import Harness, superuser_query
 from tests.idempotency import key_in_flight, key_scope
 from tests.llm_fakes import ScriptedChatModel, call, calls, says
 from tests.lock_waits import wait_for_lock_wait
+from tests.waiter_places import Crowd, select_one
 from tests.waiting import wait_until
 
 pytestmark = pytest.mark.db
@@ -963,6 +965,27 @@ def test_a_run_whose_thread_cannot_start_leaves_nothing_behind(
     events_of(post(harness, conversation, "a title", message_id=message_id))  # its place was given back
     for close in harness.container.assistant.contribution.closers:
         close()  # no thread that never started is waited for
+
+
+def test_a_runs_thread_waits_for_a_connection_while_requests_take_every_waiter_place(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """It takes no request thread, so it takes no waiter place: a run goes on, and what it used is counted."""
+    database = make_harness().container.kernel.database
+    done: Future[int] = Future()
+
+    def work() -> None:
+        try:
+            done.set_result(select_one(database))
+        except BaseException as error:  # noqa: BLE001 - reported to the test
+            done.set_exception(error)
+
+    with Crowd(database) as crowd:
+        routes.Runs().start(work, threading.Event())
+        with pytest.raises(TimeoutError):
+            done.result(0.5)
+        crowd.disperse()
+        assert done.result(10) == 1
 
 
 def test_a_place_is_given_back_when_the_rate_limit_refuses(make_harness: Callable[..., Harness]) -> None:
