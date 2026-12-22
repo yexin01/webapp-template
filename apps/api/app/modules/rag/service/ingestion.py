@@ -36,7 +36,8 @@ logger = logging.getLogger(__name__)
 FEATURE = "rag"  # what the calls of the models are counted under (LLM-15)
 EMBED_BATCH = 64  # passages per call of the embedding model
 BATCHES_PER_STEP = 4  # per event, so that no handler runs for long
-# No request is made after this long: a provider can be slow, and the pass that runs the handler has a minute.
+# No request is made after this long. The pass after a response may start the handler 60 s after it, and a request is
+# waited for up to LLM_ANSWER_TIMEOUT_SECONDS (120 s by default): together within the 300 s a function has (ARCH-15).
 _RUN_TIME = timedelta(seconds=40)
 _GIVE_UP_AFTER_HOURS = 72  # the files module fails a stalled extraction after two days
 _PER_RUN = 100

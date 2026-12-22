@@ -88,6 +88,8 @@ SLOW_TYPES = [
     "files.file_deleted",  # pack:files
     "files.uploaded",  # pack:files
     "identity.user_deleted",  # pack:stripe
+    "rag.document_added",  # pack:rag
+    "rag.passages_stored",  # pack:rag
 ]
 
 
