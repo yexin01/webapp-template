@@ -28,11 +28,11 @@ from tests.conftest import (
     PRICE_YEARLY,  # pack:stripe
     PRODUCT_PRO,  # pack:stripe
     TEST_FILES_DIR,  # pack:files
-    FrozenClock,  # pack:files
     Harness,
     grant_to_administrator,
     superuser_query,
 )
+from tests.frozen_clock import FrozenClock  # pack:files
 from tests.integration.test_email_check import FakeEmailSender  # pack:resend
 
 pytestmark = pytest.mark.db

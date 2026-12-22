@@ -4,16 +4,28 @@
 
 If you were asked to build a feature with this repository as the reference, read docs/features/README.md first: it lists every feature and the three ways to take one. Then read only the guide of the feature you need.
 
+- Code taken into another project is under the Apache License 2.0 and imports itself as `app.…`: docs/features/README.md says what the licence asks of a copy, and what to do when that project has a package `app` of its own.
 - `pnpm init-template --list` prints the optional features (packs), and `pnpm init-template --with <names>` makes an app that has only those.
 - `pnpm --silent pack:show <name> --summary` lists what one feature consists of: the files to copy, its settings and dependencies, and the lines of shared files to merge. Then `pnpm --silent pack:show <name> <path>` gives one shared file's regions with their text. `--json` gives data; without `--summary` or a path it prints everything, which for a large feature is thousands of lines.
 
 ## Features
 
 - [Every feature, with how to take one](docs/features/README.md): the index; start here
+- [Recipes](docs/features/recipes.md): features combined, such as a chat with your documents, and a worked example
 - [The integrations and their settings](docs/integrations.md): Clerk, Stripe, Supabase, PostHog, Sentry, language models, Resend, file storage, web search, MCP
-- [Reading web pages](docs/features/scrape.md): a page as Markdown, safe against server-side request forgery <!-- pack:scrape -->
+- [Assistant](docs/features/assistant.md): a chat whose model uses tools that only read, the answer shown as it is written <!-- pack:assistant -->
 - [A knowledge base](docs/features/rag.md): documents in, passages and cited answers out, on PostgreSQL with pgvector <!-- pack:rag -->
+- [Web search](docs/features/websearch.md): Tavily, Brave or Exa, from a page or from your own code <!-- pack:websearch -->
+- [Reading web pages](docs/features/scrape.md): a page as Markdown, safe against server-side request forgery <!-- pack:scrape -->
+- [Files](docs/features/files.md): uploads straight to an S3-compatible store, and each file's text read in the background <!-- pack:files -->
+- [Notifications](docs/features/notifications.md): a bell, a list and each user's switches, inside the app <!-- pack:notifications -->
 - [Outgoing webhooks](docs/features/outgoing-webhooks.md): your app's events sent to your customers' servers, signed and retried <!-- pack:outgoing-webhooks -->
+- [Language models](docs/features/llm.md): chat with tools, structured output and embeddings of five providers, within daily token budgets <!-- pack:llm -->
+- [Stripe](docs/integrations.md#stripe): Free and Pro subscriptions, a customer portal and a paywall <!-- pack:stripe -->
+- [Resend](docs/integrations.md#resend): transactional email <!-- pack:resend -->
+- [MCP clients](docs/integrations.md#mcp-clients-optional): read-only access for AI agents outside the app <!-- pack:mcp -->
+- [Sentry](docs/integrations.md#sentry): error monitoring <!-- pack:sentry -->
+- [PostHog](docs/integrations.md#posthog): product analytics <!-- pack:posthog -->
 
 ## Architecture and rules
 

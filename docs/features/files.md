@@ -22,7 +22,7 @@ A file belongs to a user or to an organization, and the database enforces it (ro
 
 | Variable | Default | What it is |
 |---|---|---|
-| `FILES_MODE` | `mock` | `mock` keeps files in a folder on this machine and calls nothing. `sandbox` and `live` use your store: `sandbox` is refused in production, `live` outside it. `disabled`: uploading and downloading answer `503`; files already read can still be listed, read and deleted |
+| `FILES_MODE` | `mock` | `mock` keeps files in a folder on this machine and calls nothing. `sandbox` and `live` use your store: `mock` and `sandbox` are refused in production, `live` outside it. `disabled`: uploading and downloading answer `503`; files already read can still be listed, read and deleted |
 | `FILES_S3_ENDPOINT` | | `sandbox` and `live`: the store's address without the bucket. `https`, except on this machine |
 | `FILES_S3_REGION` | `auto` | The store's region (`auto` for R2) |
 | `FILES_S3_BUCKET` | | A private bucket |
@@ -186,29 +186,118 @@ A file's name and its text were written by people: show them as text, and follow
 
 In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show files --summary` lists every file and every line of the shared ones.
 
-In any other codebase, copy these whole, then add the lines listed under the table: the folder `apps/api/app/modules/files/`, the migration `supabase/migrations/20261222000200_files.sql`, the folder `apps/web/src/features/files/`, `apps/web/src/app/files/page.tsx` and the hook that looks again at what is being processed, `apps/web/src/lib/api/use-processing-refresh.ts`. With their tests: `apps/api/tests/integration/test_files_*.py`, `apps/api/tests/unit/test_files_*.py`, `apps/api/tests/files_documents.py` and `apps/api/tests/files_s3_stub.py` (the web app's tests are in the feature's folder, and the hook's beside it).
-`test_files_notifications.py` needs the pack `notifications`: without it, leave that test out. <!-- pack:notifications -->
-`test_files_webhooks.py` needs the pack `outgoing-webhooks`: without it, leave that test out. <!-- pack:outgoing-webhooks -->
+In any other codebase, copy the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
 
-| Part | Needs | In its place |
+```take
+files:
+  apps/api/app/__init__.py
+  apps/api/app/kernel/__init__.py
+  apps/api/app/kernel/application/__init__.py
+  apps/api/app/kernel/application/outbox.py
+  apps/api/app/kernel/application/rate_limit.py
+  apps/api/app/kernel/application/tenant_writes.py
+  apps/api/app/kernel/authorization.py
+  apps/api/app/kernel/diagnostics.py
+  apps/api/app/kernel/errors.py
+  apps/api/app/kernel/events.py
+  apps/api/app/kernel/http/__init__.py
+  apps/api/app/kernel/http/own_threads.py
+  apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/tenant_sql.py
+  apps/api/app/kernel/jobs.py
+  apps/api/app/kernel/notices.py
+  apps/api/app/kernel/pagination.py
+  apps/api/app/kernel/ports.py
+  apps/api/app/kernel/strict_input.py
+  apps/api/app/kernel/tenancy.py
+  apps/api/app/kernel/text.py
+  apps/api/app/modules/__init__.py
+  apps/api/app/modules/files/__init__.py
+  apps/api/app/modules/files/adapters/__init__.py
+  apps/api/app/modules/files/adapters/child.py
+  apps/api/app/modules/files/adapters/disabled.py
+  apps/api/app/modules/files/adapters/extraction/__init__.py
+  apps/api/app/modules/files/adapters/extraction/common.py
+  apps/api/app/modules/files/adapters/extraction/office.py
+  apps/api/app/modules/files/adapters/extraction/pdf.py
+  apps/api/app/modules/files/adapters/extraction/text.py
+  apps/api/app/modules/files/adapters/extractor.py
+  apps/api/app/modules/files/adapters/local.py
+  apps/api/app/modules/files/adapters/repository.py
+  apps/api/app/modules/files/adapters/s3.py
+  apps/api/app/modules/files/adapters/sigv4.py
+  apps/api/app/modules/files/api.py
+  apps/api/app/modules/files/domain.py
+  apps/api/app/modules/files/ports.py
+  apps/api/app/modules/files/probe.py
+  apps/api/app/modules/files/service.py
+tests:
+  apps/api/tests/__init__.py
+  apps/api/tests/files_documents.py
+  apps/api/tests/files_s3_stub.py
+  apps/api/tests/frozen_clock.py
+  apps/api/tests/unit/__init__.py
+  apps/api/tests/unit/test_files_domain.py
+  apps/api/tests/unit/test_files_extraction.py
+  apps/api/tests/unit/test_files_extractor.py
+  apps/api/tests/unit/test_files_local.py
+  apps/api/tests/unit/test_files_probe.py
+  apps/api/tests/unit/test_files_s3.py
+  apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_text.py
+packages:
+  anyio
+  cryptography
+  httpx>=0.28,<0.29
+  psycopg[binary]>=3.3,<3.4
+  pydantic>=2.14,<3
+  pypdf>=6.21,<7
+  pytest>=9.1,<10
+web files:
+  apps/web/src/features/files/use-leave-warning.ts
+web packages:
+  react@19.3.1
+```
+
+`pytest tests/unit` runs these tests with no database, no store and no fixture of the template: the S3 adapter is checked against a stand-in on this machine. The child process that reads a file is `python -m app.modules.files.adapters.child`, so change that path in `adapters/extractor.py` if you move the package. `use-leave-warning.ts` asks before the page is left during an upload, with React alone. `cryptography` is for pypdf: many PDFs that only forbid copying are encrypted and open with no password, and without it such a file is refused as encrypted.
+
+Write or adapt these:
+
+| File | What it takes from the template | What to give it |
 |---|---|---|
-| `adapters/s3.py`, `adapters/sigv4.py` | `httpx`; a clock with `now()`; three error classes of `app/kernel/errors.py` | Your own errors. Signature Version 4 uses the standard library |
-| `adapters/local.py`, `adapters/disabled.py` (the stores of `mock`, the default, and of `disabled`) | A folder, the API's public address, the clock. `module.py` imports both | Leave them only if you take their two branches out of `module.py` |
-| `adapters/extraction/`, `adapters/child.py`, `adapters/extractor.py` | `pypdf`; `visible` from `app/kernel/text.py` | The child process is `python -m app.modules.files.adapters.child`: change the module path |
-| `domain.py`, `service.py`, `ports.py`, `api.py` (what another module imports) | `authorize()`, a `TenantContext`, a rate limiter, a transaction with the repository, the outbox, and `app/kernel/notices.py` (`NoticeKind`, `Notifier`) | Your authorization and a queue that retries. `tell_failed` and its event are the only use of the notices: your own way to tell a user, or delete both |
-| `adapters/repository.py` and the migration | PostgreSQL, row-level security, the roles the migration names | Your own tables, with the same rule: the owner filters every query |
-| `routes.py`, `module.py`, `probe.py`, `settings.py` | FastAPI and the kernel's wiring, configuration and diagnostics types | Your router, your configuration and your check |
-| `tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | If no model calls tools, delete it, its test `apps/api/tests/integration/test_files_model_tools.py` and the two lines of `module.py` marked `pack:assistant` | <!-- pack:assistant -->
-| The web feature and its page | React; `useApi`, the paged list, the list panel and state helpers, `TenantScope`; `upload.ts` uses `XMLHttpRequest` alone, for progress | Your own list and calls; `upload-queue.ts` needs only the calls of its port |
+| `modules/files/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without the endpoint, bucket and keys in `sandbox` or `live` |
+| `modules/files/module.py` | `Kernel`, `Contribution`, `pick`, `Job`, `Subscription`, `AuthDeps`, `API_PREFIX` | `store = S3FileStore(endpoint=…, region=…, bucket=…, access_key_id=…, secret_access_key=…, clock=clock)` (`LocalFileStore(directory=…, public_url=…, clock=clock)` for `mock`, `DisabledFileStore()`), then `FileService(tx, store, ChildProcessExtractor(timeout_seconds=…), limiter, clock, FileLimits(…), NoopNotifier())`. `NoopNotifier`, of `app/kernel/notices.py`, tells nobody: hand in your own `notify(Notice)` to tell an uploader of a file that cannot be read. Run `service.sweep` once a day and close the S3 store at shutdown |
+| `modules/files/routes.py` | `AuthDeps`, `errors`, the idempotency dependencies, the page cursors, `request_context`, FastAPI and `anyio` | Your router. A completion waits for the store, so run it on `OwnThreads`, as `build_completion_router` does. For `mock` the router also takes the upload, up to `FILES_MAX_BYTES` |
+| The queue | `tx.record(event)` and a `Subscription` | A queue that retries and calls `service.extract(delivered)` for each `FileUploaded`, `service.delete_objects(delivered)` for each `FileDeleted` and `service.tell_failed(delivered)` for each `FileFailed`, where `delivered.event` is that event and `delivered.attempts` counts the tries. The first two wait for the store: keep them off your request threads |
+| The transactions and `supabase/migrations/20261222000200_files.sql` | `adapters/repository.py` asks a psycopg connection; the migration names the template's users, organizations, roles and `app.ctx_*()` functions | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgFileRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`, the first under row-level security as the caller. Your tables under the same rule: the owner filters every query |
+| The limiter | `RateLimiter(tx, clock)` | A `hit(bucket, limit, window_seconds)` that raises `RateLimitedError(retry_after_seconds=…)`, or `rate_limit.py` with a store of counters your instances share |
+| `modules/files/tools.py` | `StrictInput` through `kernel/http/schemas.py` and the model tools of `kernel/model_tools.py`, which the assistant pack brings | If no model calls tools, leave it out, with its test `tests/integration/test_files_model_tools.py` and the lines of `module.py` marked `pack:assistant` | <!-- pack:assistant -->
 
-The lines, in files you have already (`pnpm --silent pack:show files <path>` prints them):
+The lines to add in files you have already (`pnpm --silent pack:show files <path>` prints them):
 
 - `apps/web/src/lib/api/client.ts`: the seven calls `listFiles`, `createFile`, `getFile`, `completeFile`, `downloadFile`, `fileText` and `deleteFile`. The page does not type-check without them; their types come from the API's document (`pnpm contracts`).
 - `.env.example`: the `FILES_*` lines and `NEXT_PUBLIC_FILES_ORIGIN`.
 - `vercel.json`: the daily cron `/api/v1/jobs/sweep-files`, or your own scheduler for the job `sweep-files`. Without it, abandoned uploads and objects that could not be deleted at once stay in the store.
-- `apps/api/pyproject.toml`: `pypdf`.
-- API: `app/kernel/diagnostics.py` (the check's key, `IntegrationKey.FILES`); `app/kernel/wiring.py`, `app/kernel/http/app.py` and `app/kernel/http/middleware.py` (`upload_limits`: the mock store's route takes a body of up to `FILES_MAX_BYTES`); `app/settings.py`, `app/bootstrap.py` and `app/doctor.py` (the settings, the module's registration and `pnpm check:setup`). For the tests, the lines of `apps/api/tests/conftest.py`.
+- API: `app/kernel/diagnostics.py` is copied with the list; `app/kernel/http/app.py` and `app/kernel/http/middleware.py` carry `upload_limits`, so that the mock store's route takes a body of up to `FILES_MAX_BYTES`: give your server the same exception.
 - Web: the `Files` line of `ui/tools-menu.tsx`; `filesOrigin` in `lib/csp.ts`, `lib/env.server.ts` and `next.config.ts`, so that the browser may send to your store; and, for `mock`, `filesThroughApp` in `lib/env.server.ts` with the `proxyClientMaxBodySize` lines of `next.config.ts`, without which an app with a `proxy.ts` cuts an upload over 10 MB short.
+
+The web part, apart from `use-leave-warning.ts`:
+
+| Files under `apps/web/src/` | Needs | In their place |
+|---|---|---|
+| `features/files/upload.ts`, `upload-queue.ts`, `describe.ts` and `xhr.testing.ts` | The generated types, `ApiError`, `hasCode` and `formErrors`; `upload.ts` uses `XMLHttpRequest` alone, for progress | Your types and error type: `upload-queue.ts` needs only the calls of its port |
+| `lib/api/use-processing-refresh.ts`, a hook of the core that `/files` asks with | `useApi` and `hasCode` | Your own asking again while a file is read |
+| The rest of `features/files/` and `app/files/page.tsx` | React; `useApi`, the paged list, the list panel and state helpers, `TenantScope`, the shared classes | Your own list and calls |
+
+Tests that stay behind, and what to test in their place:
+
+| Test | Why it stays | Test instead |
+|---|---|---|
+| `tests/unit/test_files_settings.py` | Builds the template's configuration | Each refusal of the settings row |
+| `tests/unit/test_files_notice_words.py` | Reads the words of the page in `apps/web/src/features/files/describe.ts` | The notice says why in the words of your page |
+| `tests/integration/test_files_*.py` | The app harness and the database | The quota and the limit of uploads under way, two declarations at once, a completion twice, an upload address that cannot change a completed file, another owner's file that is not found, and an uploader told once of a file that cannot be read |
+
+Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Two rows are different here: the limit on a request body has one exception, the mock store's upload route; and nothing may log a signed address, which lets its holder use it until it expires.
 
 ## How it works
 
@@ -263,7 +352,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | A download | An attachment with a safe name; the page follows only `http(s)` addresses | `unit/test_files_s3.py`: `test_a_download_address_downloads_and_never_displays`; panel: "follows no address that is not a web one" |
 | A store that ignores what a download address asks | The object itself says `attachment`; the check of the store fails where a download is not one | `unit/test_files_s3.py`: `test_the_kept_copy_is_a_download_even_where_an_address_cannot_say_so`; `unit/test_files_probe.py`: `test_a_download_that_is_not_an_attachment_fails_the_check` |
 | Names, addresses or contents in logs | In none | `integration/test_files_api.py`: `test_names_addresses_and_contents_stay_out_of_the_logs` |
-| A file that cannot be read, also one the sweep marks | Its uploader is told why, in the page's words; a file that is read tells nobody | `integration/test_files_notices.py`: `test_an_unsupported_file_tells_its_uploader_the_reason_and_links_to_the_page`, `test_a_processing_the_sweep_marks_failed_tells_the_uploader`, `test_a_file_that_is_read_tells_nobody`; `unit/test_files_domain.py`: `test_a_notice_says_why_in_the_words_of_the_page` |
+| A file that cannot be read, also one the sweep marks | Its uploader is told why, in the page's words; a file that is read tells nobody | `integration/test_files_notices.py`: `test_an_unsupported_file_tells_its_uploader_the_reason_and_links_to_the_page`, `test_a_processing_the_sweep_marks_failed_tells_the_uploader`, `test_a_file_that_is_read_tells_nobody`; `unit/test_files_notice_words.py`: `test_a_notice_says_why_in_the_words_of_the_page` |
 | Deleted before its notice, or its uploader's account deleted | Nobody is told, and nothing fails | `integration/test_files_notices.py`: `test_a_file_deleted_before_its_notice_is_told_of_nothing`, `test_a_file_whose_uploaders_account_is_deleted_tells_nobody`, `test_a_file_deleted_with_its_account_tells_nobody_and_raises_nothing` |
 | The uploader left the organization | Not told about its file, and nothing fails; the notice handled twice is one | `integration/test_files_notifications.py`: `test_an_uploader_who_is_no_longer_there_is_told_nothing_and_nothing_fails`, `test_the_notice_run_twice_is_one_notification` | <!-- pack:notifications -->
 | A name longer than a notice has room for, or with characters that reorder text | On one line, without them, cut so that the reason still shows | `integration/test_files_notices.py`: `test_a_name_is_shown_on_one_line_without_hidden_characters_and_leaves_room_for_the_reason` |

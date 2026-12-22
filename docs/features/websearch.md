@@ -20,7 +20,7 @@ A search reads no data of a user or an organization, so anyone signed in may sea
 
 | Variable | Default | What it is |
 |---|---|---|
-| `WEBSEARCH_MODE` | `mock` | `mock` makes pages up and calls nothing. `sandbox` and `live` search with the provider: `sandbox` is refused in production, `live` outside it. `disabled` answers `503 NOT_CONFIGURED` |
+| `WEBSEARCH_MODE` | `mock` | `mock` makes pages up and calls nothing. `sandbox` and `live` search with the provider: `mock` and `sandbox` are refused in production, `live` outside it. `disabled` answers `503 NOT_CONFIGURED` |
 | `WEBSEARCH_PROVIDER` | `tavily` | `tavily`, `brave` or `exa` |
 | `WEBSEARCH_API_KEY` | | The provider's key. `sandbox` and `live` refuse to start without it |
 | `WEBSEARCH_TIMEOUT_SECONDS` | `10` | For one search with its retries, above 0, up to 30. Waits to connect and for the answer's headers can pass it ([How it works](#how-it-works)) |
@@ -111,31 +111,90 @@ A job or an event handler has no request, so nothing hands it the `TenantContext
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show websearch --summary` lists every file and every line of the shared ones. In any other codebase, copy these, with their tests (`apps/api/tests/*/test_websearch_*.py` and the panel's `.test.tsx`):
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show websearch --summary` lists every file and every line of the shared ones.
 
-| File under `apps/api/app/modules/websearch/` | Needs | In its place |
+In any other codebase, copy the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+
+```take
+files:
+  apps/api/app/__init__.py
+  apps/api/app/kernel/__init__.py
+  apps/api/app/kernel/application/__init__.py
+  apps/api/app/kernel/application/outbox.py
+  apps/api/app/kernel/application/rate_limit.py
+  apps/api/app/kernel/authorization.py
+  apps/api/app/kernel/errors.py
+  apps/api/app/kernel/events.py
+  apps/api/app/kernel/http/__init__.py
+  apps/api/app/kernel/http/own_threads.py
+  apps/api/app/kernel/ports.py
+  apps/api/app/kernel/strict_input.py
+  apps/api/app/kernel/tenancy.py
+  apps/api/app/kernel/text.py
+  apps/api/app/kernel/web_address.py
+  apps/api/app/modules/__init__.py
+  apps/api/app/modules/websearch/__init__.py
+  apps/api/app/modules/websearch/adapters/__init__.py
+  apps/api/app/modules/websearch/adapters/brave.py
+  apps/api/app/modules/websearch/adapters/exa.py
+  apps/api/app/modules/websearch/adapters/http.py
+  apps/api/app/modules/websearch/adapters/mock.py
+  apps/api/app/modules/websearch/adapters/tavily.py
+  apps/api/app/modules/websearch/api.py
+  apps/api/app/modules/websearch/domain.py
+  apps/api/app/modules/websearch/ports.py
+  apps/api/app/modules/websearch/service.py
+tests:
+  apps/api/tests/__init__.py
+  apps/api/tests/stub_server.py
+  apps/api/tests/unit/__init__.py
+  apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_text.py
+  apps/api/tests/unit/test_web_address.py
+  apps/api/tests/unit/test_websearch_adapters.py
+  apps/api/tests/unit/test_websearch_domain.py
+  apps/api/tests/unit/test_websearch_service.py
+packages:
+  anyio
+  httpx>=0.28,<0.29
+  idna>=3.20,<4
+  pydantic>=2.14,<3
+  pytest>=9.1,<10
+```
+
+`pytest tests/unit` runs these tests with no database and no fixture of the template. An adapter is any class with a `name` and `search(WebSearch) -> tuple[SearchResult, ...]` (`ports.py`), and `domain.py` uses no framework.
+
+Write or adapt these:
+
+| File | What it takes from the template | What to give it |
 |---|---|---|
-| `__init__.py`, `api.py` | Nothing but the files below | |
-| `domain.py` | `visible` and `one_line` from `app/kernel/text.py` (imports only `re`); `web_address` and `canonical_host` from `app/kernel/web_address.py` (needs `idna`); `Permission` and `InvalidRequestError`. Copy the two kernel files too, with their tests | Your own error for a bad request; delete the permission if you have none |
-| `adapters/__init__.py`, `adapters/http.py`, `adapters/tavily.py`, `adapters/brave.py`, `adapters/exa.py`, `adapters/mock.py` | `httpx`; five error classes of `app/kernel/errors.py` | Your own errors: a refused query, a refused key or request, a used-up plan, an outage. To drop an adapter you will not use, take out its file with its import in `adapters/__init__.py`, its entry in `module.py`, and its name in `SearchProviderName` in `settings.py` (and change the default there if it was `tavily`) |
-| `ports.py`, `service.py` | `authorize()`; `ctx.user_id`; a limiter with `hit(key, limit, window_seconds)` that raises when over | Any limiter shared by your instances |
-| `settings.py` | pydantic; `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your own configuration: the modes, the provider, the key and the four bounds |
-| `routes.py` | FastAPI; `AuthDeps`, `requires`, `errors`, `StrictInput`, `OwnThreads` | Your authentication; a thread pool of fixed size that answers `429` when full |
-| `module.py` | `Kernel`, `Contribution`, `pick`, the diagnostics types | Your own wiring: make an engine, a service and a router |
-| `probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
-| `tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
+| `modules/websearch/settings.py` | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields: `websearch_mode` (`mock`, `sandbox`, `live`, `disabled`), `websearch_provider`, `websearch_api_key: SecretStr \| None`, the timeout and the three bounds. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key in `sandbox` or `live` |
+| `modules/websearch/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `engine = TavilySearch(api_key=key, timeout_seconds=10.0)` (or `BraveSearch`, `ExaSearch`, `MockSearch()`, `None` for `disabled`), then `WebSearchService(engine, limiter, searches_per_user_per_minute=10, searches_global_per_day=1000, max_concurrent_searches=4)`. Call `engine.close()` at shutdown (the mock has none) |
+| `modules/websearch/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, a request model that inherits `StrictInput`, and `await OwnThreads(4).run(lambda: service.search(ctx, body.to_search()))` |
+| The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py`: then `outbox.py`, `events.py` and `ports.py` are not needed |
+| `tests/architecture/test_http_clients.py` (optional) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else. Put your source folders and your files in the lists at its top; `modules/websearch/adapters/http.py` builds one |
+| `modules/websearch/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
+| `modules/websearch/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
 
-The web part is under `apps/web/src/`:
+The web part is under `apps/web/src/`, and every file of it uses the template's web kit:
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| `features/websearch/index.ts`, `features/websearch/web-search-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `ApiError`, the state views and the generated types | Your fetch call and your form; the rules to keep are below |
+| `features/websearch/index.ts`, `features/websearch/web-search-panel.tsx` | React; `useApi`, `useAction`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError`, `inputErrors`, `ApiError`, the state views and the generated types | Your fetch call and your form; the rules to keep are [below](#edge-cases-handled) |
 | `features/websearch/web-search.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `stack`, `list`, `list-item`, `inline-form`, `button`, `button-primary`, `notice`, `notice-warning`, `muted`, `page-heading`, `visually-hidden`: without the last, the line that announces the results shows on the screen) | Your own styles |
 | `app/web-search/page.tsx` | The Next.js App Router | A route that renders the panel |
 | `webSearch` in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | A `POST` to your route |
 | The `Web search` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
 
-`domain.py` uses no framework, and an adapter is any class with a `name` and `search(WebSearch) -> tuple[SearchResult, ...]` (`ports.py`).
+Tests that stay behind, and what to test in their place:
+
+| Test | Why it stays | Test instead |
+|---|---|---|
+| `tests/unit/test_websearch_settings.py` | Builds the template's whole configuration | No key is refused in `sandbox` and `live`; `mock` and `sandbox` are refused in production |
+| `tests/integration/test_websearch_routes.py` | The app harness and the database | `401` without a session, `422` for a bad body, `429` past each limit, and no call to the provider then |
+| `tests/integration/test_websearch_model_tools.py` | The assistant and the harness | The tool searches with the caller's limits | <!-- pack:assistant -->
+
+Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Web search stores nothing, so it needs no table. A query can be personal data: keep request bodies out of your server's logs.
 
 ## How it works
 

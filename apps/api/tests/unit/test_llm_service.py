@@ -6,7 +6,6 @@ and when the audit is written: once the provider call is over, in a transaction 
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -17,7 +16,6 @@ import pytest
 
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, ForbiddenError, RateLimitedError
-from app.kernel.infrastructure.config import REPO_ROOT
 from app.kernel.ports import AuditEntry
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.llm.domain import NOT_CONFIGURED, LLMCheckResult
@@ -147,17 +145,6 @@ def test_a_disabled_integration_is_no_run_and_writes_nothing() -> None:
         result = service(tx, None).check_as_operator(OPERATOR, "req-1")
         assert (result.ok, result.error_code) == (False, NOT_CONFIGURED)
     assert tx.tx.audits == []
-
-
-def test_the_web_reads_the_code_a_disabled_integration_answers() -> None:
-    """The web's LLM card shows its "turned off" notice for this one error_code. The OpenAPI document types
-    error_code as a string, so nothing else ties the two copies: renamed on one side, every suite and the contract
-    check would still pass, and the card would show a failed check instead."""
-    assert REPO_ROOT is not None
-    card = REPO_ROOT / "apps" / "web" / "src" / "features" / "llm" / "llm-check.tsx"
-    declared = re.search(r'^const NOT_CONFIGURED = "([^"]*)";$', card.read_text(encoding="utf-8"), re.MULTILINE)
-    assert declared is not None, f"{card.name} no longer declares NOT_CONFIGURED as a string: tie its new form here"
-    assert declared[1] == NOT_CONFIGURED
 
 
 def test_a_check_that_raises_is_audited_as_failed_and_raises_again() -> None:

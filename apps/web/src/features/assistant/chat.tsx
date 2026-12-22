@@ -34,6 +34,7 @@ export function Chat({
   titled,
   available,
   canUse,
+  onAnswerEnd,
   onConversation,
   onGone,
 }: {
@@ -44,6 +45,8 @@ export function Chat({
   titled: boolean;
   available: boolean | undefined;
   canUse: boolean | undefined;
+  /** An answer of this conversation is no longer being written, however it ended: tokens were spent. */
+  onAnswerEnd: () => void;
   /** A conversation made here, or read again for the name its first message gave it. */
   onConversation: (conversation: Schemas["Conversation"]) => void;
   /** The open conversation turned out to be deleted. */
@@ -92,7 +95,10 @@ export function Chat({
     onSettled: (message) => {
       setFailure(null);
       setAnnouncement(announce(message));
+      onAnswerEnd();
     },
+    // After a stop, the server counts the call a moment after the browser gave up on it.
+    onRechecked: onAnswerEnd,
     onGone: () => {
       if (conversationId !== null) gone(conversationId, "Your next message starts a new one.");
     },
@@ -173,6 +179,7 @@ export function Chat({
       // The Stop button is about to leave: the focus it has goes back to the box.
       if (document.activeElement === stopButton.current) input.current?.focus();
       setStreaming(false);
+      onAnswerEnd();
     }
   }
 

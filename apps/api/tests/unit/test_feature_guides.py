@@ -1,0 +1,319 @@
+"""The copy list of each feature guide (REPO-14): what a guide tells an agent to take into another app is whole.
+
+Under "Take it elsewhere", a guide of ``docs/features/`` gives one fenced block marked ``take``: the files to copy as
+they are, the tests that run there with them, and the packages both need. A heading is a line that ends with a colon,
+and an entry is indented by two spaces below it::
+
+    needs           another guide, whose list is taken first
+    files           Python files under apps/api/
+    tests           their tests, and the helpers of those
+    packages        as apps/api/pyproject.toml asks for them
+    web files       files under apps/web/ that need no part of the template
+    web tests       their tests
+    web packages    name@version, as apps/web/package.json has it
+
+An entry that another pack brings ends with that pack's marker (``<!-- pack:name -->``), so that it goes with the pack.
+
+The check reads Python with ``ast`` and TypeScript by its import lines, and executes nothing. It fails when a listed
+file is missing or imports something the list does not bring, when a package is named that no listed file imports or at
+another range than the project's, and when a test needs what stays behind: a fixture of a conftest.py, the database, or
+a global of the web test setup.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tests.feature_guides import check
+
+REPO = Path(__file__).resolve().parents[4]
+GUIDES = REPO / "docs" / "features"
+
+# Pages of docs/features/ that give no block, each with why. A page that has a block is not listed here, and a name
+# whose page is not there (a pack that was removed, or is not merged yet) is nothing to check.
+WITHOUT_BLOCK = {
+    "README.md": "the index of the features, not one of them",
+    "recipes.md": "combines features: each recipe names the guides, whose blocks say what to take",
+}
+
+
+@pytest.mark.parametrize("guide", sorted(page.name for page in GUIDES.glob("*.md")))
+def test_what_a_guide_says_to_copy_is_whole(guide: str) -> None:
+    assert check(REPO, guide, WITHOUT_BLOCK) == []
+
+
+# -- The check itself, on trees of its own --------------------------------------------------------------------------
+
+PYPROJECT = """
+[project]
+dependencies = ["httpx>=0.28,<0.29", "pyjwt[crypto]>=2.15,<3", "pymupdf>=1,<2"]
+
+[dependency-groups]
+dev = ["pytest>=9.1,<10"]
+"""
+LOCK = "".join(f'[[package]]\nname = "{name}"\n' for name in ("anyio", "httpx", "pyjwt", "pymupdf", "pytest"))
+PACKAGE_JSON = json.dumps({"dependencies": {"react": "19.3.1"}, "devDependencies": {"vitest": "5.0.5"}})
+
+
+def tree(root: Path, block: str, files: dict[str, str], guide: str = "pack.md") -> Path:
+    """A repository with one guide whose block is ``block``, and ``files`` by their paths."""
+    every = {
+        f"docs/features/{guide}": f"# A pack\n\n```take\n{block}```\n",
+        "apps/api/pyproject.toml": PYPROJECT,
+        "apps/api/uv.lock": LOCK,
+        "apps/api/app/__init__.py": "",
+        "apps/web/package.json": PACKAGE_JSON,
+        **files,
+    }
+    for name, text in every.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+def listed(heading: str, *entries: str) -> str:
+    return f"{heading}:\n" + "".join(f"  {entry}\n" for entry in entries)
+
+
+def test_a_whole_list_is_accepted(tmp_path: Path) -> None:
+    block = listed("files", "apps/api/app/__init__.py", "apps/api/app/a.py") + listed("packages", "httpx>=0.28,<0.29")
+    root = tree(tmp_path, block, {"apps/api/app/a.py": "import os\n\nimport httpx\nfrom app import a\n"})
+
+    assert check(root, "pack.md", {}) == []
+
+
+def test_a_listed_file_that_is_not_there(tmp_path: Path) -> None:
+    root = tree(tmp_path, listed("files", "apps/api/app/gone.py"), {})
+
+    assert check(root, "pack.md", {}) == ["apps/api/app/gone.py does not exist"]
+
+
+def test_a_relative_import_is_followed(tmp_path: Path) -> None:
+    block = listed("files", "apps/api/app/__init__.py", "apps/api/app/p/__init__.py", "apps/api/app/p/a.py")
+    files = {
+        "apps/api/app/p/__init__.py": "",
+        "apps/api/app/p/a.py": "from . import b\nfrom .b import thing\nfrom .. import c\n",
+        "apps/api/app/p/b.py": "",
+        "apps/api/app/c.py": "",
+    }
+
+    assert check(tree(tmp_path, block, files), "pack.md", {}) == [
+        "apps/api/app/p/a.py imports apps/api/app/c.py, which the list does not bring",
+        "apps/api/app/p/a.py imports apps/api/app/p/b.py, which the list does not bring",
+    ]
+
+
+def test_an_import_inside_a_function_or_for_types_only_is_read(tmp_path: Path) -> None:
+    source = (
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n    from app.typed import Thing\n"
+        "def later() -> None:\n    import jwt\n"
+    )
+    block = listed("files", "apps/api/app/__init__.py", "apps/api/app/a.py")
+    root = tree(tmp_path, block, {"apps/api/app/a.py": source, "apps/api/app/typed.py": ""})
+
+    assert check(root, "pack.md", {}) == [
+        "apps/api/app/a.py imports apps/api/app/typed.py, which the list does not bring",
+        "apps/api/app/a.py imports jwt: the list names no package for it",
+    ]
+
+
+def test_a_dotted_import_under_another_name_needs_each_step(tmp_path: Path) -> None:
+    files = {
+        "apps/api/app/a.py": "import app.p.q.c as d\n",
+        "apps/api/app/p/__init__.py": "",
+        "apps/api/app/p/q/__init__.py": "",
+        "apps/api/app/p/q/c.py": "",
+    }
+    block = listed("files", "apps/api/app/__init__.py", "apps/api/app/a.py")
+
+    assert check(tree(tmp_path, block, files), "pack.md", {}) == [
+        f"apps/api/app/a.py imports apps/api/app/{name}, which the list does not bring"
+        for name in ("p/__init__.py", "p/q/__init__.py", "p/q/c.py")
+    ]
+
+
+def test_the_init_of_a_package_reads_its_own_folder(tmp_path: Path) -> None:
+    files = {"apps/api/app/p/__init__.py": "from .b import thing\n", "apps/api/app/p/b.py": ""}
+    block = listed("files", "apps/api/app/__init__.py", "apps/api/app/p/__init__.py")
+
+    assert check(tree(tmp_path, block, files), "pack.md", {}) == [
+        "apps/api/app/p/__init__.py imports apps/api/app/p/b.py, which the list does not bring"
+    ]
+
+
+def test_a_file_comes_with_its_packages(tmp_path: Path) -> None:
+    """Without their ``__init__.py`` the copied file sits in another kind of package than the one it was written for."""
+    block = listed("files", "apps/api/app/p/q/a.py")
+    files = {"apps/api/app/p/__init__.py": "", "apps/api/app/p/q/__init__.py": "", "apps/api/app/p/q/a.py": ""}
+
+    assert check(tree(tmp_path, block, files), "pack.md", {}) == [
+        f"apps/api/app/p/q/a.py comes with apps/api/app/{name}, which the list does not bring"
+        for name in ("__init__.py", "p/__init__.py", "p/q/__init__.py")
+    ]
+
+
+def test_a_path_under_another_folder(tmp_path: Path) -> None:
+    root = tree(tmp_path, listed("files", "apps/web/src/a.ts") + listed("web files", "apps/api/app/__init__.py"), {})
+
+    assert check(root, "pack.md", {}) == [
+        "apps/web/src/a.ts is not under apps/api/",
+        "apps/api/app/__init__.py is not under apps/web/",
+    ]
+
+
+def test_a_test_that_needs_the_harness_or_the_database(tmp_path: Path) -> None:
+    conftest = (
+        "import pytest\n@pytest.fixture\ndef db():\n    pass\n@pytest.fixture(name='harness')\ndef h():\n    pass\n"
+    )
+    source = (
+        "import pytest\n"
+        "pytestmark = pytest.mark.db\n"
+        "@pytest.fixture\ndef own(tmp_path, db): ...\n"
+        "def test_a(own, monkeypatch): ...\n"
+        "class TestB:\n    @pytest.mark.usefixtures('harness')\n    def test_c(self): ...\n"
+    )
+    block = listed("files", "apps/api/app/__init__.py") + listed("tests", "apps/api/tests/test_a.py")
+    block += listed("packages", "pytest>=9.1,<10")
+    root = tree(tmp_path, block, {"apps/api/tests/conftest.py": conftest, "apps/api/tests/test_a.py": source})
+
+    assert check(root, "pack.md", {}) == [
+        "apps/api/tests/test_a.py is marked db: it needs the database",
+        "apps/api/tests/test_a.py uses the fixture db of a conftest.py",
+        "apps/api/tests/test_a.py uses the fixture harness of a conftest.py",
+    ]
+
+
+def test_a_fixture_or_an_argument_of_the_test_s_own_is_not_the_harness_s(tmp_path: Path) -> None:
+    conftest = "import pytest\n@pytest.fixture\ndef db():\n    pass\n@pytest.fixture\ndef user():\n    pass\n"
+    source = (
+        "import pytest\n"
+        "@pytest.fixture\ndef db(): ...\n"
+        "@pytest.mark.parametrize('user, other', [(1, 2)])\ndef test_a(db, user, other, value=3): ...\n"
+    )
+    block = listed("files", "apps/api/app/__init__.py") + listed("tests", "apps/api/tests/test_a.py")
+    block += listed("packages", "pytest>=9.1,<10")
+    root = tree(tmp_path, block, {"apps/api/tests/conftest.py": conftest, "apps/api/tests/test_a.py": source})
+
+    assert check(root, "pack.md", {}) == []
+
+
+def test_a_package_named_otherwise_than_its_import(tmp_path: Path) -> None:
+    """``jwt`` comes from pyjwt and ``fitz`` from pymupdf; the range is the project's, and a package nobody imports
+    is named for nothing."""
+    block = listed("files", "apps/api/app/__init__.py", "apps/api/app/a.py")
+    source = {"apps/api/app/a.py": "import fitz\nimport jwt\n"}
+
+    whole = listed("packages", "pyjwt[crypto]>=2.15,<3", "pymupdf>=1,<2")
+    assert check(tree(tmp_path / "whole", block + whole, source), "pack.md", {}) == []
+
+    wrong = listed("packages", "pyjwt>=2", "pymupdf>=1,<2", "httpx>=0.28,<0.29", "anyio>=4", "nothing")
+    assert check(tree(tmp_path / "wrong", block + wrong, source), "pack.md", {}) == [
+        "the project asks for pyjwt[crypto]>=2.15,<3, not pyjwt>=2",
+        "the project asks for no range of anyio, not anyio>=4",
+        "the project has no package nothing",
+        "no listed file imports the package httpx>=0.28,<0.29",
+        "no listed file imports the package anyio>=4",
+        "no listed file imports the package nothing",
+    ]
+
+
+def test_what_another_guide_brings_first(tmp_path: Path) -> None:
+    base = listed("files", "apps/api/app/__init__.py", "apps/api/app/b.py") + listed("packages", "httpx>=0.28,<0.29")
+    block = listed("needs", "base.md") + listed("files", "apps/api/app/a.py")
+    files = {
+        "docs/features/base.md": f"```take\n{base}```\n",
+        "apps/api/app/a.py": "import httpx\n\nfrom app import b\n",
+        "apps/api/app/b.py": "import httpx\n",
+    }
+
+    assert check(tree(tmp_path, block, files), "pack.md", {}) == []
+
+
+def test_a_line_that_a_pack_marks_is_read_without_its_marker(tmp_path: Path) -> None:
+    """A list may name what another pack brings. The line carries that pack's marker, so that it goes with the pack."""
+    block = listed("needs", "base.md <!-- pack:base -->") + listed("files", "apps/api/app/a.py")
+    base = listed("files", "apps/api/app/__init__.py", "apps/api/app/b.py")
+    files = {
+        "docs/features/base.md": f"```take\n{base}```\n",
+        "apps/api/app/a.py": "from app import b\n",
+        "apps/api/app/b.py": "",
+    }
+
+    assert check(tree(tmp_path, block, files), "pack.md", {}) == []
+
+
+def test_a_guide_of_a_removed_pack(tmp_path: Path) -> None:
+    """Its page is gone: its line of the list of pages without a block is nothing to check, a block that needs it
+    is, and so is a block that still names one of its files."""
+    block = listed("needs", "gone.md") + listed("files", "apps/api/app/modules/gone/a.py")
+    root = tree(tmp_path, block, {})
+
+    assert check(root, "pack.md", {"gone.md": "removed"}) == [
+        "needs gone.md, which has no take block",
+        "apps/api/app/modules/gone/a.py does not exist",
+    ]
+
+
+def test_a_page_without_a_block(tmp_path: Path) -> None:
+    root = tree(tmp_path, listed("files", "apps/api/app/__init__.py"), {"docs/features/other.md": "# Other\n"})
+
+    assert check(root, "other.md", {}) == ["has no take block, and is not listed with a reason"]
+    assert check(root, "other.md", {"other.md": "why"}) == []
+    assert check(root, "pack.md", {"pack.md": "why"}) == ["is listed as a page without a block, and has one"]
+
+
+@pytest.mark.parametrize("block", ["paths:\n  a\n", "apps/api/app/__init__.py\n", "  apps/api/app/__init__.py\n"])
+def test_a_block_of_another_form(tmp_path: Path, block: str) -> None:
+    [problem] = check(tree(tmp_path, block, {}), "pack.md", {})
+
+    assert problem.startswith("neither a heading nor an entry under one: ")
+
+
+def test_the_web_s_imports_are_followed(tmp_path: Path) -> None:
+    source = (
+        'import { useState } from "react";\n'
+        'import type { Schemas } from "@/lib/api/client";\n'
+        "import {\n  one,\n  two,\n} from './one';\n"
+        'import styles from "./a.module.css";\n'
+        'export * from "../b/c";\n'
+        'const later = () => import("next/link");\n'
+        '// import gone from "./gone";\n'
+    )
+    block = listed("files", "apps/api/app/__init__.py")
+    block += listed("web files", "apps/web/src/a/a.ts", "apps/web/src/a/a.module.css")
+    block += listed("web packages", "react@19.3.1", "vitest@4")
+    files = {
+        "apps/web/src/a/a.ts": source,
+        "apps/web/src/a/a.module.css": '.a { composes: b from "./b.module.css"; }\n',
+        "apps/web/src/a/one.tsx": "",
+        "apps/web/src/b/c.ts": "",
+        "apps/web/src/lib/api/client.ts": "",
+    }
+
+    assert check(tree(tmp_path, block, files), "pack.md", {}) == [
+        "package.json has vitest@5.0.5, not vitest@4",
+        "apps/web/src/a/a.ts imports apps/web/src/a/one.tsx, which the list does not bring",
+        "apps/web/src/a/a.ts imports apps/web/src/b/c.ts, which the list does not bring",
+        "apps/web/src/a/a.ts imports apps/web/src/lib/api/client.ts, which the list does not bring",
+        "apps/web/src/a/a.ts imports next: the list names no package for it",
+        "apps/web/src/a/a.module.css imports ./b.module.css, which is no file",
+        "no listed file imports the package vitest@4",
+    ]
+
+
+def test_a_web_test_brings_the_globals_it_uses(tmp_path: Path) -> None:
+    """The template's test setup makes ``describe`` and ``expect`` global; another app's may not."""
+    block = listed("files", "apps/api/app/__init__.py") + listed("web tests", "apps/web/src/a.test.ts")
+    block += listed("web packages", "vitest@5.0.5")
+    source = (
+        'import { it } from "vitest";\ndescribe("a", () => {\n  it("b", () => {\n    expect(1).toBe(1);\n  });\n});\n'
+    )
+
+    assert check(tree(tmp_path, block, {"apps/web/src/a.test.ts": source}), "pack.md", {}) == [
+        "apps/web/src/a.test.ts uses describe and expect without importing them from vitest"
+    ]

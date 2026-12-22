@@ -13,7 +13,7 @@ import pytest
 
 from app.modules.files.adapters.local import LocalFileStore
 from app.modules.files.ports import Grant, ObjectChangedError, ObjectMissingError, ObjectTooLargeError
-from tests.conftest import FrozenClock
+from tests.frozen_clock import FrozenClock
 
 PUBLIC = "http://localhost:3000/api/v1/file-store"
 KEY = "staging/user/00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002"

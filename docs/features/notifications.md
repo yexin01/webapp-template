@@ -230,15 +230,63 @@ The bell is in the header of a signed-in user, and links to `/notifications`: th
 
 **In an app made from this template**, run `pnpm --silent pack:show notifications --summary` in a clone of this repository: it lists the files to copy and the lines of shared files to merge. An app made before the port existed also needs the core's part, which the list leaves out because every app has it: `apps/api/app/kernel/notices.py` and `app/kernel/text.py`, the `notifier` and `notice_kinds` lines of `app/kernel/wiring.py` and `app/bootstrap.py`, the `signedIn` slot of `apps/web/src/ui/site-header.tsx`, and the `rowOf` argument of `apps/web/src/ui/use-list-panel.ts`.
 
-**In another codebase**, the parts are:
+**In another codebase**, copy the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
 
-| Part | Files | What it expects |
+```take
+files:
+  apps/api/app/__init__.py
+  apps/api/app/kernel/__init__.py
+  apps/api/app/kernel/application/__init__.py
+  apps/api/app/kernel/application/outbox.py
+  apps/api/app/kernel/errors.py
+  apps/api/app/kernel/events.py
+  apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/tenant_sql.py
+  apps/api/app/kernel/jobs.py
+  apps/api/app/kernel/notices.py
+  apps/api/app/kernel/pagination.py
+  apps/api/app/kernel/ports.py
+  apps/api/app/kernel/tenancy.py
+  apps/api/app/kernel/text.py
+  apps/api/app/modules/__init__.py
+  apps/api/app/modules/notifications/__init__.py
+  apps/api/app/modules/notifications/adapters.py
+  apps/api/app/modules/notifications/domain.py
+  apps/api/app/modules/notifications/ports.py
+  apps/api/app/modules/notifications/service.py
+tests:
+  apps/api/tests/__init__.py
+  apps/api/tests/unit/__init__.py
+  apps/api/tests/unit/test_notices.py
+  apps/api/tests/unit/test_text.py
+packages:
+  psycopg[binary]>=3.3,<3.4
+  pytest>=9.1,<10
+```
+
+`pytest tests/unit` runs these tests with no database and no fixture of the template.
+
+Write or adapt these:
+
+| File | What it takes from the template | What to give it |
 |---|---|---|
-| The port | `apps/api/app/kernel/notices.py` | `one_line` of `apps/api/app/kernel/text.py`, and the Python standard library |
-| The module | `apps/api/app/modules/notifications/` (`domain.py`, `ports.py`, `service.py`, `adapters.py`, `routes.py`, `module.py`) | The template's kernel: transactions per caller and for the system, a clock, keyset pagination (`app.kernel.pagination`), the authentication dependencies and the write limit, `Job`, and `Contribution` |
-| The tables | `supabase/migrations/20261222000500_notifications.sql` | PostgreSQL; `app.users` (with `deleted_at`), `app.organizations`, `app.organization_memberships`; the roles `app_api` and `app_worker` and the function `app.ctx_user_id()` |
-| The web feature | `apps/web/src/features/notifications/`, `apps/web/src/app/notifications/page.tsx` | React and Next.js; the typed API client (six methods in `src/lib/api/client.ts`); the hooks `useApi`, `usePagedList`, `useResource`, `useAction`, `useListPanel` (with its `rowOf` argument); the state views, `NavLink` and the classes of `globals.css` |
-| The tests | `apps/api/tests/integration/test_notifications*.py`, `tests/unit/test_notices.py`, the `*.test.tsx` files of the feature | The template's test harness |
+| `modules/notifications/routes.py` (under `apps/api/app/`) | `AuthDeps`, `requires`, `errors`, `StrictInput`, the page cursors, FastAPI | Your routes over `service.list_notifications(ctx, limit, after)`, `mark_read(ctx, id)`, `mark_read_up_to(ctx, id)`, `preferences(ctx)` and `set_preference(ctx, name, enabled)`, with your authentication giving a personal `TenantContext` |
+| `modules/notifications/module.py` | `Kernel`, `Contribution`, `Job`, `AuthDeps` | `NotificationService(tx=tx, kinds=kinds, clock=clock)`, `service.prune` once a day, and `service` as the `Notifier` of `kernel/notices.py` for your other modules |
+| The transactions | `Transactions[NotificationRepository]` | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving an object whose `repo` is `PgNotificationRepository(conn)`: the first as the caller, under row-level security, the second as your worker |
+| `supabase/migrations/20261222000500_notifications.sql` | `app.users` (with `deleted_at`), `app.organizations`, `app.organization_memberships`, the function `app.ctx_user_id()`, the roles `app_api` and `app_worker` | Your tables under those names, or the same rules written against yours |
+
+| Web files, under `apps/web/src/` | Needs | In their place |
+|---|---|---|
+| `features/notifications/`, `app/notifications/page.tsx` | React and Next.js; the typed API client (six methods in `lib/api/client.ts`); `useApi`, `usePagedList`, `useResource`, `useAction`, `useListPanel` (with its `rowOf` argument); the state views, `NavLink` and the classes of `globals.css` | Your own data loading, list and header bell |
+
+Tests that stay behind, and what to test in their place:
+
+| Test | Why it stays | Test instead |
+|---|---|---|
+| `tests/integration/test_notifications*.py` | The app harness and the database | The same key twice, also at once, is one notification; a kind turned off is not stored; a deleted user and a non-member get nothing; nobody reads another's; the count stops at 99; "mark all as read" leaves what arrived after the reader looked |
+| The `*.test.tsx` files of the feature | The template's web kit | The bell's count and the list after each change |
+
+Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Notifications call no provider and hold no secret: what applies is the rows about owners, row-level security, request bodies and writes.
 
 What to put in place elsewhere:
 

@@ -20,7 +20,7 @@ In this repository "webhook" alone means one that comes in, from a provider such
 
 | Variable | Default | What it is |
 |---|---|---|
-| `OUTGOING_WEBHOOKS_MODE` | `mock` | `mock` records each delivery and sends nothing. `sandbox` and `live` send: `sandbox` is refused in production, `live` outside it. `disabled` makes no delivery, and showing or rotating a secret, a test and a redelivery answer `503 NOT_CONFIGURED`; endpoints can still be seen, changed and deleted |
+| `OUTGOING_WEBHOOKS_MODE` | `mock` | `mock` records each delivery and sends nothing. `sandbox` and `live` send: `mock` and `sandbox` are refused in production, `live` outside it. `disabled` makes no delivery, and showing or rotating a secret, a test and a redelivery answer `503 NOT_CONFIGURED`; endpoints can still be seen, changed and deleted |
 | `OUTGOING_WEBHOOKS_SIGNING_KEY` | | At least 32 characters, for example from `openssl rand -hex 32`, one per environment. Every endpoint's secret is derived from it. `sandbox` and `live` refuse to start without it |
 
 The mode is not listed on `/integrations` or by `pnpm check:setup`: there is no provider to check.
@@ -255,20 +255,98 @@ An endpoint that subscribes to an event no module offers any more keeps it, so t
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show outgoing-webhooks --summary` lists every file and every line of the shared ones. In any other codebase, copy these, with their tests (`apps/api/tests/unit/test_outgoing_webhooks_*.py` and the signed request both receivers are tested with, `unit/outgoing_webhooks_signed_request.json`; `unit/test_public_events.py`; `apps/api/tests/integration/test_outgoing_webhooks*.py`; in the web app `webhooks-panel.test.tsx` and `guide.test.ts`), and these files of the core with theirs: `app/kernel/infrastructure/public_http.py` (needs `httpcore`; `unit/test_public_http.py`, `unit/test_public_http_send.py`, `tests/public_web.py`), `app/kernel/web_address.py` (needs `idna`) and `app/kernel/text.py`.
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show outgoing-webhooks --summary` lists every file and every line of the shared ones.
 
-| File under `apps/api/app/` | Needs | In its place |
+In any other codebase, copy the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
+
+```take
+files:
+  apps/api/app/__init__.py
+  apps/api/app/kernel/__init__.py
+  apps/api/app/kernel/application/__init__.py
+  apps/api/app/kernel/application/outbox.py
+  apps/api/app/kernel/application/rate_limit.py
+  apps/api/app/kernel/application/tenant_writes.py
+  apps/api/app/kernel/authorization.py
+  apps/api/app/kernel/errors.py
+  apps/api/app/kernel/events.py
+  apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/public_http.py
+  apps/api/app/kernel/infrastructure/tenant_sql.py
+  apps/api/app/kernel/pagination.py
+  apps/api/app/kernel/ports.py
+  apps/api/app/kernel/public_events.py
+  apps/api/app/kernel/strict_input.py
+  apps/api/app/kernel/tenancy.py
+  apps/api/app/kernel/text.py
+  apps/api/app/kernel/web_address.py
+  apps/api/app/modules/__init__.py
+  apps/api/app/modules/identity/__init__.py
+  apps/api/app/modules/identity/api.py
+  apps/api/app/modules/identity/domain.py
+  apps/api/app/modules/outgoing_webhooks/__init__.py
+  apps/api/app/modules/outgoing_webhooks/adapters.py
+  apps/api/app/modules/outgoing_webhooks/domain.py
+  apps/api/app/modules/outgoing_webhooks/ports.py
+  apps/api/app/modules/outgoing_webhooks/service.py
+tests:
+  apps/api/tests/__init__.py
+  apps/api/tests/public_web.py
+  apps/api/tests/unit/__init__.py
+  apps/api/tests/unit/test_outgoing_webhooks_domain.py
+  apps/api/tests/unit/test_outgoing_webhooks_sender.py
+  apps/api/tests/unit/test_public_events.py
+  apps/api/tests/unit/test_public_http.py
+  apps/api/tests/unit/test_public_http_send.py
+  apps/api/tests/unit/test_text.py
+  apps/api/tests/unit/test_web_address.py
+packages:
+  cryptography
+  httpcore>=1.0.9,<2
+  httpx>=0.28,<0.29
+  idna>=3.20,<4
+  psycopg[binary]>=3.3,<3.4
+  pydantic>=2.14,<3
+  pytest>=9.1,<10
+```
+
+`pytest tests/unit` runs these tests with no database and no fixture of the template: the sender is checked against servers on this machine, whose certificates `tests/public_web.py` makes with `cryptography`. `service.py` takes ports alone (a store, a clock, a sender, a limiter), and `domain.py` uses no framework.
+
+Write or adapt these:
+
+| File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/outgoing_webhooks/domain.py` | The standard library; `Permission`, an error class, `DomainEvent`, `web_address` | Your own error and event base; delete the permission if you have none |
-| `modules/outgoing_webhooks/service.py`, `ports.py` | A transaction that runs as the tenant and one as the system, a transactional outbox with retries, `authorize()`, an audit log, a clock, a rate limiter | Any queue that records a job in the same transaction and retries it; the handlers must be safe to run twice |
-| `modules/outgoing_webhooks/adapters.py` | `psycopg`; `PublicHttp`; the row-level security context | Your database layer. Keep the tenant filter in every request's statement |
-| `modules/outgoing_webhooks/routes.py` | FastAPI; authentication, permission, write limit, idempotency keys | Your own |
-| `modules/outgoing_webhooks/settings.py`, `module.py` | `CoreSettings`, `Mode`, `Kernel`, `Contribution`; identity's `UserDeleted` event, so that a removed user's endpoints go | Your configuration and wiring, and your own event for a removed user |
+| `modules/outgoing_webhooks/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret` | `outgoing_webhooks_mode` and `outgoing_webhooks_signing_key`. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key of at least 32 characters in `sandbox` or `live` |
+| `modules/outgoing_webhooks/module.py` | `Kernel`, `Contribution`, `pick`, `Job`, `Subscription`, `AuthDeps` | `http = PublicHttp("YourApp/1.0")`, then `WebhookService(tx, clock, PublicHttpSender(http, deadline_seconds=10.0), http.normalize_url, limiter, events=offers, signing_key=key, sending=Sending.ON, max_attempts=10)`. For `mock`, `Sending.MOCK` with `MOCK_SIGNING_KEY`; for `disabled`, `Sending.OFF`. Call `validate_public_events(offers)` at startup, and `service.prune(30)` once a day |
+| `modules/outgoing_webhooks/routes.py` | `AuthDeps`, the write limit, the idempotency dependencies, the page cursors, `request_context`, FastAPI | Your router: `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, then `service.create(ctx, url, events, request_id)`, `change`, `delete`, `secret`, `rotate`, `test`, `deliveries` and `redeliver`. A request model inherits `StrictInput`. The answer with a secret says `Cache-Control: no-store` |
+| The queue | `tx.record(event)` and `Subscription` | A queue that records in the same transaction and retries a handler that raised, after a growing wait. It calls `service.fan_out(delivered)` for each class of event you offer, `service.deliver(delivered)` for `DeliveryDue`, and `service.forget_user(delivered)` for `UserDeleted`: publish that one when you remove a user. On `PutOffError(until=…)` it tries again at `until` and counts no attempt. `deliver` waits for a customer's server: give it workers of its own |
+| The transactions and `supabase/migrations/20261222000600_outgoing_webhooks.sql` | `adapters.py` asks a psycopg connection; the migration names the template's users, organizations, roles and `app.ctx_*()` functions | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgWebhookRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`, the first under row-level security as the caller. Your tables under the same rule: keep `FORCE ROW LEVEL SECURITY` and the narrow grants |
+| The limiter | `RateLimiter(tx, clock)` | A `hit(bucket, limit, window_seconds)` that raises `RateLimitedError(retry_after_seconds=…)`, or `rate_limit.py` with a store of counters your instances share |
+| The events you offer | `public_events.py`, which is in the list | `PublicEvent("project.created", "A project was created.", ProjectCreated, data=("project_id",))`, where `ProjectCreated` is a `DomainEvent` that names its `user_id` or `org_id` |
 | `modules/outgoing_webhooks/tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
-| `kernel/public_events.py` | `DomainEvent`, `one_line` | Keep it, or list your events in one place with the same fields |
-| `supabase/migrations/20261222000600_outgoing_webhooks.sql` | PostgreSQL with the `app` schema, its roles and `app.ctx_user_id()`/`app.ctx_org_id()` | Your own tables. Keep `FORCE ROW LEVEL SECURITY` and the narrow grants |
 
-The web part is under `apps/web/src/`: `features/outgoing-webhooks/` (React; `useApi`, `submissionKeys` and `ApiError` of `lib/api`; `useResource`, `usePagedList`; `useAction`, `useListPanel`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField` with `inputErrors`, the state views and the shared classes `card`, `button`, `button-row`, `notice`), `app/webhooks/page.tsx`, the nine client methods in `lib/api/client.ts`, and the `Webhooks` line of `ui/tools-menu.tsx`.
+The web part is under `apps/web/src/`, and every file of it uses the template's web kit:
+
+| File or lines | Needs | In its place |
+|---|---|---|
+| `features/outgoing-webhooks/words.ts` | The generated types of `lib/api/client` | Your own types: it puts a state or a failure into a sentence |
+| The rest of `features/outgoing-webhooks/` | React; `useApi`, `submissionKeys` and `ApiError` of `lib/api`; `useResource`, `usePagedList`; `useAction`, `useListPanel`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField` with `inputErrors`, the state views and the shared classes `card`, `button`, `button-row`, `notice` | Your own list, form and calls; the rules to keep are [below](#edge-cases-handled) |
+| `app/webhooks/page.tsx` | The Next.js App Router | A route that renders the panel |
+| The nine webhook calls in `lib/api/client.ts` | `openapi-fetch` and the schema generated from the API (`pnpm contracts`) | Your own calls to your routes |
+| The `Webhooks` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
+
+Tests that stay behind, and what to test in their place:
+
+| Test | Why it stays | Test instead |
+|---|---|---|
+| `tests/unit/test_outgoing_webhooks_settings.py` | Builds the template's configuration | Each refusal of the settings row, and that no message quotes the key |
+| `tests/unit/test_outgoing_webhooks_composition.py` | Builds the template's app | Startup stops for a name offered twice, and `deliver` runs on workers of its own |
+| `tests/unit/test_outgoing_webhooks_guide.py`, `features/outgoing-webhooks/guide.test.ts` | They run the receivers written in this page | A receiver you publish, against `signed_headers` with the request in `tests/unit/outgoing_webhooks_signed_request.json` |
+| `tests/integration/test_outgoing_webhooks.py`, `test_outgoing_webhooks_rls.py` | The app harness and the database | One delivery for each subscribed endpoint of the owner and none of another's; a retry keeps its `webhook-id`; a hanging endpoint holds up no other; `410` turns it off; a private address is sent nothing; no address or body in a log line; another owner's endpoint is not found |
+| `tests/integration/test_outgoing_webhooks_model_tools.py` | The assistant and the harness | The tool gives the host of an address, never its path or query | <!-- pack:assistant -->
+| `features/outgoing-webhooks/webhooks-panel.test.tsx` | The template's web kit | The secret is hidden when the page is left or its tab hidden; a save after someone else's change is refused |
+
+Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Two rows differ here. The waiting for another server is on your queue's workers, not on request threads, so there is no `OwnThreads`. And `httpcore` must write warnings only: below that it writes the hosts of your customers' servers.
 
 ## How it works
 

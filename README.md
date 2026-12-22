@@ -1,21 +1,27 @@
 # SaaS Template
 
-An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeScript, strict) web app and a **Python (FastAPI)** API, with
+An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeScript, strict) web app and a **Python (FastAPI)** API. What it has, ready to take, with tests and a guide each:
 
-- **Clerk** authentication and organizations
-- **Stripe** Free/Pro billing (monthly and yearly) <!-- pack:stripe -->
-- **Supabase/PostgreSQL** with forced row-level security
-- **Resend** transactional email <!-- pack:resend -->
-- **PostHog** analytics <!-- pack:posthog -->
-- **Sentry** error monitoring <!-- pack:sentry -->
-- **language models** of five providers: chat with tools and structured output, embeddings, and daily token budgets <!-- pack:llm -->
-- a **knowledge base**: documents in, passages and answers that cite them out <!-- pack:rag -->
-- an **assistant**: a chat that answers from what you may read, with read-only tools <!-- pack:assistant -->
-- **Web search** through Tavily, Brave or Exa <!-- pack:websearch -->
-- **Web page reading** as Markdown, without reaching your own network <!-- pack:scrape -->
-- **File uploads** straight to an S3-compatible store, with their text read in the background <!-- pack:files -->
-- **in-app notifications**: a bell, a list and the user's own switches <!-- pack:notifications -->
-- **Outgoing webhooks**: your customers register an address and receive your app's events, signed <!-- pack:outgoing-webhooks -->
+| You get | Pack | Guide |
+|---|---|---|
+| Sign-in, organizations and roles with **Clerk**; each user's and organization's data kept apart by the database (**Supabase/PostgreSQL**, forced row-level security) | core | [Clerk](docs/integrations.md#clerk), [architecture](docs/architecture.md) |
+| **A chat with an AI assistant**: it calls your app's tools and answers as it writes | `assistant` | [Assistant](docs/features/assistant.md) | <!-- pack:assistant -->
+| **A knowledge base**: documents in, and passages and answers that cite them out | `rag` | [Knowledge base](docs/features/rag.md) | <!-- pack:rag -->
+| **Web search** through Tavily, Brave or Exa | `websearch` | [Web search](docs/features/websearch.md) | <!-- pack:websearch -->
+| **Reading a web page**, or a site's pages, as Markdown, without reaching your own network | `scrape` | [Reading web pages](docs/features/scrape.md) | <!-- pack:scrape -->
+| **Uploads** straight to an S3-compatible store, with each file's text read in the background | `files` | [Files](docs/features/files.md) | <!-- pack:files -->
+| **Notifications** inside the app: a bell, a list, each user's switches | `notifications` | [Notifications](docs/features/notifications.md) | <!-- pack:notifications -->
+| **Outgoing webhooks**: your customers register an address and are sent your app's events, signed | `outgoing-webhooks` | [Outgoing webhooks](docs/features/outgoing-webhooks.md) | <!-- pack:outgoing-webhooks -->
+| **Language models** of five providers: chat with tools and structured output, embeddings, daily token budgets | `llm` | [Language models](docs/features/llm.md) | <!-- pack:llm -->
+| Free and Pro subscriptions, a customer portal and a paywall, with **Stripe** | `stripe` | [Stripe](docs/integrations.md#stripe) | <!-- pack:stripe -->
+| Transactional email with **Resend** | `resend` | [Resend](docs/integrations.md#resend) | <!-- pack:resend -->
+| Read-only access for AI agents outside the app, over **MCP** | `mcp` | [MCP clients](docs/integrations.md#mcp-clients-optional) | <!-- pack:mcp -->
+| Error monitoring with **Sentry** | `sentry` | [Sentry](docs/integrations.md#sentry) | <!-- pack:sentry -->
+| Product analytics with **PostHog** | `posthog` | [PostHog](docs/integrations.md#posthog) | <!-- pack:posthog -->
+
+<!-- pack:template:start -->
+Keep only what you want with [`--with`](#choose-your-integrations). Combine features with [the recipes](docs/features/recipes.md), or take one into your own code with [the index](docs/features/README.md).
+<!-- pack:template:end -->
 
 It is secure by default: every API operation is authorized on the server, and tenants are isolated by the database as well as the application.
 Pro access is granted only from verified Stripe data. Subscriptions belong to individuals: a user's Pro plan covers their own actions in every workspace they belong to and is never shared ([ADR-0002](dev-docs/adr/0002-organization-entitlements-contacts-adopter-decisions.md)). <!-- pack:stripe -->

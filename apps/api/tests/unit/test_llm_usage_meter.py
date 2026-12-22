@@ -58,7 +58,7 @@ from app.modules.llm.domain import (
 )
 from app.modules.llm.service.limits import Places
 from app.modules.llm.service.usage import UsageMeter
-from tests.conftest import FrozenClock
+from tests.frozen_clock import FrozenClock
 from tests.llm_fakes import ScriptedChatModel, Step, call, calls, says
 from tests.llm_stubs import KEY, Reply, provider_stub, sse
 

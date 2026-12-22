@@ -22,7 +22,7 @@ The part that keeps requests away from your own network, `PublicHttp` (`apps/api
 
 | Variable | Default | What it is |
 |---|---|---|
-| `SCRAPE_MODE` | `mock` | `mock` serves a few made-up pages and asks no one. `sandbox` and `live` read real pages: `sandbox` is refused in production, `live` outside it. `disabled` answers `503 NOT_CONFIGURED` |
+| `SCRAPE_MODE` | `mock` | `mock` serves a few made-up pages and asks no one. `sandbox` and `live` read real pages: `mock` and `sandbox` are refused in production, `live` outside it. `disabled` answers `503 NOT_CONFIGURED` |
 | `SCRAPE_PROVIDER` | `direct` | `direct` fetches the HTML as the site sends it. `firecrawl` loads the page in a browser and costs money |
 | `SCRAPE_API_KEY` | | Firecrawl's key. `sandbox` and `live` with `firecrawl` refuse to start without it |
 | `SCRAPE_USER_AGENT` | `PageReader/1.0` | What sites see. The part before `/` is the name their `robots.txt` rules are matched by: letters, `-` or `_` |
@@ -127,25 +127,90 @@ The call blocks while the site answers. In a route, run it on threads of its own
 
 **In an app made from this template**, run `pnpm --silent pack:show scrape --summary` in a clone of this repository: it lists the files to copy and the lines of shared files to merge. An app made before the pack existed also needs the core's part, which the list leaves out because every app has it: `apps/api/app/kernel/infrastructure/public_http.py`, `app/kernel/web_address.py`, `app/kernel/text.py` (with `httpcore` and `idna`) and `tests/architecture/test_http_clients.py`.
 
-**In another codebase**, copy these under `apps/api/` as they are, with an empty `__init__.py` in each folder. They import with `httpcore`, `idna` and, for Firecrawl, `httpx`, and nothing else of the template:
+**In another codebase**, copy the files of this list as they are, then write what the tables below name. [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence.
 
-- `app/kernel/errors.py`, `app/kernel/tenancy.py`, `app/kernel/authorization.py`, `app/kernel/text.py`, `app/kernel/web_address.py`, `app/kernel/infrastructure/public_http.py`
-- `app/modules/scrape/domain.py`, `app/modules/scrape/ports.py`
-- `app/modules/scrape/adapters/`: `page_tree.py`, `markdown.py`, `direct.py`, `robots.py`, `sitemaps.py`, `firecrawl.py` and `mock.py`
-- Their tests, which run there with `pytest` and `cryptography`: `tests/public_web.py`, `tests/stub_server.py`, and `tests/unit/` with `test_public_http.py`, `test_web_address.py` and `test_scrape_` followed by `direct`, `robots`, `sitemaps`, `firecrawl`, `markdown`, `markdown_safety` and `cost`
+```take
+files:
+  apps/api/app/__init__.py
+  apps/api/app/kernel/__init__.py
+  apps/api/app/kernel/application/__init__.py
+  apps/api/app/kernel/application/outbox.py
+  apps/api/app/kernel/application/rate_limit.py
+  apps/api/app/kernel/authorization.py
+  apps/api/app/kernel/errors.py
+  apps/api/app/kernel/events.py
+  apps/api/app/kernel/http/__init__.py
+  apps/api/app/kernel/http/own_threads.py
+  apps/api/app/kernel/infrastructure/__init__.py
+  apps/api/app/kernel/infrastructure/public_http.py
+  apps/api/app/kernel/ports.py
+  apps/api/app/kernel/strict_input.py
+  apps/api/app/kernel/tenancy.py
+  apps/api/app/kernel/text.py
+  apps/api/app/kernel/web_address.py
+  apps/api/app/modules/__init__.py
+  apps/api/app/modules/scrape/__init__.py
+  apps/api/app/modules/scrape/adapters/__init__.py
+  apps/api/app/modules/scrape/adapters/direct.py
+  apps/api/app/modules/scrape/adapters/firecrawl.py
+  apps/api/app/modules/scrape/adapters/markdown.py
+  apps/api/app/modules/scrape/adapters/mock.py
+  apps/api/app/modules/scrape/adapters/page_tree.py
+  apps/api/app/modules/scrape/adapters/robots.py
+  apps/api/app/modules/scrape/adapters/sitemaps.py
+  apps/api/app/modules/scrape/api.py
+  apps/api/app/modules/scrape/domain.py
+  apps/api/app/modules/scrape/ports.py
+  apps/api/app/modules/scrape/service.py
+tests:
+  apps/api/tests/__init__.py
+  apps/api/tests/public_web.py
+  apps/api/tests/stub_server.py
+  apps/api/tests/unit/__init__.py
+  apps/api/tests/unit/test_own_threads.py
+  apps/api/tests/unit/test_public_http.py
+  apps/api/tests/unit/test_public_http_send.py
+  apps/api/tests/unit/test_scrape_cost.py
+  apps/api/tests/unit/test_scrape_direct.py
+  apps/api/tests/unit/test_scrape_firecrawl.py
+  apps/api/tests/unit/test_scrape_markdown.py
+  apps/api/tests/unit/test_scrape_markdown_safety.py
+  apps/api/tests/unit/test_scrape_robots.py
+  apps/api/tests/unit/test_scrape_service.py
+  apps/api/tests/unit/test_scrape_sitemaps.py
+  apps/api/tests/unit/test_text.py
+  apps/api/tests/unit/test_web_address.py
+packages:
+  anyio
+  cryptography
+  httpcore>=1.0.9,<2
+  httpx>=0.28,<0.29
+  idna>=3.20,<4
+  pydantic>=2.14,<3
+  pytest>=9.1,<10
+```
 
-Then adapt these, which are written for this template's kernel:
+`pytest tests/unit` runs these tests with no database and no fixture of the template. `test_scrape_cost.py` measures work and takes about two minutes. If you have the errors, the permission or the tenant context of your own, put them in the place of `errors.py`, `authorization.py` and `tenancy.py`: the code asks for those names.
 
-| File under `apps/api/app/modules/scrape/` | Needs | In its place |
+Write or adapt these:
+
+| File | What it takes from the template | What to give it |
 |---|---|---|
-| `service.py`, `api.py` | `authorize()`; `ctx.user_id`; a limiter with `hit(key, limit, window_seconds)` that raises when over | Any limiter shared by your instances |
-| `settings.py` | pydantic; `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your own configuration |
-| `routes.py` | FastAPI; `AuthDeps`, `requires`, `errors`, `StrictInput`, `OwnThreads` | Your authentication; a thread pool of fixed size that answers `429` when full |
-| `module.py` | `Kernel`, `Contribution`, `pick`, the diagnostics types | Your own wiring |
-| `probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
-| `tools.py` (test: `tests/unit/test_scrape_model_tools.py`) | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete both if no model calls tools | <!-- pack:assistant -->
+| `modules/scrape/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key where Firecrawl needs one |
+| `modules/scrape/module.py` | `Kernel`, `Contribution`, `pick`, `AuthDeps`, the diagnostics types | `http = PublicHttp(user_agent)`, `direct = DirectReader(http, Robots(http, product_token), max_bytes=…, timeout_seconds=…)` (or `FirecrawlReader(api_key=…, http=http, robots=…, timeout_seconds=…)` to read), `SiteReader(direct)` to list a site, then `ScrapeService(reader, lister, limiter, clock, pages_per_user_per_minute=…, pages_global_per_day=…, max_concurrent_pages=…)`. `MockReader(http)` is both in `mock`, `None` in `disabled`. Call `reader.close()` at shutdown |
+| `modules/scrape/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | Your authentication giving a `TenantContext`, request models that inherit `StrictInput`, and `await OwnThreads(places).run(lambda: …)` around the call of the service |
+| The limiter `service.py` asks | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share. Or write a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` and change the one import in `service.py` |
+| `tests/architecture/test_http_clients.py` (optional) | The template's list of the files that may build an HTTP client | It fails a client built anywhere else, which is how every request to a named address stays behind `public_http.py`. Put your source folders and your files in the lists at its top |
+| `modules/scrape/probe.py` | The diagnostics types of `app/kernel/diagnostics.py` | Delete it if you have no integration check |
+| `modules/scrape/tools.py` (test: `tests/unit/test_scrape_model_tools.py`) | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete both if no model calls tools | <!-- pack:assistant -->
 
-Their tests are `tests/unit/test_scrape_service.py` and `tests/integration/test_scrape_routes.py`; `tests/architecture/test_http_clients.py` comes too, with your own files in its list. `errors.py`, `authorization.py` and `tenancy.py` are there for the error classes and the permission: put your own in their place if you have them.
+Tests that stay behind, and what to test in their place:
+
+| Test | Why it stays | Test instead |
+|---|---|---|
+| `tests/integration/test_scrape_routes.py` | The app harness and the database | `401` without a session, `422` for a body without an address, `400` for an address of your network, `429` past each limit, `503` when reading is off |
+
+Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). The row about `httpx` and `httpcore` matters most here: below `WARNING` they write the hosts your users asked for. Nothing is stored, so there is no table.
 
 The web part is under `apps/web/src/`:
 

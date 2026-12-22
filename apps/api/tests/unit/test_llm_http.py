@@ -26,7 +26,6 @@ from app.kernel.errors import (
     DomainError,
     ProviderRejectedError,
 )
-from app.kernel.infrastructure.observability import JsonFormatter
 from app.modules.llm.adapters import http as llm_http
 from app.modules.llm.adapters.errors import ProviderError, refused_part, verdict_of
 from app.modules.llm.adapters.http import (
@@ -68,6 +67,11 @@ COMPATIBLE = CompatibleDialect()
 GEMINI = GeminiDialect()
 HELLO = ChatRequest(messages=(Message.user("Hello"),))
 GOOD = Reply(body=ANTHROPIC.whole(Answer(text="Hi.")))
+
+
+def written(record: logging.LogRecord) -> str:
+    """All of a log record: the message with any traceback, and every field the call added."""
+    return f"{logging.Formatter().format(record)} {vars(record)}"
 
 
 def events_of(*chunks: bytes, **options: Any) -> list[tuple[str, str]]:
@@ -330,7 +334,7 @@ class TestRefusals:
         [record] = [r for r in log.records if r.message == "llm_call_failed"]
         assert (record.provider, record.action, record.http_status) == ("anthropic", "answer", status)
         assert record.provider_request_id == "req_123"
-        line = JsonFormatter().format(record)
+        line = written(record)
         assert not any(secret in line for secret in (self.SECRET, "model: nope", KEY))
 
     @pytest.mark.parametrize(
@@ -789,7 +793,7 @@ class TestAParameterAModelRefuses:
             ("openai_compatible", "model-x", "temperature"),
             ("openai_compatible", "model-x", "max_tokens"),
         ]
-        assert "not supported" not in "".join(JsonFormatter().format(record) for record in dropped)
+        assert "not supported" not in "".join(map(written, dropped))
 
     def test_a_token_limit_that_is_out_of_range_keeps_its_name(self) -> None:
         said = "'max_tokens' or 'max_completion_tokens' is too large: 100000. This model supports at most 16384."

@@ -1,0 +1,335 @@
+"""What a guide of ``docs/features/`` says to copy, checked (REPO-14). Its form, and why, are in
+``tests/unit/test_feature_guides.py``, which holds every guide to it.
+
+Nothing here runs the code of a list: Python is read with ``ast``, TypeScript and CSS by their import lines.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import posixpath
+import re
+import sys
+import tomllib
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+
+GUIDES = "docs/features"
+BLOCK = re.compile(r"^```take\n(.*?)^```$", re.M | re.S)
+HEADINGS = ("needs", "files", "tests", "packages", "web files", "web tests", "web packages")
+FOLDERS = {"files": "apps/api/", "tests": "apps/api/", "web files": "apps/web/", "web tests": "apps/web/"}
+# A distribution whose import name is not its own.
+DISTRIBUTIONS = {"fitz": "pymupdf", "jwt": "pyjwt", "yaml": "pyyaml"}
+# What the template's web test setup makes global, and another app's may not.
+WEB_GLOBALS = ("afterAll", "afterEach", "beforeAll", "beforeEach", "describe", "expect", "it", "test", "vi")
+STRINGS = r""""(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`"""
+# A comment, or a string, which is matched so that the ``//`` of an address in one is not taken for a comment.
+WEB_COMMENTS = re.compile(rf"({STRINGS})|//[^\n]*|/\*.*?\*/", re.S)
+WEB_IMPORTS = (
+    re.compile(r"""^\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']""", re.M),
+    re.compile(r"""^\s*import\s*["']([^"']+)["']""", re.M),
+    re.compile(r"""\b(?:import|require|vi\.mock|vi\.doMock|vi\.importActual)\s*\(\s*["']([^"']+)["']"""),
+)
+CSS_IMPORTS = re.compile(r"""(?:@import\s+(?:url\()?|\bfrom\s+)["']([^"']+)["']""")
+WEB_ENDINGS = ("", ".ts", ".tsx", ".d.ts", ".js", ".mjs", ".json", "/index.ts", "/index.tsx", "/index.js")
+
+Entries = dict[str, list[str]]
+FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
+
+
+# The marker of a pack at the end of a line (scripts/lib/pack-markers.mjs), in the form a Markdown file takes.
+PACK_MARKER = re.compile(r"\s*<!-- pack:[a-z0-9-]+ -->\s*$")
+
+
+def parse(block: str) -> Entries:
+    """The entries of a block under their headings. Raises ValueError at the first line that is neither."""
+    entries: Entries = {heading: [] for heading in HEADINGS}
+    current: list[str] | None = None
+    for line in block.splitlines():
+        if not line.strip():
+            continue
+        if line.endswith(":") and line[:-1] in HEADINGS:
+            current = entries[line[:-1]]
+        elif current is not None and line.startswith("  ") and line[2:3].strip():
+            current.append(PACK_MARKER.sub("", line[2:]).rstrip())
+        else:
+            raise ValueError(f"neither a heading nor an entry under one: {line!r}")
+    return entries
+
+
+def block_of(root: Path, guide: str) -> str | None:
+    page = root / GUIDES / guide
+    found = BLOCK.search(page.read_text(encoding="utf-8")) if page.is_file() else None
+    return found[1] if found else None
+
+
+def needed(root: Path, names: list[str], seen: set[str]) -> tuple[Entries, list[str]]:
+    """What the guides a block ``needs`` bring, and theirs in turn."""
+    brought: Entries = {heading: [] for heading in HEADINGS}
+    problems: list[str] = []
+    for name in names:
+        if name in seen:
+            continue
+        seen.add(name)
+        block = block_of(root, name)
+        if block is None:
+            problems.append(f"needs {name}, which has no take block")
+            continue
+        entries = parse(block)
+        further, more = needed(root, entries["needs"], seen)
+        problems += more
+        for heading in HEADINGS:
+            brought[heading] += entries[heading] + further[heading]
+    return brought, problems
+
+
+def check(root: Path, guide: str, without: dict[str, str]) -> list[str]:
+    """What is wrong with the list of one guide: nothing, for a list that can be copied as it says."""
+    block = block_of(root, guide)
+    if block is None:
+        return [] if guide in without else ["has no take block, and is not listed with a reason"]
+    if guide in without:
+        return ["is listed as a page without a block, and has one"]
+    try:
+        own = parse(block)
+        brought, problems = needed(root, own["needs"], {guide})
+    except ValueError as error:
+        return [str(error)]
+    for heading, folder in FOLDERS.items():
+        for path in own[heading]:
+            if not path.startswith(folder):
+                problems.append(f"{path} is not under {folder}")
+            elif not (root / path).is_file():
+                problems.append(f"{path} does not exist")
+    listed = {path for heading in FOLDERS for path in own[heading] + brought[heading]}
+    return problems + python_problems(root, own, brought, listed) + web_problems(root, own, brought, listed)
+
+
+# -- Python ----------------------------------------------------------------------------------------------------------
+
+
+def distribution(requirement: str) -> str:
+    found = re.match(r"[A-Za-z0-9._-]+", requirement)
+    return found[0].lower().replace("_", "-") if found else ""
+
+
+def package_problems(root: Path, entries: list[str]) -> list[str]:
+    """A range is the project's own, so that the other app installs what these tests ran with. A package the project
+    does not ask for itself, which comes with another one, is named without a range."""
+    project = tomllib.loads((root / "apps/api/pyproject.toml").read_text(encoding="utf-8"))
+    groups = project.get("dependency-groups", {}).values()
+    wanted = [*project["project"]["dependencies"], *(r for group in groups for r in group if isinstance(r, str))]
+    declared = {distribution(requirement): requirement for requirement in wanted}
+    lock = tomllib.loads((root / "apps/api/uv.lock").read_text(encoding="utf-8"))
+    locked = {package["name"] for package in lock["package"]}
+    problems = []
+    for entry in entries:
+        name = distribution(entry)
+        if name in declared:
+            if entry != declared[name]:
+                problems.append(f"the project asks for {declared[name]}, not {entry}")
+        elif name not in locked:
+            problems.append(f"the project has no package {entry}")
+        elif entry != name:
+            problems.append(f"the project asks for no range of {name}, not {entry}")
+    return problems
+
+
+def module_file(root: Path, parts: list[str]) -> str | None:
+    stem = "apps/api/" + "/".join(parts)
+    return next((path for path in (f"{stem}.py", f"{stem}/__init__.py") if (root / path).is_file()), None)
+
+
+def imported(root: Path, path: str, tree: ast.AST) -> set[str]:
+    """Every module an import of the file runs, wherever it stands: each package on the way, and a name that is a
+    module itself."""
+    package = path.removeprefix("apps/api/").split("/")[:-1]
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules = [alias.name.split(".") for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = package[: len(package) - node.level + 1] if node.level else []
+            base += node.module.split(".") if node.module else []
+            modules = [base, *([*base, a.name] for a in node.names if module_file(root, [*base, a.name]))]
+        else:
+            continue
+        for parts in modules:
+            names.update(".".join(parts[: end + 1]) for end in range(len(parts)))
+    return names
+
+
+def file_problems(
+    root: Path, path: str, tree: ast.AST, listed: set[str], packages: set[str]
+) -> tuple[set[str], set[str]]:
+    """What the file needs that the list does not bring, and the distributions it imports."""
+    problems: set[str] = set()
+    used: set[str] = set()
+    parts = path.removeprefix("apps/api/").split("/")
+    for end in range(1, len(parts)):
+        init = f"apps/api/{'/'.join(parts[:end])}/__init__.py"
+        if init not in listed and (root / init).is_file():
+            problems.add(f"{path} comes with {init}, which the list does not bring")
+    for name in imported(root, path, tree):
+        steps = name.split(".")
+        top = steps[0]
+        if (root / "apps/api" / top).is_dir() or (root / "apps/api" / f"{top}.py").is_file():
+            file = module_file(root, steps)
+            if file is None and not (root / "apps/api" / "/".join(steps)).is_dir():
+                problems.add(f"{path} imports {name}, which is no file")
+            elif file is not None and file not in listed:
+                problems.add(f"{path} imports {file}, which the list does not bring")
+        elif top not in sys.stdlib_module_names:
+            used.add(DISTRIBUTIONS.get(top, top.replace("_", "-")))
+            if DISTRIBUTIONS.get(top, top.replace("_", "-")) not in packages:
+                problems.add(f"{path} imports {top}: the list names no package for it")
+    return problems, used
+
+
+def dotted(node: ast.expr) -> str:
+    if isinstance(node, ast.Attribute):
+        return f"{dotted(node.value)}.{node.attr}"
+    return node.id if isinstance(node, ast.Name) else ""
+
+
+def fixtures(tree: ast.AST) -> Iterator[tuple[str, FunctionNode]]:
+    for node in ast.walk(tree):
+        if not isinstance(node, FunctionNode):
+            continue
+        for decorator in node.decorator_list:
+            call = decorator if isinstance(decorator, ast.Call) else None
+            if dotted(call.func if call else decorator).split(".")[-1] == "fixture":
+                named = [k.value for k in (call.keywords if call else []) if k.arg == "name"]
+                yield (str(named[0].value) if named and isinstance(named[0], ast.Constant) else node.name), node
+
+
+def parametrized(expressions: Iterable[ast.expr]) -> set[str]:
+    """The argument names that ``parametrize`` fills: they are no fixtures."""
+    names: set[str] = set()
+    for call in (node for expression in expressions for node in ast.walk(expression) if isinstance(node, ast.Call)):
+        if dotted(call.func).endswith("parametrize") and call.args:
+            first = call.args[0]
+            for value in first.elts if isinstance(first, ast.Tuple | ast.List) else [first]:
+                if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                    names.update(part.strip() for part in value.value.split(","))
+    return names
+
+
+def arguments(function: FunctionNode) -> set[str]:
+    """The arguments pytest fills: those without a default."""
+    args = function.args
+    positional = [*args.posonlyargs, *args.args]
+    keywords = [a for a, default in zip(args.kwonlyargs, args.kw_defaults, strict=True) if default is None]
+    filled = [*positional[: len(positional) - len(args.defaults)], *keywords]
+    return {argument.arg for argument in filled} - {"self", "cls", "request"}
+
+
+def test_problems(path: str, tree: ast.Module, harness: set[str]) -> list[str]:
+    problems = []
+    nodes = list(ast.walk(tree))
+    if any(isinstance(node, ast.Attribute) and dotted(node).endswith("mark.db") for node in nodes):
+        problems.append(f"{path} is marked db: it needs the database")
+    own = dict(fixtures(tree))
+    brought = {a.asname or a.name for node in nodes if isinstance(node, ast.ImportFrom) for a in node.names}
+    of_the_module = [n.value for n in tree.body if isinstance(n, ast.Assign) and "pytestmark" in map(dotted, n.targets)]
+    of_classes = [d for node in nodes if isinstance(node, ast.ClassDef) for d in node.decorator_list]
+    everywhere = parametrized([*of_the_module, *of_classes])
+    asked: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.Call) and dotted(node.func).endswith(("usefixtures", "getfixturevalue")):
+            asked.update(str(a.value) for a in node.args if isinstance(a, ast.Constant))
+        elif isinstance(node, FunctionNode) and (node.name.startswith("test_") or node in own.values()):
+            asked |= arguments(node) - parametrized(node.decorator_list) - everywhere
+    for name in sorted((asked - set(own) - brought) & harness):
+        problems.append(f"{path} uses the fixture {name} of a conftest.py")
+    return problems
+
+
+def python_problems(root: Path, own: Entries, brought: Entries, listed: set[str]) -> list[str]:
+    paths = [p for p in own["files"] + own["tests"] if p.endswith(".py") and (root / p).is_file()]
+    if not paths and not own["packages"]:
+        return []
+    problems = package_problems(root, own["packages"])
+    packages = {distribution(entry) for entry in own["packages"] + brought["packages"]}
+    harness = {
+        name
+        for conftest in (root / "apps/api/tests").rglob("conftest.py")
+        if conftest.relative_to(root).as_posix() not in listed
+        for name, _ in fixtures(ast.parse(conftest.read_text(encoding="utf-8")))
+    }
+    used: set[str] = set()
+    for path in paths:
+        tree = ast.parse((root / path).read_text(encoding="utf-8"), path)
+        found, names = file_problems(root, path, tree, listed, packages)
+        used |= names
+        problems += sorted(found)
+        if path in own["tests"]:
+            problems += test_problems(path, tree, harness)
+    unused = [entry for entry in own["packages"] if distribution(entry) not in used]
+    return problems + [f"no listed file imports the package {entry}" for entry in unused]
+
+
+# -- Web -------------------------------------------------------------------------------------------------------------
+
+
+def without_comments(text: str) -> str:
+    return WEB_COMMENTS.sub(lambda match: match[1] or "", text)
+
+
+def web_file(root: Path, path: str, spec: str) -> str | None:
+    if spec.startswith("@/"):
+        base = "apps/web/src/" + spec.removeprefix("@/")
+    else:
+        base = posixpath.normpath(posixpath.join(posixpath.dirname(path), spec))
+    return next((base + ending for ending in WEB_ENDINGS if (root / (base + ending)).is_file()), None)
+
+
+def missing_globals(source: str) -> list[str]:
+    code = re.sub(STRINGS, "''", source)
+    used = {name for name in WEB_GLOBALS if re.search(rf"(?<![.\w]){name}\s*[(.]", code)}
+    clauses = re.findall(r"""import\s*\{([^}]*)\}\s*from\s*["']vitest["']""", source)
+    named = {name.split()[0] for clause in clauses for name in clause.split(",") if name.strip()}
+    return sorted(used - named)
+
+
+def web_problems(root: Path, own: Entries, brought: Entries, listed: set[str]) -> list[str]:
+    problems: list[str] = []
+    if own["web packages"]:
+        manifest = json.loads((root / "apps/web/package.json").read_text(encoding="utf-8"))
+        have = {**manifest.get("dependencies", {}), **manifest.get("devDependencies", {})}
+        for entry in own["web packages"]:
+            name, _, version = entry.rpartition("@")
+            name, version = (name, version) if name else (entry, "")
+            if name not in have:
+                problems.append(f"package.json has no {name}")
+            elif have[name] != version:
+                problems.append(f"package.json has {name}@{have[name]}, not {entry}")
+    packages = {entry.rpartition("@")[0] or entry for entry in own["web packages"] + brought["web packages"]}
+    used: set[str] = set()
+    for path in own["web files"] + own["web tests"]:
+        if not path.endswith((".ts", ".tsx", ".js", ".mjs", ".css")) or not (root / path).is_file():
+            continue
+        source = without_comments((root / path).read_text(encoding="utf-8"))
+        patterns = (CSS_IMPORTS,) if path.endswith(".css") else WEB_IMPORTS
+        found: set[str] = set()
+        for spec in {spec for pattern in patterns for spec in pattern.findall(source)}:
+            if spec.startswith("node:"):
+                continue
+            if spec.startswith((".", "@/")):
+                file = web_file(root, path, spec)
+                if file is None:
+                    found.add(f"{path} imports {spec}, which is no file")
+                elif file not in listed:
+                    found.add(f"{path} imports {file}, which the list does not bring")
+                continue
+            name = "/".join(spec.split("/")[: 2 if spec.startswith("@") else 1])
+            used.add(name)
+            if name not in packages:
+                found.add(f"{path} imports {name}: the list names no package for it")
+        problems += sorted(found)
+        if path in own["web tests"] and (names := missing_globals(source)):
+            spoken = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+            problems.append(f"{path} uses {spoken} without importing them from vitest")
+    unused = [entry for entry in own["web packages"] if (entry.rpartition("@")[0] or entry) not in used]
+    return problems + [f"no listed file imports the package {entry}" for entry in unused]
