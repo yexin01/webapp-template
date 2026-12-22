@@ -3,8 +3,7 @@
  * (the tests give their own, so that no test runs the real `claude`) and at each registered repository, and returns
  * one check for each question: `{id, name, status: "ok" | "warn" | "fail", fix?}`. A check that is not ok has a `fix`,
  * the words a person needs: a command to run, or what to install or to put right. It only reads: it writes nothing
- * and applies no fix, and in the shared clone it runs two git reads and no more (any worktree can write the clone's
- * configuration, and git there obeys it: a command that reads the working tree's state would run what it names).
+ * and applies no fix, and it runs no git in the agents' repository, whose configuration agents write and git obeys.
  *
  * `claude auth status --json` holds the account's email. Its output is read for two fields and never kept: no check
  * carries any of it, nor any error that could.
@@ -14,10 +13,11 @@ import { accessSync, constants, existsSync, readFileSync, statSync } from "node:
 import path from "node:path";
 
 import { FactoryError, quoted } from "./cli.mjs";
-import { loadRepoConfig, validateRepoConfig } from "./config.mjs";
+import { loadRepoConfig, missingSafety, validateRepoConfig } from "./config.mjs";
+import { fenceProblem } from "./fence.mjs";
 import { gitRead, sameFolder } from "./git.mjs";
-import { assertUsableHome } from "./paths.mjs";
-import { OWNER_REMOTE, listRepos } from "./repos.mjs";
+import { assertUsableHome, repoLayout } from "./paths.mjs";
+import { OWNER_REMOTE, hasAgents, listRepos } from "./repos.mjs";
 
 /** The version of Claude Code the factory was tested with: an older one is a warning. */
 const TESTED_CLAUDE = "2.1.299";
@@ -103,6 +103,13 @@ function checkClaude(probe) {
   return [claude, output !== null && signedIn(output) ? ok("claude:auth", authName) : fail("claude:auth", authName, "claude auth login")];
 }
 
+/** The fence that the repositories' commands run in (fence.mjs). It is a warning: `fence.mode` "off" in a repository's configuration does without. */
+function checkFence(probe) {
+  const name = "fence for the repositories' commands";
+  const problem = probe.fenceProblem();
+  return problem === null ? ok("fence", name) : warn("fence", name, `${problem}; run the factory on macOS outside any sandbox, or set fence.mode to "off" in a repository's configuration, which runs what agents wrote with your own rights`);
+}
+
 function checkHome(home, env) {
   const name = "data directory";
   try {
@@ -115,7 +122,7 @@ function checkHome(home, env) {
   }
 }
 
-/** The factory plugin in the configuration folder's installed_plugins.json as `{key, version}`, or null when it is not there. */
+/** The factory plugin in the configuration folder's installed_plugins.json as `{key, version, cli}`, `cli` being whether its folder has the CLI that the launcher runs; null when the plugin is not there. */
 function installedPlugin(configDir) {
   if (!configDir) return null;
   let plugins;
@@ -129,13 +136,16 @@ function installedPlugin(configDir) {
     .filter((candidate) => candidate.startsWith("factory@"))
     .sort()[0];
   const entry = key === undefined ? undefined : plugins[key]?.[0];
-  return entry !== null && typeof entry === "object" ? { key, version: entry.version } : null;
+  if (entry === null || typeof entry !== "object") return null;
+  const cli = typeof entry.installPath === "string" && existsSync(path.join(entry.installPath, "bin", "factory.mjs"));
+  return { key, version: entry.version, cli };
 }
 
 function checkPlugin(probe) {
   const name = "factory plugin";
   const plugin = installedPlugin(probe.claudeConfigDir);
   if (plugin === null) return warn("plugin", name, "install the factory plugin (see tools/factory/INSTALL.md)");
+  if (!plugin.cli) return warn("plugin", name, `the installed plugin ${plugin.key} has no bin/factory.mjs, which the launcher runs: install it again (see tools/factory/INSTALL.md)`);
   return plugin.version === VERSION ? ok("plugin", name) : warn("plugin", name, `claude plugin update ${quoted(plugin.key)}`);
 }
 
@@ -159,17 +169,18 @@ function isFolder(p) {
   }
 }
 
-/** The configuration of a repository, read from its clone: `{config, problems}`, or `{message}` when it cannot be read. */
+/** The configuration of a repository, read from its clone: `{config, source, lacking, problems}` (`lacking`: missingSafety), or `{message}` when it cannot be read. */
 function readConfig({ home, name, clone }) {
   try {
-    const { config } = loadRepoConfig({ home, name, root: clone });
-    return { config, problems: validateRepoConfig(config) };
+    const { config, source } = loadRepoConfig({ home, name, root: clone });
+    const file = { committed: path.join(clone, ".factory", "config.json"), data: repoLayout(home, name).config }[source];
+    return { config, source, lacking: file === undefined ? [] : missingSafety(file), problems: validateRepoConfig(config) };
   } catch (error) {
     return { message: error.message };
   }
 }
 
-/** The five checks of a registered repository. */
+/** The six checks of a registered repository. */
 function checkRepo({ home, env, info }) {
   const { name, checkout, clone } = info;
   const id = (what) => `repo:${name}:${what}`;
@@ -184,7 +195,10 @@ function checkRepo({ home, env, info }) {
   if (read === null) configCheck = fail(id("config"), label("configuration"), init);
   else if (read.message !== undefined) configCheck = fail(id("config"), label("configuration"), read.message);
   else if (read.problems.length > 0) configCheck = fail(id("config"), label("configuration"), read.problems.join("; "));
-  else configCheck = ok(id("config"), label("configuration"));
+  else if (read.lacking.length > 0) {
+    const what = `it has no ${read.lacking.join(" and no ")}, so the defaults hold, which protect no path and name no host`;
+    configCheck = warn(id("config"), label("configuration"), `${what}: ${read.source === "data" ? `${init} adds what the checkout's files propose` : "add them to .factory/config.json in the checkout"}`);
+  } else configCheck = ok(id("config"), label("configuration"));
 
   let cloneCheck = fail(id("clone"), label("clone"), init);
   let nextCheck = fail(id("next"), label("branch factory/next"), init);
@@ -196,6 +210,13 @@ function checkRepo({ home, env, info }) {
     else if (owner.status === 0) cloneCheck = fail(id("clone"), label("clone"), `${inClone} remote set-url ${OWNER_REMOTE} ${quoted(checkout)}`);
     else if (owner.status === 2) cloneCheck = fail(id("clone"), label("clone"), `${inClone} remote add ${OWNER_REMOTE} ${quoted(checkout)}`);
     if (readGit(["rev-parse", "--verify", "--quiet", NEXT_REF], clone, env).status === 0) nextCheck = ok(id("next"), label("branch factory/next"));
+  }
+
+  let agentsCheck;
+  try {
+    agentsCheck = hasAgents(repoLayout(home, name).agents) ? ok(id("agents"), label("the agents' repository")) : fail(id("agents"), label("the agents' repository"), init);
+  } catch (error) {
+    agentsCheck = fail(id("agents"), label("the agents' repository"), describe(error));
   }
 
   const remoteName = label("remote factory");
@@ -231,7 +252,7 @@ function checkRepo({ home, env, info }) {
     stagesCheck = missing.length === 0 ? ok(id("stages"), stagesName) : fail(id("stages"), stagesName, init);
   }
 
-  return [configCheck, cloneCheck, nextCheck, remoteCheck, stagesCheck];
+  return [configCheck, cloneCheck, nextCheck, agentsCheck, remoteCheck, stagesCheck];
 }
 
 /** The checks of every registered repository; a record that cannot be read is one failed check, and the others still print. */
@@ -246,13 +267,13 @@ function checkRepos({ home, env }) {
 }
 
 /**
- * The checks, in order: node, git, claude, claude:auth, home, plugin, then the five of each registered repository
- * (`repo:<name>:config`, `clone`, `next`, `remote`, `stages`). `probe` is `{nodeVersion, which(cmd), exec(cmd, args),
- * claudeConfigDir}`: `which` gives the path of a program or null, `exec` runs a program with an argument array and gives
- * `{status, stdout}`, and `claudeConfigDir` is Claude Code's folder (null when there is none).
+ * The checks, in order: node, git, claude, claude:auth, fence, home, plugin, then the six of each registered repository
+ * (`repo:<name>:config`, `clone`, `next`, `agents`, `remote`, `stages`). `probe` is `{nodeVersion, which(cmd),
+ * exec(cmd, args), fenceProblem(), claudeConfigDir}`: `which` gives the path of a program or null, `exec` runs a program with an argument array and gives
+ * `{status, stdout}`, `fenceProblem` says why no fence can be made here or gives null, and `claudeConfigDir` is Claude Code's folder (null when there is none).
  */
 export function runDoctor({ home, env, probe }) {
-  return [checkNode(probe), checkGit(probe), ...checkClaude(probe), checkHome(home, env), checkPlugin(probe), ...checkRepos({ home, env })];
+  return [checkNode(probe), checkGit(probe), ...checkClaude(probe), checkFence(probe), checkHome(home, env), checkPlugin(probe), ...checkRepos({ home, env })];
 }
 
 /** The path of the program `cmd` on `searchPath` (the text of a PATH), or null: a file that this process may run. */
@@ -280,6 +301,7 @@ export function defaultProbe(env, { timeoutMs = EXEC_TIMEOUT_MS } = {}) {
   return {
     nodeVersion: process.versions.node,
     which,
+    fenceProblem,
     exec(cmd, args) {
       const file = which(cmd);
       if (file === null) return { status: -1, stdout: "" };

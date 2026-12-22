@@ -115,7 +115,7 @@ test("the record on disk is the record returned, and listChecks reads the record
   assert.deepEqual(listChecks(runDir), records);
   assert.deepEqual(
     Object.keys(records[0]),
-    ["id", "kind", "command", "cwd", "head", "dirty", "headAtEnd", "trackedChangedAtEnd", "status", "exitCode", "signal", "startedAt", "endedAt", "durationMs", "lockWaitMs", "logPath", "tail"],
+    ["id", "kind", "command", "cwd", "fenced", "head", "dirty", "headAtEnd", "trackedChangedAtEnd", "status", "exitCode", "signal", "startedAt", "endedAt", "durationMs", "lockWaitMs", "logPath", "tail"],
   );
 });
 
@@ -488,13 +488,14 @@ test("a signal this process gets while a check runs is passed on to the check, w
 test("a check that exits normally after the signal is still a failure, and one that ignores it is killed after the grace period", async (t) => {
   const { wt, runDir } = fixture(t);
   const root = path.join(wt, "..");
-  // each command says it is ready only after the shell has set its trap, so that the signal is sent to a shell that has it
-  for (const [name, setup, expectExit] of [
-    ["answers", (started) => `trap 'exit 0' HUP; echo started > "${started}"; sleep 30 & wait`, 0],
-    ["ignores", (started) => `trap '' HUP; ( while true; do printf x >> "${path.join(root, "beat")}"; sleep 0.02; done ) & echo started > "${started}"; wait`, null],
+  // each command says it is ready only after the shell has set its trap, so that the signal is sent to a shell that has it;
+  // the one that answers ends as soon as it can, however busy the machine is, and only the other is there to be killed
+  for (const [name, setup, expectExit, killGraceMs] of [
+    ["answers", (started) => `trap 'exit 0' HUP; echo started > "${started}"; sleep 30 & wait`, 0, 20_000],
+    ["ignores", (started) => `trap '' HUP; ( while true; do printf x >> "${path.join(root, "beat")}"; sleep 0.02; done ) & echo started > "${started}"; wait`, null, 300],
   ]) {
     const started = path.join(root, `started-${name}`);
-    const running = runCheck({ command: setup(started), kind: "quick", cwd: wt, runDir, env, killGraceMs: 300 });
+    const running = runCheck({ command: setup(started), kind: "quick", cwd: wt, runDir, env, killGraceMs });
     await until(() => existsSync(started));
     process.emit("SIGHUP", "SIGHUP");
     const record = await running;

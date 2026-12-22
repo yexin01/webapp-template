@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
@@ -41,6 +41,7 @@ function makeProbe(t, { answers = {}, ...over } = {}) {
       if (line === "claude auth status --json") return given.auth;
       throw new Error(`the test did not expect ${line}`);
     },
+    fenceProblem: () => null,
     claudeConfigDir: tempDir(t),
     ...over,
   };
@@ -53,8 +54,16 @@ function installPlugins(configDir, plugins) {
   writeFileSync(path.join(configDir, "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins }));
 }
 
+/** The folder of an installed plugin, `name` of `configDir`'s plugins, with the CLI in it that the launcher runs. */
+function pluginFolder(configDir, name = "factory") {
+  const dir = path.join(configDir, "plugins", name);
+  mkdirSync(path.join(dir, "bin"), { recursive: true });
+  writeFileSync(path.join(dir, "bin", "factory.mjs"), "");
+  return dir;
+}
+
 const installedFactory = (configDir, version = VERSION, marketplace = "local") =>
-  installPlugins(configDir, { [`factory@${marketplace}`]: [{ scope: "user", installPath: "/plugins/factory", version }] });
+  installPlugins(configDir, { [`factory@${marketplace}`]: [{ scope: "user", installPath: pluginFolder(configDir), version }] });
 
 /** A machine on which every check that does not depend on a repository passes: `{home, env, probe}`. */
 function healthy(t) {
@@ -112,7 +121,7 @@ test("each check has a fix, and a failure exits 1", async (t) => {
   const checks = runDoctor({ home, env, probe });
   assert.deepEqual(
     checks.map(({ id, status }) => [id, status]),
-    [["node", "ok"], ["git", "ok"], ["claude", "ok"], ["claude:auth", "ok"], ["home", "ok"], ["plugin", "ok"]],
+    [["node", "ok"], ["git", "ok"], ["claude", "ok"], ["claude:auth", "ok"], ["fence", "ok"], ["home", "ok"], ["plugin", "ok"]],
   );
   for (const check of checks) {
     assert.equal(typeof check.name, "string");
@@ -132,9 +141,9 @@ test("each check has a fix, and a failure exits 1", async (t) => {
   const bad = runDoctor({
     home: path.join(bare, "missing"),
     env: gitEnv({ HOME: bare }),
-    probe: makeProbe(t, { nodeVersion: "18.0.0", which: () => null, claudeConfigDir: path.join(bare, "no-claude") }),
+    probe: makeProbe(t, { nodeVersion: "18.0.0", which: () => null, fenceProblem: () => "there is no fence here", claudeConfigDir: path.join(bare, "no-claude") }),
   });
-  assert.deepEqual(bad.map(({ id, status }) => [id, status]), [["node", "fail"], ["git", "fail"], ["claude", "fail"], ["claude:auth", "fail"], ["home", "warn"], ["plugin", "warn"]]);
+  assert.deepEqual(bad.map(({ id, status }) => [id, status]), [["node", "fail"], ["git", "fail"], ["claude", "fail"], ["claude:auth", "fail"], ["fence", "warn"], ["home", "warn"], ["plugin", "warn"]]);
   for (const check of bad) assert.ok(typeof check.fix === "string" && check.fix !== "", `${check.id} has a fix`);
 });
 
@@ -150,6 +159,14 @@ test("git must be there", (t) => {
   const checks = runDoctor({ home, env, probe: { ...probe, which: (cmd) => (cmd === "git" ? null : `/usr/bin/${cmd}`) } });
   assert.deepEqual(pick(checks, "git"), { status: "fail", fix: "install git" });
   assert.equal(pick(checks, "claude").status, "ok");
+});
+
+test("no fence is a warning that says why, and what doing without it means", (t) => {
+  const { home, env, probe } = healthy(t);
+  const checks = runDoctor({ home, env, probe: { ...probe, fenceProblem: () => "sandbox-exec is not there" } });
+  const { status, fix } = pick(checks, "fence");
+  assert.equal(status, "warn");
+  assert.match(fix, /^sandbox-exec is not there; .*fence\.mode to "off".*your own rights$/);
 });
 
 test("below the tested Claude Code version is a warning; no claude is a failure", (t) => {
@@ -274,25 +291,34 @@ test("the installed plugin is found, and a version mismatch is a warning", (t) =
   assert.deepEqual(plugin(), { status: "warn", fix: "claude plugin update factory@factory-market" });
 
   // other plugins are not it; of the factory's own the first by name counts, and the first of its list
+  const [a, b] = ["a", "b"].map((name) => pluginFolder(dir, name));
   installPlugins(dir, {
     "factory-tools@market": [{ installPath: "/x", version: "9.9.9" }],
     "other@factory": [{ installPath: "/x", version: "9.9.9" }],
-    "factory@b-market": [{ installPath: "/b", version: "9.9.9" }],
+    "factory@b-market": [{ installPath: b, version: "9.9.9" }],
     "factory@a-market": [
-      { installPath: "/a", version: VERSION },
+      { installPath: a, version: VERSION },
       { installPath: "/old", version: "0.0.1" },
     ],
   });
   assert.deepEqual(plugin(), { status: "ok" });
-  installPlugins(dir, { "factory@b-market": [{ installPath: "/b", version: VERSION }], "factory@a-market": [{ installPath: "/a", version: "0.0.1" }] });
+  installPlugins(dir, { "factory@b-market": [{ installPath: b, version: VERSION }], "factory@a-market": [{ installPath: a, version: "0.0.1" }] });
   assert.deepEqual(plugin(), { status: "warn", fix: "claude plugin update factory@a-market" });
 
   // a marketplace name that a shell would take apart is quoted in the fix
   installedFactory(dir, "0.0.1", "my market");
   assert.deepEqual(plugin(), { status: "warn", fix: "claude plugin update 'factory@my market'" });
   // a version that is not text is different from this CLI's
-  installPlugins(dir, { "factory@local": [{ installPath: "/a" }] });
+  installPlugins(dir, { "factory@local": [{ installPath: a }] });
   assert.deepEqual(plugin(), { status: "warn", fix: "claude plugin update factory@local" });
+
+  // a plugin without the CLI that the launcher runs: the launcher would say that nothing is installed
+  for (const installPath of ["/nowhere", undefined, 3]) {
+    installPlugins(dir, { "factory@local": [{ installPath, version: VERSION }] });
+    const { status, fix } = plugin();
+    assert.equal(status, "warn");
+    assert.match(fix, /^the installed plugin factory@local has no bin\/factory\.mjs/);
+  }
 });
 
 test("a plugin that is not there is a warning that says where to look", (t) => {
@@ -327,7 +353,7 @@ test("each registered repository's clone, branch, remotes and stage folders are 
   assert.match(clone, /^[\w/.-]+$/, "the clone's path needs no quoting");
 
   const fresh = ofRepo(f.run(), name);
-  assert.deepEqual(Object.keys(fresh), ["config", "clone", "next", "remote", "stages"]);
+  assert.deepEqual(Object.keys(fresh), ["config", "clone", "next", "agents", "remote", "stages"]);
   for (const [what, check] of Object.entries(fresh)) assert.deepEqual({ status: check.status, fix: check.fix }, { status: "ok", fix: undefined }, what);
 
   // the checkout's factory remote removed: it fails with the command that puts it back (R73: with its tag option, in one step)
@@ -355,6 +381,18 @@ test("each registered repository's clone, branch, remotes and stage folders are 
   // the branch factory/next gone from the clone
   git(clone, "branch", "-D", "factory/next");
   assert.deepEqual(pick(f.run(), `repo:${name}:next`), { status: "fail", fix: `factory init ${quoted(checkout)}` });
+
+  // the agents' repository gone; then something else in its place, which factory init would refuse too
+  const moved = path.join(f.root, "agents-moved");
+  renameSync(f.agents, moved);
+  assert.deepEqual(pick(f.run(), `repo:${name}:agents`), { status: "fail", fix: `factory init ${quoted(checkout)}` });
+  mkdirSync(f.agents);
+  const foreign = pick(f.run(), `repo:${name}:agents`);
+  assert.equal(foreign.status, "fail");
+  assert.match(foreign.fix, /agents\.git exists and is not a git repository/);
+  rmSync(f.agents, { recursive: true });
+  renameSync(moved, f.agents);
+  assert.deepEqual(pick(f.run(), `repo:${name}:agents`), { status: "ok" });
 
   // the stage folders: one missing, one that is a file
   rmSync(path.join(checkout, "docs/factory/04-archive"), { recursive: true });
@@ -546,25 +584,26 @@ test("doctor writes nothing, in the data directory or in the checkout, whatever 
   assert.equal(git(f.checkout, "remote").includes("factory"), false);
 });
 
-test("in the shared clone, doctor runs only the two reads that name the owner and the branch", (t) => {
+test("doctor runs no git in the agents' repository, and in the clone only reads that obey no configured command", (t) => {
   const f = repoFixture(t);
-  // any agent's worktree can write the clone's configuration: a command it configures runs for every git command
-  // that reads the working tree's state, and for none that only reads a remote's address or a ref
+  // the agents' repository, whose configuration agents write: one that git cannot read makes every git command there fail
+  writeFileSync(path.join(f.agents, "config"), "[not a configuration\n");
+  assert.notEqual(spawnSync("git", ["-C", f.agents, "rev-parse", "HEAD"], { env: gitEnv(), stdio: "ignore" }).status, 0, "the control: git does not run there");
+
+  // the clone is the CLI's own; should its configuration name a command all the same, doctor does not run it
   const marker = path.join(f.root, "fsmonitor-ran");
   const hook = path.join(f.root, "fsmonitor.sh");
   writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\nprintf '\\0'\n`);
   chmodSync(hook, 0o755);
   git(f.clone, "config", "core.fsmonitor", hook);
   git(f.clone, "config", "remote.owner.uploadpack", `touch '${marker}'`);
-
-  // the control: a command that reads the state does run it
   spawnSync("git", ["-C", f.clone, "status", "--porcelain"], { env: gitEnv(), stdio: "ignore" });
-  assert.equal(existsSync(marker), true, "the configured command is one that git runs for a status");
+  assert.equal(existsSync(marker), true, "the control: the configured command is one that git runs for a status");
   rmSync(marker);
 
   const checks = f.run();
   assert.equal(existsSync(marker), false, "doctor ran the configured command in the clone");
-  assert.deepEqual(Object.values(ofRepo(checks, f.name)).map((c) => c.status), ["ok", "ok", "ok", "ok", "ok"]);
+  assert.deepEqual(Object.values(ofRepo(checks, f.name)).map((c) => c.status), ["ok", "ok", "ok", "ok", "ok", "ok"]);
 });
 
 test("the text has a line for each check and its fix beneath it, and --json prints the checks", async (t) => {
@@ -582,6 +621,7 @@ test("the text has a line for each check and its fix beneath it, and --json prin
       "WARN Claude Code",
       "     the factory was tested with Claude Code 2.1.299",
       "ok   Claude Code signed in",
+      "ok   fence for the repositories' commands",
       "ok   data directory",
       "ok   factory plugin",
       "",

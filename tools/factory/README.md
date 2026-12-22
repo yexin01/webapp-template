@@ -1,11 +1,24 @@
 # The factory
 
-The `factory` command line: the part of the factory, the autonomous development system, that is ordinary code. It owns the data directory (`FACTORY_HOME`), the configuration, the intake of feature specs, the registration of repositories, the locks, the recorded checks, the lessons and the state of each feature. The agents that plan, build, review and verify run on top of it and call it for every fact they need; they never write those facts themselves.
+The `factory` command line: the part of the factory, the autonomous development system, that is ordinary code. It owns the data directory (`FACTORY_HOME`), the configuration, the intake of feature specs, the registration of repositories, the locks, the recorded checks, the lessons and the state of each feature. The agents that plan, build, review and verify run on top of it and call it for every fact they need; they never write those facts themselves. Today only the command line exists; the plugin with the agents, the skills and the stages is phase P3.
 
 It is a Node program (22.12 or newer) with no dependencies, and a template-only part of this repository: `pnpm init-template` does not copy it into an adopter's project.
 
-- The design: [dev-docs/00-brainstorming/2026-12-20-factory-design.md](../../dev-docs/00-brainstorming/2026-12-20-factory-design.md). Its requirements: [specification §24](../../dev-docs/engineering-implementation-plan.md#24-developer-system-factory). Its decisions, and the calls adopted by delegation that stay `OPEN` until the owner confirms them: [ADR-0008](../../dev-docs/adr/0008-factory.md).
-- The roadmap and the plan of the phase that builds this program: [dev-docs/01-plans/2026-12-21-factory-roadmap.md](../../dev-docs/01-plans/2026-12-21-factory-roadmap.md) and [dev-docs/01-plans/2026-12-21-factory-p2-cli-core.md](../../dev-docs/01-plans/2026-12-21-factory-p2-cli-core.md).
+- The design: [dev-docs/00-brainstorming/2026-12-20-factory-design.md](../../dev-docs/00-brainstorming/2026-12-20-factory-design.md). Its requirements: [specification §24](../../dev-docs/engineering-implementation-plan.md#24-developer-system-factory). Its decisions: [ADR-0008](../../dev-docs/adr/0008-factory.md).
+- Installing it: [INSTALL.md](INSTALL.md).
+- The roadmap and the plan of the phase that built this program: [dev-docs/01-plans/2026-12-21-factory-roadmap.md](../../dev-docs/01-plans/2026-12-21-factory-roadmap.md) and [dev-docs/01-plans/2026-12-21-factory-p2-cli-core.md](../../dev-docs/01-plans/2026-12-21-factory-p2-cli-core.md).
+
+## What keeps an agent's work away from the rest of the machine
+
+An agent's branch holds code that nobody has read yet, and the factory has to run it. These rules hold wherever this program touches it; [ADR-0008](../../dev-docs/adr/0008-factory.md#the-security-finding-of-p2-and-how-it-was-closed) has the reasons and the limits.
+
+- **Two repositories.** `clone/` is this program's alone. The agents' worktrees belong to `agents.git` beside it. Only commits come back into the clone, each object checked against its name, and every decision about a commit is made there. To compare a worktree with a commit, use `differsFrom` in `lib/git.mjs`; never run `git status` in a worktree.
+- **A sandbox for each command.** The configuration's commands (setup, the checks, `factory exec`), and git in `agents.git` or a worktree, run through `lib/fence.mjs`: they write their worktree and little else, read no file of the owner's, and reach only the hosts that the configuration's `fence.hosts` names. Only `services.up` runs outside it, in the clone, because it needs Docker. macOS only: elsewhere nothing runs unless the configuration says `fence.mode: "off"`.
+- **Protected paths.** A branch that changes what checks it (manifests, lint and test configuration, workflows, `.gitattributes`) is not approved until the owner runs `factory permit <id> <path>`. Nothing permits `.factory/`.
+
+The agents' own sessions are not in a sandbox yet: that is phase P4, and nothing runs unattended before it.
+
+## Running it
 
 ```bash
 node tools/factory/bin/factory.mjs help   # the commands
