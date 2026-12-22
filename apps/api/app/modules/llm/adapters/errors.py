@@ -268,8 +268,10 @@ def _said(message: str) -> str:
 
 
 def _named(param: str) -> str:
-    """A field's name as it is matched, without the body and request it is in."""
-    return re.sub(r"^(?:body\.|generatecontentrequest\.)*(?:generation_?config\.)?", "", param.lower())
+    """A field's name as it is matched, without the body and request it is in. The configuration alone is no name:
+    Google names it whichever of its fields is meant, and says which in its words."""
+    name = re.sub(r"^(?:body\.|generate_?content_?request\.)*", "", param.lower())
+    return re.sub(r"^generation_?config(?:\.|$)", "", name)
 
 
 def _starts_by_refusing(said: str, part: str, names: str) -> bool:
