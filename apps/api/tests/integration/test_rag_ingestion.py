@@ -4,8 +4,10 @@ runs again changing nothing, a delete ending the chain, and what a document says
 from __future__ import annotations
 
 import logging
+import threading
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
@@ -16,14 +18,13 @@ from app.kernel.errors import (
     DependencyUnavailableError,
     NotConfiguredError,
     ProviderRejectedError,
-    RateLimitedError,
 )
 from app.kernel.tenancy import Role
 from app.modules.files.adapters.extractor import ChildProcessExtractor
 from app.modules.files.domain import Extraction, FileStatus
 from app.modules.files.service import FileService
 from app.modules.identity.domain import ExternalMembership
-from app.modules.llm.domain import ContextTooLongError
+from app.modules.llm.domain import Caller, ContextTooLongError, Usage
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
 from app.modules.rag.domain import DocumentAdded, DocumentCode, PassagesStored
 from app.modules.rag.service import ingestion
@@ -142,57 +143,49 @@ def test_a_run_asks_for_nothing_more_after_forty_seconds(
     assert len(events(h, "rag.passages_stored")) == -(-total // 3)
 
 
-def one_place_held_by_a_search(h: Harness, embedder: Embedder) -> None:
-    """Drain the outbox while a search holds the only place among the calls of the models (LLM-17)."""
+@contextmanager
+def every_place_taken(h: Harness, embedder: Embedder) -> Iterator[None]:
+    """A search holds the only place among the calls of the models (LLM-17) until the block ends."""
+    entered, release = threading.Event(), threading.Event()
 
-    def drain_meanwhile() -> None:
+    def hold() -> None:
         embedder.during_query = None
-        drain(h)
+        entered.set()
+        assert release.wait(timeout=60)
 
-    embedder.during_query = drain_meanwhile
-    assert search(h, "user_alice", "anything").status_code == 200
+    embedder.during_query = hold
+    answers: list[int] = []
+    thread = threading.Thread(target=lambda: answers.append(search(h, "user_alice", "anything").status_code))
+    thread.start()
+    try:
+        assert entered.wait(timeout=30)
+        yield
+    finally:
+        release.set()
+        thread.join(timeout=60)
+    assert answers == [200]
 
 
-def test_no_free_place_only_makes_the_document_wait(make_harness: Callable[..., Harness]) -> None:
+def test_waiting_for_a_place_costs_a_document_no_attempt(make_harness: Callable[..., Harness]) -> None:
     embedder = Embedder()
-    embedder.failures = {1: DependencyUnavailableError("down")}
     h = make_harness(
         embedding_model=embedder, settings_overrides={"llm_max_concurrent_calls": 1, "outbox_max_attempts": 2}
     )
-    document_id = added(add_text(h, "user_alice", "Long", TEXT))  # the first attempt fails: it is tried later
+    with every_place_taken(h, embedder):
+        document_id = added(add_text(h, "user_alice", "Long", TEXT))
+        for _ in range(20):  # far more rounds than the two attempts an event has
+            drain(h)
+        waiting = document(h, "user_alice", document_id)
+        assert (waiting["status"], waiting["code"]) == ("processing", None)
+        assert events(h, "rag.passages_stored") == [("pending", 0)]
+        assert embedder.embedded_passages() == []
 
-    one_place_held_by_a_search(h, embedder)  # the last attempt of the first event finds no place
-
-    waiting = document(h, "user_alice", document_id)
-    assert (waiting["status"], waiting["code"]) == ("processing", None)
-    assert len(embedder.embedded_passages()) == 2  # those of the request that failed: without a place none is made
-    # The first event is used up and done with; the step goes on in an event with attempts of its own.
-    assert events(h, "rag.passages_stored") == [("processed", 2), ("pending", 1)]
-
-    drain(h)
-    assert document(h, "user_alice", document_id)["status"] == "ready"
-
-
-def test_a_document_kept_waiting_for_a_place_is_still_given_up_after_three_days(
-    make_harness: Callable[..., Harness],
-) -> None:
-    embedder = Embedder()
     embedder.failures = {1: DependencyUnavailableError("down")}
-    h = make_harness(
-        embedding_model=embedder, settings_overrides={**JOBS, "llm_max_concurrent_calls": 1, "outbox_max_attempts": 2}
-    )
-    document_id = added(add_text(h, "user_alice", "Long", TEXT))
-    superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
+    drain(h)  # the first round that asks the provider is the first attempt
+    assert events(h, "rag.passages_stored") == [("pending", 1)]
+    drain(h)
 
-    one_place_held_by_a_search(h, embedder)  # a new event carries the step on, which is no change of the document
-
-    assert len(events(h, "rag.passages_stored")) == 2
-    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 1}
-    failed = document(h, "user_alice", document_id)
-    assert (failed["status"], failed["code"]) == ("failed", "processing_failed")
-    drain(h)  # the event that was left finds its step gone
-    assert len(embedder.embedded_passages()) == 2
-    assert {status for status, _ in events(h, "rag.passages_stored")} == {"processed"}
+    assert document(h, "user_alice", document_id)["status"] == "ready"
 
 
 def test_an_event_delivered_again_changes_nothing(make_harness: Callable[..., Harness]) -> None:
@@ -239,10 +232,9 @@ def test_a_cut_delivered_again_while_the_vectors_are_missing_starts_no_second_ch
     ("error", "logged"),
     [
         (DependencyUnavailableError("the provider is down"), logging.WARNING),
-        (RateLimitedError(30), logging.WARNING),
         (RuntimeError("a bug"), logging.ERROR),
     ],
-    ids=["down", "rate-limited", "bug"],
+    ids=["down", "bug"],
 )
 def test_a_step_that_fails_goes_on_where_it_stopped(
     make_harness: Callable[..., Harness], caplog: pytest.LogCaptureFixture, error: Exception, logged: int
@@ -274,7 +266,10 @@ def test_a_step_that_fails_goes_on_where_it_stopped(
 def test_a_used_up_budget_is_shown_and_waited_for(make_harness: Callable[..., Harness]) -> None:
     embedder = Embedder()
     # A token is all a day allows: the first request is made, and no other until the next day (LLM-15).
-    h = make_harness(embedding_model=embedder, settings_overrides={"llm_tokens_per_user_per_day": 1})
+    h = make_harness(
+        embedding_model=embedder,
+        settings_overrides={"llm_tokens_per_user_per_day": 1, "outbox_max_attempts": 1},
+    )
 
     document_id = added(add_text(h, "user_alice", "Long", TEXT))
 
@@ -282,22 +277,66 @@ def test_a_used_up_budget_is_shown_and_waited_for(make_harness: Callable[..., Ha
     assert (waiting["status"], waiting["code"]) == ("processing", "budget_exceeded")
     total = waiting["passage_count"]
     assert vectors(h, document_id) == (2, total)  # what was paid for stays
-    assert len(embedder.batches) == 1
     drain(h)  # the same day: nothing more is asked
     assert len(embedder.batches) == 1
     h.clock.advance(days=1)
     drain(h)
     assert vectors(h, document_id) == (4, total)
+    assert events(h, "rag.passages_stored") == [("pending", 0)]  # no round cost an attempt
+
+
+def test_a_budget_used_up_today_is_waited_out_without_anybodys_help(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder, settings_overrides={"llm_tokens_per_user_per_day": 100_000})
+    spend(h, "user_alice", 100_000)  # by another feature, today
+
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+
+    h.clock.advance(hours=11)  # 23:00
+    h.container.kernel.outbox.drain()
+    waiting = document(h, "user_alice", document_id)
+    assert (waiting["status"], waiting["code"]) == ("processing", "budget_exceeded")
+    assert embedder.batches == []
+
+    drain(h)  # past midnight: the day's budget starts again
+
+    ready = document(h, "user_alice", document_id)
+    assert (ready["status"], ready["code"]) == ("ready", None)
+
+
+def test_a_providers_used_up_quota_is_waited_out_too(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    embedder.failures = {1: BudgetExceededError(3600)}  # as an adapter says that the account's quota is used up
+    h = make_harness(embedding_model=embedder, settings_overrides={"outbox_max_attempts": 1})
+
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+
+    waiting = document(h, "user_alice", document_id)
+    assert (waiting["status"], waiting["code"]) == ("processing", "budget_exceeded")
+    assert events(h, "rag.passages_stored") == [("pending", 0)]
+    drain(h)
+    assert document(h, "user_alice", document_id)["status"] == "ready"
+
+
+def test_a_document_that_moves_again_no_longer_says_it_waits(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    embedder.failures = {1: BudgetExceededError(3600), 3: DependencyUnavailableError("down")}
+    h = make_harness(embedding_model=embedder)
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+
+    drain(h)  # one request is answered, the next fails
+
+    waiting = document(h, "user_alice", document_id)
+    assert (waiting["status"], waiting["code"]) == ("processing", None)
 
 
 @pytest.mark.parametrize(
     ("error", "code"),
     [
-        (BudgetExceededError(3600), "budget_exceeded"),
         (DependencyUnavailableError("down"), "embedding_failed"),
         (RuntimeError("a bug"), "embedding_failed"),
     ],
-    ids=["budget", "down", "bug"],
+    ids=["down", "bug"],
 )
 def test_after_the_last_attempt_the_document_says_why_and_can_be_tried_again(
     make_harness: Callable[..., Harness], error: Exception, code: str
@@ -368,6 +407,11 @@ def test_a_text_the_model_will_not_take_fails_the_document_at_once(
     assert [(record.levelno, getattr(record, "error_type", None)) for record in said] == [
         (logging.WARNING, "ContextTooLongError")
     ]
+
+
+def spend(h: Harness, user: str, tokens: int) -> None:
+    """The user's tokens of today, used by another feature and counted as any call is (LLM-15)."""
+    h.container.llm.usage.record(Caller.of(h.context(user), "chat"), "mock", "mock-model", Usage(tokens, 0))
 
 
 def usage(harness: Harness) -> list[tuple[str, str | None, str, int]]:
@@ -498,14 +542,14 @@ def test_another_model_searches_its_own_documents_and_the_job_makes_the_others_a
 
     r = search(h, "user_alice", "refunds")
     assert (r.json()["passages"], r.json()["waiting_for_reindex"]) == ([], 1)
-    assert run_job(h) == {"reindexed": 1, "retried": 0, "failed": 0}
+    assert run_job(h) == {"reindexed": 1, "failed": 0}
     r = search(h, "user_alice", "refunds")
     assert (len(r.json()["passages"]), r.json()["waiting_for_reindex"]) == (1, 0)
     assert superuser_query(h.database_url, "SELECT embedding_model FROM app.rag_documents") == [
         ("mock/mock-embedding-2",)
     ]
     assert document(h, "user_alice", document_id)["status"] == "ready"
-    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 0}
+    assert run_job(h) == {"reindexed": 0, "failed": 0}
     assert len(new.embedded_passages()) == 1
 
 
@@ -518,10 +562,10 @@ def test_a_document_nothing_has_moved_for_days_is_failed_so_that_it_can_be_tried
         settings_overrides={"cron_secret": CRON_SECRET, "job_min_spacing_seconds": 0}, embedding_model=embedder
     )
     document_id = added(add_text(h, "user_alice", "Handbook", "Refunds are paid."))
-    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 0}  # it has not waited long
+    assert run_job(h) == {"reindexed": 0, "failed": 0}  # it has not waited long
 
     superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
-    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 1}
+    assert run_job(h) == {"reindexed": 0, "failed": 1}
 
     failed = document(h, "user_alice", document_id)
     assert (failed["status"], failed["code"]) == ("failed", "processing_failed")
@@ -532,24 +576,42 @@ def test_a_document_nothing_has_moved_for_days_is_failed_so_that_it_can_be_tried
 JOBS = {"cron_secret": CRON_SECRET, "job_min_spacing_seconds": 0}
 
 
-def test_the_job_tries_again_what_a_used_up_budget_stopped_oldest_first(
-    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+def test_a_document_that_waits_for_a_budget_for_three_days_is_given_up_and_says_why(
+    make_harness: Callable[..., Harness],
 ) -> None:
-    monkeypatch.setattr(ingestion, "_PER_RUN", 1)
     embedder = Embedder()
-    embedder.failures = {1: BudgetExceededError(3600), 2: BudgetExceededError(3600)}
-    h = make_harness(settings_overrides={**JOBS, "outbox_max_attempts": 1}, embedding_model=embedder)
-    older = added(add_text(h, "user_alice", "Older", "Alpha is the first letter."))
-    newer = added(add_text(h, "user_alice", "Newer", "Omega is the last one."))
-    superuser_query(
-        h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '1 day' WHERE id = %s", (older,)
-    )
+    h = make_harness(embedding_model=embedder, settings_overrides={**JOBS, "llm_tokens_per_user_per_day": 100_000})
+    spend(h, "user_alice", 100_000)
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
+    h.clock.advance(days=1)
+    spend(h, "user_alice", 100_000)  # the new day's too
+    drain(h)  # put off again, which is no progress
+    assert run_job(h) == {"reindexed": 0, "failed": 1}
 
-    assert run_job(h) == {"reindexed": 0, "retried": 1, "failed": 0}
-    states = [document(h, "user_alice", document_id)["status"] for document_id in (older, newer)]
-    assert states == ["ready", "failed"]
-    assert run_job(h) == {"reindexed": 0, "retried": 1, "failed": 0}
-    assert document(h, "user_alice", newer)["status"] == "ready"
+    failed = document(h, "user_alice", document_id)
+    assert (failed["status"], failed["code"]) == ("failed", "budget_exceeded")
+    h.clock.advance(days=1)
+    drain(h)  # the event still on its way finds its step gone
+    assert embedder.batches == []
+    assert events(h, "rag.passages_stored") == [("processed", 1)]  # of all those rounds, one counted
+
+
+def test_a_document_put_off_for_a_place_all_the_time_is_still_given_up_after_three_days(
+    make_harness: Callable[..., Harness],
+) -> None:
+    embedder = Embedder()
+    h = make_harness(embedding_model=embedder, settings_overrides={**JOBS, "llm_max_concurrent_calls": 1})
+    with every_place_taken(h, embedder):
+        document_id = added(add_text(h, "user_alice", "Long", TEXT))
+        superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
+        drain(h)  # put off once more
+        assert run_job(h) == {"reindexed": 0, "failed": 1}
+
+    failed = document(h, "user_alice", document_id)
+    assert (failed["status"], failed["code"]) == ("failed", "processing_failed")
+    drain(h)
+    assert embedder.embedded_passages() == []
 
 
 def test_the_job_leaves_what_nobody_can_be_charged_for(make_harness: Callable[..., Harness]) -> None:
@@ -561,7 +623,7 @@ def test_the_job_leaves_what_nobody_can_be_charged_for(make_harness: Callable[..
     new = Embedder("mock-embedding-2")
     h = make_harness(settings_overrides=JOBS, embedding_model=new)
 
-    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 0}
+    assert run_job(h) == {"reindexed": 0, "failed": 0}
     assert vectors(h, document_id) == (1, 1)  # the old vectors stay: whoever asks again can pay for new ones
     assert new.embedded_passages() == []
 
@@ -585,7 +647,7 @@ def test_a_waiting_document_whose_file_was_read_is_not_said_to_be_unreadable(
     h = make_harness(settings_overrides=JOBS)
     document_id = stalled_waiting_file(h)
 
-    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 1}
+    assert run_job(h) == {"reindexed": 0, "failed": 1}
 
     assert document(h, "user_alice", document_id)["code"] == "processing_failed"
 
@@ -601,7 +663,7 @@ def test_the_job_leaves_a_document_that_moved_while_it_looked(
 
     monkeypatch.setattr(FileService, "read_text", moved)
 
-    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 0}
+    assert run_job(h) == {"reindexed": 0, "failed": 0}
     assert document(h, "user_alice", document_id)["status"] == "waiting"
 
 
@@ -678,7 +740,7 @@ def test_a_document_whose_file_could_not_be_read_says_so(make_harness: Callable[
     listed = h.client.get(DOCUMENTS, headers=h.login("user_alice")).json()["items"]
     assert [(d["status"], d["code"]) for d in listed] == [("failed", "file_unreadable")]
     superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
-    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 1}
+    assert run_job(h) == {"reindexed": 0, "failed": 1}
     r = h.client.post(f"{DOCUMENTS}/{document_id}/retry", headers=h.login("user_alice"))
     assert r.status_code == 409, r.text
 
