@@ -137,17 +137,24 @@ export function Ask({
           maxLength={MAX_QUESTION * 2}
           autoComplete="off"
         >
+          {/* aria-disabled, not disabled: a disabled button drops the focus it has. run starts nothing while one
+              is under way. */}
           {answers && (
-            <button ref={askButton} type="submit" className="button button-primary" disabled={pending}>
+            <button
+              ref={askButton}
+              type="submit"
+              className={`button button-primary ${styles.waiting}`}
+              aria-disabled={pending}
+            >
               {answering.pending ? "Answering…" : "Ask"}
             </button>
           )}
           <button
             ref={searchButton}
             type={answers ? "button" : "submit"}
-            className={answers ? "button" : "button button-primary"}
+            className={`${answers ? "button" : "button button-primary"} ${styles.waiting}`}
             onClick={answers ? () => void run("search") : undefined}
-            disabled={pending}
+            aria-disabled={pending}
           >
             {searching.pending ? "Searching…" : searchLabel}
           </button>
