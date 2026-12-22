@@ -56,6 +56,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from functools import partial
 from typing import NamedTuple
 from uuid import UUID
 
@@ -69,7 +70,6 @@ from app.kernel.events import (
     StoredEvent,
 )
 from app.kernel.ports import Clock, KernelStore, Transactions
-from app.kernel.request_context import run_unattributed
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +112,15 @@ def note_recorded_event(event_id: UUID, event_type: str) -> None:
     recorded = _recorded.get()
     if recorded is not None:
         recorded.append(RecordedEvent(event_id, event_type))
+
+
+# How the pass after a response records what concerns other requests' events. The HTTP layer hands in a way to run it
+# for nobody in particular (``run_unattributed``), so that its log lines carry no request's ID (OBS-04).
+type ForOthers = Callable[[Callable[[], None]], None]
+
+
+def _here(work: Callable[[], None]) -> None:
+    work()
 
 
 def _leave(event_id: UUID) -> None:
@@ -193,12 +202,18 @@ class OutboxDispatcher:
         return self._handlers.is_slow(event_type)
 
     def drain(
-        self, ids: Sequence[UUID] | None = None, *, time_budget_seconds: float | None = None, leave_slow: bool = False
+        self,
+        ids: Sequence[UUID] | None = None,
+        *,
+        time_budget_seconds: float | None = None,
+        leave_slow: bool = False,
+        for_others: ForOthers = _here,
     ) -> DrainReport:
         """Record expired leases, then dispatch due events one at a time.
 
         - With ``ids``: only those events; with ``leave_slow``, of them only those that are not slow (the first part
-          of the pass after a response, ``dispatch``).
+          of the pass after a response, ``dispatch``). The expired leases are
+          then other requests', and are recorded through ``for_others``.
         - Otherwise until no event is due or, with a time budget (the
           ``drain-outbox`` job), until the budget is spent: the report says
           so (``budget_spent``) and the drain logs ``outbox_drain_incomplete``.
@@ -217,8 +232,8 @@ class OutboxDispatcher:
             if ids is None:
                 self._expire_leases(t.repo, report)
                 self._dead_letter_exhausted(t.repo, report)
-            else:  # other requests' events, whoever comes upon them: logged under nobody (OBS-04)
-                run_unattributed(self._expire_leases, t.repo, report)
+            else:  # other requests' events, whoever comes upon them
+                for_others(partial(self._expire_leases, t.repo, report))
             event = self._claim_next(t.repo, ids, leave_slow=leave_slow)
         while event is not None:
             self._handle(event, report)
@@ -234,7 +249,12 @@ class OutboxDispatcher:
         return report
 
     def dispatch(
-        self, ids: Sequence[UUID], *, deadline: float, hand_over: Callable[[UUID], None] | None = None
+        self,
+        ids: Sequence[UUID],
+        *,
+        deadline: float,
+        hand_over: Callable[[UUID], None] | None = None,
+        for_others: ForOthers = _here,
     ) -> DrainReport:
         """The first part of the pass after a response: of the events a request recorded (``ids``), those that are not
         slow, whatever time they take; then what their handlers record, step after step, until nothing new is recorded
@@ -245,11 +265,11 @@ class OutboxDispatcher:
         does one that the deadline leaves.
         """
         with recorded_events() as follow_ups:
-            report = self.drain(ids, leave_slow=True)
+            report = self.drain(ids, leave_slow=True, for_others=for_others)
             self._follow_up(follow_ups, deadline, report, hand_over=hand_over or _leave)
         return report
 
-    def dispatch_slow(self, ids: deque[UUID], *, deadline: float) -> DrainReport:
+    def dispatch_slow(self, ids: deque[UUID], *, deadline: float, for_others: ForOthers = _here) -> DrainReport:
         """The second part of the pass: the slow events among ``ids``, each followed by what follows from it, slow or
         not, since a chain goes on where it is. It starts none once the ``deadline`` has passed, not even the request's
         own.
@@ -262,7 +282,7 @@ class OutboxDispatcher:
         if not ids or not slow:
             return report
         with self._tx.as_system() as t:
-            run_unattributed(self._expire_leases, t.repo, report)
+            for_others(partial(self._expire_leases, t.repo, report))
         while ids and time.monotonic() < deadline:
             try:
                 event_id = ids.popleft()

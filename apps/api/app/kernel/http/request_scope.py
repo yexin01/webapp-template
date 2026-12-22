@@ -196,7 +196,9 @@ class _Pass:
     def own(self) -> None:
         """The request's own events that are not slow, whatever time they take, and what follows from them."""
         hand_over = self._into(self._slow_of_the_request)
-        self._dispatcher.dispatch(self.own_events, deadline=self.deadline, hand_over=hand_over)
+        self._dispatcher.dispatch(
+            self.own_events, deadline=self.deadline, hand_over=hand_over, for_others=run_unattributed
+        )
 
     def left(self) -> None:
         """What others left that is not slow."""
@@ -211,7 +213,9 @@ class _Pass:
         """A run of the second part: the slow events handed to it, then the slow ones that others left, one at a time.
         What is handed over meanwhile goes before the next of those."""
         while True:
-            self._dispatcher.dispatch_slow(self._slow_of_the_request, deadline=self.deadline)
+            self._dispatcher.dispatch_slow(
+                self._slow_of_the_request, deadline=self.deadline, for_others=run_unattributed
+            )
             run_unattributed(self._dispatcher.dispatch_slow, self._slow_of_others, deadline=self.deadline)
             left = run_unattributed(
                 self._dispatcher.dispatch_left,
