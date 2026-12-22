@@ -22,7 +22,7 @@ from app.modules.files.adapters.extractor import ChildProcessExtractor
 from app.modules.files.adapters.local import LocalFileStore
 from app.modules.files.adapters.repository import PgFileRepository
 from app.modules.files.adapters.s3 import S3FileStore
-from app.modules.files.domain import FileDeleted, FileUploaded
+from app.modules.files.domain import FILE_FAILED_NOTICE, FileDeleted, FileFailed, FileUploaded
 from app.modules.files.ports import FileStore
 from app.modules.files.probe import FilesProbe
 from app.modules.files.routes import (
@@ -66,6 +66,7 @@ def build_files(
             url_ttl_seconds=settings.files_url_ttl_seconds,
             outbox_max_attempts=core.outbox_max_attempts,
         ),
+        kernel.notifier,
     )
     write_limit = kernel.limit_writes(auth)
     routers = [
@@ -93,7 +94,10 @@ def build_files(
             # slow events have, and hold up no other module's (ARCH-15).
             Subscription(FileUploaded, "files.extract", service.extract, slow=True),
             Subscription(FileDeleted, "files.delete_objects", service.delete_objects, slow=True),
+            # Writing one notification is quick: not slow, so that the bell has it at once.
+            Subscription(FileFailed, "files.tell_failed", service.tell_failed),
         ],
+        notice_kinds=[FILE_FAILED_NOTICE],
         upload_limits=upload_limits,
         model_tools=build_model_tools(service),  # pack:assistant
     )

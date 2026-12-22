@@ -44,6 +44,7 @@ from app.kernel.wiring import Contribution, Subscription
 from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE, EntitlementChanged  # pack:stripe
 from app.modules.billing.module import build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule
+from app.modules.files.api import FileFailed  # pack:files
 from app.modules.files.domain import FILE_CREATE, FILE_DELETE, FILE_READ, FileDeleted, FileUploaded  # pack:files
 from app.modules.files.module import build_files  # pack:files
 from app.modules.identity.domain import UserDeleted  # pack:stripe
@@ -75,6 +76,7 @@ JOBS = [
 HANDLERS = {
     "billing.entitlement_changed": ["billing.analytics", "billing.notify_plan_change"],  # pack:stripe
     "files.file_deleted": ["files.delete_objects"],  # pack:files
+    "files.file_failed": ["files.tell_failed"],  # pack:files
     "files.file_ready": ["rag.file_ready"],  # pack:rag
     "files.uploaded": ["files.extract"],  # pack:files
     "identity.user_deleted": ["billing.end_deleted_users_subscription"],  # pack:stripe
@@ -556,6 +558,7 @@ def test_a_builder_registers_nothing_on_the_kernel_and_returns_what_it_contribut
                 # pack:files:start
                 (FileUploaded, "files.extract", files.service.extract),
                 (FileDeleted, "files.delete_objects", files.service.delete_objects),
+                (FileFailed, "files.tell_failed", files.service.tell_failed),
                 # pack:files:end
                 (ProjectCreated, "projects.analytics", projects.service.capture_created),
             ]

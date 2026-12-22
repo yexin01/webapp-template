@@ -214,7 +214,9 @@ Nothing is stored for a user who has turned the kind off, who is deleted, or who
 - **When it arrives.** An outbox handler runs in the pass after the response that recorded its event, the next steps of a chain too, so the bell shows the notice at its next poll. A retry of a failed handler waits for `drain-outbox`, daily in the shipped schedule: an app that relies on notices should run it every minute where its plan allows ([operations.md](../operations.md#scheduled-jobs)).
 - **Trust the event, or read again.** A request can record only the event types the database lets it record, and a subscriber of one does not trust a user ID in its payload ([What a subscriber trusts](../architecture.md#domain-events-and-the-outbox)): read what you act on, scoped to its organization, and tell its real owner.
 
-The one module that sends a notice today is billing: a change of plan, from `billing.entitlement_changed`, of the kind `billing.plan_changed` (`BillingService.notify_plan_change`). A subscription that ends at a date is told at the first synchronization with Stripe after that date, and a plan that changed again before its notice was delivered is not told ([integrations.md](../integrations.md#stripe)). <!-- pack:stripe -->
+Billing tells a user of a change of plan, from `billing.entitlement_changed`, of the kind `billing.plan_changed` (`BillingService.notify_plan_change`). A subscription that ends at a date is told at the first synchronization with Stripe after that date, and a plan that changed again before its notice was delivered is not told ([integrations.md](../integrations.md#stripe)). <!-- pack:stripe -->
+
+The files module tells the uploader of a file that cannot be read, of the kind `files.file_failed`, from the event of the same name (`FileService.tell_failed`; [Files](files.md)). <!-- pack:files -->
 
 ### In the UI
 
@@ -285,6 +287,7 @@ What to put in place elsewhere:
 
 The API's tests are in `apps/api/tests/integration/test_notifications.py` and `test_notifications_rls.py`, the port's in `tests/unit/test_notices.py`, and the web's beside the feature.
 Billing's are in `apps/api/tests/integration/test_billing_outbox.py`. <!-- pack:stripe -->
+Those of a file that cannot be read are in `apps/api/tests/integration/test_files_notices.py` and `test_files_notifications.py`. <!-- pack:files -->
 
 ## Extend it
 

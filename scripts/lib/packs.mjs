@@ -300,6 +300,9 @@ export const PACKS = [
       "apps/api/tests/unit/test_files_settings.py",
       "apps/api/tests/integration/test_files_api.py",
       "apps/api/tests/integration/test_files_model_tools.py",
+      // Its notice of a file that cannot be read; the second needs the notifications pack too.
+      "apps/api/tests/integration/test_files_notices.py",
+      "apps/api/tests/integration/test_files_notifications.py",
       "apps/api/tests/integration/test_files_rls.py",
       "supabase/migrations/20261222000200_files.sql",
       "apps/web/src/features/files/",
@@ -316,7 +319,7 @@ export const PACKS = [
     // Its settings (never LOCKFILES or ENV_FILES: the word is everywhere), its module and classes, its integration
     // key, its tables, its events and job, its routes and page, and the one library only it uses. Never "files" alone.
     identifiers:
-      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b|(?:features|app)\/files\b|\bFilesPanel\b|["'`]\/files(?=["'`?#])/i,
+      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileFailed|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_failed|file_deleted|extract|tell_failed|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b|(?:features|app)\/files\b|\bFilesPanel\b|["'`]\/files(?=["'`?#])/i,
   }),
   pack({
     name: "rag",
@@ -434,6 +437,7 @@ export const PACKS = [
     // tells nobody and the notices the modules send stay in every app.
     owns: [
       "apps/api/app/modules/notifications/",
+      "apps/api/tests/integration/test_files_notifications.py",
       "apps/api/tests/integration/test_notifications.py",
       "apps/api/tests/integration/test_notifications_rls.py",
       "supabase/migrations/20261222000500_notifications.sql",

@@ -6,9 +6,11 @@ from __future__ import annotations
 import re
 import secrets
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from types import MappingProxyType
 from typing import ClassVar
 from urllib.parse import quote
 from uuid import UUID
@@ -16,13 +18,17 @@ from uuid import UUID
 from app.kernel.authorization import ALL_ROLES, Permission, is_allowed
 from app.kernel.errors import InvalidRequestError
 from app.kernel.events import DomainEvent
+from app.kernel.notices import NoticeKind
 from app.kernel.tenancy import ContextKind, Role, TenantContext
-from app.kernel.text import visible
+from app.kernel.text import one_line, visible
 
 FILE_READ = Permission("file:read", personal=True, org_roles=ALL_ROLES)
 FILE_CREATE = Permission("file:create", personal=True, org_roles=ALL_ROLES)
 # Every member holds it, and may use it on what they uploaded: an admin on every file (``may_delete``).
 FILE_DELETE = Permission("file:delete", personal=True, org_roles=ALL_ROLES)
+
+# A file that is read takes seconds, and its page says so; only one that cannot be read is told (NTF-02).
+FILE_FAILED_NOTICE = NoticeKind("files.file_failed", "A file could not be read")
 
 MAX_NAME_LENGTH = 255
 DOWNLOAD_TYPE = "application/octet-stream"  # what every file is given back as, whatever it is (FILE-07)
@@ -82,6 +88,24 @@ class FileCode(StrEnum):
 
 
 _UNSUPPORTED = frozenset({FileCode.NO_TEXT, FileCode.UNSUPPORTED_TYPE, FileCode.ENCRYPTED, FileCode.MACROS})
+# Why a file cannot be read, in the words of the page (apps/web/src/features/files/describe.ts holds them, and a test
+# holds the two together), so that a notice and the page it links to say the same.
+REASONS: Mapping[FileCode, str] = MappingProxyType(
+    {
+        FileCode.NO_TEXT: "it holds no text (a scanned or empty document)",
+        FileCode.UNSUPPORTED_TYPE: "this kind of file cannot be read",
+        FileCode.ENCRYPTED: "it is protected by a password",
+        FileCode.MACROS: "it holds macros",
+        FileCode.DAMAGED: "it is damaged",
+        FileCode.TOO_LARGE: "it is too large",
+        FileCode.TOO_SLOW: "reading it took too long",
+        FileCode.UNSAFE_XML: "its XML was refused as unsafe",
+        FileCode.OBJECT_MISSING: "its bytes are no longer in the store",
+        FileCode.PROCESSING_FAILED: "reading it failed",
+    }
+)
+# A name is at most 255 characters and a notice's body 500: cut here, so that the reason is never what is cut.
+_NAME_IN_NOTICE = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +192,12 @@ class Extraction:
     @property
     def characters(self) -> int:
         return sum(len(text) for _, text in self.parts)
+
+
+def why_unreadable(name: str, code: FileCode | None) -> str:
+    """The body of the notice of a file that cannot be read: its name, on one line, and the reason."""
+    reason = (code and REASONS.get(code)) or REASONS[FileCode.PROCESSING_FAILED]
+    return f"{one_line(name, _NAME_IN_NOTICE)}: {reason}."
 
 
 def unreadable(code: FileCode, detected_type: str | None) -> Extraction:
@@ -269,6 +299,17 @@ class FileReady(DomainEvent):
     file_id: UUID
     user_id: UUID | None
     org_id: UUID | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FileFailed(DomainEvent):
+    """The file ends as unsupported or failed: nothing will read it (``FileCode`` says why)."""
+
+    event_type: ClassVar[str] = "files.file_failed"
+    file_id: UUID
+    user_id: UUID | None
+    org_id: UUID | None
+    code: FileCode
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

@@ -190,8 +190,8 @@ class FileRepository(Protocol):
 
     def delete_unfinished_uploads(self, older_than_seconds: int, limit: int) -> int: ...
 
-    def fail_stalled(self, older_than_seconds: int, limit: int) -> int:
-        """Fail files whose processing has not moved for ``older_than_seconds``."""
+    def fail_stalled(self, older_than_seconds: int, limit: int) -> builtins.list[File]:
+        """Fail files whose processing has not moved for ``older_than_seconds``, and return them."""
         ...
 
 
