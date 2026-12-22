@@ -22,10 +22,11 @@ import random
 import re
 import time
 from collections.abc import Callable
+from urllib.parse import urlsplit
 
 import httpx
 
-from app.modules.llm.domain import LLMCheckResult
+from app.modules.llm.domain import LLMCheckResult, is_loopback
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +88,9 @@ class HttpModelCheck:
         sleep: Callable[[float], None] = time.sleep,
         jitter: Callable[[float], float] = equal_jitter,
     ) -> None:
+        # The settings refuse this too. An application that has settings of its own is held to it here.
+        if (address := urlsplit(base_url)).scheme == "http" and not is_loopback(address.hostname or ""):
+            raise ValueError("A provider's address is https; http is accepted only to this machine.")
         self._model = model
         self._timeout = timeout_seconds
         self._sleep = sleep

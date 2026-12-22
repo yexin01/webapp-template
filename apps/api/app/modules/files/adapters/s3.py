@@ -30,7 +30,7 @@ import httpx
 from app.kernel.errors import DependencyUnavailableError, ProviderRejectedError
 from app.kernel.ports import Clock
 from app.modules.files.adapters import sigv4
-from app.modules.files.domain import DOWNLOAD_TYPE, ObjectInfo, SignedRequest
+from app.modules.files.domain import DOWNLOAD_TYPE, LOCAL_HOSTS, ObjectInfo, SignedRequest
 from app.modules.files.ports import ObjectChangedError, ObjectMissingError, ObjectTooLargeError
 
 logger = logging.getLogger(__name__)
@@ -101,6 +101,9 @@ class S3FileStore:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         split = urlsplit(endpoint)
+        # The settings refuse this too. An application that has settings of its own is held to it here.
+        if split.scheme == "http" and split.hostname not in LOCAL_HOSTS:
+            raise ValueError("A store's endpoint is https; http is accepted only to this machine.")
         netloc = split.netloc
         if split.port is not None and split.port == _DEFAULT_PORTS.get(split.scheme):
             netloc = netloc.rsplit(":", 1)[0]  # a client leaves a default port out of Host, which is signed

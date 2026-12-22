@@ -418,3 +418,10 @@ def test_an_endpoint_with_a_path_keeps_it_in_the_signed_path(stub: S3Stub) -> No
     files = store(stub, endpoint=f"{stub.url}/storage/v1/s3")
     signed = files.upload_url(SOURCE, media_type="text/plain", size=1, expires_in=60)
     assert urlsplit(signed.url).path == f"/storage/v1/s3/{BUCKET}/{SOURCE}"
+
+
+@pytest.mark.parametrize("endpoint", ["http://files.example.com", "http://10.0.0.2:9000"])
+def test_the_store_sends_nothing_in_the_clear_to_another_machine(stub: S3Stub, endpoint: str) -> None:
+    """The settings of an application refuse such an endpoint; the adapter refuses it too, for one that has its own."""
+    with pytest.raises(ValueError, match="https"):
+        store(stub, endpoint=endpoint)

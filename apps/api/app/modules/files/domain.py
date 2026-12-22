@@ -32,6 +32,8 @@ FILE_FAILED_NOTICE = NoticeKind("files.file_failed", "A file could not be read")
 
 MAX_NAME_LENGTH = 255
 DOWNLOAD_TYPE = "application/octet-stream"  # what every file is given back as, whatever it is (FILE-07)
+# This machine: the only one whose store may be spoken to without TLS.
+LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 # A user's uploads declared, not yet completed and with an address that still takes bytes, in one workspace: bytes
 # that never come still take a row each, and the quota counts bytes only.
 MAX_PENDING_UPLOADS = 50

@@ -265,7 +265,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/files/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without the endpoint, bucket and keys in `sandbox` or `live` |
+| `modules/files/settings.py` (under `apps/api/app/`) | `CoreSettings`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without the endpoint, bucket and keys in `sandbox` or `live`. Refuse a `FILES_S3_ENDPOINT` that is not `https` (`http` only to `localhost`, `127.0.0.1` or `::1`) or holds credentials, a query or a fragment: the files and their signed addresses would cross the network in the clear. Refuse a bucket, region or key ID with a slash or a space: each is part of an address |
 | `modules/files/module.py` | `Kernel`, `Contribution`, `pick`, `Job`, `Subscription`, `AuthDeps`, `API_PREFIX` | `store = S3FileStore(endpoint=…, region=…, bucket=…, access_key_id=…, secret_access_key=…, clock=clock)` (`LocalFileStore(directory=…, public_url=…, clock=clock)` for `mock`, `DisabledFileStore()`), then `FileService(tx, store, ChildProcessExtractor(timeout_seconds=…), limiter, clock, FileLimits(…), NoopNotifier(kinds))`. `NoopNotifier`, of `app/kernel/notices.py`, tells nobody; it takes `kinds = NoticeKinds()` with `kinds.register([FILE_FAILED_NOTICE])`. Hand in your own `notify(Notice)` instead to tell an uploader of a file that cannot be read. Run `service.sweep` once a day and close the S3 store at shutdown |
 | `modules/files/routes.py` | `AuthDeps`, `errors`, the idempotency dependencies, the page cursors, `request_context`, FastAPI and `anyio` | Your router. A completion waits for the store, so run it on `OwnThreads`, as `build_completion_router` does. For `mock` the router also takes the upload, up to `FILES_MAX_BYTES`, and serves the download: the `PUT` and the `GET` on the address `LocalFileStore` signs |
 | The queue | `tx.record(event)` and a `Subscription` | A queue that retries and calls `service.extract(delivered)` for each `FileUploaded`, `service.delete_objects(delivered)` for each `FileDeleted` and `service.tell_failed(delivered)` for each `FileFailed`, where `delivered.event` is that event and `delivered.attempts` counts the tries. The first two wait for the store: keep them off your request threads |
@@ -293,7 +293,7 @@ Tests that stay behind, and what to test in their place:
 
 | Test | Why it stays | Test instead |
 |---|---|---|
-| `tests/unit/test_files_settings.py` | Builds the template's configuration | Each refusal of the settings row |
+| `tests/unit/test_files_settings.py` | Builds the template's configuration | Each refusal of the settings row, among them a plain `http` endpoint of another machine |
 | `tests/unit/test_files_notice_words.py` | Reads the words of the page in `apps/web/src/features/files/describe.ts` | The notice says why in the words of your page |
 | `tests/integration/test_files_*.py` | The app harness and the database | The quota and the limit of uploads under way, two declarations at once, a completion twice, an upload address that cannot change a completed file, another owner's file that is not found, and an uploader told once of a file that cannot be read |
 
@@ -318,6 +318,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 
 | Case | What happens | Test |
 |---|---|---|
+| A plain `http` endpoint of another machine | The settings stop the start, and the store given one raises `ValueError` | `unit/test_files_s3.py`: `test_the_store_sends_nothing_in_the_clear_to_another_machine` |
 | Too large a file | Refused at declaration, before a byte is sent | panel: "refuses a file that is too large before anything of it is sent"; `unit/test_files_domain.py`: `test_an_empty_or_too_large_file_is_refused` |
 | The quota, or the 50 uploads under way | The page shows the API's message for that file, and goes on with the rest | panel: "says for each file what the API refused it for"; `integration/test_files_api.py`: `test_an_owner_over_the_quota_is_refused`, `test_a_user_has_at_most_fifty_uploads_under_way` |
 | Uploads declared and never sent | They count toward the 50 only while their address takes bytes, so an expired one makes room | `integration/test_files_api.py`: `test_an_upload_whose_address_expired_is_no_longer_under_way` |

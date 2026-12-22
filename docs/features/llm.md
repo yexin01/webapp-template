@@ -299,7 +299,7 @@ Write or adapt these:
 
 | File | What it takes from the template | What to give it |
 |---|---|---|
-| `modules/llm/settings.py` | `CoreSettings`, `AppEnv`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and without a key or a model in `sandbox` or `live` |
+| `modules/llm/settings.py` | `CoreSettings`, `AppEnv`, `Mode`, `mode_problems`, `secret`, `Reservation` | Your configuration with the same fields. Refuse to start with `mock` or `sandbox` in production, with `live` outside it, and in `sandbox` or `live` without a model and a key; `openai_compatible` needs `LLM_BASE_URL` and no key. Refuse an `LLM_BASE_URL` or `LLM_EMBEDDING_BASE_URL` that is not `https`, or holds credentials, a query or a fragment (`http` only to loopback, in local or test): keys and users' words would cross the network in the clear. Never send the chat key to another provider or address: embeddings there take `LLM_EMBEDDING_API_KEY` |
 | `modules/llm/module.py` | `Kernel`, `Contribution`, `pick`, `Job` | The block under this table. Call its `close` at shutdown, and `meter.prune(60)` once a day |
 | `modules/llm/routes.py` | `AuthDeps`, `requires`, `errors`, FastAPI | A `GET` over `meter.today(ctx)`, the signed-in user's own counts. A check of the provider is optional: `LLMService(provider, rate_limiter, analytics, transactions=…, checks_per_user_per_minute=…, checks_global_per_day=…)` with the block's `chat` as `provider`, then `check_as_operator(ctx, request_id)`, for your operators alone (it audits with `transactions.as_tenant(ctx)`) |
 | The limiter the services ask | `RateLimiter(tx, clock)` over `Transactions[KernelStore]` | Keep `rate_limit.py` and give it a `tx.as_system()` whose `.repo.increment_counter(bucket_key, window_start) -> int` counts in a store all your instances share, or a class with `hit(bucket, limit, window_seconds) -> None` that raises `RateLimitedError(retry_after_seconds=…)` |
@@ -368,7 +368,7 @@ Tests that stay behind, and what to test in their place:
 | Test | Why it stays | Test instead |
 |---|---|---|
 | `tests/unit/test_llm_adapters.py` | Builds the template's configuration and wiring | A call is tried again within its time limit, the provider's request ID is logged, and the clients are closed at shutdown |
-| `tests/unit/test_llm_settings.py` | Builds the template's configuration | Each refusal of the table's first row |
+| `tests/unit/test_llm_settings.py` | Builds the template's configuration | Each refusal of the table's first row, among them a plain `http` address of another machine and the chat key taken to another address |
 | `tests/integration/test_llm_*.py` | The app harness and the database | A user sees their own counts alone, a budget that is used up refuses the next call, and a deleted user's call still counts for the day |
 
 For text generation only, leave out `adapters/embeddings.py`, `adapters/usage.py` and `service/embeddings.py`, their tests (`test_llm_embeddings.py`, `test_llm_usage_meter.py`), and delete their imports and names from `adapters/__init__.py`, `service/__init__.py` and `api.py`. Keep `service/usage.py`: `generation.py` imports it, and a `LanguageModelService` built without a meter counts nothing, so no daily budget holds either.
@@ -392,6 +392,7 @@ Around the files, do what the index lists under [What the template does around e
 
 | Case | What happens | Test |
 |---|---|---|
+| A plain `http` address of another machine | The settings stop the start, and an adapter given one raises `ValueError` | `test_an_adapter_sends_no_key_in_the_clear_to_another_machine` |
 | No texts to embed | No call | `test_no_texts_are_no_call` |
 | An empty text in the list | `ValueError` naming it, before any call: leave it out | `test_an_empty_text_is_refused_before_any_call_and_named` |
 | A text longer than a call may send | `ContextTooLongError`, before any call | `test_a_text_longer_than_a_call_may_send_is_refused_before_any_call` |

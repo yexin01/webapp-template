@@ -9,11 +9,11 @@ from pydantic import BaseModel, Field, SecretStr
 
 from app.kernel.infrastructure.config import CoreSettings, Mode, mode_problems, secret
 from app.kernel.infrastructure.reservations import Reservation
+from app.modules.files.domain import LOCAL_HOSTS
 
 _BUCKET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 _REGION = re.compile(r"[a-z0-9-]{1,40}")
 _ACCESS_KEY = re.compile(r"[^\s/]{3,256}")  # it is one segment of a signature's credential
-_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 LARGEST_FILE_BYTES = 100_000_000  # the most FILES_MAX_BYTES can be set to
@@ -56,7 +56,7 @@ def _endpoint_problem(value: str) -> str | None:
         or any(c.isspace() for c in value)
     ):
         return "FILES_S3_ENDPOINT must be a URL such as https://<account>.r2.cloudflarestorage.com"
-    if split.scheme == "http" and split.hostname not in _LOCAL_HOSTS:
+    if split.scheme == "http" and split.hostname not in LOCAL_HOSTS:
         return "FILES_S3_ENDPOINT must use https (http is accepted for a store on this machine only)"
     return None
 
