@@ -50,6 +50,8 @@ The email module passes the addresses a feature gives it to Resend and stores no
 | `rag_documents` | Owner (a user or an organization), who added it and who last asked for it to be processed, title, where it came from (a file's ID or a web address), state and reason code, a hash of its content and, until it is cut into passages, its text. **A title, an address and a text may hold personal data** | The knowledge base (RAG-01) | Until deleted in the app, or with its file, or with the user's or the organization's row. Deleting the Clerk account keeps them, as it keeps projects. | <!-- pack:rag -->
 | `rag_chunks` | The passages of each document (text, the heading or page it stands under, its vector, its search index) and the owner copied from the document | Search and answers | With the document. | <!-- pack:rag -->
 | `rate_limit_counters`, the knowledge base's | Keys containing the internal user ID (`rag:search:…`); window start, hit count. **No query** | Rate limits | Until the daily `prune-expired` job runs (about two days). | <!-- pack:rag -->
+| `assistant_conversations`, `assistant_messages` | What a user asked the assistant and what it answered (**free text, which may hold personal data**), the arguments and results of tool calls (what the modules hold; a result cut to 2,000 characters), each conversation's title (the first line of the first message), the user and the organization | The chat (AST-01). Only the person who started a conversation reads it | Until that person deletes it. `user.deleted` keeps the user row, so it keeps these. | <!-- pack:assistant -->
+| `rate_limit_counters`, the assistant's | Keys containing the Clerk user ID (`assistant:runs:user:…`); window start, hit count | Rate limits (DEC-011) | Until the daily `prune-expired` job runs (about two days). | <!-- pack:assistant -->
 | `rate_limit_counters`, web search's | Keys containing the internal user ID (`websearch:user:…`), and everyone's (`websearch:global`); window start, hit count. No query | Rate limits (DEC-011) | Until the daily `prune-expired` job runs (about two days). | <!-- pack:websearch -->
 | `rate_limit_counters`, web page reading's | Keys containing the internal user ID (`scrape:user:…`), and `scrape:global`; window start, hit count. **No address and nothing of a page** | Rate limits and the day's budget | Until the daily `prune-expired` job runs (about two days). | <!-- pack:scrape -->
 | `idempotency_keys` | Internal user ID, organization ID, the key the client sent, method and route template, a SHA-256 fingerprint of the request, and the **stored response body**: what the create answered, so for a project its **name** (free text a user may fill with personal data) | Answer a create sent again with the same `Idempotency-Key` with its first response (API-05) | 24 hours by the application's clock, then deleted by the daily `prune-expired` job (so kept for up to about two days while a release with that step runs; after a rollback to a release before migration `20261216000200`, until a release with it runs again, or an operator deletes them: see [the migration's note](operations.md#migration-20261216000200-the-stored-responses-of-keyed-creates)), or by the request that reuses the expired key; removed with the user or organization row (`ON DELETE CASCADE`). `user.deleted` keeps the user row, so the user's keys stay until they are pruned. Requests read and write only their own rows in their own context. The worker reads only `id` and `expires_at`, and may delete any row (what the prune needs; DB-11's residual risk). |
@@ -125,6 +127,10 @@ Lines about files name a file by its ID and never by its name, key, address or c
 
 Consent requirements for analytics storage are an adopter decision (the checklist's **Analytics consent**).
 
+<!-- pack:assistant:start -->
+The assistant sends the language model's provider each conversation, its instructions and what its tools return, which includes what other members of an organization wrote (a project's name, for one). Tell your users so, before they use it.
+
+<!-- pack:assistant:end -->
 ## Adopter decision checklist
 
 Answer these questions before production, record the policy in an ADR, and keep this inventory in sync with it.
@@ -134,6 +140,7 @@ Do not claim that deletion is complete until each system's deletion has been tes
 1. **Account deletion scope.** For each row above, choose delete, anonymize, or retain:
    - `users`, `audit_log` actors (including `impersonator_clerk_id`), and project names. If your policy erases the `users` row, keep its `clerk_user_id` and `deleted_at` (or erase only once every token the user held has expired: a day). Otherwise a token the user still holds provisions a new, empty user. A user deleted before the API saw them also has a row (their Clerk user ID and the mark): pseudonymous personal data of a person who left nothing else here, needed only while a token they hold or a retried event can still arrive (about a day; NOT VERIFIED against Clerk). Nothing in the template prunes it, and no runtime role may delete from `app.users`;
    - the counts of tokens (`llm_usage`), which go with the `users` row; <!-- pack:llm -->
+   - the assistant's conversations and their messages; <!-- pack:assistant -->
    - the stored Checkout Session row, which goes with the user; <!-- pack:stripe -->
    - the Stripe customer metadata; <!-- pack:stripe -->
    - the PostHog person; <!-- pack:posthog -->

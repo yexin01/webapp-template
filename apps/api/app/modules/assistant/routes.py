@@ -339,6 +339,9 @@ async def answer_stream(
     try:
         runs.start(work, stop)
     except BaseException:
+        # First: what stopped the run's thread can stop the one that removes its messages too, and a cancelled request
+        # starts none. Messages left behind are taken for dead in time; a place that is not given back never is.
+        release()
         await anyio.to_thread.run_sync(abandon)
         raise
     try:

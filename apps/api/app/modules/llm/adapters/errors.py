@@ -58,8 +58,10 @@ _TOO_LONG_STARTS = (
 # Openings that hold a number, matched at the start of the message like the ones above.
 _TOO_LONG_PATTERN = re.compile(
     r"prompt contains \d+ tokens.{0,80}?too large for model"  # Mistral
-    # vLLM, when the input and the output limit do not fit together (``serving_engine.py`` of v0.12.0, read 2026-12-22)
-    r"|'max_tokens' or 'max_completion_tokens' is too large: \d+\. this model's maximum context length is",
+    # vLLM, when the input and the output limit do not fit together (``serving_engine.py`` of v0.12.0, read 2026-12-22).
+    # It names the output limit that was asked for, and the model's context length.
+    r"|'max_tokens' or 'max_completion_tokens' is too large: (?P<asked>\d{1,12})\."
+    r" this model's maximum context length is (?P<context>\d{1,12})(?!\d)",
     re.S,
 )
 _FILTER_CODES = frozenset(
@@ -109,7 +111,7 @@ _SAYS_OF_THE_MODEL = r"(?:this|the) (?:model|endpoint|server)\b[^.]{0,80}?(?:doe
 _OUT_OF_RANGE = re.compile(
     r"less than or equal|greater than or equal|must be between|out of range|too (?:large|high|small|low)"
     r"|at (?:most|least) \d|(?:above|below) the (?:maximum|minimum)"
-    r"|(?:greater|less|higher|lower|more) than -?\d|must be (?:in|within) [\[(]"
+    r"|(?:greater|less|higher|lower|more) than -?\d|must be (?:in|within) [\[(]\s*-?\d"  # a list of values is no range
 )
 
 
@@ -208,7 +210,7 @@ def verdict_of(error: ProviderError) -> Verdict:
         status == 413
         or error.code in _TOO_LONG_CODES
         or error.kind in _TOO_LONG_KINDS
-        or (refusal and (said.startswith(_TOO_LONG_STARTS) or _TOO_LONG_PATTERN.match(said)))
+        or (refusal and _says_too_long(said))
     ):
         return Verdict.TOO_LONG
     if error.code in _FILTER_CODES or error.kind in _FILTER_CODES or (refusal and said.startswith(_FILTER_STARTS)):
@@ -220,6 +222,18 @@ def verdict_of(error: ProviderError) -> Verdict:
     if status is not None and status != 408 and 300 <= status < 500:
         return Verdict.REJECTED  # a redirect too: it is never followed
     return Verdict.UNAVAILABLE
+
+
+def _says_too_long(said: str) -> bool:
+    """Whether a message opens by saying that the model cannot read this much. Where it also names an output limit of
+    at least the model's whole context, no text would be short enough: the setup is wrong, not the user's text."""
+    if said.startswith(_TOO_LONG_STARTS):
+        return True
+    opening = _TOO_LONG_PATTERN.match(said)
+    if opening is None:
+        return False
+    asked = opening["asked"]  # None for a wording that names no output limit
+    return asked is None or int(asked) < int(opening["context"])
 
 
 def refused_part(error: ProviderError, carried: frozenset[str]) -> str | None:

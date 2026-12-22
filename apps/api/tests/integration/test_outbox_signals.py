@@ -174,6 +174,7 @@ def test_a_drain_that_spends_its_budget_reports_it_and_warns(
         "retried": 0,
         "dead": 0,
         "superseded": 0,
+        "put_off": 0,
         "budget_spent": True,
     }
     [warning] = lines(caplog, "outbox_drain_incomplete")
@@ -197,6 +198,7 @@ def test_a_drain_that_empties_the_queue_does_not_report_a_spent_budget(
         "retried": 0,
         "dead": 0,
         "superseded": 0,
+        "put_off": 0,
         "budget_spent": False,
     }
     assert lines(caplog, "outbox_drain_incomplete") == []

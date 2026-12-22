@@ -1171,6 +1171,13 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     // pack:scrape:start
     expectTypeOf<Result<"addKnowledgePage">>().toEqualTypeOf<Schemas["CreatedDocument"]>(); // pack:rag
     // pack:scrape:end
+    // pack:assistant:start
+    expectTypeOf<Result<"listConversations">>().toEqualTypeOf<Schemas["ConversationPage"]>();
+    expectTypeOf<Result<"getConversation">>().toEqualTypeOf<Schemas["Conversation"]>();
+    expectTypeOf<Result<"createConversation">>().toEqualTypeOf<Schemas["Conversation"]>();
+    expectTypeOf<Result<"deleteConversation">>().toEqualTypeOf<void>();
+    expectTypeOf<Result<"listMessages">>().toEqualTypeOf<Schemas["MessagePage"]>();
+    // pack:assistant:end
     expectTypeOf<Result<"webSearch">>().toEqualTypeOf<Schemas["WebSearchResponse"]>(); // pack:websearch
     // pack:scrape:start
     expectTypeOf<Result<"scrapePage">>().toEqualTypeOf<Schemas["WebPage"]>();
@@ -1201,6 +1208,17 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Args<"proInsight">>().toEqualTypeOf<[orgId: string | null, readOptions?: ReadOptions]>();
     // pack:stripe:end
     expectTypeOf<Args<"llmUsage">>().toEqualTypeOf<[readOptions?: ReadOptions]>(); // pack:llm
+    // pack:assistant:start
+    expectTypeOf<Args<"listConversations">>().toEqualTypeOf<
+      [orgId: string | null, cursor?: string | null, readOptions?: ReadOptions]
+    >();
+    expectTypeOf<Args<"getConversation">>().toEqualTypeOf<
+      [orgId: string | null, id: string, readOptions?: ReadOptions]
+    >();
+    expectTypeOf<Args<"listMessages">>().toEqualTypeOf<
+      [orgId: string | null, id: string, cursor?: string | null, readOptions?: ReadOptions]
+    >();
+    // pack:assistant:end
     expectTypeOf<Args<"diagnosticsAccess">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     expectTypeOf<Args<"integrations">>().toEqualTypeOf<[readOptions?: ReadOptions]>();
     // pack:notifications:start

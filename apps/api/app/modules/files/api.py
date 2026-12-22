@@ -5,6 +5,10 @@ which has no caller: it compares the owner it gets with its own record. ``FileRe
 ``FileDeleted`` that a request deleted a file. A file that goes with its user or organization records no event, so a
 table that refers to a file does so with a foreign key to ``app.files`` that cascades. An event names a file and its
 owner and nothing else, and a handler reads again what it acts on.
+
+The type of ``FileDeleted`` (``files.file_deleted``) is a slow one, because the handler that deletes the object waits
+for the store and an event is claimed as a whole: every subscriber runs on the places slow events have, and none should
+be expected at once (ARCH-15).
 """
 
 from app.modules.files.domain import (

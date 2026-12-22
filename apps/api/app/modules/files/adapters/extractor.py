@@ -21,8 +21,11 @@ from app.modules.files.ports import ExtractionError, ExtractionPostponedError
 
 logger = logging.getLogger(__name__)
 
-# Address space of the child, which pypdf and the interpreter fit in many times over.
-MEMORY_BYTES = 1024 * 1024 * 1024
+# Address space of one child. Up to five read at once on an instance (the four places of slow events, and one more in a
+# drain), so together at most 1,600 MiB beside the application, on a function of 2 GB (Vercel's default:
+# vercel.com/docs/functions/limitations, read 2026-12-22). The largest ordinary files measured took 211 MiB (2026-12-22,
+# Linux arm64, local); a file that needs more than this is ``too_large``.
+MEMORY_BYTES = 320 * 1024 * 1024
 _APPLICATION = Path(__file__).resolve().parents[4]  # the folder that holds ``app``
 
 

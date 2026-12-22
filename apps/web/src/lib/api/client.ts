@@ -1,6 +1,7 @@
 import createClient, { type Client } from "openapi-fetch";
 
 import { publicEnv } from "../env"; // pack:stripe
+import { eventStream, readAnswer, type AnswerEnd, type AssistantEvent } from "./assistant-stream"; // pack:assistant
 import { PROVIDER_TIMEOUT_MS, REQUEST_TIMEOUT_MS } from "./deadlines";
 import { ApiError } from "./errors";
 import type { components, paths } from "./schema";
@@ -101,6 +102,21 @@ function sameSession(sent: string, fresh: string): boolean {
 }
 
 /**
+ * What a transport makes of the response, under the request's deadline: `wholeBody`, unless a caller reads it another
+ * way, as one must for a body that arrives over time.
+ */
+type Read = (response: Response) => Promise<Response>;
+
+/** A body is read whole here, so that the deadline covers it, and a success without JSON is an error. */
+async function wholeBody(response: Response): Promise<Response> {
+  if (NO_BODY.has(response.status)) return response;
+  const text = await response.text();
+  if (response.ok && !isJson(text)) throw ApiError.unexpectedResponse(response.status);
+  const { status, statusText, headers } = response;
+  return new Response(text, { status, statusText, headers });
+}
+
+/**
  * Gets a session token, then sends one request and reads its body, all under
  * one deadline: a session token that never arrives (Clerk unreachable) times
  * out like a stalled API. A 401 for a request that carried a token is retried
@@ -116,7 +132,7 @@ function sameSession(sent: string, fresh: string): boolean {
  * become safe errors, a success response whose body is not JSON is an error
  * rather than data, and a caller's abort is re-thrown untouched.
  */
-function transport(timeoutMs: number, getToken: TokenGetter) {
+function transport(timeoutMs: number, getToken: TokenGetter, read: Read = wholeBody) {
   return async (request: Request): Promise<Response> => {
     const deadline = withDeadline(request.signal, timeoutMs);
     try {
@@ -139,11 +155,7 @@ function transport(timeoutMs: number, getToken: TokenGetter) {
           response = await globalThis.fetch(retry, { signal: deadline.signal });
         }
       }
-      if (NO_BODY.has(response.status)) return response;
-      const text = await response.text();
-      if (response.ok && !isJson(text)) throw ApiError.unexpectedResponse(response.status);
-      const { status, statusText, headers } = response;
-      return new Response(text, { status, statusText, headers });
+      return await read(response);
     } catch (error) {
       if (error instanceof ApiError) throw error;
       // The caller's own abort, whatever its reason (an AbortError unless it gave one), is theirs to see as it is.
@@ -287,6 +299,100 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           ...readInit(readOptions),
         }),
       ),
+    // pack:assistant:start
+    listConversations: (orgId: string | null, cursor?: string | null, readOptions?: ReadOptions) => {
+      const query = { limit: 20, cursor: cursor || undefined };
+      return send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/assistant/conversations", {
+              params: { ...org(orgId), query },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/assistant/conversations", { params: { query }, ...readInit(readOptions) }),
+      );
+    },
+    getConversation: (orgId: string | null, id: string, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/assistant/conversations/{conversation_id}", {
+              params: { path: { org_id: orgId, conversation_id: id } },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/assistant/conversations/{conversation_id}", {
+              params: { path: { conversation_id: id } },
+              ...readInit(readOptions),
+            }),
+      ),
+    /** Starts a conversation, once per `idempotencyKey`, as `createProject` does. */
+    createConversation: (orgId: string | null, idempotencyKey: string) => {
+      const header = { "Idempotency-Key": idempotencyKey };
+      return send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/assistant/conversations", {
+              params: { ...org(orgId), header },
+            })
+          : client.POST("/api/v1/assistant/conversations", { params: { header } }),
+      );
+    },
+    deleteConversation: (orgId: string | null, id: string): Promise<void> =>
+      send(
+        orgId
+          ? client.DELETE("/api/v1/orgs/{org_id}/assistant/conversations/{conversation_id}", {
+              params: { path: { org_id: orgId, conversation_id: id } },
+            })
+          : client.DELETE("/api/v1/assistant/conversations/{conversation_id}", {
+              params: { path: { conversation_id: id } },
+            }),
+      ),
+    /** The newest messages of a conversation first; `cursor` gets the ones before them. */
+    listMessages: (orgId: string | null, id: string, cursor?: string | null, readOptions?: ReadOptions) => {
+      const query = { limit: 20, cursor: cursor || undefined };
+      return send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/assistant/conversations/{conversation_id}/messages", {
+              params: { path: { org_id: orgId, conversation_id: id }, query },
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/assistant/conversations/{conversation_id}/messages", {
+              params: { path: { conversation_id: id }, query },
+              ...readInit(readOptions),
+            }),
+      );
+    },
+    /**
+     * Sends a message and hands the events of the answer to `onEvent` as they arrive. It resolves to the event that
+     * ended the answer, or to null when the stream ended without one (an interrupted answer). What refuses the run
+     * rejects with an ApiError before any event; the answer has `providerTimeoutMs` to begin, and `signal` stops
+     * it at any time (the read then rejects with the abort). Sending `message.id` again starts nothing (AST-07).
+     */
+    sendMessage: async (
+      orgId: string | null,
+      id: string,
+      message: Schemas["MessageSend"],
+      options: { signal?: AbortSignal; onEvent: (event: AssistantEvent) => void },
+    ): Promise<AnswerEnd | null> => {
+      const request = {
+        body: message,
+        parseAs: "stream" as const,
+        headers: { Accept: "text/event-stream" },
+        fetch: transport(providerTimeoutMs, getToken, eventStream),
+        ...(options.signal && { signal: options.signal }),
+      };
+      const body = await send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/assistant/conversations/{conversation_id}/messages", {
+              params: { path: { org_id: orgId, conversation_id: id } },
+              ...request,
+            })
+          : client.POST("/api/v1/assistant/conversations/{conversation_id}/messages", {
+              params: { path: { conversation_id: id } },
+              ...request,
+            }),
+      );
+      if (!body) throw ApiError.unexpectedResponse(200);
+      return readAnswer(body, options);
+    },
+    // pack:assistant:end
     // pack:scrape:start
     /** The page at `url` as Markdown. The server waits for the page's site, so this may take long. */
     scrapePage: (orgId: string | null, url: string) =>

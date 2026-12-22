@@ -1,0 +1,249 @@
+# Assistant
+
+A chat inside the app: a language model answers from what the signed-in user may read, with tools that only read, in a bounded loop, and the answer arrives as it is written. Pack `assistant` (aliases `ai-agent`, `chat`), needs the `llm` pack; requirements AST-01 to AST-09 (§10.7 of the [specification](../../dev-docs/engineering-implementation-plan.md)).
+
+**The model provider receives the conversation, the instructions and everything a tool returns**, which includes what other members wrote (a project's name, for one). Tell your users so.
+
+## What it does
+
+- A page, `/assistant`, in the Tools menu: the person's conversations (new, open, delete), the thread, a box to write in (Enter sends, Shift+Enter starts a new line), Stop while an answer is written, and each tool as a line that opens to its arguments and the addresses it returned.
+- The API, in personal and organization contexts: conversations, their messages, and the answer to a message as a stream of server-sent events.
+- `RunService` and `ConversationService` for your own code, without the page.
+- Tools: `current_time` (its own), `list_projects` (the projects module), and whatever a module offers as a `ModelTool`. The page names no tool: it shows the label and the addresses each event carries.
+  - `web_search`, in an app that has web search <!-- pack:websearch -->
+  - `read_web_page`, in an app that reads web pages <!-- pack:scrape -->
+- A conversation belongs to the person who started it. Nobody else reads it, an administrator of the organization included (row-level security).
+
+Anyone signed in may use it (permission `assistant:use`, personal and every organization role).
+
+## Use it
+
+### Settings
+
+| Variable | Default | What it is |
+|---|---|---|
+| `ASSISTANT_INSTRUCTIONS` | | Added after the built-in rules: who the app serves, what to help with. At most 4,000 characters |
+| `ASSISTANT_MAX_STEPS` | `8` | Calls of the model in one answer, 1 to 16. The last offers no tools, so that the run ends in words |
+| `ASSISTANT_RUN_SECONDS` | `120` | For one answer, 10 to 600 |
+| `ASSISTANT_RUNS_PER_USER_PER_MINUTE` | `10` | 1 to 600 |
+| `ASSISTANT_MAX_CONCURRENT_RUNS` | `4` | Answers written at once per API instance, 1 to 16 |
+
+The model is the `llm` pack's: `LLM_MODE`, `LLM_PROVIDER`, `LLM_API_KEY` and `LLM_MODEL` ([settings](../architecture.md#settings), `.env.example`). Without a chat model for the mode, the list of conversations says `"available": false`, the page says what to set, and a send answers `503 NOT_CONFIGURED`.
+
+With `LLM_MODE=mock` it needs no account: run the app as in [setup](../setup.md) and open `/assistant`. The mock calls the tool whose name shares a word with the question ("What time is it?" calls `current_time`, "What are my projects called?" calls `list_projects`) and otherwise repeats the question back.
+
+### HTTP
+
+The personal paths start with `/api/v1/assistant`, an organization's with `/api/v1/orgs/{org_id}/assistant`. All need `Authorization: Bearer <Clerk session token>`.
+
+| Request | Answer |
+|---|---|
+| `GET …/conversations?limit=&cursor=` | `{items, next_cursor, can: {use}, available}`, newest first |
+| `POST …/conversations` (`Idempotency-Key` optional) | `201` and the conversation; no body |
+| `GET …/conversations/{id}` | `{id, title, created_at, updated_at}`; the title is the first line of the first message |
+| `DELETE …/conversations/{id}` | `204`; its messages go with it |
+| `GET …/conversations/{id}/messages?limit=&cursor=` | `{items, next_cursor, can: {use}}`, newest first |
+| `POST …/conversations/{id}/messages` | `{"id": <UUID you choose>, "text": <1 to 20,000 characters>}`; the answer as `text/event-stream` |
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/assistant/conversations \
+  -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: $(uuidgen)"
+curl -sN -X POST http://127.0.0.1:8000/api/v1/assistant/conversations/$ID/messages \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d "{\"id\": \"$(uuidgen)\", \"text\": \"What time is it?\"}"
+```
+
+The mock answers the second with (IDs and the message of `completed` shortened):
+
+```text
+data: {"type":"started","conversation_id":"13bc…","user_message_id":"f35b…","message_id":"42d4…"}
+
+data: {"type":"tool_started","call_id":"mock-current_time","name":"current_time","label":"Check the time","arguments":"{}"}
+
+data: {"type":"tool_finished","call_id":"mock-current_time","ok":true,"sources":[]}
+
+data: {"type":"text","text":"The tool current_time re"}
+
+data: {"type":"text","text":"turned: {\"utc\":\"2026-12-"}
+
+data: {"type":"completed","message":{"id":"42d4…","role":"assistant","parts":[…],"status":"complete","error_code":null,"usage":{…},"created_at":"…","completed_at":"…"}}
+```
+
+One `data:` line holds one JSON object, and a comment (`: ping`) comes every 15 seconds while nothing happens. The events:
+
+| `type` | Fields | |
+|---|---|---|
+| `started` | `conversation_id`, `user_message_id`, `message_id` | First. The message is stored |
+| `text` | `text` | The next piece of the answer |
+| `tool_started` | `call_id`, `name`, `label`, `arguments` (short) | |
+| `tool_finished` | `call_id`, `ok`, `sources` | |
+| `completed` | `message` | Last: the answer as it is stored. `error_code` `max_tokens` says it was cut |
+| `failed` | `code`, `message` | Last. `interrupted`, `time_up`, `refused`, `max_tokens`, `empty_answer`, `unavailable`, `internal_error`, or a code of the API's errors |
+
+A stream that ends with neither `completed` nor `failed` is an interrupted answer: treat it so, and read the messages again.
+
+What refuses a message is an ordinary error before the stream begins:
+
+| Status | `code` | When |
+|---|---|---|
+| `400` | `INVALID_REQUEST`, `CONTEXT_TOO_LONG` | No visible text; the conversation is too long for the model |
+| `401`, `403`, `404` | | Not signed in; not allowed; no such conversation of yours, or not a member |
+| `409` | `CONFLICT` | This `id` was sent already, or an answer of the conversation is still being written |
+| `422` | `VALIDATION_FAILED` | The body does not fit: `id` is no UUID, `text` is empty or longer than 20,000 characters, a NUL character, or a field the API does not know |
+| `429` | `RATE_LIMITED`, `BUDGET_EXCEEDED` | Too many messages or answers at once, or the model's budget; `Retry-After` |
+| `503` | `NOT_CONFIGURED`, `DEPENDENCY_UNAVAILABLE` | No model; the model's provider does not answer |
+
+Send the same `id` again when you do not know whether the message arrived: it is never answered twice (`409`). A refusal before the model's first answer removes the message, so the same `id` works then. A caller that goes away stops the run; what was said is kept, as `cancelled`.
+
+### From another module, or a job
+
+The same loop, without HTTP. The caller reads the events to the end:
+
+```python
+import threading
+from uuid import uuid4
+
+from app.kernel.tenancy import TenantContext
+from app.modules.assistant.domain import RunCompleted, RunFailed
+from app.modules.assistant.service import ConversationService, RunService
+
+
+def ask(conversations: ConversationService, runs: RunService, ctx: TenantContext, question: str) -> str:
+    conversation = conversations.create(ctx)
+    run = runs.prepare(ctx, conversation.id, uuid4(), question)  # raises what refuses it
+    answer, failed = None, None
+    for event in runs.events(run, threading.Event()):  # read to the end: that gives the run's place back
+        if isinstance(event, RunCompleted):
+            answer = event.message.text
+        elif isinstance(event, RunFailed):
+            failed = event.code
+    if answer is None:
+        raise RuntimeError(f"no answer: {failed}")
+    return answer
+```
+
+- `ctx` is the user's, and every limit counts against them: their runs per minute, a place among the runs of the instance, the model's budgets. The conversation appears in their list; `conversations.delete(ctx, conversation.id)` removes it.
+- A job or an event handler has no request: store the user's IDs with the work and build the personal context from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)`. An organization's context needs the membership read first, which the identity module does not offer outside a request.
+- Setting the `Event` passed to `events` stops the run from another thread.
+- The assistant is built after all modules, over their tools, so a module cannot take it as a builder's parameter: hand the builder a function that asks late, such as `runs=lambda: container.assistant.runs` in `app/bootstrap.py`, as `build_llm` gets `may_use_operator_tools`.
+
+### In the UI
+
+`AssistantPanel` from `@/features/assistant` is the whole page: it mounts anew when the user or the organization changes. To build your own, the API client has `listConversations`, `getConversation`, `createConversation`, `deleteConversation`, `listMessages` and `sendMessage(orgId, conversationId, {id, text}, {signal, onEvent})`, which resolves to the `completed` or `failed` event, or to `null` for an interrupted answer, and rejects with an `ApiError` for what refused the run, or with the abort.
+
+## Take it elsewhere
+
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show assistant --summary` lists every file and every line of the shared ones. In any other codebase, copy these from `apps/api/app/`, with their tests (`apps/api/tests/*/test_assistant_*.py`):
+
+| File | Needs | In its place |
+|---|---|---|
+| `modules/assistant/__init__.py`, `domain/__init__.py`, `domain/addresses.py` | `visible` and `one_line` of `kernel/text.py`; `canonical_host` and `web_address` of `kernel/web_address.py` (`idna`); `Permission`, `ALL_ROLES` and two error classes | Your errors; delete the permission if you have none. Copy the two kernel files too |
+| `service/` (all six files) | A chat model that streams (`LanguageModelService.stream` of the `llm` module: pieces of text, then the whole answer with its tool calls); `TenantContext`, tenant transactions, a rate limiter, a clock; `authorize`, `is_allowed`, `require_member`; the errors of `kernel/errors.py`; `visible` of `kernel/text.py`; `PageCursor` and `bounded_limit` | Your model client behind the same two event types, your database, your limiter and permission checks |
+| `ports.py`, `adapters.py`, `supabase/migrations/20261222000300_assistant.sql` | PostgreSQL (`psycopg`) with the template's row-level security roles and functions; `TenantContext`, `PageCursor`, `keyset_filter` | Your tables, with each row's owner checked in every query |
+| `routes.py` | FastAPI (with `starlette`, `anyio`, `pydantic`); `AuthDeps`, `requires`, `StrictInput`, `errors`, the idempotency dependencies, the page cursors | Your authentication. Keep the run on a thread of its own, the queue, the pings and the deadline |
+| `kernel/model_tools.py` | `TenantContext`, `Permission`, `StrictInput` | Keep it: it is the whole contract of a tool |
+| `module.py`, `settings.py`, `tools.py` | The template's wiring | Your own |
+
+The web part, under `apps/web/src/`:
+
+| File or lines | Needs | In its place |
+|---|---|---|
+| `lib/api/assistant-stream.ts` | Nothing but `ApiError` and the generated types | Your error type and your event types |
+| `listConversations` to `sendMessage` in `lib/api/client.ts` | `openapi-fetch`, the schema of `pnpm contracts`, the client's token and 401 handling | Your fetch with `Accept: text/event-stream` and the body given to `readAnswer` |
+| `features/assistant/markdown.ts`, `markdown-view.tsx` and `assistant.module.css`, with `markdown.test.ts` | React, CSS modules | Copy them together. They take the text as the API cleaned it: no bidirectional or other invisible character, and lines that end in `\n`. Without that cleaning, do it before them, or put each link's text in `<bdi>`, so that it cannot reorder the address beside it |
+| The rest of `features/assistant/`, `app/assistant/page.tsx` | React; `Schemas` and `submissionKeys` of the client; `ApiError`, `hasCode` and `presentError`; `useApi`, `useResource`, `usePagedList`, `useListPanel`, `focusIn`, `TenantScope`, `PanelBoundary`, the state views; the shared classes of `app/globals.css` | Your own data loading and list; keep the rules below |
+| The `Assistant` line in `ui/tools-menu.tsx` | The tools menu | A link to the page |
+
+## How it works
+
+1. A send is refused, in order, for the permission, an empty text, no model, an unknown conversation, a repeated ID or a running answer, no free place, the user's rate. Then the question and an answer marked `running` are stored.
+2. The run is on a thread of its own, which feeds a queue that the response reads, so a slow model holds no request thread and no database transaction.
+3. Each step sends the model the instructions and the newest turns that fit in about 100,000 characters (tool results cut to 2,000 characters in storage), with the tools this user is offered. The model answers in words, or asks for tools.
+4. Each call goes through one gate (`service/calls.py`): the tool is offered to this user, the arguments validate, the permission still holds, and an address it opens was shown before. The tool runs the module's own use case with the user's context. Its result is cut at 20,000 characters and, when someone else wrote it (`untrusted`), handed to the model between marks with a boundary chosen for the run.
+5. The run ends in one of: an answer, a failure with its code, `cancelled` for a caller who left, or nothing when the server died, which a later read shows as `interrupted`. What was said is written before the last event. Each call of the model gets only the time the run has left, and one cut off by it ends the run `time_up`; a last step that writes nothing ends it `empty_answer`.
+
+The page reads the stream through `next`'s rewrite (and Vercel's), renders text as React text through its own Markdown subset (paragraphs, lists, code, bold, links), shows pieces at most every 50 ms, and follows an answer only while the reader is at its end. To a screen reader it says that an answer is coming, and reads the answer once it is complete. An answer it does not stream itself (another tab, the page opened again) is read every 2 seconds until it has ended; if the API removes it meanwhile, it leaves the page with its question.
+
+What the page knows of a message it sent is in `features/assistant/sent.ts`. Until the API says it has it, or a read of the conversation shows it, the message is unconfirmed, and sending the same words again uses the same `id`. When a send fails and the API has not got its words, or the page cannot find out, they go back into the box, before whatever was typed since. A Stop once the request has left keeps them on the thread, unconfirmed, whether or not they arrived. Leaving the conversation or the page drops what the API has not got, as it drops what is in the box.
+
+### Which addresses a tool may open
+
+A tool that declares `opens` gets an address only if the user wrote it in the conversation, or an earlier result of the conversation contained it, and only when the model could not have put it there: an address, a host, a path or a parameter value the model wrote itself is not learned from a result that repeats it. It is passed to the tool in one form (`kernel/web_address.py`) without the fragment. So text from outside cannot make the model send what it has read away in an address of its own making. A user writes `example.com/pricing` and it counts; a result needs the `http(s)://`.
+
+What this cannot catch:
+
+- Which of the addresses shown the model opens says a little to their owner, at most `ASSISTANT_MAX_STEPS` times a run.
+- A search query the model wrote reaches the search provider.
+- A page, or a tool that composes addresses from words, that encodes what it was sent into the addresses it shows.
+- A tool that hands the model's own host back in another spelling: with a variation selector after a digit, or an IPv6 address next to punctuation echoed in its short form.
+- An address the user writes is opened, even one an answer asked them to write.
+- Honest addresses are sometimes refused (`site:example.com` in a search); pasting the address works.
+- Of a long conversation only the newest addresses are read again (`MAX_REPLAYED_ADDRESSES`, 1,000, among the newest `REPLAYED_USER_CHARS`, 200,000, characters of the user's messages): an older one can be opened once it is written again. The model gets that sentence with the refusal.
+- Once the model has written more than 200,000 characters (`MAX_WRITTEN_CHARS`, the addresses and hosts read out of them counted too) or 3,000 different words (`MAX_WRITTEN_WORDS`) in the arguments of its calls, results teach no more addresses in that conversation; what the user writes is still opened. A word is what stands between spaces. One with letters beyond ASCII, written so or in punycode, counts as four and one more for every four of its characters, so in a language of another script the limit is about 600 different words.
+- The answer's text may hold a link the model composed. The page follows it only on a click and shows where it leads: the whole host, however long, beside any text that hides it.
+
+## Edge cases handled
+
+API tests are under `apps/api/tests/`: a name without a file is in `integration/test_assistant_api.py`; "gate", "addresses", "history" and "stream" are `unit/test_assistant_<name>.py`. "Panel" is `apps/web/src/features/assistant/assistant-panel.test.tsx`, "client" `apps/web/src/lib/api/assistant-stream.test.ts`, "Markdown" `apps/web/src/features/assistant/markdown.test.ts`.
+
+| Case | What happens | Test |
+|---|---|---|
+| Another member, or an administrator, asks for a conversation | `404` | `test_a_conversation_is_its_creators_only_even_for_an_admin_of_the_organization`; `integration/test_assistant_isolation.py` |
+| The same message sent twice, or two at once | One run; the other `409` | `test_the_same_message_sent_again_starts_nothing`, `test_two_sends_at_once_answer_one` |
+| A second message while an answer is written (two tabs) | `409`; the page keeps the words, shows the other answer and waits for it | `test_a_send_while_an_answer_is_written_is_refused`; panel: "refuses a second message" |
+| A refusal before the model's first answer | An ordinary error; nothing is left behind, the same ID works | `test_what_refuses_the_first_answer_is_an_ordinary_error_and_leaves_nothing_behind` |
+| A conversation too long for the model | Sent once more, shortened | `test_a_conversation_too_long_for_the_model_is_shortened_once` |
+| The model keeps calling tools, or the same call keeps failing | The last step, or the third failure, offers no tools | `test_the_last_step_offers_no_tools_and_ends_the_run`, `test_the_same_failing_call_a_third_time_ends_the_tools` |
+| An answer longer than the time allowed | `failed time_up`, stored. Each call of the model is given only the time that is left | `test_an_answer_that_takes_longer_than_allowed_ends_and_is_stored`, `test_each_call_of_the_model_gets_the_time_that_is_left`; stream: `test_a_run_past_the_deadline_is_ended_and_told_to_stop` |
+| A last step that writes nothing | `failed empty_answer`, stored | `test_a_last_step_that_writes_nothing_is_no_finished_reply` |
+| A very long conversation, or a model that writes very much | Reading them for addresses has a bound: see [above](#which-addresses-a-tool-may-open) | history: `test_only_the_newest_addresses_of_a_conversation_are_read`, `test_only_the_newest_messages_of_the_user_are_read_for_addresses`; addresses: `test_past_the_words_it_reads_the_model_has_written_too_much` |
+| The server dies during a run | Shown `interrupted`; blocks nothing | `test_a_run_whose_server_died_is_shown_interrupted_and_blocks_nothing` |
+| A caller who goes away; the page left | The run stops, what was said is kept | `test_a_client_that_disconnects_stops_the_run`; panel: "stops when the page is left" |
+| A stop before the first word | Cancelled; the page asks what was kept. A message that never reached the API stays on the thread, unconfirmed | panel: "stops before the first word"; stream: `test_a_run_stopped_before_it_said_anything_ends_with_a_failure` |
+| A stop while the conversation is being made, or while a refused message is looked up | The words go back into the box, and the composer is free | panel: "leaves the composer free", "stops asking when a Stop comes while a refused message is looked up" |
+| The page opened again during a run | It shows what is stored and asks again until the run has ended | panel: "is waited for" |
+| The API removes the answer another page waits for (refused before the model's first answer) | The answer and its question leave the thread, and Send works again. What that page sent itself stays | panel: "leaves the thread with its question"; `answer-state.test.ts` |
+| A stream cut without `completed` or `failed`, or silent too long | An interrupted answer | client: "are an interrupted answer when the connection drops", "after a silence longer than the pings allow"; panel: "shows an answer whose stream ends with nothing" |
+| A failure, then Try again | The same words with a new ID; an unconfirmed send keeps its ID | panel: "is asked again with a new ID", "is sent again with the same ID" |
+| The same words sent again after a stop or a lost connection | The same ID while the API may not have the first; a new one once a read shows it. If the API has the first after all, the words come back into the box and the message stays where it was | panel: "is sent anew once a read has shown", "gives the words back when the API says it has them already"; `sent.test.ts` |
+| A send that fails, when the API has not got the message or the page cannot find out, however it was sent (typed, or Try again) | Its words go back into the box, before what was typed since, and only once | panel: "keeps the words of a message asked again", "keeps both when something was typed", "gives its words back once" |
+| The conversation left while the API is asked about a message | Nothing is sent | panel: "is not sent once the conversation has been left" |
+| A `401` before the stream | Sent once more with a new token, for the same session only | client: "sends the message once more with a new token after a 401" |
+| An event type this build does not know | Ignored | client: "skip a type this build does not know" |
+| A very long answer | Parsed in time that grows with its length; the view moves only while the reader is at its end | Markdown: "work that grows no faster than the text"; panel: "shows a very long answer whole" |
+| HTML, images, `javascript:`, user names in an address | Stay text | Markdown: "makes no link of"; panel: "keeps a javascript: link of an answer as text" |
+| A link whose text hides where it leads, a long or look-alike host | The real address beside it, the host never cut, in punycode | Markdown: "is never cut inside its origin", "shows a look-alike host"; panel: "shows the whole host" |
+| A page tells the model to open an address it composed | Not opened | `test_an_address_a_page_tells_the_model_to_compose_is_not_opened` |
+| Text that tries to close its `<tool-data>` block, or characters that show nothing | It cannot; they are removed | history: `test_a_result_that_holds_the_marks_cannot_close_its_block`; `test_nothing_that_does_not_show_is_stored_sent_or_shown` |
+| A tool that fails, or loses the permission mid-run | The model is told, without anything internal; a removed member's run ends | gate: `test_an_unexpected_failure_says_nothing_about_itself_to_the_model_or_the_log`; `test_a_member_removed_during_a_run_gets_no_more_of_the_organizations_data` |
+| A conversation deleted during a run, or elsewhere | The run ends and asks no model; the page says so, in a region that was there before, and keeps the words for a new one | `test_a_conversation_deleted_during_a_run_ends_it`; panel: "in a conversation deleted elsewhere", "in a region that was there before", "of a message asked again has been deleted" |
+| An untitled conversation | Listed as "Untitled conversation", and its name read again after a message | panel: "the name of a conversation" |
+| A control that goes with what it did (Try again, Show earlier messages) | The keyboard goes to the message box, or to the first earlier message that came, which does not move the view. While the box is off (no model): to that message, to Show earlier messages, or to the conversation; never to the page | panel: "where the keyboard is after a control has gone", "when the box is off", "without scrolling to it" |
+| What a screen reader is told | "The assistant is answering." once, then the answer once. Of an answer written elsewhere: once that it is being written, then the answer | panel: "says that an answer is coming", "says that an answer written elsewhere" |
+| A long line of code | Wraps: nothing scrolls sideways | panel: "wraps, so that it never scrolls sideways" |
+| Messages and results in logs | Never | `test_no_log_line_holds_what_was_asked_answered_or_passed_to_a_tool` |
+
+## Extend it
+
+- **Another tool:** in your module's `tools.py`, a function that returns `ModelTool`s, as `apps/api/app/modules/projects/tools.py` does, and `model_tools=build_model_tools(service)` in the module's `Contribution`. `pnpm new:module` writes both. The rules, and `opens` for a tool that requests an address: [Adding a tool for the assistant](../architecture.md#adding-a-tool-for-the-assistant). A tool only reads, never repeats an argument in its result (test it with `assert_never_repeats_arguments`, `tests/model_tool_rules.py`), and says `untrusted=True` when someone else wrote the text.
+- **Change what the model is told:** `ASSISTANT_INSTRUCTIONS` adds to the built-in rules; those are `_INSTRUCTIONS` in `service/prompt.py`. Keep the sentences about tools and their data: they are part of the defence against text that carries instructions.
+- **Another limit:** a setting in `settings.py` with its line in `.env.example`, and the check in `RunService.prepare` before the message is stored.
+- **A tool that changes something** needs the user's confirmation first, which the assistant does not have: build that before adding such a tool.
+
+## Limits and cost
+
+One answer is up to `ASSISTANT_MAX_STEPS` calls of the model, each with the history (about 25,000 tokens of English at most) and the tools' results (20,000 characters each). The limits above, and the `llm` pack's budgets, bound them per user and per instance; set a spending limit at the provider too. The page gives up if an answer has not begun after 90 seconds, or after 60 seconds of silence once it has; `next`'s proxy ends a connection silent for 95 seconds. The pings keep an answer that is slow to go on.
+
+## What it does not do
+
+It changes nothing, renames no conversation, searches none, and takes no files or images. A run is not resumed after the server dies. The page renders no headings, tables or images, and follows no link by itself. Leaving the page stops the answer being written.
+
+## Evidence
+
+`mocked` and `local`: the API with scripted models against local PostgreSQL, the page with its test tools and axe. **No provider has been called** (`NOT RUN`). Streaming was measured once on a laptop, with the mock slowed to a piece every 0.4 seconds: the pieces arrived one by one, as far apart, through `next dev`'s rewrite and through `next start`, with no content encoding even when gzip was asked for.
+
+```bash
+cd apps/api && uv run pytest --require-db -q tests/unit/test_assistant_*.py tests/integration/test_assistant_api.py \
+  tests/integration/test_assistant_isolation.py tests/integration/test_project_model_tools.py tests/unit/test_model_tools.py
+cd ../.. && pnpm --filter web exec vitest run src/features/assistant src/lib/api/assistant-stream.test.ts
+```

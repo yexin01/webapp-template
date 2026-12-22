@@ -46,6 +46,9 @@ function UsageCard({ refresh }: { refresh: number | string }) {
   if (resource.data && (resource.data !== last?.usage || userId !== last.userId))
     setLast({ userId, usage: resource.data });
   const data = resource.data ?? (last?.userId === userId ? last?.usage : undefined);
+  // A read the user asked for with Try again says that it is under way. One for `refresh` stays silent.
+  const [retrying, setRetrying] = useState(false);
+  if (retrying && !loading) setRetrying(false);
 
   return (
     <section className="card" aria-labelledby={title}>
@@ -59,10 +62,15 @@ function UsageCard({ refresh }: { refresh: number | string }) {
           onRetry={() => {
             // Try again goes away with its error (FE-09): focus stays in the card.
             heading.current?.focus();
+            setRetrying(true);
             reload();
           }}
         />
       )}
+      {/* There before anything is put into it, which is what gets that announced. */}
+      <div aria-live="polite">
+        {retrying && loading && data && <LoadingState label="Reading token usage again…" />}
+      </div>
       {data && <Today usage={data} />}
     </section>
   );
