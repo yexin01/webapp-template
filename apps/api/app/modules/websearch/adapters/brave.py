@@ -5,11 +5,13 @@ https://api-dashboard.search.brave.com/documentation/guides/rate-limiting: ``GET
 https://api.search.brave.com/res/v1/web/search`` with ``X-Subscription-Token: <key>``; the query is the ``q``
 parameter of the address (at most 600 characters and 75 words); ``count`` 1 to 20; ``freshness`` ``pd``, ``pw``,
 ``pm`` or ``py``; ``text_decorations=false`` leaves highlighting out of the text; there are no parameters to include
-or exclude domains. Results are ``web.results[]`` with ``title``, ``url``, ``description`` and ``page_age`` (ISO 8601
-without a zone). An error is ``{"error": {"code": ...}}``: 429 ``RATE_LIMITED`` (wait the first value of
-``X-RateLimit-Reset``), 429 ``QUOTA_LIMITED`` (the month's quota: its second value is the seconds until the month
-ends), 402 ``CREDIT_EXHAUSTED`` or ``USAGE_LIMIT_EXCEEDED``. A refused key is reported by its users as 401 or 422
-with a code naming the subscription token.
+or exclude domains. A 200 is ``{"type": "search", ...}``, in which ``web`` may be absent or null (nothing was found);
+results are ``web.results[]`` with ``title``, ``url``, ``description`` and ``page_age`` (ISO 8601 without a zone).
+Any other 200 without results, an ``ErrorResponse`` among them, is not a search's answer. An error is
+``{"error": {"code": ...}}``: 429 ``RATE_LIMITED`` (wait the first value of ``X-RateLimit-Reset``), 429
+``QUOTA_LIMITED`` (the month's quota: its second value is the seconds until the month ends), 402
+``CREDIT_EXHAUSTED`` or ``USAGE_LIMIT_EXCEEDED``. A refused key is reported by its users as 401 or 422 with a code
+naming the subscription token.
 
 The query is in the address, so no log line, error or trace may hold the address (WEB-05).
 """
@@ -63,8 +65,8 @@ class BraveSearch(HttpSearchEngine):
         if search.freshness:
             params["freshness"] = _FRESHNESS[search.freshness]
         answer = self._fetch("GET", "/res/v1/web/search", params=params)
-        if "web" not in answer:  # nothing was found
+        web = answer.get("web")
+        if web is None and answer.get("type") == "search":  # nothing was found
             return ()
-        web = answer["web"]
         items = web.get("results") if isinstance(web, dict) else None
         return self._results(items, snippet=lambda item: item.get("description"), published="page_age")

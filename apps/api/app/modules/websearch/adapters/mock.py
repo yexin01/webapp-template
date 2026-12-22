@@ -1,5 +1,5 @@
-"""The mock search: made-up pages about the query, the same every time, without a key or a call (WEB-01). A caller
-that may not get the query back (``WebSearch.echo_query``) gets the same pages about "your search"."""
+"""The mock search: made-up pages, the same every time, without a key or a call (WEB-01). They are about "your
+search", or about the query for a caller that asks for that (``WebSearch.echo_query``: the page's route)."""
 
 from __future__ import annotations
 

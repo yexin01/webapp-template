@@ -91,9 +91,9 @@ class WebSearch:
     freshness: Freshness | None = None
     include_domains: tuple[str, ...] = field(default=(), repr=False)
     exclude_domains: tuple[str, ...] = field(default=(), repr=False)
-    # Whether the mock may repeat the query in the pages it makes up. A caller whose results a model reads, and may
-    # open addresses of, says no: an address the model wrote would come back as one a result showed (AST-05).
-    echo_query: bool = True
+    # Whether the mock may repeat the query in the pages it makes up: the page's route says yes. Off otherwise, since a
+    # caller whose results a model reads must not get back an address the model wrote (AST-05).
+    echo_query: bool = False
 
     def __post_init__(self) -> None:
         query = normalize_query(self.query) if len(self.query) <= MAX_RAW_QUERY_LENGTH else ""

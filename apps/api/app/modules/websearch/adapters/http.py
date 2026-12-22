@@ -1,6 +1,10 @@
 """What every search adapter's call shares: one deadline, at most two retries, a bounded answer, no redirect, and the
 same kernel error for the same kind of failure.
 
+The deadline is not a watchdog: each wait to connect and for the answer's headers is bounded by the time left when
+the attempt starts, not their sum, so a provider that sends them in trickles can hold a call past it. The body is
+checked against it between its pieces.
+
 Nothing here logs an address: Brave's holds the query (WEB-05). A log line names the provider, the status and the
 provider's short error code.
 """

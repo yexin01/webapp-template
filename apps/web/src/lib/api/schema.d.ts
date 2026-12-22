@@ -769,19 +769,19 @@ export interface components {
             count: number;
             /**
              * Exclude Domains
-             * @description No results from these host names or their subdomains. At most 10.
+             * @description No results from these host names or their subdomains. At most 10; a leading www. is ignored.
              */
             exclude_domains?: string[];
-            /** @description Only pages published in the last day, week, etc. */
+            /** @description Asks the provider for pages published in the last day, week, month or year; a result can still come without a date. */
             freshness?: components["schemas"]["Freshness"] | null;
             /**
              * Include Domains
-             * @description Only results from these host names and their subdomains, such as example.com. At most 10.
+             * @description Only results from these host names and their subdomains, such as example.com. At most 10; a leading www. is ignored.
              */
             include_domains?: string[];
             /**
              * Query
-             * @description 1 to 400 characters once control characters are removed and each run of whitespace is one space. The search provider receives it.
+             * @description 1 to 400 characters once control characters are removed and each run of whitespace is one space. The search provider receives it. Brave refuses more than 75 words, after the search has counted against the limits.
              */
             query: string;
         };

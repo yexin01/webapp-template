@@ -44,19 +44,25 @@ class WebSearchRequest(StrictInput):
         min_length=1,
         max_length=MAX_RAW_QUERY_LENGTH,
         description=f"1 to {MAX_QUERY_LENGTH} characters once control characters are removed and each run of "
-        "whitespace is one space. The search provider receives it.",
+        "whitespace is one space. The search provider receives it. Brave refuses more than 75 words, after the search "
+        "has counted against the limits.",
     )
     count: int = Field(default=DEFAULT_RESULTS, ge=1, le=MAX_RESULTS, description="The most results to return")
-    freshness: Freshness | None = Field(default=None, description="Only pages published in the last day, week, etc.")
+    freshness: Freshness | None = Field(
+        default=None,
+        description="Asks the provider for pages published in the last day, week, month or year; a result can still "
+        "come without a date.",
+    )
     # Their number is checked below: a bound in the schema ("maxItems") is one the contract check cannot compare.
     include_domains: list[str] = Field(
         default_factory=list,
         description=f"Only results from these host names and their subdomains, such as example.com. At most "
-        f"{MAX_DOMAINS}.",
+        f"{MAX_DOMAINS}; a leading www. is ignored.",
     )
     exclude_domains: list[str] = Field(
         default_factory=list,
-        description=f"No results from these host names or their subdomains. At most {MAX_DOMAINS}.",
+        description=f"No results from these host names or their subdomains. At most {MAX_DOMAINS}; a leading www. is "
+        "ignored.",
     )
 
     @field_validator("query")
@@ -84,6 +90,7 @@ class WebSearchRequest(StrictInput):
             freshness=self.freshness,
             include_domains=tuple(self.include_domains),
             exclude_domains=tuple(self.exclude_domains),
+            echo_query=True,  # a person reads the results, so the mock may name what they searched for
         )
 
 

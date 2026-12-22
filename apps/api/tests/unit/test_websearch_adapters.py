@@ -206,7 +206,7 @@ class TestTavily:
 class TestBrave:
     def request_for(self, search: WebSearch) -> Recorded:
         with stub_server(lambda _r: (200, {"type": "search"})) as stub:
-            assert engine("brave", stub.url).search(search) == ()  # an answer without "web": nothing found
+            assert engine("brave", stub.url).search(search) == ()  # a search without "web": nothing found
         [request] = stub.requests
         return request
 
@@ -282,20 +282,49 @@ class TestBrave:
             calls += 1
             if calls == 1:
                 return httpx.Response(429, json={"error": {"code": "RATE_LIMITED"}}, headers={"x-ratelimit-reset": "2"})
-            return httpx.Response(200, json={})
+            return httpx.Response(200, json={"type": "search"})
 
         assert answering("brave", handler, sleep=slept.append).search(WebSearch(query="x")) == ()
         assert slept == [2.0]
 
     @pytest.mark.parametrize(
         "body",
-        [{"web": []}, {"web": "none"}, {"web": {"results": None}}],
-        ids=["a list", "text", "no results"],
+        [{"type": "search"}, {"type": "search", "web": None}, {"type": "search", "web": {"results": []}}],
+        ids=["no web", "web null", "no results"],
     )
-    def test_an_unexpected_shape_is_an_outage(self, body: dict[str, Any]) -> None:
-        """WEB-06."""
-        raised, _ = fails("brave", lambda: httpx.Response(200, json=body))
-        assert type(raised) is DependencyUnavailableError
+    def test_a_search_that_found_nothing_is_empty(self, body: dict[str, Any]) -> None:
+        """WEB-01: the reference makes ``web`` nullable."""
+        assert answering("brave", lambda _r: httpx.Response(200, json=body)).search(WebSearch(query="x")) == ()
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {},
+            {"type": "ErrorResponse", "error": {"code": "RATE_LIMITED", "status": 429}},
+            {"error": {"code": "RATE_LIMITED"}},
+            {"message": "maintenance"},
+            {"web": None},
+            {"web": []},
+            {"web": "none"},
+            {"web": {"results": None}},
+            {"type": "search", "web": []},
+        ],
+        ids=[
+            "empty",
+            "an error answer",
+            "an error",
+            "a message",
+            "web null of no search",
+            "web a list",
+            "web text",
+            "no list of results",
+            "a search with a list for web",
+        ],
+    )
+    def test_an_answer_that_is_not_a_search_is_an_outage(self, body: dict[str, Any]) -> None:
+        """WEB-03, WEB-06: an error is never read as "nothing found"."""
+        raised, made = fails("brave", lambda: httpx.Response(200, json=body))
+        assert (type(raised), made) == (DependencyUnavailableError, 1)
 
 
 class TestExa:
@@ -492,16 +521,17 @@ class TestCalls:
 class TestMock:
     def test_its_results_are_about_the_query_and_the_same_every_time(self) -> None:
         """WEB-01: the mock needs no key, calls nothing and answers deterministically."""
-        found = MockSearch().search(WebSearch(query="red kites"))
-        assert found == MockSearch().search(WebSearch(query="red kites"))
+        kites = WebSearch(query="red kites", echo_query=True)
+        found = MockSearch().search(kites)
+        assert found == MockSearch().search(kites)
         assert [r.site for r in found] == ["example.com", "example.org", "example.net"]
         assert all("red kites" in r.title or "red kites" in r.snippet for r in found)
         assert sum(r.published_at is not None for r in found) == 1
-        assert found != MockSearch().search(WebSearch(query="otters"))
+        assert found != MockSearch().search(WebSearch(query="otters", echo_query=True))
 
-    def test_it_does_not_repeat_the_query_when_the_caller_says_not_to(self) -> None:
-        """AST-05: for a caller whose results may teach a model an address."""
-        found = MockSearch().search(WebSearch(query="red.example/kites", echo_query=False))
+    def test_it_repeats_the_query_only_for_a_caller_that_asks(self) -> None:
+        """AST-05: a caller whose results a model reads gets back nothing the model wrote, without knowing to ask."""
+        found = MockSearch().search(WebSearch(query="red.example/kites"))
         assert len(found) == 3
         assert not any("kites" in f"{r.title} {r.url} {r.snippet}" for r in found)
 
@@ -512,7 +542,7 @@ class TestMock:
 
     def test_a_long_query_is_cut_in_its_results(self) -> None:
         """WEB-04: the mock's text is bounded like a provider's."""
-        found = MockSearch().search(WebSearch(query="x" * 400))
+        found = MockSearch().search(WebSearch(query="x" * 400, echo_query=True))
         assert all(len(r.title) <= 300 and len(r.snippet) <= 1_000 for r in found)
 
 
@@ -550,7 +580,8 @@ def test_neither_the_key_nor_the_query_reaches_a_log_or_an_error(
         if outcome == "network":
             raise httpx.ConnectError(f"cannot connect to {request.url} with {KEY}", request=request)
         status = {"success": 200, "refused": 400, "outage": 500, "used up": used_up}[outcome]
-        return httpx.Response(status, json={"results": [], "error": {"code": QUERY, "detail": QUERY}, "tag": QUERY})
+        body = {"type": "search", "results": [], "error": {"code": QUERY, "detail": QUERY}, "tag": QUERY}
+        return httpx.Response(status, json=body)
 
     built = answering(provider, handler)
     shown = ""

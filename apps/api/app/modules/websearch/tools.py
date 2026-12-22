@@ -50,8 +50,8 @@ class FoundPages(BaseModel):
 
 def build_model_tools(search: WebSearchService) -> list[ModelTool]:
     def web_search(ctx: TenantContext, args: SearchTheWeb) -> FoundPages:
-        # A tool gives no argument back, in a result either (``kernel.model_tools``).
-        found = search.search(ctx, WebSearch(query=args.query, count=args.count, echo_query=False))
+        # A tool gives no argument back (``kernel.model_tools``): the mock repeats no query unless asked to.
+        found = search.search(ctx, WebSearch(query=args.query, count=args.count))
         pages = [FoundPage(title=r.title, url=r.url, snippet=r.snippet, published_at=r.published_at) for r in found]
         return FoundPages(results=pages)
 
