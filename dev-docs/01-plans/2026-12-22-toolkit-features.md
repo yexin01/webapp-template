@@ -58,6 +58,9 @@ Also: read web pages with the gstack `/browse` skill (find them with WebSearch);
 - Providers: raw `httpx`, no SDK. One client per adapter, closed by the module's `closers`. Redirects are not followed. Timeouts share one deadline. A provider's key is sent in a header, never in a URL. Read at most a bounded number of bytes.
 - Database: the migration file belongs to the pack alone; schema `app`; forced RLS; policies call `(SELECT app.ctx_*())`; foreign keys are indexed; no `timestamp` and no `json` columns; new outbox event types are named in a policy of the migration (`<module>_outbox_api_insert`), and worker-only ones in `WORKER_EVENT_TYPES` (`app/doctor.py`). Migration versions: `llm` `20261222000100`, `files` `20261222000200`, `assistant` `20261222000300`, `rag` `20261222000400`, `notifications` `20261222000500`, `outgoing-webhooks` `20261222000600`.
 - Errors are the kernel's `DomainError` family; a new code also needs `API_PRESENTERS` in `apps/web/src/lib/api/errors.ts`.
+- Text from outside (a page's title, a search result, a file's text or name, what a model wrote) goes through `app/kernel/text.py` before it is stored, shown or given to a model: `one_line(text, limit)` for titles, extracts and names, `visible(text)` for longer text. No module has a table of invisible characters of its own. A name a user types, which is refused and not cleaned, keeps its own rule.
+- A chain of outbox handlers waits for no schedule: a handler records the event of the next step (`with store.as_system() as t: t.record(...)`), and the same pass after the response handles it under the same request ID. A retry waits for `drain-outbox`, which the feature's page says, with the advice to run it every minute.
+- A tool for the assistant only reads, and never repeats an argument in its result or its errors ("nothing found", never "nothing found for …"): what a page made the model write must not come back as something that a result showed. A test of the tool proves it.
 - Style: comments say why, in full sentences, as the code around them does. Line length 120.
 
 ### Rules for the web app
@@ -82,6 +85,7 @@ Also: read web pages with the gstack `/browse` skill (find them with WebSearch);
   - CI: `no-<name>` in the matrix of the `compose` job;
   - documents: `README.md` (feature list, catalogue row, module list), `docs/architecture.md`, `docs/integrations.md`, `docs/setup.md`, `docs/operations.md` (limits, log lines, jobs), `docs/data-inventory.md`, `docs/deployment.md` (variables), `docs/limitations.md`, `docs/features/<pack>.md`, `docs/features/README.md` (its row), `llms.txt`; the specification's §21 rows for your requirement IDs.
 - The in-app agent is called *assistant* in code and documents. "AI agent" and "agent tool" belong to the `mcp` pack, and the footprint check says so.
+- A pack that cannot work without another names it: `requires: ["llm"]` in its entry of `scripts/lib/packs.mjs`, and the Needs cell of its catalogue row. `pnpm --silent pack:show <pack> --summary` prints what an outside agent will read about your pack: read it before you report.
 - `pnpm check:packs` is clean, and `~/Developer/wt/toolkit-shared/heavy pnpm test:compose --selection no-<pack>` passes, before you report.
 
 ### The feature page, `docs/features/<pack>.md`
