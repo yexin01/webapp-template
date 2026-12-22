@@ -112,7 +112,7 @@ A worked example, with all its code: a user gives the address of a page and a na
 - The first reading tells nobody: there is nothing to differ from.
 - A page that cannot be read, its site gone or too slow included, or that shows almost nothing without its scripts, keeps what was read last. After three failures in a row its watcher is told, once. The price: an outage of the app's own network, or a Firecrawl that hangs instead of refusing, counts against the pages.
 - A provider that cannot answer (`ProviderUnavailableError`) is not the page's failure: the run ends and counts nothing. The watch keeps its place, as one refused for a limit does, unless it was the first this run tried: then it waits its turn behind the others, so that one page the provider always fails on cannot end every run.
-- Each reading counts against the watcher's own page limit of a minute, and the day's limit of everyone. A page refused for a limit is not lost: it keeps its place and a later run takes it first, and the watcher's other pages wait with it.
+- Each reading counts against the watcher's own page limits, of a minute and of a day, and against everyone's limit of a day. A page refused for a limit is not lost: it keeps its place and a later run takes it first. At a limit of one watcher, their other pages wait with it and everyone else's are still read; everyone's limit ends the run.
 - Two runs at once are safe: one change is told once.
 - When an account is deleted, its own watches go. Those it made for an organization stay, unread, until an administrator deletes them.
 - "Changed" means the text differs. A page with a clock, a counter or an advertisement differs every time.

@@ -118,6 +118,8 @@ In `app/bootstrap.py`, give your module's builder the parameter and pass `scrape
 
 A read that fails raises the errors of the table above. A `503 DEPENDENCY_UNAVAILABLE` can be Firecrawl's failure or the page's, and a caller that must know which catches `ProviderUnavailableError` (from `scrape.api`) first: Firecrawl cannot answer just now, so no page can be read through it. Every other `DependencyUnavailableError` is about the page asked for, our own time running out on it included.
 
+A `429 BUDGET_EXCEEDED` is one person's day or everyone's: a job that reads for many people catches `OwnDayUsedUpError` (from `scrape.api`) first and goes on with the next person, and any other `BudgetExceededError` ends its run.
+
 The call blocks while the site answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does. A job or an event handler has no request, so nothing hands it the `TenantContext` that the permission check needs: store the user's ids with the work and build the personal one from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`).
 
 ### In the UI
