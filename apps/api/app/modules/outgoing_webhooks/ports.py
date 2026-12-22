@@ -62,7 +62,7 @@ class WebhookRepository(Protocol):
     def deliveries(
         self, ctx: TenantContext, endpoint_id: UUID, limit: int, after: PageCursor | None, since: datetime
     ) -> list[Delivery]: ...
-    def resend(self, ctx: TenantContext, endpoint_id: UUID, delivery_id: UUID, since: datetime) -> Delivery | None:
+    def redeliver(self, ctx: TenantContext, endpoint_id: UUID, delivery_id: UUID, since: datetime) -> Delivery | None:
         """The delivery pending again, one round of attempts later; None when there is none this young."""
         ...
 

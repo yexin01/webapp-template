@@ -191,7 +191,7 @@ class PgWebhookRepository:
         rows = self._rows(sql, [endpoint_id, *params, since, *cursor_params, limit])
         return [_delivery(row) for row in rows]
 
-    def resend(self, ctx: TenantContext, endpoint_id: UUID, delivery_id: UUID, since: datetime) -> Delivery | None:
+    def redeliver(self, ctx: TenantContext, endpoint_id: UUID, delivery_id: UUID, since: datetime) -> Delivery | None:
         tenant, params = tenant_filter(ctx)
         sql = f"""
             UPDATE app.webhook_deliveries SET status = 'pending', redeliveries = redeliveries + 1,

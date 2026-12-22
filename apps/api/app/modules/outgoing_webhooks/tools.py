@@ -17,7 +17,7 @@ from app.modules.outgoing_webhooks.domain import WEBHOOK_MANAGE
 from app.modules.outgoing_webhooks.service import WebhookService
 
 
-class ListWebhookEndpointsArguments(StrictInput):
+class WebhookEndpointArguments(StrictInput):
     pass
 
 
@@ -55,7 +55,7 @@ def build_model_tools(webhooks: WebhookService) -> list[ModelTool]:
                 "The addresses (host only) that receive this workspace's events as outgoing webhooks, the events each "
                 "subscribes to, and whether it is on, with why not. Use it to say what is sent where."
             ),
-            input=ListWebhookEndpointsArguments,
+            input=WebhookEndpointArguments,
             requirement=WEBHOOK_MANAGE,
             run=list_endpoints,
             untrusted=True,

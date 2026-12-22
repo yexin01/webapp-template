@@ -42,7 +42,7 @@ ALTER TABLE app.webhook_endpoints ENABLE ROW LEVEL SECURITY;
 ALTER TABLE app.webhook_endpoints FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE app.webhook_deliveries (
-  -- What the receiver reads as webhook-id, the same at every attempt and every resend.
+  -- What the receiver reads as webhook-id, the same at every attempt and every redelivery.
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   endpoint_id     uuid NOT NULL REFERENCES app.webhook_endpoints (id) ON DELETE CASCADE,
   -- The endpoint's owner, copied by the trigger below, so that a policy checks each statement once, not each row.
@@ -204,7 +204,7 @@ CREATE POLICY webhook_deliveries_worker_update ON app.webhook_deliveries FOR UPD
   USING (true) WITH CHECK (true);
 CREATE POLICY webhook_deliveries_worker_delete ON app.webhook_deliveries FOR DELETE TO app_worker USING (true);
 
--- The event a test or a resend records in a request. The fan-out records it too, as system work.
+-- The event a test or a redelivery records in a request. The fan-out records it too, as system work.
 CREATE POLICY outgoing_webhooks_outbox_api_insert ON app.outbox FOR INSERT TO app_api
   WITH CHECK (
     (SELECT app.ctx_user_id()) IS NOT NULL AND status = 'pending' AND attempts = 0

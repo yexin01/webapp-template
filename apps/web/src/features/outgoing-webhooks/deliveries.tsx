@@ -34,14 +34,14 @@ export function Deliveries({
   });
   const [failure, setFailure] = useState<unknown>(undefined);
   const refresh = useRef<HTMLButtonElement>(null);
-  const resend = useAction((delivery: Schemas["WebhookDelivery"]) =>
+  const sendAgain = useAction((delivery: Schemas["WebhookDelivery"]) =>
     api.startWebhookRedelivery(orgId, endpoint.id, delivery.id),
   );
   const more = useAction(() => list.loadMore());
 
-  async function onResend(delivery: Schemas["WebhookDelivery"]) {
+  async function onSendAgain(delivery: Schemas["WebhookDelivery"]) {
     setFailure(undefined);
-    const result = await resend.run(delivery);
+    const result = await sendAgain.run(delivery);
     if (!result) return;
     if (!result.ok) return setFailure(result.error);
     announce(`Sending it again to ${endpoint.url}.`);
@@ -83,8 +83,8 @@ export function Deliveries({
                   type="button"
                   className="button button-small"
                   aria-labelledby={`${id}-again-${index} ${id}-row-${index}`}
-                  disabled={resend.pending}
-                  onClick={() => void onResend(delivery)}
+                  disabled={sendAgain.pending}
+                  onClick={() => void onSendAgain(delivery)}
                 >
                   Send again
                 </button>

@@ -34,7 +34,7 @@ Cursor = Annotated[str | None, Query(max_length=200)]
 # The errors each operation can answer (besides 422, and the 413 and 500 of any operation). Everything here is for a
 # caller with webhook:manage, so every operation can answer 403; a write is also counted (429, SEC-09). An
 # organization route also answers 404 to a caller who is not a member (TEN-05). 503 is also what the secret, a rotation,
-# a test and a resend answer while sending is turned off.
+# a test and a redelivery answer while sending is turned off.
 LIST_ERRORS = errors(401, 403, 503)
 CREATE_ERRORS = errors(400, 401, 403, 409, 429, 503)
 CHANGE_ERRORS = errors(400, 401, 403, 404, 429, 503)
@@ -95,7 +95,7 @@ class WebhookEndpointList(BaseModel):
 
 class WebhookDelivery(BaseModel):
     id: UUID
-    # What the request carries as its webhook-id, at every attempt and every resend.
+    # What the request carries as its webhook-id, at every attempt and every redelivery.
     webhook_id: str
     event: str
     status: DeliveryStatus

@@ -183,7 +183,9 @@ def test_the_body_names_the_event_when_it_happened_and_its_data() -> None:
     ("event_name", "redeliveries", "manual"),
     [("project.created", 0, False), ("project.created", 1, True), ("endpoint.test", 0, True)],
 )
-def test_what_a_person_sends_by_hand_is_a_test_or_a_resend(event_name: str, redeliveries: int, manual: bool) -> None:
+def test_what_a_person_sends_by_hand_is_a_test_or_a_redelivery(
+    event_name: str, redeliveries: int, manual: bool
+) -> None:
     assert domain.sent_by_hand(event_name, redeliveries) is manual
 
 

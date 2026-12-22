@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "mcp", "assistant"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "mcp", "assistant", "outgoing-webhooks"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -78,6 +78,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["llm", [], "LLM connectivity check", "Anthropic or OpenAI"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
+      ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -91,6 +92,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "LLM_PROVIDER, LLM_API_KEY",
       "MCP_ENABLED (Clerk OAuth, no new account)",
       "None of its own (the llm pack's)",
+      "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "",
     ],
   );
@@ -281,6 +283,35 @@ test("assistant's identifiers match its module, settings and tools, and never th
     "the models and tools a provider lists",
   ]) {
     assert.doesNotMatch(miss, assistant, miss);
+  }
+});
+
+test("outgoing-webhooks' identifiers match its module, settings and names, and never an incoming webhook", () => {
+  const webhooks = PACKS.find((p) => p.name === "outgoing-webhooks").identifiers;
+  for (const hit of [
+    "from app.modules.outgoing_webhooks.module import build_outgoing_webhooks",
+    "OUTGOING_WEBHOOKS_SIGNING_KEY=",
+    'import { WebhooksPanel } from "@/features/outgoing-webhooks";',
+    "CREATE TABLE app.webhook_endpoints (",
+    "app.webhook_deliveries",
+    'client.GET("/api/v1/webhook-endpoints"',
+    'Schemas["WebhookDelivery"]',
+    'Permission("webhook:manage", personal=True)',
+    "public_events=[PublicEvent(",
+  ]) {
+    assert.match(hit, webhooks, hit);
+  }
+  for (const miss of [
+    "from app.kernel.webhooks import WebhookEvent",
+    "apps/api/app/modules/identity/webhooks.py",
+    "STRIPE_WEBHOOK_SECRET=",
+    "CLERK_WEBHOOK_SIGNING_SECRET=",
+    "Signing secret of the Clerk webhook endpoint of THIS environment (whsec_...).",
+    "/api/v1/webhooks/clerk",
+    "`stripe events resend <event_id> --webhook-endpoint=<endpoint_id>`",
+    "def receive_clerk_webhook(request: Request) -> None:",
+  ]) {
+    assert.doesNotMatch(miss, webhooks, miss);
   }
 });
 

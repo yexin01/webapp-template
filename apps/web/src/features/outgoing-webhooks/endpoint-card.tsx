@@ -33,7 +33,7 @@ export function EndpointCard({
   orgId: string | null;
   endpoint: Endpoint;
   offered: Schemas["OfferedEvent"][];
-  /** False while the server has sending turned off: no secret, test or resend then. */
+  /** False while the server has sending turned off: no secret, test or redelivery then. */
   canSend: boolean;
   announce: (text: string) => void;
   onChange: (endpoint: Endpoint) => void;

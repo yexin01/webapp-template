@@ -195,7 +195,7 @@ class WebhookService:
         with self._tx.as_tenant(ctx) as t:
             require_member(t, ctx, WEBHOOK_MANAGE)
             self._found(t.repo.endpoint(ctx, endpoint_id))
-            delivery = self._found(t.repo.resend(ctx, endpoint_id, delivery_id, self._oldest_kept()))
+            delivery = self._found(t.repo.redeliver(ctx, endpoint_id, delivery_id, self._oldest_kept()))
             t.record(DeliveryDue(delivery_id=delivery.id, redelivery=delivery.redeliveries))
         return delivery
 
@@ -232,7 +232,7 @@ class WebhookService:
             return  # deleted, with its endpoint or by the job that prunes
         delivery = due.delivery
         if delivery.status is not DeliveryStatus.PENDING or delivery.redeliveries != wanted.redelivery:
-            return  # done, or asked for again since: that resend has an event of its own
+            return  # done, or asked for again since: that redelivery has an event of its own
         if self.sending is Sending.OFF:
             self._close(delivery, DeliveryStatus.FAILED, None, Failure.SENDING_OFF)
         elif not due.endpoint.enabled and not sent_by_hand(delivery.event_name, delivery.redeliveries):

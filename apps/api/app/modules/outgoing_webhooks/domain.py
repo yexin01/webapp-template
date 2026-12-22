@@ -53,7 +53,7 @@ class Sending(StrEnum):
 
     ON = "on"  # sandbox and live
     MOCK = "mock"  # record it, and send nothing
-    OFF = "off"  # disabled: make none, and refuse a test, a resend and the secret
+    OFF = "off"  # disabled: make none, and refuse a test, a redelivery and the secret
 
 
 class DeliveryStatus(StrEnum):
@@ -149,7 +149,7 @@ class Secret:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DeliveryDue(DomainEvent):
-    """One delivery is to be sent. A resend records another, with its count, and the earlier one then does nothing."""
+    """One delivery is to be sent. A redelivery records another with its count, and the earlier one does nothing."""
 
     event_type: ClassVar[str] = "outgoing_webhooks.delivery_due"
     delivery_id: UUID
@@ -157,7 +157,7 @@ class DeliveryDue(DomainEvent):
 
 
 def webhook_id(delivery_id: UUID) -> str:
-    """The ``webhook-id`` of a delivery, the same at every attempt and every resend, for the receiver to tell them
+    """The ``webhook-id`` of a delivery, the same at every attempt and every redelivery, for the receiver to tell them
     apart. The specification allows no dot, which separates the parts of what is signed."""
     return f"msg_{delivery_id.hex}"
 
@@ -242,6 +242,6 @@ def turns_off(failures: int, failing_since: datetime, now: datetime) -> bool:
 
 
 def sent_by_hand(event_name: str, redeliveries: int) -> bool:
-    """A test, or a resend: a person asked for it. It is sent though the endpoint is off, and a failure of it is not
+    """A test, or a redelivery: a person asked for it. It is sent though the endpoint is off, and a failure of it is not
     held against the endpoint."""
     return event_name == TEST_EVENT_NAME or redeliveries > 0

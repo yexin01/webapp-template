@@ -203,8 +203,8 @@ def test_every_operation_works_in_each_context(harness: Harness, receiver: Recei
     assert harness.client.post(f"{one}/rotate-secret", json={"version": 1}, headers=alice).status_code == 200
     test = harness.client.post(f"{one}/test", headers=alice)
     assert test.status_code == 201
-    resend = f"{one}/deliveries/{test.json()['id']}/redeliver"
-    assert harness.client.post(resend, headers=alice).status_code == 200
+    again_path = f"{one}/deliveries/{test.json()['id']}/redeliver"
+    assert harness.client.post(again_path, headers=alice).status_code == 200
     assert len(deliveries(harness, alice, endpoint, path=path)) == 1
     assert len(receiver.requests) == 2
     bad = harness.client.post(one, json={**change, "url": "http://example.com/"}, headers=alice)
@@ -495,9 +495,9 @@ def test_a_delivery_is_sent_again_with_the_same_id(harness: Harness, receiver: R
     endpoint = register(harness, alice, receiver.url)["id"]
     make_project(harness, alice)
     [delivery] = deliveries(harness, alice, endpoint)
-    resend = f"{PERSONAL}/{endpoint}/deliveries/{delivery['id']}/redeliver"
+    again_path = f"{PERSONAL}/{endpoint}/deliveries/{delivery['id']}/redeliver"
     harness.clock.advance(hours=1)
-    again = harness.client.post(resend, headers=alice)
+    again = harness.client.post(again_path, headers=alice)
     assert (again.status_code, again.json()["status"]) == (200, "pending")
     first, second = receiver.requests
     assert (second.headers["webhook-id"], second.body) == (first.headers["webhook-id"], first.body)
@@ -505,13 +505,13 @@ def test_a_delivery_is_sent_again_with_the_same_id(harness: Harness, receiver: R
     assert (shown["status"], shown["attempts"]) == ("delivered", 2)
 
     harness.clock.advance(days=31)
-    assert harness.client.post(resend, headers=alice).status_code == 404
+    assert harness.client.post(again_path, headers=alice).status_code == 404
     assert deliveries(harness, alice, endpoint) == []
     unknown = f"{PERSONAL}/{endpoint}/deliveries/{uuid.uuid4()}/redeliver"
     assert harness.client.post(unknown, headers=alice).status_code == 404
 
 
-def test_a_resend_ends_the_round_of_retries_before_it(harness: Harness, receiver: Receiver) -> None:
+def test_a_redelivery_ends_the_round_of_retries_before_it(harness: Harness, receiver: Receiver) -> None:
     alice, _ = world(harness)
     endpoint = register(harness, alice, receiver.url)["id"]
     receiver.statuses = [500, 200]
@@ -582,7 +582,7 @@ def test_a_success_and_turning_on_again_start_the_run_anew(one_attempt: Harness,
     assert enabled(h, alice) == (True, None)
 
 
-def test_tests_and_resends_that_fail_are_not_held_against_the_endpoint(
+def test_tests_and_redeliveries_that_fail_are_not_held_against_the_endpoint(
     one_attempt: Harness, receiver: Receiver
 ) -> None:
     h = one_attempt

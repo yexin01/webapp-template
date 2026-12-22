@@ -291,6 +291,38 @@ export const PACKS = [
       /(?<!\b(?:Role|Message)\.|\bdef (?=assistant\()|\ban (?=assistant message)|["'`](?=assistant["'`]))assistant(?! = "assistant")|model[ _-]?tools?\b/i,
   }),
   pack({
+    name: "outgoing-webhooks",
+    aliases: ["webhooks"],
+    job: "Signed events to your customers' servers",
+    provider: "None: the customer's server",
+    keys: "OUTGOING_WEBHOOKS_SIGNING_KEY",
+    // The module, the contract by which a module offers an event (app.kernel.public_events), the two tables, the
+    // page /webhooks, their tests and the guide.
+    owns: [
+      "apps/api/app/modules/outgoing_webhooks/",
+      "apps/api/app/kernel/public_events.py",
+      "apps/api/tests/unit/test_public_events.py",
+      "apps/api/tests/unit/test_outgoing_webhooks_domain.py",
+      "apps/api/tests/unit/test_outgoing_webhooks_settings.py",
+      "apps/api/tests/integration/test_outgoing_webhooks.py",
+      "apps/api/tests/integration/test_outgoing_webhooks_rls.py",
+      "supabase/migrations/20261222000600_outgoing_webhooks.sql",
+      "apps/web/src/features/outgoing-webhooks/",
+      "apps/web/src/app/webhooks/",
+      "docs/features/outgoing-webhooks.md",
+    ],
+    // Every case runs with the mode set (a deployment must name each one); the job that prunes deliveries is one of
+    // the root vercel.json's crons, which list the registered jobs.
+    edits: [
+      { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["OUTGOING_WEBHOOKS_MODE"] },
+      { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/prune-webhook-deliveries" } },
+    ],
+    // Never a bare "webhook": the incoming ones (Stripe's and Clerk's, app/kernel/webhooks.py) are the core's and
+    // Stripe's, and so is the Stripe CLI's `--webhook-endpoint` flag.
+    identifiers:
+      /outgoing[_ -]?webhook|webhook_?(?:endpoint|deliver(?:y|ies))|\/webhook-endpoints\b|webhook:manage|\bWEBHOOK_MANAGE\b|public_?events?\b|\bWebhooksPanel\b/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",
