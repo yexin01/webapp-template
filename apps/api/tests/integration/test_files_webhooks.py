@@ -5,13 +5,16 @@ beside the files pack, so it goes when either does."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
 import pytest
 
+from app.kernel.infrastructure.config import REPO_ROOT
 from app.kernel.tenancy import Role
+from app.modules.files.api import FileCode
 from app.modules.identity.adapters.repository import PgIdentityRepository
 from app.modules.identity.domain import ExternalMembership
 from tests.conftest import Harness, superuser_query
@@ -153,3 +156,12 @@ def test_what_the_file_events_hold(h: Harness) -> None:
         "file.failed": ("file_id", "code"),
         "file.deleted": ("file_id",),
     }
+
+
+def test_the_guide_lists_every_code_of_file_failed() -> None:
+    """A receiver is written from the guide, so its list is held to the codes there are."""
+    assert REPO_ROOT is not None
+    guide = (REPO_ROOT / "docs" / "features" / "outgoing-webhooks.md").read_text(encoding="utf-8")
+    [line] = [line for line in guide.splitlines() if line.startswith("- `code` of `file.failed`:")]
+    listed = re.findall(r"`([a-z_]+)`", line.partition(":")[2])
+    assert listed == [code.value for code in FileCode]

@@ -5,14 +5,17 @@ document. It needs the outgoing-webhooks pack beside the rag pack, so it goes wh
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 
 import pytest
 
 from app.kernel.errors import BudgetExceededError, DependencyUnavailableError, ProviderRejectedError
+from app.kernel.infrastructure.config import REPO_ROOT
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
+from app.modules.rag.domain import DocumentCode
 from tests.conftest import Harness
 from tests.integration import test_outgoing_webhooks as webhooks
 from tests.integration.test_outgoing_webhooks import (
@@ -160,3 +163,12 @@ def test_what_the_knowledge_events_hold(new_harness: Callable[..., Harness]) -> 
         "knowledge.document_ready": ("document_id",),
         "knowledge.document_failed": ("document_id", "code"),
     }
+
+
+def test_the_guide_lists_every_code_of_knowledge_document_failed() -> None:
+    """A receiver is written from the guide, so its list is held to the codes there are."""
+    assert REPO_ROOT is not None
+    guide = (REPO_ROOT / "docs" / "features" / "outgoing-webhooks.md").read_text(encoding="utf-8")
+    [line] = [line for line in guide.splitlines() if line.startswith("- `code` of `knowledge.document_failed`:")]
+    listed = re.findall(r"`([a-z_]+)`", line.partition(":")[2])
+    assert listed == [code.value for code in DocumentCode]

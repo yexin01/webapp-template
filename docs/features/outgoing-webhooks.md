@@ -134,6 +134,9 @@ An event of an organization goes to that organization's endpoints, a user's own 
 | `knowledge.document_ready` | A document of the knowledge base can be searched | `document_id` | <!-- pack:rag -->
 | `knowledge.document_failed` | A document could not be added | `document_id`, `code` | <!-- pack:rag -->
 
+- `code` of `file.failed`: `no_text`, `unsupported_type`, `encrypted`, `macros`, `damaged`, `too_large`, `too_slow`, `unsafe_xml`, `object_missing` or `processing_failed`. <!-- pack:files -->
+- `code` of `knowledge.document_failed`: `no_text`, `too_large`, `duplicate`, `budget_exceeded`, `not_configured`, `embedding_failed`, `file_unreadable` or `processing_failed`. <!-- pack:rag -->
+
 A file that goes with its user's account or with its organization sends no `file.deleted`. <!-- pack:files -->
 Embedding a ready document again, for another embedding model, sends no `knowledge.document_ready`; if it fails, `knowledge.document_failed` is sent. <!-- pack:rag -->
 
