@@ -27,7 +27,7 @@ from app.modules.llm.domain import (
     Usage,
 )
 from app.modules.llm.ports import ChatModel
-from app.modules.llm.service.limits import CallLimits, sent_characters
+from app.modules.llm.service.limits import CallLimits, Places, sent_characters
 from app.modules.llm.service.usage import UsageMeter, charged, unfinished
 
 _REPAIR = (
@@ -53,7 +53,7 @@ class LanguageModelService:
     (``LLM_MODE=disabled``), and otherwise the errors of ``app.modules.llm.ports``.
 
     Before the model is called (LLM-17): ``ContextTooLongError`` for more than ``max_input_characters``, then
-    ``RateLimitedError`` while ``max_concurrent_calls`` are in flight or past the caller's calls of the minute, then
+    ``RateLimitedError`` while every place of ``places`` is taken or past the caller's calls of the minute, then
     ``BudgetExceededError`` when the day's tokens are used up. A call that asks for no ``max_output_tokens``, or for
     more than the limit, gets the limit. Every call that reached the provider is counted (``usage``, LLM-15): by what
     the provider said it used, and one that ends without saying by the time it ran too (``service.usage``)."""
@@ -64,7 +64,7 @@ class LanguageModelService:
         *,
         rate_limiter: RateLimiter | None = None,
         calls_per_user_per_minute: int | None = None,
-        max_concurrent_calls: int | None = None,
+        places: Places | None = None,
         max_input_characters: int | None = None,
         max_output_tokens: int | None = None,
         usage: UsageMeter | None = None,
@@ -76,7 +76,7 @@ class LanguageModelService:
         self._limits = CallLimits(
             rate_limiter=rate_limiter,
             calls_per_user_per_minute=calls_per_user_per_minute,
-            max_concurrent_calls=max_concurrent_calls,
+            places=places,
             max_input_characters=max_input_characters,
             max_output_tokens=max_output_tokens,
             budgets=usage.check if usage else None,

@@ -55,7 +55,7 @@ The chat's key is sent to the chat's address only. If `LLM_EMBEDDING_PROVIDER` i
 
 **The budgets.** `LLM_TOKENS_PER_USER_PER_DAY` (500000) and `LLM_TOKENS_GLOBAL_PER_DAY` (5000000), input and output together, a day being a day in UTC.
 
-**The other limits**, each in `.env.example`: `LLM_MAX_INPUT_CHARACTERS` (400000), `LLM_MAX_OUTPUT_TOKENS` (8192), `LLM_CALLS_PER_USER_PER_MINUTE` (60), `LLM_MAX_CONCURRENT_CALLS` (8 per instance), `LLM_ANSWER_TIMEOUT_SECONDS` (120), and for the check `LLM_TIMEOUT_SECONDS` (30, also one attempt of an embedding call), `LLM_CHECKS_PER_USER_PER_MINUTE` (5), `LLM_CHECKS_GLOBAL_PER_DAY` (200) and `LLM_MAX_CONCURRENT_CHECKS` (4).
+**The other limits**, each in `.env.example`: `LLM_MAX_INPUT_CHARACTERS` (400000), `LLM_MAX_OUTPUT_TOKENS` (8192), `LLM_CALLS_PER_USER_PER_MINUTE` (60), `LLM_MAX_CONCURRENT_CALLS` (8 answers or batches of embeddings at once, per instance), `LLM_ANSWER_TIMEOUT_SECONDS` (120), and for the check `LLM_TIMEOUT_SECONDS` (30, also one attempt of an embedding call), `LLM_CHECKS_PER_USER_PER_MINUTE` (5), `LLM_CHECKS_GLOBAL_PER_DAY` (200) and `LLM_MAX_CONCURRENT_CHECKS` (4).
 
 ### A model on your own machine (Ollama)
 
@@ -228,7 +228,7 @@ For text generation only, the files that matter are `domain.py`, `ports.py`, `ad
 ## How it works
 
 - **One vocabulary.** `domain.py` holds `ChatRequest`, `ChatResult`, `Message`, `ToolSpec` and the events of a stream. Each file of `adapters/` translates them to and from one provider, over plain HTTP: no SDK.
-- **Before a call** (LLM-17), in this order: the size of what is sent, a place among the calls in flight, the user's calls of the minute, the day's budgets. Only then is the provider asked.
+- **Before a call** (LLM-17), in this order: the size of what is sent, a place among the calls in flight, the user's calls of the minute, the day's budgets. Only then is the provider asked. A batch of embeddings goes through the same, without the minute: it holds a place for its own request and gives it back before its vectors are handed over.
 - **Retries.** A chat call is sent again only when the provider surely did not run it (the connection failed, or `429`, `503`, or the `529` of Anthropic and of compatible servers), at most twice, never after a read timeout and never once a stream has begun. An embedding call is also sent again after a timeout or a lost connection: computing a vector twice changes nothing.
 - **The count** is written after the call, in a transaction of its own by the worker. It stays when the work that made the call fails afterwards, and no connection is held while the provider works.
 - **What is counted** is what the provider reports. Where it says nothing, about three characters are a token. A call that ends without its answer (a stream stopped or dropped by its reader, a timeout, a lost connection) counts its input, and as output the most of: what the provider had reported, what was written, and what the time it ran allows (100 tokens a second, at most `max_output_tokens`). A model that thinks before it writes is billed even when nothing has arrived.
@@ -278,8 +278,8 @@ The tests are in `apps/api/tests/unit/test_llm_embeddings.py`, `test_llm_usage_m
 ## Limits and cost
 
 - **The budgets count tokens, not money**: prices differ by model, and cached input is counted like any other. Set a spending limit at the provider too.
-- **Calls under way can pass a budget by their own size**, since what they use is known only when they end: up to `LLM_MAX_CONCURRENT_CALLS` answers per instance, each at most its input and `LLM_MAX_OUTPUT_TOKENS`, and the embedding batches under way. With several instances, each has its own places.
-- **Embeddings have no rate limit and no bound on calls in flight of their own.** The feature that embeds brings its limits first (a permission, a place, the user's rate); the day's budget is asked before each batch.
+- **Calls under way can pass a budget by their own size**, since what they use is known only when they end: up to `LLM_MAX_CONCURRENT_CALLS` per instance, answers (each at most its input and `LLM_MAX_OUTPUT_TOKENS`) and batches of embeddings together. With several instances, each has its own places.
+- **Embeddings have no limit per user and minute.** A batch takes a place among the calls in flight, as an answer does, and the day's budget is asked before each; who may make the application embed, and how often, is for the feature that embeds (a permission, the user's rate).
 - **A count can be lost** if the process stops between the call and its record, or the database fails then (`llm_usage_not_recorded`). An embedding sent again after a lost answer is counted once, though the provider may bill each attempt. The budgets guard the bill; they do not reconcile it.
 - **A provider or server that reports no usage** is counted from characters, so what a model thinks without saying is not counted on a completed answer.
 - The log says `llm_budget_exhausted` once a day per instance for each of the two budgets ([operations.md](../operations.md)).

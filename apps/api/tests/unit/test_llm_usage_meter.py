@@ -49,6 +49,7 @@ from app.modules.llm.domain import (
     UnansweredError,
     estimated_tokens,
 )
+from app.modules.llm.service.limits import Places
 from app.modules.llm.service.usage import UsageMeter
 from tests.conftest import FrozenClock
 from tests.llm_fakes import ScriptedChatModel, Step, call, calls, says
@@ -191,7 +192,7 @@ class TestStreams:
     def test_stopped_early_it_counts_the_characters_seen(self, ends: str) -> None:
         store = MemoryStore()
         model = ScriptedChatModel(says("otters " * 12), says("Hi."))
-        service = LanguageModelService(model, usage=meter(store), max_concurrent_calls=1, monotonic=still)
+        service = LanguageModelService(model, usage=meter(store), places=Places(1), monotonic=still)
         stream = service.stream(CALLER, HELLO)
         seen = next(stream)
         assert isinstance(seen, TextDelta)
@@ -477,7 +478,7 @@ class TestACallThatEndsWithoutItsUsage:
 class TestBudgets:
     def test_a_used_up_day_refuses_the_next_call_before_the_model_is_asked(self) -> None:
         store, model = MemoryStore(), ScriptedChatModel(says("Hi.", usage=Usage(90, 20)))
-        service = LanguageModelService(model, usage=meter(store, per_user=100), max_concurrent_calls=1)
+        service = LanguageModelService(model, usage=meter(store, per_user=100), places=Places(1))
         service.generate(CALLER, HELLO)  # under way it may pass the budget by its own size
         for again in (service.generate, service.stream):
             with pytest.raises(BudgetExceededError) as refused:
@@ -542,7 +543,7 @@ class TestBudgets:
     def test_a_refused_call_gives_its_place_back(self) -> None:
         store = MemoryStore()
         store.add(NOW.date(), CALLER, "p", "m", Usage(100))
-        service = LanguageModelService(ScriptedChatModel(), usage=meter(store, per_user=100), max_concurrent_calls=1)
+        service = LanguageModelService(ScriptedChatModel(), usage=meter(store, per_user=100), places=Places(1))
         for _ in range(2):
             with pytest.raises(BudgetExceededError):  # not RateLimitedError, which a place kept would raise
                 service.generate(CALLER, HELLO)
@@ -688,6 +689,32 @@ class TestEmbeddingInParts:
         texts.clear()
         assert [len(part) for part in parts] == [1]
         assert model.batches == [["a", "b"], ["c"]]
+
+
+class TestPlaces:
+    """One instance's calls in flight, generations and embeddings together (specification 15.3)."""
+
+    def test_no_place_free_refuses_an_embedding_before_the_budget_and_the_provider(self) -> None:
+        places, model = Places(1), Vectors([1.0])
+        stream = LanguageModelService(ScriptedChatModel(says("Hi.")), places=places).stream(CALLER, HELLO)
+        with pytest.raises(RateLimitedError) as refused:
+            # A budget of nothing: had it been asked, it would have refused first.
+            EmbeddingService(model, usage=meter(per_user=0), places=places).embed_query(CALLER, "a")
+        assert (refused.value.retry_after_seconds, model.batches) == (1, [])
+        stream.close()
+
+    def test_no_place_is_held_while_the_caller_has_a_part(self) -> None:
+        places = Places(1)
+        parts = EmbeddingService(Vectors([1.0], size=1), places=places).embed_in_batches(CALLER, ["a", "b"])
+        next(parts)
+        LanguageModelService(ScriptedChatModel(says("Hi.")), places=places).generate(CALLER, HELLO)
+        assert len(list(parts)) == 1
+
+    def test_a_batch_that_fails_gives_its_place_back(self) -> None:
+        service = EmbeddingService(Vectors(DependencyUnavailableError()), places=Places(1))
+        for _ in range(2):
+            with pytest.raises(DependencyUnavailableError):
+                service.embed_query(CALLER, "a")
 
 
 def test_what_a_provider_did_not_count_is_three_characters_a_token() -> None:

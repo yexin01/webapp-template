@@ -12,7 +12,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from app.kernel.errors import BudgetExceededError
+from app.kernel.errors import BudgetExceededError, RateLimitedError
 from app.kernel.infrastructure.db import Database, ReadOnlyTransactionError, read_only_transactions
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
@@ -127,6 +127,16 @@ def test_a_call_that_could_not_be_counted_is_not_made(make_harness: Callable[...
         h.container.llm.embeddings.embed_query(who, "a question")
     assert model.batches == []
     assert rows(h) == []
+
+
+def test_generations_and_embeddings_take_their_places_from_one_set(make_harness: Callable[..., Harness]) -> None:
+    h = make_harness({"llm_max_concurrent_calls": 1})
+    who = caller(h, "user_a")
+    stream = h.container.llm.language_model.stream(who, HELLO)
+    with pytest.raises(RateLimitedError):
+        h.container.llm.embeddings.embed_query(who, "a")
+    stream.close()
+    h.container.llm.embeddings.embed_query(who, "a")
 
 
 def test_a_count_stays_when_the_work_around_the_call_fails(make_harness: Callable[..., Harness]) -> None:

@@ -14,6 +14,22 @@ from app.kernel.errors import RateLimitedError
 from app.modules.llm.domain import Caller, ChatRequest, ContextTooLongError, Role, TextPart, ToolCall
 
 
+class Places:
+    """The calls of one instance that are in flight, generations and embeddings together (specification 15.3): a
+    call takes a place before it reaches the provider. Without a count there is no bound."""
+
+    def __init__(self, count: int | None = None) -> None:
+        self._free = threading.BoundedSemaphore(count) if count else None
+
+    def take(self) -> Callable[[], None]:
+        """A place. Returns how to give it back, which is safe to call more than once; raises ``RateLimitedError``
+        when none is free."""
+        free = self._free
+        if free is not None and not free.acquire(blocking=False):
+            raise RateLimitedError(retry_after_seconds=1)
+        return _once(free.release if free is not None else lambda: None)
+
+
 class CallLimits:
     """The limits of calls to the chat model. A limit left as None is not applied, as for a service a test builds by
     itself; the application sets every one from its settings."""
@@ -23,7 +39,7 @@ class CallLimits:
         *,
         rate_limiter: RateLimiter | None = None,
         calls_per_user_per_minute: int | None = None,
-        max_concurrent_calls: int | None = None,
+        places: Places | None = None,
         max_input_characters: int | None = None,
         max_output_tokens: int | None = None,
         budgets: Callable[[Caller], None] | None = None,
@@ -31,7 +47,7 @@ class CallLimits:
         self._budgets = budgets
         self._rate_limiter = rate_limiter
         self._per_minute = calls_per_user_per_minute
-        self._places = threading.BoundedSemaphore(max_concurrent_calls) if max_concurrent_calls else None
+        self._places = places or Places()
         self._max_input = max_input_characters
         self._max_output = max_output_tokens
 
@@ -48,10 +64,7 @@ class CallLimits:
     def enter(self, caller: Caller) -> Callable[[], None]:
         """A place for one call of ``caller``, counted against their minute. Returns how to give the place back, which
         is safe to call more than once; raises ``RateLimitedError``, or ``BudgetExceededError``."""
-        places = self._places
-        if places is not None and not places.acquire(blocking=False):
-            raise RateLimitedError(retry_after_seconds=1)
-        release = _once(places.release if places is not None else lambda: None)
+        release = self._places.take()
         try:
             if self._rate_limiter is not None and self._per_minute is not None:
                 self._rate_limiter.hit(f"llm:calls:{caller.user_id}", self._per_minute, 60)

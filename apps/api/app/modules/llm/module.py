@@ -34,7 +34,7 @@ from app.modules.llm.adapters import (
 from app.modules.llm.ports import ChatModel, EmbeddingModel, LLMProvider
 from app.modules.llm.probe import LLMProbe
 from app.modules.llm.routes import build_router, build_usage_router
-from app.modules.llm.service import EmbeddingService, LanguageModelService, LLMService, UsageMeter
+from app.modules.llm.service import EmbeddingService, LanguageModelService, LLMService, Places, UsageMeter
 from app.modules.llm.settings import LLMProviderName, LLMSettings, embedding_settings
 
 _ADAPTERS: dict[LLMProviderName, type[HttpChatModel]] = {
@@ -92,16 +92,19 @@ def build_llm(
         checks_global_per_day=settings.llm_checks_global_per_day,
         max_concurrent_checks=settings.llm_max_concurrent_checks,
     )
+    places = Places(settings.llm_max_concurrent_calls)  # generations and embeddings together
     language_model = LanguageModelService(
         chat_model,
         rate_limiter=kernel.rate_limiter,
         calls_per_user_per_minute=settings.llm_calls_per_user_per_minute,
-        max_concurrent_calls=settings.llm_max_concurrent_calls,
+        places=places,
         max_input_characters=settings.llm_max_input_characters,
         max_output_tokens=settings.llm_max_output_tokens,
         usage=meter,
     )
-    embeddings = EmbeddingService(embedding_model, usage=meter, max_input_characters=settings.llm_max_input_characters)
+    embeddings = EmbeddingService(
+        embedding_model, usage=meter, max_input_characters=settings.llm_max_input_characters, places=places
+    )
     contribution = Contribution(
         routers=[
             build_router(service, auth, may_use_operator_tools),

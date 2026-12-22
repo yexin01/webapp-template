@@ -16,6 +16,7 @@ from app.modules.llm.domain import (
     Usage,
 )
 from app.modules.llm.ports import EmbeddingModel
+from app.modules.llm.service.limits import Places
 from app.modules.llm.service.usage import UsageMeter, charged
 
 logger = logging.getLogger(__name__)
@@ -35,8 +36,10 @@ class EmbeddingService:
     tokens are counted (``usage``, LLM-15), so a list that fails halfway has its earlier batches counted, and
     ``embed_in_batches`` has handed their vectors over.
 
-    It has no rate limit of its own: the feature that calls it brings its limits first (a permission, a place, the
-    user's rate). The day's budget is asked before each batch, so what can pass it is the batches under way."""
+    Each batch takes a place of ``places``, which the generations share, for as long as its request runs:
+    ``RateLimitedError`` when none is free, before the budget is asked and before the provider. There is no limit per
+    user and minute: the feature that calls it brings its own (a permission, the user's rate). The day's budget is asked
+    before each batch, so what can pass it is the batches under way."""
 
     def __init__(
         self,
@@ -44,10 +47,12 @@ class EmbeddingService:
         *,
         usage: UsageMeter | None = None,
         max_input_characters: int | None = None,
+        places: Places | None = None,
     ) -> None:
         self._model = model
         self._usage = usage
         self._max_input = max_input_characters
+        self._places = places or Places()
 
     @property
     def available(self) -> bool:
@@ -87,19 +92,31 @@ class EmbeddingService:
             raise ContextTooLongError()
         # Cut before the first request, so that what a caller does with its list between two parts changes nothing.
         for batch in list(_batches(texts, model.max_batch_texts, model.max_batch_characters)):
-            if self._usage is not None:
-                self._usage.check(caller)
-            sent = sum(map(len, batch))
+            # A place for this one request, given back before its vectors are handed over: a caller that stores them
+            # holds nothing that another call waits for.
+            release = self._places.take()
             try:
-                answer = model.embed(batch, purpose)
-            except DomainError as error:
-                # Lost, or refused after an attempt that was lost: that one may have run and be billed.
-                lost = error if isinstance(error, UnansweredError) else error.__cause__
-                if isinstance(lost, UnansweredError):
-                    self._count(caller, model, lost.usage, sent)
-                raise
-            self._count(caller, model, answer.usage, sent)  # before the vectors are read: it ran and is billed
-            yield tuple(_fitted(vector, f"{model.provider}/{model.model}") for vector in answer.vectors)
+                vectors = self._request(caller, model, batch, purpose)
+            finally:
+                release()
+            yield vectors
+
+    def _request(
+        self, caller: Caller, model: EmbeddingModel, batch: list[str], purpose: EmbeddingPurpose
+    ) -> tuple[tuple[float, ...], ...]:
+        if self._usage is not None:
+            self._usage.check(caller)
+        sent = sum(map(len, batch))
+        try:
+            answer = model.embed(batch, purpose)
+        except DomainError as error:
+            # Lost, or refused after an attempt that was lost: that one may have run and be billed.
+            lost = error if isinstance(error, UnansweredError) else error.__cause__
+            if isinstance(lost, UnansweredError):
+                self._count(caller, model, lost.usage, sent)
+            raise
+        self._count(caller, model, answer.usage, sent)  # before the vectors are read: it ran and is billed
+        return tuple(_fitted(vector, f"{model.provider}/{model.model}") for vector in answer.vectors)
 
     def _count(self, caller: Caller, model: EmbeddingModel, used: Usage, sent: int) -> None:
         if self._usage is not None:
