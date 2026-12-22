@@ -60,11 +60,14 @@ function Endpoints({
   const [announcement, setAnnouncement] = useState("");
   // One Idempotency-Key per submission, so that Add pressed again after a failure creates one endpoint (API-05).
   const [keys] = useState(() => submissionKeys());
+  // One more for each change made here: a list asked for before one of them is older than what is on screen.
+  const changes = useRef(0);
 
   const data = list.data;
   const items = data && edited?.from === data ? edited.items : (data?.items ?? []);
   const change = (apply: (items: Endpoint[]) => Endpoint[]) => {
     if (!data) return;
+    changes.current += 1;
     setEdited((previous) => ({
       from: data,
       items: apply(previous?.from === data ? previous.items : data.items),
@@ -72,9 +75,10 @@ function Endpoints({
   };
 
   async function refresh() {
+    const asked = changes.current;
     try {
       const fresh = await api.listWebhookEndpoints(orgId);
-      change(() => fresh.items);
+      if (asked === changes.current) change(() => fresh.items);
     } catch {
       // The failure that asked for this is on screen already.
     }

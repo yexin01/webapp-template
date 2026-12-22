@@ -3,7 +3,7 @@
 import { useId, useState, type FormEvent } from "react";
 
 import type { Schemas } from "@/lib/api/client";
-import type { FormErrors } from "@/lib/api/errors";
+import { ApiError, type FormErrors } from "@/lib/api/errors";
 import { ErrorState } from "@/ui/state-views";
 import { FormError, inputErrors, TextField } from "@/ui/text-field";
 import { useAction } from "@/ui/use-action";
@@ -26,6 +26,7 @@ export function EndpointForm({
   submit,
   onCancel,
   disabled = false,
+  onReload,
 }: {
   offered: Schemas["OfferedEvent"][];
   /** What the endpoint has now; absent for a new one, whose form empties after it is added. */
@@ -36,12 +37,16 @@ export function EndpointForm({
   onCancel?: () => void;
   /** While something else is being done to the same endpoint. */
   disabled?: boolean;
+  /** Fills the form anew with what the endpoint holds now, after a save that somebody else's change refused. */
+  onReload?: () => void;
 }) {
   const errorId = useId();
   const [url, setUrl] = useState(initial?.url ?? "");
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(initial?.events));
   const [errors, setErrors] = useState(NO_ERRORS);
   const [failure, setFailure] = useState<unknown>(undefined);
+  // The last save was refused because somebody else had changed the endpoint.
+  const [outOfDate, setOutOfDate] = useState(false);
   const save = useAction((address: string, events: string[]) => submit(address, events));
 
   const names = new Set(offered.map((event) => event.name));
@@ -70,6 +75,7 @@ export function EndpointForm({
     if (events.length === 0) fields.events = "Choose at least one event.";
     setErrors({ fields, form: null });
     setFailure(undefined);
+    setOutOfDate(false);
     if (fields.url || fields.events) return;
     const result = await save.run(address, events);
     if (!result) return;
@@ -80,6 +86,7 @@ export function EndpointForm({
       }
       return;
     }
+    setOutOfDate(result.error instanceof ApiError && result.error.code === "CONFLICT");
     const placed = inputErrors(result.error, ["url", "events"], "url");
     if (placed) setErrors(placed);
     else setFailure(result.error);
@@ -119,6 +126,19 @@ export function EndpointForm({
       )}
       <FormError message={errors.form} />
       {failure !== undefined && <ErrorState error={failure} />}
+      {onReload && outOfDate && (
+        <p>
+          <button
+            type="button"
+            className="button button-small"
+            onClick={onReload}
+            disabled={save.pending || disabled}
+          >
+            Load it again
+          </button>{" "}
+          <span className="muted">What you typed is replaced by what the endpoint holds now.</span>
+        </p>
+      )}
       <div className="button-row">
         <button type="submit" className="button button-primary" disabled={save.pending || disabled}>
           {save.pending ? pendingLabel : label}

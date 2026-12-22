@@ -84,6 +84,9 @@ beforeEach(() => {
   api.listWebhookDeliveries.mockResolvedValue(page([delivery()]));
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 async function renderPanel() {
   render(<WebhooksPanel />);
@@ -120,7 +123,7 @@ describe("the list of endpoints", () => {
   });
 
   it("says why an endpoint is set aside, and until when", async () => {
-    const until = "2026-12-22T10:05:00Z";
+    const until = new Date(Date.now() + 300_000).toISOString();
     api.listWebhookEndpoints.mockResolvedValue(
       listing([
         endpoint({ paused_until: until }),
@@ -142,6 +145,17 @@ describe("the list of endpoints", () => {
     );
     expect(other).not.toHaveTextContent("did not answer in time");
     expect(off).not.toHaveTextContent("did not answer in time");
+  });
+
+  it("says no more of a wait once its time has passed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const until = new Date(Date.now() + 60_000).toISOString();
+    api.listWebhookEndpoints.mockResolvedValue(listing([endpoint({ paused_until: until })]));
+    await renderPanel();
+    expect(screen.getByRole("listitem")).toHaveTextContent("did not answer in time");
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.getByRole("listitem")).not.toHaveTextContent("did not answer in time");
+    expect(api.listWebhookEndpoints).toHaveBeenCalledTimes(1);
   });
 
   it("is only for administrators of an organization, and says so", async () => {
@@ -299,6 +313,48 @@ describe("changing an endpoint", () => {
       "e1",
       expect.objectContaining({ revision: 4 }),
     );
+  });
+
+  it("offers to load it again after someone else's change, and fills the form with what it holds now", async () => {
+    api.listWebhookEndpoints.mockResolvedValue(listing([endpoint({ revision: 3 })]));
+    api.setWebhookEndpoint.mockRejectedValueOnce(
+      new ApiError(409, "CONFLICT", "This endpoint was changed meanwhile. Load it again before saving.", "r"),
+    );
+    await renderPanel();
+    await userEvent.click(button(`Edit ${URL_A}`));
+    const item = screen.getByRole("listitem");
+    const address = () => within(item).getByLabelText("Address to send to");
+    await userEvent.type(address(), "/mine");
+    const theirs = endpoint({ revision: 4, url: "https://example.com/theirs" });
+    api.listWebhookEndpoints.mockResolvedValue(listing([theirs]));
+    await userEvent.click(button("Save"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Load it again before saving.");
+    expect(item).toHaveTextContent("What you typed is replaced by what the endpoint holds now.");
+
+    await userEvent.click(button("Load it again"));
+    await waitFor(() => expect(address()).toHaveValue(theirs.url));
+    expect(address()).toHaveFocus();
+    expect(screen.queryByRole("alert")).toBeNull();
+    api.setWebhookEndpoint.mockResolvedValue(endpoint({ revision: 4, url: theirs.url }));
+    await userEvent.click(button("Save"));
+    expect(api.setWebhookEndpoint).toHaveBeenLastCalledWith(null, "e1", {
+      url: theirs.url,
+      events: ["project.created"],
+      revision: 4,
+    });
+  });
+
+  it("takes an endpoint off the list when loading it again finds it deleted", async () => {
+    api.setWebhookEndpoint.mockRejectedValue(new ApiError(409, "CONFLICT", "Changed meanwhile.", "r"));
+    await renderPanel();
+    await userEvent.click(button(`Edit ${URL_A}`));
+    await userEvent.click(button("Save"));
+    await screen.findByRole("button", { name: "Load it again" });
+    api.listWebhookEndpoints.mockResolvedValue(listing([]));
+    await userEvent.click(button("Load it again"));
+    await waitFor(() => expect(screen.queryByRole("listitem")).toBeNull());
+    expect(announced()).toHaveTextContent(`${URL_A} was deleted`);
+    expect(screen.getByRole("heading", { name: "Webhooks" })).toHaveFocus();
   });
 
   it("runs one action at a time, saving included", async () => {
@@ -557,6 +613,68 @@ describe("deliveries", () => {
     expect(api.startWebhookTest).toHaveBeenCalledWith(null, "e1");
     await waitFor(() => expect(api.listWebhookDeliveries).toHaveBeenCalledTimes(2));
     expect(announced()).toHaveTextContent("Test event queued");
+  });
+
+  it.each([
+    ["their first page failed", [ApiError.network()]],
+    [
+      "where more of them begin was refused",
+      [undefined, new ApiError(400, "INVALID_REQUEST", "That cursor is not valid.", "r")],
+    ],
+  ])("leave the focus on something that can be seen when tried again after %s", async (_, answers) => {
+    for (const answer of answers) {
+      if (answer) api.listWebhookDeliveries.mockRejectedValueOnce(answer);
+      else api.listWebhookDeliveries.mockResolvedValueOnce(firstOfTwo);
+    }
+    await renderPanel();
+    await userEvent.click(button(`Deliveries ${URL_A}`));
+    if (answers.length > 1) await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    await userEvent.click(
+      within(await screen.findByRole("alert")).getByRole("button", { name: "Try again" }),
+    );
+    const heading = screen.getByRole("heading", { name: `Deliveries to ${URL_A}` });
+    expect(heading).toHaveFocus();
+    expect(heading).not.toHaveClass("visually-hidden");
+  });
+
+  it.each([
+    ["a test", `Send test ${URL_A}`],
+    ["a redelivery", /^Send again/],
+  ])("are followed by a new read of the endpoint after %s, which may end its wait", async (_, sending) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const waiting = listing([endpoint({ paused_until: new Date(Date.now() + 300_000).toISOString() })]);
+    // The first read after it finds the attempt still under way; the second, after its deadline, the wait ended.
+    api.listWebhookEndpoints.mockResolvedValueOnce(waiting).mockResolvedValueOnce(waiting);
+    api.listWebhookEndpoints.mockResolvedValue(listing([endpoint()]));
+    api.startWebhookTest.mockResolvedValue(delivery({ event: "endpoint.test", status: "pending" }));
+    api.startWebhookRedelivery.mockResolvedValue(delivery({ status: "pending", attempts: 0 }));
+    await renderPanel();
+    await user.click(button(`Deliveries ${URL_A}`));
+    await user.click(await screen.findByRole("button", { name: sending }));
+    const [card] = screen.getAllByRole("listitem");
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(api.listWebhookEndpoints).toHaveBeenCalledTimes(2);
+    expect(card).toHaveTextContent("did not answer in time");
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(api.listWebhookEndpoints).toHaveBeenCalledTimes(3);
+    expect(card).not.toHaveTextContent("did not answer in time");
+  });
+
+  it("do not let a read asked for earlier undo what was changed since", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let answer: (list: Schemas["WebhookEndpointList"]) => void = () => {};
+    api.listWebhookEndpoints.mockResolvedValueOnce(listing([endpoint()]));
+    api.listWebhookEndpoints.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    api.startWebhookTest.mockResolvedValue(delivery({ event: "endpoint.test", status: "pending" }));
+    api.setWebhookEndpoint.mockResolvedValue(endpoint({ enabled: false, disabled_reason: "owner" }));
+    await renderPanel();
+    await user.click(button(`Send test ${URL_A}`));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await user.click(button(`Turn off ${URL_A}`));
+    await act(async () => answer(listing([endpoint()])));
+    expect(button(`Turn on ${URL_A}`)).toBeInTheDocument();
   });
 
   it("show their failure to load with a way to try again", async () => {

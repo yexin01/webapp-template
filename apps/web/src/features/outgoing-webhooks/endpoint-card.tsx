@@ -16,6 +16,10 @@ import { endpointState } from "./words";
 
 type Endpoint = Schemas["WebhookEndpoint"];
 
+// When the endpoint is read again after something was sent by hand, which the server does once it has answered: a
+// prompt answer has ended a wait by the first read, and the longest attempt (10 s, HOOK-05) is over by the second.
+const READ_AGAIN_AFTER_MS = [2_000, 12_000];
+
 /**
  * One endpoint and everything its owner does with it. One action runs at a time, so that two clicks never race
  * on the same endpoint.
@@ -48,6 +52,8 @@ export function EndpointCard({
   const id = useId();
   // Null while the form is closed; otherwise the revision it was filled from, which saving gives back.
   const [editing, setEditing] = useState<number | null>(null);
+  // Counts the times the open form was filled anew.
+  const [filled, setFilled] = useState(0);
   const [showingDeliveries, setShowingDeliveries] = useState(false);
   const [sent, setSent] = useState(0);
   const [secret, setSecret] = useState<string | null>(null);
@@ -55,6 +61,8 @@ export function EndpointCard({
   const act = useAction((run: () => Promise<void>) => run());
   const focusAfterRender = useFocusAfterRender();
   const editButton = useRef<HTMLButtonElement>(null);
+  const formPanel = useRef<HTMLDivElement>(null);
+  const reads = useRef<ReturnType<typeof setTimeout>[]>([]);
   // How many times the page was left or hidden: an answer asked for before one of them is not shown after it.
   const left = useRef(0);
 
@@ -76,6 +84,26 @@ export function EndpointCard({
       hide();
     };
   }, []);
+
+  // A wait is spoken of while it lasts: its end is not an event the server sends.
+  const waitsUntil = endpoint.enabled ? endpoint.paused_until : null;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!waitsUntil) return;
+    const end = Date.parse(waitsUntil);
+    // A timer may fire a moment early: the time it was set for has passed all the same.
+    const timer = setTimeout(() => setNow(Math.max(Date.now(), end)), Math.max(0, end - Date.now()));
+    return () => clearTimeout(timer);
+  }, [waitsUntil]);
+  const waiting = waitsUntil !== null && Date.parse(waitsUntil) > now;
+
+  useEffect(() => () => reads.current.forEach(clearTimeout), []);
+
+  /** After a test or a redelivery: what it does to the endpoint shows once the server has sent it. */
+  function readAgainLater() {
+    reads.current.forEach(clearTimeout);
+    reads.current = READ_AGAIN_AFTER_MS.map((after) => setTimeout(() => void refresh(), after));
+  }
 
   /** Changed or deleted elsewhere: show what is there now. */
   async function catchUp(error: unknown) {
@@ -103,6 +131,7 @@ export function EndpointCard({
     run(async () => {
       await api.startWebhookTest(orgId, endpoint.id);
       setSent((count) => count + 1);
+      readAgainLater();
       announce(`Test event queued for ${endpoint.url}. Its result shows under Deliveries.`);
     });
 
@@ -143,9 +172,29 @@ export function EndpointCard({
         // Already gone, from another tab or member: what was asked for is done.
         if (!(error instanceof ApiError && error.code === "NOT_FOUND")) throw error;
       }
-      onRemove(endpoint.id);
-      announce(`Deleted ${endpoint.url}.`);
-      heading.current?.focus();
+      gone(`Deleted ${endpoint.url}.`);
+    });
+  };
+
+  /** Takes this card off the list, and keeps the focus on the page. */
+  function gone(said: string) {
+    onRemove(endpoint.id);
+    announce(said);
+    heading.current?.focus();
+  }
+
+  /** After a refused save: the endpoint as it is now, and a form filled with it in place of what was typed. */
+  const loadAgain = () => {
+    const origin = document.activeElement;
+    void run(async () => {
+      const { items } = await api.listWebhookEndpoints(orgId);
+      const current = items.find((item) => item.id === endpoint.id);
+      if (!current) return gone(`${endpoint.url} was deleted elsewhere.`);
+      onChange(current);
+      setEditing(current.revision);
+      setFilled((count) => count + 1);
+      announce(`Loaded ${current.url} again.`);
+      if (origin) focusAfterRender(() => formPanel.current?.querySelector("input"), origin);
     });
   };
 
@@ -203,10 +252,10 @@ export function EndpointCard({
         {endpoint.url}
       </h2>
       <p>{endpointState(endpoint)}</p>
-      {endpoint.enabled && endpoint.paused_until && (
+      {waiting && (
         <p className="muted">
           It did not answer in time, or takes long to answer: nothing more is sent to it until{" "}
-          {new Date(endpoint.paused_until).toLocaleTimeString()}. A test or a redelivery is sent at once.
+          {new Date(waitsUntil).toLocaleTimeString()}. A test or a redelivery is sent at once.
         </p>
       )}
       <p className="muted">
@@ -239,8 +288,9 @@ export function EndpointCard({
         </div>
       )}
       {editing !== null && (
-        <div className={styles.panel}>
+        <div ref={formPanel} className={styles.panel}>
           <EndpointForm
+            key={filled}
             offered={offered}
             initial={{ url: endpoint.url, events: endpoint.events }}
             label="Save"
@@ -248,12 +298,20 @@ export function EndpointCard({
             submit={save}
             onCancel={() => closeForm(document.activeElement)}
             disabled={act.pending}
+            onReload={loadAgain}
           />
         </div>
       )}
       {showingDeliveries && (
         // A test just sent starts a new list, which reads again.
-        <Deliveries key={sent} orgId={orgId} endpoint={endpoint} canSend={canSend} announce={announce} />
+        <Deliveries
+          key={sent}
+          orgId={orgId}
+          endpoint={endpoint}
+          canSend={canSend}
+          announce={announce}
+          onSent={readAgainLater}
+        />
       )}
     </li>
   );

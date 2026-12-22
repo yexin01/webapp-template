@@ -1067,6 +1067,16 @@ describe("webhooks panel", () => {
       },
     ],
     [
+      "a save refused after someone else's change",
+      async () => {
+        api.setWebhookEndpoint.mockRejectedValue(new ApiError(409, "CONFLICT", "Changed meanwhile.", "r"));
+        const container = await opened("Edit");
+        await user().click(screen.getByRole("button", { name: "Save" }));
+        await screen.findByRole("button", { name: "Load it again" });
+        return container;
+      },
+    ],
+    [
       "the secret shown",
       async () => {
         const container = await opened("Show secret");

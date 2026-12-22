@@ -24,11 +24,14 @@ export function Deliveries({
   endpoint,
   canSend,
   announce,
+  onSent,
 }: {
   orgId: string | null;
   endpoint: Schemas["WebhookEndpoint"];
   canSend: boolean;
   announce: (text: string) => void;
+  /** A delivery was asked for again, which the server now sends. */
+  onSent: () => void;
 }) {
   const api = useApi();
   const id = useId();
@@ -62,6 +65,7 @@ export function Deliveries({
     if (!result) return;
     if (!result.ok) return panel.fail(result.error);
     announce(`Sending it again to ${endpoint.url}.`);
+    onSent();
     // The row's button goes with the list that reads again: keep the focus on what stays.
     refresh.current?.focus();
     readAgain();
@@ -70,8 +74,9 @@ export function Deliveries({
   const { first, items } = list;
   return (
     <div className={styles.panel}>
-      <h3 ref={headingRef} id={`${id}-title`} tabIndex={-1} className="visually-hidden">
-        Deliveries to {endpoint.url}
+      {/* Seen, since Try again leaves the focus here. */}
+      <h3 ref={headingRef} id={`${id}-title`} tabIndex={-1} className={styles.deliveriesTitle}>
+        Deliveries <span className="visually-hidden">to {endpoint.url}</span>
       </h3>
       <button ref={refresh} type="button" className="button button-small" onClick={readAgain}>
         Refresh
