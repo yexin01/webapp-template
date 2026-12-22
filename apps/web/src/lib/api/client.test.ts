@@ -193,6 +193,74 @@ describe("api client", () => {
   });
   // pack:files:end
 
+  // pack:rag:start
+  it.each([
+    ["personal", null, "/api/v1/rag"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/rag"],
+  ])(
+    "reaches the %s knowledge base: list, read, add, delete, retry, search, ask",
+    async (_context, orgId, base) => {
+      const fetchMock = mockFetch(200, { items: [], next_cursor: null });
+      const api = createApiClient(async () => "t");
+      const text = { title: "Plan", text: "Ship on Friday." };
+      await api.listKnowledgeDocuments(orgId, "c u");
+      await api.getKnowledgeDocument(orgId, "d/1");
+      await api.createKnowledgeDocument(orgId, text, "key-12345678");
+      await api.deleteKnowledgeDocument(orgId, "d/1");
+      await api.retryKnowledgeDocument(orgId, "d/1");
+      await api.searchKnowledge(orgId, { query: "when do we ship", limit: 8 });
+      await api.askKnowledge(orgId, { question: "when do we ship" });
+      expect(requestedUrls).toEqual([
+        `${base}/documents?limit=20&cursor=c%20u`,
+        `${base}/documents/d%2F1`,
+        `${base}/documents`,
+        `${base}/documents/d%2F1`,
+        `${base}/documents/d%2F1/retry`,
+        `${base}/search`,
+        `${base}/answer`,
+      ]);
+      const sent = [0, 1, 2, 3, 4, 5, 6].map((index) => sentRequest(fetchMock, index));
+      expect(sent.map((request) => request.method)).toEqual([
+        "GET",
+        "GET",
+        "POST",
+        "DELETE",
+        "POST",
+        "POST",
+        "POST",
+      ]);
+      expect(sent[2]?.headers.get("Idempotency-Key")).toBe("key-12345678");
+      expect(await sent[2]?.text()).toBe(JSON.stringify(text));
+      // A question and the words of a search are in the body, never in an address.
+      expect(requestedUrls.join(" ")).not.toContain("ship");
+      expect(await sent[5]?.text()).toBe(JSON.stringify({ query: "when do we ship", limit: 8 }));
+      expect(await sent[6]?.text()).toBe(JSON.stringify({ question: "when do we ship" }));
+    },
+  );
+
+  it("gives a search and an answer of the knowledge base, which wait for a model, the longer deadline", async () => {
+    vi.stubGlobal("fetch", fetchAnswering(80, { passages: [] }));
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    await expect(api.searchKnowledge(null, { query: "q", limit: 8 })).resolves.toEqual({ passages: [] });
+    await expect(api.askKnowledge(null, { question: "q" })).resolves.toEqual({ passages: [] });
+    await expect(api.listKnowledgeDocuments(null)).rejects.toMatchObject({ code: "TIMEOUT" });
+  });
+  // pack:rag:end
+  // pack:scrape:start
+  // pack:rag:start
+  it.each([
+    ["personal", null, "/api/v1/rag/pages"],
+    ["organization", "org_1", "/api/v1/orgs/org_1/rag/pages"],
+  ])("adds a web page to the %s knowledge base, on the longer deadline", async (_context, orgId, address) => {
+    vi.stubGlobal("fetch", fetchAnswering(80, { already_added: false }));
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    await expect(api.addKnowledgePage(orgId, { url: "https://example.com/a" })).resolves.toEqual({
+      already_added: false,
+    });
+    expect(requestedUrls).toEqual([address]);
+  });
+  // pack:rag:end
+  // pack:scrape:end
   // pack:notifications:start
   it("asks for the notifications, marks them read, and changes a preference at their paths", async () => {
     const fetchMock = mockFetch(200, {});
@@ -1135,6 +1203,18 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"deleteFile">>().toEqualTypeOf<void>();
     // pack:files:end
     expectTypeOf<Result<"llmUsage">>().toEqualTypeOf<Schemas["LLMUsage"]>(); // pack:llm
+    // pack:rag:start
+    expectTypeOf<Result<"listKnowledgeDocuments">>().toEqualTypeOf<Schemas["DocumentPage"]>();
+    expectTypeOf<Result<"getKnowledgeDocument">>().toEqualTypeOf<Schemas["DocumentOut"]>();
+    expectTypeOf<Result<"createKnowledgeDocument">>().toEqualTypeOf<Schemas["CreatedDocument"]>();
+    expectTypeOf<Result<"deleteKnowledgeDocument">>().toEqualTypeOf<void>();
+    expectTypeOf<Result<"retryKnowledgeDocument">>().toEqualTypeOf<Schemas["DocumentOut"]>();
+    expectTypeOf<Result<"searchKnowledge">>().toEqualTypeOf<Schemas["SearchOut"]>();
+    expectTypeOf<Result<"askKnowledge">>().toEqualTypeOf<Schemas["AnswerOut"]>();
+    // pack:rag:end
+    // pack:scrape:start
+    expectTypeOf<Result<"addKnowledgePage">>().toEqualTypeOf<Schemas["CreatedDocument"]>(); // pack:rag
+    // pack:scrape:end
     // pack:assistant:start
     expectTypeOf<Result<"listConversations">>().toEqualTypeOf<Schemas["ConversationPage"]>();
     expectTypeOf<Result<"getConversation">>().toEqualTypeOf<Schemas["Conversation"]>();

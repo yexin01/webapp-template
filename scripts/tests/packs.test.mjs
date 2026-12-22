@@ -361,32 +361,6 @@ test("assistant's identifiers match its module, settings and tools, and never th
   }
 });
 
-test("rag's identifiers match its module, settings, tables, events and routes, and never the word knowledge in prose", () => {
-  const rag = PACKS.find((p) => p.name === "rag").identifiers;
-  for (const hit of [
-    "RAG_SEARCHES_PER_USER_PER_MINUTE=20",
-    "rag_max_documents_per_owner: int = 1000",
-    "*rag_reservations(s),",
-    "from app.modules.rag.module import RagModule, build_rag",
-    "from tests.rag_helpers import drain",
-    "service: KnowledgeService",
-    "SELECT * FROM app.rag_chunks",
-    "authorize(ctx, KNOWLEDGE_READ)",
-    '"knowledge:add"',
-    '"rag.passages_stored": "the ingestion handlers"',
-    'client.post("/api/v1/rag/search")',
-    "`/api/v1/orgs/{org_id}/rag/documents`",
-    "/api/v1/jobs/reindex-knowledge",
-    'assert name == "search_knowledge"',
-    "cited answers (RAG-06)",
-  ]) {
-    assert.match(hit, rag, hit);
-  }
-  for (const miss of ["a knowledge base", "to the best of our knowledge", "drag_over", "storage_key", "def brag()", "the RAGged edge", "rags"]) {
-    assert.doesNotMatch(miss, rag, miss);
-  }
-});
-
 test("files' identifiers match its module, settings, tables, events and routes, and never another use of the word", () => {
   const files = PACKS.find((p) => p.name === "files").identifiers;
   for (const hit of [
@@ -425,6 +399,36 @@ test("files' identifiers match its module, settings, tables, events and routes, 
     "FileSystemLoader",
   ]) {
     assert.doesNotMatch(miss, files, miss);
+  }
+});
+
+test("rag's identifiers match its module, settings, tables, events and routes, and never the word knowledge in prose", () => {
+  const rag = PACKS.find((p) => p.name === "rag").identifiers;
+  for (const hit of [
+    "RAG_SEARCHES_PER_USER_PER_MINUTE=20",
+    "rag_max_documents_per_owner: int = 1000",
+    "*rag_reservations(s),",
+    "from app.modules.rag.module import RagModule, build_rag",
+    "from tests.rag_helpers import drain",
+    "service: KnowledgeService",
+    "SELECT * FROM app.rag_chunks",
+    "authorize(ctx, KNOWLEDGE_READ)",
+    '"knowledge:add"',
+    '"rag.passages_stored": "the ingestion handlers"',
+    'client.post("/api/v1/rag/search")',
+    "`/api/v1/orgs/{org_id}/rag/documents`",
+    "/api/v1/jobs/reindex-knowledge",
+    'assert name == "search_knowledge"',
+    "cited answers (RAG-06)",
+    'href: "/knowledge", label: "Knowledge base"',
+    "api.searchKnowledge(orgId, { query })",
+    "await api.listKnowledgeDocuments(orgId)",
+    'import { KnowledgePanel } from "@/features/knowledge";',
+  ]) {
+    assert.match(hit, rag, hit);
+  }
+  for (const miss of ["a knowledge base", "to the best of our knowledge", "drag_over", "storage_key", "def brag()", "the RAGged edge", "rags"]) {
+    assert.doesNotMatch(miss, rag, miss);
   }
 });
 

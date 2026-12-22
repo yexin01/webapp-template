@@ -1790,6 +1790,8 @@ export interface components {
         };
         /** DocumentPage */
         DocumentPage: {
+            /** Answers */
+            answers: boolean;
             /** Available */
             available: boolean;
             can: components["schemas"]["KnowledgeCapabilities"];
