@@ -314,7 +314,7 @@ describe("adding a text", () => {
       expect.any(String),
     );
     expect(await screen.findByRole("heading", { level: 3, name: "Fresh" })).toBeInTheDocument();
-    expect(screen.getByText("Added “Fresh”. It is being processed.")).toBeInTheDocument();
+    expect(screen.getByText("Added “Fresh”. Its progress is shown under Documents.")).toBeInTheDocument();
     expect(screen.getByLabelText("Title")).toHaveValue("");
     expect(screen.getByLabelText("Text")).toHaveValue("");
   });

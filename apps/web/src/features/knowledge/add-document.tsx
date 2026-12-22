@@ -60,7 +60,7 @@ export function AddDocument({
       setSaid(
         created.already_added
           ? `“${title}” is already in the knowledge base.`
-          : `Added “${title}”. It is being processed.`,
+          : `Added “${title}”. Its progress is shown under Documents.`,
       );
     },
   };
