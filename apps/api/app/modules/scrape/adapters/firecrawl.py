@@ -14,6 +14,11 @@ is then refused by its content type: an empty list would answer the whole file a
 "contentType", "url"}}}``. A failure carries a ``code``, also under status 200; ``401`` is a bad key, ``402`` an account
 without credit, ``429`` and ``503`` have a ``Retry-After`` where Firecrawl can give one.
 
+Whose failure it was is told by the class of the error: ``ProviderUnavailableError`` where Firecrawl cannot answer just
+now, and another error where the page is the matter. Our time running out while Firecrawl works on a page counts as the
+page's: a page can take longer than one read has every time, and whoever stops their work when the provider is down
+would stop at that page each time they came to it. A Firecrawl that hangs is then told as pages that are too slow.
+
 The address is checked as ``PublicHttp`` checks it, and against the site's ``robots.txt``, before it is handed over
 (SCR-01, SCR-03). Firecrawl follows redirects on its own network, so the address the page ended up at is checked the
 same way before anything of it is answered. A scrape is billed, so only a request Firecrawl provably did not accept is
@@ -44,7 +49,14 @@ from app.kernel.web_address import web_address
 from app.modules.scrape.adapters.direct import is_page, is_text_type, require_success
 from app.modules.scrape.adapters.markdown import fenced_text, language_tag, read_html
 from app.modules.scrape.adapters.robots import Robots
-from app.modules.scrape.domain import MAX_LINKS, Link, NoPageError, PageContent, SiteFailedError
+from app.modules.scrape.domain import (
+    MAX_LINKS,
+    Link,
+    NoPageError,
+    PageContent,
+    ProviderUnavailableError,
+    SiteFailedError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -106,11 +118,11 @@ class FirecrawlReader:
         """The account's credits, or ``None`` if Firecrawl does not say (``GET /v2/team/credit-usage``)."""
         try:
             status, _retry_after, body = self._call("GET", "/v2/team/credit-usage", time.monotonic() + self._timeout)
-        except _TooLargeError:
-            raise DependencyUnavailableError(_UNAVAILABLE) from None
+        except (_TooLargeError, DependencyUnavailableError):
+            raise ProviderUnavailableError(_UNAVAILABLE) from None
         except httpx.HTTPError as error:
             logger.warning("firecrawl_request_failed", extra={"error_type": type(error).__name__})
-            raise DependencyUnavailableError(_UNAVAILABLE) from None
+            raise ProviderUnavailableError(_UNAVAILABLE) from None
         if status != 200:
             logger.warning("firecrawl_request_failed", extra={"http_status": status})
             raise _refusal(status, body)
@@ -136,7 +148,7 @@ class FirecrawlReader:
             final_url = self._require_readable(ended_at, deadline)
         html = data.get("html")
         if not isinstance(html, str):
-            raise DependencyUnavailableError(_UNAVAILABLE)
+            raise ProviderUnavailableError(_UNAVAILABLE)
         if is_page(content_type, html):
             written = read_html(html, final_url, asked=url, deadline=deadline)
             markdown, cut = written.markdown, written.truncated
@@ -179,7 +191,10 @@ class FirecrawlReader:
                 delay = self._backoff(attempt)  # nothing was sent
             except httpx.HTTPError as error:
                 logger.warning("firecrawl_request_failed", extra={"error_type": type(error).__name__})
-                raise DependencyUnavailableError(_UNAVAILABLE) from None  # it may have been accepted
+                # It may have been accepted, so it is not sent again. A read that timed out is our time running out
+                # while Firecrawl worked on the page.
+                kind = DependencyUnavailableError if isinstance(error, httpx.ReadTimeout) else ProviderUnavailableError
+                raise kind(_UNAVAILABLE) from None
             else:
                 if status == 200:
                     return _data(body), len(body)
@@ -190,7 +205,7 @@ class FirecrawlReader:
             if attempt == _MAX_RETRIES or time.monotonic() + delay >= deadline:
                 break
             self._sleep(delay)
-        raise DependencyUnavailableError(_UNAVAILABLE)
+        raise ProviderUnavailableError(_UNAVAILABLE)
 
     def _post(self, url: str, deadline: float) -> tuple[int, str, bytes]:
         request = {
@@ -210,11 +225,11 @@ class FirecrawlReader:
         An encoded body is refused: none was asked for, and a small one can unpack without end (SCR-02).
         """
         left = deadline - time.monotonic()
-        if left <= 0:
+        if left <= 0:  # the checks of the page's address took all of our time
             raise DependencyUnavailableError(_UNAVAILABLE)
         with self._client.stream(method, path, timeout=left, **request) as response:
             if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
-                raise DependencyUnavailableError(_UNAVAILABLE)
+                raise ProviderUnavailableError(_UNAVAILABLE)
             body = bytearray()
             for piece in response.iter_raw():
                 body += piece
@@ -250,7 +265,7 @@ def _data(body: bytes) -> dict[str, Any]:
     answer = _json(body)
     data = answer.get("data")
     if answer.get("success") is not True or not isinstance(data, dict):
-        raise _page_failure(200, _string(answer.get("code"))) or DependencyUnavailableError(_UNAVAILABLE)
+        raise _page_failure(200, _string(answer.get("code"))) or ProviderUnavailableError(_UNAVAILABLE)
     return data
 
 
@@ -269,6 +284,8 @@ def _page_failure(status: int, code: str) -> Exception | None:
         return NoPageError("The site has no page at this address.", None)
     if code in _SITE_FAILURES:
         return SiteFailedError("The site could not give the page just now. Try again later.", None)
+    if code == "SCRAPE_TIMEOUT":  # our time for the page, which the request gave Firecrawl, ran out
+        return DependencyUnavailableError(_UNAVAILABLE)
     return None
 
 
@@ -290,7 +307,7 @@ def _refusal(status: int, body: bytes) -> Exception:
         return ProviderRejectedError("Firecrawl refused the key for this: check SCRAPE_API_KEY and what it may do.")
     if status == 400:
         return InvalidRequestError("Firecrawl did not accept this address.")
-    return DependencyUnavailableError(_UNAVAILABLE)
+    return ProviderUnavailableError(_UNAVAILABLE)
 
 
 def _first(value: object) -> str:

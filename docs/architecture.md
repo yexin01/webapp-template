@@ -498,7 +498,7 @@ How a configuration is validated (ENV-09):
 
 ## Adding a feature
 
-1. Generate a module: `pnpm new:module invoices` (pass `--entity` when the singular is irregular). This creates:
+1. Generate a module: `pnpm new:module invoices` (pass `--entity` when the singular is irregular; a name has at most 30 characters and an entity 41, and one too long for what is made of it is refused). This creates:
    - the API module;
    - a migration with forced RLS;
    - integration tests for tenancy, authorization, audit, events, and RLS;
