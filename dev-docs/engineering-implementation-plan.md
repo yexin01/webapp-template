@@ -1451,7 +1451,7 @@ These are initial engineering defaults, held in configuration. They are **not** 
 | Outbound HTTP timeout | Stripe 10 s; Clerk 5 s for Backend API reads and 3 s for key-set fetches (constants of the Clerk adapter, not configuration) |
 | Database connect / statement timeout | 5 s / 10 s |
 | Database round trip (client-side deadline) | Statement timeout + connect timeout (15 s) |
-| LLM call timeout | The connectivity check 30 s; a generation or an embedding 120 s with its retries (`LLM_ANSWER_TIMEOUT_SECONDS`) |
+| LLM call timeout | The connectivity check 30 s; a generation or an embedding 120 s with its retries (`LLM_ANSWER_TIMEOUT_SECONDS`), of which the embedding of a question takes 40 s at most |
 | Language model use | 8,192 output tokens and 400,000 characters of input per call; 60 calls per user per minute; 500,000 tokens per user per day and 5,000,000 for everyone |
 | Web searches | 10 s; 10 per user per minute, 200 per user per day and 1,000 a day for everyone |
 | Web pages read | 15 s, 2 MB decompressed, 5 redirects; 20 per user per minute, 1,000 per user per day and 5,000 a day for everyone |

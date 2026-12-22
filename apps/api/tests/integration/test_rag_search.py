@@ -367,7 +367,9 @@ def test_a_text_that_says_the_words_outranks_a_title_that_does(harness: Harness)
     """A file's name is indexed twice. Were a title's words worth a text's, many files of one kind would push the
     passage that answers out of the list."""
     added(add_text(harness, "user_alice", "Services agreement Contoso.pdf", "Payment is due monthly."))
-    added(add_text(harness, "user_alice", "Purchasing rules", "Every services agreement is signed by two people."))
+    added(
+        add_text(harness, "user_alice", "Purchasing rules", "Services that we buy from others need a signed agreement.")
+    )
     alices = harness.context("user_alice")
     vector = [1.0, *([0.0] * (EMBEDDING_DIMENSIONS - 1))]
 
