@@ -17,6 +17,10 @@ from uuid import UUID
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import DomainError
 from app.kernel.events import DomainEvent
+from app.kernel.notices import NoticeKind
+
+# What billing tells a user in the app (NTF-02), and the name under which they can turn it off.
+PLAN_CHANGED_NOTICE = NoticeKind("billing.plan_changed", "Changes of your plan")
 
 
 class Plan(StrEnum):

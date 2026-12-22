@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import Literal
 from uuid import uuid4
 
@@ -17,6 +19,7 @@ from app.modules.llm.adapters import MockChatModel, MockEmbeddingModel
 from app.modules.llm.api import (
     Caller,
     ChatRequest,
+    ChatResult,
     Completed,
     EmbeddingService,
     LanguageModelService,
@@ -29,11 +32,12 @@ from app.modules.llm.api import (
     ToolSpec,
     Usage,
 )
-from tests.llm_fakes import ScriptedChatModel, says
+from app.modules.llm.service import generation
+from tests.llm_fakes import ScriptedChatModel, call, calls, says
 
 CALLER = Caller(uuid4(), None, "test")
 SEARCH = ToolSpec(
-    "web_search",
+    "search_web",
     "Search the web.",
     {"type": "object", "properties": {"query": {"type": "string", "maxLength": 40}}, "required": ["query"]},
 )
@@ -98,14 +102,72 @@ class TestTheService:
         assert "- population: Field required" in repair
         assert "SECRET" not in repair
 
+    def test_a_refusal_is_not_asked_for_again(self) -> None:
+        """LLM-12: a repair would be refused again, and billed again."""
+        model = ScriptedChatModel(says("I cannot help with that.", StopReason.REFUSAL))
+        with pytest.raises(DependencyUnavailableError):
+            LanguageModelService(model).generate_object(CALLER, asking("a city"), City)
+        assert len(model.requests) == 1
+
+    @pytest.mark.parametrize(
+        "first",
+        [says(""), calls(call("list_projects"), text="Looking.")],
+        ids=["an empty answer", "a tool call"],
+    )
+    def test_the_repair_does_not_show_back_what_a_provider_would_refuse(self, first: ChatResult) -> None:
+        good = City(name="Lutetia", country="FR", population=1, twin=None, tags=["a", "b"]).model_dump_json()
+        model = ScriptedChatModel(first, says(good))
+        LanguageModelService(model).generate_object(CALLER, asking("a city"), City)
+        repaired = model.requests[1].messages
+        assert [message.role for message in repaired] == [Role.USER, Role.USER]
+
     def test_a_second_answer_that_does_not_fit_is_an_error(self) -> None:
         model = ScriptedChatModel(says("not json"), says("{}"))
         with pytest.raises(DependencyUnavailableError, match="usable answer"):
             LanguageModelService(model).generate_object(CALLER, asking("a city"), City)
         assert len(model.requests) == 2
 
+    @pytest.mark.parametrize(("took", "given", "left"), [(3.0, 10.0, [10.0, 7.0]), (3.0, None, [None, None])])
+    def test_the_second_question_has_the_time_that_is_left(
+        self, monkeypatch: pytest.MonkeyPatch, took: float, given: float | None, left: list[float | None]
+    ) -> None:
+        """LLM-12: ``timeout_seconds`` is the limit of the whole call, the repair included."""
+        now = [100.0]
+        monkeypatch.setattr(generation, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+        def slow(_request: ChatRequest) -> ChatResult:
+            now[0] += took
+            return says("not json")
+
+        good = City(name="Lutetia", country="FR", population=1, twin=None, tags=["a", "b"]).model_dump_json()
+        model = ScriptedChatModel(slow, says(good))
+        request = replace(asking("a city"), timeout_seconds=given)
+        LanguageModelService(model).generate_object(CALLER, request, City)
+        assert [asked.timeout_seconds for asked in model.requests] == left
+
+    def test_no_second_question_is_asked_once_the_time_is_up(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        now = [100.0]
+        monkeypatch.setattr(generation, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+        def slow(_request: ChatRequest) -> ChatResult:
+            now[0] += 10.0
+            return says("not json")
+
+        model = ScriptedChatModel(slow)
+        with pytest.raises(DependencyUnavailableError):
+            LanguageModelService(model).generate_object(CALLER, replace(asking("x"), timeout_seconds=10.0), City)
+        assert len(model.requests) == 1
+
 
 class TestTheMockModel:
+    @pytest.mark.parametrize("stream", [False, True], ids=["whole", "stream"])
+    def test_it_is_not_asked_with_no_time_left(self, stream: bool) -> None:
+        model = MockChatModel()
+        with pytest.raises(DependencyUnavailableError):
+            model.stream(replace(asking("x"), timeout_seconds=0)) if stream else model.complete(
+                replace(asking("x"), timeout_seconds=0)
+            )
+
     def test_it_answers_the_same_request_the_same_way_and_says_it_is_a_mock(self) -> None:
         first, second = MockChatModel().complete(asking("hello there")), MockChatModel().complete(asking("hello there"))
         assert first == second
@@ -124,7 +186,7 @@ class TestTheMockModel:
     @pytest.mark.parametrize(
         ("asked", "name", "arguments"),
         [
-            ("Search the web for otters", "web_search", {"query": "Search the web for otters"}),
+            ("Search the web for otters", "search_web", {"query": "Search the web for otters"}),
             ("Read the page https://example.com/a?b=1.", "read_web_page", {"url": "https://example.com/a?b=1"}),
             ("Which project is newest?", "list_projects", {}),
         ],
@@ -143,13 +205,13 @@ class TestTheMockModel:
         none = MockChatModel().complete(asking("search the web", SEARCH, choice=ToolChoice.NONE))
         required = MockChatModel().complete(asking("hello", SEARCH, choice=ToolChoice.REQUIRED))
         assert none.tool_calls == ()
-        assert [called.name for called in required.tool_calls] == ["web_search"]
+        assert [called.name for called in required.tool_calls] == ["search_web"]
 
     @pytest.mark.parametrize(("is_error", "word"), [(False, "returned"), (True, "failed")])
     def test_it_reports_what_a_tool_answered(self, is_error: bool, word: str) -> None:
-        answered = Message(Role.USER, (ToolResult("1", "web_search", "three otters", is_error),))
+        answered = Message(Role.USER, (ToolResult("1", "search_web", "three otters", is_error),))
         result = MockChatModel().complete(ChatRequest((Message.user("search"), answered), tools=(SEARCH,)))
-        assert result.text == f"The tool web_search {word}: three otters"
+        assert result.text == f"The tool search_web {word}: three otters"
 
     def test_it_fills_in_an_output_schema(self) -> None:
         city = LanguageModelService(MockChatModel()).generate_object(CALLER, asking("a city"), City)

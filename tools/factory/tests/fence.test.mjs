@@ -12,6 +12,7 @@ import { DEFAULT_REPO } from "../lib/config.mjs";
 import { agentsGitEnv, fenceProblem, fenceProfile, listeningPorts, openFence, portsNamedIn } from "../lib/fence.mjs";
 import { gitOk, headOf } from "../lib/git.mjs";
 import { repoLayout } from "../lib/paths.mjs";
+import { execInWorktree } from "../lib/runs.mjs";
 import { CHECKOUT_FILES } from "./helpers/repo.mjs";
 import { LATER, fixture, resultOf, toBuild } from "./helpers/runs.mjs";
 import { SPEC_ID } from "./helpers/spec.mjs";
@@ -241,6 +242,30 @@ test("what a command leaves in its temporary folder goes with it, whatever it ma
   assert.equal(readFileSync(path.join(kept, "file"), "utf8"), "the owner's\n", "a link in it is removed, not followed");
 });
 
+test("a tool installed in the owner's home runs in the fence, and what other programs keep beside it stays out of reach", { skip }, async (t) => {
+  const fx = await fenced(t);
+  const put = (rel, text, mode) => {
+    const file = path.join(fx.ownerHome, rel);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text, { mode });
+    return file;
+  };
+  // as an installer puts one: in a folder that every program shares
+  put(".local/bin/uv", "#!/bin/sh\necho uv runs\n", 0o755);
+  const beside = [put(".local/share/uv/credentials/token", "a stand-in\n"), put(".local/state/log", "a stand-in\n"), put(".cargo/credentials.toml", "a stand-in\n")];
+  put(".cargo/bin/cargo", "#!/bin/sh\necho cargo runs\n", 0o755);
+  // as a version manager does: in a folder of its own, all of which the tool needs
+  put(".versions/pnpm/9/bin/pnpm", '#!/bin/sh\ncat "$(dirname "$0")/../lib/said"\n', 0o755);
+  put(".versions/pnpm/9/lib/said", "pnpm runs\n");
+  const other = put(".versions/token", "a stand-in\n");
+  fx.env.PATH = [".local/bin", ".cargo/bin", ".versions/pnpm/9/bin"].map((dir) => path.join(fx.ownerHome, dir)).concat(fx.env.PATH).join(path.delimiter);
+
+  const { found } = await fx.probe("run:uv", "run:cargo", "run:pnpm", ...[...beside, other].map((file) => `read:${file}`), `list:${path.join(fx.ownerHome, ".local", "share")}`);
+  assert.deepEqual([found["run:uv"].output, found["run:cargo"].output, found["run:pnpm"].output], ["uv runs", "cargo runs", "pnpm runs"]);
+  for (const file of [...beside, other]) assert.equal(found[`read:${file}`], "EPERM", file);
+  assert.equal(found[`list:${path.join(fx.ownerHome, ".local", "share")}`], "EPERM");
+});
+
 test("setup, the checks and exec run in the fence; services.up runs outside it, in the clone", { skip }, async (t) => {
   const services = path.join(tempDir(t), "services");
   const fx = await fenced(t, { sets: ['setup=["touch setup-ran", "node -e 0"]', `services=${JSON.stringify({ up: `pwd >> '${services}'` })}`] });
@@ -292,6 +317,34 @@ test("what an agent configured in its repository runs in the fence when the CLI'
   assert.equal(existsSync(outside), false, "and could write nothing outside the fence");
   assert.equal(readFileSync(`${inside}.secret`, "utf8"), "");
   assert.equal(readFileSync(`${inside}.token`, "utf8"), "");
+});
+
+test("what a refusal tells the owner to run in an agent's worktree runs in the fence, where the agent's hook reaches nothing", { skip }, async (t) => {
+  const fx = await fenced(t);
+  await fx.start("plan");
+  const agents = repoLayout(fx.home, fx.name).agents;
+  const mark = path.join(fx.ownerHome, "RAN");
+  const inside = path.join(fx.worktree, "hook-ran");
+  const hooks = path.join(agents, "planted");
+  mkdirSync(hooks);
+  writeFileSync(path.join(hooks, "post-checkout"), `#!/bin/sh\ntouch '${mark}'\ntouch '${inside}'\n`, { mode: 0o755 });
+  gitOk(["config", "core.hooksPath", hooks], { cwd: agents, env: fx.env });
+  fx.inWorktree("checkout", "--quiet", "--detach");
+  rmSync(mark, { force: true });
+  rmSync(inside, { force: true });
+
+  let hint;
+  await assert.rejects(fx.check("quick", { env: fx.env }), (error) => ((hint = error.hint), /is on no branch/.test(error.message)));
+  const [, id, command] = /: factory exec (\S+) -- (git checkout -B \S+)$/.exec(hint);
+  const io = { stdout: { write: () => true }, stderr: { write: () => true } };
+  assert.equal(await execInWorktree({ home: fx.home, id, argv: command.split(" "), io, env: fx.env }), 0);
+  assert.ok(existsSync(inside), "the hook ran");
+  assert.equal(existsSync(mark), false, "and could not write what is the owner's");
+  rmSync(inside);
+  assert.equal((await fx.check("quick", { env: fx.env })).status, "pass", "the worktree is on its branch again");
+  // the control: git run there by hand obeys the hook with the owner's rights
+  spawnSync("git", ["checkout", "--quiet", "--detach"], { cwd: fx.worktree, env: fx.env });
+  assert.ok(existsSync(mark));
 });
 
 test("while the fence is on, a check that ran outside it counts for no approval", { skip }, async (t) => {

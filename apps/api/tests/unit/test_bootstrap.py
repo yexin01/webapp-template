@@ -35,6 +35,7 @@ def test_known_overrides_build_a_container() -> None:
         built_from_the_modules = [
             container.diagnostics,
             container.mcp,  # pack:mcp
+            container.assistant,  # pack:assistant
         ]
         assert len(container.contributions()) == len(container.module_contributions()) + len(built_from_the_modules)
     finally:

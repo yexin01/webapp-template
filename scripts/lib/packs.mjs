@@ -222,8 +222,16 @@ export const PACKS = [
     owns: [
       "apps/api/app/modules/llm/",
       "apps/api/tests/llm_fakes.py",
+      "apps/api/tests/llm_stubs.py",
+      "apps/api/tests/unit/test_chat_model_contract.py",
       "apps/api/tests/unit/test_language_model.py",
       "apps/api/tests/unit/test_llm_adapters.py",
+      "apps/api/tests/unit/test_llm_anthropic.py",
+      "apps/api/tests/unit/test_llm_gemini.py",
+      "apps/api/tests/unit/test_llm_http.py",
+      "apps/api/tests/unit/test_llm_mistral.py",
+      "apps/api/tests/unit/test_llm_openai.py",
+      "apps/api/tests/unit/test_llm_openai_compatible.py",
       "apps/api/tests/unit/test_llm_service.py",
       "apps/api/tests/unit/test_llm_settings.py",
       "apps/api/tests/integration/test_llm_access.py",
@@ -307,24 +315,76 @@ export const PACKS = [
       /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_tools\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
   }),
   pack({
+    name: "websearch",
+    aliases: ["search", "web-search"],
+    job: "Search the web",
+    provider: "Tavily, Brave or Exa",
+    keys: "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
+    owns: [
+      "apps/api/app/modules/websearch/",
+      "apps/api/tests/*/test_websearch_*.py",
+      "apps/web/src/features/websearch/",
+      "apps/web/src/app/web-search/",
+      "docs/features/websearch.md",
+    ],
+    // Every case runs with WEBSEARCH_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["WEBSEARCH_MODE"] }],
+    // The pack's own names, in any spelling, and its providers by name. Never "search" or "search the web" alone, which
+    // other features and the specification's prose use.
+    // "exa" but not the first half of a broken "exa mple", which tests of addresses write.
+    identifiers: /web[ _-]?search|tavily|\bbrave(?:search)?\b|\bexa(?:search)?\b(?![\s\\]t?mple)|\bMockSearch\b/i,
+  }),
+  pack({
     name: "assistant",
     aliases: ["ai-agent", "chat"],
     job: "An AI agent in a chat, with tools",
     provider: "The llm pack's model",
     keys: "None of its own (the llm pack's)",
     requires: ["llm"],
-    // The tools the modules offer to its model: their contract in the kernel, each module's tools.py, and their tests.
+    // The tools the modules offer to its model (their contract in the kernel, each module's tools.py and their tests,
+    // the generator's templates for them), and the module that talks to the model and runs them, with its tables.
     owns: [
       "apps/api/app/kernel/model_tools.py",
       "apps/api/app/modules/*/tools.py",
       "apps/api/tests/unit/test_model_tools.py",
       "apps/api/tests/*/test_*_model_tools.py",
+      "apps/api/tests/model_tool_rules.py",
+      "apps/api/app/modules/assistant/",
+      "apps/api/tests/*/test_assistant_*.py",
+      "supabase/migrations/20261222000300_assistant.sql",
+      "scripts/templates/module/api/tools.py.tmpl",
+      "scripts/templates/module/test_model_tools.py.tmpl",
     ],
     // `assistant` in any name (`ASSISTANT_MAX_STEPS`, `modules/assistant`, `/assistant`) and in prose, and the tools of
     // its model. Never the role a language model's own turn has, which the llm pack names: `Role.ASSISTANT`,
     // `Message.assistant(…)`, the quoted word alone, "an assistant message".
     identifiers:
       /(?<!\b(?:Role|Message)\.|\bdef (?=assistant\()|\ban (?=assistant message)|["'`](?=assistant["'`]))assistant(?! = "assistant")|model[ _-]?tools?\b/i,
+  }),
+  pack({
+    name: "notifications",
+    aliases: ["inbox"],
+    job: "Notifications inside the app: a bell, a list, preferences",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module (its table, routes, job and the adapter of the kernel's Notifier port), its migration and tests, the
+    // web feature with the bell, its page, and its guide. The port itself (app/kernel/notices.py), the adapter that
+    // tells nobody and the notices the modules send stay in every app.
+    owns: [
+      "apps/api/app/modules/notifications/",
+      "apps/api/tests/integration/test_notifications.py",
+      "apps/api/tests/integration/test_notifications_rls.py",
+      "supabase/migrations/20261222000500_notifications.sql",
+      "apps/web/src/features/notifications/",
+      "apps/web/src/app/notifications/",
+      "docs/features/notifications.md",
+    ],
+    edits: [{ file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/prune-notifications" } }],
+    // The module, the feature and its guide, the page's and the API's paths, the tables, the job, the names the web app
+    // calls and reads, and the pack by name. Never the port that every app keeps (`Notifier`, `Notice`, `notify`,
+    // `notice_kinds`), nor the word alone: MCP, Stripe and browsers have notifications of their own.
+    identifiers:
+      /modules[./]notifications\b|features\/notifications\b|(?<![\w.-])\/notifications\b|\bapp\.notification(?:s|_preferences)\b|\btest_notifications|\bprune[-_]notifications\b|\bbuild_notifications\b|\bNotifications(?:Module|Panel)\b|\bNotification(?:Bell|Page|Service|Preferences?|Repository)\b|\b(?:list|unread)Notifications\b|\bmark(?:All)?Notifications?Read\b|\b(?:set)?[nN]otificationPreferences?\b|\bno-notifications\b|`notifications`/i,
   }),
   pack({
     name: TEMPLATE,

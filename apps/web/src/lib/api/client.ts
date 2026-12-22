@@ -258,6 +258,15 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
       ),
     // pack:stripe:end
     llmCheck: () => send(client.POST("/api/v1/llm/check", viaProvider)), // pack:llm
+    // pack:websearch:start
+    /** One search of the web. The query goes to the search provider. */
+    webSearch: (orgId: string | null, body: Schemas["WebSearchRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/websearch", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/websearch", { body, ...viaProvider }),
+      ),
+    // pack:websearch:end
     /** Whether the signed-in user may use the operator tools. An answer for every user, never a 404. */
     diagnosticsAccess: (readOptions?: ReadOptions) =>
       send(client.GET("/api/v1/diagnostics/access", readInit(readOptions))),
@@ -359,6 +368,39 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           : client.DELETE("/api/v1/files/{file_id}", { params: { path: { file_id: id } } }),
       ),
     // pack:files:end
+    // pack:notifications:start
+    /** The signed-in user's notifications, newest first, with how many are unread. */
+    listNotifications: (cursor?: string | null, readOptions?: ReadOptions) =>
+      send(
+        client.GET("/api/v1/notifications", {
+          params: { query: { limit: 20, cursor: cursor || undefined } },
+          ...readInit(readOptions),
+        }),
+      ),
+    /** How many are unread, for the bell: the list with its newest item only. */
+    unreadNotifications: (readOptions?: ReadOptions) =>
+      send(
+        client.GET("/api/v1/notifications", { params: { query: { limit: 1 } }, ...readInit(readOptions) }),
+      ),
+    markNotificationRead: (id: string) =>
+      send(
+        client.POST("/api/v1/notifications/{notification_id}/read", {
+          params: { path: { notification_id: id } },
+        }),
+      ),
+    /** Marks `upTo`, the newest notification on screen, and every older one as read. */
+    markAllNotificationsRead: (upTo: string) =>
+      send(client.POST("/api/v1/notifications/read-all", { body: { up_to: upTo } })),
+    notificationPreferences: (readOptions?: ReadOptions) =>
+      send(client.GET("/api/v1/notifications/preferences", readInit(readOptions))),
+    setNotificationPreference: (kind: string, enabled: boolean) =>
+      send(
+        client.PUT("/api/v1/notifications/preferences/{kind}", {
+          params: { path: { kind } },
+          body: { enabled },
+        }),
+      ),
+    // pack:notifications:end
     // new:module:client (pnpm new:module adds methods above this line)
   };
 }

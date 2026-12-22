@@ -11,6 +11,8 @@ export const PACKS: readonly string[] = [
   "resend", // pack:resend
   "llm", // pack:llm
   "files", // pack:files
+  "websearch", // pack:websearch
   "mcp", // pack:mcp
   "assistant", // pack:assistant
+  "notifications", // pack:notifications
 ];

@@ -24,6 +24,9 @@ SURFACE = Counter(
     organization_routes=3,  # the routes that call for an organization context
     personal_routes=5,  # the routes that call for a personal context
 )
+# pack:notifications:start
+SURFACE += Counter(operations=5, secured=5, declares_401=5, pairs=33, declares_422=4, served=5)
+# pack:notifications:end
 # pack:stripe:start
 SURFACE += Counter(
     operations=9,
@@ -50,6 +53,32 @@ SURFACE += Counter(
     personal_routes=7,
 )
 # pack:files:end
+# pack:websearch:start
+SURFACE += Counter(
+    operations=2,
+    secured=2,
+    declares_401=2,
+    pairs=15,
+    declares_422=2,
+    permissions=1,
+    served=2,
+    organization_routes=1,
+    personal_routes=1,
+)
+# pack:websearch:end
 # pack:llm:start
 SURFACE += Counter(operations=1, secured=1, declares_401=1, pairs=6, permissions=1, served=1, personal_routes=1)
 # pack:llm:end
+# pack:assistant:start
+SURFACE += Counter(
+    operations=12,
+    secured=12,
+    declares_401=12,
+    pairs=88,
+    declares_422=12,
+    permissions=1,
+    served=12,
+    organization_routes=6,
+    personal_routes=6,
+)
+# pack:assistant:end

@@ -1,0 +1,307 @@
+"""Which addresses a tool may open in a conversation (AST-05, T-29): the ones the user wrote, or that an earlier
+result of the conversation contained.
+
+A model that a page has talked into it could put what it read into an address and so send it out. So the model only
+chooses among addresses that somebody else showed it. What a tool returns never repeats its arguments, which is the
+rule every tool keeps (``app.kernel.model_tools``) and the first line of defence. This is the second one: a result
+teaches an address only when the model could not have put it there.
+
+What the model wrote is the text of every argument of every call of the conversation, save the argument that names the
+address a tool opens (the tool gets the shown spelling instead) and an argument that is letter for letter an address
+already shown. Both sides are compared percent-decoded to the end, with "+" as a space, in one Unicode form, without the
+characters that show nothing (``app.kernel.text``), letters folded, punycode read, and without tabs and line breaks. A
+host can be spelled more than one way (``app.kernel.web_address``), so the one form of each address and host that the
+model wrote is searched too, and a result's address is checked as the result spelled it and in its one form. It is not
+learned when:
+
+* it holds an empty path segment ("//") or parameter ("&&"), or more parameters than any honest address, or the
+  result's addresses before it held more than ``MAX_SEARCHED_PARAMETERS`` of them;
+* nobody showed its origin (scheme, host and port) and the model wrote its host;
+* the model wrote all of it, the first part of its path after a slash ("/docs" of "/docs/intro"), one of its query
+  parameters or the value of one;
+* the model has written more than ``MAX_WRITTEN_CHARS`` characters, which is more than is searched.
+
+This refuses some honest addresses (a search for "site:example.com" does not teach example.com's pages unless the user
+named the site); the user can paste an address then.
+
+Addresses are compared, and given to a tool, in the one form of ``app.kernel.web_address`` without the fragment, so
+that what was matched is exactly what is opened, and the model's own letters and spellings reach no server. What has no
+such form is no address at all, whoever wrote it: one with a user name or a password, for one.
+
+What remains: which of the addresses shown the model opens says a little to their owner (at most
+``ASSISTANT_MAX_STEPS`` times a run); an address the user themselves writes is opened, even one an answer asked them to
+write; and what this cannot catch is a page that encodes what it was sent into the addresses it shows.
+
+An address is ``http`` or ``https``. In what the user wrote, a domain with a path counts too ("example.com/pricing");
+in what a tool returned only an address with its scheme does.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Iterable, Mapping
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+from app.kernel.text import visible
+from app.kernel.web_address import canonical_host, web_address
+
+# Each learned address is looked for in all the model wrote; past this much, results teach nothing more.
+MAX_WRITTEN_CHARS = 200_000
+# A query value this long, found in the model's words, was put there by the model: shorter ones meet by chance.
+_MIN_VALUE_CHARS = 4
+# Each parameter is looked for in all the model wrote, so an address with more is refused rather than searched.
+_MAX_PARAMETERS = 50
+# And of all the addresses of one result, this many are searched for: the rest teach nothing.
+MAX_SEARCHED_PARAMETERS = 500
+
+# Characters that end an address in prose, in Markdown or in JSON: a backslash is how JSON writes a line break.
+_URL = re.compile(r"https?://[^\s<>\"`\\{}|^]+", re.IGNORECASE)
+# What may be one address or host: a run without those characters.
+_RUN = re.compile(r"[^\s<>\"`\\{}|^]+")
+# A domain that nothing before it joins to a word, a path or an e-mail address: "example.com/pricing".
+_DOMAIN = re.compile(
+    r"(?<![\w@./:-])"
+    r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(?![\w@-])"
+    r"(?::\d{2,5})?"
+    r"(?:[/?#][^\s<>\"`\\{}|^]*)?",
+    re.IGNORECASE,
+)
+_PUNYCODE = re.compile(r"xn--[a-z0-9-]+")
+# The longest label of a host name. The punycode codec takes time that grows with the square of what it reads.
+_MAX_LABEL = 63
+# NFKC orders a run of combining marks by insertion, in time that grows with the run's square: it gets a text in
+# pieces with at most this many characters beyond ASCII, each with the ASCII before them (a letter and its marks).
+_NFKC_PIECES = re.compile(r"[\x00-\x7f]*[^\x00-\x7f]{0,999}")
+# What an address parser drops from inside an address; every kind of line end is a newline once ``visible`` has run.
+_BREAKS = re.compile(r"[\t\n]")
+_HEX = frozenset(b"0123456789abcdefABCDEF")
+_TRAILING = ".,;:!?'*"
+_PAIRS = {")": "(", "]": "["}
+
+
+def _trimmed(url: str) -> str:
+    """``url`` without the punctuation a sentence puts after it, and without a bracket that closes around it."""
+    counts = {mark: url.count(mark) for pair in _PAIRS.items() for mark in pair}  # once, however long the run is
+    end = len(url)
+    while end:
+        last = url[end - 1]
+        opening = _PAIRS.get(last)
+        if opening is not None and counts[opening] < counts[last]:
+            counts[last] -= 1
+        elif last not in _TRAILING:
+            break
+        end -= 1
+    return url[:end]
+
+
+def opened(url: str) -> str | None:
+    """``url`` as a tool gets it: its one form without the fragment, or None when it is no ``http(s)`` address."""
+    form = web_address(url)
+    return None if form is None else form.partition("#")[0]
+
+
+def normalized(url: str) -> str | None:
+    """The form two spellings of one address share, or None when ``url`` is no address: what a tool would get, without
+    a final slash of its path."""
+    form = opened(url)
+    if form is None:
+        return None
+    parts = urlsplit(form)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/"), parts.query, ""))
+
+
+def urls_in(text: str, end: int | None = None) -> list[str]:
+    """The ``http(s)`` addresses ``text`` holds, as written, in order; with ``end``, those that end before it, so that
+    a cut through an address does not make another one."""
+    found = []
+    for match in _URL.finditer(text):
+        url = _trimmed(match.group())
+        if end is not None and match.start() + len(url) > end:
+            continue
+        if normalized(url) is not None:
+            found.append(url)
+    return found
+
+
+def _domains_in(text: str) -> list[str]:
+    """The domains ``text`` writes without a scheme, as written, with the addresses it writes with one left out."""
+    return [_trimmed(match.group()) for match in _DOMAIN.finditer(_URL.sub(" ", text))]
+
+
+def urls_written_by_user(text: str) -> list[str]:
+    """The addresses a user wrote: with a scheme as written, and a domain without one as ``https``."""
+    return urls_in(text) + [url for domain in _domains_in(text) if normalized(url := f"https://{domain}") is not None]
+
+
+def _strings(value: Any) -> Iterable[str]:
+    """Every string anywhere in ``value``, the keys of an object included; no recursion, however deep it is."""
+    pending = [value]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, Mapping):
+            pending += [*value.keys(), *value.values()]
+        elif isinstance(value, list | tuple):
+            pending += value
+
+
+def _read_punycode(match: re.Match[str]) -> str:
+    """The label in its own letters. Not through the ``idna`` codec, which refuses some that browsers take ("faß")."""
+    label = match.group()
+    if len(label) > _MAX_LABEL:
+        return label
+    try:
+        return label[4:].encode("ascii").decode("punycode").casefold()
+    except UnicodeError:
+        return label
+
+
+def _decoded(text: str) -> str:
+    """``text`` percent-decoded until nothing is left to decode, however many layers, and "+" as a space. One pass:
+    decoding an escape can only complete another that ends where it did."""
+    out = bytearray()
+    for byte in text.encode("utf-8", "replace"):
+        out.append(byte)
+        while len(out) >= 3 and out[-3] == ord("%") and out[-2] in _HEX and out[-1] in _HEX:
+            value = int(out[-2:], 16)
+            del out[-3:]
+            out.append(value)
+    return out.replace(b"+", b" ").decode("utf-8", "replace")
+
+
+def _canonical(text: str) -> str:
+    """``text`` as the comparison reads it."""
+    # After NFKC, which makes the compatibility forms of some such characters into the characters themselves.
+    pieces = _NFKC_PIECES.findall(_decoded(text))
+    shown = visible("".join(unicodedata.normalize("NFKC", piece) for piece in pieces))
+    folded = shown.casefold().replace("\u3002", ".")  # a dot, to a host name
+    return _PUNYCODE.sub(_read_punycode, _BREAKS.sub("", folded))
+
+
+def _host(form: str) -> str:
+    return _canonical(urlsplit(form).hostname or "")
+
+
+def _one_forms(text: str) -> Iterable[str]:
+    """The one form of each address and host that ``text`` holds, as the comparison reads it."""
+    runs = (_trimmed(run.lstrip("('*")) for run in _RUN.findall(text))
+    for run in (*urls_in(text), *runs):
+        bare = run[1:-1] if run.startswith("[") and run.endswith("]") else run  # an IPv6 address
+        for form in (web_address(run), web_address(f"https://{run}"), canonical_host(bare)):
+            if form is not None:
+                yield _canonical(form)
+
+
+def _parameters(address: str) -> list[str]:
+    query = urlsplit(address).query
+    return query.split("&") if query else []
+
+
+def _joined(texts: list[str]) -> str:
+    """``texts`` as one, which it stays until more is added: what is written call by call is not copied each time."""
+    if len(texts) > 1:
+        texts[:] = ["\n".join(texts)]
+    return texts[0]
+
+
+def _origin(form: str) -> tuple[str, str, int | None]:
+    """Of an address in its one form, which leaves out the port its scheme implies."""
+    parts = urlsplit(form)
+    return parts.scheme, _host(form), parts.port
+
+
+class Addresses:
+    """What one conversation has shown, which may be opened, and what the model wrote, which may teach nothing."""
+
+    def __init__(self) -> None:
+        self._exact: dict[str, str] = {}
+        self._folded: dict[str, str] = {}
+        self._seen: set[str] = set()
+        self._origins: set[tuple[str, str, int | None]] = set()
+        # Joined when they are searched, not for each call.
+        self._written = [""]  # the texts, as the comparison reads them
+        self._forms = [""]  # the one form of each address and host they hold
+        self._written_chars = 0
+
+    def learn_from_user(self, text: str) -> None:
+        """The user's words win: what they write may be opened, whether or not the model wrote it before."""
+        for url in urls_written_by_user(text):
+            self._learn(url)
+
+    def learn_from_result(self, urls: Iterable[str]) -> list[str]:
+        """Learn what of ``urls`` the model could not have put there, and return it as a tool would get it."""
+        searched = MAX_SEARCHED_PARAMETERS  # what is left for this result
+        learned: dict[str, None] = {}
+        for url in urls:
+            if (form := opened(url)) is None:
+                continue
+            searched -= len(_parameters(form))
+            if searched >= 0 and not self._model_could_have_put_there(url, form):
+                learned[form] = None
+        for form in learned:
+            self._learn(form)
+        return list(learned)
+
+    def note_arguments(self, arguments: Mapping[str, Any]) -> None:
+        """Remember what the model wrote into a call. Call it before the call's result is learned."""
+        texts = [text for text in _strings(arguments) if text.strip() not in self._seen]
+        self._written_chars += sum(map(len, texts))
+        if self._written_chars > MAX_WRITTEN_CHARS:
+            return  # too much to search, or to read for addresses: results teach nothing from here on
+        forms = dict.fromkeys(form for text in texts for form in _one_forms(visible(text)))
+        self._written_chars += sum(map(len, forms))
+        if self._written_chars <= MAX_WRITTEN_CHARS:
+            self._written.extend(map(_canonical, texts))
+            self._forms.extend(forms)
+
+    def match(self, requested: str) -> str | None:
+        """The spelling, as shown, of the address ``requested`` names; None when nobody showed it."""
+        requested = visible(requested).strip()
+        candidates = [requested] if "://" in requested else [f"https://{requested}", f"http://{requested}"]
+        forms = [form for form in map(normalized, candidates) if form is not None]
+        for form in forms:
+            if form in self._exact:
+                return self._exact[form]
+        return next((self._folded[form.casefold()] for form in forms if form.casefold() in self._folded), None)
+
+    def _learn(self, url: str) -> None:
+        form, spelled = normalized(url), opened(url)
+        if form is None or spelled is None:
+            return
+        self._seen.update((url, spelled))
+        self._origins.add(_origin(spelled))
+        self._exact.setdefault(form, spelled)
+        self._folded.setdefault(form.casefold(), spelled)
+
+    def _model_could_have_put_there(self, url: str, spelled: str) -> bool:
+        """Of a result's address, ``url`` as the result spelled it and ``spelled`` as a tool would get it: what either
+        holds of the model's words is enough."""
+        parameters = _parameters(spelled)
+        if "//" in urlsplit(spelled).path or "" in parameters or len(parameters) > _MAX_PARAMETERS:
+            return True
+        if self._written_chars > MAX_WRITTEN_CHARS:
+            return True
+        new_origin = _origin(spelled) not in self._origins
+        return any(self._holds_what_was_written(form, new_origin) for form in (url, normalized(url) or spelled))
+
+    def _holds_what_was_written(self, address: str, new_origin: bool) -> bool:
+        written, forms = _joined(self._written), _joined(self._forms)
+        whole = _canonical(address.partition("#")[0].rstrip("/"))
+        # A host and a whole address are looked for in the one forms too. Not the parts of a path or a query: the one
+        # form of a word is a host's ("https://pricing/"), which would read as a path "/pricing".
+        if new_origin and (_host(address) in written or _host(address) in forms):
+            return True
+        if whole in written or whole in forms:
+            return True
+        # The first part of the path: a longer start of it is written only where this one is.
+        first = next((part for part in _canonical(urlsplit(address).path).split("/") if part), "")
+        if first and f"/{first}" in written:
+            return True
+        for parameter in _parameters(address):
+            value = _canonical(parameter.partition("=")[2])
+            if _canonical(parameter) in written or (len(value) >= _MIN_VALUE_CHARS and value in written):
+                return True
+        return False

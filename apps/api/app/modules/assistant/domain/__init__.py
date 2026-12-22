@@ -1,0 +1,260 @@
+"""The rules of the assistant: who may use it, what a conversation holds, what a run sends and reports, and how long
+each may be (design §9, AST-01 to AST-09)."""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from enum import StrEnum
+from typing import Any
+from uuid import UUID
+
+from app.kernel.authorization import ALL_ROLES, Permission
+from app.kernel.errors import ConflictError, RateLimitedError
+from app.kernel.text import one_line, visible
+
+ASSISTANT_USE = Permission("assistant:use", personal=True, org_roles=ALL_ROLES)
+
+# What a message, a result and what is kept of them may hold.
+MAX_MESSAGE_CHARS = 20_000
+MAX_RESULT_CHARS = 20_000
+STORED_RESULT_CHARS = 2_000
+MAX_TITLE_CHARS = 100
+MAX_SHOWN_ARGUMENTS = 200
+MAX_SOURCES = 20
+MAX_STORED_LINKS = 200
+# The history a model is sent: about 25,000 tokens of English. The latest messages only are read from the database.
+HISTORY_CHARS = 100_000
+HISTORY_MESSAGES = 200
+# The newest links of the history that are read again for what may be opened.
+MAX_REPLAYED_LINKS = 2_000
+# A run's bounds beyond its settings (AST-02): calls a model may ask for in one step, and the times the same call may
+# fail before no more tools are offered.
+MAX_CALLS_PER_STEP = 8
+MAX_FAILURES_OF_A_CALL = 3
+# Deeper than the input of any real tool: past it, a call's arguments are not read, stored or sent back.
+MAX_ARGUMENT_DEPTH = 32
+# How long past ASSISTANT_RUN_SECONDS a message may stay "running" before its server is taken to have died (AST-07).
+INTERRUPTED_AFTER_SECONDS = 60
+
+NOTE_RESULT_CUT = "\n[cut: the result was longer than {limit} characters]"
+
+
+class MessageRole(StrEnum):
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+class MessageStatus(StrEnum):
+    COMPLETE = "complete"
+    RUNNING = "running"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class ErrorCode(StrEnum):
+    """What a stored or a streamed failure says, beside the codes of the API's own errors (``Failed.code``)."""
+
+    INTERRUPTED = "interrupted"  # the server died during the run
+    TIME_UP = "time_up"
+    REFUSED = "refused"  # the model or its provider declined
+    MAX_TOKENS = "max_tokens"  # the answer is cut
+    EMPTY_ANSWER = "empty_answer"
+    UNAVAILABLE = "unavailable"  # the conversation is gone, or the caller may no longer use it
+    INTERNAL = "internal_error"
+
+
+@dataclass(frozen=True, slots=True)
+class Text:
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Call:
+    """A tool the model asked for. ``label`` is what the user saw while it ran."""
+
+    call_id: str
+    name: str
+    label: str
+    arguments: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class Result:
+    """What the call ``call_id`` returned, cut to ``STORED_RESULT_CHARS`` in storage. ``links`` are the addresses the
+    whole result held, so that they stay openable after the cut; ``untrusted`` marks text someone else wrote."""
+
+    call_id: str
+    name: str
+    content: str
+    is_error: bool = False
+    untrusted: bool = False
+    links: tuple[str, ...] = ()
+
+
+Part = Text | Call | Result
+
+
+@dataclass(frozen=True, slots=True)
+class TokenUsage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_input_tokens: int = 0
+
+    def plus(self, input_tokens: int, output_tokens: int, cached_input_tokens: int) -> TokenUsage:
+        return TokenUsage(
+            self.input_tokens + input_tokens,
+            self.output_tokens + output_tokens,
+            self.cached_input_tokens + cached_input_tokens,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class Conversation:
+    id: UUID
+    user_id: UUID
+    org_id: UUID | None
+    title: str
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class StoredMessage:
+    id: UUID
+    conversation_id: UUID
+    position: int
+    role: MessageRole
+    parts: tuple[Part, ...]
+    status: MessageStatus
+    error_code: str | None
+    usage: TokenUsage
+    created_at: datetime
+    completed_at: datetime | None
+
+    @property
+    def text(self) -> str:
+        return "".join(part.text for part in self.parts if isinstance(part, Text))
+
+
+@dataclass(frozen=True, slots=True)
+class Capabilities:
+    """What the caller may do with the assistant in one context: its one permission, evaluated."""
+
+    use: bool
+
+
+def as_shown(message: StoredMessage, now: datetime, run_seconds: int) -> StoredMessage:
+    """``message``, except that one still "running" for longer than any run can still write its end is one whose server
+    died: it failed, and it blocks nothing (AST-07).
+
+    A run looks at its time between the model's pieces, its steps and its calls. So what can be under way when the time
+    is up is one call of the model or one tool, each bounded by timeouts of its own and not by what is left of the run's
+    time; then the end is written. Twice the run's time and a minute covers that as long as neither timeout is longer
+    than the run's time and a minute."""
+    longest = timedelta(seconds=2 * run_seconds + INTERRUPTED_AFTER_SECONDS)
+    if message.status is MessageStatus.RUNNING and now - message.created_at > longest:
+        return replace(message, status=MessageStatus.FAILED, error_code=ErrorCode.INTERRUPTED)
+    return message
+
+
+# What a run reports, in order (AST-06). The routes turn each into an event of the stream.
+@dataclass(frozen=True, slots=True)
+class RunStarted:
+    conversation_id: UUID
+    user_message_id: UUID
+    message_id: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class RunText:
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class RunToolStarted:
+    call_id: str
+    name: str
+    label: str
+    arguments: str  # a short form, for the user
+
+
+@dataclass(frozen=True, slots=True)
+class RunToolFinished:
+    call_id: str
+    ok: bool
+    sources: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RunCompleted:
+    message: StoredMessage
+
+
+@dataclass(frozen=True, slots=True)
+class RunFailed:
+    code: str
+    message: str
+
+
+RunEvent = RunStarted | RunText | RunToolStarted | RunToolFinished | RunCompleted | RunFailed
+
+
+class TooManyRunsError(RateLimitedError):
+    default_message = "Too many answers are being written. Try again in a moment."
+
+
+class MessageAlreadySentError(ConflictError):
+    default_message = "This message was already sent."
+
+
+class RunInProgressError(ConflictError):
+    default_message = "An answer is still being written in this conversation. Wait for it to finish."
+
+
+def storable(value: Any) -> bool:
+    """Whether a call's arguments can be stored and sent back: no number that JSON has none for (a model can write
+    "1e999", which reads as infinity), and nothing nested past any real tool's input."""
+    pending = [(value, 0)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, float) and not math.isfinite(item):
+            return False
+        if isinstance(item, Mapping | list | tuple):
+            if depth >= MAX_ARGUMENT_DEPTH:
+                return False
+            pending += [(child, depth + 1) for child in (item.values() if isinstance(item, Mapping) else item)]
+    return True
+
+
+def visible_value(value: Any) -> Any:
+    """``visible`` on every string of a JSON value, the keys of objects included: what a person reads of a call's
+    arguments is what the tool got, with nothing hidden in it."""
+    if isinstance(value, str):
+        return visible(value)
+    if isinstance(value, Mapping):
+        return {visible(str(key)): visible_value(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [visible_value(item) for item in value]
+    return value
+
+
+def visible_after(before: str, piece: str) -> str:
+    """``visible`` for a piece of a stream that follows the character ``before``, so that what is cut between two
+    pieces (a line end, an emoji and its selector) reads as it would whole."""
+    return visible(before + piece)[len(visible(before)) :]
+
+
+def short_arguments(arguments: Mapping[str, Any]) -> str:
+    """A call's arguments in one line, short enough to show while it runs."""
+    shown = json.dumps(dict(arguments), ensure_ascii=False, sort_keys=True, default=str)
+    return shown if len(shown) <= MAX_SHOWN_ARGUMENTS else shown[: MAX_SHOWN_ARGUMENTS - 1] + "…"
+
+
+def title_from(text: str) -> str:
+    """A conversation's title: the first line of its first message."""
+    first = next((line for line in visible(text).split("\n") if line.strip()), "")
+    return one_line(first, MAX_TITLE_CHARS)

@@ -21,7 +21,10 @@ class LLMProvider(Protocol):
 
 
 class ChatModel(Protocol):
-    """One configured model that writes text and asks for tools."""
+    """One configured model that writes text and asks for tools.
+
+    A tool loop ends with the same tools and ``ToolChoice.NONE``, never by leaving the tools out: the answer to it
+    has no tool call, and no text is an answer too."""
 
     @property
     def provider(self) -> str: ...
