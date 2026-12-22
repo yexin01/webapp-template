@@ -5,8 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.kernel.http.auth import AuthDeps
+from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel
 from app.modules.__module__.adapters import Pg__Module__Repository
+from app.modules.__module__.domain import __Entity__Created  # pack:outgoing-webhooks
 from app.modules.__module__.routes import (
     build_router,
     build_tools,  # pack:mcp
@@ -42,5 +44,17 @@ def build___module__(kernel: Kernel, auth: AuthDeps) -> __Module__Module:
         # What the assistant's model may call, each with the permission its use case checks (tools.py).
         model_tools=build_model_tools(service),
         # pack:assistant:end
+        # pack:outgoing-webhooks:start
+        # What a customer may subscribe a webhook endpoint to (docs/features/outgoing-webhooks.md). Only the fields
+        # named in data are sent: IDs and small facts, never personal data.
+        public_events=[
+            PublicEvent(
+                "__entity__.created",
+                "One of your __label__ was created.",
+                __Entity__Created,
+                data=("__entity___id",),
+            )
+        ],
+        # pack:outgoing-webhooks:end
     )
     return __Module__Module(service, contribution)

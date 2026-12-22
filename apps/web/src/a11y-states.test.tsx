@@ -6,6 +6,7 @@ import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } fr
 import { FilesPanel } from "@/features/files"; // pack:files
 import { IntegrationsPanel } from "@/features/integrations";
 import { LlmCheck, UsagePanel } from "@/features/llm"; // pack:llm
+import { WebhooksPanel } from "@/features/outgoing-webhooks"; // pack:outgoing-webhooks
 import { NotificationBell, NotificationsPanel } from "@/features/notifications"; // pack:notifications
 import { ProjectsPanel } from "@/features/projects";
 import { WebSearchPanel } from "@/features/websearch"; // pack:websearch
@@ -69,6 +70,17 @@ const api = vi.hoisted(() => ({
   openPortal: vi.fn(),
   proInsight: vi.fn(),
   // pack:stripe:end
+  // pack:outgoing-webhooks:start
+  listWebhookEndpoints: vi.fn(),
+  createWebhookEndpoint: vi.fn(),
+  setWebhookEndpoint: vi.fn(),
+  deleteWebhookEndpoint: vi.fn(),
+  openWebhookSecret: vi.fn(),
+  startWebhookSecretRotation: vi.fn(),
+  startWebhookTest: vi.fn(),
+  listWebhookDeliveries: vi.fn(),
+  startWebhookRedelivery: vi.fn(),
+  // pack:outgoing-webhooks:end
 }));
 const sendTestError = vi.hoisted(() => vi.fn()); // pack:sentry
 /** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
@@ -350,6 +362,46 @@ const pro: Schemas["BillingStatus"] = {
 };
 // pack:stripe:end
 
+// pack:outgoing-webhooks:start
+const endpoint = (over: Partial<Schemas["WebhookEndpoint"]> = {}): Schemas["WebhookEndpoint"] => ({
+  id: "e1",
+  url: "https://example.com/hooks",
+  events: ["project.created"],
+  enabled: true,
+  disabled_reason: null,
+  disabled_at: null,
+  secret_version: 2,
+  previous_secret_valid_until: "2026-12-23T10:00:00Z",
+  created_at: "2026-12-01T10:00:00Z",
+  organization_scoped: false,
+  revision: 1,
+  paused_until: null,
+  ...over,
+});
+const endpoints = (
+  items: Schemas["WebhookEndpoint"][],
+  sending: Schemas["Sending"] = "on",
+): Schemas["WebhookEndpointList"] => ({
+  items,
+  events: [{ name: "project.created", description: "A project was created." }],
+  can: { manage: true },
+  sending,
+});
+const failedDelivery: Schemas["WebhookDelivery"] = {
+  id: "d1",
+  webhook_id: "msg_d1",
+  event: "project.created",
+  status: "failed",
+  attempts: 10,
+  response_status: 500,
+  failure: "status",
+  duration_ms: 12,
+  created_at: "2026-12-02T10:00:00Z",
+  last_attempt_at: "2026-12-02T13:00:00Z",
+};
+
+// pack:outgoing-webhooks:end
+
 beforeEach(() => {
   world.clerk = { loaded: true, status: "ready" };
   world.organization = null;
@@ -422,6 +474,17 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ message: "Your usage is steady.", generated_at: "2026-10-01T12:00:00Z" });
   // pack:stripe:end
+  // pack:outgoing-webhooks:start
+  api.listWebhookEndpoints.mockReset().mockResolvedValue(endpoints([endpoint()]));
+  api.listWebhookDeliveries
+    .mockReset()
+    .mockResolvedValue({ items: [failedDelivery], next_cursor: "c2", can: { manage: true } });
+  api.openWebhookSecret.mockReset().mockResolvedValue({
+    secret: `whsec_${"c2VjcmV0".repeat(5)}`,
+    version: 2,
+    previous_secret_valid_until: null,
+  });
+  // pack:outgoing-webhooks:end
   sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true }); // pack:sentry
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
@@ -1292,6 +1355,136 @@ describe("notifications panel", () => {
   ]);
 });
 // pack:notifications:end
+// pack:outgoing-webhooks:start
+describe("webhooks panel", () => {
+  const shown = async (name: string | RegExp = "https://example.com/hooks") => {
+    const { container } = render(<WebhooksPanel />);
+    await screen.findByRole("heading", { name });
+    return container;
+  };
+  const opened = async (action: string) => {
+    const container = await shown();
+    await user().click(screen.getByRole("button", { name: `${action} https://example.com/hooks` }));
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listWebhookEndpoints.mockReturnValue(never());
+        return render(<WebhooksPanel />).container;
+      },
+    ],
+    ["a list", () => shown()],
+    [
+      "an endpoint that was turned off, in mock mode",
+      async () => {
+        api.listWebhookEndpoints.mockResolvedValue(
+          endpoints([endpoint({ enabled: false, disabled_reason: "gone" })], "mock"),
+        );
+        return shown();
+      },
+    ],
+    [
+      "sending turned off",
+      async () => {
+        api.listWebhookEndpoints.mockResolvedValue(endpoints([endpoint()], "off"));
+        return shown();
+      },
+    ],
+    [
+      "empty",
+      async () => {
+        api.listWebhookEndpoints.mockResolvedValue(endpoints([]));
+        const { container } = render(<WebhooksPanel />);
+        await screen.findByText("No endpoints yet");
+        return container;
+      },
+    ],
+    [
+      "only for administrators",
+      async () => {
+        api.listWebhookEndpoints.mockRejectedValue(forbidden);
+        const { container } = render(<WebhooksPanel />);
+        await screen.findByText("Only administrators manage webhooks");
+        return container;
+      },
+    ],
+    [
+      "the list failed",
+      async () => {
+        api.listWebhookEndpoints.mockRejectedValue(serverError);
+        const { container } = render(<WebhooksPanel />);
+        await screen.findByText("Reference: req_500");
+        return container;
+      },
+    ],
+    [
+      "a form with nothing in it sent",
+      async () => {
+        const container = await shown();
+        await user().click(screen.getByRole("button", { name: "Add endpoint" }));
+        await screen.findByText("Choose at least one event.");
+        return container;
+      },
+    ],
+    [
+      "editing",
+      async () => {
+        const container = await opened("Edit");
+        await screen.findByRole("button", { name: "Save" });
+        return container;
+      },
+    ],
+    [
+      "a save refused after someone else's change",
+      async () => {
+        api.setWebhookEndpoint.mockRejectedValue(new ApiError(409, "CONFLICT", "Changed meanwhile.", "r"));
+        const container = await opened("Edit");
+        await user().click(screen.getByRole("button", { name: "Save" }));
+        await screen.findByRole("button", { name: "Load it again" });
+        return container;
+      },
+    ],
+    [
+      "the secret shown",
+      async () => {
+        const container = await opened("Show secret");
+        await screen.findByLabelText("Signing secret");
+        return container;
+      },
+    ],
+    [
+      "deliveries",
+      async () => {
+        const container = await opened("Deliveries");
+        await screen.findByText("It answered 500. 10 attempts.");
+        return container;
+      },
+    ],
+    [
+      "no delivery yet",
+      async () => {
+        api.listWebhookDeliveries.mockResolvedValue({ items: [], next_cursor: null, can: { manage: true } });
+        const container = await opened("Deliveries");
+        await screen.findByText(/Nothing was sent yet/);
+        return container;
+      },
+    ],
+    [
+      "an action that failed",
+      async () => {
+        api.openWebhookSecret.mockRejectedValue(unavailable);
+        const container = await opened("Show secret");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:outgoing-webhooks:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);

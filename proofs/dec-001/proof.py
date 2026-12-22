@@ -163,6 +163,7 @@ def cmd_env(args: argparse.Namespace) -> None:
         "EMAIL_MODE": "mock",  # pack:resend
         "SCRAPE_MODE": "mock",  # pack:scrape
         "FILES_MODE": "mock",  # pack:files
+        "OUTGOING_WEBHOOKS_MODE": "mock",  # pack:outgoing-webhooks
         "ANALYTICS_MODE": "disabled",  # pack:posthog
         "ERROR_REPORTING_MODE": "disabled",  # pack:sentry
         "CRON_SECRET": proof["cron_secret"],

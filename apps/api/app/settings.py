@@ -40,6 +40,12 @@ from app.modules.websearch.settings import (  # pack:websearch
     websearch_reservations,  # pack:websearch
 )  # pack:websearch
 
+# pack:outgoing-webhooks:start
+# isort: off
+from app.modules.outgoing_webhooks.settings import OutgoingWebhooksSettings, outgoing_webhooks_problems
+# isort: on
+# pack:outgoing-webhooks:end
+
 # The fewest request threads that must stay free for threads waiting for a database connection.
 MIN_WAITER_PLACES = 8
 
@@ -59,6 +65,7 @@ class Settings(
     AssistantSettings,  # pack:assistant
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
+    OutgoingWebhooksSettings,  # pack:outgoing-webhooks
 ):
     @model_validator(mode="after")
     def _validate(self) -> Self:
@@ -75,6 +82,7 @@ class Settings(
             *websearch_problems(self, self),  # pack:websearch
             *scrape_problems(self, self),  # pack:scrape
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
+            *outgoing_webhooks_problems(self, self),  # pack:outgoing-webhooks
             *thread_budget_problems(self),
         ]
         if problems:

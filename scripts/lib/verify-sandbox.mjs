@@ -78,6 +78,7 @@ const LABELS = {
   scrape: "web pages", // pack:scrape
   analytics: "analytics", // pack:posthog
   errors: "error reporting", // pack:sentry
+  outgoingWebhooks: "outgoing webhooks", // pack:outgoing-webhooks
 };
 
 /** What --send-test-events sends, in the words of the API's evidence record (app/doctor.py, _TEST_EVENTS). */
@@ -113,6 +114,7 @@ export function configuration(env) {
     clerk,
     billing: env.BILLING_MODE?.trim() || "mock", // pack:stripe
     email: env.EMAIL_MODE?.trim() || "mock", // pack:resend
+    outgoingWebhooks: env.OUTGOING_WEBHOOKS_MODE?.trim() || "mock", // pack:outgoing-webhooks
     llm: env.LLM_MODE?.trim() || "mock", // pack:llm
     files: env.FILES_MODE?.trim() || "mock", // pack:files
     websearch: env.WEBSEARCH_MODE?.trim() || "mock", // pack:websearch

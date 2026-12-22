@@ -47,6 +47,7 @@ PACKS = (
     "rag",  # pack:rag
     "mcp",  # pack:mcp
     "assistant",  # pack:assistant
+    "outgoing-webhooks",  # pack:outgoing-webhooks
 )
 PLATFORM_LEAD = "# Set by the platform"
 # Names Vercel sets on a deployment that the API reads. Read, never written: the header lists them, the file has no line.

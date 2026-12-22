@@ -1,0 +1,10 @@
+{
+  "about": "One request as the product signs it, for the receivers of docs/features/outgoing-webhooks.md: unit/test_outgoing_webhooks_guide.py shows that the signer makes these headers, and each receiver takes them. The key is for tests alone.",
+  "key": "test_only_receiver_of_the_guide_key",
+  "body": "{\"type\":\"project.created\",\"timestamp\":\"2026-06-01T12:00:00Z\",\"data\":{\"project_id\":\"f5bf868c-09fc-445d-aebe-1c6a1793dd71\",\"note\":\"é ✓\"}}",
+  "headers": {
+    "webhook-id": "msg_9f3a26b392e64dbd89267fc732fafc37",
+    "webhook-timestamp": "1780315200",
+    "webhook-signature": "v1,SnqqRMwHKxGI4/1nzAgmx0wFkLsJqgmlMCyj/FOdNUQ="
+  }
+}
