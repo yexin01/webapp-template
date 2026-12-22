@@ -31,6 +31,7 @@ from app.modules.llm.api import (
     ToolSpec,
     Usage,
 )
+from app.modules.llm.domain import Counted
 from tests.llm_stubs import DIALECTS, KEY, MODEL, Answer, Call, Dialect, Reply, provider_stub, sse
 
 WEATHER = ToolSpec(
@@ -54,7 +55,7 @@ def ask(model: Any, request: ChatRequest, *, stream: bool) -> ChatResult:
     if not stream:
         result: ChatResult = model.complete(request)
         return result
-    *deltas, done = list(model.stream(request))
+    *deltas, done = [event for event in model.stream(request) if not isinstance(event, Counted)]
     assert all(isinstance(event, TextDelta) for event in deltas)
     assert isinstance(done, Completed)
     assert "".join(delta.text for delta in deltas) == done.result.text

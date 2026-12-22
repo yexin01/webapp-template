@@ -37,7 +37,7 @@ import httpx
 
 from app.kernel.errors import DependencyUnavailableError, DomainError, ProviderRejectedError
 from app.modules.llm.adapters.check import MAX_RETRIES
-from app.modules.llm.adapters.errors import ProviderError, Verdict, exception_for
+from app.modules.llm.adapters.errors import ProviderError, Verdict, exception_for, may_have_run
 from app.modules.llm.adapters.gemini import GeminiProvider
 from app.modules.llm.adapters.http import (
     MAX_ANSWER_BYTES,
@@ -54,6 +54,7 @@ from app.modules.llm.adapters.openai_compatible import OpenAICompatibleProvider
 from app.modules.llm.adapters.translate import as_dict, as_list, tokens
 from app.modules.llm.domain import (
     EMBEDDING_DIMENSIONS,
+    ContextTooLongError,
     EmbeddingPurpose,
     Embeddings,
     UnansweredError,
@@ -79,6 +80,7 @@ class HttpEmbeddings(HttpChatModel):
     def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings:
         deadline = time.monotonic() + self._answer_timeout
         attempt = 0
+        lost = False  # whether an attempt was sent and its answer lost: it may have run, whatever a later one says
         while True:
             call = self._embed_call(texts, purpose, without=self._refused)
             response: httpx.Response | None = None
@@ -90,7 +92,13 @@ class HttpEmbeddings(HttpChatModel):
                 status = response.status_code
                 if status == 200:
                     data = _json_of(b"".join(read_bounded(response, deadline, MAX_ANSWER_BYTES)))
-                    return Embeddings(self._vectors(data, len(texts)), self._usage(data), self.provider, self.model)
+                    usage = self._usage(data)
+                    try:
+                        vectors = self._vectors(data, len(texts))
+                    except BrokenAnswerError as exc:  # it ran, and says what it used
+                        self._log_failure("embed", status, str(exc), response)
+                        raise UnansweredError(_UNAVAILABLE, usage=usage) from None
+                    return Embeddings(vectors, usage, self.provider, self.model)
                 error = error_of_response(response, deadline)
                 verdict = self._verdict(error)
                 if "dimensions" in call.carries and _refuses_the_size(status, error, verdict):
@@ -100,10 +108,13 @@ class HttpEmbeddings(HttpChatModel):
                     delay = self._retry_delay(response, error, attempt)
                 failure = ProviderRejectedError(_FILTERED) if verdict is Verdict.FILTERED else exception_for(verdict)
                 error_type = error.identifier
+                if may_have_run(error):
+                    lost, failure = True, UnansweredError(_UNAVAILABLE)
             except _NotSentError as exc:
                 delay, failure, error_type = self._backoff(attempt), DependencyUnavailableError(_UNAVAILABLE), str(exc)
             except httpx.HTTPError as exc:  # sent, perhaps run: computing it again changes nothing
                 delay, failure, error_type = self._backoff(attempt), UnansweredError(_UNAVAILABLE), type(exc).__name__
+                lost = True
             except BrokenAnswerError as exc:
                 failure, error_type = UnansweredError(_UNAVAILABLE), str(exc)
             finally:
@@ -111,7 +122,7 @@ class HttpEmbeddings(HttpChatModel):
                     response.close()
             if delay is None or attempt == MAX_RETRIES or time.monotonic() + delay >= deadline:
                 self._log_failure("embed", status, error_type, response)
-                raise failure
+                raise _ending(failure) if lost else failure
             self._sleep(delay)
             attempt += 1
 
@@ -206,6 +217,15 @@ class GeminiEmbeddings(HttpEmbeddings, GeminiProvider):
 
     def _usage(self, data: Mapping[str, Any]) -> Usage:
         return Usage(input_tokens=tokens(as_dict(data.get("usageMetadata")).get("promptTokenCount")))
+
+
+def _ending(failure: DomainError) -> DomainError:
+    """What the last attempt's failure is raised as once an earlier one was lost, so that the call is counted."""
+    if isinstance(failure, (ProviderRejectedError, ContextTooLongError)):
+        # A refusal of the request itself stays what it is; its cause says that there is a lost attempt to count.
+        failure.__cause__ = UnansweredError(_UNAVAILABLE)
+        return failure
+    return failure if isinstance(failure, UnansweredError) else UnansweredError(_UNAVAILABLE)
 
 
 def _refuses_the_size(status: int, error: ProviderError, verdict: Verdict) -> bool:

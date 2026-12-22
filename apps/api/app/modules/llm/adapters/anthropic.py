@@ -43,11 +43,11 @@ from app.modules.llm.adapters.translate import (
     whole_characters,
 )
 from app.modules.llm.domain import (
-    ChatEvent,
     ChatRequest,
     ChatResult,
     Completed,
     Message,
+    ModelEvent,
     StopReason,
     TextDelta,
     TextPart,
@@ -177,7 +177,7 @@ class AnthropicProvider(HttpChatModel):
             text=whole_characters("".join(text)), calls=calls, reason=reason, usage=_usage(usage), content=content
         )
 
-    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ChatEvent]:
+    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ModelEvent]:
         blocks: dict[int, dict[str, Any]] = {}
         pieces: dict[int, list[str]] = {}
         usage: dict[str, Any] = {}

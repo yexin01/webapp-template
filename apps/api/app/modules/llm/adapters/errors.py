@@ -266,6 +266,18 @@ def _starts_by_refusing(said: str, part: str, names: str) -> bool:
     )
 
 
+# Statuses by which something between here and the model says that it lost the answer of a request it had passed on: a
+# gateway's 502 and 504, and Cloudflare's 520 to 524.
+_ANSWER_LOST = frozenset({502, 504, 520, 521, 522, 523, 524})
+
+
+def may_have_run(error: ProviderError) -> bool:
+    """Whether a request that was refused with a status may have run all the same, and be billed (LLM-15): its answer
+    was lost on the way, or the provider says that the model failed while writing it. A ``500``, ``503`` or ``529`` is
+    the provider's own word that it failed or did not start."""
+    return error.status in _ANSWER_LOST or error.unfinished
+
+
 def exception_for(verdict: Verdict) -> DomainError:
     """The kernel's error for ``verdict``."""
     match verdict:

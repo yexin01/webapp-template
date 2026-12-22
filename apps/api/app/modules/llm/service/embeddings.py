@@ -6,7 +6,7 @@ import logging
 import math
 from collections.abc import Iterator, Sequence
 
-from app.kernel.errors import DependencyUnavailableError, NotConfiguredError, ProviderRejectedError
+from app.kernel.errors import DependencyUnavailableError, DomainError, NotConfiguredError, ProviderRejectedError
 from app.modules.llm.domain import (
     EMBEDDING_DIMENSIONS,
     Caller,
@@ -92,8 +92,11 @@ class EmbeddingService:
             sent = sum(map(len, batch))
             try:
                 answer = model.embed(batch, purpose)
-            except UnansweredError:
-                self._count(caller, model, Usage(), sent)
+            except DomainError as error:
+                # Lost, or refused after an attempt that was lost: that one may have run and be billed.
+                lost = error if isinstance(error, UnansweredError) else error.__cause__
+                if isinstance(lost, UnansweredError):
+                    self._count(caller, model, lost.usage, sent)
                 raise
             self._count(caller, model, answer.usage, sent)  # before the vectors are read: it ran and is billed
             yield tuple(_fitted(vector, f"{model.provider}/{model.model}") for vector in answer.vectors)

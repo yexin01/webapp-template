@@ -19,11 +19,14 @@ from pydantic import BaseModel
 from app.kernel.errors import (
     BudgetExceededError,
     DependencyUnavailableError,
+    DomainError,
     NotConfiguredError,
     ProviderRejectedError,
     RateLimitedError,
 )
 from app.modules.llm.adapters import MockEmbeddingModel
+from app.modules.llm.adapters.embeddings import OpenAIEmbeddings
+from app.modules.llm.adapters.openai import OpenAIProvider
 from app.modules.llm.api import (
     Caller,
     ChatRequest,
@@ -49,6 +52,7 @@ from app.modules.llm.domain import (
 from app.modules.llm.service.usage import UsageMeter
 from tests.conftest import FrozenClock
 from tests.llm_fakes import ScriptedChatModel, Step, call, calls, says
+from tests.llm_stubs import KEY, Reply, provider_stub, sse
 
 NOW = datetime(2026, 6, 1, 23, 59, tzinfo=UTC)
 CALLER = Caller(uuid4(), None, "test")
@@ -239,6 +243,126 @@ def test_a_caller_names_its_feature() -> None:
     """The count of a call without a feature could not be stored, and no budget would ever see its tokens."""
     with pytest.raises(ValueError, match="feature"):
         Caller(uuid4(), None, "")
+
+
+OPTIONS = {"model": "model-x", "api_key": KEY, "timeout_seconds": 0.3, "answer_timeout_seconds": 10.0}
+FAILED = {"error": {"code": "server_error", "message": "boom"}}
+SPENT = {"input_tokens": 1000, "output_tokens": 800}
+
+
+def counted_of(*replies: Reply, stream: bool = False) -> tuple[Exception, list[Usage]]:
+    """What a call of the OpenAI adapter against ``replies`` raised, and what was counted."""
+    store = MemoryStore()
+    with provider_stub(*replies) as stub:
+        model = OpenAIProvider(base_url=stub.url, sleep=lambda _: None, **OPTIONS)
+        service = LanguageModelService(model, usage=meter(store), monotonic=still)
+        try:
+            if stream:
+                list(service.stream(CALLER, HELLO))
+            else:
+                service.generate(CALLER, HELLO)
+        except DomainError as error:
+            return error, store.usages
+    raise AssertionError("the call was answered")
+
+
+def embedded_of(*replies: Reply) -> tuple[Exception, list[Usage]]:
+    """What embedding 30 characters against ``replies`` raised, and what was counted."""
+    store = MemoryStore()
+    with provider_stub(*replies) as stub:
+        model = OpenAIEmbeddings(base_url=stub.url, sleep=lambda _: None, **OPTIONS)
+        try:
+            EmbeddingService(model, usage=meter(store)).embed_query(CALLER, "x" * 30)
+        except DomainError as error:
+            return error, store.usages
+    raise AssertionError("the call was answered")
+
+
+class TestWhatRanAtTheProvider:
+    """A call that ran is billed, so it is counted however it ends (LLM-15)."""
+
+    def test_an_answer_that_failed_counts_what_it_says_was_used(self) -> None:
+        error, usages = counted_of(Reply(body={"status": "failed", **FAILED, "usage": SPENT}))
+        assert isinstance(error, UnansweredError)
+        assert usages == [Usage(1000, 800)]
+
+    def test_a_stream_that_failed_counts_what_it_says_was_used(self) -> None:
+        failed = sse({"type": "response.failed", "response": {**FAILED, "usage": SPENT}}, "response.failed")
+        error, usages = counted_of(Reply(chunks=[failed]), stream=True)
+        assert isinstance(error, UnansweredError)
+        assert usages == [Usage(1000, 800)]
+
+    def test_an_answer_that_failed_without_saying_counts_what_was_sent(self) -> None:
+        error, usages = counted_of(Reply(body={"status": "failed", **FAILED}))
+        assert isinstance(error, UnansweredError)
+        assert usages == [Usage(estimated_tokens(30))]
+
+    @pytest.mark.parametrize("code", ["rate_limit_exceeded", "insufficient_quota", "context_length_exceeded"])
+    def test_an_answer_that_says_the_request_was_not_run_counts_nothing(self, code: str) -> None:
+        error, usages = counted_of(Reply(body={"status": "failed", "error": {"code": code, "message": "no"}}))
+        assert not isinstance(error, UnansweredError)
+        assert usages == []
+
+    @pytest.mark.parametrize("status", [502, 504, 520, 521, 522, 523, 524])
+    def test_an_answer_lost_on_the_way_is_counted(self, status: int) -> None:
+        lost = Reply(status=status, body={"error": {"message": "gateway"}})
+        for error, usages in (counted_of(lost), embedded_of(lost)):
+            assert isinstance(error, UnansweredError)
+            assert usages == [Usage(estimated_tokens(30))]
+
+    @pytest.mark.parametrize("status", [400, 408, 429, 500, 503, 529])
+    def test_the_providers_own_word_that_it_failed_or_did_not_start_counts_nothing(self, status: int) -> None:
+        refused = Reply(status=status, body={"error": {"message": "no"}})
+        for error, usages in (counted_of(refused), embedded_of(refused)):
+            assert not isinstance(error, UnansweredError)
+            assert usages == []
+
+    def test_a_generation_the_model_could_not_finish_is_counted(self) -> None:
+        unfinished = {"error": {"message": "failed", "failed_generation": "{"}}
+        error, usages = counted_of(Reply(status=400, body=unfinished))
+        assert isinstance(error, UnansweredError)
+        assert usages == [Usage(estimated_tokens(30))]
+
+
+class TestALostEmbeddingAttempt:
+    """An attempt that was sent and lost may have run, whatever a later one says. It is counted once."""
+
+    LOST = Reply(truncated=True, body={"data": []})
+
+    @pytest.mark.parametrize(
+        ("last", "raised"),
+        [
+            (Reply(status=429, body={}, headers={"retry-after": "600"}), UnansweredError),
+            (Reply(status=503, body={}, headers={"retry-after": "600"}), UnansweredError),
+            (Reply(status=402, body={}), UnansweredError),
+            (Reply(status=401, body={}), ProviderRejectedError),
+            (Reply(status=400, body={"error": {"code": "context_length_exceeded"}}), ContextTooLongError),
+            (Reply(status=400, body={"error": {"code": "content_filter"}}), ProviderRejectedError),
+        ],
+        ids=["rate limit", "overloaded", "quota", "rejected", "too long", "filtered"],
+    )
+    def test_whatever_the_last_attempt_says(self, last: Reply, raised: type[Exception]) -> None:
+        error, usages = embedded_of(self.LOST, last)
+        assert type(error) is raised
+        assert usages == [Usage(estimated_tokens(30))]
+
+    def test_three_lost_attempts_are_counted_once(self) -> None:
+        error, usages = embedded_of(self.LOST)
+        assert isinstance(error, UnansweredError)
+        assert usages == [Usage(estimated_tokens(30))]
+
+    def test_a_later_attempt_that_is_answered_counts_the_answer_alone(self) -> None:
+        store = MemoryStore()
+        good = Reply(body={"data": [{"index": 0, "embedding": [1.0]}], "usage": {"prompt_tokens": 7}})
+        with provider_stub(self.LOST, good) as stub:
+            model = OpenAIEmbeddings(base_url=stub.url, sleep=lambda _: None, **OPTIONS)
+            EmbeddingService(model, usage=meter(store)).embed_query(CALLER, "x" * 30)
+        assert store.usages == [Usage(7)]
+
+    def test_an_answer_that_cannot_be_used_counts_what_it_says_was_used(self) -> None:
+        error, usages = embedded_of(Reply(body={"data": [], "usage": {"prompt_tokens": 1000}}))
+        assert isinstance(error, UnansweredError)
+        assert usages == [Usage(1000)]
 
 
 class Stopwatch:

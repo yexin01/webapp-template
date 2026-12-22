@@ -104,8 +104,8 @@ class LanguageModelService:
             count = partial(self._count, self._sending(caller, model, request))
             try:
                 result = model.complete(request)
-            except UnansweredError:
-                count(None, 0, Usage())
+            except UnansweredError as error:
+                count(None, 0, error.usage)
                 raise
             count(result, 0, Usage())
             return result

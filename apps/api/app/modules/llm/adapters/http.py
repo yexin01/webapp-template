@@ -48,17 +48,19 @@ from app.modules.llm.adapters.errors import (
     ReportedError,
     Verdict,
     exception_for,
+    may_have_run,
     provider_error,
     refused_part,
     verdict_of,
 )
 from app.modules.llm.adapters.translate import as_dict, cleaned
 from app.modules.llm.domain import (
-    ChatEvent,
     ChatRequest,
     ChatResult,
     Completed,
+    Counted,
     Message,
+    ModelEvent,
     ProviderContent,
     Role,
     StopReason,
@@ -181,14 +183,14 @@ class _NotSentError(Exception):
 class AnswerStream:
     """The events of one answer. ``close`` closes the connection, whether or not anything was read."""
 
-    def __init__(self, events: Iterator[ChatEvent], close: Callable[[], None]) -> None:
+    def __init__(self, events: Iterator[ModelEvent], close: Callable[[], None]) -> None:
         self._events = events
         self._close = weakref.finalize(self, close)
 
     def __iter__(self) -> AnswerStream:
         return self
 
-    def __next__(self) -> ChatEvent:
+    def __next__(self) -> ModelEvent:
         try:
             return next(self._events)
         except BaseException:
@@ -258,7 +260,7 @@ class HttpChatModel(HttpModelCheck):
         """A whole answer; ``ReportedError`` for an error inside it, ``BrokenAnswerError`` for what is no answer."""
         raise NotImplementedError
 
-    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ChatEvent]:
+    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ModelEvent]:
         """The answer's events, ``Completed`` last; raises like ``_answer``, and ``BrokenAnswerError`` if the
         provider's last event never came."""
         raise NotImplementedError
@@ -293,7 +295,7 @@ class HttpChatModel(HttpModelCheck):
         finally:
             response.close()
 
-    def stream(self, request: ChatRequest) -> Iterator[ChatEvent]:
+    def stream(self, request: ChatRequest) -> Iterator[ModelEvent]:
         """What refuses the call is raised here; what goes wrong later, by the iterator."""
         deadline = self._deadline(request)
         opened = self._open(request, stream=True, deadline=deadline)
@@ -311,7 +313,7 @@ class HttpChatModel(HttpModelCheck):
 
     def _stream_events(
         self, response: httpx.Response, request: ChatRequest, call: Call, deadline: float
-    ) -> Iterator[ChatEvent]:
+    ) -> Iterator[ModelEvent]:
         passed: list[str] = []
         try:
             chunks = read_bounded(response, deadline, MAX_ANSWER_BYTES)
@@ -319,10 +321,12 @@ class HttpChatModel(HttpModelCheck):
             for event in self._events(events):
                 if isinstance(event, TextDelta):
                     passed.append(event.text)
-                else:
+                elif isinstance(event, Completed):
                     event = Completed(_as_asked(event.result, request, call))
                 yield event
         except ReportedError as reported:
+            if reported.usage.total_tokens:  # what it had used by then, for the count of a stream that fails here
+                yield Counted(reported.usage)
             yield Completed(self._reported(reported, "stream", passed="".join(passed)))
         except (httpx.HTTPError, BrokenAnswerError) as exc:
             raise self._lost("stream", response, exc) from None
@@ -375,6 +379,8 @@ class HttpChatModel(HttpModelCheck):
                 if status in self.retried_statuses and verdict in (Verdict.BUSY, Verdict.OVERLOADED):
                     delay = self._retry_delay(response, error, attempt)
                 failure, error_type = exception_for(verdict), error.identifier
+                if may_have_run(error):
+                    failure = UnansweredError(UNAVAILABLE_WORDS)
             if delay is None or attempt == MAX_RETRIES or time.monotonic() + delay >= deadline:
                 self._log_failure(action, status, error_type, response)
                 raise failure
@@ -414,6 +420,8 @@ class HttpChatModel(HttpModelCheck):
         if verdict is Verdict.FILTERED:
             return self._refusal(passed, reported.usage)
         self._log_failure(action, None, reported.error.identifier, None)
+        if verdict in (Verdict.UNAVAILABLE, Verdict.OVERLOADED):  # it failed while it answered: it ran and is billed
+            raise UnansweredError(UNAVAILABLE_WORDS, usage=reported.usage) from None
         raise exception_for(verdict) from None
 
     def _lost(self, action: str, response: httpx.Response, exc: Exception) -> UnansweredError:

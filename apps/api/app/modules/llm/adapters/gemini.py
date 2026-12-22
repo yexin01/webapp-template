@@ -50,11 +50,11 @@ from app.modules.llm.adapters.translate import (
     whole_characters,
 )
 from app.modules.llm.domain import (
-    ChatEvent,
     ChatRequest,
     ChatResult,
     Completed,
     Message,
+    ModelEvent,
     Role,
     StopReason,
     TextDelta,
@@ -180,7 +180,7 @@ class GeminiProvider(HttpChatModel):
             text=whole_characters(text), calls=calls, reason=reason, usage=_usage(usage), content=_kept(parts)
         )
 
-    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ChatEvent]:
+    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ModelEvent]:
         parts: list[dict[str, Any]] = []
         usage: dict[str, Any] = {}
         text = Text()

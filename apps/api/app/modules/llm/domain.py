@@ -46,7 +46,12 @@ class ContextTooLongError(InvalidRequestError):
 
 class UnansweredError(DependencyUnavailableError):
     """The provider received the request and may have run it, and billed for it, but no usable answer came back: a
-    read timed out, the connection was lost, or the answer was broken. What was sent is counted (LLM-15)."""
+    read timed out, the connection was lost, on this side or behind a gateway, the answer was broken, or it says that
+    it failed. What was sent is counted (LLM-15), and ``usage`` is what the provider said the call used, if it did."""
+
+    def __init__(self, message: str | None = None, *, usage: Usage | None = None) -> None:
+        super().__init__(message)
+        self.usage = usage or Usage()
 
 
 def estimated_tokens(characters: int) -> int:

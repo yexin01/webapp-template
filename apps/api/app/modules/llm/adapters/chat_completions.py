@@ -41,11 +41,11 @@ from app.modules.llm.adapters.translate import (
     whole_characters,
 )
 from app.modules.llm.domain import (
-    ChatEvent,
     ChatRequest,
     ChatResult,
     Completed,
     Message,
+    ModelEvent,
     Role,
     StopReason,
     TextDelta,
@@ -213,7 +213,7 @@ class ChatCompletionsModel(HttpChatModel):
             content=raw if raw.get("content") or raw_calls else None,
         )
 
-    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ChatEvent]:
+    def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ModelEvent]:
         text, grown = Text(), Growing()
         message: dict[str, Any] = {"role": "assistant"}
         chunks: list[dict[str, Any]] = []  # content sent as a list, as Mistral's reasoning models do
