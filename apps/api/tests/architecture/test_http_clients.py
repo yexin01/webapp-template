@@ -3,6 +3,11 @@
 Every place in ``app/`` that builds an HTTP client is listed here with the host that client talks to. A new one fails
 this test until its line says which host that is. An address that somebody else gave has no line to write: it goes to
 ``app.kernel.infrastructure.public_http.PublicHttp``, which checks it.
+
+The scan reads names, so there is what it cannot see, and a review has to: a client that another library makes for
+itself (a provider's SDK, ``loop.create_connection``, httpx's private modules), one reached through ``importlib`` or
+``getattr``, a program run to fetch something, and an absolute URL given to a client whose host is fixed by
+``base_url``, which httpx then requests instead.
 """
 
 from __future__ import annotations
@@ -56,12 +61,29 @@ BUILDERS = frozenset(
     }
 )
 LIBRARIES = frozenset({"httpx", "httpcore"})
+# Modules that open a connection by these names only.
+OPENERS = {
+    "asyncio": frozenset({"open_connection", "open_unix_connection"}),
+    "jwt": frozenset({"PyJWKClient"}),  # fetches keys from whatever URL it is given
+    "socket": frozenset({"socket", "create_connection"}),
+}
 # Other ways to fetch a URL, none of which the API has a use for.
 OTHER_CLIENTS = ("urllib.request", "http.client", "requests", "aiohttp", "urllib3", "httplib2", "pycurl")
+# A package of which a submodule is such a client: ``import urllib`` is enough to reach ``urllib.request``.
+PARENTS = frozenset(name.split(".")[0] for name in OTHER_CLIENTS if "." in name)
 
 
 def _is_other_client(module: str) -> bool:
     return any(module == other or module.startswith(f"{other}.") for other in OTHER_CLIENTS)
+
+
+def _opens(library: str, name: str) -> bool:
+    """Whether ``library.name`` is something that opens a connection."""
+    if library in LIBRARIES:
+        return name in BUILDERS
+    if library in PARENTS:
+        return _is_other_client(f"{library}.{name}")
+    return name in OPENERS.get(library, frozenset())
 
 
 def client_uses(source: str) -> list[str]:
@@ -80,24 +102,27 @@ def client_uses(source: str) -> list[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
+                root = alias.name.split(".")[0]
                 if _is_other_client(alias.name):
                     found.append(alias.name)
-                elif alias.name.split(".")[0] in LIBRARIES:
-                    modules[alias.asname or alias.name.split(".")[0]] = alias.name.split(".")[0]
+                elif root in LIBRARIES or root in PARENTS or root in OPENERS:
+                    modules[alias.asname or root] = root
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            root = node.module.split(".")[0]
             for alias in node.names:
                 if _is_other_client(node.module) or _is_other_client(f"{node.module}.{alias.name}"):
                     found.append(f"{node.module}.{alias.name}")
-                elif node.module.split(".")[0] in LIBRARIES and (alias.name in BUILDERS or alias.name == "*"):
-                    names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-                    if alias.name == "*":
+                elif alias.name == "*":
+                    if root in LIBRARIES or root in OPENERS:
                         found.append(f"{node.module}.*")
+                elif _opens(root, alias.name):
+                    names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
 
     for node in ast.walk(tree):
         if id(node) in annotated:
             continue
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.attr in BUILDERS:
-            if node.value.id in modules:
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in modules:
+            if _opens(modules[node.value.id], node.attr):
                 found.append(f"{modules[node.value.id]}.{node.attr}")
         elif isinstance(node, ast.Name) and node.id in names:
             found.append(names[node.id])
@@ -155,6 +180,19 @@ def test_the_product_builds_the_public_client_with_nothing_but_its_user_agent() 
         "from http import client",
         "import requests",
         "def fetch():\n    import requests\n",
+        "import socket\nsocket.create_connection((host, port))",
+        "import socket as net\nnet.socket()",
+        "from socket import socket\nsocket()",
+        "from socket import create_connection as open_one\nopen_one((host, port))",
+        "import asyncio\nasyncio.open_connection(host, port)",
+        "from asyncio import open_connection\nopen_connection(host, port)",
+        "import urllib\nurllib.request.urlopen(url)",
+        "import urllib.parse\nurllib.request.urlopen(url)",
+        "import urllib.request as web\nweb.urlopen(url)",
+        "import http\nhttp.client.HTTPConnection(host)",
+        "from http.client import HTTPConnection",
+        "import jwt\njwt.PyJWKClient(url)",
+        "from jwt import PyJWKClient\nPyJWKClient(url)",
     ],
 )
 def test_the_scan_sees_a_client(source: str) -> None:
@@ -170,6 +208,13 @@ def test_the_scan_sees_a_client(source: str) -> None:
         "from httpx import HTTPError, Response",
         "from urllib.parse import urlsplit",
         "from app.modules.projects.adapters import get\nget()",
+        "import socket\nsocket.getaddrinfo(host, 443)",
+        "import socket\ndef f(connection: socket.socket) -> None: ...",
+        "import asyncio\nasyncio.run(main())",
+        "import jwt\njwt.decode(token, key)",
+        "from http import HTTPStatus\nHTTPStatus.OK",
+        "import urllib.parse\nurllib.parse.urlsplit(url)",
+        "def f(http):\n    return http.client",
     ],
 )
 def test_the_scan_leaves_other_code_alone(source: str) -> None:
