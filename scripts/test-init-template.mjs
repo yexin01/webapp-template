@@ -76,7 +76,7 @@ import path from "node:path";
 
 import { judgeVersions } from "./check-contract-compat.mjs";
 import { brokenLinks, slugOf } from "./lib/doc-links.mjs";
-import { PACKS, addedLines, catalogue, ownedBy, resolveSelection, stripPacks } from "./lib/packs.mjs";
+import { PACKS, addedLines, catalogue, ownedBy, requirements, resolveSelection, stripPacks } from "./lib/packs.mjs";
 import {
   ORIGINAL_NAME,
   ORIGINAL_SLUG,
@@ -1324,10 +1324,13 @@ try {
   dirs.push(pruned);
   giveOwns(pruned, [leftOut]);
   // Every path the pack owns goes, its files in the template's tree as well as the folder giveOwns made.
-  for (const entry of [...packNamed(leftOut).owns, `${ownedFolder(leftOut)}/`]) {
-    const targets = entry.includes("*") ? walk(pruned).map((rel) => rel.split(path.sep).join("/")).filter((rel) => ownedBy(rel, [entry])) : [entry];
-    for (const rel of targets) rmSync(path.join(pruned, rel), { recursive: true, force: true });
-  }
+  const deleteOwned = (dir, entries) => {
+    for (const entry of entries) {
+      const targets = entry.includes("*") ? walk(dir).map((rel) => rel.split(path.sep).join("/")).filter((rel) => ownedBy(rel, [entry])) : [entry];
+      for (const rel of targets) rmSync(path.join(dir, rel), { recursive: true, force: true });
+    }
+  };
+  deleteOwned(pruned, [...packNamed(leftOut).owns, `${ownedFolder(leftOut)}/`]);
   check(!packNamed(leftOut).owns.some((entry) => present(pruned, entry)), `the files ${leftOut} owns were not all deleted from the copy`);
   const prunedState = snapshot(pruned);
   const keepsPruned = init(pruned, [...IDENTITY, "--with", leftOut, "--no-install"], OFFLINE);
@@ -1345,6 +1348,25 @@ try {
     leavesMore.status === 0 && (textIn(pruned, "AGENTS.md") ?? "").split("\n").includes(RECORD_LINE),
     `${WITH.join(" ")}, which leaves out more than the files show, was not accepted on a first run (exit ${leavesMore.status}): ${leavesMore.stderr.trim()}`,
   );
+
+  // 11k. A copy pruned by hand of the files of a pack, and not of one that needs it: without --with the run cannot tell
+  // which of the two to follow, so it says what to do and changes nothing, and what it advises is accepted.
+  if (needing) {
+    const [required] = packNamed(needing).requires;
+    const half = copyTrackedFiles();
+    dirs.push(half);
+    deleteOwned(half, packNamed(required).owns);
+    const halfState = snapshot(half);
+    const left = PUBLIC.filter((name) => name !== required && !requirements().get(name).has(required));
+    const advice = `--with ${left.join(",") || "none"}`;
+    const refused = init(half, [...IDENTITY, "--no-install"], OFFLINE);
+    check(
+      refused.status === 2 && refused.stderr.includes(`${needing} needs ${required}, whose files are gone`) && refused.stderr.includes(advice) && sameFiles(snapshot(half), halfState),
+      `a copy without the files of ${required}, which ${needing} needs, was not refused saying what to do, or changed files (exit ${refused.status}): ${refused.stderr.trim()}`,
+    );
+    const advised = report(init(half, [...IDENTITY, ...advice.split(" "), "--dry-run"]))?.packs;
+    check(JSON.stringify(advised?.kept) === JSON.stringify(left), `the advised ${advice} is not accepted: ${JSON.stringify(advised)}`);
+  }
 } finally {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 }

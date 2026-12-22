@@ -91,6 +91,7 @@ import {
   planRemoval,
   pythonDependencyLines,
   removalWrites,
+  requirements,
   resolveSelection,
 } from "./lib/packs.mjs";
 import {
@@ -284,7 +285,8 @@ const firstRun = !renameDone;
 // (initialized before it existed, or with --keep-template-material and nothing removed) shows it in the files its packs
 // own. Once picked, the same --with changes nothing and another is refused: what was removed does not come back this
 // way. A copy not renamed yet and without a record has picked nothing, and any selection goes but one that keeps a pack
-// whose owned paths are all gone: the run would not bring them back. Without --with, such a pack is left out.
+// whose owned paths are all gone: the run would not bring them back. Without --with, such a pack is left out, unless a
+// pack that needs it (`requires`) still has its files: then the run stops and says what to do.
 const current = currentSelection(root);
 const picked = renameDone || current.recorded;
 if (chosen && picked && (chosen.keep.length !== current.keep.length || chosen.keep.some((pack) => !current.keep.includes(pack)))) {
@@ -299,6 +301,17 @@ if (lost.length) {
   usage(
     `--with: ${lost.join(", ")} cannot be kept: the files ${lost.length === 1 ? "it owns are" : "they own are"} gone from this copy, and init-template does not bring them back. Leave ${it} out of --with, or restore ${its} files from the template first.${needed.join("")}`,
   );
+}
+// What a pack needs is kept with it. Only a copy pruned by hand breaks that, and without --with the run would have to
+// guess which of the two packs to follow.
+if (!chosen && !picked) {
+  const needs = requirements();
+  const complete = current.keep.filter((name) => [...needs.get(name)].every((needed) => current.keep.includes(needed)));
+  const half = current.keep.find((name) => !complete.includes(name));
+  if (half) {
+    const gone = [...needs.get(half)].find((needed) => !current.keep.includes(needed));
+    usage(`${half} needs ${gone}, whose files are gone from this copy. Restore the files of ${gone} from the template, or leave out what needs it with --with ${complete.join(",") || "none"}.`);
+  }
 }
 const selection = chosen ?? { keep: current.keep, remove: PUBLIC.filter((pack) => !current.keep.includes(pack)) };
 
