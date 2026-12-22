@@ -334,3 +334,24 @@ Then everything the pack touches and `docs/features/assistant.md`, with a recipe
 **Edge cases, each with a test:** design §12's list, against a real server on a loopback address as in Task 5; the test vector of the Standard Webhooks specification.
 
 **Requirement IDs:** HOOK-01 to HOOK-08 (§10.9), T-34.
+
+### Task 14: the packs together
+
+**Goal:** an app that keeps several packs is one product: what one feature finishes, another tells, and a coding agent finds out how to combine them.
+
+**Read first:** design §2, §3, §11 and §12; `app/kernel/notices.py` and `app/kernel/public_events.py`; `docs/features/notifications.md` ("From a module of your own"), `docs/features/outgoing-webhooks.md` (how a module offers an event); `app/modules/billing/` (the one module that sends a notice so far); `app/modules/files/service.py`, `app/modules/rag/service/ingestion.py`; `docs/architecture.md`, "Packs".
+
+**Build**
+
+1. **Notices** (NTF-02), without a marker of the `notifications` pack, since the port is core. `files`: `files.file_failed`, "A file could not be read". `rag`: `rag.document_ready`, "A document can be searched", and `rag.document_failed`, "A document could not be added". A file that was read is not told: it takes seconds, and its page shows it. Each notice goes to the person who asked for the work (who uploaded the file; the document's `requested_by`), names the file or the document, says the reason in the words of its page, and links to the page. It is sent by an outbox handler of an event of its own, recorded in the transaction that changes the state, so that a crash between the two loses neither; such a type is the worker's alone (`WORKER_EVENT_TYPES`). The key is the event's ID. Embedding a ready document again (`reindex-knowledge`) tells nobody when it succeeds.
+2. **Public events** (HOOK-02), inside the markers of `outgoing-webhooks`: `file.ready`, `file.failed`, `file.deleted`, `knowledge.document_ready`, `knowledge.document_failed`. IDs only, and the code of a failure. An organization's go to its endpoints, a user's own to theirs.
+3. **`UsagePanel`** on `/assistant` and `/knowledge`: a user sees the day's tokens where they spend them. It appears without moving what is on the page, and is read again after an answer has ended.
+4. **The whole way, as one test:** `apps/api/tests/integration/test_packs_together.py`, owned by every pack it needs, with the mocks of the providers: a file is uploaded to an organization, read, added to the knowledge base and embedded; its member asks the assistant, which calls `search_knowledge` and answers from the passage; the member finds the notice, the organization's endpoint is sent `knowledge.document_ready`, signed; the tokens are counted to the member; and a member of another organization finds none of it: no file, no passage, no conversation, no notice, no delivery.
+5. **`docs/features/recipes.md`** (template-only, linked from `docs/features/README.md` and `llms.txt`): how to combine features, for a coding agent. For each: what the user gets, the `--with` that keeps it, what is wired already, what is left to write, and how to test it. At least: chat with your documents; an assistant that searches the web and reads pages; web pages in a knowledge base; and one worked example with all its code, "tell me when this page changes" (a module with a job, `ScrapeService`, a notice), run in a scratch copy as the notifications guide's recipe was.
+6. **The first screen of `README.md`:** what the toolkit has, by feature, each with its guide, so that a person or an agent who opens the repository sees in ten seconds that "a chat with an AI agent", "search in documents", "web search", "reading a page", "uploads", "notifications" and "webhooks" are there to take. The lines of a pack carry its marker.
+
+**Edge cases, each with a test:** a document that fails, is tried again and fails again (two notices, since each is an event of its own); a handler that runs twice (one); a document or a file deleted between the event and its handler (no notice); the person who asked has left the organization, or their account is deleted (no notice, and no error); a name of 200 characters, or with characters that reorder text; `rag` in an app without `notifications` and without `outgoing-webhooks`.
+
+**Requirement IDs:** NTF-02, HOOK-02, and the ones of the packs it touches; no new ones.
+
+**Done when:** the checks of the Global Constraints pass for `files` and `rag`, and every selection that keeps some of these packs and not the others composes (`node scripts/check-packs.mjs`; `pnpm test:compose` for `no-notifications` and `no-outgoing-webhooks`).
