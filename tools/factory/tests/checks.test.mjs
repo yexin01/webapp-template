@@ -563,21 +563,24 @@ test("a heavy check keeps the heavy lock until what it left running is gone", as
     heavy: true,
     home,
     purpose: "20261221-x:verify",
-    killGraceMs: 1200,
+    killGraceMs: 3000,
   }).then((record) => (recorded = record));
-  await until(() => existsSync(started));
-  await sleep(500);
-  assert.equal(recorded, null, "the record waits for the job");
-  assert.equal(readLock({ home, name: "heavy" })?.purpose, "20261221-x:verify", "the lock is still held");
-  await assert.rejects(acquireLock({ home, name: "heavy", purpose: "the next heavy check" }), LockBusyError);
-  const during = statSync(beat).size;
-  await sleep(100);
-  assert.ok(statSync(beat).size > during, "the job is still running");
-
-  await running;
+  try {
+    await until(() => existsSync(started));
+    await sleep(500);
+    assert.equal(recorded, null, "the record waits for the job");
+    assert.equal(readLock({ home, name: "heavy" })?.purpose, "20261221-x:verify", "the lock is still held");
+    await assert.rejects(acquireLock({ home, name: "heavy", purpose: "the next heavy check" }), LockBusyError);
+    // the job is still running: it writes again, however long a busy machine takes to let it
+    const during = statSync(beat).size;
+    await until(() => statSync(beat).size > during);
+    assert.equal(recorded, null, "and the record still waits for it");
+  } finally {
+    await running; // also when an assertion failed: the next test counts the signal handlers of this process
+  }
   assert.equal(recorded.status, "pass");
   assert.equal(recorded.tail, "done");
-  assert.ok(recorded.durationMs >= 1000, `the grace period was waited for: ${recorded.durationMs} ms`);
+  assert.ok(recorded.durationMs >= 2800, `the grace period was waited for: ${recorded.durationMs} ms`);
   const size = statSync(beat).size;
   await sleep(300);
   assert.equal(statSync(beat).size, size, "no process of the check outlives its record");

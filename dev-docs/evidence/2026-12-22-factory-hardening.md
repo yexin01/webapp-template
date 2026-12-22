@@ -89,9 +89,11 @@ The full check above is `pnpm verify` on `6b5df32`. Outside the fence ran (`loca
 | The same with git 2.39.5 | `ab9d34b` | The CLI refuses, as it should: "this git is too old to compare files with a commit safely", and `factory doctor` fails the check `git` |
 | The other six selections | | NOT RUN on this branch; CI's `compose` job runs all eight |
 | The browser tests of the trimmed copies (`--e2e`) | | NOT RUN |
-| `pnpm verify` outside the fence | | NOT RUN: the same command ran inside it |
+| `pnpm verify` outside the fence | `eafeecf` | All steps but `factory-tests` passed, `secrets` skipped; see below |
 
-The final code is `ab9d34b`, one commit after `6b5df32`, which changes `tools/factory/` alone (the old git, and a test of the locks that a busy machine could fail) with its documentation. The steps of `pnpm verify` that it can touch ran again on it: `packs`, `contracts`, `contracts-compat` (against `f9601fa`), `scripts-tests`, `factory-tests`, `init-template`, `placeholders`, `links` and `secrets-self-test`, 9 passed. The whole of `pnpm verify` was NOT RUN on `ab9d34b`. The commit after it changes this record only.
+The final code is `ab9d34b`, one commit after `6b5df32`, which changes `tools/factory/` alone (the old git, and a test of the locks that a busy machine could fail) with its documentation. The steps of `pnpm verify` that it can touch ran again on it: `packs`, `contracts`, `contracts-compat` (against `f9601fa`), `scripts-tests`, `factory-tests`, `init-template`, `placeholders`, `links` and `secrets-self-test`, 9 passed. The whole of `pnpm verify` was NOT RUN on `ab9d34b`.
+
+Before the merge into `main`, `pnpm verify` ran once more on `eafeecf` (documentation only since `ab9d34b`), outside the fence, in three parts at the same time, on a machine that other test runs kept at a load of about 40. Every step passed but one (`secrets` was skipped, for want of `gitleaks`). `factory-tests` had 587 of 589: a test of the heavy lock expected a background job to write within 100 ms, which it did not at that load, and the check it left unfinished made the next test's count wrong. The code was not at fault. The test now waits for the job to write, and always waits for its check; so does a test of the same kind in `proc.test.mjs`. Those two test files and this record are all that changed after `eafeecf`, and the factory's tests ran again on the result.
 
 ## Not run
 
