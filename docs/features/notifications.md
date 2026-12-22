@@ -228,7 +228,7 @@ The bell is in the header of a signed-in user, and links to `/notifications`: th
 
 **In a new app**, keep it when you create the app: `pnpm init-template --with notifications`. <!-- pack:template -->
 
-**In an app made from this template**, the pack's files and lines come in with one merge: see [the features index](README.md#take-a-feature). `pnpm --silent pack:show notifications --summary`, in a clone of this repository, lists every file and every line of the shared ones. <!-- pack:template -->
+**In an app made from this template**, the pack's files and lines come in with the template's update: see [the features index](README.md#take-a-feature). `pnpm --silent pack:show notifications --summary`, in a clone of this repository, lists every file and every line of the shared ones. <!-- pack:template -->
 
 **In another codebase**, copy the files of this list as they are, then write what the tables below name.
 [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->

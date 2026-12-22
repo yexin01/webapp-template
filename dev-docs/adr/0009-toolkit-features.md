@@ -42,7 +42,7 @@ Rules for reading this record:
 1. A pack names the packs it cannot do without (`requires`): `assistant` needs `llm`; `rag` needs `llm` and `files`. `--with rag` keeps all three and says so.
 2. The preset `no-<name>` leaves out the pack and whatever requires it. A state that `requires` makes impossible is not a missing test.
 3. Code of a pack may name what the packs it requires brought. Nothing else in the footprint check is relaxed.
-4. `pnpm --silent pack:show <name> [--json]` prints all that a pack is: its files, its regions of shared files with their text, its settings, dependencies and JSON entries. An agent that adds a feature to an app made from the template earlier copies from that, so adding a pack back stays a guided copy (ADR-0007, C3 item 4) but nothing has to be searched for.
+4. `pnpm --silent pack:show <name> [--json]` prints all that a pack is: its files, its regions of shared files with their text, its settings, dependencies and JSON entries. An app made from the template earlier takes a pack with the template's update instead ("Take a feature" in `docs/features/README.md`), which also brings what the core has gained since; a guided copy (ADR-0007, C3 item 4) fits an app whose core is at the template's commit.
 
 ## F3 — Written for agents that have never seen the repository
 
