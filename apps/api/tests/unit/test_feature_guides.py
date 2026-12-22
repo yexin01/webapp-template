@@ -23,11 +23,16 @@ a global of the web test setup.
 from __future__ import annotations
 
 import json
+import re
+import stat
+import subprocess
+import textwrap
+from functools import cache
 from pathlib import Path
 
 import pytest
 
-from tests.feature_guides import check
+from tests.feature_guides import block_of, check, parse, unlisted
 
 REPO = Path(__file__).resolve().parents[4]
 GUIDES = REPO / "docs" / "features"
@@ -45,6 +50,74 @@ def test_what_a_guide_says_to_copy_is_whole(guide: str) -> None:
     assert check(REPO, guide, WITHOUT_BLOCK) == []
 
 
+@cache
+def pack_files() -> dict[str, list[str]]:
+    """The tracked files each pack owns, as the manifest says (``scripts/lib/packs.mjs``, read with node)."""
+    script = (
+        'const m = await import("./scripts/lib/packs.mjs"); const files = m.trackedFiles(".");'
+        "const owned = m.PACKS.map((p) => [p.name, files.filter((f) => m.ownedBy(f, p.owns))]);"
+        "console.log(JSON.stringify(Object.fromEntries(owned)));"
+    )
+    command = ["node", "--input-type=module", "-e", script]
+    out = subprocess.run(command, cwd=REPO, check=True, capture_output=True, text=True, timeout=60)  # noqa: S603
+    found: dict[str, list[str]] = json.loads(out.stdout)
+    return found
+
+
+@pytest.mark.parametrize("guide", sorted(page.name for page in GUIDES.glob("*.md") if page.name not in WITHOUT_BLOCK))
+def test_every_module_and_test_of_the_pack_is_listed_or_named(guide: str) -> None:
+    """A test dropped from a list, or a module that is run or loaded by its name alone, is noticed."""
+    owned = pack_files()[guide.removesuffix(".md")]
+    assert unlisted(REPO, guide, owned) == []
+
+
+# -- What an app has of a guide -------------------------------------------------------------------------------------
+
+# What ``pnpm init-template`` takes away, or what is true of this repository only.
+TEMPLATE_ONLY = (
+    "pack:show",
+    "check:packs",
+    "test:compose",
+    "test:recipe",
+    "init-template --with",
+    "README.md#take-a-feature",
+    "scripts/lib/packs.mjs",
+    "dev-docs/evidence/2",
+)
+TEMPLATE_LINES = re.compile(
+    r"^<!-- pack:template:start -->$.*?^<!-- pack:template:end -->$|^.*<!-- pack:template -->$", re.M | re.S
+)
+
+
+@pytest.mark.parametrize("guide", sorted(page.name for page in GUIDES.glob("*.md") if page.name != "recipes.md"))
+def test_a_guide_in_an_initialized_app_names_nothing_that_the_app_lacks(guide: str) -> None:
+    """``recipes.md`` goes with the template; in every other page, what only the template has stands on lines marked
+    ``pack:template``, which ``init-template`` removes."""
+    kept = TEMPLATE_LINES.sub("", (GUIDES / guide).read_text(encoding="utf-8"))
+    assert [line[:100] for line in kept.splitlines() if any(said in line for said in TEMPLATE_ONLY)] == []
+
+
+@pytest.mark.parametrize("guide", sorted(page.name for page in GUIDES.glob("*.md") if page.name not in WITHOUT_BLOCK))
+def test_a_guide_says_that_the_routes_one_writes_answer_the_refusals(guide: str) -> None:
+    """A feature refuses by raising ``DomainError``: routes that do not answer it say 500 to every refusal."""
+    rows = [line for line in (GUIDES / guide).read_text(encoding="utf-8").splitlines() if line.startswith("|")]
+    pointer = "README.md#what-the-template-does-around-every-feature"
+    assert [row for row in rows if "DomainError" in row and pointer in row]
+
+
+def test_the_body_limit_and_its_test_are_taken_alone(tmp_path: Path) -> None:
+    """The index says: copy that file, with its test. So the two need starlette and the test's own tools alone."""
+    api = "apps/api/"
+    files = [f"{api}app/__init__.py", f"{api}app/kernel/__init__.py", f"{api}app/kernel/http/__init__.py"]
+    files.append(f"{api}app/kernel/http/body_limit.py")
+    tests = [f"{api}tests/__init__.py", f"{api}tests/unit/__init__.py", f"{api}tests/unit/test_body_size_limit.py"]
+    block = listed("files", *files) + listed("tests", *tests)
+    block += listed("packages", "anyio", "pytest>=9.1,<10", "starlette")
+    taken = [*files, *tests, f"{api}pyproject.toml", f"{api}uv.lock"]
+    copied = {path: (REPO / path).read_text(encoding="utf-8") for path in taken if (REPO / path).is_file()}
+    assert check(tree(tmp_path, block, copied), "pack.md", {}) == []
+
+
 # -- The check itself, on trees of its own --------------------------------------------------------------------------
 
 PYPROJECT = """
@@ -56,6 +129,43 @@ dev = ["pytest>=9.1,<10"]
 """
 LOCK = "".join(f'[[package]]\nname = "{name}"\n' for name in ("anyio", "httpx", "pyjwt", "pymupdf", "pytest"))
 PACKAGE_JSON = json.dumps({"dependencies": {"react": "19.3.1"}, "devDependencies": {"vitest": "5.0.5"}})
+
+
+# -- The commands of the index --------------------------------------------------------------------------------------
+
+
+def test_the_commands_of_the_index_copy_a_list_and_leave_what_the_host_has(tmp_path: Path) -> None:
+    """Way 3 of "Take a feature", run as written on a host that has some of it already: a folder shut to others, a
+    folder that is a link, a file of its own at a listed path, and a space in its path."""
+    index = (GUIDES / "README.md").read_text(encoding="utf-8")
+    [block] = [b for b in re.findall(r"^ *```bash\n(.*?)^ *```$", index, re.M | re.S) if "```take" in b]
+    host, web, shared = tmp_path / "my api", tmp_path / "my web", tmp_path / "shared kernel"
+    for folder in (host / "app", web, shared):
+        folder.mkdir(parents=True)
+    (shared / "mine.py").write_text("mine\n", encoding="utf-8")
+    (host / "app" / "kernel").symlink_to(shared)
+    (host / "app" / "__init__.py").write_text("# mine\n", encoding="utf-8")
+    (host / "app").chmod(0o700)
+    places = {"<clone>": str(REPO), "<your-api>": str(host), "<your-web>": str(web), "<name>": "websearch"}
+    script = textwrap.dedent(block)
+    for placeholder, place in places.items():
+        script = script.replace(placeholder, place)
+
+    done = subprocess.run(["bash", "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=60)  # noqa: S603, S607
+
+    assert (done.returncode, done.stderr) == (0, "")
+    assert stat.S_IMODE((host / "app").stat().st_mode) == 0o700
+    assert (host / "app" / "kernel").is_symlink()
+    assert (host / "app" / "__init__.py").read_text(encoding="utf-8") == "# mine\n"
+    assert "app/__init__.py" in done.stdout
+    own = parse(block_of(REPO, "websearch.md") or "")
+    for heading, root, part in (
+        ("files", host, "apps/api/"),
+        ("tests", host, "apps/api/"),
+        ("web files", web, "apps/web/"),
+    ):
+        for path in own[heading]:
+            assert (root / path.removeprefix(part)).is_file(), path
 
 
 def tree(root: Path, block: str, files: dict[str, str], guide: str = "pack.md") -> Path:
@@ -316,4 +426,203 @@ def test_a_web_test_brings_the_globals_it_uses(tmp_path: Path) -> None:
 
     assert check(tree(tmp_path, block, {"apps/web/src/a.test.ts": source}), "pack.md", {}) == [
         "apps/web/src/a.test.ts uses describe and expect without importing them from vitest"
+    ]
+
+
+# -- The calls of a guide's tables ------------------------------------------------------------------------------------
+
+WIRING_CODE = """
+from dataclasses import dataclass, field
+
+class Meter:
+    def __init__(self, transactions, clock, *, per_day: int = 1) -> None: ...
+    def today(self, ctx): ...
+
+class Report:
+    def report(self, ctx): ...
+
+class Base:
+    def __init__(self, *, model: str, timeout_seconds: float, api_key=None) -> None: ...
+
+class Provider(Base):
+    pass
+
+class Compatible(Base):
+    def __init__(self, *, base_url=None, **options) -> None:
+        super().__init__(**options)
+
+class Named(Base):
+    def __init__(self, *, api_key: str, **calls) -> None:
+        super().__init__(model="its-own", api_key=api_key, **calls)
+
+@dataclass(frozen=True)
+class Limits:
+    steps: int
+    seconds: int = 1
+    tools: list = field(default_factory=list)
+
+class Service:
+    def list(self, ctx, *, after=None): ...
+"""
+
+
+def wired(tmp_path: Path, *rows: str, outside: str = "") -> list[str]:
+    """The problems of a guide whose table has ``rows``, with the pack ``pack`` and a core file that is listed."""
+    table = "| File | Give it |\n|---|---|\n" + "".join(f"| {row} | x |\n" for row in rows)
+    block = listed("files", "apps/api/app/__init__.py", "apps/api/app/core.py")
+    files = {
+        "docs/features/pack.md": f"# A pack\n\n## Take it elsewhere\n\n```take\n{block}```\n\n{table}{outside}",
+        "apps/api/app/core.py": "class Clock:\n    def now(self): ...\n",
+        "apps/api/app/other.py": "class Elsewhere: ...\n",
+        "apps/api/app/modules/__init__.py": "",
+        "apps/api/app/modules/pack/__init__.py": "",
+        "apps/api/app/modules/pack/module.py": WIRING_CODE,
+    }
+    return check(tree(tmp_path, block, {**files}, guide="unused.md"), "pack.md", {})
+
+
+def test_a_call_that_is_written_as_the_code_has_it(tmp_path: Path) -> None:
+    rows = [
+        "`meter = Meter(transactions, clock, per_day=…)`, then `meter.today(ctx)`",
+        "`Provider(model=\u2026, timeout_seconds=10.0)` or `Compatible(model=…, timeout_seconds=1.0, base_url=…)`",
+        "`Limits(steps=…, tools=[*yours])`, `Limits(…)` and `lambda: Clock().now()`",
+        "`await Service().list(ctx, after=…)`; raises `TypeError(…)` \\| `.now() -> datetime`",
+        "a `repo` with `today(ctx)` and `now()`; `Named(api_key=…, timeout_seconds=1.0)`",
+        "the function `app.ctx_user_id()` of the database, whose schema is called `app` too",
+    ]
+
+    assert wired(tmp_path, *rows) == []
+
+
+@pytest.mark.parametrize(
+    ("row", "says"),
+    [
+        ("`service.documents(ctx)`", "`service.documents(ctx)`: nothing of this pack or of a listed file is documents"),
+        (
+            "`AnthropicChatModel(model=…)`",
+            "`AnthropicChatModel(model=…)`: nothing of this pack or of a listed file is AnthropicChatModel",
+        ),
+        ("`Elsewhere()`", "`Elsewhere()`: nothing of this pack or of a listed file is Elsewhere"),
+        ("`Meter(t, c, per_user_per_day=…)`", "`Meter(t, c, per_user_per_day=…)`: Meter takes no per_user_per_day"),
+        (
+            "`Provider(model=…, timeout_seconds=1, max_retries=…)`",
+            "`Provider(model=…, timeout_seconds=1, max_retries=…)`: Provider takes no max_retries",
+        ),
+        (
+            "`Compatible(model=…, timeout_seconds=1, retries=…)`",
+            "`Compatible(model=…, timeout_seconds=1, retries=…)`: Compatible takes no retries",
+        ),
+        ("`Meter(transactions)`", "`Meter(transactions)`: Meter also needs clock"),
+        ("`Meter(t, c, 5)`", "`Meter(t, c, 5)`: Meter takes 2 arguments by position, not 3"),
+        ("`Limits(seconds=2)`", "`Limits(seconds=2)`: Limits also needs steps"),
+        (
+            "`Named(api_key=1, timeout_seconds=1, model=2)`",
+            "`Named(api_key=1, timeout_seconds=1, model=2)`: Named takes no model",
+        ),
+        ("`documents(ctx)`", "`documents(ctx)`: nothing of this pack or of a listed file is documents"),
+    ],
+)
+def test_a_call_that_the_code_does_not_have(tmp_path: Path, row: str, says: str) -> None:
+    assert wired(tmp_path, row) == [says]
+
+
+def test_a_method_is_of_the_class_its_name_was_made_of(tmp_path: Path) -> None:
+    """``report`` is a method of another class: the row that made a ``Meter`` cannot call it on that."""
+    row = "`meter = Meter(t, c)`, then `meter.report(ctx)`"
+
+    assert wired(tmp_path, row) == ["`meter.report(ctx)`: Meter takes no call report"]
+
+
+def test_only_what_is_to_be_written_is_read(tmp_path: Path) -> None:
+    """A call in another section, or in a fenced block, is not the table's."""
+    outside = "\n```python\nnothing_at_all()\n```\n\n## In the UI\n\n`api.nothing()`\n"
+
+    assert wired(tmp_path, "`Clock().now()`", outside=outside) == []
+
+
+# -- The rename of a copy -------------------------------------------------------------------------------------------
+
+
+def test_a_listed_file_that_names_the_package_where_a_rename_would_miss_it(tmp_path: Path) -> None:
+    """A copy may give the package ``app`` another name (the index, "Take a feature"): the command rewrites
+    ``app.kernel`` and ``app.modules``, and nothing else."""
+    source = '''"""See app/a.py, and app. That is all."""
+PREFIX = "app."
+FOLDER = "app/kernel/errors.py"
+WHOLE = f"{__file__}/app/modules"
+JOINED = Path(__file__).parent / "app" / "modules"
+RENAMED = ("app.kernel.errors", "-m", "app.modules.a")
+SQL = "SELECT app.ctx_user_id() FROM app.users"
+OTHER = ("app", "an app", "webapp.", "myapp/x")
+'''
+    files = {"apps/api/app/a.py": "from pathlib import Path\n" + source}
+    root = tree(tmp_path, listed("files", "apps/api/app/__init__.py", "apps/api/app/a.py"), files)
+    said = "names the package where the rename of a copy would miss it"
+    assert check(root, "pack.md", {}) == [
+        f"apps/api/app/a.py:3: 'app.' {said}",
+        f"apps/api/app/a.py:4: 'app/kernel/errors.py' {said}",
+        f"apps/api/app/a.py:5: '/app/modules' {said}",
+        f"apps/api/app/a.py:6: 'app' {said}",
+    ]
+
+
+# -- What a list leaves out ------------------------------------------------------------------------------------------
+
+
+def test_a_second_block_would_not_be_read(tmp_path: Path) -> None:
+    root = tree(tmp_path, listed("files", "apps/api/app/__init__.py"), {})
+    page = root / "docs/features/pack.md"
+    page.write_text(page.read_text() + "\n```take\nfiles:\n  apps/api/app/missing.py\n```\n", encoding="utf-8")
+    assert check(root, "pack.md", {}) == ["has 2 take blocks, and only the first would be read"]
+
+
+def test_a_module_named_in_a_string_is_needed_as_an_imported_one_is(tmp_path: Path) -> None:
+    source = 'CHILD = ["-m", "app.child"]\nPATCHED = "app.other.thing"\nSQL = "app.users"\nLOG = "app.access"\n'
+    files = {"apps/api/app/a.py": source, "apps/api/app/child.py": "", "apps/api/app/other.py": "thing = 1\n"}
+    root = tree(tmp_path, listed("files", "apps/api/app/__init__.py", "apps/api/app/a.py"), files)
+    assert check(root, "pack.md", {}) == [
+        "apps/api/app/a.py imports apps/api/app/child.py, which the list does not bring",
+        "apps/api/app/a.py imports apps/api/app/other.py, which the list does not bring",
+    ]
+
+
+def test_a_unit_test_of_an_edge_case_that_the_list_leaves_out(tmp_path: Path) -> None:
+    """A test of a file of the core, which no pack owns: dropped from a list, an edge case still names it."""
+    block = listed("tests", "apps/api/tests/unit/test_kept.py")
+    section = (
+        f"## Take it elsewhere\n\n```take\n{block}```\n\n| `tests/unit/test_stays.py` | yours |\n\n"
+        "## Edge cases handled\n\n`unit/test_kept.py`, `unit/test_stays.py`: `test_x`; `unit/test_dropped.py`: `test_y`.\n"
+    )
+    root = tree(tmp_path, "", {"docs/features/pack.md": f"# A pack\n\n{section}"})
+    said = "is a test of an edge case, and the guide neither lists it nor names it under Take it elsewhere"
+    assert unlisted(root, "pack.md", []) == [f"apps/api/tests/unit/test_dropped.py {said}"]
+
+
+def test_a_module_or_a_test_of_the_pack_that_the_guide_leaves_out(tmp_path: Path) -> None:
+    owned = [
+        "apps/api/app/modules/pack/listed.py",
+        "apps/api/app/modules/pack/settings.py",
+        "apps/api/app/modules/pack/probe.py",
+        "apps/api/tests/unit/test_pack.py",
+        "apps/api/tests/unit/test_pack_dropped.py",
+        "apps/api/tests/integration/test_pack_model_tools.py",
+        "apps/web/src/features/pack/panel.test.tsx",
+        "apps/web/src/features/pack/queue.test.ts",
+        "apps/web/src/features/pack/panel.tsx",
+        "docs/features/pack.md",
+    ]
+    block = listed("files", "apps/api/app/modules/pack/listed.py")
+    block += listed("tests", "apps/api/tests/unit/test_pack.py")
+    section = (
+        f"## Take it elsewhere\n\n```take\n{block}```\n\n"
+        "| `modules/pack/settings.py` | yours |\n| `tests/integration/test_*_model_tools.py` | yours |\n"
+        "Stays: `features/pack/panel.test.tsx`, and the rest of `features/pack/`.\n\n"
+        "## Edge cases\n\n`unit/test_pack_dropped.py` and `probe.py` hold them.\n"
+    )
+    root = tree(tmp_path, "", {"docs/features/pack.md": f"# A pack\n\n{section}"})
+    said = "is of the pack, and the guide neither lists it nor names it under Take it elsewhere"
+    assert unlisted(root, "pack.md", owned) == [
+        f"apps/api/app/modules/pack/probe.py {said}",
+        f"apps/api/tests/unit/test_pack_dropped.py {said}",
+        f"apps/web/src/features/pack/queue.test.ts {said}",
     ]

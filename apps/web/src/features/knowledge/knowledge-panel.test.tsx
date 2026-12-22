@@ -976,14 +976,58 @@ describe("asking", () => {
     expect(api.searchKnowledge).not.toHaveBeenCalled();
   });
 
-  it("disables both buttons while it waits, and runs one request", async () => {
+  it("says both buttons are off while it waits, and runs one request", async () => {
     api.askKnowledge.mockReturnValue(new Promise(() => undefined));
     await renderPanel();
     await ask("When?");
-    expect(screen.getByRole("button", { name: "Answering…" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Search only" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Answering…" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "Search only" })).toHaveAttribute("aria-disabled", "true");
     await userEvent.type(screen.getByLabelText("Your question"), "{Enter}");
+    await userEvent.click(screen.getByRole("button", { name: "Search only" }));
     expect(api.askKnowledge).toHaveBeenCalledOnce();
+    expect(api.searchKnowledge).not.toHaveBeenCalled();
+  });
+
+  // A browser takes the focus from a button that becomes disabled, which jsdom does not show: so these are never
+  // disabled, they say that they are off and start nothing.
+  it.each([
+    {
+      name: "Ask",
+      waiting: "Answering…",
+      heading: /^Answer to/,
+      request: () => api.askKnowledge,
+      result: (): unknown => answer(),
+    },
+    {
+      name: "Search only",
+      waiting: "Searching…",
+      heading: /^Passages for/,
+      request: () => api.searchKnowledge,
+      result: (): unknown => ({ passages: [], waiting_for_reindex: 0 }),
+    },
+  ])("leaves the keyboard on $name while it waits, then takes it to the result", async (button) => {
+    let finish: () => void = () => undefined;
+    button.request().mockReturnValue(new Promise((resolve) => (finish = () => resolve(button.result()))));
+    const user = userEvent.setup();
+    await renderPanel();
+    await user.type(screen.getByLabelText("Your question"), "When?");
+
+    const pressed = screen.getByRole("button", { name: button.name });
+    await user.click(pressed);
+    expect(pressed).toHaveTextContent(button.waiting);
+    expect(pressed).toHaveFocus();
+    expect(pressed).toBeEnabled();
+    expect(pressed).toHaveAttribute("aria-disabled", "true");
+    // Pressed again, with the mouse and with each key that presses a button: nothing more is sent.
+    await user.click(pressed);
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(button.request()).toHaveBeenCalledOnce();
+    expect(pressed).toHaveFocus();
+
+    await act(async () => finish());
+    expect(screen.getByRole("heading", { level: 3, name: button.heading })).toHaveFocus();
+    expect(pressed).toHaveAttribute("aria-disabled", "false");
   });
 
   it("names both models' settings when an answer is refused for one, while search still works", async () => {

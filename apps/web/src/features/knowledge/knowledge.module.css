@@ -20,6 +20,12 @@
   margin-top: 0.75rem;
 }
 
+/* A button that waits says it is off (aria-disabled) and looks it, as a disabled one does. */
+.waiting[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .textarea,
 .select {
   display: block;

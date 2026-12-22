@@ -36,7 +36,7 @@ from fastapi import APIRouter, Request, Response
 from starlette.requests import ClientDisconnect
 
 from app.kernel.errors import DomainError, InvalidRequestError, RateLimitedError
-from app.kernel.http.problem import PayloadTooLargeError
+from app.kernel.http.body_limit import PayloadTooLargeError
 from app.kernel.http.schemas import errors
 from app.kernel.infrastructure.observability import ErrorThrottle
 

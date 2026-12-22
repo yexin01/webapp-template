@@ -437,9 +437,12 @@ describe("an answer that does not end well", () => {
     const run = await ask("Count", user);
     await run.emit(started(run), textEvent("One, two,"));
     await within(thread()).findByText("One, two,");
-    await user.click(screen.getByRole("button", { name: "Stop" }));
+    const stop = screen.getByRole("button", { name: "Stop" });
+    await user.click(stop);
     expect(within(thread()).getByText("One, two,")).toBeInTheDocument();
     expect(within(thread()).getByText("Stopped. What was said is kept.")).toBeInTheDocument();
+    // Send is another button: one button under both names would be a submit button while Stop is still pressed.
+    expect(screen.getByRole("button", { name: "Send" })).not.toBe(stop);
   });
 
   it("is asked again with a new ID and the same words", async () => {
