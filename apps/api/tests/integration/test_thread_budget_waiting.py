@@ -22,7 +22,8 @@ from app.kernel.errors import DependencyUnavailableError
 from app.kernel.events import Delivered, DomainEvent
 from app.kernel.http.own_threads import OwnThreads
 from app.kernel.infrastructure import db as db_module
-from app.kernel.infrastructure.db import API_ROLE, WORKER_ROLE, Database
+from app.kernel.infrastructure.db import API_ROLE, REQUEST_THREADS, WORKER_ROLE, Database
+from app.kernel.jobs import Job
 from tests.conftest import Harness, superuser_query
 from tests.outbox_harness import rows, seeded_event
 from tests.waiter_places import Crowd, select_one, waiting_for_a_connection
@@ -224,6 +225,67 @@ def test_a_job_over_http_is_not_refused_while_requests_take_every_waiter_place(
     assert answer.outcome.result(WAIT_SECONDS) == 200
     assert rows(h) == {event_id: ("processed", 1)}
     assert drain() == 200  # the job's claim was released
+
+
+def test_the_release_of_a_jobs_claim_waits_while_requests_take_every_waiter_place(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """The crowd gathers as the job's last act, so what still needs a connection is the release alone. Refused, the
+    job would answer 409 until its lease ran out."""
+    h = make_harness({"cron_secret": CRON_SECRET, "job_min_spacing_seconds": 0})
+    crowd, gathered = Crowd(h.container.kernel.database), threading.Event()
+
+    def run() -> dict[str, int]:
+        if not gathered.is_set():
+            crowd.gather()
+            gathered.set()
+        return {}
+
+    h.container.kernel.jobs.register(Job("crowded", "A job of the test.", "0 1 * * *", run))
+
+    def call() -> int:
+        return h.client.get("/api/v1/jobs/crowded", headers={"Authorization": f"Bearer {CRON_SECRET}"}).status_code
+
+    answer = Thread(call)
+    try:
+        assert gathered.wait(WAIT_SECONDS)
+        with pytest.raises(TimeoutError):
+            answer.outcome.result(0.5)  # the release waits
+    finally:
+        crowd.disperse()
+    assert answer.outcome.result(WAIT_SECONDS) == 200
+    assert call() == 200  # the claim was released
+
+
+def test_calls_of_a_job_beside_one_that_waits_for_a_connection_hold_no_request_thread(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """The budget leaves a job's thread out because a job runs once at a time. So a call made while one waits is
+    refused before it waits for anything, or whoever holds the secret could take every request thread."""
+    h = make_harness({"cron_secret": CRON_SECRET, "job_min_spacing_seconds": 0, "database_connect_timeout_seconds": 30})
+    database, headers = h.container.kernel.database, {"Authorization": f"Bearer {CRON_SECRET}"}
+    pool = database._pool(WORKER_ROLE)
+    calls = REQUEST_THREADS + 5
+
+    def drain() -> int:
+        return h.client.get("/api/v1/jobs/drain-outbox", headers=headers).status_code
+
+    with h.client:  # one event loop for every request, with the request threads of a server
+        held = [pool.getconn() for _ in range(pool.max_size)]
+        try:
+            made = [Thread(drain) for _ in range(calls)]
+
+            def arrived() -> bool:
+                waiting = waiting_for_a_connection(database)  # each of these holds a request thread
+                return waiting == REQUEST_THREADS or waiting + sum(call.outcome.done() for call in made) == calls
+
+            wait_until(arrived, "the calls did not arrive")
+            other = Thread(lambda: h.client.get("/api/v1/jobs/no-such-job", headers=headers).status_code)
+            assert other.outcome.result(WAIT_SECONDS) == 404  # it needs a request thread, and gets one
+        finally:
+            for connection in held:
+                pool.putconn(connection)
+        assert sorted(call.outcome.result(WAIT_SECONDS) for call in made) == [200] + [409] * (calls - 1)
 
 
 class Watch:
