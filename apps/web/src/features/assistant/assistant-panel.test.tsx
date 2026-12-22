@@ -1046,6 +1046,35 @@ describe("where the keyboard is when the box is off, for want of a model", () =>
     expect(items()[0]).toHaveFocus();
   });
 
+  it.each([
+    ["the mouse", true],
+    ["the keyboard", false],
+  ])(
+    "scrolls to it after Try again only for a press by the keyboard, here by %s",
+    async (way, preventScroll) => {
+      open();
+      api.listMessages
+        .mockResolvedValueOnce(newest())
+        .mockRejectedValueOnce(ApiError.network())
+        .mockResolvedValueOnce(messages([said("u1", "user", "Older")]));
+      const user = userEvent.setup();
+      await renderPanel();
+      await user.click(await screen.findByRole("button", { name: "Show earlier messages" }));
+      const again = within(await screen.findByRole("alert")).getByRole("button", { name: "Try again" });
+      const focus = vi.spyOn(HTMLElement.prototype, "focus");
+      if (way === "the mouse") await user.click(again);
+      else {
+        again.focus();
+        await user.keyboard("{Enter}");
+      }
+      await screen.findByText("Older");
+
+      expect(items()[0]).toHaveFocus();
+      expect(focus).toHaveBeenLastCalledWith({ preventScroll });
+      focus.mockRestore();
+    },
+  );
+
   it("goes to Show earlier messages when Try again cannot read them either", async () => {
     open();
     api.listMessages.mockResolvedValueOnce(newest()).mockRejectedValue(ApiError.network());
@@ -1090,6 +1119,23 @@ describe("Show earlier messages and the reader's view", () => {
 
     expect(items()[0]).toHaveFocus();
     expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+    focus.mockRestore();
+  });
+
+  it("brings that message into view for a press by keyboard, which would not see it otherwise", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "One")]));
+    api.listMessages
+      .mockResolvedValueOnce(messages([said("u2", "user", "Newer")], "older"))
+      .mockResolvedValueOnce(messages([said("u1", "user", "Older")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    (await screen.findByRole("button", { name: "Show earlier messages" })).focus();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await user.keyboard("{Enter}");
+    await screen.findByText("Older");
+
+    expect(items()[0]).toHaveFocus();
+    expect(focus).toHaveBeenLastCalledWith({ preventScroll: false });
     focus.mockRestore();
   });
 });
