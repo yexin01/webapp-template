@@ -214,6 +214,24 @@ def test_the_wiring_of_llm_md_runs_without_a_key_from_start_to_close(monkeypatch
     assert opened == []
 
 
+@pytest.mark.parametrize(
+    "forgotten", [("api_key",), ("model",), ("embedding_key",), ("embedding_model",), ("api_key", "embedding_model")]
+)
+def test_the_wiring_of_llm_md_refuses_to_start_without_what_a_real_call_needs(
+    monkeypatch: pytest.MonkeyPatch, forgotten: tuple[str, ...]
+) -> None:
+    opened = _clients_opened(monkeypatch)
+    build = shown("llm.md", "wiring")["build_llm"]
+    given = {"api_key": KEY, "model": MODEL, "embedding_key": "another-key", "embedding_model": MODEL}
+    for argument in forgotten:
+        del given[argument]
+
+    with pytest.raises(ValueError, match=f"^missing: {', '.join(forgotten)}$"):
+        build(_Transactions(_Counts()), FrozenClock(), _Limiter(), **given)
+
+    assert opened == []
+
+
 # --------------------------------------------------------------------------------------- README.md, the error handlers
 
 

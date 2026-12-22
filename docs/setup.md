@@ -67,6 +67,10 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D17 | Make the adopter decisions (contacts, data policy, backups, performance targets) | [Before you launch](deployment.md#before-you-launch) |
 | D18 | Verify the production sending domain in Resend and create a production key, or set `EMAIL_MODE=disabled` | [Resend production](deployment.md#resend-production) | <!-- pack:resend -->
 | D19 | If the app sends webhooks, set the production signing key and mode, and run `drain-outbox` often enough for retries; else set `OUTGOING_WEBHOOKS_MODE=disabled` | [Webhooks production](deployment.md#webhooks-production) | <!-- pack:outgoing-webhooks -->
+| D20 | If the app takes uploads, create the production bucket, its key and its CORS rule; else set `FILES_MODE=disabled` | [File store production](deployment.md#file-store-production) | <!-- pack:files -->
+| D21 | If the app calls a language model, create a production key with a spending limit; else set `LLM_MODE=disabled` | [Language model production](deployment.md#language-model-production) | <!-- pack:llm -->
+| D22 | If the app searches the web, create a production key with a spending limit; else set `WEBSEARCH_MODE=disabled` | [Web search production](deployment.md#web-search-production) | <!-- pack:websearch -->
+| D23 | If the app reads web pages, set the production mode and your user agent, and for Firecrawl a production key with a spending limit; else set `SCRAPE_MODE=disabled` | [Web page reading production](deployment.md#web-page-reading-production) | <!-- pack:scrape -->
 
 ### Authorizations only the owner can give
 
@@ -74,7 +78,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 |---|---|---|
 | A1 | Push to a remote repository, or change its settings | [Authorizations](deployment.md#authorizations) |
 | A2 | The first preview deployment, with sandbox credentials | [Authorizations](deployment.md#authorizations) |
-| A3 | Commands that change a provider account or a hosted database (`--send-test-events`, `E2E_SANDBOX=1 pnpm test:e2e`, which creates a user in your Clerk development instance, `pnpm verify:sandbox`, which runs it, the commands of the integrations you use, `--allow-remote`, the Database migrate workflow), or the same actions through a provider's MCP server or CLI | [Authorizations](deployment.md#authorizations) |
+| A3 | Commands that change a provider account or a hosted database (`--send-test-events`, `pnpm check:setup` where one of its checks writes or spends, `E2E_SANDBOX=1 pnpm test:e2e`, which creates a user in your Clerk development instance, `pnpm verify:sandbox`, which runs it, the commands of the integrations you use, `--allow-remote`, the Database migrate workflow), or the same actions through a provider's MCP server or CLI | [Authorizations](deployment.md#authorizations) |
 | A4 | A production release | [Authorizations](deployment.md#authorizations) |
 | A5 | Live verification in production | [Authorizations](deployment.md#authorizations) |
 
@@ -377,7 +381,7 @@ Optional: without it, `FILES_MODE=mock` keeps files in a folder on this machine.
    NEXT_PUBLIC_FILES_ORIGIN=https://...
    ```
 
-2. Check: **(A3)** `pnpm check:setup` writes, copies, reads and deletes one small object in the bucket, and follows a download address of it. Then upload a file on `/files` and download it: the browser must save it, not open it.
+2. Check: **(A3)** `pnpm check:setup` writes, copies, reads and deletes one small object in the bucket, and follows a download address of it; while `FILES_MODE=sandbox`, every later run does it again. Then upload a file on `/files` and download it: the browser must save it, not open it.
 
 <!-- pack:files:end -->
 <!-- pack:resend:start -->
@@ -415,7 +419,7 @@ Optional. With `LLM_MODE=mock`, the default, `/knowledge` adds, searches and ans
 Optional: without it, `WEBSEARCH_MODE=mock` answers with made-up results.
 
 1. **[YOU S14]** Create an account and an API key at one of [Tavily](https://docs.tavily.com), [Brave](https://api-dashboard.search.brave.com) or [Exa](https://exa.ai/docs), and **set a spending limit there**. Then set `WEBSEARCH_PROVIDER` (`tavily`, `brave` or `exa`), `WEBSEARCH_API_KEY` and `WEBSEARCH_MODE=sandbox` in `.env`.
-2. Check: `pnpm check:setup` searches for the word `example` once, which costs one search. Then search on `/web-search`. The provider receives every query ([features/websearch.md](features/websearch.md)).
+2. Check: **(A3)** `pnpm check:setup` searches for the word `example` once, which costs one search; while `WEBSEARCH_MODE=sandbox`, every later run spends one too. Then search on `/web-search`. The provider receives every query ([features/websearch.md](features/websearch.md)).
 
 <!-- pack:websearch:end -->
 <!-- pack:scrape:start -->
