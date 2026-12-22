@@ -2,7 +2,8 @@
 chat adapter with one more method, so that the key's header, the address and what an error means are said once.
 
 - **Batches:** ``embed`` sends one batch. The service cuts a list into batches of at most ``max_batch_texts`` texts
-  and ``max_batch_characters`` characters; a text is never cut, and one longer than that goes alone.
+  and ``max_batch_characters`` characters; a text is never cut, and one longer than that goes alone. No batch holds
+  more than 256 texts, whatever the provider takes: its answer has to fit what is read of an answer.
 - **Retries** (LLM-03): at most two, within ``LLM_ANSWER_TIMEOUT_SECONDS``, each attempt waiting at most
   ``LLM_TIMEOUT_SECONDS``. Unlike a chat call, an embedding computed twice changes nothing, so a request that timed
   out or lost its connection after it left is sent again too. Never after a refusal.
@@ -70,7 +71,9 @@ class HttpEmbeddings(HttpChatModel):
     first in the bases of its provider's chat adapter, and says where its format differs."""
 
     path = "/v1/embeddings"
-    max_batch_texts = 2048
+    # Fewer than OpenAI takes: an answer is read up to MAX_ANSWER_BYTES, and a vector of 1,024 numbers is up to 25 KB
+    # of JSON, so more could not be read, and would be billed each time it was tried.
+    max_batch_texts = 256
     max_batch_characters = 150_000  # OpenAI takes 300,000 tokens a request; this stays under it at two a character
 
     def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings:

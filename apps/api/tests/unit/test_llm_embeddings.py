@@ -22,7 +22,14 @@ from app.modules.llm.adapters.embeddings import (
     MistralEmbeddings,
     OpenAIEmbeddings,
 )
-from app.modules.llm.domain import ContextTooLongError, EmbeddingPurpose, UnansweredError, Usage
+from app.modules.llm.adapters.http import MAX_ANSWER_BYTES
+from app.modules.llm.domain import (
+    EMBEDDING_DIMENSIONS,
+    ContextTooLongError,
+    EmbeddingPurpose,
+    UnansweredError,
+    Usage,
+)
 from tests.llm_stubs import KEY, Reply, provider_stub
 from tests.stub_server import Recorded
 
@@ -301,8 +308,27 @@ class TestBatchSizes:
             for model in [built(adapter, "http://127.0.0.1:1")]
         }
         assert sizes == {
-            "openai": (2048, 150_000),
+            "openai": (256, 150_000),
             "gemini": (100, 1_000_000),
             "mistral": (64, 16_000),
             "openai_compatible": (32, 500_000),
         }
+
+    @pytest.mark.parametrize("adapter", [OpenAIEmbeddings, GeminiEmbeddings, MistralEmbeddings, CompatibleEmbeddings])
+    def test_the_answer_to_a_full_batch_can_be_read(self, adapter: type[HttpEmbeddings]) -> None:
+        """An answer that is too large to read is billed all the same, and fails the same way every time."""
+        count = adapter.max_batch_texts
+        body = written_wide(count, gemini=adapter is GeminiEmbeddings)
+        assert len(body) <= MAX_ANSWER_BYTES // 2
+        with provider_stub(Reply(text=body)) as stub:
+            answer = built(adapter, stub.url).embed(["title"] * count, DOCUMENT)
+        assert len(answer.vectors) == count
+
+
+def written_wide(count: int, *, gemini: bool) -> str:
+    """An answer of ``count`` vectors with every number as long as JSON may write a double."""
+    vector = "[" + ", ".join(["-1.2345678901234567e-05"] * EMBEDDING_DIMENSIONS) + "]"
+    if gemini:
+        return '{"embeddings": [' + ", ".join(f'{{"values": {vector}}}' for _ in range(count)) + "]}"
+    items = (f'{{"object": "embedding", "index": {i}, "embedding": {vector}}}' for i in range(count))
+    return '{"object": "list", "data": [' + ", ".join(items) + "]}"
