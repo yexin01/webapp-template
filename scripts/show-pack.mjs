@@ -5,7 +5,8 @@
  * dependencies and JSON entries), and its entry in the manifest. It reads the files git tracks, as they are now, and
  * changes nothing. A large pack is too long to read in one go: `--summary` first, then one shared file at a time.
  * Beside the dependencies a pack adds, it lists what its own files import that the core has already: they are not to
- * merge here, and another codebase needs them as much.
+ * merge here, and another codebase needs them as much. An app whose core is older than the pack takes it by a merge
+ * of the template's newer state instead ("Take a feature" in docs/features/README.md).
  *
  *   pnpm --silent pack:show <name or alias>             everything, for a person
  *   pnpm --silent pack:show <name or alias> --summary   what to copy, and which lines of shared files to merge
@@ -44,6 +45,9 @@ const ENV_UNSET_VARIABLE = /^#\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
 const ENV_TAG = /^\s*#\s*>/;
 const MIGRATION = /(^|\/)migrations\/[^/]+\.sql$/;
 const MANIFEST_FILE = "scripts/lib/packs.mjs";
+/** Said under a pack's migrations: the runner refuses them in an app that has applied one numbered after them. */
+const MIGRATION_NOTE =
+  "A database refuses a migration numbered before one it has applied: an app with newer ones gives these later numbers, in this order.";
 const MANIFEST_NOTE = `In an app made from this template, this entry goes in the PACKS list of ${MANIFEST_FILE}, in place of one of the same name; an app that is not made from it needs no entry and no markers.`;
 /** The fields of a manifest entry, in the order the manifest writes them. */
 const ENTRY_ORDER = ["name", "aliases", "job", "provider", "keys", "requires", "owns", "npm", "python", "edits", "identifiers"];
@@ -286,6 +290,7 @@ export function describePack(root, name, packs = PACKS) {
   const npm = npmDependencies(root, pack);
   const python = pythonDependencies(root, pack);
   const sources = owned.map((file) => file.path);
+  const migrations = sources.filter((rel) => MIGRATION.test(rel));
   const core = { python: corePython(root, pack, packs, sources), npm: coreNpm(root, pack, packs, sources) };
   const json = jsonParts(root, pack);
   const merged = [...regions.map((region) => region.file), ...(env.length ? [ENV_FILE] : []), ...[...npm, ...python, ...json].map((part) => part.file)];
@@ -306,7 +311,8 @@ export function describePack(root, name, packs = PACKS) {
     python,
     core,
     json,
-    migrations: owned.map((file) => file.path).filter((rel) => MIGRATION.test(rel)),
+    migrations,
+    migrationsNote: migrations.length ? MIGRATION_NOTE : null,
     docs: files.includes(page) && existsSync(path.join(root, page)) ? page : null,
     manifest: { file: MANIFEST_FILE, note: MANIFEST_NOTE, entry: entryData(pack) },
   };
@@ -336,7 +342,7 @@ function sharedEntry(info, file) {
 
 /** The short form of `describePack`'s result: no region's text, and the shared files by their lines. */
 export function summaryOf(info) {
-  const { name, aliases, job, provider, keys, requires, commit, uncommittedChanges, docs, files, migrations, npm, python, core } = info;
+  const { name, aliases, job, provider, keys, requires, commit, uncommittedChanges, docs, files, migrations, migrationsNote, npm, python, core } = info;
   return {
     name,
     aliases,
@@ -349,6 +355,7 @@ export function summaryOf(info) {
     docs,
     files,
     migrations,
+    migrationsNote,
     env: info.env.map((variable) => ({ name: variable.name, default: variable.default, commentedOut: variable.commentedOut })),
     npm,
     python,
@@ -398,7 +405,7 @@ const copied = (info) => [
       return `  ${file.path} (${file.lines === null ? "not text" : `${file.lines} lines`}${also})`;
     }),
   ),
-  ...section("Migrations (among the files to copy)", info.migrations.map((rel) => `  ${rel}`)),
+  ...section("Migrations (among the files to copy)", [...info.migrations, ...(info.migrationsNote ? [info.migrationsNote] : [])].map((line) => `  ${line}`)),
 ];
 
 const regionLines = (region) => {

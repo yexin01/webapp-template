@@ -197,6 +197,24 @@ test("renderText says which files to copy whole and which to merge, and what the
   assert.doesNotMatch(empty, /Take what it requires/);
 });
 
+test("the migrations come with the rule an app meets: a database refuses a file numbered before one it has applied", (t) => {
+  const { dir } = repo(t, FILES);
+  const info = describePack(dir, "mail", MANIFEST);
+  const note = /^A database refuses a migration numbered before one it has applied: an app with newer ones gives these later numbers, in this order\.$/;
+  assert.match(info.migrationsNote, note);
+  // Under the files it speaks of, in both texts, and as a field of both kinds of data.
+  for (const text of [renderText(info), renderSummary(info)]) {
+    assert.ok(text.includes(`  supabase/migrations/20260101000000_mail.sql\n  ${info.migrationsNote}\n`), text);
+  }
+  for (const args of [["mail", "--json"], ["mail", "--summary", "--json"]]) {
+    assert.equal(JSON.parse(command(dir, args).stdout).migrationsNote, info.migrationsNote, args.join(" "));
+  }
+  // A pack without migrations has nothing to number.
+  const none = describePack(dir, "queue", MANIFEST);
+  assert.equal(none.migrationsNote, null);
+  assert.doesNotMatch(renderSummary(none), /A database refuses/);
+});
+
 test("the command: a name or an alias, --json, wrong usage and an unknown pack", (t) => {
   const { dir } = repo(t, FILES);
   const run = (args) => {
