@@ -89,6 +89,11 @@ HANDLERS = {
 }
 # pack:outgoing-webhooks:start
 HANDLERS["projects.created"].append("outgoing_webhooks.fan_out")
+HANDLERS["files.file_deleted"].append("outgoing_webhooks.fan_out")  # pack:files
+HANDLERS["files.file_failed"].append("outgoing_webhooks.fan_out")  # pack:files
+HANDLERS["files.file_ready"].append("outgoing_webhooks.fan_out")  # pack:rag
+HANDLERS["rag.document_failed"].append("outgoing_webhooks.fan_out")  # pack:rag
+HANDLERS["rag.document_ready"].append("outgoing_webhooks.fan_out")  # pack:rag
 HANDLERS.setdefault("identity.user_deleted", []).append("outgoing_webhooks.forget_user")
 HANDLERS["outgoing_webhooks.delivery_due"] = ["outgoing_webhooks.deliver"]
 # pack:outgoing-webhooks:end

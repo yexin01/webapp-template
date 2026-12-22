@@ -300,9 +300,11 @@ export const PACKS = [
       "apps/api/tests/unit/test_files_settings.py",
       "apps/api/tests/integration/test_files_api.py",
       "apps/api/tests/integration/test_files_model_tools.py",
-      // Its notice of a file that cannot be read; the second needs the notifications pack too.
+      // Its notice of a file that cannot be read; the second needs the notifications pack too, and the events a
+      // customer may subscribe to need outgoing-webhooks.
       "apps/api/tests/integration/test_files_notices.py",
       "apps/api/tests/integration/test_files_notifications.py",
+      "apps/api/tests/integration/test_files_webhooks.py",
       "apps/api/tests/integration/test_files_rls.py",
       "supabase/migrations/20261222000200_files.sql",
       "apps/web/src/features/files/",
@@ -319,7 +321,7 @@ export const PACKS = [
     // Its settings (never LOCKFILES or ENV_FILES: the word is everywhere), its module and classes, its integration
     // key, its tables, its events and job, its routes and page, and the one library only it uses. Never "files" alone.
     identifiers:
-      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileFailed|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_failed|file_deleted|extract|tell_failed|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b|(?:features|app)\/files\b|\bFilesPanel\b|["'`]\/files(?=["'`?#])/i,
+      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileFailed|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_failed|file_deleted|extract|tell_failed|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b|(?:features|app)\/files\b|\bFilesPanel\b|["'`]\/files(?=["'`?#])|["'`]file\.(?:ready|failed|deleted)\b/i,
   }),
   pack({
     name: "rag",
@@ -341,7 +343,7 @@ export const PACKS = [
     // Its settings, module and classes, tables, permissions, events, routes, job and tool, and its requirements. Never
     // "knowledge" alone, which is prose.
     identifiers:
-      /(?<![A-Za-z0-9_])RAG_|(?<![A-Za-z0-9_])rag_(?:documents|chunks|helpers|reservations|searches|max|answer)|modules[./]rag\b|\b(?:KnowledgeService|KnowledgeLimits|RagSettings|RagModule|build_rag)\b|\bKNOWLEDGE_(?:READ|ADD|DELETE)\b|\bknowledge:(?:read|add|delete)\b|\brag\.(?:document_added|document_ready|document_failed|passages_stored|cut|embed|file_ready|tell_ready|tell_failed)\b|\/(?:v1|\{org_id\})\/rag\b|\breindex-knowledge\b|\bsearch_knowledge\b|\bRAG-0\d\b/i,
+      /(?<![A-Za-z0-9_])RAG_|(?<![A-Za-z0-9_])rag_(?:documents|chunks|helpers|reservations|searches|max|answer)|modules[./]rag\b|\b(?:KnowledgeService|KnowledgeLimits|RagSettings|RagModule|build_rag)\b|\bKNOWLEDGE_(?:READ|ADD|DELETE)\b|\bknowledge:(?:read|add|delete)\b|\brag\.(?:document_added|document_ready|document_failed|passages_stored|cut|embed|file_ready|tell_ready|tell_failed)\b|\/(?:v1|\{org_id\})\/rag\b|\breindex-knowledge\b|\bsearch_knowledge\b|\bRAG-0\d\b|\bknowledge\.document_(?:ready|failed)\b/i,
   }),
   pack({
     name: "mcp",
@@ -464,6 +466,9 @@ export const PACKS = [
     owns: [
       "apps/api/app/modules/outgoing_webhooks/",
       "apps/api/app/kernel/public_events.py",
+      // The events the files and rag packs offer; each goes with its pack too.
+      "apps/api/tests/integration/test_files_webhooks.py",
+      "apps/api/tests/integration/test_rag_webhooks.py",
       "apps/api/tests/unit/test_public_events.py",
       "apps/api/tests/unit/outgoing_webhooks_signed_request.json",
       "apps/api/tests/unit/test_outgoing_webhooks_composition.py",

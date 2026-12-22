@@ -22,7 +22,7 @@ from app.kernel.notices import Notice
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
 from app.modules.rag.adapters.repository import PgKnowledgeRepository
-from app.modules.rag.domain import DocumentCode, DocumentFailed, DocumentReady
+from app.modules.rag.domain import Document, DocumentCode, DocumentFailed, DocumentReady
 from app.modules.rag.service import ingestion
 from tests.conftest import Harness, superuser_query
 from tests.rag_helpers import (
@@ -324,6 +324,30 @@ def test_a_document_given_up_for_a_used_up_budget_is_not_said_to_go_on(
     added(add_text(h, "user_alice", "Handbook", REFUNDS))
 
     age(h)
+    assert run_job(h) == {"reindexed": 0, "failed": 1}
+    drain(h)
+
+    assert [n.body for n in told.notices] == [
+        "Handbook: The allowance of model tokens stayed used up for three days. Try again when there is room."
+    ]
+
+
+def test_the_job_tells_the_code_it_stored_not_the_one_it_listed(
+    new_harness: Callable[..., Harness], told: Told, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    embedder = Embedder()
+    embedder.failures = {1: DependencyUnavailableError("down")}
+    h = new_harness(embedder)
+    added(add_text(h, "user_alice", "Handbook", REFUNDS))
+    age(h)
+    listing = PgKnowledgeRepository.unchanged_for
+
+    def noted_after(repository: PgKnowledgeRepository, hours: int, limit: int) -> list[Document]:
+        found = listing(repository, hours, limit)
+        superuser_query(h.database_url, "UPDATE app.rag_documents SET code = 'budget_exceeded'")
+        return found
+
+    monkeypatch.setattr(PgKnowledgeRepository, "unchanged_for", noted_after)
     assert run_job(h) == {"reindexed": 0, "failed": 1}
     drain(h)
 

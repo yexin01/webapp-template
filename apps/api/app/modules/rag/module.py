@@ -9,6 +9,7 @@ from app.kernel.http.auth import AuthDeps
 from app.kernel.http.own_threads import OwnThreads
 from app.kernel.infrastructure.config import CoreSettings
 from app.kernel.jobs import Job
+from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Subscription
 from app.modules.files.api import FileReady, FileService
 from app.modules.llm.api import EmbeddingService, LanguageModelService
@@ -99,5 +100,21 @@ def build_rag(
         ],
         notice_kinds=[DOCUMENT_READY_NOTICE, DOCUMENT_FAILED_NOTICE],
         model_tools=build_model_tools(service),  # pack:assistant
+        # pack:outgoing-webhooks:start
+        public_events=[
+            PublicEvent(
+                "knowledge.document_ready",
+                "A document of the knowledge base can be searched.",
+                DocumentReady,
+                data=("document_id",),
+            ),
+            PublicEvent(
+                "knowledge.document_failed",
+                "A document could not be added to the knowledge base.",
+                DocumentFailed,
+                data=("document_id", "code"),
+            ),
+        ],
+        # pack:outgoing-webhooks:end
     )
     return RagModule(service, contribution)
