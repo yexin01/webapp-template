@@ -274,12 +274,14 @@ export const PACKS = [
     owns: [
       "scripts/check-packs.mjs",
       "scripts/tests/check-packs.test.mjs",
+      "scripts/show-pack.mjs",
+      "scripts/tests/show-pack.test.mjs",
       "scripts/test-compose.mjs",
       "scripts/tests/compose.test.mjs",
       "dev-docs/00-brainstorming/",
       "dev-docs/01-plans/",
     ],
-    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "test:compose"] }],
+    edits: [{ file: "package.json", op: "deleteKeys", at: ["scripts"], keys: ["check:packs", "pack:show", "test:compose"] }],
     identifiers: null,
   }),
 ];
@@ -371,6 +373,7 @@ export const ALLOW = [
   { path: "scripts/tests/packs.test.mjs", packs: "*", reason: "the manifest's test names every pack" },
   { path: "scripts/check-packs.mjs", packs: "*", reason: "the footprint check names every pack and documents the marker forms" },
   { path: "scripts/tests/check-packs.test.mjs", packs: "*", reason: "the footprint check's test names every pack" },
+  { path: "scripts/tests/show-pack.test.mjs", packs: "*", reason: "the test of pack:show writes marker examples in its fixtures and reads every pack" },
 ];
 
 // ------------------------------------------------------------------------------------------------ selection
