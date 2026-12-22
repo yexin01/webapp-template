@@ -165,6 +165,61 @@ describe("usage panel", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Loading token usage…");
   });
 
+  describe("once the day it shows has ended", () => {
+    const SPENT = usage(500_000);
+    const NEXT = { ...usage(0), day: "2026-06-02", resets_at: "2026-06-03T00:00:00Z" };
+    const NONE = "0 of 500,000 tokens used today";
+    const later = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const tab = (state: DocumentVisibilityState) => {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+      act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ now: new Date("2026-06-01T23:59:00Z"), shouldAdvanceTime: true });
+      api.llmUsage.mockResolvedValueOnce(SPENT).mockResolvedValue(NEXT);
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it("reads again by itself, once, and polls no further", async () => {
+      render(<UsagePanel />);
+      await screen.findByText(/used up/);
+      await later(30_000);
+      expect(api.llmUsage).toHaveBeenCalledTimes(1); // the day has not ended
+
+      await later(60_000);
+      expect(await screen.findByText(NONE)).toBeInTheDocument();
+      expect(screen.queryByText(/used up/)).toBeNull();
+      await later(3_600_000);
+      tab("visible"); // shown again, and the new day has not ended
+      expect(api.llmUsage).toHaveBeenCalledTimes(2);
+    });
+
+    it("waits while the tab is hidden, and reads when it is shown", async () => {
+      render(<UsagePanel />);
+      await screen.findByText(/used up/);
+      tab("visible"); // shown before the day has ended
+      tab("hidden");
+      await later(3_600_000);
+      expect(api.llmUsage).toHaveBeenCalledTimes(1);
+      tab("visible");
+      expect(await screen.findByText(NONE)).toBeInTheDocument();
+      expect(api.llmUsage).toHaveBeenCalledTimes(2);
+    });
+
+    // A device that slept through the end of the day runs its timers late: the tab is shown first.
+    it("reads when a tab is shown after the end although no timer has run", async () => {
+      render(<UsagePanel />);
+      await screen.findByText(/used up/);
+      vi.setSystemTime(new Date("2026-06-02T08:00:00Z"));
+      tab("visible");
+      expect(await screen.findByText(NONE)).toBeInTheDocument();
+    });
+  });
+
   it("keeps a failure to render inside the card", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined); // React logs what a boundary catches
     broken.error = new Error("render failure");

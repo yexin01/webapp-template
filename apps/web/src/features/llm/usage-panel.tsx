@@ -1,7 +1,7 @@
 "use client";
 
 import { useAuth } from "@clerk/nextjs";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import type { Schemas } from "@/lib/api/client";
 import { useApi } from "@/lib/api/use-api";
@@ -21,9 +21,9 @@ const RENEWAL: Intl.DateTimeFormatOptions = {
 
 /**
  * What the signed-in user's calls to the language model used today, of what a day allows (LLM-15), for a page whose
- * feature calls the model. It reads when it appears, and again whenever `refresh` changes: give it a count of the
- * calls made, or the ID of the last answer. While it reads again it shows the figure it had. Wraps itself in a
- * region boundary (FE-08).
+ * feature calls the model. It reads when it appears, again whenever `refresh` changes (give it a count of the calls
+ * made, or the ID of the last answer), and once the day it shows has ended. While it reads again it shows the figure
+ * it had. Wraps itself in a region boundary (FE-08).
  */
 export function UsagePanel({ refresh = 0 }: { refresh?: number | string }) {
   return (
@@ -46,6 +46,7 @@ function UsageCard({ refresh }: { refresh: number | string }) {
   if (resource.data && (resource.data !== last?.usage || userId !== last.userId))
     setLast({ userId, usage: resource.data });
   const data = resource.data ?? (last?.userId === userId ? last?.usage : undefined);
+  useReadOnceOver(data?.resets_at, reload);
   // A read the user asked for with Try again says that it is under way. One for `refresh` stays silent.
   const [retrying, setRetrying] = useState(false);
   if (retrying && !loading) setRetrying(false);
@@ -74,6 +75,27 @@ function UsageCard({ refresh }: { refresh: number | string }) {
       {data && <Today usage={data} />}
     </section>
   );
+}
+
+/**
+ * Reads again once the day of the figure has ended, so that a page left open does not show yesterday's: at that time,
+ * or when a hidden tab is shown after it. Nothing is polled.
+ */
+function useReadOnceOver(resetsAt: string | undefined, read: () => void) {
+  useEffect(() => {
+    if (!resetsAt) return;
+    const end = Date.parse(resetsAt);
+    const shown = () => document.visibilityState === "visible" && Date.now() >= end && read();
+    // A hidden tab waits for `shown`: nobody sees the figure until then.
+    const left = end - Date.now();
+    const timer =
+      left > 0 ? setTimeout(() => document.visibilityState === "visible" && read(), left) : undefined;
+    document.addEventListener("visibilitychange", shown);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", shown);
+    };
+  }, [resetsAt, read]);
 }
 
 function Today({ usage }: { usage: Schemas["LLMUsage"] }) {
