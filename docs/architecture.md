@@ -42,6 +42,7 @@ The web app and the API send scrubbed errors to Sentry ([integrations.md](integr
 The web app and the API send allowlisted product analytics events to PostHog ([integrations.md](integrations.md#posthog)). <!-- pack:posthog -->
 Email goes out through Resend, which the API calls from outbox handlers ([integrations.md](integrations.md#resend)). <!-- pack:resend -->
 The API calls an LLM provider, Anthropic or OpenAI, for the operators' connectivity check ([integrations.md](integrations.md#llm-provider)). <!-- pack:llm -->
+The API calls a search provider, Tavily, Brave or Exa, for a user's web search, and the provider receives the query ([integrations.md](integrations.md#web-search)). <!-- pack:websearch -->
 The browser never talks to the database, and never to a provider with secret keys (FE-02, DEC-008).
 An MCP client (an AI agent) asks the user's consent through Clerk (OAuth) and reaches the API (`POST /api/v1/mcp`) only while `MCP_ENABLED=true`, with a Clerk OAuth access token issued for the API's MCP resource, never with a session token ([Adding an agent tool](#adding-an-agent-tool), DEC-016). <!-- pack:mcp -->
 
@@ -80,6 +81,7 @@ flowchart TB
 
 The `billing` module (Stripe, entitlements) takes `AuthDeps` from identity and contributes a probe to diagnostics. <!-- pack:stripe -->
 The `llm` module holds the language model behind one port: text generation and embeddings for the other modules ([Calling a language model](#calling-a-language-model)), and the operators' connectivity check, for which it takes `AuthDeps` and the operator policy and contributes a probe to diagnostics. <!-- pack:llm -->
+The `websearch` module holds web search behind one port: it takes `AuthDeps`, contributes a probe to diagnostics, and other modules search through its `api.py`. <!-- pack:websearch -->
 The `mcp` module, the MCP endpoint for AI agents (off by default), takes `AgentAuth` from identity and the agent tools the other modules contribute. <!-- pack:mcp -->
 Dotted arrows are contracts that the composition root passes in. No module imports another module for them:
 
@@ -100,6 +102,7 @@ Dotted arrows are contracts that the composition root passes in. No module impor
 | `projects` | Example tenant-scoped resource; the generator's reference | `/projects`, `/orgs/{org_id}/projects` | — | publishes `projects.created` |
 | `email` | Sending email through Resend: the sender port, the adapter, the mock, the sandbox recipient rule, and the check. Other modules send through its `api.py` | — | — | — (features send from their own handlers) | <!-- pack:resend -->
 | `llm` | Provider-agnostic connectivity check with cost bounds, for operators | `/llm/check` | — | — | <!-- pack:llm -->
+| `websearch` | Web search through Tavily, Brave or Exa: the port, the adapters, the mock, the limits and the cleaning of results. Other modules search through its `api.py` | `/websearch`, `/orgs/{org_id}/websearch` | — | — | <!-- pack:websearch -->
 | `notifications` | What users are told inside the app and the kinds they turned off; the adapter of the kernel's `Notifier` port | `/notifications`, `/notifications/read-all`, `/notifications/{id}/read`, `/notifications/preferences` | `prune-notifications` | — (other modules send through the port) | <!-- pack:notifications -->
 | `diagnostics` | Operator-only integration report and checks, and the answer to "may I use them?" | `/diagnostics/*` (`/diagnostics/access` answers any signed-in caller) | — | — |
 | `mcp` | The MCP endpoint for AI agents (DEC-016): the protocol, the per-user limit, its own `list_organizations`, and the tools the other modules contribute (projects' `list_projects`). Built by the composition root after the modules, like diagnostics | `/mcp`, `/mcp/oauth-protected-resource`: mounted only while `MCP_ENABLED=true`, and not in the OpenAPI document | — | — | <!-- pack:mcp -->

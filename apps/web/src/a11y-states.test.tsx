@@ -6,6 +6,7 @@ import { IntegrationsPanel } from "@/features/integrations";
 import { LlmCheck } from "@/features/llm"; // pack:llm
 import { NotificationBell, NotificationsPanel } from "@/features/notifications"; // pack:notifications
 import { ProjectsPanel } from "@/features/projects";
+import { WebSearchPanel } from "@/features/websearch"; // pack:websearch
 import { Workspace } from "@/features/workspace";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError } from "@/lib/api/errors";
@@ -24,6 +25,7 @@ const api = vi.hoisted(() => ({
   createProject: vi.fn(),
   deleteProject: vi.fn(),
   llmCheck: vi.fn(), // pack:llm
+  webSearch: vi.fn(), // pack:websearch
   // pack:notifications:start
   listNotifications: vi.fn(),
   unreadNotifications: vi.fn(),
@@ -122,6 +124,21 @@ const signedOut = new ApiError(401, "UNAUTHENTICATED", "Token expired.", null);
 const forbidden = new ApiError(403, "FORBIDDEN", "You may not do this.", null);
 const needsPro = new ApiError(403, "ENTITLEMENT_REQUIRED", "This feature requires the Pro plan.", null); // pack:stripe
 
+// pack:websearch:start
+const found: Schemas["WebSearchResponse"] = {
+  provider: "mock",
+  results: [
+    {
+      title: "Postgres indexes",
+      url: "https://example.com/a",
+      snippet: "How a B-tree index finds a row.",
+      site: "example.com",
+      published_at: "2026-01-15T00:00:00Z",
+    },
+  ],
+};
+
+// pack:websearch:end
 // pack:llm:start
 const connected: Schemas["LLMCheck"] = {
   ok: true,
@@ -215,6 +232,7 @@ beforeEach(() => {
     .mockImplementation(async (_orgId: string | null, name: string) => project("p9", name));
   api.deleteProject.mockReset().mockResolvedValue(undefined);
   api.llmCheck.mockReset().mockResolvedValue(connected); // pack:llm
+  api.webSearch.mockReset().mockResolvedValue(found); // pack:websearch
   // pack:notifications:start
   api.listNotifications.mockReset().mockResolvedValue(notices);
   api.unreadNotifications.mockReset().mockResolvedValue(notices);
@@ -523,6 +541,74 @@ describe("projects panel", () => {
   });
 });
 
+// pack:websearch:start
+describe("web search", () => {
+  const searched = async (query: string) => {
+    const { container } = render(<WebSearchPanel />);
+    await user().type(screen.getByRole("searchbox", { name: "Search for" }), query);
+    await user().click(screen.getByRole("button", { name: "Search" }));
+    return container;
+  };
+
+  scanned([
+    ["before a search", async () => render(<WebSearchPanel />).container],
+    [
+      "searching",
+      async () => {
+        api.webSearch.mockReturnValue(never());
+        const container = await searched("postgres");
+        await screen.findByRole("button", { name: "Searching…" });
+        return container;
+      },
+    ],
+    [
+      "results",
+      async () => {
+        const container = await searched("postgres");
+        await screen.findByRole("link", { name: "Postgres indexes" });
+        return container;
+      },
+    ],
+    [
+      "no result",
+      async () => {
+        api.webSearch.mockResolvedValue({ provider: "mock", results: [] });
+        const container = await searched("nothing");
+        await screen.findByText("No results");
+        return container;
+      },
+    ],
+    [
+      "nothing entered",
+      async () => {
+        const { container } = render(<WebSearchPanel />);
+        await user().click(screen.getByRole("button", { name: "Search" }));
+        await screen.findByText("Enter something to search for.");
+        return container;
+      },
+    ],
+    [
+      "the request failed",
+      async () => {
+        api.webSearch.mockRejectedValue(unavailable);
+        const container = await searched("postgres");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "search not set up",
+      async () => {
+        api.webSearch.mockRejectedValue(new ApiError(503, "NOT_CONFIGURED", "Not configured.", null));
+        const container = await searched("postgres");
+        await screen.findByText(/Web search is not set up/);
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:websearch:end
 // pack:llm:start
 describe("LLM check", () => {
   const ran = async () => {

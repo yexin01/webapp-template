@@ -573,6 +573,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{org_id}/websearch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Org Web Search
+         * @description Search the web as a member of the organization. The limits are the user's and everyone's.
+         */
+        post: operations["run_org_web_search"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pro/insight": {
         parameters: {
             query?: never;
@@ -691,6 +711,26 @@ export interface paths {
          * @description Receive a Stripe event, authenticated by its `Stripe-Signature` header over the raw body (no session).
          */
         post: operations["receive_stripe_webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/websearch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Web Search
+         * @description Search the web. The query goes to the search provider, which sees every one.
+         */
+        post: operations["run_web_search"];
         delete?: never;
         options?: never;
         head?: never;
@@ -836,6 +876,12 @@ export interface components {
             /** Type */
             type: string;
         };
+        /**
+         * Freshness
+         * @description How recent a page must be. Each provider has its own words for these.
+         * @enum {string}
+         */
+        Freshness: "day" | "week" | "month" | "year";
         /** Health */
         Health: {
             /**
@@ -866,7 +912,7 @@ export interface components {
          * @description An external service that diagnostics can describe and check.
          * @enum {string}
          */
-        IntegrationKey: "database" | "identity" | "billing" | "email" | "llm" | "analytics" | "error_reporting";
+        IntegrationKey: "database" | "identity" | "billing" | "email" | "llm" | "web_search" | "analytics" | "error_reporting";
         /**
          * IntegrationMode
          * @enum {string}
@@ -1268,6 +1314,70 @@ export interface components {
             title: string;
             /** Type */
             type: string;
+        };
+        /** WebSearchRequest */
+        WebSearchRequest: {
+            /**
+             * Count
+             * @description The most results to return
+             * @default 8
+             */
+            count: number;
+            /**
+             * Exclude Domains
+             * @description No results from these host names or their subdomains. At most 10; a leading www. is ignored.
+             */
+            exclude_domains?: string[];
+            /** @description Asks the provider for pages published in the last day, week, month or year; a result can still come without a date. */
+            freshness?: components["schemas"]["Freshness"] | null;
+            /**
+             * Include Domains
+             * @description Only results from these host names and their subdomains, such as example.com. At most 10; a leading www. is ignored.
+             */
+            include_domains?: string[];
+            /**
+             * Query
+             * @description 1 to 400 characters once control characters are removed and each run of whitespace is one space. The search provider receives it. Brave is sent the first 75 words only.
+             */
+            query: string;
+        };
+        /** WebSearchResponse */
+        WebSearchResponse: {
+            /**
+             * Provider
+             * @description The provider that was searched: tavily, brave, exa, or mock
+             */
+            provider: string;
+            /** Results */
+            results: components["schemas"]["WebSearchResult"][];
+        };
+        /** WebSearchResult */
+        WebSearchResult: {
+            /**
+             * Published At
+             * @description When the page was published, if the provider said
+             */
+            published_at: string | null;
+            /**
+             * Site
+             * @description The host of url, without www.
+             */
+            site: string;
+            /**
+             * Snippet
+             * @description Plain text, written by the page's author
+             */
+            snippet: string;
+            /**
+             * Title
+             * @description Plain text, written by the page's author
+             */
+            title: string;
+            /**
+             * Url
+             * @description An http(s) address without credentials
+             */
+            url: string;
         };
         /** WebhookAck */
         WebhookAck: {
@@ -3801,6 +3911,100 @@ export interface operations {
             };
         };
     };
+    run_org_web_search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Clerk organization ID */
+                org_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebSearchResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     get_pro_insight: {
         parameters: {
             query?: never;
@@ -4196,6 +4400,88 @@ export interface operations {
             /** @description Bad Request */
             400: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    run_web_search: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebSearchResponse"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    /** @description The authentication scheme to use: `Bearer`. */
+                    "WWW-Authenticate": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ValidationProblem"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {
