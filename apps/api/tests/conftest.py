@@ -75,6 +75,7 @@ _ENV_PREFIXES = (
     "EMAIL_",  # pack:resend
     "RESEND_",  # pack:resend
     "MCP_",  # pack:mcp
+    "OUTGOING_WEBHOOKS_",  # pack:outgoing-webhooks
 )
 
 
@@ -674,6 +675,7 @@ def make_settings(**overrides: Any) -> Settings:
         "stripe_webhook_secret": TEST_STRIPE_WEBHOOK_SECRET,  # pack:stripe
         "llm_mode": "mock",  # pack:llm
         "email_mode": "mock",  # pack:resend
+        "outgoing_webhooks_mode": "mock",  # pack:outgoing-webhooks
         "analytics_mode": "disabled",  # pack:posthog
         "error_reporting_mode": "disabled",  # pack:sentry
     }

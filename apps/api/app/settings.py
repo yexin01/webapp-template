@@ -31,6 +31,11 @@ from app.modules.identity.settings import IdentitySettings, authorized_parties, 
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
 from app.modules.mcp.settings import McpSettings, mcp_problems  # pack:mcp
 
+# pack:outgoing-webhooks:start
+from app.modules.outgoing_webhooks.settings import OutgoingWebhooksSettings, outgoing_webhooks_problems
+
+# pack:outgoing-webhooks:end
+
 # The fewest request threads that must stay free for threads waiting for a database connection.
 MIN_WAITER_PLACES = 8
 
@@ -45,6 +50,7 @@ class Settings(
     LLMSettings,  # pack:llm
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
+    OutgoingWebhooksSettings,  # pack:outgoing-webhooks
 ):
     @model_validator(mode="after")
     def _validate(self) -> Self:
@@ -58,6 +64,7 @@ class Settings(
             *email_problems(self, self),  # pack:resend
             *llm_problems(self, self),  # pack:llm
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
+            *outgoing_webhooks_problems(self, self),  # pack:outgoing-webhooks
             *thread_budget_problems(self),
         ]
         if problems:
