@@ -172,6 +172,7 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     )
     headers = h.login("user_a")
     assert h.client.post("/api/v1/llm/check", headers=headers).status_code == 200  # pack:llm
+    assert h.client.post("/api/v1/websearch", json={"query": "x"}, headers=headers).status_code == 200  # pack:websearch
     # pack:scrape:start
     page = {"url": "https://example.com/article"}
     assert h.client.post("/api/v1/scrape", json=page, headers=headers).status_code == 200
@@ -191,6 +192,7 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     # The others counted under their own keys.
     assert {
         "llm",  # pack:llm
+        "websearch",  # pack:websearch
         "scrape",  # pack:scrape
         "billing-sync",  # pack:stripe
         "diagnostics",
@@ -200,12 +202,25 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
 
 # -- Which routes carry the limit ---------------------------------------------------------------
 
+# pack:assistant:start
+_ANSWERS = "its own limit: ASSISTANT_RUNS_PER_USER_PER_MINUTE"
+# pack:assistant:end
 # Write routes that do not use the router dependency, and why. A new write route is limited unless it is listed here.
 NOT_COUNTED = {
+    # pack:assistant:start
+    ("POST", "/api/v1/assistant/conversations/{conversation_id}/messages"): _ANSWERS,
+    ("POST", "/api/v1/orgs/{org_id}/assistant/conversations/{conversation_id}/messages"): _ANSWERS,
+    # pack:assistant:end
     ("POST", "/api/v1/billing/checkout"): "its own limit: CHECKOUTS_PER_USER_PER_HOUR",  # pack:stripe
     ("POST", "/api/v1/billing/portal"): "its own limit: PORTAL_SESSIONS_PER_USER_PER_HOUR",  # pack:stripe
     ("POST", "/api/v1/billing/sync"): "its own limit: BILLING_SYNCS_PER_USER_PER_HOUR",  # pack:stripe
     ("POST", "/api/v1/llm/check"): "its own limit: LLM_CHECKS_PER_USER_PER_MINUTE",  # pack:llm
+    # pack:websearch:start
+    **{
+        ("POST", path): "its own limit: WEBSEARCH_SEARCHES_PER_USER_PER_MINUTE"
+        for path in ("/api/v1/websearch", "/api/v1/orgs/{org_id}/websearch")
+    },
+    # pack:websearch:end
     # pack:scrape:start
     ("POST", "/api/v1/scrape"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
     ("POST", "/api/v1/scrape/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
@@ -216,6 +231,12 @@ NOT_COUNTED = {
     ("POST", "/api/v1/webhooks/stripe"): "signature on the raw body, no user",  # pack:stripe
     ("POST", "/api/v1/webhooks/clerk"): "signature on the raw body, no user",
     ("POST", "/api/v1/csp-reports"): "no user, and nothing written: a budget per instance of its own",
+    # pack:files:start
+    ("PUT", "/api/v1/file-store"): "no user: the upload address it was signed for, one per started upload",
+    # Counted by the service, on the thread that completes, in the same window as every write (test_files_api).
+    ("POST", "/api/v1/files/{file_id}/complete"): "WRITES_PER_USER_PER_MINUTE, counted by the service",
+    ("POST", "/api/v1/orgs/{org_id}/files/{file_id}/complete"): "WRITES_PER_USER_PER_MINUTE, counted by the service",
+    # pack:files:end
 }
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

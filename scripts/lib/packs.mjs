@@ -222,8 +222,16 @@ export const PACKS = [
     owns: [
       "apps/api/app/modules/llm/",
       "apps/api/tests/llm_fakes.py",
+      "apps/api/tests/llm_stubs.py",
+      "apps/api/tests/unit/test_chat_model_contract.py",
       "apps/api/tests/unit/test_language_model.py",
       "apps/api/tests/unit/test_llm_adapters.py",
+      "apps/api/tests/unit/test_llm_anthropic.py",
+      "apps/api/tests/unit/test_llm_gemini.py",
+      "apps/api/tests/unit/test_llm_http.py",
+      "apps/api/tests/unit/test_llm_mistral.py",
+      "apps/api/tests/unit/test_llm_openai.py",
+      "apps/api/tests/unit/test_llm_openai_compatible.py",
       "apps/api/tests/unit/test_llm_service.py",
       "apps/api/tests/unit/test_llm_settings.py",
       "apps/api/tests/integration/test_llm_access.py",
@@ -262,6 +270,42 @@ export const PACKS = [
     identifiers: /(?<![a-z])scrap(?:e|ing)|firecrawl/i,
   }),
   pack({
+    name: "files",
+    aliases: ["uploads", "documents"],
+    job: "Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV)",
+    provider: "Any S3-compatible store",
+    keys: "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY",
+    // The files module (the store adapters, the extraction, the routes and the tools), its tables, and their tests,
+    // with the stub that answers as an S3 store and the documents the tests make.
+    owns: [
+      "apps/api/app/modules/files/",
+      "apps/api/tests/files_documents.py",
+      "apps/api/tests/files_s3_stub.py",
+      "apps/api/tests/unit/test_files_domain.py",
+      "apps/api/tests/unit/test_files_extraction.py",
+      "apps/api/tests/unit/test_files_extractor.py",
+      "apps/api/tests/unit/test_files_local.py",
+      "apps/api/tests/unit/test_files_probe.py",
+      "apps/api/tests/unit/test_files_s3.py",
+      "apps/api/tests/unit/test_files_settings.py",
+      "apps/api/tests/integration/test_files_api.py",
+      "apps/api/tests/integration/test_files_model_tools.py",
+      "apps/api/tests/integration/test_files_rls.py",
+      "supabase/migrations/20261222000200_files.sql",
+    ],
+    python: ["pypdf"],
+    edits: [
+      // Every case runs with FILES_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+      { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["FILES_MODE"] },
+      // The sweep-files job's schedule, as billing's reconcile job has its own.
+      { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/sweep-files" } },
+    ],
+    // Its settings (never LOCKFILES or ENV_FILES: the word is everywhere), its module and classes, its integration
+    // key, its tables, its events and job, its routes, and the one library only it uses. Never "files" alone.
+    identifiers:
+      /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b/i,
+  }),
+  pack({
     name: "mcp",
     aliases: ["agents"],
     job: "Read-only access for AI agents",
@@ -293,18 +337,45 @@ export const PACKS = [
       /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_tools\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
   }),
   pack({
+    name: "websearch",
+    aliases: ["search", "web-search"],
+    job: "Search the web",
+    provider: "Tavily, Brave or Exa",
+    keys: "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
+    owns: [
+      "apps/api/app/modules/websearch/",
+      "apps/api/tests/*/test_websearch_*.py",
+      "apps/web/src/features/websearch/",
+      "apps/web/src/app/web-search/",
+      "docs/features/websearch.md",
+    ],
+    // Every case runs with WEBSEARCH_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["WEBSEARCH_MODE"] }],
+    // The pack's own names, in any spelling, and its providers by name. Never "search" or "search the web" alone, which
+    // other features and the specification's prose use.
+    // "exa" but not the first half of a broken "exa mple", which tests of addresses write.
+    identifiers: /web[ _-]?search|tavily|\bbrave(?:search)?\b|\bexa(?:search)?\b(?![\s\\]t?mple)|\bMockSearch\b/i,
+  }),
+  pack({
     name: "assistant",
     aliases: ["ai-agent", "chat"],
     job: "An AI agent in a chat, with tools",
     provider: "The llm pack's model",
     keys: "None of its own (the llm pack's)",
     requires: ["llm"],
-    // The tools the modules offer to its model: their contract in the kernel, each module's tools.py, and their tests.
+    // The tools the modules offer to its model (their contract in the kernel, each module's tools.py and their tests,
+    // the generator's templates for them), and the module that talks to the model and runs them, with its tables.
     owns: [
       "apps/api/app/kernel/model_tools.py",
       "apps/api/app/modules/*/tools.py",
       "apps/api/tests/unit/test_model_tools.py",
       "apps/api/tests/*/test_*_model_tools.py",
+      "apps/api/tests/model_tool_rules.py",
+      "apps/api/app/modules/assistant/",
+      "apps/api/tests/*/test_assistant_*.py",
+      "supabase/migrations/20261222000300_assistant.sql",
+      "scripts/templates/module/api/tools.py.tmpl",
+      "scripts/templates/module/test_model_tools.py.tmpl",
     ],
     // `assistant` in any name (`ASSISTANT_MAX_STEPS`, `modules/assistant`, `/assistant`) and in prose, and the tools of
     // its model. Never the role a language model's own turn has, which the llm pack names: `Role.ASSISTANT`,

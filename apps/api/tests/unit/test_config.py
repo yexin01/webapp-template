@@ -60,7 +60,9 @@ def test_production_rejects_mock_and_sandbox_modes() -> None:
     refused: list[str] = []
     refused.append("BILLING_MODE")  # pack:stripe
     refused.append("EMAIL_MODE")  # pack:resend
+    refused.append("FILES_MODE")  # pack:files
     refused.append("LLM_MODE")  # pack:llm
+    refused.append("WEBSEARCH_MODE")  # pack:websearch
     refused.append("SCRAPE_MODE")  # pack:scrape
     refused.append("OUTGOING_WEBHOOKS_MODE")  # pack:outgoing-webhooks
     assert [name for name in refused if f"{name}=mock is not allowed" in message] == refused
@@ -518,11 +520,13 @@ def test_empty_values_mean_unset() -> None:
         clerk_jwt_key="",
         clerk_webhook_signing_secret="  ",
         llm_api_key="",  # pack:llm
+        websearch_api_key="",  # pack:websearch
         sentry_dsn="",  # pack:sentry
     )
     assert settings.clerk_jwt_key is None
     assert settings.clerk_webhook_signing_secret is None
     assert settings.llm_api_key is None  # pack:llm
+    assert settings.websearch_api_key is None  # pack:websearch
     assert settings.sentry_dsn is None  # pack:sentry
 
 

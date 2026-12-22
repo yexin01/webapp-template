@@ -1,0 +1,56 @@
+"""Text from a file's bytes, as labelled parts, by pure functions (FILE-06). What kind of file it is comes from the
+bytes: ``%PDF``, a ZIP with the parts of a Word, PowerPoint or Excel document, else text. The declared type only
+says which flavour of text it is."""
+
+from __future__ import annotations
+
+from app.modules.files.adapters.extraction.common import Archive, Parts, UnreadableError
+from app.modules.files.adapters.extraction.office import read_docx, read_pptx, read_xlsx
+from app.modules.files.adapters.extraction.pdf import read_pdf
+from app.modules.files.adapters.extraction.text import read_text
+from app.modules.files.domain import DOCX, PPTX, XLSX, Extraction, FileCode, FileStatus, unreadable
+
+_OFFICE = (
+    ("word/document.xml", DOCX, read_docx),
+    ("ppt/presentation.xml", PPTX, read_pptx),
+    ("xl/workbook.xml", XLSX, read_xlsx),
+)
+_ZIP = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
+_OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"  # an old Office file, or a password-protected new one
+_BINARY = (b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"\x1f\x8b", b"\x7fELF", b"RIFF", b"OggS", b"7z\xbc\xaf", b"Rar!")
+
+
+def extract(data: bytes, declared_type: str) -> Extraction:
+    """The parts of ``data``, or why there are none. Never raises: a file that breaks a reader is ``damaged``."""
+    parts = Parts()
+    detected: str | None = None
+    try:
+        if data[:1024].lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"%PDF-"):
+            detected = "application/pdf"
+            read_pdf(data, parts)
+        elif data.startswith(_ZIP):
+            detected = "application/zip"
+            archive = Archive(data)
+            found = next(((kind, read) for name, kind, read in _OFFICE if name in archive.names), None)
+            if found is None:
+                raise UnreadableError(FileCode.UNSUPPORTED_TYPE)
+            detected, read = found
+            if any(name.lower().endswith("vbaproject.bin") for name in archive.names):
+                raise UnreadableError(FileCode.MACROS)
+            read(archive, parts)
+        elif data.startswith(_OLE):
+            encrypted = "EncryptedPackage".encode("utf-16-le") in data
+            raise UnreadableError(FileCode.ENCRYPTED if encrypted else FileCode.UNSUPPORTED_TYPE)
+        elif data.startswith(_BINARY):
+            raise UnreadableError(FileCode.UNSUPPORTED_TYPE)
+        else:
+            detected = read_text(data, declared_type, parts)
+        if not parts.found:
+            raise UnreadableError(FileCode.NO_TEXT)
+    except UnreadableError as refusal:
+        return unreadable(refusal.code, detected)
+    except MemoryError:
+        return unreadable(FileCode.TOO_LARGE, detected)
+    except Exception:  # noqa: BLE001 - whatever a hostile file breaks, it is the file that is damaged
+        return unreadable(FileCode.DAMAGED, detected)
+    return Extraction(FileStatus.READY, None, detected, tuple(parts.found))

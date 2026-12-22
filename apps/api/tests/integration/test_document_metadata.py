@@ -36,6 +36,7 @@ OPEN_OPERATIONS = {
 }
 # The verbs an operation ID starts with. A new kind of operation may need a new one: add it here.
 VERBS = ("get", "list", "create", "delete", "start", "open", "sync", "run", "receive", "mark", "set")
+VERBS += ("complete",)  # pack:files
 OPERATION_ID = re.compile(rf"(?:{'|'.join(VERBS)})(?:_[a-z0-9]+)+")
 PYPROJECT = Path(__file__).resolve().parents[2] / "pyproject.toml"
 

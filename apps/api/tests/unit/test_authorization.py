@@ -29,6 +29,7 @@ from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.outgoing_webhooks.domain import WEBHOOK_MANAGE  # pack:outgoing-webhooks
 from app.modules.projects.domain import PROJECT_CREATE, PROJECT_DELETE, PROJECT_READ
 from app.modules.scrape.domain import SCRAPE_RUN  # pack:scrape
+from app.modules.websearch.domain import WEB_SEARCH_RUN  # pack:websearch
 
 USER = uuid.uuid4()
 ORG = uuid.uuid4()
@@ -39,6 +40,7 @@ ALL = (
     BILLING_MANAGE,  # pack:stripe
     PRO_FEATURE_USE,  # pack:stripe
     LLM_CHECK,  # pack:llm
+    WEB_SEARCH_RUN,  # pack:websearch
     SCRAPE_RUN,  # pack:scrape
     WEBHOOK_MANAGE,  # pack:outgoing-webhooks
 )

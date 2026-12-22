@@ -1,0 +1,281 @@
+"""The rules of files (FILE-01 to FILE-09): what may be uploaded, where its bytes go, who may do what, and what an
+extraction ends as. No frameworks."""
+
+from __future__ import annotations
+
+import re
+import secrets
+import unicodedata
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from typing import ClassVar
+from urllib.parse import quote
+from uuid import UUID
+
+from app.kernel.authorization import ALL_ROLES, Permission, is_allowed
+from app.kernel.errors import InvalidRequestError
+from app.kernel.events import DomainEvent
+from app.kernel.tenancy import ContextKind, Role, TenantContext
+from app.kernel.text import visible
+
+FILE_READ = Permission("file:read", personal=True, org_roles=ALL_ROLES)
+FILE_CREATE = Permission("file:create", personal=True, org_roles=ALL_ROLES)
+# Every member holds it, and may use it on what they uploaded: an admin on every file (``may_delete``).
+FILE_DELETE = Permission("file:delete", personal=True, org_roles=ALL_ROLES)
+
+MAX_NAME_LENGTH = 255
+DOWNLOAD_TYPE = "application/octet-stream"  # what every file is given back as, whatever it is (FILE-07)
+# A user's uploads declared, not yet completed and with an address that still takes bytes, in one workspace: bytes
+# that never come still take a row each, and the quota counts bytes only.
+MAX_PENDING_UPLOADS = 50
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+# What a browser may call a file that text can be read from. The type that decides how it is read comes from the
+# bytes (FILE-06); this only refuses at once what no text can come out of, macro-enabled documents among them.
+DECLARED_TYPES = frozenset(
+    {
+        "application/pdf",
+        DOCX,
+        PPTX,
+        XLSX,
+        "text/plain",
+        "text/markdown",
+        "text/x-markdown",
+        "text/csv",
+        "application/vnd.ms-excel",  # what Windows calls a .csv file
+        "text/tab-separated-values",
+        "text/html",
+        "application/json",
+        "application/octet-stream",  # the browser does not know the type
+    }
+)
+_MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9!#$&^_.+-]{0,63}/[a-z0-9][a-z0-9!#$&^_.+-]{0,127}")
+_PARAMETERS = re.compile(r"(\s*;\s*[\w-]+=\"?[\w.-]+\"?)*\s*")
+# The bidirectional formatting characters: with them a name reads other than it is stored (as
+# app.modules.projects.domain says of its names).
+_BIDI_CONTROLS = frozenset("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
+class FileStatus(StrEnum):
+    PENDING = "pending"  # registered; its bytes have not been confirmed in the store
+    PROCESSING = "processing"  # its bytes are under their final key; its text is being read
+    READY = "ready"
+    UNSUPPORTED = "unsupported"  # text can never be read from it
+    FAILED = "failed"  # reading it went wrong
+
+
+class FileCode(StrEnum):
+    """Why a file is unsupported or failed."""
+
+    NO_TEXT = "no_text"  # a scanned PDF, an empty document
+    UNSUPPORTED_TYPE = "unsupported_type"
+    ENCRYPTED = "encrypted"
+    MACROS = "macros"
+    DAMAGED = "damaged"
+    TOO_LARGE = "too_large"  # past a bound on pages, entries, decompressed bytes, memory or characters
+    TOO_SLOW = "too_slow"
+    UNSAFE_XML = "unsafe_xml"  # a document type or entities
+    OBJECT_MISSING = "object_missing"
+    PROCESSING_FAILED = "processing_failed"
+
+
+_UNSUPPORTED = frozenset({FileCode.NO_TEXT, FileCode.UNSUPPORTED_TYPE, FileCode.ENCRYPTED, FileCode.MACROS})
+
+
+@dataclass(frozen=True, slots=True)
+class File:
+    """A file as the database holds it, without where its bytes are."""
+
+    id: UUID
+    org_id: UUID | None
+    owner_user_id: UUID | None
+    created_by: UUID | None  # None once the uploader's account is deleted
+    name: str
+    media_type: str
+    size_bytes: int
+    status: FileStatus
+    code: FileCode | None
+    detected_type: str | None
+    characters: int | None
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class StoredFile:
+    """A file and where its bytes are: the staging key while pending, the final key after."""
+
+    file: File
+    object_key: str
+    upload_expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectInfo:
+    size: int
+    etag: str
+    media_type: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class SignedRequest:
+    """A request a browser makes to the store itself, until ``expires_at``."""
+
+    method: str
+    url: str
+    headers: tuple[tuple[str, str], ...]  # what the request must carry besides what the browser adds
+    expires_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class FilePart:
+    position: int  # from 1, in the order of the document
+    label: str  # "Page 3", "Sheet Budget"
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class FileText:
+    """What was read from a ready file, for the worker of another module (``api.py``)."""
+
+    file_id: UUID
+    org_id: UUID | None
+    owner_user_id: UUID | None
+    name: str
+    sha256: str  # of the bytes, in hexadecimal
+    parts: tuple[FilePart, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Capabilities:
+    """What the caller may do with files in one context: ``delete`` says every file there may be deleted; a member
+    may still delete their own (each file says so)."""
+
+    create: bool
+    delete: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Extraction:
+    """What reading a file's bytes ends as: labelled parts of text, or a reason there are none."""
+
+    status: FileStatus
+    code: FileCode | None
+    detected_type: str | None
+    parts: tuple[tuple[str, str], ...] = ()  # (label, text)
+
+    @property
+    def characters(self) -> int:
+        return sum(len(text) for _, text in self.parts)
+
+
+def unreadable(code: FileCode, detected_type: str | None) -> Extraction:
+    status = FileStatus.UNSUPPORTED if code in _UNSUPPORTED else FileStatus.FAILED
+    return Extraction(status, code, detected_type)
+
+
+def clean_name(name: str) -> str:
+    """The name to store, without surrounding whitespace. ``InvalidRequestError`` (400) refuses one that is empty,
+    longer than 255 characters, a path, or holds a control character, a bidirectional formatting character, a lone
+    surrogate, or anything else that ``app.kernel.text.visible`` would take out: a name a person types is refused, not
+    cleaned. The message never quotes the name (FILE-09)."""
+    clean = name.strip()
+    if not clean or clean in (".", ".."):
+        raise InvalidRequestError("A file needs a name.")
+    if len(clean) > MAX_NAME_LENGTH:
+        raise InvalidRequestError(f"A file name is at most {MAX_NAME_LENGTH} characters.")
+    if "/" in clean or "\\" in clean:
+        raise InvalidRequestError("A file name is not a path: it has no / or \\.")
+    if any(unicodedata.category(c) in ("Cc", "Cs") or c in _BIDI_CONTROLS for c in clean):
+        raise InvalidRequestError("A file name has no control or bidirectional formatting characters.")
+    if visible(clean) != clean:
+        raise InvalidRequestError("A file name has no invisible characters or line separators.")
+    return clean
+
+
+def declared_media_type(value: str) -> str:
+    """The declared media type, without parameters, in lower case; ``InvalidRequestError`` for a type text cannot be
+    read from. It is signed into the upload address, so it holds nothing a header could be split with."""
+    essence, _, parameters = value.partition(";")
+    essence = essence.strip().lower()
+    if not _MEDIA_TYPE.fullmatch(essence) or (parameters and not _PARAMETERS.fullmatch(";" + parameters)):
+        raise InvalidRequestError("The media type is not one a file can be declared as.")
+    if essence not in DECLARED_TYPES:
+        raise InvalidRequestError("Text can be read from PDF, Word, PowerPoint, Excel, HTML, text, CSV and JSON files.")
+    return essence
+
+
+def declared_size(size: int, maximum: int) -> int:
+    if size < 1:
+        raise InvalidRequestError("The file is empty.")
+    if size > maximum:
+        raise InvalidRequestError(f"A file is at most {maximum:,} bytes.")
+    return size
+
+
+def owner_segment(org_id: UUID | None, owner_user_id: UUID | None) -> str:
+    """``org/<id>`` or ``user/<id>``: the part of every object key that names its owner (FILE-04)."""
+    if (org_id is None) == (owner_user_id is None):
+        raise ValueError("a file belongs to exactly one user or organization")
+    return f"org/{org_id}" if org_id is not None else f"user/{owner_user_id}"
+
+
+def staging_key(org_id: UUID | None, owner_user_id: UUID | None, file_id: UUID) -> str:
+    """Where the signed upload address writes: never where the file is read from."""
+    return f"staging/{owner_segment(org_id, owner_user_id)}/{file_id}"
+
+
+def final_key(org_id: UUID | None, owner_user_id: UUID | None, file_id: UUID) -> str:
+    """Where a completion copies the checked object: a new key each time, so that no other completion of the same file
+    can overwrite what one of them recorded."""
+    return f"files/{owner_segment(org_id, owner_user_id)}/{file_id}/{secrets.token_hex(16)}"
+
+
+def safe_disposition(name: str) -> str:
+    """``Content-Disposition`` of a download (FILE-07): always an attachment. The plain ``filename`` holds only ASCII
+    that cannot end its quotes or start another parameter; ``filename*`` (RFC 6266) carries the name, encoded."""
+    plain = re.sub(r"[^A-Za-z0-9._ -]", "_", name)
+    return f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name, safe='')}"
+
+
+def may_delete_any(ctx: TenantContext) -> bool:
+    return is_allowed(ctx, FILE_DELETE) and (ctx.kind is ContextKind.PERSONAL or ctx.role is Role.ADMIN)
+
+
+def may_delete(ctx: TenantContext, *, created_by: UUID | None) -> bool:
+    """An admin, or the member who uploaded the file (FILE-04). The route's declaration is evaluated here."""
+    return is_allowed(ctx, FILE_DELETE) and (may_delete_any(ctx) or created_by == ctx.user_id)
+
+
+# The payloads hold identifiers only. ``user_id`` is the file's uploader (the owner of a personal file), and is None
+# once that account is deleted. A file that goes with its user or organization (a database cascade) records nothing:
+# what refers to a file in another module's tables refers to it by a foreign key that cascades too.
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FileUploaded(DomainEvent):
+    """The bytes are under their final key: the text is read after the response."""
+
+    event_type: ClassVar[str] = "files.uploaded"
+    file_id: UUID
+    user_id: UUID | None
+    org_id: UUID | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FileReady(DomainEvent):
+    """The file's text is stored (``FileService.read_text``)."""
+
+    event_type: ClassVar[str] = "files.file_ready"
+    file_id: UUID
+    user_id: UUID | None
+    org_id: UUID | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FileDeleted(DomainEvent):
+    """A request deleted the file: its parts are gone, and its object is queued for deletion."""
+
+    event_type: ClassVar[str] = "files.file_deleted"
+    file_id: UUID
+    user_id: UUID | None
+    org_id: UUID | None

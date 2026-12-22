@@ -9,6 +9,7 @@ An open-source SaaS starter, meant to deploy on **Vercel**: a **Next.js** (TypeS
 - **PostHog** analytics <!-- pack:posthog -->
 - **Sentry** error monitoring <!-- pack:sentry -->
 - a provider-agnostic **LLM** connectivity check <!-- pack:llm -->
+- **Web search** through Tavily, Brave or Exa <!-- pack:websearch -->
 - **Web page reading** as Markdown, without reaching your own network <!-- pack:scrape -->
 - **in-app notifications**: a bell, a list and the user's own switches <!-- pack:notifications -->
 - **Outgoing webhooks**: your customers register an address and receive your app's events, signed <!-- pack:outgoing-webhooks -->
@@ -59,7 +60,9 @@ Every other integration is a pack, kept unless you leave it out. Each job alread
 | `resend` | `email` | Transactional email | Resend | - | The email module: its port, the Resend adapter, the mock and the check | `RESEND_API_KEY`, `EMAIL_FROM` |
 | `llm` | | LLM connectivity check | Anthropic or OpenAI | - | The llm module and its dashboard card | `LLM_PROVIDER`, `LLM_API_KEY` |
 | `scrape` | `scraping`, `web-scraping` | Read a web page as Markdown | The API's own fetcher, or Firecrawl | - | The scrape module; `/scrape`; a page's text, title and links, or a site's pages, from a page or from code | `SCRAPE_API_KEY` (Firecrawl only) |
+| `files` | `uploads`, `documents` | Upload files straight to storage, read their text (PDF, Word, PowerPoint, Excel, HTML, text, CSV) | Any S3-compatible store | - | The files module: signed uploads and downloads, text extraction, the S3 adapter and the local store of `mock`; its tables; the `sweep-files` job and its cron; tools for the assistant to list and read files | `FILES_S3_ENDPOINT`, `FILES_S3_BUCKET`, `FILES_S3_ACCESS_KEY_ID`, `FILES_S3_SECRET_ACCESS_KEY` |
 | `mcp` | `agents` | Read-only access for AI agents | MCP with Clerk OAuth | - | The mcp module, Clerk access-token verification, and the agent tools of the modules and of the module generator | `MCP_ENABLED` (Clerk OAuth, no new account) |
+| `websearch` | `search`, `web-search` | Search the web | Tavily, Brave or Exa | - | The websearch module (its port, the three adapters and the mock), the `/web-search` page, the `web_search` tool and the check | `WEBSEARCH_PROVIDER`, `WEBSEARCH_API_KEY` |
 | `assistant` | `ai-agent`, `chat` | An AI agent in a chat, with tools | The llm pack's model | `llm` | The assistant module: conversations, a bounded loop of tool calls, answers that stream; `/assistant`; the tools each module offers to the model | None of its own (the llm pack's) |
 | `notifications` | `inbox` | Notifications inside the app: a bell, a list, preferences | None: the app's own database | - | The notifications module and its `prune-notifications` job; the header bell and `/notifications`; the tables; the adapter of the kernel's `Notifier` port ([guide](docs/features/notifications.md)) | None |
 | `outgoing-webhooks` | `webhooks` | Signed events to your customers' servers | None: the customer's server | - | The outgoing_webhooks module; `/webhooks`; the contract by which a module offers an event; signing, retries and turning off; the `prune-webhook-deliveries` job | `OUTGOING_WEBHOOKS_SIGNING_KEY` |
@@ -169,6 +172,7 @@ Tests never use your `.env`. Database tests create and drop their own database, 
   - `diagnostics`: the operators' integration report and checks
   - `mcp`: read-only access for AI agents <!-- pack:mcp -->
   - `llm`: the LLM connectivity check <!-- pack:llm -->
+  - `websearch`: web search through Tavily, Brave or Exa <!-- pack:websearch -->
   - `scrape`: a web page a user names, as Markdown <!-- pack:scrape -->
   - `notifications`: what a module tells a user inside the app <!-- pack:notifications -->
   - `outgoing_webhooks`: your customers' addresses, and the signed events sent to them <!-- pack:outgoing-webhooks -->

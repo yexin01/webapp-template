@@ -98,6 +98,53 @@ def test_what_is_not_the_text_of_the_page_is_left_out(dropped: str) -> None:
     assert markdown(f"<p>{kept}</p>{dropped}") == kept
 
 
+@pytest.mark.parametrize(
+    ("body", "written"),
+    [
+        ('<p style="display:none" style="">Secret.</p><p>Kept.</p>', "Kept."),
+        ('<p aria-hidden="true" aria-hidden="false">Secret.</p><p>Kept.</p>', "Kept."),
+        ('<p style="" style="display:none">Kept.</p>', "Kept."),
+        ('<p><a href="/first" href="https://second.test/">x</a></p>', "[x](https://site.test/first)"),
+        ('<p><img alt="seen" alt="unseen" src="x.png"></p>', "seen"),
+        ('<ol start="3" start="9"><li>x</li></ol>', "3. x"),
+    ],
+    ids=["style", "aria-hidden", "a later style", "href", "alt", "start"],
+)
+def test_of_a_repeated_attribute_the_first_counts_as_in_a_browser(body: str, written: str) -> None:
+    """SCR-04: what a reader does not see is not read, whatever a tag says a second time."""
+    assert markdown(body) == written
+
+
+def test_a_repeated_type_does_not_make_a_script_data() -> None:
+    page = "<body><div id=app></div><script type='module' type='application/json'>boot()</script></body>"
+
+    assert read_html(page, URL).needs_javascript is True
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<body><div hidden><body><p>Secret.</p></div><p>Kept.</p></body>",
+        "<body style='display:none'></body><body><p>Secret.</p>",
+        "<head></head><div hidden><body><p>Secret.</p></body></div><p>Kept.</p>",
+        "<html hidden><body><p>Secret.</p></body></html>",
+        "<head><div hidden><body><p>Secret.</p></body>",
+        "<body hidden></body><p>Secret.</p>",
+        "<body><div hidden></body></html><p>Secret.</p>",
+    ],
+    ids=["in a div", "a second body", "before the body", "a hidden page", "in the head", "after it", "still open"],
+)
+def test_a_body_inside_something_hidden_does_not_show_what_follows(page: str) -> None:
+    """SCR-04: a browser opens one body, and keeps what follows its end in it."""
+    assert "Secret" not in read_html(page, URL).markdown
+
+
+def test_a_head_that_was_never_closed_ends_where_the_body_begins() -> None:
+    page = "<html><head><title>T</title><body><p>Kept.</p></body></html>"
+
+    assert read_html(page, URL).markdown == "Kept."
+
+
 def test_a_form_that_holds_the_page_is_not_a_form() -> None:
     """Some sites wrap the whole page in one form."""
     assert markdown(f"<form id='all'><main><p>{FILLER.strip()}</p></main></form>") == FILLER.strip()

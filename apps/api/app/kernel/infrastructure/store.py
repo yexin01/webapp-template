@@ -264,6 +264,8 @@ class PgKernelStore:
         max_attempts: int,
         ids: Sequence[UUID] | None,
         untried_since: datetime | None = None,
+        only_types: Sequence[str] | None = None,
+        without_types: Sequence[str] = (),
     ) -> list[StoredEvent]:
         """Lease up to ``limit`` pending, due events with attempts left, and return them in the order claimed.
 
@@ -272,6 +274,10 @@ class PgKernelStore:
         back a first attempt. Among the retries the due time decides, so such an event still holds back the retries
         due after it. ``outbox_claim_order_idx`` (migration 20261216000300) has this order. With ``untried_since``,
         only the first kind is claimed, and of it only what fell due by then.
+
+        ``only_types`` claims no event of another type, and ``without_types`` none of these: slow events are claimed
+        apart from the others (``app.kernel.events``). The type is no column of the index, so a claim reads, and
+        leaves, the events of the other kind that stand before the one it takes.
 
         A leased event is never re-leased here, even after its lease expired:
         ``expired_outbox_leases`` first turns it back into a retry (or a dead
@@ -290,6 +296,8 @@ class PgKernelStore:
               WHERE status = 'pending' AND (attempts > 0) = ANY(%(retried)s::boolean[])
                 AND available_at <= %(due_by)s AND attempts < %(max_attempts)s
                 AND (%(ids)s::uuid[] IS NULL OR id = ANY(%(ids)s::uuid[]))
+                AND (%(only_types)s::text[] IS NULL OR event_type = ANY(%(only_types)s::text[]))
+                AND event_type <> ALL(%(without_types)s::text[])
               ORDER BY attempts > 0, available_at, id
               LIMIT %(limit)s
               FOR UPDATE SKIP LOCKED
@@ -301,6 +309,8 @@ class PgKernelStore:
                 "due_by": now if untried_since is None else untried_since,
                 "max_attempts": max_attempts,
                 "ids": list(ids) if ids is not None else None,
+                "only_types": list(only_types) if only_types is not None else None,
+                "without_types": list(without_types),
                 "retried": [False, True] if untried_since is None else [False],
                 "limit": limit,
             },

@@ -40,7 +40,9 @@ PREVIEW: dict[str, Any] = {
     "clerk_secret_key": "sk_test_only_abcdefghijklmnop",
     "billing_mode": "mock",  # pack:stripe
     "email_mode": "mock",  # pack:resend
+    "files_mode": "mock",  # pack:files
     "llm_mode": "mock",  # pack:llm
+    "websearch_mode": "mock",  # pack:websearch
     "scrape_mode": "mock",  # pack:scrape
     "analytics_mode": "disabled",  # pack:posthog
     "error_reporting_mode": "disabled",  # pack:sentry
@@ -66,11 +68,22 @@ PRODUCTION: dict[str, Any] = {
     "resend_api_key": "re_" + "k" * 30,
     "email_from": "Example <noreply@example.com>",
     # pack:resend:end
+    # pack:files:start
+    "files_mode": "live",
+    "files_s3_endpoint": "https://store.example.com",
+    "files_s3_bucket": "example-files",
+    "files_s3_access_key_id": "files-key-" + "k" * 20,
+    "files_s3_secret_access_key": "files-secret-" + "k" * 30,
+    # pack:files:end
     # pack:llm:start
     "llm_mode": "live",
     "llm_api_key": "llm-" + "k" * 30,
     "llm_model": "test-model",
     # pack:llm:end
+    # pack:websearch:start
+    "websearch_mode": "live",
+    "websearch_api_key": "search-" + "k" * 30,
+    # pack:websearch:end
     "scrape_mode": "live",  # pack:scrape
     # pack:outgoing-webhooks:start
     "outgoing_webhooks_mode": "live",
@@ -264,7 +277,9 @@ def test_production_still_requires_https() -> None:
 MODES: list[str] = []
 MODES.append("billing_mode")  # pack:stripe
 MODES.append("email_mode")  # pack:resend
+MODES.append("files_mode")  # pack:files
 MODES.append("llm_mode")  # pack:llm
+MODES.append("websearch_mode")  # pack:websearch
 MODES.append("scrape_mode")  # pack:scrape
 MODES.append("analytics_mode")  # pack:posthog
 MODES.append("error_reporting_mode")  # pack:sentry
@@ -290,7 +305,9 @@ def test_local_development_falls_back_to_default_modes() -> None:
         app_env="local",
         billing_mode=...,  # pack:stripe
         email_mode=...,  # pack:resend
+        files_mode=...,  # pack:files
         llm_mode=...,  # pack:llm
+        websearch_mode=...,  # pack:websearch
         scrape_mode=...,  # pack:scrape
         analytics_mode=...,  # pack:posthog
         error_reporting_mode=...,  # pack:sentry

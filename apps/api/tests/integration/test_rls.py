@@ -649,6 +649,11 @@ def tenant_tables(url: str) -> list[str]:
 # The tenant tables system work needs, with exactly the privileges it holds on each (the module template's migration
 # says to grant the worker only what system work needs). Every other tenant table gives the worker nothing.
 WORKER_REACHES: dict[str, set[str]] = {}
+# pack:files:start
+# The extraction handler, the sweep job and FileService.read_text (migration 20261222000200): test_files_rls.py pins
+# the columns.
+WORKER_REACHES |= {"files": {"SELECT", "UPDATE", "DELETE"}, "file_parts": {"SELECT", "INSERT", "DELETE"}}
+# pack:files:end
 # pack:outgoing-webhooks:start
 # The fan-out and sending handlers, the prune job and a deleted user's endpoints (migration 20261222000600):
 # test_outgoing_webhooks_rls.py pins the columns.

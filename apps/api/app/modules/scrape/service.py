@@ -66,7 +66,7 @@ class ScrapeService:
                 lambda read: (read.status, read.received),
             )
         return ScrapedPage(
-            url=url,
+            url=address,  # in its one form, not as it was typed
             final_url=page.final_url,
             title=page.title,
             description=page.description,

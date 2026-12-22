@@ -63,9 +63,11 @@ from app.kernel.notices import NoticeKinds, NotifierOutlet
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 from app.kernel.public_events import PublicEvent  # pack:outgoing-webhooks
 from app.kernel.wiring import Contribution, Kernel, Overrides, pick
+from app.modules.assistant.module import AssistantModule, build_assistant  # pack:assistant
 from app.modules.billing.module import BillingModule, build_billing  # pack:stripe
 from app.modules.diagnostics.module import DiagnosticsModule, build_diagnostics
 from app.modules.email.module import EmailModule, build_email  # pack:resend
+from app.modules.files.module import FilesModule, build_files  # pack:files
 from app.modules.identity.module import IdentityModule, build_identity
 from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
@@ -73,6 +75,7 @@ from app.modules.mcp.service import ServerInfo  # pack:mcp
 from app.modules.notifications.module import NotificationsModule, build_notifications  # pack:notifications
 from app.modules.projects.module import ProjectsModule, build_projects
 from app.modules.scrape.module import ScrapeModule, build_scrape  # pack:scrape
+from app.modules.websearch.module import WebSearchModule, build_websearch  # pack:websearch
 
 # pack:outgoing-webhooks:start
 # isort: off
@@ -98,8 +101,10 @@ class Container:
     notifications: NotificationsModule  # pack:notifications
     billing: BillingModule  # pack:stripe
     email: EmailModule  # pack:resend
+    files: FilesModule  # pack:files
     projects: ProjectsModule
     llm: LLMModule  # pack:llm
+    websearch: WebSearchModule  # pack:websearch
     scrape: ScrapeModule  # pack:scrape
     # new:module:fields
     outgoing_webhooks: OutgoingWebhooksModule  # pack:outgoing-webhooks
@@ -163,6 +168,15 @@ class Container:
 
     # pack:mcp:end
     # pack:assistant:start
+    @cached_property
+    def assistant(self) -> AssistantModule:
+        """Built from the modules, like the diagnostics: the assistant's model calls the tools their contributions
+        offer, besides its own. It is no field, so its own contribution is not among theirs; ``contributions()``
+        adds it."""
+        return build_assistant(
+            self.settings, self.kernel, self.identity.auth, self.llm.language_model, self.model_tools
+        )
+
     def model_tools(self) -> list[ModelTool]:
         """The tools the modules offer to the assistant, in the order of their contributions."""
         return [tool for contribution in self.module_contributions() for tool in contribution.model_tools]
@@ -173,6 +187,7 @@ class Container:
             *self.module_contributions(),
             self.diagnostics.contribution,
             self.mcp.contribution,  # pack:mcp
+            self.assistant.contribution,  # pack:assistant
         ]
 
     def close(self) -> None:
@@ -370,7 +385,9 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     # pack:notifications:end
     billing = built.add(build_billing(settings, settings, kernel, identity.auth, overrides))  # pack:stripe
     email = built.add(build_email(settings, overrides))  # pack:resend
+    files = built.add(build_files(kernel, identity.auth, settings, settings, overrides))  # pack:files
     projects = built.add(build_projects(kernel, identity.auth))
+    websearch = built.add(build_websearch(settings, kernel, identity.auth, overrides))  # pack:websearch
     scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
     # new:module:build
     # pack:llm:start
@@ -400,8 +417,10 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         notifications=notifications,  # pack:notifications
         billing=billing,  # pack:stripe
         email=email,  # pack:resend
+        files=files,  # pack:files
         projects=projects,
         llm=llm,  # pack:llm
+        websearch=websearch,  # pack:websearch
         scrape=scrape,  # pack:scrape
         # new:module:container
         outgoing_webhooks=outgoing_webhooks,  # pack:outgoing-webhooks
@@ -423,8 +442,10 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         for job in contribution.jobs:
             jobs.register(job)
         for subscription in contribution.subscriptions:
-            handlers.subscribe(subscription.event, subscription.name, subscription.handler)
-    validate_model_tools(container.model_tools())  # pack:assistant
+            handlers.subscribe(subscription.event, subscription.name, subscription.handler, slow=subscription.slow)
+    # pack:assistant:start
+    validate_model_tools([*container.model_tools(), *container.assistant.contribution.model_tools])
+    # pack:assistant:end
     # Read now, so that a permission no module registers stops startup rather than reach a request (TEN-02).
     if unregistered := _unregistered_permissions(container.contributions()):
         raise ValueError(
@@ -504,6 +525,9 @@ def create_app(container: Container) -> FastAPI:
         worker_threads=REQUEST_THREADS,
         on_shutdown=container.close,
         flush_telemetry=lambda seconds: flush_telemetry(kernel.analytics, seconds),
+        # pack:files:start
+        upload_limits={path: n for c in container.contributions() for path, n in c.upload_limits.items()},
+        # pack:files:end
     )
     app.state.container = container
     return app

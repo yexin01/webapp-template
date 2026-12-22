@@ -23,6 +23,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlparse
+from uuid import uuid4  # pack:assistant
 
 import httpx
 import pytest
@@ -122,6 +123,11 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
 
     # pack:stripe:end
     sweep("POST", f"{api}/llm/check", 200, headers=a)  # pack:llm
+    # pack:websearch:start
+    query = {"query": "x"}
+    sweep("POST", f"{api}/websearch", 200, json=query, headers=a)
+    sweep("POST", f"{api}/orgs/{ORG}/websearch", 200, json=query, headers=a)
+    # pack:websearch:end
     # pack:scrape:start
     page = {"url": "https://example.com/article"}
     for scrape in (f"{api}/scrape", f"{api}/orgs/{ORG}/scrape"):
@@ -163,6 +169,35 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 200, headers=a)
 
+    # pack:files:start
+    for base in (api, f"{api}/orgs/{ORG}"):
+        declared = {"name": "a.txt", "media_type": "text/plain", "size_bytes": 5}
+        created = sweep("POST", f"{base}/files", 201, json=declared, headers=a).json()
+        upload = created["upload"]
+        address = urlparse(upload["url"])  # the local store's signed route, which is outside the document
+        assert h.client.put(f"{address.path}?{address.query}", content=b"hello", headers=upload["headers"]).is_success
+        file = f"{base}/files/{created['file']['id']}"
+        sweep("POST", f"{file}/complete", 200, headers=a)
+        sweep("GET", f"{base}/files", 200, headers=a)
+        sweep("GET", file, 200, headers=a)
+        sweep("GET", f"{file}/text", 200, headers=a)
+        sweep("POST", f"{file}/download", 200, headers=a)
+        sweep("DELETE", file, 204, headers=a)
+    # pack:files:end
+    # pack:assistant:start
+    for base, headers in ((f"{api}/assistant/conversations", a), (f"{api}/orgs/{ORG}/assistant/conversations", a)):
+        conversation = sweep("POST", base, 201, headers=headers).json()["id"]
+        sweep("GET", f"{base}?limit=1", 200, headers=headers)
+        sweep("GET", f"{base}/{conversation}", 200, headers=headers)
+        question = {"id": str(uuid4()), "text": "What is new?"}
+        sweep("POST", f"{base}/{conversation}/messages", 200, json=question, headers=headers)
+        sweep("POST", f"{base}/{conversation}/messages", 409, json=question, headers=headers)  # sent already
+        sweep("GET", f"{base}/{conversation}/messages", 200, headers=headers)
+        sweep("DELETE", f"{base}/{conversation}", 204, headers=headers)
+        sweep("GET", f"{base}/{conversation}", 404, headers=headers)
+        sweep("POST", f"{base}/{conversation}/messages", 404, json=question, headers=headers)
+
+    # pack:assistant:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 
@@ -198,6 +233,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("DELETE", f"{api}/orgs/{OTHER_ORG}/projects/{UNKNOWN}", 404, headers=a)
     sweep("DELETE", f"{api}/projects/{UNKNOWN}", 404, headers=a)
     sweep("POST", f"{api}/llm/check", 404, headers=b)  # pack:llm
+    sweep("POST", f"{api}/orgs/{OTHER_ORG}/websearch", 404, json={"query": "x"}, headers=a)  # pack:websearch
     # pack:scrape:start
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape", 404, json=page, headers=a)
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/scrape/pages", 404, json=page, headers=a)
@@ -241,6 +277,7 @@ def test_every_operation_that_needs_a_session_answers_401_as_a_problem(sweep: Sw
         if operation.template in open_routes:
             continue
         path = operation.template.replace("{org_id}", ORG).replace("{project_id}", UNKNOWN).replace("{key}", "database")
+        path = path.replace("{conversation_id}", UNKNOWN)  # pack:assistant
         response = sweep(operation.method, path, 401, json={} if operation.method == "POST" else None)
         assert response.headers["content-type"] == "application/problem+json"
         assert response.json()["code"] == "UNAUTHENTICATED"
@@ -374,13 +411,15 @@ def test_every_operation_that_needs_a_session_answers_503_while_tokens_cannot_be
 
 def test_every_operation_that_takes_input_answers_422_for_input_it_cannot_accept(sweep: Sweep) -> None:
     """Each parameter a URL can carry gets a value its schema refuses, a required header is left out, and a required
-    body is an empty object, from a caller every other check lets through."""
+    body is an empty object, from a caller every other check lets through. An operation with neither gets a header its
+    schema refuses."""
     a = sweep.harness.login("user_a")
     validated = _declaring("422")
     assert validated
     for operation in validated:
-        path, query = _path(operation, _refusals(operation, "path")), _refusals(operation, "query")
-        response = sweep(operation.method, path, 422, params=query, **_body(operation), headers=a)
+        refused, query, body = _refusals(operation, "path"), _refusals(operation, "query"), _body(operation)
+        headers = a if refused or query or body else {**a, **_refusals(operation, "header")}
+        response = sweep(operation.method, _path(operation, refused), 422, params=query, **body, headers=headers)
         assert response.json()["code"] == "VALIDATION_FAILED"
 
 

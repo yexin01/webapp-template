@@ -15,6 +15,7 @@ from app.modules.scrape.adapters.mock import MockReader
 from app.modules.scrape.adapters.robots import Robots
 from app.modules.scrape.domain import MAX_ADDRESS, SCRAPE_RUN, PageContent
 from app.modules.scrape.tools import MAX_TOOL_TEXT, ReadWebPage, WebPageText, build_model_tools
+from tests.model_tool_rules import MARKER, assert_never_repeats_arguments
 from tests.public_web import Names, client, redirect, reply, web_server
 from tests.unit.test_scrape_service import ADA, PAGE, _Reader, _Transactions, service
 
@@ -119,6 +120,13 @@ def test_no_result_of_the_mocks_pages_holds_what_the_model_asked_for(address: st
     result = run(read_tool(MockReader(PublicHttp("TestReader"))), address)
 
     assert "echomarker7q4" not in unquote(result.model_dump_json()).casefold()
+
+
+def test_the_tool_keeps_the_rule_of_every_tool_for_the_assistant() -> None:
+    """AST-05: the check every such tool passes, here with the mock's page for an address of the caller's own."""
+    tool = read_tool(MockReader(PublicHttp("TestReader")))
+
+    assert_never_repeats_arguments(tool, ADA, {"url": f"https://{MARKER}.example/{MARKER}"})
 
 
 def test_the_model_is_given_at_most_20000_characters_and_never_half_a_piece_of_code() -> None:

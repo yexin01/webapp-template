@@ -74,7 +74,7 @@ class _Application(FastAPI):
     def openapi(self) -> dict[str, Any]:
         if not self.openapi_schema:
             document = _document_validation_problems(super().openapi())
-            document = _document_error_codes(_document_problem_media_types(document))
+            document = _document_error_codes(_document_problem_media_types(_document_event_streams(document)))
             self.openapi_schema = _document_security(document, self.routes)
         return self.openapi_schema
 
@@ -101,6 +101,24 @@ def _document_security(document: dict[str, Any], routes: Sequence[Any]) -> dict[
             operation["security"] = [{BEARER_AUTH: []}] if (method, path) in protected else []
     if protected:
         document.setdefault("components", {})["securitySchemes"] = {BEARER_AUTH: dict(_BEARER_SCHEME)}
+    return document
+
+
+def _document_event_streams(document: dict[str, Any]) -> dict[str, Any]:
+    """The schema of an event stream is that of the JSON in each event's ``data:`` line (``tests/openapi_contract.py``
+    reads it so). FastAPI says ``"type": "string"`` beside it, which a reference to the schema cannot have, and it
+    gives a route's errors the media type of its answer, which an error never has."""
+    for path_item in document.get("paths", {}).values():
+        for operation in path_item.values():
+            for status, response in operation.get("responses", {}).items():
+                content = response.get("content", {})
+                if "text/event-stream" not in content:
+                    continue
+                if status[:1] in "45":
+                    content["application/json"] = content.pop("text/event-stream")
+                schema = content.get("text/event-stream", content.get("application/json", {})).get("schema", {})
+                if "$ref" in schema:
+                    schema.pop("type", None)
     return document
 
 
@@ -173,6 +191,9 @@ def build_fastapi(
     worker_threads: int,
     on_shutdown: Callable[[], None] = lambda: None,
     flush_telemetry: Callable[[float], None] | None = None,
+    # pack:files:start
+    upload_limits: dict[str, int] | None = None,
+    # pack:files:end
 ) -> FastAPI:
     """``inner_middleware`` wraps the routes, inside the platform middleware (request
     context, CORS, the 500 problem, body-size limit), in Starlette's order: the first entry is the outermost.
@@ -216,7 +237,13 @@ def build_fastapi(
         app.add_middleware(cls, *args, **kwargs)
     # Inside CORS, so the 413 it sends itself for a declared length carries the CORS headers, as the one the app
     # sends for a streamed body does (SEC-09). CORS reads headers only: no body is read before the limit applies.
-    app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.max_request_body_bytes)
+    app.add_middleware(
+        BodySizeLimitMiddleware,
+        max_bytes=settings.max_request_body_bytes,
+        # pack:files:start
+        uploads={f"{API_PREFIX}{path}": limit for path, limit in (upload_limits or {}).items()},
+        # pack:files:end
+    )
     # Directly inside CORS, so the 500 for an exception no handler answered carries the CORS headers of any other
     # response, and an origin that may read the API's errors reads that one too (API-02, API-04).
     app.add_middleware(UnhandledExceptionMiddleware)

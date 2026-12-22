@@ -125,6 +125,7 @@ class Tree(HTMLParser):
         self.has_script = False
         self.truncated = False
         self._stack = [self.root]
+        self._has_body = False
         self._nodes = 0
         self._beyond: dict[str, int] = {}  # elements past the depth limit that are open, by tag
         self._opaque: str | None = None  # the element whose content is being passed over
@@ -166,8 +167,24 @@ class Tree(HTMLParser):
             if tag in boundaries:
                 return
 
+    def _enter_body(self) -> bool:
+        """As in a browser, a page has one body: the first ``<body>`` ends a head that was never closed, unless
+        something hidden is open in it, and a later one opens nothing, so that what is hidden stays hidden."""
+        if self._has_body:
+            return False
+        self._has_body = True
+        for index, node in enumerate(self._stack):
+            if node.tag == "head":
+                if not any(inner.hidden for inner in self._stack[index + 1 :]):
+                    del self._stack[index:]
+                break
+        return True
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag == "script" and (dict(attrs).get("type") or "").strip().lower() not in _DATA_SCRIPTS:
+        given: dict[str, str | None] = {}
+        for name, value in attrs:
+            given.setdefault(name, value)  # of a repeated attribute the first counts, as in a browser
+        if tag == "script" and (given.get("type") or "").strip().lower() not in _DATA_SCRIPTS:
             self.has_script = True
         if self._opaque is not None:
             # A drawing ends where the page's own blocks begin again, as in a browser.
@@ -179,9 +196,9 @@ class Tree(HTMLParser):
         if tag in _OPAQUE:
             self._opaque, self._opaque_depth = tag, 1
             return
-        kept = {name: visible(value or "") for name, value in attrs if name in _KEPT_ATTRIBUTES}
-        if tag == "body":
-            del self._stack[1:]
+        kept = {name: visible(value or "") for name, value in given.items() if name in _KEPT_ATTRIBUTES}
+        if tag == "body" and not self._enter_body():
+            return
         if tag in _ENDS_PARAGRAPH:
             self._end({"p"}, _AROUND_PARAGRAPH)
         if tag in _IMPLIED_END:
@@ -214,6 +231,8 @@ class Tree(HTMLParser):
         if self._beyond.get(tag):
             self._beyond[tag] -= 1
             return
+        if tag in ("body", "html"):
+            return  # what follows the end of the page is still of its body, as in a browser
         for index in range(len(self._stack) - 1, 0, -1):
             if self._stack[index].tag == tag:
                 del self._stack[index:]

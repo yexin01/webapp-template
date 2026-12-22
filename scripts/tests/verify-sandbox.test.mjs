@@ -53,6 +53,8 @@ test("the configuration is read from names and modes, with the API's local defau
     email: "mock", // pack:resend
     outgoingWebhooks: "mock", // pack:outgoing-webhooks
     llm: "mock", // pack:llm
+    files: "mock", // pack:files
+    websearch: "mock", // pack:websearch
     scrape: "mock", // pack:scrape
     analytics: "disabled", // pack:posthog
     errors: "disabled", // pack:sentry
@@ -80,6 +82,8 @@ test("a .env that still holds the placeholders and mocks is nothing configured",
     CLERK_SECRET_KEY: PLACEHOLDER_SECRET_KEY,
     BILLING_MODE: "mock", // pack:stripe
     LLM_MODE: "mock", // pack:llm
+    FILES_MODE: "mock", // pack:files
+    WEBSEARCH_MODE: "mock", // pack:websearch
     SCRAPE_MODE: "mock", // pack:scrape
     ANALYTICS_MODE: "disabled", // pack:posthog
     ERROR_REPORTING_MODE: "disabled", // pack:sentry
@@ -95,6 +99,8 @@ test("the setup check runs once anything is in sandbox mode: Clerk keys, or a sa
     "BILLING_MODE", // pack:stripe
     "EMAIL_MODE", // pack:resend
     "LLM_MODE", // pack:llm
+    "FILES_MODE", // pack:files
+    "WEBSEARCH_MODE", // pack:websearch
     "SCRAPE_MODE", // pack:scrape
     "OUTGOING_WEBHOOKS_MODE", // pack:outgoing-webhooks
     "ANALYTICS_MODE", // pack:posthog
