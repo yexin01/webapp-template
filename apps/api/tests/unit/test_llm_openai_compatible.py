@@ -294,6 +294,33 @@ class TestTheCheck:
         result, paths = self.check(Reply(status=404, body={}), listed)
         assert (result.ok, result.error_code, len(paths)) == (False, "invalid_request", 2)
 
+    UNKNOWN_ROUTE = Reply(body={"error": "Unexpected endpoint or method. (GET /v1/models/model-x)"})
+
+    @pytest.mark.parametrize(
+        "listed",
+        [UNKNOWN_ROUTE, Reply(body={"data": [{"id": "another"}]})],
+        ids=["no route at all", "another model"],
+    )
+    def test_a_200_that_does_not_show_the_model_is_not_taken_for_it(self, listed: Reply) -> None:
+        """LM Studio answers a route it does not have with a ``200``: nothing is there to say OK for."""
+        result, paths = self.check(self.UNKNOWN_ROUTE, listed)
+        assert (result.ok, result.error_code, paths) == (False, "invalid_request", ["/v1/models/model-x", "/v1/models"])
+
+    @pytest.mark.parametrize(
+        "found",
+        [
+            UNKNOWN_ROUTE,
+            Reply(body={"id": "another"}),
+            Reply(body={"id": ["model-x"]}),
+            Reply(text="<html>"),
+            Reply(text='{"id": "model-x", "pad": "' + "x" * (4 * 1024 * 1024) + '"}'),
+        ],
+        ids=["an error", "another model", "an id that is no text", "not JSON", "too much to read"],
+    )
+    def test_the_list_decides_after_a_200_that_does_not_show_the_model(self, found: Reply) -> None:
+        result, paths = self.check(found, Reply(body={"data": [{"id": "model-x"}]}))
+        assert (result.ok, len(paths)) == (True, 2)
+
     def test_a_key_that_is_refused_is_not_asked_twice(self) -> None:
         result, paths = self.check(Reply(status=401, body={}))
         assert (result.ok, result.error_code, len(paths)) == (False, "auth_failed", 1)

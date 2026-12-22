@@ -5,8 +5,10 @@ a key is optional. The format follows OpenAI's reference (read 2026-12-22; no se
 is ``max_tokens``, which most servers take, and ``max_completion_tokens`` for one that refuses it; the stream is
 asked for its usage with ``stream_options``.
 
-The check asks ``GET /models/{model}``, and where a server has no such route (vLLM and llama.cpp list models only) it
-looks for the model in ``GET /models``. An Ollama model named without its tag is listed with ``:latest``.
+The check asks ``GET /models/{model}``. A ``200`` counts only when it is that model's object: LM Studio answers a
+route it does not have with a ``200`` and an ``error`` (a user report on its tracker, read 2026-12-22). Else, as for a
+server without the route (vLLM and llama.cpp list models only), the model is looked for in ``GET /models``. An Ollama
+model named without its tag is listed with ``:latest``.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ import httpx
 
 from app.modules.llm.adapters.chat_completions import ChatCompletionsModel
 from app.modules.llm.adapters.http import BrokenAnswerError, read_bounded
-from app.modules.llm.adapters.translate import as_dict, as_list
+from app.modules.llm.adapters.translate import as_dict, as_list, as_str
 from app.modules.llm.domain import Message
 
 _MAX_LIST_BYTES = 4 * 1024 * 1024
@@ -47,6 +49,17 @@ class OpenAICompatibleProvider(ChatCompletionsModel):
     def _path(self) -> str:
         return f"/models/{self._model}"
 
+    def _doubt(self, response: httpx.Response, deadline: float) -> str | None:
+        try:
+            found = _read_json(response, deadline)
+        except BrokenAnswerError as exc:
+            return "timeout" if str(exc) == "timeout" else "invalid_request"
+        return None if as_str(as_dict(found).get("id")) in self._names() else "invalid_request"
+
+    def _names(self) -> set[str]:
+        """How a server may name the configured model."""
+        return {self._model, f"{self._model}:latest"}
+
     def _probe(self, deadline: float) -> tuple[str | None, str | None]:
         error, request_id = super()._probe(deadline)
         if error == "invalid_request" and self._listed(deadline):
@@ -59,8 +72,16 @@ class OpenAICompatibleProvider(ChatCompletionsModel):
             with self._client.stream("GET", "/models", timeout=remaining) as response:
                 if response.status_code != 200:
                     return False
-                read = b"".join(read_bounded(response, deadline, _MAX_LIST_BYTES))
-            listed = {as_dict(model).get("id") for model in as_list(as_dict(json.loads(read)).get("data"))}
-        except (httpx.HTTPError, BrokenAnswerError, ValueError, RecursionError):
+                found = _read_json(response, deadline)
+        except (httpx.HTTPError, BrokenAnswerError):
             return False
-        return self._model in listed or f"{self._model}:latest" in listed
+        return any(as_str(as_dict(model).get("id")) in self._names() for model in as_list(as_dict(found).get("data")))
+
+
+def _read_json(response: httpx.Response, deadline: float) -> Any:
+    """The body of an answer to the check, within the bounds of every body; None if it is not JSON."""
+    read = b"".join(read_bounded(response, deadline, _MAX_LIST_BYTES))
+    try:
+        return json.loads(read)
+    except (ValueError, RecursionError):
+        return None

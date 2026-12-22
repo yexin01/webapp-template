@@ -372,7 +372,7 @@ A connectivity check only (`POST /api/v1/llm/check`): API `apps/api/app/modules/
 | `LLM_MODEL` | api | A model ID your key can access |
 | `LLM_TIMEOUT_SECONDS`, `LLM_CHECKS_PER_USER_PER_MINUTE`, `LLM_CHECKS_GLOBAL_PER_DAY`, `LLM_MAX_CONCURRENT_CHECKS` | api | Limits, in [`.env.example`](../.env.example) |
 
-The check retrieves the model's metadata and generates no tokens. With `LLM_MODE=disabled` it answers `200 {"ok": false, "provider": "none", "error_code": "not_configured"}` without touching a rate limiter, and the web card says the check is turned off.
+The check retrieves the model's metadata and generates no tokens. With a server of your own (`openai_compatible`) an OK check proves the address and the model, not always the key: a server may show its models to anyone, as OpenRouter's public list does. With `LLM_MODE=disabled` it answers `200 {"ok": false, "provider": "none", "error_code": "not_configured"}` without touching a rate limiter, and the web card says the check is turned off.
 
 It is an operator tool, like the Integrations page, and for the same reason: every account would spend one daily budget (`LLM_CHECKS_GLOBAL_PER_DAY`). `POST /api/v1/llm/check` follows the [diagnostics policy](#the-integrations-page): a caller who may not use diagnostics gets the `404` the diagnostics routes give, and the refused call uses no limit. That includes every caller in production while `DIAGNOSTICS_ENABLED` is not `true`. The dashboard card appears for the same callers.
 

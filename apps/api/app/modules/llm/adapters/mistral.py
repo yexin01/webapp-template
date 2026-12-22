@@ -7,6 +7,10 @@ list with ``thinking`` chunks; a ``finish_reason`` of ``model_length`` or ``erro
 the stream's last chunk without being asked for; errors are ``{"object": "error", "type", "code"}``, ``402`` for
 a payment that failed, code ``3059`` for a prompt too long. A tool call's ID is nine letters and digits (the reference's
 examples; a server refuses another form), so an ID made elsewhere is mapped to one.
+
+A user message that holds text beside its tool results is sent as ``tool`` turns and then a ``user`` turn. Third
+parties report that Mistral answers that order with a ``400`` ("Unexpected role 'user' after role 'tool'"); its own
+reference says nothing about it, and nobody here tried it.
 """
 
 from __future__ import annotations
