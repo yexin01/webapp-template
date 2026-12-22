@@ -1,7 +1,7 @@
 """The base of every input a caller sends: a request body, a tool's arguments.
 
-It lives outside the HTTP layer, so that a use case may name the tools it runs (``app.kernel.model_tools``);
-``app.kernel.http.schemas`` hands it on to routes."""
+It lives outside the HTTP layer, so that a use case may name the inputs it takes; ``app.kernel.http.schemas`` hands
+it on to routes."""
 
 from __future__ import annotations
 

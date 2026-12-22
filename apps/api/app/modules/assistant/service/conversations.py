@@ -23,9 +23,8 @@ class ConversationService:
     run_seconds: int
 
     def capabilities(self, ctx: TenantContext) -> Capabilities:
-        """What the UI shows, never from a role: one flag per action a route enforces."""
-        allowed = is_allowed(ctx, ASSISTANT_USE)
-        return Capabilities(create=allowed, delete=allowed, send=allowed)
+        """What the UI shows, never from a role: one flag per permission a write route enforces."""
+        return Capabilities(use=is_allowed(ctx, ASSISTANT_USE))
 
     def list(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> list[Conversation]:
         authorize(ctx, ASSISTANT_USE)

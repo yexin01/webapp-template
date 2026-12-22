@@ -86,9 +86,7 @@ class Conversation(BaseModel):
 
 
 class ConversationCapabilities(BaseModel):
-    create: bool
-    delete: bool
-    send: bool
+    use: bool
 
 
 class ConversationPage(BaseModel):
@@ -169,7 +167,7 @@ class Message(BaseModel):
 
 
 class MessageCapabilities(BaseModel):
-    send: bool
+    use: bool
 
 
 class MessagePage(BaseModel):
@@ -412,11 +410,10 @@ def build_router(
     def conversation_page(ctx: TenantContext, limit: int, cursor: str | None) -> ConversationPage:
         records = conversations.list(ctx, limit, decode_cursor(cursor))
         last = records[-1] if len(records) == limit else None
-        can = conversations.capabilities(ctx)
         return ConversationPage(
             items=[Conversation.from_record(record) for record in records],
             next_cursor=encode_cursor(last.created_at, last.id) if last else None,
-            can=ConversationCapabilities(create=can.create, delete=can.delete, send=can.send),
+            can=ConversationCapabilities(use=conversations.capabilities(ctx).use),
             available=runs.available,
         )
 
@@ -427,7 +424,7 @@ def build_router(
         return MessagePage(
             items=[Message.from_record(record) for record in records],
             next_cursor=encode_cursor(oldest.created_at, oldest.id) if oldest else None,
-            can=MessageCapabilities(send=conversations.capabilities(ctx).send),
+            can=MessageCapabilities(use=conversations.capabilities(ctx).use),
         )
 
     async def answer(ctx: TenantContext, conversation_id: UUID, body: MessageSend) -> Response:

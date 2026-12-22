@@ -197,23 +197,13 @@
       },
       "ConversationCapabilities": {
         "properties": {
-          "create": {
-            "title": "Create",
-            "type": "boolean"
-          },
-          "delete": {
-            "title": "Delete",
-            "type": "boolean"
-          },
-          "send": {
-            "title": "Send",
+          "use": {
+            "title": "Use",
             "type": "boolean"
           }
         },
         "required": [
-          "create",
-          "delete",
-          "send"
+          "use"
         ],
         "title": "ConversationCapabilities",
         "type": "object"
@@ -659,13 +649,13 @@
       },
       "MessageCapabilities": {
         "properties": {
-          "send": {
-            "title": "Send",
+          "use": {
+            "title": "Use",
             "type": "boolean"
           }
         },
         "required": [
-          "send"
+          "use"
         ],
         "title": "MessageCapabilities",
         "type": "object"

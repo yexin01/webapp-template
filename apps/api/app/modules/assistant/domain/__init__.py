@@ -139,9 +139,9 @@ class StoredMessage:
 
 @dataclass(frozen=True, slots=True)
 class Capabilities:
-    create: bool
-    delete: bool
-    send: bool
+    """What the caller may do with the assistant in one context: its one permission, evaluated."""
+
+    use: bool
 
 
 def as_shown(message: StoredMessage, now: datetime, run_seconds: int) -> StoredMessage:

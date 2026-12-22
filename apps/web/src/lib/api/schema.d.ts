@@ -673,12 +673,8 @@ export interface components {
         };
         /** ConversationCapabilities */
         ConversationCapabilities: {
-            /** Create */
-            create: boolean;
-            /** Delete */
-            delete: boolean;
-            /** Send */
-            send: boolean;
+            /** Use */
+            use: boolean;
         };
         /** ConversationPage */
         ConversationPage: {
@@ -851,8 +847,8 @@ export interface components {
         };
         /** MessageCapabilities */
         MessageCapabilities: {
-            /** Send */
-            send: boolean;
+            /** Use */
+            use: boolean;
         };
         /** MessagePage */
         MessagePage: {

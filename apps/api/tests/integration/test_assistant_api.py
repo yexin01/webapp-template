@@ -125,7 +125,7 @@ def test_conversations_are_listed_newest_first_with_what_the_caller_may_do(harne
     second = start(harness)
     page = harness.client.get(f"{base()}?limit=1", headers=harness.login(ALICE)).json()
     assert [item["id"] for item in page["items"]] == [second]
-    assert page["can"] == {"create": True, "delete": True, "send": True}
+    assert page["can"] == {"use": True}  # one flag per permission the write routes declare: assistant:use
     assert page["available"] is True
     rest = harness.client.get(f"{base()}?limit=5&cursor={page['next_cursor']}", headers=harness.login(ALICE)).json()
     assert ([item["id"] for item in rest["items"]], rest["next_cursor"]) == ([first], None)
