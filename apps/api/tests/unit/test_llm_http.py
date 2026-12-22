@@ -96,6 +96,16 @@ class TestServerSentEvents:
         with pytest.raises(BrokenAnswerError):
             events_of(*chunks, max_event_bytes=100)
 
+    def test_lines_that_are_no_field_come_last_where_they_are_asked_for(self) -> None:
+        stream = b'data: 1\n\nid: 7\nretry: 9\n: ping\n{\n  "error": 2\n}'
+        events = events_of(stream[:9], stream[9:], keep_other_lines=True)
+        assert events == [("", "1"), (llm_http.OTHER_LINES, '{\n  "error": 2\n}\n')]
+        assert events_of(stream) == [("", "1")]
+
+    def test_the_lines_that_are_kept_are_bounded(self) -> None:
+        with pytest.raises(BrokenAnswerError):
+            events_of(*[b"x" * 40 + b"\n"] * 5, max_event_bytes=100, keep_other_lines=True)
+
     def test_the_events_come_as_the_chunks_do(self) -> None:
         def chunks() -> Iterator[bytes]:
             yield b"data: 1\n\n"

@@ -440,6 +440,10 @@ class GeminiDialect(Dialect):
     def stream_error(self, message: str) -> bytes:
         return sse({"error": {"code": 400, "message": message, "status": "INVALID_ARGUMENT"}})
 
+    def written_error(self, error: Mapping[str, Any]) -> bytes:
+        """An error after a stream began as Google's SDK reads one: JSON on lines of its own, not an event."""
+        return json.dumps({"error": dict(error)}, indent=2).encode()
+
     def calls_sent(self, body: Any) -> list[tuple[str, str, Any]]:
         return [
             (p["functionCall"].get("id", ""), p["functionCall"]["name"], p["functionCall"].get("args", {}))

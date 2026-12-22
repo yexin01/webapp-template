@@ -71,6 +71,9 @@ logger = logging.getLogger(__name__)
 MAX_ANSWER_BYTES = 16 * 1024 * 1024
 MAX_EVENT_BYTES = 4 * 1024 * 1024
 _MAX_ERROR_BYTES = 64 * 1024  # what of a refusal is read
+_UNUSED_FIELDS = frozenset({b"id", b"retry"})  # fields of an event that nothing here reads
+# The name of the event that holds the lines of a stream which are no field: no line of one can hold a newline.
+OTHER_LINES = "\n"
 
 
 class BrokenAnswerError(Exception):
@@ -83,13 +86,19 @@ class ServerSentEvent:
     data: str
 
 
-def server_sent_events(chunks: Iterable[bytes], *, max_event_bytes: int = MAX_EVENT_BYTES) -> Iterator[ServerSentEvent]:
+def server_sent_events(
+    chunks: Iterable[bytes], *, max_event_bytes: int = MAX_EVENT_BYTES, keep_other_lines: bool = False
+) -> Iterator[ServerSentEvent]:
     """The events of a ``text/event-stream``: a line ends with CR, LF or both, a blank line ends an event, a line
     that starts with a colon is a comment, and an event the stream ends inside is dropped. A line is decoded only once
-    it is whole, so a character the network cut in two is never seen half."""
+    it is whole, so a character the network cut in two is never seen half.
+
+    With ``keep_other_lines``, the lines that are no field of an event come last, together, as an event named
+    ``OTHER_LINES``: a provider may write an error there. They are held within the same bound as an event."""
     pending = b""
     name, size = "", 0
     data: list[str] = []
+    other = bytearray()
 
     def lines_of(buffer: bytes) -> Iterator[bytes]:
         nonlocal pending
@@ -120,8 +129,16 @@ def server_sent_events(chunks: Iterable[bytes], *, max_event_bytes: int = MAX_EV
             elif field_name == b"data":
                 data.append(value.decode("utf-8", "replace"))
                 size += len(value)
-        if size > max_event_bytes:
+            elif keep_other_lines and field_name not in _UNUSED_FIELDS:
+                other += line + b"\n"
+        if size > max_event_bytes or len(other) > max_event_bytes:
             raise BrokenAnswerError("too_large")
+    if keep_other_lines:
+        # The stream may end without ending its last line; an event's unfinished line is dropped as before.
+        if not pending.endswith(b"\r") and pending.partition(b":")[0] not in {b"", b"data", b"event"} | _UNUSED_FIELDS:
+            other += pending + b"\n"
+        if other:
+            yield ServerSentEvent(OTHER_LINES, other.decode("utf-8", "replace"))
 
 
 def event_data(event: ServerSentEvent) -> dict[str, Any]:
@@ -183,6 +200,8 @@ class HttpChatModel(HttpModelCheck):
     default_base_url = ""
     # The statuses that say a request was not run, the only answers after which it is sent again (LLM-03).
     retried_statuses: ClassVar[frozenset[int]] = frozenset({429, 503})
+    # Whether ``_events`` also gets the lines of a stream that are no event, as an event named ``OTHER_LINES``.
+    reads_other_lines: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -277,7 +296,8 @@ class HttpChatModel(HttpModelCheck):
         passed: list[str] = []
         try:
             chunks = read_bounded(response, deadline, MAX_ANSWER_BYTES)
-            for event in self._events(server_sent_events(chunks)):
+            events = server_sent_events(chunks, keep_other_lines=self.reads_other_lines)
+            for event in self._events(events):
                 if isinstance(event, TextDelta):
                     passed.append(event.text)
                 elif not call.keeps_content:
@@ -321,7 +341,7 @@ class HttpChatModel(HttpModelCheck):
                 if status == 200:
                     self._refused |= dropped - OF_THE_REQUEST  # the request without them was answered
                     return response, call
-                error = _error_of_response(response, deadline)
+                error = error_of_response(response, deadline)
                 verdict = self._verdict(error)
                 if verdict is Verdict.REJECTED and status in (400, 422):
                     part = refused_part(error, call.carries - without)
@@ -485,7 +505,8 @@ def read_bounded(response: httpx.Response, deadline: float, max_bytes: int) -> I
         yield chunk
 
 
-def _error_of_response(response: httpx.Response, deadline: float) -> ProviderError:
+def error_of_response(response: httpx.Response, deadline: float) -> ProviderError:
+    """What a response that is no ``200`` says, read within the bounds of every body, and the response closed."""
     try:
         read = b"".join(read_bounded(response, deadline, _MAX_ERROR_BYTES))
     except (httpx.HTTPError, BrokenAnswerError):

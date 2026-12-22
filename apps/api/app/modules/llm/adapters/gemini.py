@@ -13,10 +13,13 @@ details, not a rule of the reference.
 
 from __future__ import annotations
 
+import json
 import math
 import uuid
 from collections.abc import Iterator, Sequence
 from typing import Any
+
+import httpx
 
 from app.modules.llm.adapters.errors import (
     ProviderError,
@@ -25,10 +28,12 @@ from app.modules.llm.adapters.errors import (
     provider_error,
 )
 from app.modules.llm.adapters.http import (
+    OTHER_LINES,
     BrokenAnswerError,
     Call,
     HttpChatModel,
     ServerSentEvent,
+    error_of_response,
     event_data,
     joined,
 )
@@ -85,12 +90,21 @@ _STOPS = {
 class GeminiProvider(HttpChatModel):
     name = "gemini"
     default_base_url = "https://generativelanguage.googleapis.com"
+    reads_other_lines = True
 
     def headers(self, api_key: str) -> dict[str, str]:
         return {"x-goog-api-key": api_key}
 
     def _path(self) -> str:
         return f"/v1beta/models/{self._model}"
+
+    def _check_error(self, response: httpx.Response, deadline: float) -> str:
+        """A wrong key is a ``400`` here, told from any other by its reason (Google's API errors page)."""
+        if response.status_code == 400:
+            details = as_list(error_of_response(response, deadline).details)
+            if any(as_dict(detail).get("reason") == "API_KEY_INVALID" for detail in details):
+                return "auth_failed"
+        return super()._check_error(response, deadline)
 
     def _call(self, request: ChatRequest, *, stream: bool, without: frozenset[str]) -> Call:
         carries: set[str] = set()
@@ -170,6 +184,10 @@ class GeminiProvider(HttpChatModel):
         usage: dict[str, Any] = {}
         text = Text()
         for event in events:
+            if event.event == OTHER_LINES:  # the stream ended without a finish
+                if written := _written_error(event.data):
+                    raise ReportedError(written, _usage(usage))
+                continue
             data = event_data(event)
             if data.get("error"):
                 raise ReportedError(provider_error(None, data), _usage(usage))
@@ -188,7 +206,8 @@ class GeminiProvider(HttpChatModel):
         raise BrokenAnswerError("cut")
 
     def _verdict(self, error: ProviderError) -> Verdict:
-        if error.status == 429 and any("PerDay" in as_str(v.get("quotaId")) for v in _violations(error.details)):
+        limited = error.status == 429 or error.code == "429"  # an error inside a stream has only its code
+        if limited and any("PerDay" in as_str(v.get("quotaId")) for v in _violations(error.details)):
             return Verdict.QUOTA
         return super()._verdict(error)
 
@@ -202,6 +221,16 @@ class GeminiProvider(HttpChatModel):
                     return None
                 return max(seconds, 0.0) if math.isfinite(seconds) else None
         return None
+
+
+def _written_error(lines: str) -> ProviderError | None:
+    """The error Google writes into a stream as JSON on lines of its own, not as an event: its SDK gathers the lines
+    until they are one JSON object (``_iter_response_stream``, read 2026-12-22)."""
+    try:
+        body = json.loads(lines)
+    except (ValueError, RecursionError):
+        return None
+    return provider_error(None, body) if as_dict(body).get("error") else None
 
 
 def _violations(details: Any) -> Iterator[dict[str, Any]]:
