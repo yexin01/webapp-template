@@ -90,7 +90,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "NEXT_PUBLIC_POSTHOG_KEY, NEXT_PUBLIC_POSTHOG_HOST",
       "RESEND_API_KEY, EMAIL_FROM",
       "LLM_PROVIDER, LLM_API_KEY",
-      "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY",
+      "FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY, NEXT_PUBLIC_FILES_ORIGIN",
       "MCP_ENABLED (Clerk OAuth, no new account)",
       "None of its own (the llm pack's)",
       "",
@@ -539,6 +539,8 @@ test("sentry's identifiers match Sentry, its mode, settings, scrubbers and check
     "export function redactText(value: string, maxLength = MAX_TEXT_LENGTH): string {",
     "env.analytics.enabled",
     "IntegrationKey.ANALYTICS",
+    // The DOM's way to tell a dropped folder from a file holds the letters by chance.
+    "const entry = item.webkitGetAsEntry?.();",
   ]) {
     assert.doesNotMatch(miss, sentry, miss);
   }

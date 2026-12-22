@@ -1,7 +1,8 @@
-import { configure, render, screen } from "@testing-library/react";
+import { configure, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
+import { FilesPanel } from "@/features/files"; // pack:files
 import { IntegrationsPanel } from "@/features/integrations";
 import { LlmCheck } from "@/features/llm"; // pack:llm
 import { ProjectsPanel } from "@/features/projects";
@@ -23,6 +24,15 @@ const api = vi.hoisted(() => ({
   createProject: vi.fn(),
   deleteProject: vi.fn(),
   llmCheck: vi.fn(), // pack:llm
+  // pack:files:start
+  listFiles: vi.fn(),
+  createFile: vi.fn(),
+  getFile: vi.fn(),
+  completeFile: vi.fn(),
+  downloadFile: vi.fn(),
+  fileText: vi.fn(),
+  deleteFile: vi.fn(),
+  // pack:files:end
   integrations: vi.fn(),
   runIntegrationCheck: vi.fn(),
   // pack:stripe:start
@@ -113,6 +123,28 @@ const signedOut = new ApiError(401, "UNAUTHENTICATED", "Token expired.", null);
 const forbidden = new ApiError(403, "FORBIDDEN", "You may not do this.", null);
 const needsPro = new ApiError(403, "ENTITLEMENT_REQUIRED", "This feature requires the Pro plan.", null); // pack:stripe
 
+// pack:files:start
+const stored = (id: string, name: string, patch: Partial<Schemas["FileOut"]> = {}): Schemas["FileOut"] => ({
+  id,
+  name,
+  media_type: "text/plain",
+  size_bytes: 1200,
+  status: "ready",
+  code: null,
+  detected_type: "text/plain",
+  characters: 5,
+  organization_scoped: false,
+  created_at: "2026-10-01T12:00:00Z",
+  can_delete: true,
+  ...patch,
+});
+const folder = (items: Schemas["FileOut"][], next: string | null = null): Schemas["FilePage"] => ({
+  items,
+  next_cursor: next,
+  can: { create: true, delete: true },
+});
+
+// pack:files:end
 // pack:llm:start
 const connected: Schemas["LLMCheck"] = {
   ok: true,
@@ -178,6 +210,29 @@ beforeEach(() => {
     .mockImplementation(async (_orgId: string | null, name: string) => project("p9", name));
   api.deleteProject.mockReset().mockResolvedValue(undefined);
   api.llmCheck.mockReset().mockResolvedValue(connected); // pack:llm
+  // pack:files:start
+  api.listFiles
+    .mockReset()
+    .mockResolvedValue(
+      folder(
+        [
+          stored("f1", "notes.txt"),
+          stored("f2", "report.pdf", { status: "processing" }),
+          stored("f3", "half.txt", { status: "pending" }),
+          stored("f4", "scan.pdf", { status: "unsupported", code: "no_text", can_delete: false }),
+        ],
+        "c2",
+      ),
+    );
+  api.createFile.mockReset().mockReturnValue(new Promise(() => undefined));
+  api.getFile.mockReset().mockReturnValue(new Promise(() => undefined));
+  api.completeFile.mockReset();
+  api.downloadFile.mockReset();
+  api.deleteFile.mockReset().mockResolvedValue(undefined);
+  api.fileText
+    .mockReset()
+    .mockResolvedValue({ items: [{ position: 0, label: "Page 1", text: "hello" }], next_cursor: "c2" });
+  // pack:files:end
   api.integrations.mockReset().mockResolvedValue(report);
   api.runIntegrationCheck
     .mockReset()
@@ -478,6 +533,99 @@ describe("projects panel", () => {
   });
 });
 
+// pack:files:start
+describe("files panel", () => {
+  const shows = async () => {
+    const { container } = render(<FilesPanel />);
+    await screen.findByText("notes.txt");
+    return container;
+  };
+  const chosen = async () => {
+    const container = await shows();
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    await user().upload(input as HTMLInputElement, new File(["hello"], "new.txt", { type: "text/plain" }));
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listFiles.mockReturnValue(never());
+        const { container } = render(<FilesPanel />);
+        await screen.findByText("Loading files…");
+        return container;
+      },
+    ],
+    ["a list", shows],
+    [
+      "no files yet",
+      async () => {
+        api.listFiles.mockResolvedValue(folder([]));
+        const { container } = render(<FilesPanel />);
+        await screen.findByText("No files yet");
+        return container;
+      },
+    ],
+    [
+      "the list failed",
+      async () => {
+        api.listFiles.mockRejectedValue(unavailable);
+        const { container } = render(<FilesPanel />);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "an upload under way",
+      async () => {
+        const container = await chosen();
+        await screen.findByRole("progressbar");
+        return container;
+      },
+    ],
+    [
+      "a refused upload",
+      async () => {
+        api.createFile.mockRejectedValue(new ApiError(409, "CONFLICT", "Not enough space.", null));
+        const container = await chosen();
+        await screen.findByText("Not enough space.");
+        return container;
+      },
+    ],
+    [
+      "a drop of a folder",
+      async () => {
+        const container = await shows();
+        const nothing = { items: [], files: [], types: [] };
+        fireEvent.drop(screen.getByTestId("drop-zone"), { dataTransfer: nothing });
+        await screen.findByText("Nothing to upload: drop files, not text or links.");
+        return container;
+      },
+    ],
+    [
+      "a file's text",
+      async () => {
+        const container = await shows();
+        await user().click(screen.getByRole("button", { name: "Show text notes.txt" }));
+        await screen.findByText("hello");
+        return container;
+      },
+    ],
+    [
+      "a file's text that failed to load",
+      async () => {
+        api.fileText.mockRejectedValue(unavailable);
+        const container = await shows();
+        await user().click(screen.getByRole("button", { name: "Show text notes.txt" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:files:end
 // pack:llm:start
 describe("LLM check", () => {
   const ran = async () => {

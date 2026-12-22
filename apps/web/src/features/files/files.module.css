@@ -1,0 +1,76 @@
+/* Only the files feature uses these: the design system's own classes are in app/globals.css. */
+
+.zone {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 1.5rem 1rem;
+  border: 2px dashed var(--input-border);
+  border-radius: var(--radius);
+}
+
+.zone[data-over="true"] {
+  border-color: var(--primary);
+  background: var(--surface);
+}
+
+.hint {
+  margin: 0;
+}
+
+.problems {
+  list-style: none;
+  margin: 0.75rem 0 0;
+}
+
+/* The message takes a line of its own below the file it is about. */
+.failure {
+  flex-basis: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.progress progress {
+  width: 8rem;
+}
+
+.cancel[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* A name without spaces wraps instead of widening the page (WCAG 1.4.10). */
+.textHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.textHeading h2 {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.label {
+  margin: 1rem 0 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+/* The text as it was read, line by line, and never wider than the page. */
+.text {
+  margin: 0.25rem 0 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
