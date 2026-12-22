@@ -137,21 +137,33 @@ def require_success(status: int) -> None:
     raise SiteFailedError("The site could not give the page just now. Try again later.", status)
 
 
+def media_type(content_type: str) -> str:
+    """The type a ``Content-Type`` names, without its parameters; of a header that was sent twice, the first."""
+    return content_type.split(";", 1)[0].split(",", 1)[0].strip().lower()
+
+
 def is_text_type(content_type: str) -> bool:
     """Whether a ``Content-Type`` is of HTML or text; an empty one is left to what the body holds."""
-    media_type = content_type.split(";", 1)[0].strip().lower()
-    return not media_type or media_type in _HTML_TYPES or media_type.startswith("text/")
+    named = media_type(content_type)
+    return not named or named in _HTML_TYPES or named.startswith("text/")
+
+
+def is_page(content_type: str, text: str) -> bool:
+    """Whether a text is read as a page: HTML, or of no type said and begun as HTML is. Any other is shown as one block
+    of code, so that nothing in it is markup (SCR-07)."""
+    named = media_type(content_type)
+    return named in _HTML_TYPES or (not named and text.lstrip().startswith("<"))
 
 
 def _document(page: Page, asked: str, deadline: float) -> Document:
-    media_type = page.headers.get("content-type", "").split(";", 1)[0].split(",", 1)[0].strip().lower()
-    if not is_text_type(media_type):
+    content_type = page.headers.get("content-type", "")
+    if not is_text_type(content_type):
         raise NoPageError(_NOT_TEXT, page.status)
     marked = page.body.startswith((b"\xff\xfe", b"\xfe\xff"))  # UTF-16 is full of zero bytes and still text
     if page.body.startswith(_SIGNATURES) or (not marked and b"\x00" in page.body[:_PRESCAN]):
         raise NoPageError(_NOT_TEXT, page.status)
     text = _decode(page)
-    if media_type in _HTML_TYPES or (not media_type and text.lstrip().startswith("<")):
+    if is_page(content_type, text):
         return read_html(text, page.url, asked=asked, deadline=deadline)
     markdown, truncated = fenced_text(text)
     return Document("", "", "", markdown, (), truncated, needs_javascript=False)

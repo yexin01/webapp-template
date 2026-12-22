@@ -25,7 +25,12 @@ URL = "https://site.test/docs/page"
 
 # ------------------------------------------------------------------------------------------------------- the reader
 
-_CONTAINERS = re.compile(r"(?:[ \t]*(?:>|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)))*[ \t]*")
+_QUOTE = re.compile(r" {0,3}> ?")
+# A list mark: up to three spaces, a bullet or a number, then a space or the end of the line.
+_ITEM = re.compile(r"( {0,3})([-+*]|(\d{1,9})[.)])(?= |$)( *)")
+_THEMATIC = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")
+_UNDERLINE = re.compile(r"(-+|=+)[ \t]*")
+_HEADING = re.compile(r"#{1,6}( |$)")
 _FENCE = re.compile(r"(`{3,})[^`]*$|(~{3,})")
 _DELIMITER_ROW = re.compile(r"\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*")
 _DESTINATION = re.compile(r"""\]\(\s*<?((?:\\.|\([^()\s]*\)|[^()\s\\])*)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)""")
@@ -82,36 +87,87 @@ def _cells(row: str) -> list[str]:
     return cells
 
 
+def _held(line: str, containers: list[int]) -> tuple[int, str]:
+    """How many of the open containers, outermost first, ``line`` stands in, and what of it stands in the innermost."""
+    for held, width in enumerate(containers):
+        if not width and (quote := _QUOTE.match(line)):
+            line = line[quote.end() :]
+        elif width and (not line.strip() or len(line) - len(line.lstrip(" ")) >= width):
+            line = line[width:]
+        else:
+            return held, line
+    return len(containers), line
+
+
+def _opened(line: str, *, under_text: bool) -> tuple[list[int], str]:
+    """The quotes and list items that start at the head of ``line``, and what stands in them.
+
+    Right under a line of text, only a bullet or the number 1, with something after it, starts a list: any other number
+    there is more of the text. Nothing starts a list from four spaces in.
+    """
+    opened: list[int] = []
+    while not _THEMATIC.fullmatch(line):
+        if quote := _QUOTE.match(line):
+            opened.append(0)
+            line = line[quote.end() :]
+            continue
+        item = _ITEM.match(line)
+        if item is None:
+            break
+        empty = not line[item.end() :]
+        if under_text and not opened and (empty or int(item[3] or 1) != 1):
+            break
+        gap = len(item[4]) if 1 <= len(item[4]) <= 4 and not empty else 1
+        opened.append(len(item[1]) + len(item[2]) + gap)
+        line = line[opened[-1] :]
+    return opened, line
+
+
 def reading(markdown: str) -> list[Found]:
     """Every link, image and piece of HTML a reader finds in ``markdown``."""
     found: list[Found] = []
     paragraph: list[str] = []
-    in_table, fence, quoted = False, "", 0
+    containers: list[int] = []  # the open ones: 0 for a quote, else how far the lines of a list item are set in
+    in_table, fence = False, ""
 
     def end_paragraph() -> None:
         found.extend(_inline("\n".join(paragraph)))
         paragraph.clear()
 
     for line in markdown.split("\n"):
-        prefix = _CONTAINERS.match(line)[0]  # type: ignore[index]
-        text = line[len(prefix) :]
-        if fence:
-            if re.fullmatch(rf"{fence[0]}{{{len(fence)},}}[ \t]*", text):
+        held, rest = _held(line, containers)
+        all_held = held == len(containers)
+        if fence and all_held:
+            if re.fullmatch(rf" {{0,3}}{fence[0]}{{{len(fence)},}}[ \t]*", rest):
                 fence = ""
             continue
-        if prefix.count(">") != quoted or re.search(r"[-+*.)]", prefix):
+        fence = ""  # what held it has ended
+        opened, rest = _opened(rest, under_text=bool(paragraph) and all_held)
+        text = rest.lstrip(" ")
+        set_in = len(rest) - len(text) >= 4  # too far to start a block of any kind but one of code
+        opening = None if set_in else _FENCE.match(text)
+        heading = not set_in and _HEADING.match(text)
+        rule = not set_in and _THEMATIC.fullmatch(text)
+        if paragraph and text and not (all_held or opened or opening or heading or rule):
+            paragraph.append(text)  # the paragraph goes on, though the line is not set in as far as it
+            continue
+        if opened or not all_held:
             end_paragraph()
             in_table = False
-        quoted = prefix.count(">")
-        opening = _FENCE.match(text)
+            containers[held:] = opened
         if opening or not text:
             end_paragraph()
             in_table, fence = False, (opening[1] or opening[2]) if opening else ""
-        elif re.match(r"#{1,6}( |$)", text):
+        elif set_in and not paragraph:
+            found.extend(_inline(text))  # a block of code that is only set in: read all the same, to err that way
+        elif heading:
             end_paragraph()
             found.extend(_inline(text))
-        elif paragraph and re.fullmatch(r"(-+|=+)[ \t]*", text):
+        elif paragraph and not set_in and _UNDERLINE.fullmatch(text):
             end_paragraph()  # the underline of a heading, which comes before a table
+        elif rule:
+            end_paragraph()
+            in_table = False
         elif in_table:
             found.extend(item for cell in _cells(text) for item in _inline(cell))
         elif paragraph and _DELIMITER_ROW.fullmatch(text) and len(_cells(paragraph[-1])) == len(_cells(text)):
@@ -140,6 +196,17 @@ def reading(markdown: str) -> list[Found]:
         ("h\n:-:\n`![x](u)|z`", [("image", "u")]),
         ("h\n---\n`a|![x](u)`", []),
         ("| h | i |\n| --- | --- |\n| `a|![x](u)` |", [("image", "u")]),
+        # Under a line of text only a bullet or the number 1 starts a list, and nothing starts one four spaces in.
+        ("x\n9. ```\n<b>", [("html", "<b>")]),
+        ("x\n0. ```\n<b>", [("html", "<b>")]),
+        ("x\n1. ```\n   <b>\n   ```", []),
+        ("x\n    - ```\n<b>", [("html", "<b>")]),
+        ("   x\n9. ```\n   <b>\n   ```", [("html", "<b>")]),
+        ("- a\n  9. ```\n<b>", [("html", "<b>")]),
+        # Anywhere else any number does: after an empty line, or to end the list item whose text stands above.
+        ("x\n\n9. ```\n   <b>\n   ```", []),
+        ("- a\n9. ```\n   <b>\n   ```", []),
+        ("> a\n9. ```\n   <b>\n   ```", []),
     ],
 )
 def test_the_reader_of_these_tests_reads_as_markdown_does(written: str, found: list[Found]) -> None:
@@ -261,6 +328,7 @@ _ALPHABET = [
     *[" ", " ", "a", "b", "1.", "- "],
 ]
 _HREFS = ["/a", "b?x=`1`", "https://other.test/(x)", "http://a`b.test/", "c|d", "javascript:alert(1)", "", "//h.test/x"]
+_STARTS = ["0", "1", "2", "9", "100", "9999999", "x"]
 _TAGS = [
     *["p", "div", "span", "em", "h2", "ul", "ol", "li", "blockquote", "table", "pre", "br", "img", "hr"],
     *["code", "code", "a", "a"],  # twice as often: they are what could make a link
@@ -281,6 +349,8 @@ def _random_page(rng: random.Random, depth: int = 0) -> str:
         return f'<img alt="{escape(rng.choice(_ALPHABET))}">'
     if tag in ("br", "hr"):
         return f"<{tag}>"
+    if tag == "ol" and rng.random() < 0.7:
+        return f'<ol start="{rng.choice(_STARTS)}">{inner()}</ol>'
     if tag == "table":
         columns = rng.randint(1, 3)
         rows = ("".join(f"<td>{inner()}</td>" for _ in range(columns)) for _ in range(rng.randint(1, 3)))
@@ -337,6 +407,24 @@ def test_a_page_cut_at_the_limit_is_not_cut_inside_code() -> None:
 
     assert document.truncated is True
     assert reading(document.markdown) == []
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        '<ol start="9"><ul>x</ul><li><pre>{code}</pre></li></ol>',
+        '<ol start="2"><li><ul><ul>x</ul></ul><p>y</p></li><li><pre>{code}</pre></li></ol>',
+    ],
+    ids=["after a list that starts with text", "after an item that starts set in"],
+)
+def test_code_below_a_line_of_text_in_a_list_stays_code(page: str) -> None:
+    """SCR-07: under a line of text, "9. ```" opens no list and so no code: the code would be the page's own markup."""
+    code = f"<img src=x onerror=alert(1)> [x](javascript:alert(1)) ![x]({_EVIL})"
+
+    written = read_html(page.format(code=escape(code)), URL).markdown
+
+    assert code in written
+    assert reading(written) == []
 
 
 # ------------------------------------------------------------------------------------------------------- linear work
