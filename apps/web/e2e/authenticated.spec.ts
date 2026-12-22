@@ -50,6 +50,32 @@ test.describe("signed-in flows (sandbox)", () => {
     expect(results.violations).toEqual([]);
   });
 
+  // The button stands at a different place at each width, as the row of links wraps: the list it opens has to end on
+  // the screen at all of them, or a tool's page cannot be reached on a phone.
+  test("the open Tools menu stays on the screen, from a phone to a tablet", async ({ page }) => {
+    await page.goto("/dashboard");
+    const header = page.getByRole("navigation", { name: "Main" });
+    await expect(header.getByRole("link", { name: "Dashboard" })).toBeVisible();
+    const tools = header.getByRole("button", { name: "Tools" });
+    test.skip((await tools.count()) === 0, "this app has no tool with a page of its own");
+    for (const width of [320, 344, 375, 390, 412, 430, 480, 600, 768]) {
+      await page.setViewportSize({ width, height: 740 });
+      await tools.click();
+      const outside = await header.locator(".nav-menu > ul a").evaluateAll(
+        (links, wide) =>
+          links
+            .filter((link) => {
+              const box = link.getBoundingClientRect();
+              return box.width === 0 || box.left < 0 || box.right > wide;
+            })
+            .map((link) => link.textContent),
+        width,
+      );
+      expect(outside, `at ${width} px`).toEqual([]);
+      await tools.click();
+    }
+  });
+
   test("validation errors are announced", async ({ page }) => {
     await page.goto("/dashboard");
     await page.getByRole("button", { name: "Create" }).click();

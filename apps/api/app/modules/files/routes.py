@@ -91,6 +91,9 @@ class FilePage(BaseModel):
     items: list[FileOut]
     next_cursor: str | None
     can: FileCapabilities
+    available: bool = Field(
+        description="Whether a file store is configured: without one, no file is uploaded or downloaded."
+    )
 
 
 class NewFile(StrictInput):
@@ -168,6 +171,7 @@ def build_router(
             items=[FileOut.from_record(ctx, record) for record in records],
             next_cursor=encode_cursor(last.created_at, last.id) if last else None,
             can=FileCapabilities(create=can.create, delete=can.delete),
+            available=files.available,
         )
 
     def text_page(ctx: TenantContext, file_id: UUID, cursor: str | None, limit: int) -> FileTextPage:

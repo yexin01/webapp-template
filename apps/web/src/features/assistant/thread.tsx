@@ -153,7 +153,9 @@ const MessageView = memo(function MessageView({
       <li className={styles.question} tabIndex={-1}>
         <p className={styles.who}>You</p>
         {/* As typed: what the user wrote is not read as Markdown. */}
-        <p className={styles.text}>{textOf(message)}</p>
+        <p className={styles.text} dir="auto">
+          {textOf(message)}
+        </p>
       </li>
     );
   }
@@ -161,12 +163,13 @@ const MessageView = memo(function MessageView({
   return (
     <li className={styles.answer} tabIndex={-1}>
       <p className={styles.who}>Assistant</p>
+      {/* A part of a kind this build does not know, from a newer API, is skipped. */}
       {message.parts.map((part, index) =>
         part.type === "text" ? (
           <Markdown key={index} text={part.text} />
-        ) : (
+        ) : part.type === "tool" ? (
           <Tool key={index} part={part} running={running} />
-        ),
+        ) : null,
       )}
       {running && (
         <p className={styles.working}>
@@ -183,11 +186,14 @@ const MessageView = memo(function MessageView({
       {message.status === "complete" && message.error_code === "max_tokens" && (
         <p className="muted">The answer was cut: it reached the longest length allowed.</p>
       )}
-      {(message.status === "failed" || message.status === "cancelled") && onRetry && (
-        <button type="button" className="button button-small" onClick={onRetry}>
-          Try again
-        </button>
-      )}
+      {/* What the provider refused of the server, it refuses again. */}
+      {(message.status === "failed" || message.status === "cancelled") &&
+        message.error_code !== "NOT_CONFIGURED" &&
+        onRetry && (
+          <button type="button" className="button button-small" onClick={onRetry}>
+            Try again
+          </button>
+        )}
     </li>
   );
 });

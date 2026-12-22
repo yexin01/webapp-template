@@ -554,6 +554,7 @@ def test_disabled_refuses_what_needs_the_store_and_keeps_the_rest(
     pending = declare(on, alice)["file"]["id"]
 
     ready_key = key_of(on, ready["id"])
+    assert on.client.get(FILES, headers=alice).json()["available"] is True
 
     off = new_harness(settings_overrides={"files_mode": "disabled"})
     alice = off.login("user_alice")
@@ -564,7 +565,9 @@ def test_disabled_refuses_what_needs_the_store_and_keeps_the_rest(
         off.client.post(f"{FILES}/{ready['id']}/download", headers=alice),
     ):
         assert (r.status_code, r.json()["code"]) == (503, "NOT_CONFIGURED"), r.text
-    assert len(off.client.get(FILES, headers=alice).json()["items"]) == 2
+    listed = off.client.get(FILES, headers=alice).json()
+    assert len(listed["items"]) == 2
+    assert listed["available"] is False  # the page says so instead of offering an upload
     assert off.client.get(f"{FILES}/{ready['id']}/text", headers=alice).json()["items"]
     assert off.client.delete(f"{FILES}/{ready['id']}", headers=alice).status_code == 204
     assert ready_key in queued(off)

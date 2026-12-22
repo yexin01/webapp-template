@@ -48,20 +48,26 @@ export function NotificationRow({
         <p className={styles.title}>
           {!read && <span className="badge">Unread</span>}{" "}
           {link && isAppPath(link) ? (
-            <Link id={`${id}-title`} href={link} onClick={read ? undefined : onFollow}>
+            <Link id={`${id}-title`} href={link} dir="auto" onClick={read ? undefined : onFollow}>
               {title}
             </Link>
           ) : (
-            <span id={`${id}-title`}>{title}</span>
+            <span id={`${id}-title`} dir="auto">
+              {title}
+            </span>
           )}
         </p>
-        {body && <p className={styles.body}>{body}</p>}
+        {body && (
+          <p className={styles.body} dir="auto">
+            {body}
+          </p>
+        )}
         <p className={`muted ${styles.when}`}>
           <time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>
           {workspace && (
             <>
               {" · "}
-              <span>{workspace}</span>
+              <span dir="auto">{workspace}</span>
             </>
           )}
         </p>

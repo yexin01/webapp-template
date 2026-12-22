@@ -74,6 +74,7 @@ def build_files(
             outbox_max_attempts=core.outbox_max_attempts,
         ),
         kernel.notifier,
+        available=settings.files_mode is not Mode.DISABLED,
     )
     write_limit = kernel.limit_writes(auth)
     routers = [

@@ -85,6 +85,7 @@ function Endpoints({
   }
 
   async function add(url: string, events: string[]) {
+    setAnnouncement("");
     const created = await api.createWebhookEndpoint(
       orgId,
       { url, events },

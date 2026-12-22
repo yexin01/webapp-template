@@ -113,6 +113,17 @@ describe("the stylesheet, beyond color (FE-01)", () => {
     expect(values(always, '.nav-links a[aria-current="page"]', "font-weight").at(-1)).toBe("700");
   });
 
+  // "Tools" can stand anywhere in a wrapped row of links. Placed by the button, its list ended beyond the screen from
+  // 344 to 480 px; placed by the row, it begins at the row's left edge. `top: auto` keeps it below the button, where it
+  // would be in the flow. jsdom lays nothing out: the effect was measured in headless Chromium, with the menu open.
+  it("places the Tools menu by the row of links on a narrow screen, so that it ends on the screen (WCAG 1.4.10)", () => {
+    const narrow = inMedia("(max-width: 40rem)");
+    expect(values(narrow, ".nav-links", "position")).toEqual(["relative"]);
+    expect(values(narrow, ".nav-menu", "position")).toEqual(["static"]);
+    expect(values(narrow, ".nav-menu > ul", "top")).toEqual(["auto"]);
+    expect(values(narrow, ".nav-menu > ul", "margin-top")).toEqual(["0.5rem"]);
+  });
+
   it.each(PLACEHOLDER_HEADINGS)(
     "keeps %s, %s, the size of the text it is, at every width",
     (selector, _heading, expected) => {

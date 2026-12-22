@@ -3,6 +3,7 @@
 import { useId, useRef } from "react";
 
 import type { Schemas } from "@/lib/api/client";
+import { OutsideLink } from "@/ui/outside-link";
 import { useAction } from "@/ui/use-action";
 import { useFocusAfterRender } from "@/ui/use-focus-after-render";
 
@@ -54,7 +55,7 @@ export function DocumentRow({
   return (
     <li className="list-item" data-document={record.id}>
       <div className={styles.document}>
-        <h3 id={nameId} ref={heading} tabIndex={-1}>
+        <h3 id={nameId} ref={heading} tabIndex={-1} dir="auto">
           {title}
         </h3>
         <p className="muted">
@@ -63,13 +64,7 @@ export function DocumentRow({
         <p className={status === "failed" ? styles.failed : undefined}>{statusLine(record)}</p>
         {url && (
           <p className="muted">
-            {/^https?:\/\//i.test(url) ? (
-              <a href={url} rel="noopener noreferrer nofollow">
-                {url}
-              </a>
-            ) : (
-              url
-            )}
+            {/^https?:\/\//i.test(url) ? <OutsideLink href={url}>{url}</OutsideLink> : url}
           </p>
         )}
       </div>

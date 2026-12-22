@@ -5,6 +5,7 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import type { Schemas } from "@/lib/api/client";
 import { ApiError, type FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
+import { OutsideLink } from "@/ui/outside-link";
 import { PanelBoundary } from "@/ui/panel-boundary";
 import { EmptyState, ErrorState, LoadingState } from "@/ui/state-views";
 import { TenantScope } from "@/ui/tenant-scope";
@@ -113,6 +114,7 @@ function Search({ orgId }: { orgId: string | null }) {
             enterKeyHint="search"
             maxLength={MAX_TYPED}
             autoComplete="off"
+            dir="auto"
           >
             <button ref={submit} type="submit" className="button button-primary" disabled={search.pending}>
               {search.pending ? "Searching…" : "Search"}
@@ -145,7 +147,7 @@ function Search({ orgId }: { orgId: string | null }) {
       {found && (
         <section className="card" aria-labelledby={headingId}>
           <h2 id={headingId} ref={heading} tabIndex={-1} className={styles.heading}>
-            Results for “{found.query}”
+            Results for “<bdi>{found.query}</bdi>”
           </h2>
           {found.results.length === 0 ? (
             <EmptyState title="No results">
@@ -175,16 +177,10 @@ function Result({ result }: { result: Schemas["WebSearchResult"] }) {
   return (
     <li className="list-item">
       <article className={styles.result}>
-        <h3>
-          {/^https?:\/\//i.test(url) ? (
-            <a href={url} rel="noopener noreferrer nofollow">
-              {title}
-            </a>
-          ) : (
-            title
-          )}
+        <h3 dir="auto">
+          {/^https?:\/\//i.test(url) ? <OutsideLink href={url}>{title}</OutsideLink> : title}
         </h3>
-        {snippet && <p>{snippet}</p>}
+        {snippet && <p dir="auto">{snippet}</p>}
         <p className={`muted ${styles.details}`}>
           {site}
           {published && (

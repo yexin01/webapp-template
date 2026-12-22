@@ -23,6 +23,9 @@ for (const path of [
   "/pro", // pack:stripe
   "/billing/success", // pack:stripe
   "/notifications", // pack:notifications
+  "/assistant", // pack:assistant
+  "/knowledge", // pack:rag
+  "/web-search", // pack:websearch
   "/scrape", // pack:scrape
   "/webhooks", // pack:outgoing-webhooks
   "/integrations",

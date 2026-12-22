@@ -6,7 +6,7 @@ A chat inside the app: a language model answers from what the signed-in user may
 
 ## What it does
 
-- A page, `/assistant`, in the Tools menu: the person's conversations (new, open, delete), the thread, a box to write in (Enter sends, Shift+Enter starts a new line), Stop while an answer is written, and each tool as a line that opens to its arguments and the addresses it returned.
+- A page, `/assistant`, in the Tools menu: the person's conversations (new, open, delete), the thread, a box to write in (Enter sends, Shift+Enter starts a new line), Stop while an answer is written, and each tool as a line that opens to its arguments and the addresses it returned. On a narrow screen the conversation stands below the list, which scrolls on its own, and choosing one brings it into view.
 - The API, in personal and organization contexts: conversations, their messages, and the answer to a message as a stream of server-sent events.
 - `RunService` and `ConversationService` for your own code, without the page.
 - Tools: `current_time` (its own), `list_projects` (the projects module), and whatever a module offers as a `ModelTool`. The page names no tool: it shows the label and the addresses each event carries.
@@ -175,6 +175,7 @@ web files:
   apps/web/src/features/assistant/assistant.module.css
   apps/web/src/features/assistant/markdown-view.tsx
   apps/web/src/features/assistant/markdown.ts
+  apps/web/src/ui/outside-link.tsx
 web tests:
   apps/web/src/features/assistant/markdown.test.ts
 web packages:
@@ -182,7 +183,7 @@ web packages:
   vitest@5.0.5
 ```
 
-`pytest tests/unit` runs these tests with no database, no key and no fixture of the template. The Markdown files take the text as the API cleaned it: no bidirectional or other invisible character, and lines that end in `\n`. Without that cleaning, do it before them, or put each link's text in `<bdi>`, so that it cannot reorder the address beside it.
+`pytest tests/unit` runs these tests with no database, no key and no fixture of the template. The Markdown files take the text as the API cleaned it: no bidirectional or other invisible character, and lines that end in `\n`. Without that cleaning, do it before them, or put each link's text in `<bdi>`, so that it cannot reorder the address beside it. `ui/outside-link.tsx` hides its words for a screen reader with the classes `visually-hidden` and `new-tab-words` of `app/globals.css`: take those two rules with it.
 
 Write or adapt these:
 
@@ -216,7 +217,7 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_*_model_tools.py` | Each tests the tool of another module | With that module: its tool reads what its caller may read, and no more |
 | `tests/unit/test_scrape_model_tools.py` | The same, for the tool that reads web pages | With that module | <!-- pack:scrape -->
 | `tests/integration/test_packs_together.py` | The app harness and five other packs; an app without one of them has no such file | One run through your product: a question answered from a file that the asker uploaded |
-| `features/assistant/assistant-panel.test.tsx`, `features/assistant/composer.test.tsx`, `features/assistant/sent.test.ts`, `features/assistant/answer-state.test.ts`, `lib/api/assistant-stream.test.ts`, `app/assistant/page.test.tsx` | The template's web kit and generated types | A message that the API may not have is sent again with the same ID; an answer's events are read however the bytes are cut; a lost connection is an interrupted answer; a click on Stop sends nothing; the page shows the day's tokens |
+| `features/assistant/assistant-panel.test.tsx`, `features/assistant/composer.test.tsx`, `features/assistant/sent.test.ts`, `features/assistant/answer-state.test.ts`, `lib/api/assistant-stream.test.ts`, `app/assistant/page.test.tsx` | The template's web kit and generated types | A message that the API may not have is sent again with the same ID; an answer's events are read however the bytes are cut; a lost connection is an interrupted answer; a click on Stop sends nothing; the second click of a double click, on Send or on Stop, does nothing; the page shows the day's tokens |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Do not put the run on your request threads or on `OwnThreads`: it has a thread of its own, which `routes.py` starts.
 
@@ -228,7 +229,7 @@ Around the files, do what the index lists under [What the template does around e
 4. Each call goes through one gate (`service/calls.py`): the tool is offered to this user, the arguments validate, the permission still holds, and an address it opens was shown before. The tool runs the module's own use case with the user's context. Its result is cut at 20,000 characters (the tools of the packs keep theirs under that, so that nothing is lost there: a long file is given a portion at a time) and, when someone else wrote it (`untrusted`), handed to the model between marks with a boundary chosen for the run.
 5. The run ends in one of: an answer, a failure with its code, `cancelled` for a caller who left, or nothing when the server died, which a later read shows as `interrupted`. What was said is written, and the run's place given back, before the last event. Each call of the model gets only the time the run has left, and one cut off by it ends the run `time_up`; a last step that writes nothing ends it `empty_answer`.
 
-The page reads the stream through `next`'s rewrite (and Vercel's), renders text as React text through its own Markdown subset (paragraphs, lists, code, bold, links), shows pieces at most every 50 ms, and follows an answer only while the reader is at its end. To a screen reader it says that an answer is coming, and reads the answer once it is complete. An answer it does not stream itself (another tab, the page opened again) is read every 2 seconds until it has ended; if the API removes it meanwhile, it leaves the page with its question.
+The page reads the stream through `next`'s rewrite (and Vercel's), renders text as React text through its own Markdown subset (paragraphs, lists, code, bold, links), shows pieces at most every 50 ms, and follows an answer only while the reader is at its end. To a screen reader it says that an answer is coming, and reads the answer once it is complete. An answer it does not stream itself (another tab, the page opened again) is read every 2 seconds until it has ended, while the tab is shown, and at once when it is shown again; if the API removes it meanwhile, it leaves the page with its question.
 
 What the page knows of a message it sent is in `features/assistant/sent.ts`. Until the API says it has it, or a read of the conversation shows it, the message is unconfirmed, and sending the same words again uses the same `id`. When a send fails and the API has not got its words, or the page cannot find out, they go back into the box, before whatever was typed since. A Stop once the request has left keeps them on the thread, unconfirmed, whether or not they arrived. Leaving the conversation or the page drops what the API has not got, as it drops what is in the box.
 
@@ -250,7 +251,7 @@ What this cannot catch:
 
 ## Edge cases handled
 
-API tests are under `apps/api/tests/`: a name without a file is in `integration/test_assistant_api.py`; "gate", "addresses", "history" and "stream" are `unit/test_assistant_<name>.py`. "Panel" is `apps/web/src/features/assistant/assistant-panel.test.tsx`, "client" `apps/web/src/lib/api/assistant-stream.test.ts`, "Markdown" `apps/web/src/features/assistant/markdown.test.ts`.
+API tests are under `apps/api/tests/`: a name without a file is in `integration/test_assistant_api.py`; "gate", "addresses", "history" and "stream" are `unit/test_assistant_<name>.py`. "Panel" is `apps/web/src/features/assistant/assistant-panel.test.tsx`, "client" `apps/web/src/lib/api/assistant-stream.test.ts`, "Markdown" `apps/web/src/features/assistant/markdown.test.ts`, "composer" `apps/web/src/features/assistant/composer.test.tsx`.
 
 | Case | What happens | Test |
 |---|---|---|
@@ -267,15 +268,20 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | A caller who goes away; the page left | The run stops, what was said is kept | `test_a_client_that_disconnects_stops_the_run`; panel: "stops when the page is left" |
 | A stop before the first word | Cancelled; the page asks what was kept. A message that never reached the API stays on the thread, unconfirmed | panel: "stops before the first word"; stream: `test_a_run_stopped_before_it_said_anything_ends_with_a_failure` |
 | A stop while the conversation is being made, or while a refused message is looked up | The words go back into the box, and the composer is free | panel: "leaves the composer free", "stops asking when a Stop comes while a refused message is looked up" |
-| The page opened again during a run | It shows what is stored and asks again until the run has ended | panel: "is waited for" |
+| A double click, or a double tap, on Send | The answer goes on: Stop takes the place of Send, and ignores the second click of the two | composer: "does not stop the answer it asked for" |
+| A double click on Stop with a draft typed | The draft stays unsent: Send takes the place of Stop, and ignores the second click of the two | composer: "does not send the draft" |
+| The page opened again during a run | It shows what is stored and asks again until the run has ended, and nothing while the tab is hidden | panel: "is waited for", "is not asked about while the tab is hidden" |
 | The API removes the answer another page waits for (refused before the model's first answer) | The answer and its question leave the thread, and Send works again. What that page sent itself stays | panel: "leaves the thread with its question"; `answer-state.test.ts` |
 | A stream cut without `completed` or `failed`, or silent too long | An interrupted answer | client: "are an interrupted answer when the connection drops", "after a silence longer than the pings allow"; panel: "shows an answer whose stream ends with nothing" |
 | A failure, then Try again | The same words with a new ID; an unconfirmed send keeps its ID | panel: "is asked again with a new ID", "is sent again with the same ID" |
+| No model, or a provider that refuses the server's key or request | The page says who sets what; a refusal offers no Try again, since it would be refused again | panel: "says what to set when there is no model", "offers no Try again", "says of a stored answer that was refused who has to act" |
 | The same words sent again after a stop or a lost connection | The same ID while the API may not have the first; a new one once a read shows it. If the API has the first after all, the words come back into the box and the message stays where it was | panel: "is sent anew once a read has shown", "gives the words back when the API says it has them already"; `sent.test.ts` |
 | A send that fails, when the API has not got the message or the page cannot find out, however it was sent (typed, or Try again) | Its words go back into the box, before what was typed since, and only once | panel: "keeps the words of a message asked again", "keeps both when something was typed", "gives its words back once" |
+| The page left, or the conversation found deleted, while earlier messages are read | The read is given up, and nothing of it is shown | panel: "are given up when the page is left", "are given up when the conversation turns out to be deleted" |
 | The conversation left while the API is asked about a message | Nothing is sent | panel: "is not sent once the conversation has been left" |
 | A `401` before the stream | Sent once more with a new token, for the same session only | client: "sends the message once more with a new token after a 401" |
 | An event type this build does not know | Ignored | client: "skip a type this build does not know" |
+| A stored part of a message of a kind this build does not know | Skipped; the rest of the message shows | panel: "is skipped, and the rest of the message shows" |
 | A very long answer | Parsed in time that grows with its length; the view moves only while the reader is at its end | Markdown: "work that grows no faster than the text"; panel: "shows a very long answer whole" |
 | HTML, images, `javascript:`, user names in an address | Stay text | Markdown: "makes no link of"; panel: "keeps a javascript: link of an answer as text" |
 | A link whose text hides where it leads, a long or look-alike host | The real address beside it, the host never cut, in punycode | Markdown: "is never cut inside its origin", "shows a look-alike host"; panel: "shows the whole host" |
@@ -284,6 +290,7 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | A tool that fails, or loses the permission mid-run | The model is told, without anything internal; a removed member's run ends | gate: `test_an_unexpected_failure_says_nothing_about_itself_to_the_model_or_the_log`; `test_a_member_removed_during_a_run_gets_no_more_of_the_organizations_data` |
 | A conversation deleted during a run, or elsewhere | The run ends and asks no model; the page says so, in a region that was there before, and keeps the words for a new one | `test_a_conversation_deleted_during_a_run_ends_it`; panel: "in a conversation deleted elsewhere", "in a region that was there before", "of a message asked again has been deleted" |
 | An untitled conversation | Listed as "Untitled conversation", and its name read again after a message | panel: "the name of a conversation" |
+| A conversation chosen, or a new one begun | Below 44rem, where the chat stands under the list, it is brought into view. Chosen with the keyboard, the focus goes to the message box once the conversation is there; a tap or a click leaves it | panel: "choosing a conversation" |
 | A control that goes with what it did (Try again, Show earlier messages) | The keyboard goes to the message box, or to the first earlier message that came: a press by keyboard brings it into view, a press of a mouse does not move the view. While the box is off (no model): to that message, to Show earlier messages, or to the conversation; never to the page | panel: "where the keyboard is after a control has gone", "when the box is off", "without scrolling to it", "brings that message into view" |
 | What a screen reader is told | "The assistant is answering." once, then the answer once. Of an answer written elsewhere: once that it is being written, then the answer | panel: "says that an answer is coming", "says that an answer written elsewhere" |
 | A long line of code | Wraps: nothing scrolls sideways | panel: "wraps, so that it never scrolls sideways" |

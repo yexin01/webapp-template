@@ -32,7 +32,7 @@ export function Workspace() {
   return (
     <div className="stack">
       <div className="page-heading">
-        <h1>{organization ? organization.name : "Personal workspace"}</h1>
+        <h1>{organization ? <bdi>{organization.name}</bdi> : "Personal workspace"}</h1>
         {/* pack:stripe:start */}
         <CurrentPlanBadge />
         {/* pack:stripe:end */}

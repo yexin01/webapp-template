@@ -8,7 +8,7 @@ In this repository "webhook" alone means one that comes in, from a provider such
 
 ## What it does
 
-- A page, `/webhooks` ("Webhooks" in the Tools menu): add an address and choose its events, turn it on and off, send a test, see the deliveries of the last 30 days and send one again, show and rotate the signing secret, delete.
+- A page, `/webhooks` ("Webhooks" in the Tools menu): add an address and choose its events, turn it on and off, send a test, see the deliveries of the last 30 days and send one again, show and rotate the signing secret, delete. A delivery that still waits to be sent is looked at again until it has a result.
 - The same over the API, at `/api/v1/webhook-endpoints` and, for an organization, at `/api/v1/orgs/{org_id}/webhook-endpoints`. In an organization all of it is an administrator's (`webhook:manage`).
 - Events that modules offer ([the events](#the-events)), and `endpoint.test`, which anyone can send to try an endpoint.
 - The tool `list_webhook_endpoints`, with which the assistant's model can say what is sent where (host names only). <!-- pack:assistant -->
@@ -369,6 +369,7 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 | Case | What happens | Test |
 |---|---|---|
 | A private, loopback, link-local or local address; another port; a user name in it; `http` | Refused when saved | `test_an_address_must_be_https_and_public` |
+| A pasted address longer than 2,048 characters | All of it stays in the field, which says the limit; nothing is sent | panel: "refuses an address longer than the API takes" |
 | A name that starts to resolve to a private address | Checked at every attempt: nothing is sent | `test_a_name_that_starts_to_lead_to_a_private_address_is_sent_nothing` |
 | An endpoint that hangs, or drips | Cut at 10 seconds, shown as `timeout` | `unit/test_public_http_send.py`: `test_an_endpoint_that_hangs_is_cut_by_the_deadline`; `unit/test_outgoing_webhooks_sender.py`: `test_an_endpoint_that_hangs_is_a_timeout` |
 | An endpoint that does not answer | Set aside for 5 minutes, and the page says until when: its other deliveries are put off, and another owner's event is sent meanwhile | `test_an_endpoint_that_does_not_answer_is_left_alone_for_five_minutes`, `test_a_hanging_endpoint_does_not_hold_up_another_owners_event`; panel: "says why an endpoint is set aside, and until when" |
@@ -398,6 +399,7 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 | A second rotation within those 24 hours | Allowed, since a leaked secret must be replaceable at once: the oldest secret stops signing, and the page says so first | panel: "says what happens to the older secret that still signs when rotated again" |
 | The secret | Never stored, never cached, shown only when asked, hidden when the page is left or its tab hidden, audited | `test_the_secret_is_not_stored_and_is_not_cached`; panel: "is hidden when the page is left", "is hidden when the tab is hidden", "is not shown when its answer arrives after the page was left" |
 | The assistant is asked where events go | It is told the host of each address, never its path or query | `integration/test_outgoing_webhooks_model_tools.py` | <!-- pack:assistant -->
+| A test or a redelivery, with Deliveries open | The list is read again until the row has its result, and the page says it. A row that will be tried again is left alone, and after about five minutes of looks with nothing new the page stops asking (Refresh asks again) | panel: "shows by itself how it ended, says so, and is asked about no more", "is followed when it is the test just sent", "is asked about no more once an attempt has failed", "is given up after some minutes of waiting, until Refresh", "is not overwritten by a look that was asked for before it was sent again" |
 | Another tenant's endpoint or delivery | `404` to a request, nothing to its events | `test_no_tenant_reaches_anothers_endpoint`, `test_only_the_owners_endpoints_receive_its_events`; `integration/test_outgoing_webhooks_rls.py` |
 | A member who is not an administrator | `403`; the page says who manages webhooks | `test_only_an_administrator_manages_an_organizations_endpoints`; panel: "is only for administrators of an organization, and says so" |
 | Too many endpoints | `409` at 10, each owner counted alone | `test_endpoints_per_owner_are_bounded` |

@@ -47,7 +47,7 @@ export function BrowserChecks({ environment }: { environment: string }) {
             <li>
               {!isLoaded ? "Loading session…" : isSignedIn ? "Signed in; session active" : "Signed out"}
             </li>
-            <li>Active workspace: {organization ? organization.name : "Personal"}</li>
+            <li>Active workspace: {organization ? <bdi>{organization.name}</bdi> : "Personal"}</li>
             {sessionId && <li>Tokens are sent to the API as a bearer header, never as cookies</li>}
           </ul>
           <p className="muted check-meta">Shown live from the Clerk SDK; no check is needed.</p>

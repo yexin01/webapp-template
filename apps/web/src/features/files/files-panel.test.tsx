@@ -43,7 +43,8 @@ function fileOut(id: string, name: string, patch: Partial<FileOut> = {}): FileOu
     detected_type: "text/plain",
     characters: 40,
     organization_scoped: false,
-    created_at: "2026-12-22T10:00:00Z",
+    // A file still being read was added just now: the words for it depend on how long ago.
+    created_at: patch.status === "processing" ? new Date().toISOString() : "2026-12-22T10:00:00Z",
     can_delete: true,
     ...patch,
   };
@@ -54,7 +55,7 @@ const listing = (
   items: FileOut[],
   nextCursor: string | null = null,
   can: Schemas["FileCapabilities"] = mayAll,
-): Schemas["FilePage"] => ({ items, next_cursor: nextCursor, can });
+): Schemas["FilePage"] => ({ items, next_cursor: nextCursor, can, available: true });
 
 /** What the API answers to a declaration: the row, and where its bytes go. */
 function declared(id: string, name: string, expiresInMs = 600_000): Schemas["CreatedFile"] {
@@ -283,6 +284,20 @@ describe("uploading (FILE-02, FILE-03)", () => {
     expect(within(row("a.txt")).queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("has the way to sign in beside a file refused because the session ended", async () => {
+    api.createFile.mockRejectedValue(
+      new ApiError(401, "UNAUTHENTICATED", "Authentication is required.", "req_1"),
+    );
+    const { choose } = await renderPanel();
+    await choose(textFile("a.txt"));
+    const refusal = await within(row("a.txt")).findByRole("alert");
+    expect(refusal).toHaveTextContent("a.txt: Sign in again to continue.");
+    expect(within(refusal).getByRole("link", { name: "Sign in" })).toHaveAttribute(
+      "href",
+      "/sign-in?redirect_url=%2Ffiles",
+    );
+  });
+
   it("says that uploading is turned off", async () => {
     api.createFile.mockRejectedValue(new ApiError(503, "NOT_CONFIGURED", "Not configured.", "req_1"));
     const { choose } = await renderPanel();
@@ -297,7 +312,8 @@ describe("uploading (FILE-02, FILE-03)", () => {
     await choose(textFile("a.txt"));
     expect(says("“a.txt” is already being uploaded.")).toBeDefined();
     expect(api.createFile).toHaveBeenCalledOnce();
-    expect(screen.getAllByText("a.txt")).toHaveLength(1);
+    // One row: the message above names the file too.
+    expect(screen.getAllByText("a.txt", { selector: "li > span" })).toHaveLength(1);
   });
 
   it("takes the files of a drop, and says that a folder in it cannot be uploaded", async () => {
@@ -616,6 +632,28 @@ describe("a file being read (FILE-04)", () => {
     expect(api.listFiles).toHaveBeenCalledOnce();
   });
 
+  it("says, ten minutes after it was added, that it takes longer than usual and needs nothing done", async () => {
+    const later =
+      "Reading its text is taking longer than usual. It is tried again by itself: nothing has to be done.";
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-12-22T10:09:55Z"));
+    const added = (id: string, name: string, at: string) => ({ ...reading, id, name, created_at: at });
+    const files = [
+      added("f1", "a.pdf", "2026-12-22T10:00:00Z"),
+      added("f2", "old.pdf", "2026-12-22T09:00:00Z"),
+    ];
+    api.listFiles.mockResolvedValue(listing(files));
+    api.getFile.mockImplementation(async (_org: string | null, id: string) => ({
+      ...files.find((file) => file.id === id)!,
+    }));
+    await renderPanel();
+    expect(within(row("a.pdf")).getByText("Reading its text…")).toBeInTheDocument();
+    expect(within(row("old.pdf")).getByText(later)).toBeInTheDocument();
+    // The words change at the next look: the page asks no more than it did.
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(within(row("a.pdf")).getByText(later)).toBeInTheDocument();
+  });
+
   it("is not looked at while the tab is hidden, and at once when it is seen again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     api.listFiles.mockResolvedValue(listing([reading]));
@@ -799,6 +837,37 @@ describe("download and delete (FILE-07)", () => {
     expect(document.querySelector("a[download]")).toBeNull();
   });
 
+  it.each([
+    ["the page was left", (view: Awaited<ReturnType<typeof renderPanel>>) => view.unmount()],
+    [
+      "another workspace was chosen",
+      (view: Awaited<ReturnType<typeof renderPanel>>) => {
+        clerk.organization = { id: "org_2", name: "Two" };
+        view.rerender(<FilesPanel />);
+      },
+    ],
+    [
+      "the user signed out",
+      (view: Awaited<ReturnType<typeof renderPanel>>) => {
+        clerk.userId = "";
+        view.rerender(<FilesPanel />);
+      },
+    ],
+  ])("starts no download whose address arrives after %s", async (_when, leave) => {
+    api.listFiles.mockResolvedValue(listing([fileOut("f1", "a.txt")]));
+    let arrive: (link: Schemas["DownloadLink"]) => void = () => undefined;
+    api.downloadFile.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click");
+    const view = await renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Download a.txt" }));
+
+    leave(view);
+    await act(async () =>
+      arrive({ url: "https://bucket.example.com/1", expires_at: "2026-12-22T12:00:00Z" }),
+    );
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it("follows no address that is not a web one", async () => {
     api.listFiles.mockResolvedValue(listing([fileOut("f1", "a.txt")]));
     api.downloadFile.mockResolvedValue({ url: "javascript:alert(1)", expires_at: "2026-12-22T12:00:00Z" });
@@ -839,5 +908,63 @@ describe("download and delete (FILE-07)", () => {
     vi.mocked(window.confirm).mockReturnValue(false);
     await userEvent.click(buttons[1]!);
     expect(window.confirm).toHaveBeenLastCalledWith(expect.stringContaining("(2.5 MB, added "));
+  });
+});
+
+describe("a deployment with no file store (FILES_MODE=disabled)", () => {
+  const off = (items: FileOut[]) => ({ ...listing(items), available: false });
+  const words =
+    "Files are turned off, so nothing can be uploaded or downloaded. Whoever runs this app sets FILES_MODE to " +
+    "mock, or to sandbox or live with FILES_S3_ENDPOINT, FILES_S3_BUCKET, FILES_S3_ACCESS_KEY_ID and " +
+    "FILES_S3_SECRET_ACCESS_KEY.";
+  const notice = () => screen.getByText((_, node) => node?.tagName === "P" && node.textContent === words);
+
+  it("says so where files would be added, and offers no upload", async () => {
+    api.listFiles.mockResolvedValue(off([]));
+    const { container } = await renderPanel();
+    expect(notice()).toBeInTheDocument();
+    expect(container.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.queryByTestId("drop-zone")).toBeNull();
+    expect(screen.queryByText("Add your first file above.")).toBeNull();
+  });
+
+  it("keeps what is stored listed, with its text and Delete, and offers no download", async () => {
+    api.listFiles.mockResolvedValue(off([fileOut("f1", "a.txt")]));
+    await renderPanel();
+    expect(screen.getByRole("button", { name: "Show text a.txt" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete a.txt" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download a.txt" })).toBeNull();
+  });
+
+  it("says nothing of it where there is a store", async () => {
+    api.listFiles.mockResolvedValue(listing([fileOut("f1", "a.txt")]));
+    await renderPanel();
+    expect(screen.queryByText(/Files are turned off/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Download a.txt" })).toBeInTheDocument();
+  });
+});
+
+describe("words written right to left (Hebrew, Arabic)", () => {
+  it("have their own direction: names, a file's text, and a name inside an English sentence", async () => {
+    api.listFiles.mockResolvedValue(listing([fileOut("f1", "דוח.txt")]));
+    api.fileText.mockResolvedValue({
+      items: [{ position: 0, label: "גיליון", text: "שלום עולם." }],
+      next_cursor: null,
+    });
+    const { choose } = await renderPanel();
+    expect(screen.getByText("דוח.txt")).toHaveAttribute("dir", "auto");
+
+    await userEvent.click(screen.getByRole("button", { name: "Show text דוח.txt" }));
+    expect(await screen.findByText("שלום עולם.")).toHaveAttribute("dir", "auto");
+    expect(screen.getByRole("heading", { level: 3, name: "גיליון" })).toHaveAttribute("dir", "auto");
+    const heading = screen.getByRole("heading", { name: "Text of “דוח.txt”" });
+    expect(heading.querySelector("bdi")).toHaveTextContent("דוח.txt");
+
+    await choose(textFile("חדש.txt"));
+    await sent(1);
+    expect(screen.getByText("חדש.txt", { selector: "span[id]" })).toHaveAttribute("dir", "auto");
+    await choose(textFile("חדש.txt"));
+    const said = says("“חדש.txt” is already being uploaded.");
+    expect(said?.querySelector("bdi")).toHaveTextContent("חדש.txt");
   });
 });

@@ -112,6 +112,8 @@ export function EndpointCard({
   }
 
   async function run(action: () => Promise<void>) {
+    // Emptied first: the same words announced twice in a row are read once (FE-09).
+    announce("");
     setFailure(undefined);
     const result = await act.run(action);
     if (result === undefined || result.ok) return;
@@ -199,6 +201,7 @@ export function EndpointCard({
   };
 
   async function copy(value: string) {
+    announce("");
     try {
       await navigator.clipboard.writeText(value);
       announce("Copied the secret.");
@@ -217,6 +220,7 @@ export function EndpointCard({
   async function save(url: string, events: string[]) {
     const origin = document.activeElement;
     const revision = editing;
+    announce("");
     setFailure(undefined);
     const result = await act.run(async () => {
       const changed = await api.setWebhookEndpoint(orgId, endpoint.id, { url, events, revision });

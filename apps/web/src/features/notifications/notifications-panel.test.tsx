@@ -405,3 +405,15 @@ describe("notification preferences", () => {
     expect(await screen.findByRole("checkbox", { name: "Something happened" })).toBeInTheDocument();
   });
 });
+
+describe("words written right to left (Hebrew, Arabic)", () => {
+  it("have their own direction: a notice's title, linked or not, and its text", async () => {
+    api.listNotifications.mockResolvedValue(
+      listing([item("n2", "שלום", { body: "מה נשמע.", link: "/dashboard" }), item("n1", "היי")]),
+    );
+    render(<NotificationsPanel />);
+    expect(await screen.findByRole("link", { name: "שלום" })).toHaveAttribute("dir", "auto");
+    expect(screen.getByText("היי")).toHaveAttribute("dir", "auto");
+    expect(screen.getByText("מה נשמע.")).toHaveAttribute("dir", "auto");
+  });
+});

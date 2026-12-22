@@ -19,6 +19,18 @@ import { UploadArea } from "./upload-area";
 import { useLeaveWarning } from "./use-leave-warning";
 import { useUploads } from "./use-uploads";
 
+/** What the page says where no store is configured: what cannot be done, then who sets what (FE-10). */
+function NoStore() {
+  return (
+    <p className="notice notice-warning" role="alert">
+      Files are turned off, so nothing can be uploaded or downloaded. Whoever runs this app sets{" "}
+      <code>FILES_MODE</code> to <code>mock</code>, or to <code>sandbox</code> or <code>live</code> with{" "}
+      <code>FILES_S3_ENDPOINT</code>, <code>FILES_S3_BUCKET</code>, <code>FILES_S3_ACCESS_KEY_ID</code> and{" "}
+      <code>FILES_S3_SECRET_ACCESS_KEY</code>.
+    </p>
+  );
+}
+
 /** The longest wait between two looks at files being read: reading takes from a second to a minute. */
 const SLOWEST_LOOK_MS = 10_000;
 
@@ -152,6 +164,9 @@ function Files({ orgId }: { orgId: string | null }) {
 
   const { first } = list;
   const can = first.data?.can;
+  // False where the deployment has no store: what is stored stays listed, and no byte moves.
+  const stored = first.data?.available !== false;
+  const canUpload = stored && (can?.create ?? false);
   // Closes by itself once its file is gone.
   const open = files.find((file) => file.id === reading?.id);
 
@@ -166,8 +181,9 @@ function Files({ orgId }: { orgId: string | null }) {
 
   return (
     <div className="stack">
-      {(can?.create || uploads.length > 0) && (
-        <UploadArea queue={queue} uploads={uploads} canCreate={can?.create ?? false} />
+      {!stored && <NoStore />}
+      {(canUpload || uploads.length > 0) && (
+        <UploadArea queue={queue} uploads={uploads} canCreate={canUpload} />
       )}
       <section className="card" aria-labelledby="files-title">
         <h2 id="files-title" ref={headingRef} tabIndex={-1}>
@@ -185,12 +201,12 @@ function Files({ orgId }: { orgId: string | null }) {
         {first.loading && <LoadingState label="Loading files…" />}
         {first.error !== undefined && <ErrorState error={first.error} onRetry={panel.startOver} />}
         {first.data && files.length === 0 && !list.cursor && (
-          <EmptyState title="No files yet">{can?.create && <p>Add your first file above.</p>}</EmptyState>
+          <EmptyState title="No files yet">{canUpload && <p>Add your first file above.</p>}</EmptyState>
         )}
         {files.length > 0 && (
           <ul className="list">
             {files.map((file) => (
-              <FileRow key={file.id} orgId={orgId} file={file} actions={actions} />
+              <FileRow key={file.id} orgId={orgId} file={file} stored={stored} actions={actions} />
             ))}
           </ul>
         )}

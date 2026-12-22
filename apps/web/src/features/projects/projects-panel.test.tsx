@@ -797,3 +797,12 @@ describe("projects panel stops the reads it no longer needs", () => {
     expect(signalOf(0)?.aborted).toBe(true);
   });
 });
+
+describe("words written right to left (Hebrew, Arabic)", () => {
+  it("have their own direction: a project's name, listed and typed", async () => {
+    api.listProjects.mockResolvedValue(listing([project("p1", "פרויקט")]));
+    render(<ProjectsPanel />);
+    expect(await screen.findByText("פרויקט")).toHaveAttribute("dir", "auto");
+    expect(screen.getByLabelText("New project name")).toHaveAttribute("dir", "auto");
+  });
+});

@@ -106,6 +106,7 @@ function ProjectList({ orgId }: { orgId: string | null }) {
             // In UTF-16 units: room for MAX_NAME characters of any kind; onCreate checks the count.
             maxLength={MAX_NAME * 2}
             autoComplete="off"
+            dir="auto"
           >
             <button type="submit" className="button button-primary" disabled={create.pending}>
               {create.pending ? "Creating…" : "Create"}
@@ -135,7 +136,9 @@ function ProjectList({ orgId }: { orgId: string | null }) {
         <ul className="list">
           {items.map((project, index) => (
             <li key={project.id} className="list-item">
-              <span id={`${rowId}-name-${index}`}>{project.name}</span>
+              <span id={`${rowId}-name-${index}`} dir="auto">
+                {project.name}
+              </span>
               <span className="muted">{new Date(project.created_at).toLocaleDateString()}</span>
               {can?.delete && (
                 // Named "Delete <name>" through aria-labelledby: error reports copy aria-label, never text.

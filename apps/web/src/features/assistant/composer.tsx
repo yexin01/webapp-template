@@ -57,6 +57,7 @@ export function Composer({
       <textarea
         ref={inputRef}
         id={id}
+        dir="auto"
         rows={3}
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -79,11 +80,31 @@ export function Composer({
         {/* Keyed, so Send is never Stop's element under another type: the answer can end while Stop is pressed,
             and the press would then submit the form. */}
         {streaming ? (
-          <button key="stop" ref={stopRef} type="button" className="button" onClick={onStop}>
+          // Stop can stand where Send stood by the second click of a double click, which a browser counts as the
+          // second one (`detail`): it takes a click of its own, or a key.
+          <button
+            key="stop"
+            ref={stopRef}
+            type="button"
+            className="button"
+            onClick={(event) => {
+              if (event.detail <= 1) onStop();
+            }}
+          >
             Stop
           </button>
         ) : (
-          <button key="send" type="submit" className="button button-primary" disabled={disabled || waiting}>
+          // The same the other way round: a double click on Stop leaves its second click on Send, and would send
+          // the draft.
+          <button
+            key="send"
+            type="submit"
+            className="button button-primary"
+            disabled={disabled || waiting}
+            onClick={(event) => {
+              if (event.detail > 1) event.preventDefault();
+            }}
+          >
             Send
           </button>
         )}
