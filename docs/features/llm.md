@@ -342,6 +342,9 @@ def build_llm(
     if mock:
         chat, vectors, provider = MockChatModel(), MockEmbeddingModel(), MockLLMProvider()
     else:
+        needed = dict(api_key=api_key, model=model, embedding_key=embedding_key, embedding_model=embedding_model)
+        if missing := [name for name, value in needed.items() if not value]:
+            raise ValueError(f"missing: {', '.join(missing)}")
         chat = AnthropicProvider(api_key=api_key, model=model, base_url=base_url, timeout_seconds=30)
         vectors = OpenAIEmbeddings(
             api_key=embedding_key, model=embedding_model, base_url=embedding_base_url, timeout_seconds=30

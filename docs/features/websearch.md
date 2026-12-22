@@ -49,7 +49,7 @@ Content-Type: application/json
 
 `query` has 1 to 400 characters once control characters are removed and each run of whitespace is one space. `count` is 1 to 20 (default 8). `freshness` is optional: `day`, `week`, `month` or `year`. `include_domains` and `exclude_domains` take up to 10 host names each, such as `example.com`, which also covers its subdomains.
 
-A leading `www.` in a domain is ignored, so `www.example.com` covers `docs.example.com` too. `freshness` is asked of the provider and nothing is filtered by date here. Tavily is also asked to leave out pages that have no date, continuously updated ones (prices, weather) among them; with the other providers a result can still come without one (the mock ignores `freshness`). Brave takes at most 75 words and 600 characters, so it is sent the first 75 of a longer query, and in the room that is left your domains as its search operators (`site:`, `OR`, `NOT`): the wanted ones all together or not at all, the unwanted ones as many as fit.
+A leading `www.` in a domain is ignored, so `www.example.com` covers `docs.example.com` too. `freshness` is asked of the provider and nothing is filtered by date here. Tavily is also asked to leave out pages that have no date, continuously updated ones (prices, weather) among them; with the other providers a result can still come without one (the mock ignores `freshness`). Brave takes at most 75 words and 600 characters, so it is sent the first 75 of a longer query, and in the room that is left your domains as its search operators (`site:`, `OR`, `NOT`): the wanted ones all together or not at all, the unwanted ones as many as fit. Before an operator, a `NOT` or `OR` at the end of your words and a quotation mark you never close are left out, so that the operator is read as one.
 
 The mock answers:
 
@@ -236,7 +236,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | A host spelled another way (capitals, a final dot, another script) | The filters and duplicates see the name a browser opens | `TestOneSpellingOfAHost`, `TestHostsAsABrowserReadsThem` |
 | A query of more than 75 words, which Brave does not take | Its first 75 are searched | `unit/test_websearch_adapters.py`: `test_it_sends_the_first_75_words` |
 | A Brave plan that does not cover the call (`400 OPTION_NOT_IN_PLAN`) | `503 NOT_CONFIGURED`, logged for the operator, not blamed on the query | `TestBrave`: `test_what_each_answer_means` |
-| A domain filter the provider lacks | Brave is asked with its `site:` operators, and what it returns is filtered here all the same; fewer results may remain | `unit/test_websearch_adapters.py`: `test_it_asks_for_the_most_results_when_the_domains_are_filtered_here`, `test_the_domains_are_asked_for_in_braves_operators_too`, `test_the_words_come_first_and_the_domains_as_far_as_q_has_room`, `test_no_word_of_the_user_widens_what_the_caller_restricted` |
+| A domain filter the provider lacks | Brave is asked with its `site:` operators, and what it returns is filtered here all the same; fewer results may remain | `unit/test_websearch_adapters.py`: `test_it_asks_for_the_most_results_when_the_domains_are_filtered_here`, `test_the_domains_are_asked_for_in_braves_operators_too`, `test_the_words_come_first_and_the_domains_as_far_as_q_has_room`, `test_the_users_words_do_not_take_the_operators_as_theirs`, `test_no_word_of_the_user_widens_what_the_caller_restricted` |
 | Nothing found | An empty list, and the page says so | `test_nothing_in_gives_nothing_out`, `test_a_search_that_found_nothing_is_empty`; panel: "says so when nothing was found" |
 | A `200` that is not a search's answer, such as an error | `503 DEPENDENCY_UNAVAILABLE`, never "nothing found" | `test_an_answer_of_another_shape_is_an_outage`, `test_an_answer_that_is_not_a_search_is_an_outage` |
 | The provider's plan is used up | `429 BUDGET_EXCEEDED`, not an outage | `TestTavily`, `TestBrave`, `TestExa` |
@@ -249,7 +249,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | A query the page or the server refuses, after a search | The last results stay, and they are not announced again | panel: "announces only what the latest submit found" |
 | A search fails on the page | The last results and what you typed stay | panel: "keeps the last results, and the new query, when a search fails" |
 | A model writes an address into its query | The tool gives nothing of the query back | `integration/test_websearch_model_tools.py`: `test_the_tool_gives_back_nothing_of_the_query` | <!-- pack:assistant -->
-| Results longer than one result of the assistant's tool | The first ones that fit 18,000 characters as JSON are given, none of them cut | `integration/test_websearch_model_tools.py`: `test_what_the_tool_returns_is_never_more_than_the_assistant_keeps` | <!-- pack:assistant -->
+| Results longer than one result of the assistant's tool | The first ones that fit 18,000 characters as JSON are given, none of them cut, and `left_out` counts the others | `integration/test_websearch_model_tools.py`: `test_what_the_tool_returns_is_never_more_than_the_assistant_keeps` | <!-- pack:assistant -->
 
 ## Extend it
 

@@ -47,10 +47,14 @@ def scrape_problems(s: ScrapeSettings, core: CoreSettings) -> list[str]:
             "SCRAPE_USER_AGENT must be printable ASCII that begins with a name of letters, - or _ (PageReader/1.0)"
         )
     calls = s.scrape_mode in (Mode.SANDBOX, Mode.LIVE)
-    if calls and s.scrape_provider is ScrapeProviderName.FIRECRAWL and not secret(s.scrape_api_key):
+    key = secret(s.scrape_api_key)
+    if calls and s.scrape_provider is ScrapeProviderName.FIRECRAWL and not key:
         problems.append(
             "SCRAPE_API_KEY is required when SCRAPE_PROVIDER is firecrawl and SCRAPE_MODE is sandbox or live"
         )
+    # A key goes in a header: a space or a line break would be refused there.
+    elif not all("!" <= c <= "~" for c in key):
+        problems.append("SCRAPE_API_KEY must be printable ASCII without spaces or line breaks")
     return problems
 
 

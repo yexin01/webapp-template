@@ -578,6 +578,39 @@ def test_disabled_refuses_what_needs_the_store_and_keeps_the_rest(
     assert [e["status"] for e in outbox_of(off, "files.file_deleted")] == ["processed"]
 
 
+def test_an_upload_still_to_be_read_waits_while_files_are_off_and_is_read_when_they_are_on(
+    new_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A store that is turned off is not a file that cannot be read: nothing is tried, no attempt is counted and
+    nobody is told the upload failed."""
+    on = new_harness(settings_overrides={"outbox_max_attempts": 2})
+    alice = on.login("user_alice")
+
+    def down(store: LocalFileStore, key: str, *, limit: int) -> bytes:
+        raise DependencyUnavailableError("down")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(LocalFileStore, "read", down)
+        file = put_file(on, alice)
+    assert status_of(on, alice, file["id"]) == ("processing", None)
+
+    off = new_harness(settings_overrides={"files_mode": "disabled", "outbox_max_attempts": 2})
+    alice = off.login("user_alice")
+    caplog.clear()
+    for _ in range(3):
+        off.clock.advance(seconds=3_700)
+        run_job(off, "drain-outbox")
+    assert status_of(off, alice, file["id"]) == ("processing", None)
+    assert outbox_of(off, "files.uploaded") == [{"status": "pending", "attempts": 1}]
+    assert "outbox_handler_failed" not in logged(caplog)
+
+    again = new_harness(settings_overrides={"outbox_max_attempts": 2})
+    alice = again.login("user_alice")
+    again.clock.advance(seconds=4 * 3_700)
+    run_job(again, "drain-outbox")
+    assert status_of(again, alice, file["id"]) == ("ready", None)
+
+
 def outbox_of(h: Harness, event_type: str) -> list[dict[str, Any]]:
     rows = superuser_query(
         h.database_url, "SELECT status, attempts FROM app.outbox WHERE event_type = %s", (event_type,)

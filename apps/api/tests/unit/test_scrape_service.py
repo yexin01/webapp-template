@@ -28,6 +28,7 @@ from app.modules.scrape.domain import (
     SCRAPE_RUN,
     Link,
     NoPageError,
+    OwnDayUsedUpError,
     PageContent,
     PageSource,
     SitePages,
@@ -206,6 +207,21 @@ def test_everyone_together_has_a_number_of_pages_a_day() -> None:
         scrape.read(BEA, ADDRESS)
 
     assert len(reader.reads) == 1
+
+
+def test_a_persons_used_up_day_is_told_apart_from_everyones() -> None:
+    """A job that reads for many people goes on after the one, and ends after the other."""
+    scrape = service(_Reader(), _Transactions(), per_user_day=2, overall=3)
+    scrape.read(ADA, ADDRESS)
+    scrape.read(ADA, ADDRESS)
+    with pytest.raises(OwnDayUsedUpError):
+        scrape.read(ADA, ADDRESS)
+    scrape.read(BEA, ADDRESS)
+
+    with pytest.raises(BudgetExceededError) as everyones:
+        scrape.read(BEA, ADDRESS)
+
+    assert not isinstance(everyones.value, OwnDayUsedUpError)
 
 
 def test_reads_in_flight_are_bounded_and_a_refused_one_uses_no_allowance() -> None:

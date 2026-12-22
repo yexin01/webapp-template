@@ -4,7 +4,7 @@ How to combine features, for a coding agent that has never seen this repository.
 
 ## Before a recipe
 
-- **Keep the features** when you create an app: add `--with <names>` to `init-template`, run as in the [quick start](../../README.md#quick-start). What a feature needs comes with it. An app made earlier takes a feature by a merge of the template's newer state ([Take a feature](README.md#take-a-feature)); `pnpm --silent pack:show <name> --summary`, in a clone of this repository, lists what a feature is made of.
+- **Keep the features** when you create an app: add `--with <names>` to `init-template`, run as in the [quick start](../../README.md#quick-start). What a feature needs comes with it. An app made earlier takes a feature with all that the template did since ([Take a feature](README.md#take-a-feature)); `pnpm --silent pack:show <name> --summary`, in a clone of this repository, lists what a feature is made of.
 - **Apart from Clerk, no account of a provider is needed to try one.** The models, the search, the page reader and the file store each have a mock, and the mock is the default (`LLM_MODE`, `WEBSEARCH_MODE`, `SCRAPE_MODE`, `FILES_MODE`). Run the app as in [setup](../setup.md); signing in needs Clerk.
 - **In production** every mode is `live` or `disabled`: `mock` and `sandbox` are refused there, and `live` is refused anywhere else. `sandbox` below means a real provider on your machine or a preview.
 - **Tests:** `cd apps/api && uv run pytest --require-db <files>` needs the local PostgreSQL (`pnpm db:up`); the web's are `pnpm --filter web exec vitest run <paths>`. Before you say that something works, follow [AGENTS.md](../../AGENTS.md), "Verify before claiming anything works".
@@ -112,7 +112,7 @@ A worked example, with all its code: a user gives the address of a page and a na
 - The first reading tells nobody: there is nothing to differ from.
 - A page that cannot be read, its site gone or too slow included, or that shows almost nothing without its scripts, keeps what was read last. After three failures in a row its watcher is told, once. The price: an outage of the app's own network, or a Firecrawl that hangs instead of refusing, counts against the pages.
 - A provider that cannot answer (`ProviderUnavailableError`) is not the page's failure: the run ends and counts nothing. The watch keeps its place, as one refused for a limit does, unless it was the first this run tried: then it waits its turn behind the others, so that one page the provider always fails on cannot end every run.
-- Each reading counts against the watcher's own page limit of a minute, and the day's limit of everyone. A page refused for a limit is not lost: it keeps its place and a later run takes it first, and the watcher's other pages wait with it.
+- Each reading counts against the watcher's own page limits, of a minute and of a day, and against everyone's limit of a day. A page refused for a limit is not lost: it keeps its place and a later run takes it first. At a limit of one watcher, their other pages wait with it and everyone else's are still read; everyone's limit ends the run.
 - Two runs at once are safe: one change is told once.
 - When an account is deleted, its own watches go. Those it made for an organization stay, unread, until an administrator deletes them.
 - "Changed" means the text differs. A page with a clock, a counter or an advertisement differs every time.
@@ -429,7 +429,7 @@ from app.modules.page_watches.domain import (
     fingerprint,
 )
 from app.modules.page_watches.ports import PageWatchesRepository
-from app.modules.scrape.api import ProviderUnavailableError, ScrapeService
+from app.modules.scrape.api import OwnDayUsedUpError, ProviderUnavailableError, ScrapeService
 
 
 class PageWatchesService:
@@ -488,13 +488,13 @@ class PageWatchesService:
         """The job: read the pages tried longest ago, at most ``PAGES_PER_RUN`` of them, and say what changed.
 
         It bounds its time: no page is started after ``TIME_BUDGET_SECONDS``, and each read ends within
-        ``SCRAPE_TIMEOUT_SECONDS``. A watch that is not read (its watcher's limit of a minute, everyone's limit of a
-        day, reading switched off, the provider down) keeps its place, so that a later run takes it first. Any other
-        page that cannot be read, its site gone or too slow included, counts against its watch.
+        ``SCRAPE_TIMEOUT_SECONDS``. A watch that is not read (its watcher's limit of a minute or of a day, everyone's
+        limit of a day, reading switched off, the provider down) keeps its place, so that a later run takes it first.
+        Any other page that cannot be read, its site gone or too slow included, counts against its watch.
         """
         now = self._clock.now()
         deadline = time.monotonic() + TIME_BUDGET_SECONDS
-        waiting: set[UUID] = set()  # watchers who met their limit of a minute: their other pages wait too
+        waiting: set[UUID] = set()  # watchers who met a limit of their own: their other pages wait too
         tried = changed = unreadable = 0
         while tried < PAGES_PER_RUN and time.monotonic() < deadline:
             with self._tx.as_system() as t:
@@ -508,6 +508,10 @@ class PageWatchesService:
             except NotConfiguredError:
                 self._release(due, now)
                 raise  # reading is off, or a key was refused: the pages are not to blame
+            except OwnDayUsedUpError:
+                self._release(due, now)
+                waiting.add(due.user_id)  # this watcher's pages of the day: everyone else has their own
+                continue
             except BudgetExceededError:
                 self._release(due, now)
                 break  # everyone's pages of the day are used up
@@ -1041,6 +1045,20 @@ def test_when_the_days_pages_are_used_up_the_run_stops_and_none_is_blamed(
 
     unread_or_blamed = "SELECT count(*) FROM app.page_watches WHERE content_hash IS NULL OR failures > 0"
     assert rows(harness, unread_or_blamed) == [(0,)]
+
+
+def test_a_watcher_whose_own_day_is_used_up_waits_and_the_others_are_read(
+    make_harness: Callable[..., Harness],
+) -> None:
+    harness = make_harness({"scrape_pages_per_user_per_day": 1})
+    for name in ("one", "two"):
+        watch(harness, name=name)
+    theirs = harness.container.page_watches.service.create(harness.context("user_b"), "Another's", ARTICLE)
+    # Tried before, so that both of user_a's come first: the one their day has no room for is met before user_b's.
+    tried = "UPDATE app.page_watches SET checked_at = '2000-01-01' WHERE id = %s"
+    superuser_query(harness.database_url, tried, (theirs.id,))
+
+    assert a_day_later(harness) == {"tried": 2, "changed": 0, "unreadable": 0, "left": 1}
 
 
 def test_with_reading_switched_off_the_run_fails_and_no_page_is_blamed(

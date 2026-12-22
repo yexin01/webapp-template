@@ -1136,7 +1136,7 @@ Generation and embeddings (DEC-017). LLM-02, LLM-03, LLM-07, LLM-08 and LLM-09 h
 - **FILE-06** Text is extracted in an outbox handler, in a process of its own and never in the API's (where none can be started the handler is retried, and then the file is `failed`), bounded in time, memory, pages, archive entries, decompressed size and characters. The type comes from the bytes, not from the name or the declared type. XML with a document type or entities is refused. A spreadsheet's cells read as its sheets show them: a decimal as it was typed, a date, time or percentage by the cell's style. A file ends as `ready`, `unsupported` or `failed` with a code, and a handler that runs twice changes nothing.
 - **FILE-07** A file is given back only as a download: a signed address that expires, `Content-Disposition: attachment`, a safe name and a neutral media type, so that a script inside a file never runs in the application's origin.
 - **FILE-08** Nothing is left behind. A row that goes, by a cascade too, queues the deletion of its object in the same transaction; a daily job deletes what is queued and the uploads that were never completed.
-- **FILE-09** Names, signed addresses and contents of files are in no log line or error. Other modules read files through `FileService` and the events `files.file_ready` and `files.file_deleted`, and the assistant through the tools `list_files` and `read_file`, declared `untrusted` (AST-04).
+- **FILE-09** Names, signed addresses and contents of files are in no log line or error. Other modules read files through `FileService` and the events `files.file_ready`, `files.file_failed` and `files.file_deleted`, and the assistant through the tools `list_files` and `read_file`, declared `untrusted` (AST-04).
 
 ### 10.6 Knowledge base (the `rag` pack, DEC-017)
 
@@ -1457,10 +1457,10 @@ These are initial engineering defaults, held in configuration. They are **not** 
 | Files | 20 MB a file, 1 GB per owner, 20 uploads per user per minute and 500 a day (so bytes sent for deleted files are at most 500 times the size limit for each person and day, until the sweep removes them); signed addresses last 10 minutes; extraction stops at 60 s, 2,000 pages, 200 MB decompressed or 5,000,000 characters |
 | Knowledge base | 1,000 documents per owner, 2,000 passages per document, at most 20 passages per search |
 | Assistant runs | 8 steps, 120 s, 10 per user per minute |
-| Outgoing webhooks | 10 endpoints per owner; 10 s a delivery; retried for about three hours; the list of deliveries is kept for 30 days |
+| Outgoing webhooks | 10 endpoints per owner; 10 s a delivery; retried for about three hours, and given up 72 hours after it was made or last asked for again (it may wait while its endpoint is left alone); the list of deliveries is kept for 30 days |
 | Retries for idempotent outbound calls | At most 2, exponential backoff with jitter (the LLM and Resend clients: equal jitter, between half and all of the delay, on a wait the provider gave no guidance for; a provider's `Retry-After` is waited as given) |
 | Per-instance LLM concurrency | Small fixed bound for the check (set at P5); 8 generations or embeddings at once |
-| Per-instance concurrency of the other features | 4 searches, 4 page reads, 4 assistant runs, 8 calls of the file store, on threads outside the request threads |
+| Per-instance concurrency of the other features | 4 web searches, 4 page reads, 4 assistant runs, 8 calls of the file store, and of the knowledge base 8 searches, 4 answers and 4 pages being added, on threads outside the request threads |
 | Writes per signed-in user | 60 a minute (`WRITES_PER_USER_PER_MINUTE`), on routes with no limit of their own |
 | Runs of one job started over HTTP | One at a time; at least 60 s between starts (`JOB_MIN_SPACING_SECONDS`) |
 

@@ -55,7 +55,7 @@ def build_scrape(
             ScrapeProbe(describe(settings), reader.remaining_credits if isinstance(reader, FirecrawlReader) else None)
         ],
         closers=closers,
-        model_tools=build_model_tools(service),  # pack:assistant
+        model_tools=build_model_tools(service) if reader else [],  # pack:assistant
     )
     return ScrapeModule(service, contribution)
 

@@ -9,7 +9,7 @@ Read a public web page that a user names, as Markdown, or list the pages of its 
 - A page, `/scrape` ("Read a web page" in the Tools menu): an address; the page's title, text with a copy button and links, or the pages of its site. A link opens in a new tab.
 - `POST /api/v1/scrape` and `POST /api/v1/scrape/pages`, and both under `/api/v1/orgs/{org_id}` in an organization.
 - `ScrapeService.read(ctx, url)` and `.list_pages(ctx, url)` for your own modules.
-- The tool `read_web_page`, for the assistant's model. <!-- pack:assistant -->
+- The tool `read_web_page`, for the assistant's model, unless `SCRAPE_MODE=disabled`. <!-- pack:assistant -->
 - A check on `/integrations` and in `pnpm check:setup`: Firecrawl's key; the API's own fetcher has no account to check.
 
 A page read reads no data of a user or an organization, so anyone signed in may read (permission `scrape:run`). Nothing of a page is stored: there is no table and no history. A site's `robots.txt` rules are kept in memory for ten minutes.
@@ -118,6 +118,8 @@ In `app/bootstrap.py`, give your module's builder the parameter and pass `scrape
 
 A read that fails raises the errors of the table above. A `503 DEPENDENCY_UNAVAILABLE` can be Firecrawl's failure or the page's, and a caller that must know which catches `ProviderUnavailableError` (from `scrape.api`) first: Firecrawl cannot answer just now, so no page can be read through it. Every other `DependencyUnavailableError` is about the page asked for, our own time running out on it included.
 
+A `429 BUDGET_EXCEEDED` is one person's day or everyone's: a job that reads for many people catches `OwnDayUsedUpError` (from `scrape.api`) first and goes on with the next person, and any other `BudgetExceededError` ends its run.
+
 The call blocks while the site answers. In a route, run it on threads of its own (`OwnThreads`), as `routes.py` does. A job or an event handler has no request, so nothing hands it the `TenantContext` that the permission check needs: store the user's ids with the work and build the personal one from them, `TenantContext(user_id, external_user_id, ContextKind.PERSONAL)` (`app/kernel/tenancy.py`).
 
 ### In the UI
@@ -128,7 +130,7 @@ The call blocks while the site answers. In a route, run it on threads of its own
 
 **In a new app**, keep it when you create the app: `pnpm init-template --with scrape`. <!-- pack:template -->
 
-**In an app made from this template**, the pack's files and lines come in with one merge: see [the features index](README.md#take-a-feature). `pnpm --silent pack:show scrape --summary`, in a clone of this repository, lists every file and every line of the shared ones. <!-- pack:template -->
+**In an app made from this template**, the pack's files and lines come in with the template's update: see [the features index](README.md#take-a-feature). `pnpm --silent pack:show scrape --summary`, in a clone of this repository, lists every file and every line of the shared ones. <!-- pack:template -->
 
 **In another codebase**, copy the files of this list as they are, then write what the tables below name.
 [The index](README.md#take-a-feature) has the command that copies them, and what a copy owes the licence. <!-- pack:template -->
@@ -213,6 +215,7 @@ Tests that stay behind, and what to test in their place:
 
 | Test | Why it stays | Test instead |
 |---|---|---|
+| `tests/unit/test_scrape_settings.py` | Builds the template's configuration | A key that no header can carry is refused at startup, without being repeated |
 | `tests/integration/test_scrape_routes.py` | The app harness and the database | `401` without a session, `422` for a body without an address, `400` for an address of your network, `429` past each limit, `503` when reading is off |
 | `features/scrape/scrape-panel.test.tsx` | The template's web kit | A page's markup is shown as characters; only a web address becomes a link, which says where it goes |
 

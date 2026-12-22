@@ -266,6 +266,31 @@ class TestBrave:
         assert len(sent) <= 600
         assert sent.count("NOT site:") == 1
 
+    @pytest.mark.parametrize(
+        ("typed", "sent"),
+        [
+            ("to be or NOT", "to be or site:a.com"),
+            ("TO BE OR NOT", "TO BE site:a.com"),
+            ("red kites OR", "red kites site:a.com"),
+            ('say "red kites', "say red kites site:a.com"),
+            ('"red" kites" NOT', '"red" kites site:a.com'),
+            ('red "NOT', "red site:a.com"),
+            ('the "red kite" OR "buzzard"', 'the "red kite" OR "buzzard" site:a.com'),
+            ("NOT", "site:a.com"),
+        ],
+    )
+    def test_the_users_words_do_not_take_the_operators_as_theirs(self, typed: str, sent: str) -> None:
+        """WEB-02: a ``NOT`` or ``OR`` at the end, and a quotation mark that is never closed, would turn the domain
+        wanted into the one left out, or into words of a phrase."""
+        assert self.request_for(WebSearch(query=typed, include_domains=("a.com",))).json()["q"] == sent
+
+    def test_the_users_words_go_as_typed_where_no_operator_follows_them(self) -> None:
+        """WEB-02."""
+        typed = 'say "red kites OR NOT'
+        assert self.request_for(WebSearch(query=typed)).json()["q"] == typed
+        full = " ".join([*(f"w{n}" for n in range(74)), "NOT"])  # no room for the three words of the operators
+        assert self.request_for(WebSearch(query=full, include_domains=("a.com", "b.org"))).json()["q"] == full
+
     def test_no_word_of_the_user_widens_what_the_caller_restricted(self) -> None:
         """WEB-02: what the user types goes into the same ``q`` as the operators, and may hold one of its own. What
         comes back is filtered here whatever was asked."""

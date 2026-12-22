@@ -8,6 +8,7 @@ import time
 import tracemalloc
 import zipfile
 from collections.abc import Callable
+from decimal import Decimal
 
 import cryptography  # noqa: F401  # pypdf opens an AES file only with it; this project has it through pyjwt[crypto]
 import pytest
@@ -509,6 +510,10 @@ def cell(stored: str, number_format: int | str = 0, *, date1904: bool = False) -
         ("123456789012345678901234567890", 0, "123456789012345678901234567890"),
         ("1E+999", 0, "1E+999"),
         ("n/a.", 0, "n/a."),
+        # What a formula leaves past the 15 digits Excel keeps is noise.
+        ("1072.1100000000001", 0, "1072.11"),
+        ("0.30000000000000004", 0, "0.3"),
+        ("0.069999999999999993", 10, "7%"),
         # Built-in date and time formats.
         ("46387", 14, "2026-12-31"),
         ("46387.604166666664", 22, "2026-12-31 14:30"),
@@ -517,7 +522,12 @@ def cell(stored: str, number_format: int | str = 0, *, date1904: bool = False) -
         ("0.6041782407", 21, "14:30:01"),
         ("0.60416666666666663", 21, "14:30"),
         ("1.5208333333333333", 46, "36:30"),
-        ("0.99999999", 20, "00:00"),
+        # The last half second of a day stays in its day: programs write 23:59:59.999, or .997, for "end of the day".
+        ("0.99999999", 20, "23:59"),
+        ("46387.999999988424", 22, "2026-12-31 23:59"),
+        ("46387.999999988424", 14, "2026-12-31"),
+        ("46387.999999965279", 22, "2026-12-31 23:59"),
+        ("46387.999999965279", 21, "23:59:59"),
         ("46387", 30, "2026-12-31"),
         # The workbook's own formats.
         ("46387", "yyyy\\-mm\\-dd", "2026-12-31"),
@@ -556,6 +566,24 @@ def cell(stored: str, number_format: int | str = 0, *, date1904: bool = False) -
 def test_a_number_reads_as_its_sheet_shows_it(stored: str, number_format: int | str, shown: str) -> None:
     """FILE-06: a date, a time, a percentage and a price as a person sees them, not as the file stores them."""
     assert cell(stored, number_format) == shown
+
+
+def test_a_total_that_a_formula_worked_out_reads_as_it_is_meant() -> None:
+    """FILE-06: an invoice's total is usually a formula's, stored as binary worked it out. It reads as Excel shows it, to
+    15 digits, so that a search for the total finds it."""
+    exact = [Decimal(199 + 37 * n) / 100 for n in range(1_200)]
+    prices = [float(price) for price in exact]
+    totals = [(sum(prices[n : n + 12]), sum(exact[n : n + 12])) for n in range(0, 1_200, 12)]
+    some = list(zip(prices, exact, strict=True))[:200]
+    totals += [(price * count, value * count) for count, (price, value) in enumerate(some)]  # times a quantity
+    totals += [(price * 0.19, value * Decimal("0.19")) for price, value in some]  # a tax of 19 %
+    stored = [f"{computed:.17g}" for computed, _ in totals]  # as Excel writes a number
+    meant = [format(value.normalize(), "f") for _, value in totals]
+    assert sum(a != b for a, b in zip(stored, meant, strict=True)) > 100  # the noise is there to be read away
+
+    rows = "".join(f"<row>{number_cell(f'A{n}', value)}</row>" for n, value in enumerate(stored, start=1))
+
+    assert ready(extract(xlsx([("One", rows)]), XLSX))["Sheet One"].split("\n") == meant
 
 
 def test_a_workbook_that_counts_its_days_from_1904_gives_the_same_dates() -> None:

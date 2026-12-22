@@ -9,7 +9,7 @@ Upload files from a page or from your own code, straight to an S3-compatible sto
 - A page, `/files`, in the Tools menu: choose or drop files, watch each upload with a progress bar (cancel, retry, retry all), see every file with its size and state, read its text, download it, delete it. With `FILES_MODE=disabled` the page says what to set in place of the upload area, offers no download, and keeps what is stored listed.
 - An upload in three steps (declare, send the bytes to the store, complete) under `POST /api/v1/files`, and the same under `/api/v1/orgs/{org_id}/files` in an organization.
 - Text from PDF, Word, PowerPoint, Excel, HTML, text, CSV and JSON files, in labelled parts (pages, sheets, slides, sections).
-- A spreadsheet's cells read as their sheet shows them: a decimal as it was typed (`19.99`, not `19.989999999999998`), and a date, a time or a percentage by the cell's style (`2026-12-31`, `14:30`, `2.5%`), in either of Excel's calendars.
+- A spreadsheet's cells read as their sheet shows them: a decimal to the 15 digits Excel keeps (`19.99`, not `19.989999999999998`; a formula's total `1072.11`, not `1072.1100000000001`), and a date, a time or a percentage by the cell's style (`2026-12-31`, `14:30`, `2.5%`), in either of Excel's calendars.
 - `FileService` and the events `files.file_ready`, `files.file_failed` and `files.file_deleted` for your own modules.
 - A file that cannot be read (`unsupported` or `failed`) tells the person who uploaded it: a notice of the kind `files.file_failed`, "A file could not be read", with the name and the reason in the page's words, that links to `/files`. A file that is read tells nobody: it takes seconds, and its page shows it. The notice goes through the kernel's `Notifier` port (`app/kernel/notices.py`), so an app that stores no notices tells nobody.
 - The tools `list_files` and `read_file` for the assistant's model. <!-- pack:assistant -->
@@ -23,7 +23,7 @@ A file belongs to a user or to an organization, and the database enforces it (ro
 
 | Variable | Default | What it is |
 |---|---|---|
-| `FILES_MODE` | `mock` | `mock` keeps files in a folder on this machine and calls nothing. `sandbox` and `live` use your store: `mock` and `sandbox` are refused in production, `live` outside it. `disabled`: uploading and downloading answer `503`; files already read can still be listed, read and deleted, and the list says `available: false` |
+| `FILES_MODE` | `mock` | `mock` keeps files in a folder on this machine and calls nothing. `sandbox` and `live` use your store: `mock` and `sandbox` are refused in production, `live` outside it. `disabled`: uploading and downloading answer `503`; files already read can still be listed, read and deleted, and the list says `available: false`; an upload still to be read waits, and is read if files are on again within a week |
 | `FILES_S3_ENDPOINT` | | `sandbox` and `live`: the store's address without the bucket. `https`, except on this machine |
 | `FILES_S3_REGION` | `auto` | The store's region (`auto` for R2) |
 | `FILES_S3_BUCKET` | | A private bucket |
@@ -334,7 +334,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | Two declarations at once taking the last of the quota | Only one gets it | `integration/test_files_api.py`: `test_two_declarations_at_once_cannot_both_take_the_last_of_it` |
 | The same file twice | Not added while it is uploading; added again once it failed or is done | queue: "does not add the same file twice, and adds it again once it has failed or is done"; panel: "does not take the same file twice" |
 | An empty file | Not added | queue: "does not add a file that is empty" |
-| A date, a time, a percentage or a price in a spreadsheet | Read as its sheet shows it, by the cell's style (`xl/styles.xml`, read within the same bounds); without a style to go by, the number as stored, a decimal shortened to what was typed | `unit/test_files_extraction.py`: `test_a_number_reads_as_its_sheet_shows_it`, `test_without_a_style_to_go_by_a_number_is_read_as_it_is`, `test_more_styles_than_a_workbook_has_are_not_kept_and_the_work_grows_with_the_text` |
+| A date, a time, a percentage or a price in a spreadsheet | Read as its sheet shows it, by the cell's style (`xl/styles.xml`, read within the same bounds); without a style to go by, the number as stored, a decimal to 15 digits | `unit/test_files_extraction.py`: `test_a_number_reads_as_its_sheet_shows_it`, `test_a_total_that_a_formula_worked_out_reads_as_it_is_meant`, `test_without_a_style_to_go_by_a_number_is_read_as_it_is`, `test_more_styles_than_a_workbook_has_are_not_kept_and_the_work_grows_with_the_text` |
 | A drop of a folder, or of text | Said; the files beside a folder are taken | panel: "takes the files of a drop, and says that a folder in it cannot be uploaded" |
 | No store (`FILES_MODE=disabled`) | The page says who sets what instead of offering an upload; what is stored stays listed, with its text and Delete | panel: "says so where files would be added", "keeps what is stored listed"; `integration/test_files_api.py`: `test_disabled_refuses_what_needs_the_store_and_keeps_the_rest` |
 | A file dropped outside the zone | The browser does not open it in the page's place | panel: "keeps a file dropped beside the zone from being opened in the page's place" |

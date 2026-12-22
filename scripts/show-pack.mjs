@@ -5,8 +5,8 @@
  * dependencies and JSON entries), and its entry in the manifest. It reads the files git tracks, as they are now, and
  * changes nothing. A large pack is too long to read in one go: `--summary` first, then one shared file at a time.
  * Beside the dependencies a pack adds, it lists what its own files import that the core has already: they are not to
- * merge here, and another codebase needs them as much. An app whose core is older than the pack takes it by a merge
- * of the template's newer state instead ("Take a feature" in docs/features/README.md).
+ * merge here, and another codebase needs them as much. An app whose core is older than the pack takes it with all
+ * that the template did since instead ("Take a feature" in docs/features/README.md).
  *
  *   pnpm --silent pack:show <name or alias>             everything, for a person
  *   pnpm --silent pack:show <name or alias> --summary   what to copy, and which lines of shared files to merge
@@ -47,7 +47,7 @@ const MIGRATION = /(^|\/)migrations\/[^/]+\.sql$/;
 const MANIFEST_FILE = "scripts/lib/packs.mjs";
 /** Said under a pack's migrations: the runner refuses them in an app that has applied one numbered after them. */
 const MIGRATION_NOTE =
-  "A database refuses a migration numbered before one it has applied: an app with newer ones gives these later numbers, in this order.";
+  "`pnpm db:migrate` refuses a migration numbered before one the database has applied: an app with newer ones gives these later numbers, in this order.";
 const MANIFEST_NOTE = `In an app made from this template, this entry goes in the PACKS list of ${MANIFEST_FILE}, in place of one of the same name; an app that is not made from it needs no entry and no markers.`;
 /** The fields of a manifest entry, in the order the manifest writes them. */
 const ENTRY_ORDER = ["name", "aliases", "job", "provider", "keys", "requires", "owns", "npm", "python", "edits", "identifiers"];

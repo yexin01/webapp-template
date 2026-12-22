@@ -194,3 +194,17 @@ def test_with_scrape_disabled_every_route_is_a_503(make_harness: Callable[..., H
     # Nothing of the pack's was counted; an organization's route does count the read of its membership.
     spent = superuser_query(h.database_url, "SELECT bucket_key FROM app.rate_limit_counters")
     assert [key for (key,) in spent if key.startswith("scrape")] == []
+
+
+# pack:assistant:start
+def test_with_reading_switched_off_the_assistant_is_offered_no_tool_for_it(
+    make_harness: Callable[..., Harness],
+) -> None:
+    def offered(harness: Harness) -> list[str]:
+        return [tool.name for tool in harness.container.model_tools()]
+
+    assert "read_web_page" in offered(make_harness())
+    assert "read_web_page" not in offered(make_harness({"scrape_mode": "disabled"}))
+
+
+# pack:assistant:end
