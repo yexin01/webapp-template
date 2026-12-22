@@ -30,6 +30,7 @@ from app.modules.llm.adapters.http import (
     event_data,
 )
 from app.modules.llm.adapters.translate import (
+    Growing,
     Text,
     anthropic_schema,
     as_dict,
@@ -181,7 +182,7 @@ class AnthropicProvider(HttpChatModel):
         pieces: dict[int, list[str]] = {}
         usage: dict[str, Any] = {}
         stop = ""
-        text = Text()
+        text, grown = Text(), Growing()
         for event in events:
             data = event_data(event)
             kind, index = data.get("type"), data.get("index")
@@ -197,15 +198,15 @@ class AnthropicProvider(HttpChatModel):
                 block = blocks.setdefault(index, {"type": "text", "text": ""})
                 if delta.get("type") == "text_delta":
                     piece = as_str(delta.get("text"))
-                    block["text"] = as_str(block.get("text")) + piece
+                    grown.add(block, "text", piece)
                     if passed := text.add(piece):
                         yield TextDelta(passed)
                 elif delta.get("type") == "input_json_delta":
                     pieces.setdefault(index, []).append(as_str(delta.get("partial_json")))
                 elif delta.get("type") == "thinking_delta":
-                    block["thinking"] = as_str(block.get("thinking")) + as_str(delta.get("thinking"))
+                    grown.add(block, "thinking", as_str(delta.get("thinking")))
                 elif delta.get("type") == "signature_delta":
-                    block["signature"] = as_str(block.get("signature")) + as_str(delta.get("signature"))
+                    grown.add(block, "signature", as_str(delta.get("signature")))
             elif kind == "message_delta":
                 stop = as_str(as_dict(data.get("delta")).get("stop_reason")) or stop
                 usage.update({k: v for k, v in as_dict(data.get("usage")).items() if v is not None})
@@ -214,6 +215,7 @@ class AnthropicProvider(HttpChatModel):
                     raise BrokenAnswerError("no_stop_reason")
                 if rest := text.end():
                     yield TextDelta(rest)
+                grown.join()
                 ordered = sorted(blocks)
                 streamed = {n: "".join(pieces[i]) for n, i in enumerate(ordered) if i in pieces}
                 yield Completed(self._built([blocks[i] for i in ordered], stop, usage, streamed))

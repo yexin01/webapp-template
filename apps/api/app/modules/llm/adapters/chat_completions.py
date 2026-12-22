@@ -9,6 +9,7 @@ events ended by ``data: [DONE]``, its ``tool_calls`` arriving in pieces by ``ind
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
@@ -27,6 +28,7 @@ from app.modules.llm.adapters.http import (
     tool_output,
 )
 from app.modules.llm.adapters.translate import (
+    Growing,
     Text,
     as_dict,
     as_list,
@@ -54,6 +56,7 @@ from app.modules.llm.domain import (
 )
 
 _DONE = "[DONE]"
+_SPACE = re.compile(r"\s*")
 _STOPS = {
     "stop": StopReason.END,
     "length": StopReason.MAX_TOKENS,
@@ -211,10 +214,12 @@ class ChatCompletionsModel(HttpChatModel):
         )
 
     def _events(self, events: Iterator[ServerSentEvent]) -> Iterator[ChatEvent]:
-        text = Text()
+        text, grown = Text(), Growing()
         message: dict[str, Any] = {"role": "assistant"}
         chunks: list[dict[str, Any]] = []  # content sent as a list, as Mistral's reasoning models do
         calls: dict[int, dict[str, Any]] = {}
+        last_call = -1  # the highest index of ``calls``
+        named_again: set[int] = set()  # calls that took pieces without an ``index`` naming their tool again
         usage: dict[str, Any] = {}
         finish, refused = "", False
         for event in events:
@@ -223,12 +228,17 @@ class ChatCompletionsModel(HttpChatModel):
                     break
                 if rest := text.end():
                     yield TextDelta(rest)
+                grown.join()
                 if chunks:
                     message["content"] = chunks
                 elif text.value:
                     message["content"] = text.value
                 if calls:
-                    message["tool_calls"] = [calls[index] for index in sorted(calls)]
+                    message["tool_calls"] = [
+                        one
+                        for index in sorted(calls)
+                        for one in (_apart(calls[index]) if index in named_again else [calls[index]])
+                    ]
                 yield Completed(self._built(message, finish, text.value, refused, usage))
                 return
             data = event_data(event)
@@ -240,23 +250,28 @@ class ChatCompletionsModel(HttpChatModel):
             content = delta.get("content")
             if isinstance(content, list):
                 for chunk in map(as_dict, content):
-                    _merge(chunks, chunk)
+                    _merge(chunks, chunk, grown)
             elif chunks and as_str(content):
-                _merge(chunks, {"type": "text", "text": content})
+                _merge(chunks, {"type": "text", "text": content}, grown)
             if passed := text.add(_words(content)):
                 yield TextDelta(passed)
             if refusal := as_str(delta.get("refusal")):
                 refused = True
-                message["refusal"] = as_str(message.get("refusal")) + refusal
+                grown.add(message, "refusal", refusal)
                 if passed := text.add(refusal):
                     yield TextDelta(passed)
             for name in _PIECES:
                 if piece := as_str(delta.get(name)):
-                    message[name] = as_str(message.get(name)) + piece
+                    grown.add(message, name, piece)
             for call in map(as_dict, as_list(delta.get("tool_calls"))):
-                _add_call(calls, call)
+                last_call = _add_call(calls, call, last_call, named_again, grown)
             finish = as_str(choice.get("finish_reason")) or finish
         raise BrokenAnswerError("cut")
+
+
+def _after_space(text: str, at: int) -> int:
+    space = _SPACE.match(text, at)
+    return space.end() if space else at
 
 
 def _words(content: Any) -> str:
@@ -266,57 +281,82 @@ def _words(content: Any) -> str:
     return "".join(as_str(c.get("text")) for c in map(as_dict, as_list(content)) if c.get("type") == "text")
 
 
-def _merge(chunks: list[dict[str, Any]], chunk: dict[str, Any]) -> None:
+def _merge(chunks: list[dict[str, Any]], chunk: dict[str, Any], grown: Growing) -> None:
     """A streamed piece of a list ``content``, put onto the chunk of its kind, so that it goes back as one."""
     last = chunks[-1] if chunks else None
     if last is not None and last.get("type") == chunk.get("type") == "text":
-        last["text"] = as_str(last.get("text")) + as_str(chunk.get("text"))
+        grown.add(last, "text", as_str(chunk.get("text")))
     elif last is not None and last.get("type") == chunk.get("type") == "thinking":
         last["thinking"] = as_list(last.get("thinking"))
         for inner in map(as_dict, as_list(chunk.get("thinking"))):
-            _merge(last["thinking"], inner)
+            _merge(last["thinking"], inner, grown)
         last.update({k: v for k, v in chunk.items() if k not in ("type", "thinking")})
     else:
         chunks.append(json.loads(json.dumps(chunk)))  # a copy: the pieces that follow are added to it
 
 
-def _add_call(calls: dict[int, dict[str, Any]], piece: dict[str, Any]) -> None:
-    """One piece of a tool call: its ``index`` says which call it belongs to; without one, ``_starts_a_call`` does."""
+def _add_call(
+    calls: dict[int, dict[str, Any]], piece: dict[str, Any], last: int, named_again: set[int], grown: Growing
+) -> int:
+    """Puts one piece of a tool call where it belongs, and returns the highest index there is. The piece's ``index``
+    says which call it is part of; without one it goes on the latest, unless ``_starts_a_call`` says otherwise."""
+    function = as_dict(piece.get("function"))
+    name = as_str(function.get("name"))
     index = piece.get("index")
     if not isinstance(index, int):
-        last = max(calls, default=-1)
-        index = last + 1 if last < 0 or _starts_a_call(calls[last], piece) else last
+        if last < 0 or _starts_a_call(calls[last], piece):
+            index = last + 1
+        else:
+            index = last
+            if name and calls[last]["function"]["name"]:
+                named_again.add(last)
     call = calls.setdefault(index, {"type": "function", "function": {"name": "", "arguments": ""}})
     call.update({k: v for k, v in piece.items() if k not in ("index", "function") and v})
-    function = as_dict(piece.get("function"))
-    if name := as_str(function.get("name")):
+    if name:
         call["function"]["name"] = name
     arguments = function.get("arguments")
     if isinstance(arguments, dict):
         call["function"]["arguments"] = arguments
     elif isinstance(arguments, str) and isinstance(call["function"]["arguments"], str):
-        call["function"]["arguments"] += arguments
+        grown.add(call["function"], "arguments", arguments)
+    return max(last, index)
 
 
 def _starts_a_call(call: dict[str, Any], piece: dict[str, Any]) -> bool:
-    """Whether ``piece``, which has no ``index``, begins the call after ``call``: it brings another ID; or it names a
-    tool again, and either another one, or with arguments after those of ``call`` are a whole object."""
+    """Whether ``piece``, which has no ``index``, begins the call after ``call``: it brings another ID, it names another
+    tool, or it names the same one again after arguments that came as an object. Arguments that come as text are put
+    together and told apart once they are all here (``_apart``): reading them for every piece would not grow as they do.
+    """
     if piece.get("id") and piece.get("id") != call.get("id"):
         return True
     function = as_dict(piece.get("function"))
     name, before = as_str(function.get("name")), call["function"]["name"]
     if not name or not before:
         return False
-    return name != before or (bool(function.get("arguments")) and _whole(call["function"]["arguments"]))
+    return name != before or (bool(function.get("arguments")) and isinstance(call["function"]["arguments"], dict))
 
 
-def _whole(arguments: Any) -> bool:
-    if isinstance(arguments, dict):
-        return True
-    try:
-        return isinstance(json.loads(arguments), dict)
-    except (ValueError, RecursionError):
-        return False
+def _apart(call: dict[str, Any]) -> list[dict[str, Any]]:
+    """The calls in one that took pieces naming its tool again: where its arguments are several objects one after
+    another, each is a call of its own. Anything else stays one call."""
+    text = call["function"]["arguments"]
+    if not isinstance(text, str):
+        return [call]
+    decoder = json.JSONDecoder()
+    objects: list[str] = []
+    at = _after_space(text, 0)
+    while at < len(text):
+        try:
+            value, end = decoder.raw_decode(text, at)
+        except (ValueError, RecursionError):
+            return [call]
+        if not isinstance(value, dict):
+            return [call]
+        objects.append(text[at:end])
+        at = _after_space(text, end)
+    if len(objects) < 2:
+        return [call]
+    return [{**call, "function": {**call["function"], "arguments": each}} for each in objects]
 
 
 def _usage(usage: dict[str, Any]) -> Usage:

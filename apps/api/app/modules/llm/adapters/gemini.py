@@ -38,6 +38,7 @@ from app.modules.llm.adapters.http import (
     joined,
 )
 from app.modules.llm.adapters.translate import (
+    Growing,
     Text,
     as_dict,
     as_list,
@@ -246,13 +247,15 @@ def _kept(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The parts as they came, for the next request: pieces of plain text put together, empty ones dropped; a part
     with anything else (a signature, a call) is left exactly as it was."""
     kept: list[dict[str, Any]] = []
+    grown = Growing()
     for part in parts:
         if part == {"text": ""}:
             continue
         if set(part) == {"text"} and kept and set(kept[-1]) == {"text"}:
-            kept[-1] = {"text": as_str(kept[-1]["text"]) + as_str(part["text"])}
+            grown.add(kept[-1], "text", as_str(part["text"]))
         else:
-            kept.append(part)
+            kept.append(dict(part))
+    grown.join()
     return kept
 
 

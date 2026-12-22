@@ -27,7 +27,7 @@ from app.modules.llm.domain import (
     ToolSpec,
     Usage,
 )
-from tests.llm_stubs import KEY, Answer, GeminiDialect, Reply, provider_stub, sse
+from tests.llm_stubs import KEY, PIECE, PIECES, Answer, GeminiDialect, Reply, adapted, provider_stub, sse
 
 GEMINI = GeminiDialect()
 CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
@@ -296,3 +296,13 @@ class TestLimits:
         with provider_stub(limited({"violations": [violation]}, retry), good) as stub:
             assert GEMINI.model(stub.url, sleep=waits.append).complete(ASK).text == "Hi."
         assert waits == [2.0]
+
+
+def test_putting_a_streamed_answer_together_grows_no_faster_than_the_answer() -> None:
+    """LLM-13: the pieces of text that are kept as one are joined once."""
+    piece = {"candidates": [{"content": {"parts": [{"text": PIECE}]}}]}
+    events = [*[piece] * PIECES, {"candidates": [{"finishReason": "STOP"}]}]
+    result, seconds = adapted(GEMINI.model("http://127.0.0.1:9"), events)
+    assert seconds < 1.0
+    assert result.message.raw
+    assert result.message.raw.content == [{"text": PIECE * PIECES}]

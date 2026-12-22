@@ -22,7 +22,7 @@ from app.modules.llm.domain import (
     ToolSpec,
     Usage,
 )
-from tests.llm_stubs import KEY, Answer, AnthropicDialect, Reply, provider_stub, sse
+from tests.llm_stubs import KEY, PIECE, PIECES, Answer, AnthropicDialect, Reply, adapted, provider_stub, sse
 
 ANTHROPIC = AnthropicDialect()
 CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
@@ -390,3 +390,30 @@ def test_a_spend_limit_is_a_used_up_budget(status: int, error: dict[str, Any], e
     with provider_stub(Reply(status=status, body=body)) as stub, pytest.raises(expected):
         ANTHROPIC.model(stub.url).complete(ChatRequest((Message.user("x"),)))
     assert len(stub.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("block", "delta", "key"),
+    [
+        ({"type": "text", "text": ""}, "text_delta", "text"),
+        ({"type": "thinking", "thinking": ""}, "thinking_delta", "thinking"),
+        ({"type": "thinking", "thinking": ""}, "signature_delta", "signature"),
+    ],
+    ids=["text", "thinking", "a signature"],
+)
+def test_putting_a_streamed_answer_together_grows_no_faster_than_the_answer(
+    block: dict[str, Any], delta: str, key: str
+) -> None:
+    """LLM-13: no piece copies what has come of the answer again."""
+    piece = {"type": "content_block_delta", "index": 0, "delta": {"type": delta, key: PIECE}}
+    events = [
+        {"type": "content_block_start", "index": 0, "content_block": block},
+        *[piece] * PIECES,
+        {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": "."}},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
+        {"type": "message_stop"},
+    ]
+    result, seconds = adapted(ANTHROPIC.model("http://127.0.0.1:9"), events)
+    assert seconds < 1.0
+    assert result.message.raw
+    assert result.message.raw.content[0][key] == PIECE * PIECES

@@ -24,10 +24,25 @@ from app.modules.llm.adapters import (
     OpenAICompatibleProvider,
     OpenAIProvider,
 )
+from app.modules.llm.adapters.http import ServerSentEvent
+from app.modules.llm.domain import ChatResult
 from tests.stub_server import Recorded
 
 KEY = "llm-key-not-real-" + "k" * 12
 MODEL = "model-x"
+
+# A piece of a streamed answer, and how many of them make about the largest answer that is read.
+PIECE = "x" * 1024
+PIECES = 16_000
+
+
+def adapted(model: Any, events: Sequence[dict[str, Any] | str]) -> tuple[ChatResult, float]:
+    """What ``model`` makes of the events of a stream, with no network in between, and the CPU time that took: for a
+    test that the work grows as the text does and no faster."""
+    sent = [ServerSentEvent("", data if isinstance(data, str) else json.dumps(data)) for data in events]
+    started = time.thread_time()
+    *_, completed = model._events(iter(sent))
+    return completed.result, time.thread_time() - started
 
 
 @dataclass(frozen=True)

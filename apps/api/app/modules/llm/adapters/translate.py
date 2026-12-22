@@ -83,6 +83,26 @@ class Text:
         return "".join(self._passed)
 
 
+class Growing:
+    """Strings in JSON objects that arrive in pieces, each joined once, at the end. Adding a piece to what has come so
+    far would copy all of it for every piece, and an answer comes in as many pieces as a provider likes."""
+
+    def __init__(self) -> None:
+        self._held: dict[tuple[int, str], tuple[dict[str, Any], list[str]]] = {}
+
+    def add(self, target: dict[str, Any], key: str, piece: str) -> None:
+        """``piece`` goes after what ``target[key]`` holds; ``target[key]`` has it once ``join`` ran."""
+        held = self._held.get((id(target), key))
+        if held is None:  # the object is held, so that no other can take its ``id``
+            held = self._held[id(target), key] = (target, [as_str(target.get(key))])
+        held[1].append(piece)
+
+    def join(self) -> None:
+        for (_, key), (target, pieces) in self._held.items():
+            if isinstance(target.get(key, ""), str):  # else an object has taken the string's place
+                target[key] = "".join(pieces)
+
+
 # ------------------------------------------------------------------------------------------------------ tool arguments
 
 

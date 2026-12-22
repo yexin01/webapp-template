@@ -25,7 +25,13 @@ from app.kernel.errors import (
 )
 from app.kernel.infrastructure.observability import JsonFormatter
 from app.modules.llm.adapters import http as llm_http
-from app.modules.llm.adapters.http import BrokenAnswerError, ServerSentEvent, server_sent_events
+from app.modules.llm.adapters.errors import ProviderError, refused_part, verdict_of
+from app.modules.llm.adapters.http import (
+    MAX_EVENT_BYTES,
+    BrokenAnswerError,
+    ServerSentEvent,
+    server_sent_events,
+)
 from app.modules.llm.domain import (
     ChatRequest,
     Completed,
@@ -688,3 +694,40 @@ class TestStreams:
         with provider_stub(GOOD) as stub:
             ANTHROPIC.model(stub.url).complete(ChatRequest(messages=history))
         assert ANTHROPIC.results_sent(stub.bodies[0]) == [("toolu_1", "cut \ud800 here")]
+
+
+@pytest.mark.parametrize(
+    "mark", ["a", ":", " ", "\u0301"], ids=["one character", "colons", "spaces", "combining marks"]
+)
+def test_reading_a_long_line_that_arrives_in_pieces_grows_no_faster_than_the_line(mark: str) -> None:
+    """LLM-02: no piece of a line copies what has come of it again."""
+    filling = mark.encode()
+    line = b"data: " + filling * ((MAX_EVENT_BYTES - 6) // len(filling))
+    pieces = [line[at : at + 512] for at in range(0, len(line), 512)]
+    started = time.thread_time()
+    [event] = server_sent_events([*pieces, b"\n\n"])
+    assert time.thread_time() - started < 1.0
+    assert len(event.data.encode()) == len(line) - len(b"data: ")
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "unsupported parameter" + " " * 65536 + "x",
+        "unsupported parameter:" + " " * 65536 + "x",
+        "temperature" + "a" * 65536,
+        "temperature " + "\u0301" * 65536,
+        "this model " + "model " * 10_000,
+        "prompt contains " + "1" * 65536,
+        " " * 65536,
+    ],
+    ids=["spaces", "spaces after a colon", "one word", "combining marks", "one word again", "a number", "only spaces"],
+)
+def test_reading_a_refusal_grows_no_faster_than_its_message(message: str) -> None:
+    """LLM-02: the words of the largest refusal that is read are matched in a time that grows as they do."""
+    error = ProviderError(400, message=message)
+    carried = frozenset({"temperature", "tool_choice", "max_tokens", "stream_options", "schema"})
+    started = time.thread_time()
+    verdict_of(error)
+    refused_part(error, carried)
+    assert time.thread_time() - started < 1.0

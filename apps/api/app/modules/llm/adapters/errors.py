@@ -247,7 +247,7 @@ def _starts_by_refusing(said: str, part: str, names: str) -> bool:
         return True
     return bool(
         re.match(rf"{name}[\w.\[\]]*['\"`]?[\s:,].{{0,120}}?{_NOT_TAKEN}", said, re.S)
-        or re.match(rf"{_SAYS_FIRST}\s*:?\s*{name}", said)
+        or re.match(rf"{_SAYS_FIRST}\s*(?::\s*)?{name}", said)
         or re.match(rf"{_SAYS_OF_THE_MODEL} (?:the )?(?:parameter )?{name}", said)
         or any(phrase in said for phrase in _PHRASES.get(part, ()))
     )

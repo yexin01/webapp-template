@@ -20,7 +20,7 @@ from app.modules.llm.domain import (
     ToolSpec,
     Usage,
 )
-from tests.llm_stubs import KEY, Answer, CompatibleDialect, Reply, provider_stub, sse
+from tests.llm_stubs import KEY, PIECE, PIECES, Answer, CompatibleDialect, Reply, adapted, provider_stub, sse
 
 COMPATIBLE = CompatibleDialect()
 CITY = {"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}
@@ -297,3 +297,63 @@ class TestTheCheck:
     def test_a_key_that_is_refused_is_not_asked_twice(self) -> None:
         result, paths = self.check(Reply(status=401, body={}))
         assert (result.ok, result.error_code, len(paths)) == (False, "auth_failed", 1)
+
+
+def streamed(*deltas: dict[str, Any]) -> tuple[Any, float]:
+    """What the adapter makes of an answer that comes in ``deltas``, and the CPU time that took."""
+    events: list[dict[str, Any] | str] = [{"choices": [{"delta": delta}]} for delta in deltas]
+    events += [{"choices": [{"delta": {}, "finish_reason": "stop"}]}, "[DONE]"]
+    return adapted(COMPATIBLE.model("http://127.0.0.1:9/v1"), events)
+
+
+@pytest.mark.parametrize(
+    ("delta", "length"),
+    [
+        ({"content": PIECE}, lambda result: len(result.message.text)),
+        ({"refusal": PIECE}, lambda result: len(result.message.text)),
+        ({"reasoning_content": PIECE}, lambda result: len(result.message.raw.content["content"]["reasoning_content"])),
+        ({"content": [{"type": "text", "text": PIECE}]}, lambda result: len(result.message.text)),
+        (
+            {"content": [{"type": "thinking", "thinking": [{"type": "text", "text": PIECE}]}]},
+            lambda result: len(result.message.raw.content["content"]["content"][0]["thinking"][0]["text"]),
+        ),
+    ],
+    ids=["text", "a refusal", "reasoning", "text in chunks", "reasoning in chunks"],
+)
+def test_putting_a_streamed_answer_together_grows_no_faster_than_the_answer(delta: Any, length: Any) -> None:
+    """LLM-13: no piece copies what has come of the answer again."""
+    result, seconds = streamed(*[delta] * PIECES, {"content": "."})
+    assert seconds < 1.0
+    assert length(result) >= PIECES * len(PIECE)
+
+
+@pytest.mark.parametrize(
+    "piece", [PIECE, "{" * 1024, "\u0301" * 512], ids=["one character", "braces never closed", "combining marks"]
+)
+@pytest.mark.parametrize("indexed", [True, False], ids=["with an index", "with the name and no index"])
+def test_putting_streamed_arguments_together_grows_no_faster_than_they_do(piece: str, indexed: bool) -> None:
+    """LLM-12: the arguments are read once, when all of them are here."""
+
+    def part(arguments: str) -> dict[str, Any]:
+        index = {"index": 0} if indexed else {}
+        return {"tool_calls": [{**index, "function": {"name": "weather", "arguments": arguments}}]}
+
+    result, seconds = streamed(part('{"city": "'), *[part(piece)] * PIECES, part('"}'))
+    assert seconds < 1.0
+    [call] = result.tool_calls
+    assert (call.malformed, dict(call.arguments)) == (False, {"city": piece * PIECES})
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda n: {"id": f"call_{n}", "function": {"name": "weather", "arguments": "{}"}},
+        lambda n: {"function": {"name": "weather", "arguments": "{}"}},
+    ],
+    ids=["each with an id", "each a whole object"],
+)
+def test_telling_streamed_calls_apart_grows_no_faster_than_their_number(call: Any) -> None:
+    """LLM-13: calls without an ``index``, as many as a stream can bring."""
+    result, seconds = streamed(*({"tool_calls": [call(n)]} for n in range(PIECES)))
+    assert seconds < 1.0
+    assert len({c.id for c in result.tool_calls}) == PIECES

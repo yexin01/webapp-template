@@ -95,25 +95,29 @@ def server_sent_events(
 
     With ``keep_other_lines``, the lines that are no field of an event come last, together, as an event named
     ``OTHER_LINES``: a provider may write an error there. They are held within the same bound as an event."""
-    pending = b""
+    pending = bytearray()
     name, size = "", 0
     data: list[str] = []
     other = bytearray()
 
-    def lines_of(buffer: bytes) -> Iterator[bytes]:
+    def lines_of(chunk: bytes) -> Iterator[bytes]:
         nonlocal pending
-        lines = buffer.splitlines(keepends=True)
+        # Only a chunk that can end a line is split: what has come of a long line is not copied for each of its pieces.
+        if b"\n" not in chunk and b"\r" not in chunk and not pending.endswith(b"\r"):
+            pending += chunk
+            return
+        lines = b"".join((pending, chunk)).splitlines(keepends=True)
         # The last piece is not whole yet; one that ends in CR may still get its LF.
-        pending = lines.pop() if lines and not lines[-1].endswith(b"\n") else b""
+        pending = bytearray(lines.pop()) if lines and not lines[-1].endswith(b"\n") else bytearray()
         yield from lines
 
     def ends() -> Iterator[bytes]:
         for chunk in chunks:
-            yield from lines_of(pending + chunk)
+            yield from lines_of(chunk)
             if size + len(pending) > max_event_bytes:  # a line that never ends is held whole, too
                 raise BrokenAnswerError("too_large")
         if pending.endswith(b"\r"):
-            yield pending
+            yield bytes(pending)
 
     for raw in ends():
         line = raw.rstrip(b"\r\n")
@@ -135,8 +139,9 @@ def server_sent_events(
             raise BrokenAnswerError("too_large")
     if keep_other_lines:
         # The stream may end without ending its last line; an event's unfinished line is dropped as before.
-        if not pending.endswith(b"\r") and pending.partition(b":")[0] not in {b"", b"data", b"event"} | _UNUSED_FIELDS:
-            other += pending + b"\n"
+        last = bytes(pending)
+        if not last.endswith(b"\r") and last.partition(b":")[0] not in {b"", b"data", b"event"} | _UNUSED_FIELDS:
+            other += last + b"\n"
         if other:
             yield ServerSentEvent(OTHER_LINES, other.decode("utf-8", "replace"))
 
