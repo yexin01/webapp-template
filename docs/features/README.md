@@ -27,7 +27,7 @@ A **core** feature is in every app. A **pack** can be left out, and its lines in
 <!-- pack:template:start -->
 ## Take a feature
 
-You are asked to "build <feature>" with this repository as the reference. Take the first way that fits:
+You are asked to "build <feature>" with this repository as the reference. To combine features, start from [the recipes](recipes.md). Take the first way that fits:
 
 1. **A new app.** Keep the features you want when you create it; what they need comes with them:
 

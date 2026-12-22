@@ -435,6 +435,7 @@ export const PACKS = [
       "scripts/test-compose.mjs",
       "scripts/tests/compose.test.mjs",
       "llms.txt",
+      "docs/features/recipes.md",
       "dev-docs/00-brainstorming/",
       "dev-docs/01-plans/",
     ],
