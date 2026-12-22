@@ -174,6 +174,7 @@ web files:
   apps/web/src/features/assistant/assistant.module.css
   apps/web/src/features/assistant/markdown-view.tsx
   apps/web/src/features/assistant/markdown.ts
+  apps/web/src/ui/outside-link.tsx
 web tests:
   apps/web/src/features/assistant/markdown.test.ts
 web packages:
@@ -181,7 +182,7 @@ web packages:
   vitest@5.0.5
 ```
 
-`pytest tests/unit` runs these tests with no database, no key and no fixture of the template. The Markdown files take the text as the API cleaned it: no bidirectional or other invisible character, and lines that end in `\n`. Without that cleaning, do it before them, or put each link's text in `<bdi>`, so that it cannot reorder the address beside it.
+`pytest tests/unit` runs these tests with no database, no key and no fixture of the template. The Markdown files take the text as the API cleaned it: no bidirectional or other invisible character, and lines that end in `\n`. Without that cleaning, do it before them, or put each link's text in `<bdi>`, so that it cannot reorder the address beside it. `ui/outside-link.tsx` hides its words for a screen reader with the classes `visually-hidden` and `new-tab-words` of `app/globals.css`: take those two rules with it.
 
 Write or adapt these:
 
