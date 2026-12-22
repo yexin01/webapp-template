@@ -194,11 +194,16 @@ export function runChecks(dir, checks) {
   return failures;
 }
 
-// The API tests that list something of every module or pack, beside the ones the guide names.
+// The API tests that read something of every module or pack (its routes, tools, settings, events, errors, tables),
+// beside the ones the guide names. A test of that kind that is missing here lets a module pass which turns the suite
+// red: add it. `pnpm test:new-module` runs the whole suite instead, which takes too long for this check.
 const LISTING = [
-  ...["app_factory", "authorization", "config", "env_example", "platform_config", "typed_events"].map((name) => `tests/unit/test_${name}.py`),
-  ...["capabilities_convention", "composition", "deleted_user_block", "diagnostics", "document_metadata", "hostile_input", "job_guard",
-    "outbox_policy_check", "platform", "runtime_roles", "schema_invariants", "write_limit"].map((name) => `tests/integration/test_${name}.py`),
+  ...["app_factory", "authorization", "bootstrap", "config", "env_example", "error_codes", "platform_config", "typed_events"].map(
+    (name) => `tests/unit/test_${name}.py`,
+  ),
+  ...["assistant_api", "capabilities_convention", "composition", "deleted_user_block", "diagnostics", "document_metadata",
+    "hostile_input", "job_guard", "mcp", "outbox_policy_check", "platform", "route_contexts", "runtime_roles",
+    "schema_invariants", "transport_security", "write_limit"].map((name) => `tests/integration/test_${name}.py`),
 ];
 
 function checksOf(dir, run) {
