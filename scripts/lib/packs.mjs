@@ -405,7 +405,6 @@ export const ALLOW = [
   { path: "apps/web/src/boundaries.test.ts", packs: ["posthog", "sentry", "stripe"], reason: "it tests eslint.guards.mjs, whose posthog-js guard, stripe and @stripe/* ban, and src/sentry.*.ts server files every app keeps" },
   { path: "pnpm-lock.yaml", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/api/uv.lock", packs: "*", reason: "generated; regenerated after a removal" },
-  { path: "apps/api/tests/unit/test_language_model.py", packs: ["websearch"], reason: "the llm pack's tests give a made-up tool the name web_search, which means nothing to them" },
   { path: "packages/contracts/openapi.json", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/web/src/lib/api/schema.d.ts", packs: "*", reason: "generated; regenerated after a removal" },
   { path: "apps/web/eslint.config.mjs", packs: "*", reason: "ESLint configuration (rule 7: only the owner edits it)" },
