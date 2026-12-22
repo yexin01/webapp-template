@@ -42,6 +42,7 @@ const SERVER_ONLY_NAMES = [
   "API_DB_PASSWORD",
   "LLM_API_KEY", // pack:llm
   "WEBSEARCH_API_KEY", // pack:websearch
+  "SCRAPE_API_KEY", // pack:scrape
   "RESEND_API_KEY", // pack:resend
   "SENTRY_AUTH_TOKEN", // pack:sentry
   "CRON_SECRET",

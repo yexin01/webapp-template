@@ -20,7 +20,8 @@ class WebSearchSettings(BaseModel):
     websearch_mode: Mode = Mode.MOCK
     websearch_provider: SearchProviderName = SearchProviderName.TAVILY
     websearch_api_key: SecretStr | None = None
-    # For all attempts of one search together.
+    # For all attempts of one search together. Waits to connect and for the answer's headers can pass it: each is
+    # bounded by the time left, not their sum (adapters/http.py).
     websearch_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
     websearch_searches_per_user_per_minute: int = Field(default=10, ge=1, le=600)
     websearch_searches_global_per_day: int = Field(default=1_000, ge=1, le=1_000_000)

@@ -173,6 +173,10 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     headers = h.login("user_a")
     assert h.client.post("/api/v1/llm/check", headers=headers).status_code == 200  # pack:llm
     assert h.client.post("/api/v1/websearch", json={"query": "x"}, headers=headers).status_code == 200  # pack:websearch
+    # pack:scrape:start
+    page = {"url": "https://example.com/article"}
+    assert h.client.post("/api/v1/scrape", json=page, headers=headers).status_code == 200
+    # pack:scrape:end
     # The portal answers 409: no billing account yet.  # pack:stripe
     assert h.client.post("/api/v1/billing/portal", headers=headers).status_code == 409  # pack:stripe
     assert h.client.post("/api/v1/billing/sync", headers=headers).status_code == 200  # pack:stripe
@@ -189,6 +193,7 @@ def test_routes_with_a_limit_of_their_own_and_the_webhooks_are_not_counted_twice
     assert {
         "llm",  # pack:llm
         "websearch",  # pack:websearch
+        "scrape",  # pack:scrape
         "billing-sync",  # pack:stripe
         "diagnostics",
         "writes",
@@ -216,6 +221,12 @@ NOT_COUNTED = {
         for path in ("/api/v1/websearch", "/api/v1/orgs/{org_id}/websearch")
     },
     # pack:websearch:end
+    # pack:scrape:start
+    ("POST", "/api/v1/scrape"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
+    ("POST", "/api/v1/scrape/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
+    ("POST", "/api/v1/orgs/{org_id}/scrape"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
+    ("POST", "/api/v1/orgs/{org_id}/scrape/pages"): "its own limit: SCRAPE_PAGES_PER_USER_PER_MINUTE",
+    # pack:scrape:end
     ("POST", "/api/v1/diagnostics/integrations/{key}/check"): "its own limit: DIAGNOSTICS_RUNS_PER_USER_PER_MINUTE",
     ("POST", "/api/v1/webhooks/stripe"): "signature on the raw body, no user",  # pack:stripe
     ("POST", "/api/v1/webhooks/clerk"): "signature on the raw body, no user",
