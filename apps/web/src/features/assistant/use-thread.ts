@@ -118,10 +118,12 @@ export function useThread(
     return () => document.removeEventListener("visibilitychange", turn);
   }, []);
   useEffect(() => {
+    // Taken at the return itself: a wait that begins later keeps to the usual schedule.
+    const after = back.current ? 0 : POLL_MS;
+    back.current = false;
     if (!waiting || document.visibilityState === "hidden") return;
     const read = new AbortController();
-    const timer = setTimeout(() => void poll(read.signal), back.current ? 0 : POLL_MS);
-    back.current = false;
+    const timer = setTimeout(() => void poll(read.signal), after);
     return () => {
       clearTimeout(timer);
       read.abort();

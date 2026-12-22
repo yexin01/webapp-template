@@ -647,6 +647,27 @@ describe("an answer written elsewhere: the page opened again, or another tab", (
     expect(api.listMessages).toHaveBeenCalledTimes(3);
   });
 
+  it("keeps to the usual schedule for a wait that begins after the reader came back", async () => {
+    fakeTimers();
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    api.listMessages.mockResolvedValueOnce(messages([said("u0", "user", "Earlier")]));
+    await renderPanel();
+    await screen.findByText("Earlier");
+    // Away and back while nothing was waited for.
+    await act(async () => void document.dispatchEvent(new Event("visibilitychange")));
+
+    const run = await ask("From this tab", user);
+    api.listMessages.mockResolvedValueOnce(written).mockResolvedValue(ended);
+    await run.refuse(new ApiError(409, "CONFLICT", "An answer is still being written.", null));
+    await within(thread()).findByText(/An answer is being written/);
+    // Twice so far: the load, and the read the refusal asked for. The next is POLL_MS away, not at once.
+    await act(() => vi.advanceTimersByTimeAsync(POLL_MS / 2));
+
+    expect(api.listMessages).toHaveBeenCalledTimes(2);
+    await poll();
+    expect(api.listMessages).toHaveBeenCalledTimes(3);
+  });
+
   it("is waited for: the conversation is read again until the run has ended", async () => {
     fakeTimers();
     api.listMessages.mockResolvedValueOnce(written).mockResolvedValueOnce(written).mockResolvedValue(ended);
