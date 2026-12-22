@@ -29,6 +29,7 @@ class IntegrationKey(StrEnum):
     EMAIL = "email"  # pack:resend
     LLM = "llm"  # pack:llm
     FILES = "files"  # pack:files
+    SCRAPE = "scrape"  # pack:scrape
     ANALYTICS = "analytics"  # pack:posthog
     ERROR_REPORTING = "error_reporting"  # pack:sentry
 

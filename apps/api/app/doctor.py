@@ -52,6 +52,7 @@ from app.modules.email.module import describe as describe_email  # pack:resend
 from app.modules.identity.module import clerk_not_configured
 from app.modules.identity.module import describe as describe_identity
 from app.modules.llm.module import describe as describe_llm  # pack:llm
+from app.modules.scrape.module import describe as describe_scrape  # pack:scrape
 from app.settings import Settings, load_settings
 
 # One user for every command-line run: no row in the database, no account at any provider.
@@ -129,6 +130,7 @@ def _infos(settings: Settings) -> list[IntegrationInfo]:
         describe_billing(settings),  # pack:stripe
         describe_email(settings),  # pack:resend
         describe_llm(settings),  # pack:llm
+        describe_scrape(settings),  # pack:scrape
         describe_analytics(settings),  # pack:posthog
         describe_error_reporting(settings),  # pack:sentry
     ]
@@ -322,6 +324,16 @@ def manual_steps(
     elif mode(IntegrationKey.LLM) is not None:
         steps.append("LLM provider: set a spending limit at the provider (not checkable by API).")
     # pack:llm:end
+    # pack:scrape:start
+    scrape_mode = mode(IntegrationKey.SCRAPE)
+    if scrape_mode is IntegrationMode.MOCK:
+        steps.append(
+            "Web pages (optional): set SCRAPE_MODE=sandbox to read real pages with the API's own fetcher, which needs "
+            "no account; a page that needs JavaScript also needs SCRAPE_PROVIDER=firecrawl and SCRAPE_API_KEY."
+        )
+    elif scrape_mode not in (None, IntegrationMode.DISABLED) and settings.scrape_provider == "firecrawl":
+        steps.append("Firecrawl: watch the account's credits in its dashboard (not checkable beyond the key).")
+    # pack:scrape:end
     # pack:resend:start
     email_mode = mode(IntegrationKey.EMAIL)
     if email_mode is IntegrationMode.MOCK:

@@ -70,6 +70,7 @@ from app.modules.llm.module import LLMModule, build_llm  # pack:llm
 from app.modules.mcp.module import McpModule, build_mcp  # pack:mcp
 from app.modules.mcp.service import ServerInfo  # pack:mcp
 from app.modules.projects.module import ProjectsModule, build_projects
+from app.modules.scrape.module import ScrapeModule, build_scrape  # pack:scrape
 
 # new:module:imports (pnpm new:module adds imports above this line)
 from app.settings import Settings, load_settings, reserved_request_threads
@@ -91,6 +92,7 @@ class Container:
     files: FilesModule  # pack:files
     projects: ProjectsModule
     llm: LLMModule  # pack:llm
+    scrape: ScrapeModule  # pack:scrape
     # new:module:fields
     closers: list[Callable[[], None]] = field(default_factory=list)
 
@@ -345,6 +347,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
     email = built.add(build_email(settings, overrides))  # pack:resend
     files = built.add(build_files(kernel, identity.auth, settings, settings, overrides))  # pack:files
     projects = built.add(build_projects(kernel, identity.auth))
+    scrape = built.add(build_scrape(settings, kernel, identity.auth, overrides))  # pack:scrape
     # new:module:build
     # pack:llm:start
     container: Container  # bound below; the checks run only once requests arrive
@@ -368,6 +371,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         files=files,  # pack:files
         projects=projects,
         llm=llm,  # pack:llm
+        scrape=scrape,  # pack:scrape
         # new:module:container
         closers=closers,
     )

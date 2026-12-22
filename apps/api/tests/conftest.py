@@ -78,6 +78,7 @@ _ENV_PREFIXES = (
     "RESEND_",  # pack:resend
     "FILES_",  # pack:files
     "MCP_",  # pack:mcp
+    "SCRAPE_",  # pack:scrape
 )
 
 
@@ -688,6 +689,7 @@ def make_settings(**overrides: Any) -> Settings:
         "stripe_product_pro": PRODUCT_PRO,  # pack:stripe
         "stripe_webhook_secret": TEST_STRIPE_WEBHOOK_SECRET,  # pack:stripe
         "llm_mode": "mock",  # pack:llm
+        "scrape_mode": "mock",  # pack:scrape
         "email_mode": "mock",  # pack:resend
         "files_mode": "mock",  # pack:files
         "files_local_dir": str(TEST_FILES_DIR),  # pack:files
