@@ -32,6 +32,7 @@ class StoredObject:
     data: bytes
     media_type: str
     content_encoding: str | None = None  # an unsigned header of an upload, which a store keeps
+    content_disposition: str | None = None
 
     @property
     def etag(self) -> str:
@@ -60,6 +61,12 @@ class S3Stub:
     requests: list[tuple[str, str, dict[str, str]]] = field(default_factory=list)
     faults: list[Fault] = field(default_factory=list)
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
+    # False: a key without s3:ListBucket, as AWS answers one. A missing object is 403, not 404.
+    list_bucket: bool = True
+    # False: a store that does not follow ``response-content-*`` in a signed address (R2 does not document it).
+    overrides: bool = True
+    # False: a store that answers no Content-Disposition at all.
+    dispositions: bool = True
     # Called after a HEAD is answered: a test replaces an object between a stat and a copy with it.
     after_head: Callable[[str], None] | None = None
 
@@ -209,20 +216,31 @@ def s3_stub() -> Iterator[S3Stub]:
                 return
             self._object(unquote(split.path.removeprefix(prefix)), dict(parse_qsl(split.query)), headers, body)
 
+        def _missing(self) -> None:
+            if stub.list_bucket:
+                self._error(404, "NoSuchKey")
+            else:
+                self._error(403, "AccessDenied")
+
         def _object(self, key: str, query: dict[str, str], headers: dict[str, str], body: bytes) -> None:
             found = stub.objects.get(key)
             if self.command == "PUT" and "x-amz-copy-source" in headers:
                 source = unquote(headers["x-amz-copy-source"].removeprefix(f"/{BUCKET}/"))
                 original = stub.objects.get(source)
                 if original is None:
-                    self._error(404, "NoSuchKey")
+                    self._missing()
                 elif headers.get("x-amz-copy-source-if-match", original.etag) != original.etag:
                     self._error(412, "PreconditionFailed")
                 else:
                     # As S3 does: the source's metadata goes with the copy, unless the request replaces it.
                     replaced = headers.get("x-amz-metadata-directive") == "REPLACE"
                     stub.objects[key] = (
-                        StoredObject(original.data, headers["content-type"], headers.get("content-encoding"))
+                        StoredObject(
+                            original.data,
+                            headers["content-type"],
+                            headers.get("content-encoding"),
+                            headers.get("content-disposition"),
+                        )
                         if replaced
                         else replace(original)
                     )
@@ -238,7 +256,7 @@ def s3_stub() -> Iterator[S3Stub]:
                 stub.objects.pop(key, None)
                 self._answer(204)
             elif found is None:
-                self._error(404, "NoSuchKey")
+                self._missing()
             elif self.command == "HEAD":
                 self._answer(
                     200,
@@ -251,8 +269,10 @@ def s3_stub() -> Iterator[S3Stub]:
                 if stub.after_head is not None:
                     stub.after_head(key)
             else:
-                answered = {"Content-Type": query.get("response-content-type", found.media_type), "ETag": found.etag}
-                if disposition := query.get("response-content-disposition"):
+                asked = query if stub.overrides else {}
+                answered = {"Content-Type": asked.get("response-content-type", found.media_type), "ETag": found.etag}
+                disposition = asked.get("response-content-disposition", found.content_disposition)
+                if disposition and stub.dispositions:
                     answered["Content-Disposition"] = disposition
                 self._answer(200, found.data, answered)
 

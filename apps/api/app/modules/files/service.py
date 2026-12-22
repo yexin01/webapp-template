@@ -34,6 +34,7 @@ from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import AuditEntry, Clock, Transactions
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.files.domain import (
+    DOWNLOAD_TYPE,
     FILE_CREATE,
     FILE_DELETE,
     FILE_READ,
@@ -244,7 +245,8 @@ class FileService:
         with self._tx.as_tenant(ctx) as t:
             intent = t.repo.queue_deletion(file_id, final, delay_seconds=_INTENT_DELAY)
         try:
-            self._store.copy(staging, final, etag=info.etag, media_type=stored.file.media_type)
+            # Kept under the type it is given back as: what it is, is in the row.
+            self._store.copy(staging, final, etag=info.etag, media_type=DOWNLOAD_TYPE)
         except (ObjectChangedError, ObjectMissingError):
             # Replaced since the check (nothing was copied), or another completion has taken it.
             if (done := self._completed_meanwhile(ctx, file_id)) is not None:

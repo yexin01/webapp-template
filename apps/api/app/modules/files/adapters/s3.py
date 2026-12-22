@@ -3,8 +3,9 @@ every store and a custom endpoint work (an endpoint may have a path, as Supabase
 
 The browser gets presigned addresses: an upload signs ``content-length`` and ``content-type``, so it takes exactly the
 declared bytes of the declared type (FILE-02); a download answers ``Content-Disposition: attachment`` and
-``application/octet-stream``, whatever was uploaded (FILE-07). The server's own requests carry the signature in the
-``Authorization`` header, never in the address.
+``application/octet-stream``, whatever was uploaded (FILE-07). Not every store follows the address in that (R2 does
+not document ``response-content-disposition``), so the copy that is kept is stored with ``attachment`` too, without a
+name. The server's own requests carry the signature in the ``Authorization`` header, never in the address.
 
 A copy is conditional on the source's ETag (``x-amz-copy-source-if-match``), and can fail inside a ``200`` answer
 (Amazon S3 API reference, CopyObject, read 2026-12-22), so it counts only when the answer says ``CopyObjectResult``.
@@ -29,7 +30,7 @@ import httpx
 from app.kernel.errors import DependencyUnavailableError, ProviderRejectedError
 from app.kernel.ports import Clock
 from app.modules.files.adapters import sigv4
-from app.modules.files.domain import ObjectInfo, SignedRequest
+from app.modules.files.domain import DOWNLOAD_TYPE, ObjectInfo, SignedRequest
 from app.modules.files.ports import ObjectChangedError, ObjectMissingError, ObjectTooLargeError
 
 logger = logging.getLogger(__name__)
@@ -78,6 +79,8 @@ def _failure(status: int, code: str | None) -> tuple[Exception, bool]:
             f"The file store refused the request ({code or status}): check FILES_S3_ACCESS_KEY_ID, "
             "FILES_S3_SECRET_ACCESS_KEY, FILES_S3_REGION and the key's permissions on the bucket."
         )
+        if status == 403:  # not taken for "gone": it cannot be told from a key that is refused
+            message += " On AWS, a key without s3:ListBucket on the bucket gets this for a missing object too."
     return ProviderRejectedError(message), False
 
 
@@ -126,7 +129,7 @@ class S3FileStore:
         )
 
     def download_url(self, key: str, *, disposition: str, expires_in: int) -> SignedRequest:
-        params = {"response-content-disposition": disposition, "response-content-type": "application/octet-stream"}
+        params = {"response-content-disposition": disposition, "response-content-type": DOWNLOAD_TYPE}
         return self._presigned("GET", key, params=params, headers={}, expires_in=expires_in, sent=())
 
     def _presigned(
@@ -157,6 +160,25 @@ class S3FileStore:
     def _path(self, key: str) -> str:
         return f"{self._root}/{sigv4.uri_encode(key, encode_slash=False)}"
 
+    def served_disposition(self, address: SignedRequest) -> str | None:
+        deadline = time.monotonic() + self._timeout
+        failure: Exception
+        try:
+            # As a browser follows it: the address alone, with no header of the server's.
+            with self._client.stream("GET", address.url) as response:
+                if response.is_success:
+                    disposition: str | None = response.headers.get("content-disposition")
+                    return disposition
+                status, code = response.status_code, _error_code(_answer(response, deadline))
+            failure, _ = _failure(status, code)
+            logger.warning(
+                "files_store_request_failed", extra={"action": "download", "http_status": status, "error_code": code}
+            )
+        except httpx.TransportError as exc:
+            failure = DependencyUnavailableError(_UNAVAILABLE)
+            logger.warning("files_store_request_failed", extra={"action": "download", "error_type": type(exc).__name__})
+        raise failure  # raised outside every except block: the address does not travel with it
+
     # -- The server's requests -----------------------------------------------------------------------------------
 
     def stat(self, key: str) -> ObjectInfo | None:
@@ -178,6 +200,7 @@ class S3FileStore:
             # The source's metadata stays behind (a Content-Encoding sent with the upload, say): the file's is ours.
             "x-amz-metadata-directive": "REPLACE",
             "content-type": media_type,
+            "content-disposition": "attachment",
         }
 
         def copied(response: httpx.Response, deadline: float) -> None:

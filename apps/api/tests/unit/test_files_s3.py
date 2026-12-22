@@ -190,6 +190,45 @@ def test_a_download_address_downloads_and_never_displays(stub: S3Stub) -> None:
     assert httpx.get(signed.url.replace("octet-stream", "html")).status_code == 403
 
 
+def test_the_kept_copy_is_a_download_even_where_an_address_cannot_say_so(stub: S3Stub) -> None:
+    """FILE-07: not every store follows ``response-content-disposition``, so the object itself says attachment."""
+    stub.overrides = False
+    files = store(stub)
+    stub.objects[SOURCE] = StoredObject(b"<script>alert(1)</script>", "text/html")
+    files.copy(SOURCE, KEY, etag=stub.objects[SOURCE].etag, media_type="application/octet-stream")
+    signed = files.download_url(KEY, disposition=safe_disposition("page.html"), expires_in=60)
+    answered = httpx.get(signed.url)
+    assert answered.headers["content-disposition"] == "attachment"  # no name: that stays in the signed address
+    assert answered.headers["content-type"] == "application/octet-stream"
+    assert files.served_disposition(signed) == "attachment"
+
+
+def test_a_download_address_is_followed_as_a_browser_follows_it(stub: S3Stub) -> None:
+    files = store(stub)
+    stub.objects[KEY] = StoredObject(b"text", "text/plain")
+    signed = files.download_url(KEY, disposition=safe_disposition("a.txt"), expires_in=60)
+    assert files.served_disposition(signed) == "attachment; filename=\"a.txt\"; filename*=UTF-8''a.txt"
+    assert "authorization" not in stub.requests[-1][2]
+    del stub.objects[KEY]
+    with pytest.raises(ObjectMissingError):
+        files.served_disposition(signed)
+
+
+def test_without_list_bucket_a_missing_object_points_to_the_keys_permissions(stub: S3Stub) -> None:
+    """AWS answers 403 for a missing object to a key without s3:ListBucket. That is no proof that it is gone."""
+    stub.list_bucket = False
+    files = store(stub)
+    for call in (
+        lambda: files.stat(KEY),
+        lambda: files.read(KEY, limit=10),
+        lambda: files.copy(SOURCE, KEY, etag='"0"', media_type="text/plain"),
+    ):
+        with pytest.raises(ProviderRejectedError) as refused:
+            call()
+        assert "permissions" in str(refused.value)
+        assert "s3:ListBucket" in str(refused.value)
+
+
 def test_stat_reads_size_etag_and_type_and_a_missing_object_is_none(stub: S3Stub) -> None:
     files = store(stub)
     assert files.stat(KEY) is None

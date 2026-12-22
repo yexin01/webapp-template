@@ -32,7 +32,7 @@ from app.modules.files.routes import (
     build_router,
 )
 from app.modules.files.service import FileLimits, FileService
-from app.modules.files.settings import FilesSettings
+from app.modules.files.settings import LARGEST_FILE_BYTES, FilesSettings
 from app.modules.files.tools import build_model_tools  # pack:assistant
 
 
@@ -73,7 +73,7 @@ def build_files(
     ]
     upload_limits = {}
     if isinstance(store, LocalFileStore):  # mock only: no other mode has the route
-        routers.append(build_local_router(store, max_bytes=settings.files_max_bytes))
+        routers.append(build_local_router(store, largest=LARGEST_FILE_BYTES))
         upload_limits[LOCAL_STORE_PATH] = settings.files_max_bytes
     contribution = Contribution(
         routers=routers,

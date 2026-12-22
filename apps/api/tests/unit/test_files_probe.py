@@ -78,6 +78,40 @@ def test_an_s3_compatible_store_passes(ctx: TenantContext) -> None:
 
 
 @pytest.mark.parametrize(
+    ("answers", "expected"),
+    [
+        ({"list_bucket": False}, (Outcome.FAILED, "missing_object_refused")),
+        ({"overrides": False}, (Outcome.PASSED, None)),  # the object itself says attachment
+        ({"dispositions": False}, (Outcome.FAILED, "download_not_attachment")),
+    ],
+    ids=["no s3:ListBucket", "no override", "no disposition"],
+)
+def test_the_check_tells_how_a_store_differs(
+    ctx: TenantContext, answers: dict[str, bool], expected: tuple[Outcome, str | None]
+) -> None:
+    """FILE-01, FILE-07 (mocked)."""
+    with s3_stub() as stub:
+        for name, value in answers.items():
+            setattr(stub, name, value)
+        store = s3_store(stub)
+        try:
+            assert check(store, ctx) == expected
+        finally:
+            store.close()
+        assert stub.objects == {}
+
+
+@pytest.mark.parametrize("served", [None, "inline", 'inline; filename="attachment.txt"'])
+def test_a_download_that_is_not_an_attachment_fails_the_check(
+    local: LocalFileStore, ctx: TenantContext, monkeypatch: pytest.MonkeyPatch, served: str | None
+) -> None:
+    monkeypatch.setattr(local, "served_disposition", lambda address: served)
+    verdict = FilesProbe(INFO, local, _Reads()).check(ctx)
+    assert (verdict.outcome, verdict.error_code) == (Outcome.FAILED, "download_not_attachment")
+    assert "Content-Disposition: attachment" in verdict.summary
+
+
+@pytest.mark.parametrize(
     ("fault", "code"),
     [("ignores the condition", "conditional_copy"), ("loses bytes", "content_differs"), ("keeps", "not_deleted")],
 )
