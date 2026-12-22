@@ -11,4 +11,5 @@ export const PACKS: readonly string[] = [
   "resend", // pack:resend
   "llm", // pack:llm
   "mcp", // pack:mcp
+  "assistant", // pack:assistant
 ];

@@ -12,8 +12,8 @@ import httpx
 import pytest
 
 from app.kernel.infrastructure.observability import JsonFormatter
-from app.modules.llm import adapters as llm_adapters
 from app.modules.llm.adapters import AnthropicProvider, MockLLMProvider, OpenAIProvider
+from app.modules.llm.adapters import check as llm_adapters
 from app.modules.llm.module import _provider, build_llm
 from tests.conftest import make_settings
 

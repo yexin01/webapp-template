@@ -1,0 +1,78 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+import { useEffect, useId, useRef, useState } from "react";
+
+import { isCurrent, NavLink } from "./nav-link";
+
+export type Tool = {
+  /** The page of the tool: an absolute path of this app, without a trailing slash. */
+  href: string;
+  label: string;
+};
+
+/**
+ * The tools of this app that have a page of their own: one line per integration pack, which carries the pack's
+ * marker, so that it goes with the pack.
+ */
+export const TOOLS: readonly Tool[] = [];
+
+/**
+ * The header's menu of the app's tools; nothing while the app has none. A disclosure, not an ARIA menu: a button
+ * that shows a list of links, which Tab walks as anywhere else. Escape, a choice, a press outside and focus moving
+ * on close it.
+ */
+export function ToolsMenu({ tools = TOOLS }: { tools?: readonly Tool[] }) {
+  const pathname = usePathname();
+  const [open, setOpen] = useState(false);
+  const menu = useRef<HTMLLIElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const list = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && menu.current?.contains(event.target)) return;
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [open]);
+
+  if (tools.length === 0) return null;
+  return (
+    <li
+      ref={menu}
+      className="nav-menu"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        setOpen(false);
+        button.current?.focus();
+      }}
+      onBlur={(event) => {
+        // relatedTarget is null when the window loses focus: the menu stays as it is.
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        aria-expanded={open}
+        aria-controls={list}
+        aria-current={tools.some((tool) => isCurrent(pathname, tool.href)) ? "true" : undefined}
+        onClick={() => setOpen((shown) => !shown)}
+      >
+        Tools
+      </button>
+      <ul id={list} hidden={!open}>
+        {tools.map((tool) => (
+          <li key={tool.href}>
+            <NavLink href={tool.href} onClick={() => setOpen(false)}>
+              {tool.label}
+            </NavLink>
+          </li>
+        ))}
+      </ul>
+    </li>
+  );
+}

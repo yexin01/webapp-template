@@ -1,0 +1,88 @@
+"""What a module offers to the assistant: the tools its model may call (design R6, T-28, T-29).
+
+A module contributes ``ModelTool`` objects next to its routers, from its ``tools.py``. Like a route, each tool declares
+exactly one requirement (TEN-02): a ``Permission`` its domain registers, or an ``Access`` kind. The assistant offers a
+tool only to a caller who meets it, and runs it with that caller's own ``TenantContext``, so the module's use case
+still decides through ``authorize()``: a tool can do nothing its user could not do.
+
+Two declarations keep text from outside from steering what the assistant does:
+
+- ``untrusted`` marks a result that holds text someone else wrote (a web page, a file, another member's project name).
+  The assistant hands it to the model as data, inside a wrapper that says so.
+- ``opens`` names the argument that is an address the tool will request. A model that a page has talked into it could
+  put what it read into such an address and so send it out; the assistant therefore accepts only an address the user
+  wrote or an earlier result contained.
+
+Tools only read. One that changes something needs the user's confirmation, which the assistant does not have.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from pydantic import BaseModel
+
+from app.kernel.authorization import Access, Permission
+from app.kernel.http.schemas import StrictInput
+from app.kernel.tenancy import TenantContext
+
+# The strictest of the model providers' rules for a function's name.
+_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+@dataclass(frozen=True)
+class ModelTool:
+    """One read-only operation the assistant's model may call.
+
+    ``description`` is written for the model: what the tool returns and when to use it. ``label`` is what the user
+    sees while it runs ("Search the web"). ``run(ctx, args)`` takes a validated ``input`` and calls the same use case
+    as the module's route; what it raises as a ``DomainError`` reaches the model as the tool's error, with its public
+    message.
+    """
+
+    name: str
+    label: str
+    description: str
+    input: type[StrictInput]
+    requirement: Permission | Access
+    run: Callable[[TenantContext, Any], BaseModel | str]
+    untrusted: bool = False
+    opens: str | None = None
+
+
+def model_tool_problems(tools: Sequence[ModelTool]) -> list[str]:
+    """What is wrong with a set of tools, one line per problem; empty when they may be offered.
+
+    Whether a ``Permission`` is one a module registers is checked by the composition root, as for a route
+    (``app.bootstrap.registered_permissions``)."""
+    problems: list[str] = []
+    seen: set[str] = set()
+    for tool in tools:
+        where = f"model tool {tool.name!r}"
+        if not _NAME.fullmatch(tool.name):
+            problems.append(f"{where}: a name is lower case, starts with a letter, and has at most 64 characters")
+        if tool.name in seen:
+            problems.append(f"{where}: another tool has the same name")
+        seen.add(tool.name)
+        if not tool.label.strip() or not tool.description.strip():
+            problems.append(f"{where}: needs a label and a description")
+        if not (isinstance(tool.input, type) and issubclass(tool.input, StrictInput)):
+            problems.append(f"{where}: its input must be a StrictInput model")
+        elif tool.opens is not None:
+            field = tool.input.model_fields.get(tool.opens)
+            if field is None or field.annotation is not str:
+                problems.append(f"{where}: opens names {tool.opens!r}, which is not a string argument of its input")
+        if tool.requirement is Access.OPERATOR:
+            problems.append(f"{where}: operator operations are not offered to the assistant")
+        elif not isinstance(tool.requirement, Permission | Access):
+            problems.append(f"{where}: declares {tool.requirement!r}, not a Permission or an Access kind")
+    return problems
+
+
+def validate_model_tools(tools: Sequence[ModelTool]) -> None:
+    """Refuse to start with a tool that ``model_tool_problems`` reports."""
+    if problems := model_tool_problems(tools):
+        raise ValueError("invalid model tools: " + "; ".join(problems))

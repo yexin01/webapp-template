@@ -63,7 +63,21 @@ ROUTES = Layer(
     third_party=frozenset({"anyio", "fastapi", "pydantic", "starlette"}),
     kernel=("app.kernel.http", "app.kernel.request_context"),
 )
-MODULE_LAYERS = {"domain": DOMAIN, "ports": USE_CASES, "service": USE_CASES, "probe": USE_CASES, "routes": ROUTES}
+# pack:assistant:start
+TOOLS = Layer(
+    "tools",
+    third_party=frozenset({"pydantic"}),
+    kernel=("app.kernel.model_tools", "app.kernel.http.schemas"),
+)
+# pack:assistant:end
+MODULE_LAYERS = {
+    "domain": DOMAIN,
+    "ports": USE_CASES,
+    "service": USE_CASES,
+    "probe": USE_CASES,
+    "routes": ROUTES,
+    "tools": TOOLS,  # pack:assistant
+}
 
 
 def layer_of(module: str) -> Layer | None:
@@ -108,6 +122,7 @@ def test_the_real_graph_has_modules_in_every_layer() -> None:
     graph = grimp.build_graph("app", include_external_packages=True)
     layers = {layer_of(m) for m in graph.modules}
     assert {KERNEL, DOMAIN, USE_CASES, ROUTES} <= layers
+    assert TOOLS in layers  # pack:assistant
 
 
 @dataclass(frozen=True)

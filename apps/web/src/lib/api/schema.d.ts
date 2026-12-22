@@ -512,7 +512,7 @@ export interface components {
          * @description What went wrong, stable and machine-readable. A new code may be added within /api/v1: treat a code you do not know by the response's status.
          * @enum {string}
          */
-        ErrorCode: "BUDGET_EXCEEDED" | "CONFLICT" | "DEPENDENCY_UNAVAILABLE" | "ENTITLEMENT_REQUIRED" | "FORBIDDEN" | "HTTP_ERROR" | "IDEMPOTENCY_KEY_IN_USE" | "INTERNAL_ERROR" | "INVALID_REQUEST" | "METHOD_NOT_ALLOWED" | "NOT_CONFIGURED" | "NOT_FOUND" | "PAYLOAD_TOO_LARGE" | "RATE_LIMITED" | "UNAUTHENTICATED" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "WEBHOOK_SIGNATURE_INVALID";
+        ErrorCode: "BUDGET_EXCEEDED" | "CONFLICT" | "CONTEXT_TOO_LONG" | "DEPENDENCY_UNAVAILABLE" | "ENTITLEMENT_REQUIRED" | "FORBIDDEN" | "HTTP_ERROR" | "IDEMPOTENCY_KEY_IN_USE" | "INTERNAL_ERROR" | "INVALID_REQUEST" | "METHOD_NOT_ALLOWED" | "NOT_CONFIGURED" | "NOT_FOUND" | "PAYLOAD_TOO_LARGE" | "RATE_LIMITED" | "UNAUTHENTICATED" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "WEBHOOK_SIGNATURE_INVALID";
         /** FieldError */
         FieldError: {
             /** Loc */

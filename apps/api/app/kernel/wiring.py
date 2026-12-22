@@ -25,6 +25,7 @@ from app.kernel.http.write_limit import limit_writes
 from app.kernel.infrastructure.db import Database, PgTransactions
 from app.kernel.infrastructure.observability import AnalyticsEvents
 from app.kernel.jobs import Job, JobRegistry
+from app.kernel.model_tools import ModelTool  # pack:assistant
 from app.kernel.ports import Analytics, Clock, ErrorReporter, KernelStore
 
 R = TypeVar("R")
@@ -99,6 +100,11 @@ class Contribution:
     # MCP_ENABLED is false, and serves them only while it is true.
     agent_tools: list[AgentTool] = field(default_factory=list)
     # pack:mcp:end
+    # pack:assistant:start
+    # Read-only operations the assistant's model may call for the user it answers. Startup checks them
+    # (``app.kernel.model_tools``).
+    model_tools: list[ModelTool] = field(default_factory=list)
+    # pack:assistant:end
 
 
 class Overrides(Mapping[str, Any]):

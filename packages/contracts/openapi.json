@@ -161,6 +161,7 @@
         "enum": [
           "BUDGET_EXCEEDED",
           "CONFLICT",
+          "CONTEXT_TOO_LONG",
           "DEPENDENCY_UNAVAILABLE",
           "ENTITLEMENT_REQUIRED",
           "FORBIDDEN",

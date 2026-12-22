@@ -21,7 +21,7 @@ export const CORE_NAMES = ["clerk", "postgres", "supabase", "vercel"];
 /** The template's own tooling, which an app does not get: in the manifest, never in a catalogue or a selection. */
 const TEMPLATE = "template";
 
-// The six packs a developer chooses from, then the internal one. Each pack task fills its own entry's `owns`,
+// The packs a developer chooses from, then the internal one. Each pack task fills its own entry's `owns`,
 // `npm`, `python` and `edits`; `identifiers` (no `g` flag: the check tests line by line) are first, rough patterns.
 // JsonEdit: { file, op: "deleteKeys", at: string[], keys: string[] } deletes keys of the object at the JSON path
 // `at`; { file, op: "deleteWhere", at: string[], match: Record<string, string> } deletes the elements of the
@@ -220,6 +220,8 @@ export const PACKS = [
     keys: "LLM_PROVIDER, LLM_API_KEY",
     owns: [
       "apps/api/app/modules/llm/",
+      "apps/api/tests/llm_fakes.py",
+      "apps/api/tests/unit/test_language_model.py",
       "apps/api/tests/unit/test_llm_adapters.py",
       "apps/api/tests/unit/test_llm_service.py",
       "apps/api/tests/unit/test_llm_settings.py",
@@ -231,8 +233,10 @@ export const PACKS = [
     // Every case runs with LLM_MODE set: a deployment must name each mode, and the API refuses one it lacks.
     edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["LLM_MODE"] }],
     // `llm` at the start of a word or after an underscore (`build_llm`, `INCLUDE_LLM`), never inside one
-    // (`fullmatch`, `restoreAllMocks`), and the two providers by name.
-    identifiers: /(?<![a-z0-9])llm|anthropic|openai/i,
+    // (`fullmatch`, `restoreAllMocks`), the providers by name, and what other modules use of it: the services and ports
+    // for a chat, an embedding or a language model, and the error for a text that is too long for one.
+    identifiers:
+      /(?<![a-z0-9])llm|anthropic|openai|gemini|mistral|(?:chat|embedding|language)[ _]?model|\bEmbeddingService\b|Context_?Too_?Long/i,
   }),
   pack({
     name: "mcp",
@@ -266,6 +270,25 @@ export const PACKS = [
       /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_tools\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
   }),
   pack({
+    name: "assistant",
+    aliases: ["ai-agent", "chat"],
+    job: "An AI agent in a chat, with tools",
+    provider: "The llm pack's model",
+    keys: "None of its own (the llm pack's)",
+    // The tools the modules offer to its model: their contract in the kernel, each module's tools.py, and their tests.
+    owns: [
+      "apps/api/app/kernel/model_tools.py",
+      "apps/api/app/modules/*/tools.py",
+      "apps/api/tests/unit/test_model_tools.py",
+      "apps/api/tests/*/test_*_model_tools.py",
+    ],
+    // `assistant` in any name (`ASSISTANT_MAX_STEPS`, `modules/assistant`, `/assistant`) and in prose, and the tools of
+    // its model. Never the role a language model's own turn has, which the llm pack names: `Role.ASSISTANT`,
+    // `Message.assistant(…)`, the quoted word alone, "an assistant message".
+    identifiers:
+      /(?<!\b(?:Role|Message)\.|\bdef (?=assistant\()|\ban (?=assistant message)|["'`](?=assistant["'`]))assistant(?! = "assistant")|model[ _-]?tools?\b/i,
+  }),
+  pack({
     name: TEMPLATE,
     job: "Template tooling",
     provider: "none",
@@ -275,6 +298,7 @@ export const PACKS = [
       "scripts/tests/check-packs.test.mjs",
       "scripts/test-compose.mjs",
       "scripts/tests/compose.test.mjs",
+      "llms.txt",
       "dev-docs/00-brainstorming/",
       "dev-docs/01-plans/",
     ],
@@ -344,7 +368,7 @@ export const SELECTIONS = {
 };
 
 /**
- * Which packs `--with <spec>` keeps and which it removes, in manifest order. `undefined` keeps all six. Names are
+ * Which packs `--with <spec>` keeps and which it removes, in manifest order. `undefined` keeps them all. Names are
  * trimmed and case-insensitive, an alias counts, and `none` and the core names are accepted and ignored.
  * @returns {{ keep: string[], remove: string[] }}
  */

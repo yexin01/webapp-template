@@ -196,6 +196,7 @@ def test_startup_reads_what_every_route_the_app_serves_declares(harness: Harness
     read = declarations(harness.container.contributions())
     by_routes = Counter(read)
     by_routes -= Counter(item for item in read if item[0].startswith("agent tool "))  # pack:mcp
+    by_routes -= Counter(item for item in read if item[0].startswith("model tool "))  # pack:assistant
     assert by_routes == served
     permissions = {requirement for _, requirement in read if isinstance(requirement, Permission)}
     assert len(permissions) >= SURFACE["permissions"] - 1  # 5 in the complete template (tests/api_surface.py)

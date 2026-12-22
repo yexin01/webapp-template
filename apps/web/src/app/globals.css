@@ -123,8 +123,48 @@ a {
   flex-wrap: wrap;
 }
 /* The page being shown (NavLink sets aria-current) is bold, so that it is not marked by color alone. */
-.nav-links a[aria-current="page"] {
+.nav-links a[aria-current="page"],
+.nav-menu > button[aria-current="true"] {
   font-weight: 700;
+}
+/* The menu of the app's tools (ui/tools-menu.tsx): a button that shows a list of links below it. */
+.nav-menu {
+  position: relative;
+}
+.nav-menu > button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.nav-menu > button::after {
+  content: "";
+  display: inline-block;
+  margin-left: 0.4em;
+  border: 0.3em solid transparent;
+  border-top-color: currentColor;
+  transform: translateY(0.15em);
+}
+.nav-menu > ul {
+  position: absolute;
+  z-index: 10;
+  top: calc(100% + 0.5rem);
+  left: 0;
+  min-width: 11rem;
+  margin: 0;
+  padding: 0.5rem 0;
+  list-style: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+}
+.nav-menu > ul a {
+  display: block;
+  padding: 0.4rem 1rem;
 }
 .nav-actions {
   margin-left: auto;
