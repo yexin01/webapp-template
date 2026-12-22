@@ -715,13 +715,53 @@ describe("earlier messages", () => {
     await user.click(await screen.findByRole("button", { name: "Show earlier messages" }));
     await user.click(await screen.findByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Older")).toBeInTheDocument();
-    expect(api.listMessages).toHaveBeenLastCalledWith(null, "c1", "c-older");
+    expect(api.listMessages).toHaveBeenLastCalledWith(null, "c1", "c-older", {
+      signal: expect.any(AbortSignal),
+    });
     const shown = within(thread())
       .getAllByRole("listitem")
       .map((item) => item.textContent);
     expect(shown[0]).toContain("Older");
     expect(shown[1]).toContain("Newer");
     expect(screen.queryByRole("button", { name: "Show earlier messages" })).toBeNull();
+  });
+
+  /** Opens a conversation and asks for its earlier messages, which the test gives when it chooses. */
+  async function askForEarlier(id: string) {
+    api.listConversations.mockResolvedValue(conversations([conversation(id, "Long one")]));
+    const older = later<Schemas["MessagePage"]>();
+    let signal: AbortSignal | undefined;
+    api.listMessages
+      .mockResolvedValueOnce(messages([said("u2", "user", "Newer")], "c-older"))
+      .mockImplementationOnce((_org, _id, _cursor, options: { signal: AbortSignal }) => {
+        signal = options.signal;
+        return older.promise;
+      });
+    const user = userEvent.setup();
+    const view = await renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Show earlier messages" }));
+    return { older, signal: () => signal!, user, view };
+  }
+
+  it("are given up when the page is left", async () => {
+    const { signal, view } = await askForEarlier("c1");
+    expect(signal().aborted).toBe(false);
+    view.unmount();
+    expect(signal().aborted).toBe(true);
+  });
+
+  it("are given up when the conversation turns out to be deleted, and never come back", async () => {
+    const { older, signal, user } = await askForEarlier("gone");
+    const deleted = new ApiError(404, "NOT_FOUND", "Not found.", null);
+    api.listMessages.mockRejectedValue(deleted);
+    const run = await ask("Still here?", user);
+    await run.refuse(deleted);
+    await screen.findByText(/This conversation was deleted/);
+
+    expect(signal().aborted).toBe(true);
+    await act(async () => older.resolve(messages([said("u1", "user", "Older")])));
+    expect(screen.queryByText("Older")).toBeNull();
+    expect(screen.queryByText("Newer")).toBeNull();
   });
 });
 

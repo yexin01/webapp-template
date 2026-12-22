@@ -64,6 +64,9 @@ export function useThread(
   const [pollError, setPollError] = useState<unknown>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [earlierError, setEarlierError] = useState<unknown>(null);
+  // The read of earlier messages under way: given up when the thread is cleared, or left.
+  const earlierRead = useRef<AbortController | null>(null);
+  useEffect(() => () => earlierRead.current?.abort(), []);
 
   // The messages as they are now, for a callback that an earlier render made.
   const now = useRef<Message[]>([]);
@@ -146,6 +149,8 @@ export function useThread(
     /** Asks the API a little later what it kept, which a stop or a lost connection does not say. */
     recheck: () => setRechecks(RECHECKS),
     clear() {
+      earlierRead.current?.abort();
+      setLoadingEarlier(false);
       now.current = [];
       setState(EMPTY);
       setRechecks(0);
@@ -156,10 +161,14 @@ export function useThread(
     earlierError,
     async loadEarlier() {
       if (!state?.earlier || conversationId === null || loadingEarlier) return;
+      const read = new AbortController();
+      earlierRead.current = read;
       setLoadingEarlier(true);
       setEarlierError(null);
       try {
-        const page = await api.listMessages(orgId, conversationId, state.earlier);
+        const page = await api.listMessages(orgId, conversationId, state.earlier, { signal: read.signal });
+        // The answer was on its way when the read was given up.
+        if (read.signal.aborted) return;
         onShown(page.items.map((message) => message.id));
         setState((current) =>
           current
@@ -167,9 +176,9 @@ export function useThread(
             : current,
         );
       } catch (error) {
-        setEarlierError(error);
+        if (!read.signal.aborted) setEarlierError(error);
       } finally {
-        setLoadingEarlier(false);
+        if (!read.signal.aborted) setLoadingEarlier(false);
       }
     },
   };
