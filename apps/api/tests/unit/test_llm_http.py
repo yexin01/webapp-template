@@ -490,7 +490,7 @@ class TestALostAnswer:
 
     @pytest.mark.parametrize("stream", [False, True], ids=["complete", "stream"])
     @pytest.mark.parametrize("dialect", [OPENAI, ANTHROPIC, COMPATIBLE], ids=lambda dialect: dialect.name)
-    @pytest.mark.parametrize("loss", ["nothing comes", "it breaks off", "it stalls"])
+    @pytest.mark.parametrize("loss", ["nothing comes", "it breaks off", "it stalls", "it closes without an answer"])
     def test_it_is_unanswered_and_not_sent_again(self, dialect: Dialect, loss: str, stream: bool) -> None:
         answer = Answer(text="Hello there")
         whole = dialect.reply(answer, stream=stream)
@@ -499,9 +499,12 @@ class TestALostAnswer:
             "nothing comes": held_back(1.0, whole),
             "it breaks off": Reply(chunks=[first], truncated=True) if stream else replace(whole, truncated=True),
             "it stalls": Reply(chunks=[first, 1.0]),
+            "it closes without an answer": Reply(hang_up=True),
         }[loss]
+        # A connection that closes waits for nothing, so it is given time enough to be sent again, were it to be.
+        waits = {} if loss == "it closes without an answer" else {"answer_timeout_seconds": 0.4}
         with provider_stub(reply) as stub:
-            model = dialect.model(stub.url, answer_timeout_seconds=0.4)
+            model = dialect.model(stub.url, **waits)
             with pytest.raises(UnansweredError):
                 list(model.stream(HELLO)) if stream else model.complete(HELLO)
             assert len(stub.requests) == 1
