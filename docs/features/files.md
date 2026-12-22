@@ -6,7 +6,7 @@ Upload files from a page or from your own code, straight to an S3-compatible sto
 
 ## What it does
 
-- A page, `/files`, in the Tools menu: choose or drop files, watch each upload with a progress bar (cancel, retry), see every file with its size and state, read its text, download it, delete it.
+- A page, `/files`, in the Tools menu: choose or drop files, watch each upload with a progress bar (cancel, retry, retry all), see every file with its size and state, read its text, download it, delete it.
 - An upload in three steps (declare, send the bytes to the store, complete) under `POST /api/v1/files`, and the same under `/api/v1/orgs/{org_id}/files` in an organization.
 - Text from PDF, Word, PowerPoint, Excel, HTML, text, CSV and JSON files, in labelled parts (pages, sheets, slides, sections).
 - `FileService` and the events `files.file_ready` and `files.file_deleted` for your own modules.
@@ -29,7 +29,8 @@ A file belongs to a user or to an organization, and the database enforces it (ro
 | `NEXT_PUBLIC_FILES_ORIGIN` | | **Web app**, `sandbox` and `live` only: the origin of the store (`scheme://host[:port]`, of `FILES_S3_ENDPOINT`), so that the page's Content Security Policy lets the browser send to it. `https`, except on this machine. The build fails without it. The mock needs nothing |
 | `FILES_MAX_BYTES` | `20000000` | The largest file, 1,024 to 100,000,000. Reading a file's text holds it in memory |
 | `FILES_MAX_TOTAL_BYTES_PER_OWNER` | `1000000000` | All files of one user or organization together, unfinished uploads included |
-| `FILES_UPLOADS_PER_USER_PER_MINUTE` | `20` | 1 to 1,000. A user also has at most 50 uploads under way (declared, not completed) at once |
+| `FILES_UPLOADS_PER_USER_PER_MINUTE` | `20` | Uploads a user declares a minute, 1 to 1,000 |
+| `FILES_UPLOADS_PER_USER_PER_DAY` | `500` | Uploads a user declares a day, 1 to 100,000. One counts even when it is refused later (no space, say) or deleted |
 | `FILES_URL_TTL_SECONDS` | `600` | How long an upload or download address works, 60 to 3,600 |
 | `FILES_MAX_CONCURRENT_STORE_CALLS` | `8` | Completions waiting for the store at once per API instance, 1 to 64 |
 | `FILES_EXTRACT_SECONDS` | `60` | For reading one file's text, 1 to 240 |
@@ -37,7 +38,7 @@ A file belongs to a user or to an organization, and the database enforces it (ro
 
 `mock` needs no account at a provider: run `pnpm dev`, open `/files` and upload. The mock's signed addresses point at the API's own origin (through the web app's `/api/v1/…` rewrite), so no store origin is needed.
 
-**In an app as shipped, run the job `drain-outbox` every minute** (or every few minutes) if your plan allows it. The text is read after the upload's response, in the same request's after-work; a step that fails waits for the job, and as shipped it runs once a day, so a file can stay "Reading its text" for a day ([Scheduled jobs](../operations.md#scheduled-jobs)). On a laptop: `cd apps/api && uv run python -m app.cli job drain-outbox`.
+**In an app as shipped, run the job `drain-outbox` every minute** (or every few minutes) if your plan allows it. The text is read after the upload's response; a reading that could not be done then (a step failed, or no place was free) waits for the job, and as shipped it runs once a day, so a file can stay "Reading its text" for a day ([Scheduled jobs](../operations.md#scheduled-jobs)). On a laptop: `cd apps/api && uv run python -m app.cli job drain-outbox`.
 
 ### Set up a store
 
@@ -145,9 +146,9 @@ The answer is the file (`200`), now `processing`. Read it again until it is `rea
 | `400` | `INVALID_REQUEST` | The name, type or size breaks a rule: the message says which |
 | `401`, `403` | | Not signed in; the role does not allow it |
 | `404` | `NOT_FOUND` | No such file for this user or organization |
-| `409` | `CONFLICT` | No space left; too many uploads under way; the bytes have not arrived, the address expired, or what arrived is not what was declared; the upload is not complete (download) |
+| `409` | `CONFLICT` | No space left; 50 uploads under way; the bytes have not arrived, the address expired, or what arrived is not what was declared; the upload is not complete (download) |
 | `422` | `VALIDATION_FAILED` | A field outside its bounds |
-| `429` | `RATE_LIMITED` | Uploads or completions a minute, or no free place; `Retry-After` |
+| `429` | `RATE_LIMITED` | Uploads a minute or a day, completions a minute, or no free place; `Retry-After` |
 | `503` | `NOT_CONFIGURED` | `FILES_MODE=disabled`, or the store refused the key or the request |
 | `503` | `DEPENDENCY_UNAVAILABLE` | The store did not answer: send the completion again |
 
@@ -178,28 +179,39 @@ A file's name and its text were written by people: show them as text, and follow
 
 ## Take it elsewhere
 
-In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show files --summary` lists every file and every line of the shared ones. In any other codebase, copy these, with their tests (`apps/api/tests/*/test_files_*.py`, `tests/files_documents.py`, `tests/files_s3_stub.py`, and the web tests beside each file):
+In an app made from this template, the pack's files and lines come together: see [the features index](README.md). `pnpm --silent pack:show files --summary` lists every file and every line of the shared ones.
 
-| Files | Needs | In its place |
+In any other codebase, copy these whole, then add the lines listed under the table: the folder `apps/api/app/modules/files/`, the migration `supabase/migrations/20261222000200_files.sql`, the folder `apps/web/src/features/files/` and `apps/web/src/app/files/page.tsx`. With their tests: `apps/api/tests/integration/test_files_*.py`, `apps/api/tests/unit/test_files_*.py`, `apps/api/tests/files_documents.py` and `apps/api/tests/files_s3_stub.py` (the web app's tests are in the feature's folder).
+
+| Part | Needs | In its place |
 |---|---|---|
-| `apps/api/app/modules/files/adapters/s3.py`, `adapters/sigv4.py` | `httpx`; a clock with `now()`; three error classes of `app/kernel/errors.py` | Your own errors. Signature Version 4 uses the standard library |
+| `adapters/s3.py`, `adapters/sigv4.py` | `httpx`; a clock with `now()`; three error classes of `app/kernel/errors.py` | Your own errors. Signature Version 4 uses the standard library |
+| `adapters/local.py`, `adapters/disabled.py` (the stores of `mock`, the default, and of `disabled`) | A folder, the API's public address, the clock. `module.py` imports both | Leave them only if you take their two branches out of `module.py` |
 | `adapters/extraction/`, `adapters/child.py`, `adapters/extractor.py` | `pypdf`; `visible` from `app/kernel/text.py` | The child process is `python -m app.modules.files.adapters.child`: change the module path |
-| `domain.py`, `service.py`, `ports.py` | `authorize()`, a `TenantContext`, a rate limiter, a transaction with the repository, the outbox | Your authorization and a queue that retries |
-| `adapters/repository.py` and the migration `supabase/migrations/*_files.sql` | PostgreSQL, row-level security, the roles the migration names | Your own tables, with the same rule: the owner filters every query |
+| `domain.py`, `service.py`, `ports.py`, `api.py` (what another module imports) | `authorize()`, a `TenantContext`, a rate limiter, a transaction with the repository, the outbox | Your authorization and a queue that retries |
+| `adapters/repository.py` and the migration | PostgreSQL, row-level security, the roles the migration names | Your own tables, with the same rule: the owner filters every query |
 | `routes.py`, `module.py`, `probe.py`, `settings.py` | FastAPI and the kernel's wiring, configuration and diagnostics types | Your router, your configuration and your check |
-| `tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it if no model calls tools | <!-- pack:assistant -->
-| `apps/web/src/features/files/` and `apps/web/src/app/files/page.tsx` | React; `useApi`, the list and state helpers, `TenantScope`; `upload.ts` uses `XMLHttpRequest` alone, for progress | Your own list and calls; `upload-queue.ts` needs only the five calls of its port |
-| The `Files` line in `ui/tools-menu.tsx`, `filesOrigin` in `lib/csp.ts`, `lib/env.server.ts` and `next.config.ts` | The tools menu, the Content Security Policy | A link to the page, and the store's origin in `connect-src` |
+| `tools.py` | The model tools of `app/kernel/model_tools.py`, which the assistant pack brings | Delete it, and the two lines of `module.py` marked `pack:assistant`, if no model calls tools | <!-- pack:assistant -->
+| The web feature and its page | React; `useApi`, the paged list, the list panel and state helpers, `TenantScope`; `upload.ts` uses `XMLHttpRequest` alone, for progress | Your own list and calls; `upload-queue.ts` needs only the calls of its port |
+
+The lines, in files you have already (`pnpm --silent pack:show files <path>` prints them):
+
+- `apps/web/src/lib/api/client.ts`: the seven calls `listFiles`, `createFile`, `getFile`, `completeFile`, `downloadFile`, `fileText` and `deleteFile`. The page does not type-check without them; their types come from the API's document (`pnpm contracts`).
+- `.env.example`: the `FILES_*` lines and `NEXT_PUBLIC_FILES_ORIGIN`.
+- `vercel.json`: the daily cron `/api/v1/jobs/sweep-files`, or your own scheduler for the job `sweep-files`. Without it, abandoned uploads and objects that could not be deleted at once stay in the store.
+- `apps/api/pyproject.toml`: `pypdf`.
+- API: `app/kernel/diagnostics.py` (the check's key, `IntegrationKey.FILES`); `app/kernel/wiring.py`, `app/kernel/http/app.py` and `app/kernel/http/middleware.py` (`upload_limits`: the mock store's route takes a body of up to `FILES_MAX_BYTES`); `app/settings.py`, `app/bootstrap.py` and `app/doctor.py` (the settings, the module's registration and `pnpm check:setup`). For the tests, the lines of `apps/api/tests/conftest.py`.
+- Web: the `Files` line of `ui/tools-menu.tsx`; `filesOrigin` in `lib/csp.ts`, `lib/env.server.ts` and `next.config.ts`, so that the browser may send to your store.
 
 ## How it works
 
-1. `POST /files` checks the name, the declared type and size, the user's rate and the owner's quota (and the number of uploads under way), stores a `pending` row and signs an address for a **staging** key, fixed to that size and type.
+1. `POST /files` checks the name, the declared type and size, the user's rate (a minute and a day), the number of uploads under way and the owner's quota, stores a `pending` row and signs an address for a **staging** key, fixed to that size and type.
 2. The browser sends the bytes to the store. They never pass through the API: the platform limits a request body to 4.5 MB.
 3. `POST /files/{id}/complete` compares what arrived with what was declared and copies exactly that object, conditional on its ETag, to a new final key that no signed address can write, as `application/octet-stream` with `Content-Disposition: attachment` (the declared type stays in the row). An address still valid cannot change the file, and two completions make one file.
 4. The completion records `files.uploaded`; its handler reads the file in a child process (no settings or secrets in its environment, killed after `FILES_EXTRACT_SECONDS`, memory-limited where the system can) and stores the text in parts. The type comes from the bytes. Where no child can be started the file is retried and ends as `processing_failed`: it stays stored and can be downloaded.
 5. Deleting a row, by a cascade too, queues the object's deletion in the same transaction. A handler deletes it at once; reading an upload clears a few deletions that are due; and the daily job `sweep-files` deletes what is left, batch after batch, with the uploads nobody completed.
 
-The page: a queue (`upload-queue.ts`, no React) declares, sends and completes each file, three at once at most, and knows what a failure leaves behind: a lost connection keeps the row and its address for a retry, an expired address is replaced, a lost completion answer only completes again. The list polls the files still being read, not while the tab is hidden.
+The page: a queue (`upload-queue.ts`, no React) declares, sends and completes each file, three at once at most, and knows what a failure leaves behind: a lost connection keeps the row and its address for a retry, an expired address is replaced, a lost completion answer only completes again, and an upload removed after a failed completion has its row listed, because the server may have the file. The list polls the files still being read, not while the tab is hidden.
 
 The longer version: [architecture](../architecture.md#files-upload-text-and-deletion).
 
@@ -211,6 +223,8 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 |---|---|---|
 | Too large a file | Refused at declaration, before a byte is sent | panel: "refuses a file that is too large before anything of it is sent"; `unit/test_files_domain.py`: `test_an_empty_or_too_large_file_is_refused` |
 | The quota, or the 50 uploads under way | The page shows the API's message for that file, and goes on with the rest | panel: "says for each file what the API refused it for"; `integration/test_files_api.py`: `test_an_owner_over_the_quota_is_refused`, `test_a_user_has_at_most_fifty_uploads_under_way` |
+| Uploads declared and never sent | They count toward the 50 only while their address takes bytes, so an expired one makes room | `integration/test_files_api.py`: `test_an_upload_whose_address_expired_is_no_longer_under_way` |
+| Files declared and deleted over and over | At most 500 declarations a user a day, so the bytes their addresses take are bounded | `integration/test_files_api.py`: `test_a_user_declares_at_most_the_days_number_of_uploads` |
 | A key on AWS without `s3:ListBucket` | The check of the store says which permission is missing, and a missing object is never taken for gone | `unit/test_files_probe.py`: `test_a_key_without_list_bucket_is_told_so`; `integration/test_files_api.py`: `test_a_key_without_list_bucket_is_named_and_nothing_is_taken_for_gone` |
 | Two declarations at once taking the last of the quota | Only one gets it | `integration/test_files_api.py`: `test_two_declarations_at_once_cannot_both_take_the_last_of_it` |
 | The same file twice | Not added while it is uploading; added again once it failed or is done | queue: "does not add the same file twice, and adds it again once it has failed or is done"; panel: "does not take the same file twice" |
@@ -222,7 +236,13 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | An upload that stops moving | Given up after 60 s without progress | upload: "gives up an upload that stops moving, and keeps one that does not" |
 | A cancelled upload | Aborted, and its row deleted | panel: "cancels an upload, deletes its row, and leaves focus on the page's controls" |
 | Leaving the page during an upload | Asked first, for a reload, a close or a link inside the app; after the page is gone, no more requests | panel: "asks before a reload or a close, and only while something is being uploaded", "asks before a link to another page of the app, and stays when told to", "stops the uploads once the page is gone, and asks the API for nothing more" |
-| A screen reader | Progress is announced at most every 5 seconds | panel: "tells a screen reader how far the uploads are, every few seconds at most" |
+| A screen reader | Progress is announced at most every 5 seconds, an old percentage is not said again, and a failure is read with the name of its file | panel: "tells a screen reader how far the uploads are, every few seconds at most", "does not repeat an old percentage when a failed upload is tried again", "says for each file what the API refused it for" |
+| A declaration refused for what the file is (name, type, size) | No Retry: it would be refused again | panel: "offers no retry for a file the API will never take"; queue: "offers no retry for a declaration refused for what the file is" |
+| Several uploads that failed (the minute's limit, a lost network) | Retry all, three at once at most; nothing is retried by itself | panel: "offers to retry everything once two or more uploads can be tried again"; queue: "retries everything that can be tried again, three at once at most, and no more" |
+| Removed after a completion that failed | The server may have the file, so its row is listed, where it can be deleted | panel: "lists the file that a removed upload may have left behind, and says so", "lists it as it was declared when it cannot be looked up, so that it can be deleted", "lists nothing when there is no such file" |
+| The store is slow or busy (408, 429) | Said as it is; the address is kept for Retry | upload: "does not say the address expired after a %i, which keeps it" |
+| A switch of organization or user during uploads | They are aborted, nothing more is asked, and no name of the previous one stays | panel: "stops the uploads and shows no name of theirs after a switch of %s" |
+| Two files of one name | Buttons are described by the size; the question before a deletion gives size and date | panel: "tells two files of one name apart, by their size on the buttons and in the question" |
 | A file name that is markup | Shown as text | panel: "names a file as text, never as markup" |
 | A name that is a path, or has control or reordering characters | Refused | `unit/test_files_domain.py`: `test_a_name_that_could_mislead_or_escape_is_refused` |
 | An upload address still valid after completion | Cannot change the file | `integration/test_files_api.py`: `test_an_upload_address_that_is_still_valid_cannot_change_a_completed_file` |
@@ -245,7 +265,7 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 
 ## Limits and cost
 
-The defaults bound one file to 20 MB, one owner to 1 GB and 50 uploads under way per user. The store charges for storage, requests and downloads: watch it and set the provider's alerts. Reading text costs CPU and memory on the API's instances, one child process for each file.
+The defaults bound one file to 20 MB, one owner to 1 GB, and one user to 50 uploads under way and 500 declarations a day. An address takes its bytes even when its file was deleted before they arrived, and those count in no quota until `sweep-files` removes them: at most 500 times `FILES_MAX_BYTES` for each person and day. The store charges for storage, requests and downloads: watch it and set the provider's alerts. Reading text costs CPU and memory on the API's instances, one child process for each file.
 
 ## What it does not do
 

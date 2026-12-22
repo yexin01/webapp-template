@@ -26,6 +26,20 @@ In the gstack browser, against the API and the web app on loopback ports with `F
 - "Delete": the confirmation was accepted, the row went and the page said so.
 - The cards of the page touched each other. Fixed in `b58d16e`, and looked at again.
 
+## Fix round 1
+
+After the review of `47cd2ab..5671947`, on the tree with `toolkit` merged up to `de5359c` (the files API with its last commit, scrape, web search and the assistant). `local`; the S3 adapter `mocked`; no store and no provider was called. The page was not looked at again in a browser.
+
+| Command | Result |
+|---|---|
+| `pytest -n 2 --require-db` on the seven API test files whose lines the merge resolved, and `node --test` on the three pack and record scripts, on the merged tree (`4d84c9e`) | 168 passed; 167 passed |
+| `vitest run src/a11y-states.test.tsx src/features/files src/ui src/features/notifications src/features/projects`, at `fbfab1a` | 436 passed |
+| `pnpm check:packs`, `pnpm check:links`, `tsc --noEmit`, `eslint` and `prettier --check` on the changed web files | All pass |
+
+The lane's checks (`lane-check files`) run on the commit that adds this section, so their output is not in it.
+
+**The guide's copy list, proved.** In a throwaway clone at `fbfab1a` the pack was removed with the template's own removal. A folder that began empty received exactly the files the guide names (54, the same as the pack's own files without the guide), was laid over the clone, and the shared files the guide names got their lines back. `app.modules.files.module`, `api` and `adapters.child` import, the app writes its API document with the ten file paths, and `tsc --noEmit` passes in the web app. With the files and without those lines, `tsc` fails, on the calls of `lib/api/client.ts`. With the assistant pack removed too, and `tools.py` and the two marked lines of `module.py` left out, the module imports and the document is written. The tests were not run in the clones.
+
 ## Not run
 
 - A real S3-compatible store (AWS S3, Cloudflare R2, Supabase Storage, MinIO): their CORS rules, their checks of a signed upload, and whether a download stays an attachment there. **NOT VERIFIED.**

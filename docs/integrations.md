@@ -506,7 +506,7 @@ Uploads and downloads of a user's files. API: `apps/api/app/modules/files` (the 
 | `NEXT_PUBLIC_FILES_ORIGIN` | web | With `sandbox` and `live`: the store's origin, for `connect-src`. Baked at build time |
 | `FILES_MAX_BYTES` and the other limits | api | In [`.env.example`](../.env.example) |
 
-The store receives every file and its name in no address (object keys are identifiers); who can reach the bucket can read them. The adapter's facts come from S3's own specification and examples, and no store has been called: [limitations](limitations.md) lists what was not observed.
+The store receives every file, and who can reach the bucket can read them. No object key holds a file's name (keys are made of IDs), but a download address carries it in its query (`response-content-disposition`), so the store receives the name with each download and its access logs may keep it. The adapter's facts come from S3's own specification and examples, and no store has been called: [limitations](limitations.md) lists what was not observed.
 
 | What you see | Why | What to do |
 |---|---|---|
@@ -515,7 +515,7 @@ The store receives every file and its name in no address (object keys are identi
 | "The file store refused the request" (`not_configured`) | A wrong key, region or bucket, or a key without the permissions | Check `files_store_request_failed` in the logs (`http_status`, `error_code`) |
 | The check says to give the key `s3:ListBucket` (`missing_object_refused`) | On AWS, a missing object answers `403` without it | Add it for the bucket |
 | The check says a download was answered without `Content-Disposition: attachment` (`download_not_attachment`) | The store neither follows the signed address nor keeps the object's disposition: a browser could show a file | Use another store |
-| A file stays "Reading its text" | A step failed and waits for the job | Run `drain-outbox` every minute ([operations.md](operations.md#scheduled-jobs)) |
+| A file stays "Reading its text" | A step failed, or no place was free, and it waits for the job | Run `drain-outbox` every minute ([operations.md](operations.md#scheduled-jobs)) |
 
 <!-- pack:files:end -->
 ## Callback URL summary
