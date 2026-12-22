@@ -111,7 +111,7 @@ A worked example, with all its code: a user gives the address of a page and a na
 - A run reads at most 25 pages (`PAGES_PER_RUN`), those tried longest ago first. With the job once a day, watching more than 25 pages in the whole app means each is read less than daily: raise the number, or run the job more often. The job's summary counts what a run left unread (`left`).
 - The first reading tells nobody: there is nothing to differ from.
 - A page that cannot be read, or that shows almost nothing without its scripts, keeps what was read last. After three failures in a row its watcher is told, once.
-- A reading that failed on the way is not one of them: the provider is down or has no room, or the site cannot be connected to, which the job cannot tell apart. The watch waits its turn behind the others, so **a site whose server is gone for good is not reported**, only one that answers with an error, has a bad certificate or does not answer in time.
+- A reading that failed on the way is not one of them: the provider is down or has no room, or the site cannot be connected to, which the job cannot tell apart. The watch waits its turn behind the others. The price: **a site whose server is gone for good is never reported.**
 - Each reading counts against the watcher's own page limit of a minute, and the day's limit of everyone. A page refused for a limit is not lost: it keeps its place and a later run takes it first, and the watcher's other pages wait with it.
 - Two runs at once are safe: one change is told once.
 - When an account is deleted, its own watches go. Those it made for an organization stay, unread, until an administrator deletes them.
