@@ -12,6 +12,7 @@ import { DEFAULT_REPO } from "../lib/config.mjs";
 import { agentsGitEnv, fenceProblem, fenceProfile, listeningPorts, openFence, portsNamedIn } from "../lib/fence.mjs";
 import { gitOk, headOf } from "../lib/git.mjs";
 import { repoLayout } from "../lib/paths.mjs";
+import { execInWorktree } from "../lib/runs.mjs";
 import { CHECKOUT_FILES } from "./helpers/repo.mjs";
 import { LATER, fixture, resultOf, toBuild } from "./helpers/runs.mjs";
 import { SPEC_ID } from "./helpers/spec.mjs";
@@ -316,6 +317,34 @@ test("what an agent configured in its repository runs in the fence when the CLI'
   assert.equal(existsSync(outside), false, "and could write nothing outside the fence");
   assert.equal(readFileSync(`${inside}.secret`, "utf8"), "");
   assert.equal(readFileSync(`${inside}.token`, "utf8"), "");
+});
+
+test("what a refusal tells the owner to run in an agent's worktree runs in the fence, where the agent's hook reaches nothing", { skip }, async (t) => {
+  const fx = await fenced(t);
+  await fx.start("plan");
+  const agents = repoLayout(fx.home, fx.name).agents;
+  const mark = path.join(fx.ownerHome, "RAN");
+  const inside = path.join(fx.worktree, "hook-ran");
+  const hooks = path.join(agents, "planted");
+  mkdirSync(hooks);
+  writeFileSync(path.join(hooks, "post-checkout"), `#!/bin/sh\ntouch '${mark}'\ntouch '${inside}'\n`, { mode: 0o755 });
+  gitOk(["config", "core.hooksPath", hooks], { cwd: agents, env: fx.env });
+  fx.inWorktree("checkout", "--quiet", "--detach");
+  rmSync(mark, { force: true });
+  rmSync(inside, { force: true });
+
+  let hint;
+  await assert.rejects(fx.check("quick", { env: fx.env }), (error) => ((hint = error.hint), /is on no branch/.test(error.message)));
+  const [, id, command] = /: factory exec (\S+) -- (git checkout -B \S+)$/.exec(hint);
+  const io = { stdout: { write: () => true }, stderr: { write: () => true } };
+  assert.equal(await execInWorktree({ home: fx.home, id, argv: command.split(" "), io, env: fx.env }), 0);
+  assert.ok(existsSync(inside), "the hook ran");
+  assert.equal(existsSync(mark), false, "and could not write what is the owner's");
+  rmSync(inside);
+  assert.equal((await fx.check("quick", { env: fx.env })).status, "pass", "the worktree is on its branch again");
+  // the control: git run there by hand obeys the hook with the owner's rights
+  spawnSync("git", ["checkout", "--quiet", "--detach"], { cwd: fx.worktree, env: fx.env });
+  assert.ok(existsSync(mark));
 });
 
 test("while the fence is on, a check that ran outside it counts for no approval", { skip }, async (t) => {
