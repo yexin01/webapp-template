@@ -13,6 +13,7 @@ from uuid import UUID
 
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import ConflictError, RateLimitedError
+from app.kernel.text import one_line, visible
 
 ASSISTANT_USE = Permission("assistant:use", personal=True, org_roles=ALL_ROLES)
 
@@ -206,21 +207,22 @@ class RunInProgressError(ConflictError):
     default_message = "An answer is still being written in this conversation. Wait for it to finish."
 
 
-def clean(text: str) -> str:
-    """``text`` as it can be stored and sent: a NUL character, which PostgreSQL refuses, is dropped, and a lone
-    surrogate, which no encoding holds, is replaced. A model or a tool may return either."""
-    return text.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
-
-
-def clean_value(value: Any) -> Any:
-    """``clean`` on every string of a JSON value, the keys of objects included."""
+def visible_value(value: Any) -> Any:
+    """``visible`` on every string of a JSON value, the keys of objects included: what a person reads of a call's
+    arguments is what the tool got, with nothing hidden in it."""
     if isinstance(value, str):
-        return clean(value)
+        return visible(value)
     if isinstance(value, Mapping):
-        return {clean(str(key)): clean_value(item) for key, item in value.items()}
+        return {visible(str(key)): visible_value(item) for key, item in value.items()}
     if isinstance(value, list | tuple):
-        return [clean_value(item) for item in value]
+        return [visible_value(item) for item in value]
     return value
+
+
+def visible_after(before: str, piece: str) -> str:
+    """``visible`` for a piece of a stream that follows the character ``before``, so that what is cut between two
+    pieces (a line end, an emoji and its selector) reads as it would whole."""
+    return visible(before + piece)[len(visible(before)) :]
 
 
 def short_arguments(arguments: Mapping[str, Any]) -> str:
@@ -231,5 +233,5 @@ def short_arguments(arguments: Mapping[str, Any]) -> str:
 
 def title_from(text: str) -> str:
     """A conversation's title: the first line of its first message."""
-    line = next((line.strip() for line in text.splitlines() if line.strip()), "")
-    return line if len(line) <= MAX_TITLE_CHARS else line[: MAX_TITLE_CHARS - 1].rstrip() + "…"
+    first = next((line for line in visible(text).split("\n") if line.strip()), "")
+    return one_line(first, MAX_TITLE_CHARS)

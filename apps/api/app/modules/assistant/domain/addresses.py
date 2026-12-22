@@ -8,8 +8,9 @@ teaches an address only when the model could not have put it there.
 
 What the model wrote is the text of every argument of every call of the conversation, save the argument that names the
 address a tool opens (the tool gets the shown spelling instead) and an argument that is letter for letter an address
-already shown. Both sides are compared percent-decoded to the end, with "+" as a space, in one Unicode form, letters
-folded, punycode read, and without tabs and line breaks. A result's address is not learned when:
+already shown. Both sides are compared percent-decoded to the end, with "+" as a space, in one Unicode form, without the
+characters that show nothing (``app.kernel.text``), letters folded, punycode read, and without tabs and line breaks. A
+result's address is not learned when:
 
 * it holds a user name or a password, an empty path segment ("//") or parameter ("&&"), or more parameters than any
   honest address;
@@ -38,6 +39,8 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from app.kernel.text import visible
+
 # Longer than any address a browser accepts, so what is longer is not one.
 MAX_ADDRESS_CHARS = 2048
 # Each learned address is looked for in all the model wrote; past this much, results teach nothing more.
@@ -58,8 +61,8 @@ _DOMAIN = re.compile(
     re.IGNORECASE,
 )
 _PUNYCODE = re.compile(r"xn--[a-z0-9-]+")
-# What an address parser drops from inside an address.
-_BREAKS = re.compile(r"[\t\n\v\f\r]")
+# What an address parser drops from inside an address; every kind of line end is a newline once ``visible`` has run.
+_BREAKS = re.compile(r"[\t\n]")
 _HEX = frozenset(b"0123456789abcdefABCDEF")
 _TRAILING = ".,;:!?'*"
 _PAIRS = {")": "(", "]": "["}
@@ -158,7 +161,9 @@ def _decoded(text: str) -> str:
 
 def _canonical(text: str) -> str:
     """``text`` as the comparison reads it."""
-    folded = unicodedata.normalize("NFKC", _decoded(text)).casefold().replace("\u3002", ".")  # a dot, to a host name
+    # After NFKC, which makes the compatibility forms of some such characters into the characters themselves.
+    shown = visible(unicodedata.normalize("NFKC", _decoded(text)))
+    folded = shown.casefold().replace("\u3002", ".")  # a dot, to a host name
     return _PUNYCODE.sub(_read_punycode, _BREAKS.sub("", folded))
 
 
@@ -213,7 +218,7 @@ class Addresses:
 
     def match(self, requested: str) -> str | None:
         """The spelling, as shown, of the address ``requested`` names; None when nobody showed it."""
-        requested = requested.strip()
+        requested = visible(requested).strip()
         candidates = [requested] if "://" in requested else [f"https://{requested}", f"http://{requested}"]
         forms = [form for form in map(normalized, candidates) if form is not None]
         for form in forms:

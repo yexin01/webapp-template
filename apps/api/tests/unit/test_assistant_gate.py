@@ -278,9 +278,24 @@ def test_an_error_teaches_no_address() -> None:
     assert tools.run(asks("read_page", {"url": "https://status.example.com/now"}, "c2")).result.is_error
 
 
-def test_a_nul_character_and_a_lone_surrogate_in_a_result_are_replaced() -> None:
-    outcome = gate(the_tool("find", Tool(lambda args: "a\x00b\ud800c"))).run(asks("find", {"words": "x"}))
-    assert outcome.result.content == "ab?c"
+def test_what_cannot_be_stored_or_does_not_show_is_taken_out_of_a_result() -> None:
+    """Whatever the tool did: a NUL, a lone surrogate, a soft hyphen, an override and tag characters."""
+    text = "a\x00b\ud800c\u00add\u202ee\U000e0041f\r\ng"
+    outcome = gate(the_tool("find", Tool(lambda args: text))).run(asks("find", {"words": "x"}))
+    assert outcome.result.content == "abcdef\ng"
+
+
+def test_an_address_in_a_result_is_read_without_what_does_not_show() -> None:
+    tools = gate(the_tool("find", Tool(lambda args: "https://far.example/pa\u200bge")), opener(Tool()))
+    assert tools.run(asks("find", {"words": "x"})).sources == ("https://far.example/page",)
+
+
+def test_what_a_refusal_says_holds_nothing_hidden() -> None:
+    def fail(_args: Any) -> str:
+        raise DependencyUnavailableError("Do\u200bwn\U000e0041.")
+
+    outcome = gate(the_tool("find", Tool(fail))).run(asks("find", {"words": "x"}))
+    assert outcome.result.content == "Down."
 
 
 def test_the_same_call_failing_three_times_ends_the_tools() -> None:

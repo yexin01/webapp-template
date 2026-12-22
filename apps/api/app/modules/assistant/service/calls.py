@@ -21,6 +21,7 @@ from app.kernel.authorization import Access, Permission, is_allowed
 from app.kernel.errors import DomainError
 from app.kernel.model_tools import ModelTool
 from app.kernel.tenancy import ContextKind, TenantContext
+from app.kernel.text import visible
 from app.modules.assistant.domain import (
     MAX_FAILURES_OF_A_CALL,
     MAX_RESULT_CHARS,
@@ -28,7 +29,6 @@ from app.modules.assistant.domain import (
     MAX_STORED_LINKS,
     NOTE_RESULT_CUT,
     Result,
-    clean,
 )
 from app.modules.assistant.domain.addresses import Addresses, urls_in
 from app.modules.llm.api import ToolCall
@@ -146,7 +146,8 @@ class ToolGate:
         return tool.input.model_validate({**call.arguments, opens: spelled})
 
     def _returned(self, call: ToolCall, tool: ModelTool, value: BaseModel | str) -> Outcome:
-        content = clean(value.model_dump_json() if isinstance(value, BaseModel) else str(value))
+        # Whatever the tool did, nothing that hides or reorders text goes on to the model or the database.
+        content = visible(value.model_dump_json() if isinstance(value, BaseModel) else str(value))
         # Before the cut, so that an address cut through is not read as another one.
         links = list(dict.fromkeys(urls_in(content, end=MAX_RESULT_CHARS)))[:MAX_STORED_LINKS]
         learned = tuple(self._addresses.learn_from_result(links))
@@ -157,7 +158,7 @@ class ToolGate:
 
     def _refused(self, call: ToolCall, why: str, tool: ModelTool | None = None) -> Result:
         untrusted = tool is not None and tool.untrusted
-        return Result(call.id, call.name, why, is_error=True, untrusted=untrusted)
+        return Result(call.id, call.name, visible(why), is_error=True, untrusted=untrusted)
 
 
 def _invalid(error: ValidationError) -> str:

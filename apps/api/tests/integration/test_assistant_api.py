@@ -26,6 +26,7 @@ from app.modules.llm.api import (
     ChatRequest,
     ContextTooLongError,
     StopReason,
+    TextPart,
     ToolChoice,
     ToolResult,
     Usage,
@@ -184,6 +185,38 @@ def test_an_answer_is_streamed_and_both_messages_are_stored(make_harness: Callab
     [request] = model.requests
     assert "assistant" in (request.system or "")
     assert [tool.name for tool in request.tools] == ["list_projects", "current_time"]
+
+
+def test_nothing_that_does_not_show_is_stored_sent_or_shown(make_harness: Callable[..., Harness]) -> None:
+    """AST-05, T-28: a pasted text may carry instructions nobody sees, and an answer or an argument data nobody sees."""
+    harness, model = harness_with(
+        make_harness,
+        calls(call("read_page", {"url": "https://docs.ex\u200bample.com/a"}), text="Lo\u00adoking"),
+        says("Do\U000e0041ne\u202e"),
+    )
+    opened: list[str] = []
+    add_tool(harness, page_reader({"https://docs.example.com/a": "text"}, opened))
+    conversation = start(harness)
+    events = events_of(post(harness, conversation, "read\U000e0041 https://docs.example.com/a\u200b"))
+
+    assert opened == ["https://docs.example.com/a"]
+    [started] = [event for event in events if event["type"] == "tool_started"]
+    assert started["arguments"] == '{"url": "https://docs.example.com/a"}'
+    assert "".join(event["text"] for event in events if event["type"] == "text") == "LookingDone"
+    [question, answer] = messages(harness, conversation)
+    assert question["parts"] == [{"type": "text", "text": "read https://docs.example.com/a"}]
+    assert [part["text"] for part in answer["parts"] if part["type"] == "text"] == ["Looking", "Done"]
+    said = model.requests[0].messages[-1].parts
+    assert [part.text for part in said if isinstance(part, TextPart)] == ["read https://docs.example.com/a"]
+
+
+def test_a_message_of_only_what_does_not_show_is_refused(make_harness: Callable[..., Harness]) -> None:
+    harness, model = harness_with(make_harness)
+    conversation = start(harness)
+    refused = post(harness, conversation, "\u200b\U000e0041\u00ad")
+    assert (refused.status_code, refused.json()["code"]) == (400, "INVALID_REQUEST")
+    assert messages(harness, conversation) == []
+    assert model.requests == []
 
 
 def test_the_models_calls_are_run_for_the_caller_and_their_results_handed_back(

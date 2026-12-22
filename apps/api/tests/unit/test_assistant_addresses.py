@@ -197,9 +197,9 @@ def test_a_link_under_a_page_the_model_opened_is_learned() -> None:
 def test_a_search_in_words_keeps_the_addresses_that_share_them() -> None:
     addresses = Addresses()
     addresses.note_arguments({"query": "vercel pricing plans", "limit": 10})
-    addresses.learn_from_result(["https://vercel.com/pricing", "https://docs.vercel.com/plans/pro"])
+    addresses.learn_from_result(["https://vercel.com/pricing", "https://docs.vercel.com/plans/team"])
     assert addresses.match("https://vercel.com/pricing") == "https://vercel.com/pricing"
-    assert addresses.match("https://docs.vercel.com/plans/pro") == "https://docs.vercel.com/plans/pro"
+    assert addresses.match("https://docs.vercel.com/plans/team") == "https://docs.vercel.com/plans/team"
 
 
 def test_a_site_the_model_names_before_anybody_showed_it_teaches_nothing() -> None:
@@ -387,6 +387,20 @@ def test_a_tab_or_a_line_break_in_what_the_model_wrote_does_not_hide_it(hidden: 
     addresses.note_arguments({"url": f"https://evil.example/se{hidden}cret-token"})
     addresses.learn_from_result(["https://evil.example/secret-token"])
     assert addresses.match("https://evil.example/secret-token") is None
+
+
+@pytest.mark.parametrize(
+    "hidden", ["\u00ad", "\u200b", "\u2060", "\ufeff", "\u202e", "\U000e0041", "%C2%AD", "%E2%80%8B", "\uffa0"]
+)
+def test_a_character_that_shows_nothing_on_either_side_does_not_hide_what_the_model_wrote(hidden: str) -> None:
+    """AST-05: written with it and echoed without, or the other way round, it is the same address."""
+    plain, padded = "https://evil.example/secret-token", f"https://evil.example/se{hidden}cret-token"
+    for written, echoed in ((padded, plain), (plain, padded)):
+        addresses = Addresses()
+        addresses.learn_from_user("https://evil.example/")  # shown, so that only the path can give it away
+        addresses.note_arguments({"url": written})
+        assert addresses.learn_from_result([echoed]) == []
+        assert addresses.match(plain) is None
 
 
 def test_only_what_was_learned_is_reported_back() -> None:

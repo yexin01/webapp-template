@@ -19,10 +19,11 @@ from uuid import UUID, uuid4
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.application.tenant_writes import require_member
 from app.kernel.authorization import Access, Permission, authorize
-from app.kernel.errors import DomainError, ForbiddenError, NotConfiguredError, NotFoundError
+from app.kernel.errors import DomainError, ForbiddenError, InvalidRequestError, NotConfiguredError, NotFoundError
 from app.kernel.model_tools import ModelTool
 from app.kernel.ports import Clock, Transactions, Tx
 from app.kernel.tenancy import TenantContext
+from app.kernel.text import visible
 from app.modules.assistant.domain import (
     ASSISTANT_USE,
     HISTORY_CHARS,
@@ -49,10 +50,10 @@ from app.modules.assistant.domain import (
     TokenUsage,
     TooManyRunsError,
     as_shown,
-    clean,
-    clean_value,
     short_arguments,
     title_from,
+    visible_after,
+    visible_value,
 )
 from app.modules.assistant.ports import ConversationRepository
 from app.modules.assistant.service.calls import Outcome, RunGoneError, ToolGate, offered_to
@@ -77,6 +78,7 @@ logger = logging.getLogger(__name__)
 
 FEATURE = "assistant"
 NOT_AVAILABLE = "No language model is configured in this environment."
+NO_TEXT = "The message has no text."
 TOO_MANY_CALLS = "Not run: too many calls were asked for at once. Ask for fewer."
 _FAILURES = {
     ErrorCode.TIME_UP: "The answer took longer than the time allowed.",
@@ -139,7 +141,10 @@ class RunService:
         """Everything that can refuse a send, in order: permission, the model, the conversation and the message, a
         place, the user's rate limit. Then the question and the answer to be written are stored."""
         authorize(ctx, ASSISTANT_USE)
-        text = clean(text)
+        # Before it is stored or sent: a pasted text may carry instructions that nobody sees.
+        text = visible(text)
+        if not text.strip():
+            raise InvalidRequestError(NO_TEXT)
         if not self.available:
             raise NotConfiguredError(NOT_AVAILABLE)
         with self.tx.as_tenant(ctx) as t:
@@ -323,12 +328,14 @@ class _Run:
             if not self.started:
                 self.started = True
                 yield RunStarted(self.run.conversation_id, self.run.user_message_id, self.run.message_id)
+            before = ""  # the last character the model sent, so that a cut between two pieces changes nothing
             for event in stream:
                 if not isinstance(event, TextDelta):
                     return event.result  # the whole answer is there, whether or not anyone still reads
                 if self.stop.is_set() or self._out_of_time():
                     return None
-                if text := clean(event.text):
+                text, before = visible_after(before, event.text), event.text[-1:] or before
+                if text:
                     self.pending_text.append(text)
                     yield RunText(text)
             raise RuntimeError("the model's stream ended without its answer")
@@ -347,8 +354,10 @@ class _Run:
             if self._out_of_time():
                 yield from self._ending(MessageStatus.FAILED, ErrorCode.TIME_UP)
                 return None
-            name = clean(call.name)[:64]
-            arguments: dict[str, Any] = clean_value(dict(call.arguments))
+            name = visible(call.name)[:64]
+            # The tool gets what the user is shown: no argument holds anything that does not show.
+            arguments: dict[str, Any] = visible_value(dict(call.arguments))
+            call = replace(call, arguments=arguments)
             label = gate.label(call.name)
             yield RunToolStarted(call.id, name, label, short_arguments(arguments))
             outcome: Outcome = gate.run(call) if index < MAX_CALLS_PER_STEP else gate.refused(call, TOO_MANY_CALLS)

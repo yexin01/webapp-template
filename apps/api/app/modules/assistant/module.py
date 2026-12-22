@@ -1,4 +1,4 @@
-"""Wiring for the assistant: built after the other modules, over the tools they contribute (like the MCP module)."""
+"""Wiring for the assistant: built after the other modules, over the tools they contribute."""
 
 from __future__ import annotations
 

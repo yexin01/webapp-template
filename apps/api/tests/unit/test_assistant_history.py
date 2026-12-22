@@ -8,7 +8,9 @@ from uuid import uuid4
 
 import pytest
 
+from app.kernel.text import visible
 from app.modules.assistant.domain import (
+    MAX_TITLE_CHARS,
     Call,
     MessageRole,
     MessageStatus,
@@ -17,6 +19,8 @@ from app.modules.assistant.domain import (
     StoredMessage,
     Text,
     TokenUsage,
+    title_from,
+    visible_after,
 )
 from app.modules.assistant.service.history import addresses_from, build_history, shortened
 from app.modules.assistant.service.prompt import HeldResult, as_sent, system_prompt, wrapped
@@ -218,3 +222,26 @@ def test_only_the_newest_links_of_a_long_history_are_read_again(monkeypatch: pyt
     ]
     addresses = addresses_from(history, opens_of)
     assert [addresses.match(f"https://a.example/{n}") is not None for n in (1, 2, 3)] == [False, True, True]
+
+
+@pytest.mark.parametrize(
+    "pieces",
+    [
+        ["a heart \u2764", "\ufe0f, and", " more"],
+        ["one\r", "\ntwo"],
+        ["hid\u200b", "den", "\U000e0041"],
+        ["\U0001f468\u200d", "\U0001f469"],
+        ["\u2764\ufe0f", "\u200d\U0001f525"],
+        ["", "a", "", "b"],
+    ],
+)
+def test_a_stream_cut_into_pieces_reads_as_the_whole_answer_does(pieces: list[str]) -> None:
+    before, shown = "", ""
+    for piece in pieces:
+        shown, before = shown + visible_after(before, piece), piece[-1:] or before
+    assert shown == visible("".join(pieces))
+
+
+def test_a_title_is_the_first_line_that_shows_something() -> None:
+    assert title_from("\u200b\n  What\u00ad is   new? \nmore") == "What is new?"
+    assert title_from("x" * 200) == "x" * (MAX_TITLE_CHARS - 1) + "…"
