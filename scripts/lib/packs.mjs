@@ -283,8 +283,6 @@ export const PACKS = [
       "apps/web/src/app/web-search/",
       "docs/features/websearch.md",
     ],
-    // The WHATWG host rules (IDNA), for the domain filter's comparison of host names as a browser reads them.
-    python: ["idna"],
     // Every case runs with WEBSEARCH_MODE set: a deployment must name each mode, and the API refuses one it lacks.
     edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["WEBSEARCH_MODE"] }],
     // The pack's own names, in any spelling, and its providers by name. Never "search" or "search the web" alone, which

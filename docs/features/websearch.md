@@ -111,7 +111,7 @@ In an app made from this template, the pack's files and lines come together: see
 
 | File | Needs | In its place |
 |---|---|---|
-| `apps/api/app/modules/websearch/domain.py` | `idna`; `visible` and `one_line` from `app/kernel/text.py` (copy it too: it imports only `re`); `Permission` and `InvalidRequestError` | Your own error for a bad request; delete the permission if you have none |
+| `apps/api/app/modules/websearch/domain.py` | `visible` and `one_line` from `app/kernel/text.py` (imports only `re`); `web_address` and `canonical_host` from `app/kernel/web_address.py` (needs `idna`); `Permission` and `InvalidRequestError`. Copy the two kernel files too, with their tests | Your own error for a bad request; delete the permission if you have none |
 | `…/websearch/adapters/` | `httpx`; five error classes of `app/kernel/errors.py` | Your own errors: a refused query, a refused key or request, a used-up plan, an outage |
 | `…/websearch/ports.py`, `service.py` | `authorize()`; `ctx.user_id`; a limiter with `hit(key, limit, window_seconds)` that raises when over | Any limiter shared by your instances |
 | `…/websearch/routes.py` | FastAPI; `AuthDeps`, `requires`, `OwnThreads` | Your authentication; a thread pool of fixed size that answers `429` when full |
@@ -144,10 +144,11 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_websea
 | A query of spaces or control characters | Refused; nothing counts | `unit/test_websearch_domain.py`: `test_one_of_only_spaces_and_control_characters_is_empty_and_refused` |
 | A query too long only before it is normalized | Counted after normalization | `test_its_length_is_counted_after_normalization` |
 | Markup, entities, scripts and comments in a title or snippet | Plain text | `test_markup_is_removed_and_entities_are_read`, `test_scripts_styles_and_comments_go_and_what_never_ends_is_text` |
-| Invisible or reordering characters, written plainly or as entities | Removed (a single joiner or direction mark stays, for the scripts that need it) | `test_nothing_invisible_is_left_in_a_result`, `test_a_run_of_joiners_is_one_however_it_is_written` |
+| Invisible or reordering characters, written plainly or as entities | Removed from text (a single joiner or direction mark stays, for the scripts that need it); escaped in an address | `test_nothing_invisible_is_left_in_a_result_and_in_an_address_it_is_escaped`, `test_a_run_of_joiners_is_one_however_it_is_written` |
 | Markup built to make cleaning slow | Cleaning stays linear | `test_cleaning_it_takes_a_time_that_grows_with_its_length` |
 | A hidden element or tag cut off by the length limit | What it would have hidden goes | `test_a_hidden_element_that_ends_past_the_cut_is_dropped`, `test_a_tag_that_the_cut_splits_is_dropped` |
 | No address, or a `javascript:`, `data:` or credential-bearing one | The result is dropped; the page links only `http(s)` | `test_anything_else_is_dropped`; panel: "makes no link of the address" |
+| An address written another way (capitals, a default port, `..`, a space) | Kept in the one ASCII form of `app/kernel/web_address.py`; a name in another script shows as `xn--` | `test_an_http_address_with_a_host_is_kept_in_its_one_form`, `test_a_space_in_a_path_or_a_query_is_escaped` |
 | The same page twice, with tracking parameters or a fragment | Shown once | `test_duplicates_are_found_without_fragment_and_tracking_parameters` |
 | No title | The site's name | `test_a_page_without_a_title_is_named_after_its_site` |
 | Dates in each provider's form, and nonsense | Read as UTC, or no date | `test_the_providers_forms_are_read_as_utc`, `test_no_date_a_provider_sends_raises` |

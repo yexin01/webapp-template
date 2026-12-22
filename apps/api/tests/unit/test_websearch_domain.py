@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, datetime
+from urllib.parse import quote
 
 import pytest
 
@@ -137,18 +138,24 @@ class TestDomainNames:
 
 class TestAddresses:
     @pytest.mark.parametrize(
-        "url",
+        ("given", "kept"),
         [
-            "http://example.com",
-            "https://example.com/a/b?c=1#d",
-            "https://www.example.com:8443/a",
-            "https://[2001:db8::1]/a",
-            "https://b\u00fccher.de/seite",
+            ("http://example.com", "http://example.com/"),
+            ("https://example.com/a/b?c=1#d", "https://example.com/a/b?c=1#d"),
+            ("HTTPS://WWW.Example.com:443/a/../b", "https://www.example.com/b"),
+            ("https://www.example.com:8443/a", "https://www.example.com:8443/a"),
+            ("https://[2001:db8::1]/a", "https://[2001:db8::1]/a"),
+            ("https://b\u00fccher.de/seite", "https://xn--bcher-kva.de/seite"),
+            ("https://exa\tmple.com/", "https://example.com/"),  # a browser removes tabs and line breaks
         ],
     )
-    def test_an_http_address_with_a_host_is_kept_as_it_came(self, url: str) -> None:
-        """WEB-04."""
-        assert result(url).url == url
+    def test_an_http_address_with_a_host_is_kept_in_its_one_form(self, given: str, kept: str) -> None:
+        """WEB-04: the form by which an address is compared, shown and opened (``kernel.web_address``)."""
+        assert result(given).url == kept
+
+    def test_a_space_in_a_path_or_a_query_is_escaped(self) -> None:
+        """WEB-04: nothing that ends an address early is left in it."""
+        assert result("https://example.com/a b?q=c d").url == "https://example.com/a%20b?q=c%20d"
 
     def test_surrounding_space_is_not_part_of_it(self) -> None:
         """WEB-04."""
@@ -180,8 +187,6 @@ class TestAddresses:
             "https://@example.com/",
             "https://example.com\\@evil.example/",
             "https://exa mple.com/",
-            "https://exa\tmple.com/",
-            "https://example.com/a b",
             "https://example.com:99999/",
             "https://example.com:x/",
             "https://[::1/",
@@ -193,10 +198,11 @@ class TestAddresses:
         """WEB-04: a result is kept only with an http(s) URL that has a host and no credentials."""
         assert dropped(url)
 
-    def test_a_result_cannot_be_made_with_a_bad_address(self) -> None:
-        """WEB-04: an adapter cannot pass one on by building a result itself."""
+    @pytest.mark.parametrize("url", ["javascript:alert(1)", "https://EXAMPLE.com", "https://example.com/a b"])
+    def test_a_result_cannot_be_made_with_a_bad_address(self, url: str) -> None:
+        """WEB-04: an adapter cannot pass one on by building a result itself, nor one in another form."""
         with pytest.raises(ValueError, match="needs an http"):
-            SearchResult(title="t", url="javascript:alert(1)", snippet="", site="", published_at=None)
+            SearchResult(title="t", url=url, snippet="", site="", published_at=None)
 
     @pytest.mark.parametrize(
         ("url", "site"),
@@ -315,7 +321,7 @@ class TestFiltering:
         """WEB-02."""
         found = [result("https://b\u00fccher.de/1"), result("https://xn--bcher-kva.de/2"), result("https://c.de/3")]
         search = WebSearch(query="x", include_domains=("b\u00fccher.de",))
-        assert self.urls(filter_results(found, search)) == ["https://b\u00fccher.de/1", "https://xn--bcher-kva.de/2"]
+        assert self.urls(filter_results(found, search)) == ["https://xn--bcher-kva.de/1", "https://xn--bcher-kva.de/2"]
 
     def test_duplicates_are_found_without_fragment_and_tracking_parameters(self) -> None:
         """WEB-04: duplicates are dropped, and the first one wins."""
@@ -367,9 +373,13 @@ class TestOneSpellingOfAHost:
 
     def test_a_final_dot_does_not_hide_a_host_from_an_include_filter_or_a_duplicate(self) -> None:
         """WEB-02, WEB-04."""
-        found = [result("https://a.test./1"), result("https://a.test/1"), result("https://b.test/1")]
+        found = [
+            result("https://a.test./1", title="first"),
+            result("https://a.test/1", title="same"),
+            result("https://b.test/1", title="elsewhere"),
+        ]
         kept = filter_results(found, WebSearch(query="x", include_domains=("a.test.",)))
-        assert [r.url for r in kept] == ["https://a.test./1"]
+        assert [(r.url, r.title) for r in kept] == [("https://a.test/1", "first")]
         assert result("https://www.a.test./").site == "a.test"
 
     @pytest.mark.parametrize(
@@ -450,13 +460,13 @@ class TestHostileText:
         ],
         ids=lambda c: f"U+{ord(c):04X}",
     )
-    def test_nothing_invisible_is_left_in_a_result(self, invisible: str) -> None:
+    def test_nothing_invisible_is_left_in_a_result_and_in_an_address_it_is_escaped(self, invisible: str) -> None:
         """WEB-04, T-28: text a person cannot see is text a model still reads."""
         assert plain_text(f"a{invisible}b", 100) == "ab"
         assert plain_text(f"a&#x{ord(invisible):X};b", 100) == "ab"  # written as an entity
         assert plain_text(f"a&#{ord(invisible)};b", 100) == "ab"
         assert normalize_query(f"a{invisible}b") == "ab"
-        assert dropped(f"https://example.com/a{invisible}b")
+        assert result(f"https://example.com/a{invisible}b").url == f"https://example.com/a{quote(invisible)}b"
 
     def test_a_hidden_sentence_is_gone(self) -> None:
         """T-28."""
@@ -551,12 +561,9 @@ class TestHostsAsABrowserReadsThem:
         assert dropped(f"https://a{joiner}b.test/")
 
     @pytest.mark.parametrize("host", ["\u2603.test", "a\u2013b.test", "my_h\u00f6st.test"])
-    def test_a_host_without_a_name_matches_nothing_and_counts_as_excluded(self, host: str) -> None:
-        """WEB-02: fail closed. It is neither known to be included nor known not to be excluded."""
-        found = result(f"https://{host}/1")
-        assert filter_results([found], WebSearch(query="x", include_domains=("example.com",))) == ()
-        assert filter_results([found], WebSearch(query="x", exclude_domains=("example.com",))) == ()
-        assert filter_results([found], WebSearch(query="x")) == (found,)  # no domain filter: it is a result
+    def test_a_host_without_a_name_is_no_result(self, host: str) -> None:
+        """WEB-02, WEB-04: it has no spelling to compare, so nothing could tell whether it is excluded."""
+        assert dropped(f"https://{host}/1")
 
     def test_an_ascii_host_needs_no_mapping(self) -> None:
         """WEB-02, WEB-04: browsers take underscores and hyphens in ASCII names, which IDNA 2008 does not allow."""
@@ -564,11 +571,12 @@ class TestHostsAsABrowserReadsThem:
         assert filter_results(found, WebSearch(query="x", include_domains=("example.com",))) == tuple(found)
 
     def test_names_in_other_scripts_are_results(self) -> None:
-        """WEB-04: vowel signs and viramas are part of a name, and a joiner is part of a Persian path."""
+        """WEB-04: vowel signs and viramas are part of a name, and a joiner is part of a Persian path. The name takes
+        its ASCII form and the path is escaped."""
         hindi = "https://\u0939\u093f\u0928\u094d\u0926\u0940.test/1"
         persian = "https://fa.example.org/\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
-        assert result(hindi).url == hindi
-        assert result(persian).url == persian
+        assert (result(hindi).url.startswith("https://xn--"), result(hindi).url.endswith(".test/1")) == (True, True)
+        assert result(persian).url == "https://fa.example.org/" + quote(persian.rpartition("/")[2])
 
 
 class TestCutText:
