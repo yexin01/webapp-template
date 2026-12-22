@@ -362,17 +362,20 @@ Enable "Prevent storing of IP addresses" in both projects ([data-inventory.md](d
 <!-- pack:llm:start -->
 ## LLM provider
 
-A connectivity check only (`POST /api/v1/llm/check`): API `apps/api/app/modules/llm`, web `apps/web/src/features/llm`. The provider is not prescribed (DEC-006). Steps: [setup.md](setup.md#llm-provider).
+Anthropic, OpenAI, Gemini, Mistral, or any server that speaks OpenAI's chat completions, chosen by settings: text, tool calls, structured output, embeddings, and the tokens of each day with their budgets. What it does, how to use it from another module, and a recipe for a local model and for a gateway: [features/llm.md](features/llm.md). API `apps/api/app/modules/llm`, web `apps/web/src/features/llm`. The provider is not prescribed (DEC-006). Steps: [setup.md](setup.md#llm-provider).
 
 | Variable | Apps | Notes |
 |---|---|---|
 | `LLM_MODE` | api | `disabled` is valid in every environment and needs no key or model. `mock` and `sandbox` are refused in production |
-| `LLM_PROVIDER` | api | `anthropic` or `openai` |
-| `LLM_API_KEY` | api | Set a spending limit at the provider |
+| `LLM_PROVIDER` | api | `anthropic`, `openai`, `gemini`, `mistral` or `openai_compatible` |
+| `LLM_API_KEY` | api | Set a spending limit at the provider. An `openai_compatible` server may need none |
 | `LLM_MODEL` | api | A model ID your key can access |
-| `LLM_TIMEOUT_SECONDS`, `LLM_CHECKS_PER_USER_PER_MINUTE`, `LLM_CHECKS_GLOBAL_PER_DAY`, `LLM_MAX_CONCURRENT_CHECKS` | api | Limits, in [`.env.example`](../.env.example) |
+| `LLM_BASE_URL` | api | Required for `openai_compatible`; for the others, in place of the provider's own address |
+| `LLM_EMBEDDING_PROVIDER`, `LLM_EMBEDDING_MODEL`, `LLM_EMBEDDING_API_KEY`, `LLM_EMBEDDING_BASE_URL` | api | Where vectors come from; empty takes the chat provider's where it offers them ([features/llm.md](features/llm.md#settings)) |
+| `LLM_TOKENS_PER_USER_PER_DAY`, `LLM_TOKENS_GLOBAL_PER_DAY` | api | The budgets of a day, in UTC |
+| `LLM_TIMEOUT_SECONDS`, `LLM_ANSWER_TIMEOUT_SECONDS`, `LLM_CHECKS_PER_USER_PER_MINUTE`, and the other limits | api | Limits, in [`.env.example`](../.env.example) |
 
-The check retrieves the model's metadata and generates no tokens. With `LLM_MODE=disabled` it answers `200 {"ok": false, "provider": "none", "error_code": "not_configured"}` without touching a rate limiter, and the web card says the check is turned off.
+The check retrieves the model's metadata and generates no tokens. With a server of your own (`openai_compatible`) an OK check proves the address and the model, not always the key: a server may show its models to anyone, as OpenRouter's public list does. With `LLM_MODE=disabled` it answers `200 {"ok": false, "provider": "none", "error_code": "not_configured"}` without touching a rate limiter, and the web card says the check is turned off.
 
 It is an operator tool, like the Integrations page, and for the same reason: every account would spend one daily budget (`LLM_CHECKS_GLOBAL_PER_DAY`). `POST /api/v1/llm/check` follows the [diagnostics policy](#the-integrations-page): a caller who may not use diagnostics gets the `404` the diagnostics routes give, and the refused call uses no limit. That includes every caller in production while `DIAGNOSTICS_ENABLED` is not `true`. The dashboard card appears for the same callers.
 

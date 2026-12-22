@@ -341,9 +341,9 @@ Source maps upload only from a build with Sentry's build variables, which is a V
 <!-- pack:llm:start -->
 ### LLM provider
 
-A connectivity check only, optional.
+Language models for the app's features, optional ([features/llm.md](features/llm.md)).
 
-1. **[YOU S11]** Choose. With no LLM, set `LLM_MODE=disabled`: it needs no key, is valid in every environment, and the check answers "not configured". Otherwise create an API key at the provider and **set a spending limit there**, then set `LLM_PROVIDER` (`anthropic` or `openai`), `LLM_API_KEY`, `LLM_MODEL` (a model ID your key can use), and `LLM_MODE=sandbox`.
+1. **[YOU S11]** Choose. With no LLM, set `LLM_MODE=disabled`: it needs no key, is valid in every environment, the check answers "not configured" and a feature that needs a model says so. Otherwise create an API key at the provider and **set a spending limit there**, then set `LLM_PROVIDER` (`anthropic`, `openai`, `gemini`, `mistral` or `openai_compatible`), `LLM_API_KEY`, `LLM_MODEL` (a model ID your key can use), and `LLM_MODE=sandbox`. For search (embeddings) with Anthropic, name `LLM_EMBEDDING_PROVIDER` and its key too. A model on your own machine or a gateway: [features/llm.md](features/llm.md#a-model-on-your-own-machine-ollama).
 2. Check: `pnpm check:setup` retrieves the model's metadata and generates no tokens.
 
 <!-- pack:llm:end -->
