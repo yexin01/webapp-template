@@ -280,6 +280,83 @@ def test_an_object_replaced_between_the_check_and_the_copy_is_not_taken(
     assert follow(h, link["url"]).content == TEXT.upper()
 
 
+def after_the_copy(monkeypatch: pytest.MonkeyPatch, happens: Callable[[], object]) -> None:
+    """Run ``happens`` between a completion's copy and the transaction that would keep it."""
+    copy = LocalFileStore.copy
+
+    def copy_then(store: LocalFileStore, source: str, target: str, *, etag: str, media_type: str) -> None:
+        copy(store, source, target, etag=etag, media_type=media_type)
+        happens()
+
+    monkeypatch.setattr(LocalFileStore, "copy", copy_then)
+
+
+def kept(tmp_path: Path) -> list[str]:
+    return [key for key in stored(tmp_path) if key.startswith("files/")]
+
+
+def test_two_completions_at_once_are_one(
+    h: Harness, alice: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FILE-03: both have copied before either commits. One row, one event, and one object stays."""
+    created = declare(h, alice)
+    file_id = UUID(created["file"]["id"])
+    assert send(h, created["upload"], TEXT).status_code == 200
+    ctx = h.context("user_alice")
+    both = threading.Barrier(2)
+    after_the_copy(monkeypatch, lambda: both.wait(timeout=10))
+    service = h.container.files.service
+    outcomes: list[str] = []
+    threads = [threading.Thread(target=lambda: outcomes.append(service.complete(ctx, file_id).status)) for _ in "ab"]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+    assert outcomes == ["processing", "processing"]
+    assert len(events(h, "files.uploaded")) == 1
+    assert kept(tmp_path) == [key_of(h, str(file_id))]
+    sweep_everything_queued(h)
+    assert stored(tmp_path) == [key_of(h, str(file_id))]
+    assert queued(h) == []
+
+
+def test_a_delete_between_the_copy_and_the_commit_leaves_nothing(
+    h: Harness, alice: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FILE-03, FILE-08: the completion answers that there is no file, and takes its copy with it."""
+    created = declare(h, alice)
+    file_id = UUID(created["file"]["id"])
+    assert send(h, created["upload"], TEXT).status_code == 200
+    ctx = h.context("user_alice")
+    after_the_copy(monkeypatch, lambda: h.container.files.service.delete(ctx, file_id, "req"))
+    assert h.client.post(f"{FILES}/{file_id}/complete", headers=alice).status_code == 404
+    assert count(h, "files") == 0
+    assert events(h, "files.uploaded") == []
+    assert stored(tmp_path) == []
+    sweep_everything_queued(h)
+    assert queued(h) == []
+
+
+def test_a_member_removed_during_the_completion_leaves_no_copy(
+    h: Harness, acme: dict[str, dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FILE-03, TEN-07: membership is read again, under a lock, in the transaction that would keep the file."""
+    bob = acme["bob"]
+    created = declare(h, bob, base=ORG_FILES)
+    file_id = created["file"]["id"]
+    assert send(h, created["upload"], TEXT).status_code == 200
+    remove = (
+        "DELETE FROM app.organization_memberships WHERE user_id = "
+        "(SELECT id FROM app.users WHERE clerk_user_id = 'user_bob')"
+    )
+    after_the_copy(monkeypatch, lambda: superuser_query(h.database_url, remove))
+    assert h.client.post(f"{ORG_FILES}/{file_id}/complete", headers=bob).status_code == 404
+    assert superuser_query(h.database_url, "SELECT status FROM app.files")[0][0] == "pending"
+    assert events(h, "files.uploaded") == []
+    sweep_everything_queued(h)  # the key the copy went to was queued before the copy
+    assert kept(tmp_path) == []
+
+
 def test_a_completion_before_the_bytes_arrive_changes_nothing(h: Harness, alice: dict[str, str]) -> None:
     """FILE-03: completed before its bytes arrived, and after the address expired."""
     file_id = declare(h, alice)["file"]["id"]
