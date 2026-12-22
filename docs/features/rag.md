@@ -214,7 +214,7 @@ The web part is under `apps/web/src/`:
 
 | File or lines | Needs | In its place |
 |---|---|---|
-| The rest of `features/knowledge/` | React and `next/link`; `useApi`, `usePagedList` (with the resource hook it reads with), `useListPanel`, `useAction`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError` and `inputErrors`, the state views, `ApiError` and `hasCode`, `submissionKeys`, `track` and the generated types | Your fetch calls. Keep the rules: everything outsiders wrote is text, and only a web address (`http` or `https`) becomes a link |
+| The rest of `features/knowledge/` | React and `next/link`; `useApi`, `usePagedList` (with the resource hook it reads with), `useListPanel`, `useAction`, `useFocusAfterRender`, `TenantScope`, `PanelBoundary`, `TextField`, `FormError` and `inputErrors`, `OutsideLink`, `typedOn`, the state views, `ApiError` and `hasCode`, `submissionKeys`, `track` and the generated types | Your fetch calls. Keep the rules: everything outsiders wrote is text, and only a web address (`http` or `https`) becomes a link |
 | `features/knowledge/knowledge.module.css` and its `.d.ts` | CSS modules and the shared classes (`card`, `stack`, `notice`) | Your own styles |
 | `lib/api/use-processing-refresh.ts`, a hook of the core that `/knowledge` asks with | `useApi` and `hasCode` | Your own asking again while a document is processed |
 | `app/knowledge/page.tsx` | The Next.js App Router | A route that renders the panel |
@@ -303,6 +303,7 @@ API tests are under `apps/api/tests/`: `integration/test_rag_api.py` unless anot
 | A document or a query in a log line | Never | `integration/test_rag_ingestion.py`: `test_no_log_line_holds_the_words_of_a_document_or_a_query` |
 | Markup in a title, label, passage or answer; a link that is not a web address | Shown as characters; not linked | panel: "is shown as text, in titles, passages, answers and labels", "links a page's address when it is http or https, and only then" |
 | A question or a passage in an address or an analytics property | Never | panel: "goes into no address, attribute a report copies, or analytics event" |
+| Somebody types on while an answer is written, or a search runs | The result arrives and the keyboard stays in the box | panel: "leaves the keyboard in the box" |
 | A citation by keyboard | A button named after its document opens the passage, and a link returns | panel: "makes each citation a button named after its document, which opens that passage", "opens a citation from the keyboard" |
 | The page a web page came from is refused, or the knowledge base is full | Nothing is added; a full one reads no page | `test_a_page_that_cannot_be_added_adds_nothing`, `test_a_page_counts_against_the_limits_of_reading`, `test_a_full_knowledge_base_reads_no_page` | <!-- pack:scrape -->
 | The assistant's model asks to search | The caller's own passages only, bounded, no error repeating the query | `integration/test_rag_model_tools.py` | <!-- pack:assistant -->
