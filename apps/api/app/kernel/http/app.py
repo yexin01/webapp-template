@@ -252,7 +252,7 @@ def build_fastapi(
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[settings.app_base_url.rstrip("/")],
-        allow_methods=["GET", "POST", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],  # every method a route takes (tests hold it)
         allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"],
         allow_credentials=False,
         max_age=600,

@@ -11,10 +11,12 @@ import httpx
 import pytest
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
+from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from starlette.middleware import Middleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.bootstrap import build_container, create_app
 from app.kernel.authorization import Access
 from app.kernel.http.app import build_fastapi
 from app.kernel.http.auth import requires
@@ -115,6 +117,32 @@ def test_the_app_origin_is_the_configured_one_not_a_fixed_one() -> None:
 def test_a_preflight_for_a_method_or_header_the_api_does_not_take_is_refused(asked: dict[str, str]) -> None:
     response = cors_client().options("/api/v1/probe", headers={"Origin": APP_ORIGIN, **asked})
     assert response.status_code == 400
+
+
+def test_a_preflight_may_ask_for_every_method_a_route_of_the_application_takes() -> None:
+    """A route whose method CORS does not list cannot be called from APP_BASE_URL directly, and nothing else says so."""
+    container = build_container(make_settings(app_base_url=APP_ORIGIN))  # connects to nothing
+    try:
+        app = create_app(container)
+        taken = {
+            method
+            for route in iter_route_contexts(app.routes)
+            if isinstance(route.original_route, APIRoute)
+            for method in route.methods or ()
+        }
+        assert {"GET", "POST"} <= taken  # the walk saw the application's routes
+        client = TestClient(app)
+        refused = [
+            method
+            for method in sorted(taken)
+            if client.options(
+                "/api/v1/probe", headers={"Origin": APP_ORIGIN, **PREFLIGHT, "Access-Control-Request-Method": method}
+            ).status_code
+            != 200
+        ]
+        assert refused == []
+    finally:
+        container.close()
 
 
 def test_a_response_to_another_origin_carries_no_allow_origin_header() -> None:
