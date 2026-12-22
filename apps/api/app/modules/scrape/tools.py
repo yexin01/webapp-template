@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 from pydantic import BaseModel, Field
 
 from app.kernel.http.schemas import StrictInput
@@ -15,10 +13,6 @@ from app.modules.scrape.service import ScrapeService
 
 # The most of a page the model is given, so that one page cannot fill its context.
 MAX_TOOL_TEXT = 20_000
-# An escaped character, which is passed over, or a link as this module's Markdown writes it: its text, which holds no
-# bracket that is not escaped, and where it leads.
-_ESCAPE_OR_LINK = re.compile(r"\\.|\[((?:\\.|[^\\\[\]])*)\]\(([^()\s`]*)\)")
-_ESCAPED = re.compile(r"\\(.)")
 
 
 class ReadWebPage(StrictInput):
@@ -40,38 +34,19 @@ class WebPageText(BaseModel):
     needs_javascript: bool  # the page holds no text without running its scripts
 
 
-def _one_form(address: str, page: str | None = None) -> str:
-    """An address as this tool compares it: in its one form, without what follows "#", as Markdown writes it."""
-    form = web_address(address, page) or address
-    return form.partition("#")[0].replace("(", "%28").replace(")", "%29")
-
-
-def _without_links_to(markdown: str, page: str, itself: set[str]) -> str:
-    """``markdown`` with each link to one of ``itself`` shown as its text, or left out where its text is an address
-    of them too."""
-
-    def shown(found: re.Match[str]) -> str:
-        text, destination = found[1], found[2]
-        if destination is None or _one_form(destination, page) not in itself:  # an escaped character, or another link
-            return found[0]
-        if _one_form(_ESCAPED.sub(r"\1", text)) in itself:
-            return " "
-        # Kept apart from the backticks around the link, which would join those of its text.
-        return f"{' ' if text.startswith('`') else ''}{text}{' ' if text.endswith('`') else ''}"
-
-    return _ESCAPE_OR_LINK.sub(shown, markdown)
+def _compared(address: str) -> str:
+    """An address as the tool compares it: in its one form, without what follows "#"."""
+    return (web_address(address) or address).partition("#")[0]
 
 
 def build_model_tools(scrape: ScrapeService) -> list[ModelTool]:
     def read_web_page(ctx: TenantContext, args: ReadWebPage) -> WebPageText:
         page = scrape.read(ctx, args.url)
-        asked, final = _one_form(args.url), _one_form(page.final_url)
-        markdown = _without_links_to(page.markdown, page.final_url, {asked, final})
         return WebPageText(
             title=page.title,
-            redirected_to=None if final == asked else page.final_url,
-            markdown=cut_markdown(markdown, MAX_TOOL_TEXT),
-            truncated=page.truncated or len(markdown) > MAX_TOOL_TEXT,
+            redirected_to=None if _compared(page.final_url) == _compared(args.url) else page.final_url,
+            markdown=cut_markdown(page.markdown, MAX_TOOL_TEXT),  # it links to neither address of the page
+            truncated=page.truncated or len(page.markdown) > MAX_TOOL_TEXT,
             needs_javascript=page.needs_javascript,
         )
 

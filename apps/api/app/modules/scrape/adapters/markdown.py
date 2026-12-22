@@ -81,8 +81,9 @@ def fenced_text(text: str) -> tuple[str, bool]:
     return f"{fence}\n{kept}\n{fence}", cut
 
 
-def read_html(html: str, url: str, *, deadline: float | None = None) -> Document:
-    """The page at ``url``, read. Past ``deadline`` (``time.monotonic``), what was written by then, as a cut page."""
+def read_html(html: str, url: str, *, asked: str | None = None, deadline: float | None = None) -> Document:
+    """The page at ``url``, read. A link to itself, to ``url`` or to the address that was ``asked`` for and led there,
+    is written as its text. Past ``deadline`` (``time.monotonic``), what was written by then, as a cut page."""
     clock = Clock(deadline)
     tree = Tree()
     tree.read(html, clock)
@@ -90,7 +91,8 @@ def read_html(html: str, url: str, *, deadline: float | None = None) -> Document
     measure(tree.root, clock)
     if clock.late():
         return Document(*meta, "", (), truncated=True, needs_javascript=False)
-    writer = _Writer(_base(tree, url), clock)
+    itself = frozenset(map(_page_form, (url, asked or url)))
+    writer = _Writer(_base(tree, url), itself, clock)
     body = next((node for node in walk(tree.root) if node.tag == "body"), tree.root)
     needs_javascript = tree.has_script and body.size < _ALMOST_NO_TEXT
     # Once more over the whole text: what hides in two pieces of it shows nothing wrong in either (app.kernel.text).
@@ -123,6 +125,11 @@ def _metadata(tree: Tree) -> tuple[str, str, str]:
 def language_tag(declared: str) -> str:
     """A declared language as it is, if it looks like one (``en``, ``pt-BR``); else nothing."""
     return declared if _LANGUAGE.fullmatch(declared) else ""
+
+
+def _page_form(address: str) -> str:
+    """An address as a link to the page itself is recognized: in its one form, without what follows "#"."""
+    return (web_address(address) or address).partition("#")[0]
 
 
 def _base(tree: Tree, url: str) -> str:
@@ -208,8 +215,9 @@ class _LinkText:
 
 
 class _Writer:
-    def __init__(self, base: str, clock: Clock) -> None:
+    def __init__(self, base: str, itself: frozenset[str], clock: Clock) -> None:
         self._base = base
+        self._itself = itself  # the addresses of the page, as ``_page_form`` gives them
         self._clock = clock
         self._written = 0
         self._form_limit = 0
@@ -439,9 +447,16 @@ class _Writer:
         url = None if href is None else web_address(href, self._base)
         if url is None:
             return self._children_inline(node)
+        itself = url.partition("#")[0] in self._itself
+        # Where the text is the page's own address too, neither is written: a result never tells it back.
+        if itself and _page_form(_one_line(_plain(node))) in self._itself:
+            return ""
         self._linking = True
-        text = _tidy(self._children_inline(node)).replace("\n", " ")
+        text = self._children_inline(node)
         self._linking = False
+        if itself:
+            return text
+        text = _tidy(text).replace("\n", " ")
         return f"{_LINK_MARK}[{text}]({_destination(url)})" if text else ""
 
     def links(self, root: Node) -> tuple[Link, ...]:

@@ -84,7 +84,7 @@ class DirectReader:
     def read(self, url: str) -> PageContent:
         deadline = time.monotonic() + self.timeout_seconds  # over the fetch and the reading of what came
         page = self.fetch(url, accept=ACCEPT, deadline=deadline)
-        document = _document(page, deadline)
+        document = _document(page, url, deadline)
         return PageContent(
             final_url=page.url,
             title=document.title,
@@ -121,7 +121,7 @@ def is_text_type(content_type: str) -> bool:
     return not media_type or media_type in _HTML_TYPES or media_type.startswith("text/")
 
 
-def _document(page: Page, deadline: float) -> Document:
+def _document(page: Page, asked: str, deadline: float) -> Document:
     media_type = page.headers.get("content-type", "").split(";", 1)[0].split(",", 1)[0].strip().lower()
     if not is_text_type(media_type):
         raise NoPageError(_NOT_TEXT, page.status)
@@ -130,7 +130,7 @@ def _document(page: Page, deadline: float) -> Document:
         raise NoPageError(_NOT_TEXT, page.status)
     text = _decode(page)
     if media_type in _HTML_TYPES or (not media_type and text.lstrip().startswith("<")):
-        return read_html(text, page.url, deadline=deadline)
+        return read_html(text, page.url, asked=asked, deadline=deadline)
     markdown, truncated = fenced_text(text)
     return Document("", "", "", markdown, (), truncated, needs_javascript=False)
 

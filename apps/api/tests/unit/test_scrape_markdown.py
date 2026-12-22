@@ -222,6 +222,54 @@ def test_a_base_that_is_not_a_web_address_is_ignored() -> None:
     assert read_html(page, URL).markdown == "[X](https://site.test/docs/x)"
 
 
+PAGE_URL = "http://site.test/page"
+
+
+@pytest.mark.parametrize(
+    ("body", "written"),
+    [
+        (
+            "<p><a href='http://site.test/page#top'>Top</a> and <a href='/more'>more</a></p>",
+            "Top and [more](http://site.test/more)",
+        ),
+        (
+            "<p><a href='http://SITE.test:80/page'>here</a> <a href='page'>again</a> <a href='#end'>end</a></p>",
+            "here again end",
+        ),
+        ("<p>See <a href='/page'>http://site.test/page#x</a>.</p>", "See ."),
+        ("<p><code>a</code><a href='/page'><code>b</code></a><code>c</code></p>", "`a` `b` `c`"),
+        ("<p><code>a</code><a href='/page'>http://SITE.test/page</a><code>c</code></p>", "`a` `c`"),
+        ("<p><a href='/page' title='The page'>titled</a></p>", "titled"),
+        ("<p><a href='/page'><img src='/logo.png' alt='Logo'></a> <a href='/page'><img src='/x'></a></p>", "Logo"),
+        ("<p><a href='/page'>a [b] c</a></p>", "a \\[b\\] c"),
+        ("<p><a href='/page'># no heading</a></p>", "\\# no heading"),
+        ("<p><a href='/page'>![i](u)</a></p>", "!\\[i\\](u)"),
+        ("<h2><a href='/page'>Head</a></h2>", "## Head"),
+        ("<table><tr><td><a href='/page'>a|b</a></td><td>c</td></tr></table>", "| a\\|b | c |\n| --- | --- |"),
+        ("<p><code>[x](page)</code></p>", "`[x](page)`"),
+        ("<pre>[x](page)\n[x](http://site.test/page)</pre>", "```\n[x](page)\n[x](http://site.test/page)\n```"),
+        ("<p><a href='/page%28%29'>another page</a></p>", "[another page](http://site.test/page%28%29)"),
+        ("<p><a href='/page?q=1'>a query is another page</a></p>", "[a query is another page](http://site.test/page?q=1)"),
+    ],
+)
+def test_a_link_to_the_page_itself_is_written_as_its_text(body: str, written: str) -> None:
+    """SCR-04: a page's links to itself say nothing to whoever reads its Markdown, and its address was asked for."""
+    assert read_html(body, PAGE_URL).markdown == written
+
+
+def test_after_a_redirect_neither_address_is_linked_to() -> None:
+    body = "<p><a href='/old'>old</a> <a href='/new#a'>new</a> <a href='/x'>other</a></p>"
+
+    document = read_html(body, "http://site.test/new", asked="http://SITE.test:80/old")
+
+    assert document.markdown == "old new [other](http://site.test/x)"
+    assert [link.url for link in document.links] == [  # the page's links are listed as they are
+        "http://site.test/old",
+        "http://site.test/new",
+        "http://site.test/x",
+    ]
+
+
 def test_an_image_is_its_alternative_text() -> None:
     assert markdown("<p><img src='/a.png' alt='A chart'> shows <img src='/b.png'></p>") == "A chart shows"
     assert markdown("<p><a href='/x'><img alt='Logo'></a></p>") == "[Logo](https://site.test/x)"

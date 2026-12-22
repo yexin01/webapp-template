@@ -136,6 +136,14 @@ def test_the_html_firecrawl_gives_is_written_by_the_pack_s_own_converter() -> No
     assert page.needs_javascript is False
 
 
+def test_firecrawl_s_page_links_to_neither_address_of_itself() -> None:
+    html = "<p><a href='http://site.test/page'>asked</a> <a href='/moved#x'>final</a> <a href='/x'>other</a></p>"
+
+    page, _stub = read((200, scraped(html=html, url="http://other.test/moved")))
+
+    assert page.markdown == "asked final [other](http://other.test/x)"
+
+
 def test_control_characters_are_removed_and_a_long_page_is_cut() -> None:
     page, _stub = read((200, scraped(html="<p>a\x00\u202eb" + "x" * 100_001 + "</p>")))
 
