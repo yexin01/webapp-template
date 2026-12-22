@@ -106,6 +106,11 @@ class KnowledgeService:
         """Whether an embedding model is configured: without one nothing can be added or searched."""
         return self._embeddings.available
 
+    @property
+    def answers(self) -> bool:
+        """Whether a chat model is configured: without one a search finds passages and no answer is written."""
+        return self._model.available
+
     # -- Documents -----------------------------------------------------------------------------------------------
 
     def capabilities(self, ctx: TenantContext) -> Capabilities:

@@ -325,20 +325,24 @@ export const PACKS = [
     provider: "PostgreSQL with pgvector, and the llm pack's models",
     keys: "None of its own (the llm pack's)",
     requires: ["llm", "files"],
-    // The module (with its tool for the assistant), its tables and their tests, with the helpers they share.
+    // The module (with its tool for the assistant), its tables and their tests, with the helpers they share; the page
+    // /knowledge and the feature's page.
     owns: [
       "apps/api/app/modules/rag/",
       "apps/api/tests/rag_helpers.py",
       "apps/api/tests/unit/test_rag_*.py",
       "apps/api/tests/integration/test_rag_*.py",
       "supabase/migrations/20261222000400_rag.sql",
+      "apps/web/src/features/knowledge/",
+      "apps/web/src/app/knowledge/",
+      "docs/features/rag.md",
     ],
     // The reindexing job's schedule, as the files pack has its sweep's.
     edits: [{ file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/reindex-knowledge" } }],
-    // Its settings, module and classes, tables, permissions, events, routes, job and tool, and its requirements. Never
-    // "knowledge" alone, which is prose.
+    // Its settings, module and classes, tables, permissions, events, routes, page, client calls, job and tool, and
+    // its requirements. Never "knowledge" alone, which is prose.
     identifiers:
-      /(?<![A-Za-z0-9_])RAG_|(?<![A-Za-z0-9_])rag_(?:documents|chunks|helpers|reservations|searches|max|answer)|modules[./]rag\b|\b(?:KnowledgeService|KnowledgeLimits|RagSettings|RagModule|build_rag)\b|\bKNOWLEDGE_(?:READ|ADD|DELETE)\b|\bknowledge:(?:read|add|delete)\b|\brag\.(?:document_added|passages_stored|cut|embed|file_ready)\b|\/(?:v1|\{org_id\})\/rag\b|\breindex-knowledge\b|\bsearch_knowledge\b|\bRAG-0\d\b/i,
+      /(?<![A-Za-z0-9_])RAG_|(?<![A-Za-z0-9_])rag_(?:documents|chunks|helpers|reservations|searches|max|answer)|modules[./]rag\b|\b(?:KnowledgeService|KnowledgeLimits|RagSettings|RagModule|build_rag)\b|\bKNOWLEDGE_(?:READ|ADD|DELETE)\b|\bknowledge:(?:read|add|delete)\b|\brag\.(?:document_added|passages_stored|cut|embed|file_ready)\b|\/(?:v1|\{org_id\})\/rag\b|\breindex-knowledge\b|\bsearch_knowledge\b|\bRAG-0\d\b|\b(?:list|get|create|delete|retry)KnowledgeDocument|\b(?:addKnowledgePage|searchKnowledge|askKnowledge|KnowledgePanel)\b|(?:features|app)\/knowledge\b|["'`]\/knowledge\b/i,
   }),
   pack({
     name: "mcp",

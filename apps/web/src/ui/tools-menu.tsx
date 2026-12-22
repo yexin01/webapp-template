@@ -17,6 +17,7 @@ export type Tool = {
  */
 export const TOOLS: readonly Tool[] = [
   // In the order the menu shows them.
+  { href: "/knowledge", label: "Knowledge base" }, // pack:rag
   { href: "/assistant", label: "Assistant" }, // pack:assistant
   { href: "/web-search", label: "Web search" }, // pack:websearch
   { href: "/scrape", label: "Read a web page" }, // pack:scrape

@@ -277,12 +277,12 @@ The lines to add in files you have already (`pnpm --silent pack:show files <path
 - API: `app/kernel/diagnostics.py` is copied with the list; `app/kernel/http/app.py` and `app/kernel/http/middleware.py` carry `upload_limits`, so that the mock store's route takes a body of up to `FILES_MAX_BYTES`: give your server the same exception.
 - Web: the `Files` line of `ui/tools-menu.tsx`; `filesOrigin` in `lib/csp.ts`, `lib/env.server.ts` and `next.config.ts`, so that the browser may send to your store; and, for `mock`, `filesThroughApp` in `lib/env.server.ts` with the `proxyClientMaxBodySize` lines of `next.config.ts`, without which an app with a `proxy.ts` cuts an upload over 10 MB short.
 
-The web part, apart from the hook of the list:
+The web part, apart from `use-leave-warning.ts`:
 
 | Files under `apps/web/src/` | Needs | In their place |
 |---|---|---|
 | `features/files/upload.ts`, `upload-queue.ts`, `describe.ts` and `xhr.testing.ts` | The generated types, `ApiError`, `hasCode` and `formErrors`; `upload.ts` uses `XMLHttpRequest` alone, for progress | Your types and error type: `upload-queue.ts` needs only the calls of its port |
-| `features/files/use-processing-refresh.ts` | `useApi`, the generated types and `hasCode` | Your own asking again while a file is read |
+| `lib/api/use-processing-refresh.ts`, a hook of the core that `/files` asks with | `useApi` and `hasCode` | Your own asking again while a file is read |
 | The rest of `features/files/` and `app/files/page.tsx` | React; `useApi`, the paged list, the list panel and state helpers, `TenantScope`, the shared classes | Your own list and calls |
 
 Tests that stay behind, and what to test in their place:

@@ -109,6 +109,18 @@ Legend: **web** = the Next.js service, **api** = the Python service. *Baked* = f
 | `LLM_TOKENS_PER_USER_PER_DAY`, `LLM_TOKENS_GLOBAL_PER_DAY` | api | config | Optional | What you are prepared to pay for in a day |
 
 <!-- pack:llm:end -->
+<!-- pack:rag:start -->
+**Knowledge base** (no key of its own: the models are the LLM's)
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `RAG_SEARCHES_PER_USER_PER_MINUTE`, `RAG_MAX_DOCUMENTS_PER_OWNER`, `RAG_ANSWER_MIN_SIMILARITY` | api | config | Optional | Optional |
+| `RAG_MAX_CONCURRENT_SEARCHES`, `RAG_MAX_CONCURRENT_ANSWERS` | api | config | Optional | Optional |
+| `RAG_MAX_CONCURRENT_PAGES` | api | config | Optional | Optional | <!-- pack:scrape -->
+
+The migration installs the PostgreSQL extension `vector` where it is missing ([features/rag.md](features/rag.md)).
+
+<!-- pack:rag:end -->
 <!-- pack:assistant:start -->
 **Assistant**
 
