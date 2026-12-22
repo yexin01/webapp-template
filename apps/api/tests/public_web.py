@@ -32,6 +32,7 @@ class Seen:
     method: str
     target: str
     headers: dict[str, str]  # names in lower case
+    body: bytes = b""  # as long as Content-Length says
 
     @property
     def path(self) -> str:
@@ -101,10 +102,16 @@ def web_server(respond: Respond, *, tls: ssl.SSLContext | None = None) -> Iterat
                     if not piece:
                         return
                     received += piece
-                head = received.split(b"\r\n\r\n", 1)[0].decode("latin-1").split("\r\n")
+                top, body = received.split(b"\r\n\r\n", 1)
+                head = top.decode("latin-1").split("\r\n")
                 method, target, _version = head[0].split(" ", 2)
                 headers = {name.lower(): value.strip() for name, value in (line.split(":", 1) for line in head[1:])}
-                seen = Seen(method, target, headers)
+                while len(body) < int(headers.get("content-length", "0")):
+                    piece = stream.recv(65536)
+                    if not piece:
+                        return
+                    body += piece
+                seen = Seen(method, target, headers, body)
                 with lock:
                     site.requests.append(seen)
                 answer = respond(seen)
@@ -149,6 +156,10 @@ class Names:
             name: list(value) if value and isinstance(value[0], list) else [value] for name, value in table.items()
         }
         self.calls: list[str] = []
+
+    def point(self, host: str, *addresses: str) -> None:
+        """Change what a name answers, from now on."""
+        self._answers[host] = [list(addresses)]
 
     def __call__(self, host: str, port: int) -> list[str]:
         self.calls.append(host)

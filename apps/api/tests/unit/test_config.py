@@ -64,6 +64,7 @@ def test_production_rejects_mock_and_sandbox_modes() -> None:
     refused.append("LLM_MODE")  # pack:llm
     refused.append("WEBSEARCH_MODE")  # pack:websearch
     refused.append("SCRAPE_MODE")  # pack:scrape
+    refused.append("OUTGOING_WEBHOOKS_MODE")  # pack:outgoing-webhooks
     assert [name for name in refused if f"{name}=mock is not allowed" in message] == refused
     assert message.count("=mock is not allowed") == len(refused)
 

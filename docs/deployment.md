@@ -166,6 +166,15 @@ An answer is one request that stays open while it is written, for up to `ASSISTA
 `mock` keeps files on the instance's disk, which a serverless function does not keep: a deployment uses `sandbox`, `live` or `disabled`. The CORS rule of the bucket names the deployment's origin ([features/files.md](features/files.md#set-up-a-store)).
 
 <!-- pack:files:end -->
+<!-- pack:outgoing-webhooks:start -->
+**Outgoing webhooks**
+
+| Variable | Read by | Kind | Preview | Production |
+|---|---|---|---|---|
+| `OUTGOING_WEBHOOKS_MODE` | api | config | `disabled`, `mock` or `sandbox` | `disabled` or `live` |
+| `OUTGOING_WEBHOOKS_SIGNING_KEY` | api | secret | With `sandbox`: a key for Preview | With `live`: a key for Production, never the Preview one |
+
+<!-- pack:outgoing-webhooks:end -->
 **Analytics, errors**
 
 | Variable | Read by | Kind | Preview | Production |
@@ -377,6 +386,12 @@ Go-live is a sequence of steps that need your accounts. Do them in this order; t
 **[YOU D18]** If the app sends email, verify the production sending domain in Resend, a domain of yours ([setup.md](setup.md#resend)), and create an API key for Production: sending access limited to that domain is enough to send, and the `/integrations` check then cannot read the domain's status. Set `EMAIL_MODE=live`, `RESEND_API_KEY` and `EMAIL_FROM` in the Production scope; startup refuses an `EMAIL_FROM` on `resend.dev` in live mode. If it sends none, set `EMAIL_MODE=disabled`. Bounces and complaints are not received: the template has no Resend webhook ([integrations.md](integrations.md#resend)).
 
 <!-- pack:resend:end -->
+<!-- pack:outgoing-webhooks:start -->
+### Webhooks production
+
+**[YOU D19]** If the app sends webhooks, set `OUTGOING_WEBHOOKS_MODE=live` and `OUTGOING_WEBHOOKS_SIGNING_KEY` in the Production scope. Keep the key: a new one changes every endpoint's secret. A failed delivery is tried again only by `drain-outbox`, which the shipped `vercel.json` runs once a day, and one not arrived in 72 hours is given up: run it every minute if your plan allows ([operations.md](operations.md#scheduled-jobs)). If the app sends none, set `OUTGOING_WEBHOOKS_MODE=disabled`.
+
+<!-- pack:outgoing-webhooks:end -->
 ### Live verification
 
 After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=true` temporarily, run these, turn diagnostics off again, and record the result as `live` evidence:

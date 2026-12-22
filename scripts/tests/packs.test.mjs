@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -83,6 +83,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
       ["notifications", ["inbox"], "Notifications inside the app: a bell, a list, preferences", "None: the app's own database"],
+      ["outgoing-webhooks", ["webhooks"], "Signed events to your customers' servers", "None: the customer's server"],
       ["template", [], "Template tooling", "none"],
     ],
   );
@@ -101,6 +102,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
       "None",
+      "OUTGOING_WEBHOOKS_SIGNING_KEY",
       "",
     ],
   );
@@ -465,6 +467,35 @@ test("notifications' identifiers match its module, routes, tables and names, and
     "Chromium reports this benign layout notification as an uncaught error.",
   ]) {
     assert.doesNotMatch(miss, notifications, miss);
+  }
+});
+
+test("outgoing-webhooks' identifiers match its module, settings and names, and never an incoming webhook", () => {
+  const webhooks = PACKS.find((p) => p.name === "outgoing-webhooks").identifiers;
+  for (const hit of [
+    "from app.modules.outgoing_webhooks.module import build_outgoing_webhooks",
+    "OUTGOING_WEBHOOKS_SIGNING_KEY=",
+    'import { WebhooksPanel } from "@/features/outgoing-webhooks";',
+    "CREATE TABLE app.webhook_endpoints (",
+    "app.webhook_deliveries",
+    'client.GET("/api/v1/webhook-endpoints"',
+    'Schemas["WebhookDelivery"]',
+    'Permission("webhook:manage", personal=True)',
+    "public_events=[PublicEvent(",
+  ]) {
+    assert.match(hit, webhooks, hit);
+  }
+  for (const miss of [
+    "from app.kernel.webhooks import WebhookEvent",
+    "apps/api/app/modules/identity/webhooks.py",
+    "STRIPE_WEBHOOK_SECRET=",
+    "CLERK_WEBHOOK_SIGNING_SECRET=",
+    "Signing secret of the Clerk webhook endpoint of THIS environment (whsec_...).",
+    "/api/v1/webhooks/clerk",
+    "`stripe events resend <event_id> --webhook-endpoint=<endpoint_id>`",
+    "def receive_clerk_webhook(request: Request) -> None:",
+  ]) {
+    assert.doesNotMatch(miss, webhooks, miss);
   }
 });
 

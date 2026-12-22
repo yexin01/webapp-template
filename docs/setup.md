@@ -42,6 +42,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S14 | Optional: create a search provider key (Tavily, Brave or Exa) with a spending limit | `WEBSEARCH_API_KEY`, `WEBSEARCH_PROVIDER`, `WEBSEARCH_MODE=sandbox` | [Web search](#web-search) | <!-- pack:websearch -->
 | S15 | Optional: to read real web pages, set `SCRAPE_MODE=sandbox` (no account); for pages drawn by JavaScript, create a Firecrawl key with a spending limit | `SCRAPE_MODE`, `SCRAPE_PROVIDER`, `SCRAPE_API_KEY` | [Reading web pages](#reading-web-pages) | <!-- pack:scrape -->
 | S16 | Optional: create a private bucket of an S3-compatible store, a key for it, and a CORS rule for your web app's origin | `FILES_S3_*`, `NEXT_PUBLIC_FILES_ORIGIN`, `FILES_MODE=sandbox` | [File store](#file-store) | <!-- pack:files -->
+| S17 | Optional: to send webhooks for real, set `OUTGOING_WEBHOOKS_MODE=sandbox` and a signing key | `OUTGOING_WEBHOOKS_MODE`, `OUTGOING_WEBHOOKS_SIGNING_KEY` | [Sending webhooks](#sending-webhooks) | <!-- pack:outgoing-webhooks -->
 
 ### Needed to deploy
 
@@ -65,6 +66,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | D16 | Put your Clerk user ID in `DIAGNOSTICS_OPERATOR_IDS` | [Verify the first preview](deployment.md#verify-the-first-preview) |
 | D17 | Make the adopter decisions (contacts, data policy, backups, performance targets) | [Before you launch](deployment.md#before-you-launch) |
 | D18 | Verify the production sending domain in Resend and create a production key, or set `EMAIL_MODE=disabled` | [Resend production](deployment.md#resend-production) | <!-- pack:resend -->
+| D19 | If the app sends webhooks, set the production signing key and mode, and run `drain-outbox` often enough for retries; else set `OUTGOING_WEBHOOKS_MODE=disabled` | [Webhooks production](deployment.md#webhooks-production) | <!-- pack:outgoing-webhooks -->
 
 ### Authorizations only the owner can give
 
@@ -423,6 +425,15 @@ Optional. In `mock` mode, the default, `/scrape` serves made-up pages and reques
 2. Check: open `/scrape` and read a page. With Firecrawl, `pnpm check:setup` also asks for the account's credits, which costs nothing.
 
 <!-- pack:scrape:end -->
+<!-- pack:outgoing-webhooks:start -->
+### Sending webhooks
+
+Optional. In `mock` mode, the default, `/webhooks` records each delivery and sends nothing ([features/outgoing-webhooks.md](features/outgoing-webhooks.md)).
+
+1. **[YOU S17]** To send for real, set `OUTGOING_WEBHOOKS_MODE=sandbox` and `OUTGOING_WEBHOOKS_SIGNING_KEY` (`openssl rand -hex 32`) in `.env`. The address you register must be public: a server on your own machine is refused.
+2. Check: open `/webhooks`, add the address, choose **Send test**, and see the delivery under **Deliveries**. A failed one is tried again by `cd apps/api && uv run python -m app.cli job drain-outbox` once it is due.
+
+<!-- pack:outgoing-webhooks:end -->
 ### You are done with Part 2 when
 
 **(A3)** this command

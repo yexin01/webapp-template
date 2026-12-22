@@ -148,6 +148,24 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("POST", f"{api}/notifications/read-all", 404, json={"up_to": UNKNOWN}, headers=a)
     sweep("PUT", f"{api}/notifications/preferences/tests.nobody", 404, json={"enabled": True}, headers=a)
     # pack:notifications:end
+    # pack:outgoing-webhooks:start
+    # The default mode is mock: a delivery is recorded and nothing is sent.
+    subscription = {"url": "https://example.com/hooks", "events": ["project.created"]}
+    for hooks in (f"{api}/webhook-endpoints", f"{api}/orgs/{ORG}/webhook-endpoints"):
+        created = sweep("POST", hooks, 201, json=subscription, headers=a).json()["id"]
+        endpoint = f"{hooks}/{created}"
+        sweep("GET", hooks, 200, headers=a)
+        sweep("POST", endpoint, 200, json={**subscription, "enabled": True, "revision": 1}, headers=a)
+        sweep("POST", endpoint, 409, json={**subscription, "revision": 2}, headers=a)
+        sweep("POST", f"{endpoint}/secret", 200, headers=a)
+        sweep("POST", f"{endpoint}/rotate-secret", 200, json={"version": 1}, headers=a)
+        unreadable = {**a, "Content-Type": "application/json"}
+        sweep("POST", f"{endpoint}/rotate-secret", 400, content=b'{"version": "\xff"}', headers=unreadable)
+        delivery = sweep("POST", f"{endpoint}/test", 200, headers=a).json()["id"]
+        sweep("GET", f"{endpoint}/deliveries", 200, headers=a)
+        sweep("POST", f"{endpoint}/deliveries/{delivery}/redeliver", 200, headers=a)
+        sweep("DELETE", endpoint, 204, headers=a)
+    # pack:outgoing-webhooks:end
     sweep("GET", f"{api}/diagnostics/access", 200, headers=a)
     sweep("GET", f"{api}/diagnostics/integrations", 200, headers=a)
     sweep("POST", f"{api}/diagnostics/integrations/database/check", 200, headers=a)
