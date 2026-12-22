@@ -704,6 +704,22 @@ describe("api client", () => {
   });
   // pack:stripe:end
 
+  // pack:websearch:start
+  it("sends a search of the web to the personal or the organization route, under the longer deadline", async () => {
+    const answer = { results: [], provider: "mock" };
+    const fetchMock = fetchAnswering(80, answer);
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient(async () => "t", { timeoutMs: 20, providerTimeoutMs: 2_000 });
+    await expect(api.webSearch(null, { query: "postgres", count: 8 })).resolves.toEqual(answer);
+    await expect(api.webSearch("org_acme", { query: "postgres", count: 8 })).resolves.toEqual(answer);
+    const [personal, organization] = [sentRequest(fetchMock, 0), sentRequest(fetchMock, 1)];
+    expect([personal.method, new URL(personal.url).pathname]).toEqual(["POST", "/api/v1/websearch"]);
+    expect(new URL(organization.url).pathname).toBe("/api/v1/orgs/org_acme/websearch");
+    expect(new URL(personal.url).search).toBe(""); // the query is never in an address
+    await expect(personal.clone().json()).resolves.toEqual({ query: "postgres", count: 8 });
+  });
+
+  // pack:websearch:end
   it("combines the caller's signal with the deadline", async () => {
     const caller = new AbortController();
     const cancelled = withDeadline(caller.signal, 1_000);
@@ -976,6 +992,7 @@ describe("compile-time contract (enforced by `pnpm typecheck`)", () => {
     expectTypeOf<Result<"proInsight">>().toEqualTypeOf<Schemas["ProInsight"]>();
     // pack:stripe:end
     expectTypeOf<Result<"llmCheck">>().toEqualTypeOf<Schemas["LLMCheck"]>(); // pack:llm
+    expectTypeOf<Result<"webSearch">>().toEqualTypeOf<Schemas["WebSearchResponse"]>(); // pack:websearch
     expectTypeOf<Result<"diagnosticsAccess">>().toEqualTypeOf<Schemas["DiagnosticsAccess"]>();
     expectTypeOf<Result<"integrations">>().toEqualTypeOf<Schemas["IntegrationsReport"]>();
     expectTypeOf<Result<"runIntegrationCheck">>().toEqualTypeOf<Schemas["IntegrationCheck"]>();

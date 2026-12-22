@@ -258,6 +258,15 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
       ),
     // pack:stripe:end
     llmCheck: () => send(client.POST("/api/v1/llm/check", viaProvider)), // pack:llm
+    // pack:websearch:start
+    /** One search of the web. The query goes to the search provider. */
+    webSearch: (orgId: string | null, body: Schemas["WebSearchRequest"]) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/websearch", { params: org(orgId), body, ...viaProvider })
+          : client.POST("/api/v1/websearch", { body, ...viaProvider }),
+      ),
+    // pack:websearch:end
     /** Whether the signed-in user may use the operator tools. An answer for every user, never a 404. */
     diagnosticsAccess: (readOptions?: ReadOptions) =>
       send(client.GET("/api/v1/diagnostics/access", readInit(readOptions))),
