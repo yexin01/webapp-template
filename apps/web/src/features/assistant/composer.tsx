@@ -80,7 +80,17 @@ export function Composer({
         {/* Keyed, so Send is never Stop's element under another type: the answer can end while Stop is pressed,
             and the press would then submit the form. */}
         {streaming ? (
-          <button key="stop" ref={stopRef} type="button" className="button" onClick={onStop}>
+          // Stop can stand where Send stood by the second click of a double click, which a browser counts as the
+          // second one (`detail`): it takes a click of its own, or a key.
+          <button
+            key="stop"
+            ref={stopRef}
+            type="button"
+            className="button"
+            onClick={(event) => {
+              if (event.detail <= 1) onStop();
+            }}
+          >
             Stop
           </button>
         ) : (

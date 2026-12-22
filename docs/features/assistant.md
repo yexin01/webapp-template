@@ -215,7 +215,7 @@ Tests that stay behind, and what to test in their place:
 | `tests/integration/test_*_model_tools.py` | Each tests the tool of another module | With that module: its tool reads what its caller may read, and no more |
 | `tests/unit/test_scrape_model_tools.py` | The same, for the tool that reads web pages | With that module | <!-- pack:scrape -->
 | `tests/integration/test_packs_together.py` | The app harness and five other packs; an app without one of them has no such file | One run through your product: a question answered from a file that the asker uploaded |
-| `features/assistant/assistant-panel.test.tsx`, `features/assistant/composer.test.tsx`, `features/assistant/sent.test.ts`, `features/assistant/answer-state.test.ts`, `lib/api/assistant-stream.test.ts`, `app/assistant/page.test.tsx` | The template's web kit and generated types | A message that the API may not have is sent again with the same ID; an answer's events are read however the bytes are cut; a lost connection is an interrupted answer; a click on Stop sends nothing; the page shows the day's tokens |
+| `features/assistant/assistant-panel.test.tsx`, `features/assistant/composer.test.tsx`, `features/assistant/sent.test.ts`, `features/assistant/answer-state.test.ts`, `lib/api/assistant-stream.test.ts`, `app/assistant/page.test.tsx` | The template's web kit and generated types | A message that the API may not have is sent again with the same ID; an answer's events are read however the bytes are cut; a lost connection is an interrupted answer; a click on Stop sends nothing, and the second click of a double click on Send stops nothing; the page shows the day's tokens |
 
 Around the files, do what the index lists under [What the template does around every feature](README.md#what-the-template-does-around-every-feature). Do not put the run on your request threads or on `OwnThreads`: it has a thread of its own, which `routes.py` starts.
 
@@ -249,7 +249,7 @@ What this cannot catch:
 
 ## Edge cases handled
 
-API tests are under `apps/api/tests/`: a name without a file is in `integration/test_assistant_api.py`; "gate", "addresses", "history" and "stream" are `unit/test_assistant_<name>.py`. "Panel" is `apps/web/src/features/assistant/assistant-panel.test.tsx`, "client" `apps/web/src/lib/api/assistant-stream.test.ts`, "Markdown" `apps/web/src/features/assistant/markdown.test.ts`.
+API tests are under `apps/api/tests/`: a name without a file is in `integration/test_assistant_api.py`; "gate", "addresses", "history" and "stream" are `unit/test_assistant_<name>.py`. "Panel" is `apps/web/src/features/assistant/assistant-panel.test.tsx`, "client" `apps/web/src/lib/api/assistant-stream.test.ts`, "Markdown" `apps/web/src/features/assistant/markdown.test.ts`, "composer" `apps/web/src/features/assistant/composer.test.tsx`.
 
 | Case | What happens | Test |
 |---|---|---|
@@ -266,6 +266,7 @@ API tests are under `apps/api/tests/`: a name without a file is in `integration/
 | A caller who goes away; the page left | The run stops, what was said is kept | `test_a_client_that_disconnects_stops_the_run`; panel: "stops when the page is left" |
 | A stop before the first word | Cancelled; the page asks what was kept. A message that never reached the API stays on the thread, unconfirmed | panel: "stops before the first word"; stream: `test_a_run_stopped_before_it_said_anything_ends_with_a_failure` |
 | A stop while the conversation is being made, or while a refused message is looked up | The words go back into the box, and the composer is free | panel: "leaves the composer free", "stops asking when a Stop comes while a refused message is looked up" |
+| A double click, or a double tap, on Send | The answer goes on: Stop takes the place of Send, and ignores the second click of the two | composer: "does not stop the answer it asked for" |
 | The page opened again during a run | It shows what is stored and asks again until the run has ended | panel: "is waited for" |
 | The API removes the answer another page waits for (refused before the model's first answer) | The answer and its question leave the thread, and Send works again. What that page sent itself stays | panel: "leaves the thread with its question"; `answer-state.test.ts` |
 | A stream cut without `completed` or `failed`, or silent too long | An interrupted answer | client: "are an interrupted answer when the connection drops", "after a silence longer than the pings allow"; panel: "shows an answer whose stream ends with nothing" |
