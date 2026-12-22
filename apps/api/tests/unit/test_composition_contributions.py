@@ -69,6 +69,11 @@ HANDLERS = {
     "identity.user_deleted": ["billing.end_deleted_users_subscription"],  # pack:stripe
     "projects.created": ["projects.analytics"],
 }
+SLOW_TYPES = [
+    # The types with a slow handler, whose events run apart from the others (ARCH-15): a module that subscribes one as
+    # slow adds its type here. (The comment also keeps the list's shape when every pack's line is removed.)
+    "identity.user_deleted",  # pack:stripe
+]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -454,6 +459,29 @@ def test_a_built_container_has_the_jobs_and_handlers_it_had_when_the_builders_re
         assert subscribed(kernel.handlers) == HANDLERS
         for event_type, expected in HANDLERS.items():
             assert names(kernel.handlers, event_type) == expected
+        assert kernel.handlers.slow_types() == SLOW_TYPES
+    finally:
+        container.close()
+
+
+def test_a_slow_subscription_makes_its_events_type_slow_for_every_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An event is claimed as a whole, so one slow handler puts every handler of its type on the slow places. A type
+    nobody subscribes to is not slow (ARCH-15)."""
+    also_contribute(
+        monkeypatch,
+        "build_projects",
+        subscriptions=[
+            Subscription(Pinged, "projects.pinged", ignore),
+            Subscription(Pinged, "projects.waits", ignore, slow=True),
+        ],
+    )
+    container = build_container(make_settings())
+    try:
+        handlers = container.kernel.handlers
+        assert handlers.is_slow(Pinged.event_type)
+        assert not handlers.is_slow(ProjectCreated.event_type)
+        assert not handlers.is_slow("tests.nobody_subscribes")
+        assert handlers.slow_types() == sorted([Pinged.event_type, *SLOW_TYPES])
     finally:
         container.close()
 
