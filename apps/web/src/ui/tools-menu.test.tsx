@@ -93,6 +93,30 @@ describe("tools menu", () => {
     expect(isOpen()).toBe(false);
   });
 
+  // The link is hidden with the list: without this, the focus of a keyboard user falls to the top of the page.
+  it("gives the focus back to the button when a tool is chosen with the keyboard", async () => {
+    show();
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.tab();
+    const link = screen.getByRole("link", { name: "First" });
+    expect(link).toHaveFocus();
+    link.addEventListener("click", (event) => event.preventDefault());
+    await userEvent.keyboard("{Enter}");
+    expect(isOpen()).toBe(false);
+    expect(button()).toHaveFocus();
+  });
+
+  it("leaves the focus where a press of the mouse put it", async () => {
+    show();
+    await userEvent.click(button());
+    const link = screen.getByRole("link", { name: "First" });
+    link.addEventListener("click", (event) => event.preventDefault());
+    await userEvent.click(link);
+    expect(isOpen()).toBe(false);
+    expect(button()).not.toHaveFocus();
+  });
+
   it.each([
     ["/second", ["Second"]],
     ["/second/below", ["Second"]],
