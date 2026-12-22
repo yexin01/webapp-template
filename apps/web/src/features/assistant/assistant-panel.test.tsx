@@ -1,0 +1,1026 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import type { AssistantEvent } from "@/lib/api/assistant-stream";
+import type { Schemas } from "@/lib/api/client";
+import { ApiError } from "@/lib/api/errors";
+
+import { AssistantPanel } from "./assistant-panel";
+import { POLL_MS } from "./use-thread";
+
+const api = vi.hoisted(() => ({
+  listConversations: vi.fn(),
+  getConversation: vi.fn(),
+  createConversation: vi.fn(),
+  deleteConversation: vi.fn(),
+  listMessages: vi.fn(),
+  sendMessage: vi.fn(),
+}));
+vi.mock("@/lib/api/use-api", () => ({ useApi: () => api }));
+vi.mock("@clerk/nextjs", () => ({
+  useAuth: () => ({ isLoaded: true, userId: "user_1" }),
+  useClerk: () => ({ status: "ready" }),
+  useOrganization: () => ({ isLoaded: true, organization: null, membership: null }),
+}));
+
+const NOW = "2026-12-22T10:00:00Z";
+
+const conversation = (id: string, title: string): Schemas["Conversation"] => ({
+  id,
+  title,
+  created_at: NOW,
+  updated_at: NOW,
+});
+
+const said = (
+  id: string,
+  role: "user" | "assistant",
+  text: string,
+  more: Partial<Schemas["Message"]> = {},
+): Schemas["Message"] => ({
+  id,
+  role,
+  parts: text ? [{ type: "text", text }] : [],
+  status: "complete",
+  error_code: null,
+  usage: { input_tokens: 1, output_tokens: 1, cached_input_tokens: 0 },
+  created_at: NOW,
+  completed_at: NOW,
+  ...more,
+});
+
+const conversations = (
+  items: Schemas["Conversation"][],
+  more: Partial<Schemas["ConversationPage"]> = {},
+): Schemas["ConversationPage"] => ({
+  items,
+  next_cursor: null,
+  can: { use: true },
+  available: true,
+  ...more,
+});
+
+/** A page of messages: newest first, as the API lists them. */
+const messages = (items: Schemas["Message"][], nextCursor: string | null = null): Schemas["MessagePage"] => ({
+  items,
+  next_cursor: nextCursor,
+  can: { use: true },
+});
+
+/** One call of sendMessage, driven by the test: the events of its answer and how the stream ends. */
+type Run = {
+  conversationId: string;
+  message: Schemas["MessageSend"];
+  signal: AbortSignal;
+  emit: (...events: AssistantEvent[]) => Promise<void>;
+  /** The stream ends without "completed" or "failed". */
+  cut: () => Promise<void>;
+  refuse: (error: unknown) => Promise<void>;
+};
+let runs: Run[] = [];
+
+function driveSends() {
+  runs = [];
+  api.sendMessage.mockImplementation(
+    (
+      _org: string | null,
+      conversationId: string,
+      message: Schemas["MessageSend"],
+      { signal, onEvent }: { signal: AbortSignal; onEvent: (event: AssistantEvent) => void },
+    ) =>
+      new Promise((resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        runs.push({
+          conversationId,
+          message,
+          signal,
+          emit: (...events) =>
+            act(async () => {
+              for (const event of events) {
+                onEvent(event);
+                if (event.type === "completed" || event.type === "failed") resolve(event);
+              }
+            }),
+          cut: () => act(async () => resolve(null)),
+          refuse: (error) => act(async () => reject(error)),
+        });
+      }),
+  );
+}
+
+const started = (run: Run, answerId = "a1"): AssistantEvent => ({
+  type: "started",
+  conversation_id: run.conversationId,
+  user_message_id: run.message.id,
+  message_id: answerId,
+});
+const textEvent = (value: string): AssistantEvent => ({ type: "text", text: value });
+const completed = (id: string, text: string): AssistantEvent => ({
+  type: "completed",
+  message: said(id, "assistant", text),
+});
+
+beforeEach(() => {
+  api.listConversations.mockReset().mockResolvedValue(conversations([]));
+  api.getConversation.mockReset().mockResolvedValue(conversation("c1", "Hello there"));
+  api.createConversation.mockReset().mockResolvedValue(conversation("c1", ""));
+  api.deleteConversation.mockReset().mockResolvedValue(undefined);
+  api.listMessages.mockReset().mockResolvedValue(messages([]));
+  api.sendMessage.mockReset();
+  driveSends();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+});
+
+afterEach(() => vi.useRealTimers());
+
+const box = () => screen.getByLabelText<HTMLTextAreaElement>("Message");
+const thread = () => screen.getByRole("region", { name: "Conversation" });
+/** What a screen reader is told of the latest answer. */
+const announced = () => screen.getByRole("status", { name: "Latest answer" }).textContent;
+
+/** The panel with its conversation list and the open thread loaded. */
+async function renderPanel() {
+  const view = render(<AssistantPanel />);
+  await screen.findByRole("region", { name: "Conversation" });
+  return view;
+}
+
+/** Types a message, presses Enter and waits for the call that sends it. */
+async function ask(text: string, user = userEvent.setup()) {
+  const before = runs.length;
+  await user.type(box(), text);
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(runs).toHaveLength(before + 1));
+  return runs.at(-1)!;
+}
+
+/** Fake timers that userEvent and waitFor move on with. */
+function fakeTimers() {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  return userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+}
+const poll = () => act(() => vi.advanceTimersByTimeAsync(POLL_MS));
+
+describe("the conversations", () => {
+  it("opens the newest one, with its messages oldest first", async () => {
+    api.listConversations.mockResolvedValue(
+      conversations([conversation("c2", "Second"), conversation("c1", "First")]),
+    );
+    api.listMessages.mockResolvedValue(
+      messages([said("a1", "assistant", "An answer."), said("u1", "user", "A question.")]),
+    );
+    await renderPanel();
+
+    expect(await within(thread()).findByText("An answer.")).toBeInTheDocument();
+    expect(api.listMessages).toHaveBeenCalledWith(null, "c2", null, expect.anything());
+    const shown = within(thread())
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+    expect(shown[0]).toContain("A question.");
+    expect(shown[1]).toContain("An answer.");
+    expect(screen.getByRole("button", { name: "Second" })).toHaveAttribute("aria-current", "true");
+  });
+
+  it("opens another, and starts a new one", async () => {
+    api.listConversations.mockResolvedValue(
+      conversations([conversation("c2", "Second"), conversation("c1", "First")]),
+    );
+    api.listMessages.mockImplementation(async (_org: unknown, id: string) =>
+      messages([said(`${id}-u`, "user", `Question of ${id}`)]),
+    );
+    const user = userEvent.setup();
+    await renderPanel();
+    await screen.findByText("Question of c2");
+
+    await user.click(screen.getByRole("button", { name: "First" }));
+    expect(await screen.findByText("Question of c1")).toBeInTheDocument();
+    expect(screen.queryByText("Question of c2")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "New conversation" }));
+    expect(await screen.findByText("No messages yet")).toBeInTheDocument();
+    // Nothing is made on the server until something is asked.
+    expect(api.createConversation).not.toHaveBeenCalled();
+  });
+
+  it("deletes one after a question, and leaves a new one open if it was the open one", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "First")]));
+    api.listMessages.mockResolvedValue(messages([said("u1", "user", "A question.")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    await screen.findByText("A question.");
+
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    await user.click(screen.getByRole("button", { name: "Delete First" }));
+    expect(api.deleteConversation).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Delete First" }));
+    await waitFor(() => expect(screen.queryByText("A question.")).toBeNull());
+    expect(api.deleteConversation).toHaveBeenCalledWith(null, "c1");
+    expect(screen.getByText("No conversations yet.")).toBeInTheDocument();
+    expect(screen.getByText("No messages yet")).toBeInTheDocument();
+  });
+
+  it("says what to set when there is no model, and takes no message", async () => {
+    api.listConversations.mockResolvedValue(conversations([], { available: false }));
+    await renderPanel();
+    expect(await screen.findByText(/No language model is configured/)).toHaveTextContent("LLM_MODE=mock");
+    expect(box()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("shows why the list could not be read, and reads it again", async () => {
+    api.listConversations.mockRejectedValueOnce(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", null));
+    const user = userEvent.setup();
+    render(<AssistantPanel />);
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No conversations yet.")).toBeInTheDocument();
+  });
+});
+
+describe("a message and its answer", () => {
+  it("makes the conversation, shows the answer as it is written and names the conversation", async () => {
+    await renderPanel();
+    const run = await ask("Hello there");
+
+    expect(api.createConversation).toHaveBeenCalledWith(null, expect.any(String));
+    expect(run.conversationId).toBe("c1");
+    expect(run.message).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), text: "Hello there" });
+    // It shows from the first moment that it is working, and can be stopped.
+    expect(within(thread()).getByText("Hello there")).toBeInTheDocument();
+    expect(within(thread()).getByText("Working…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(box()).toHaveValue("");
+
+    await run.emit(started(run), textEvent("Good "), textEvent("morning"));
+    expect(await within(thread()).findByText("Good morning")).toBeInTheDocument();
+    expect(within(thread()).getByText("Writing…")).toBeInTheDocument();
+    // Not read out letter by letter: what a screen reader was told is that an answer is coming.
+    expect(announced()).toBe("The assistant is answering.");
+    expect(await screen.findByRole("button", { name: "Hello there" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+
+    await run.emit(textEvent(", friend."), completed("a1", "Good morning, friend."));
+    expect(within(thread()).getByText("Good morning, friend.")).toBeInTheDocument();
+    expect(announced()).toBe("The assistant answered: Good morning, friend.");
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    expect(api.createConversation).toHaveBeenCalledOnce();
+  });
+
+  it("sends with Enter; Shift+Enter breaks the line; an input method keeps its Enter", async () => {
+    const user = userEvent.setup();
+    await renderPanel();
+    await user.type(box(), "one{Shift>}{Enter}{/Shift}two");
+    expect(box()).toHaveValue("one\ntwo");
+    fireEvent.keyDown(box(), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(box(), { key: "Enter", keyCode: 229 });
+    expect(api.createConversation).not.toHaveBeenCalled();
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(runs).toHaveLength(1));
+    expect(runs[0]!.message.text).toBe("one\ntwo");
+  });
+
+  it("refuses an empty message and one that is too long, in the box", async () => {
+    const user = userEvent.setup();
+    await renderPanel();
+    await user.type(box(), "   ");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Write a message first.");
+
+    fireEvent.change(box(), { target: { value: "a".repeat(20_001) } });
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("at most 20,000 characters");
+    expect(api.createConversation).not.toHaveBeenCalled();
+  });
+
+  it("shows what each tool did as a line that opens, with its addresses as links", async () => {
+    await renderPanel();
+    const run = await ask("Look it up");
+    await run.emit(started(run), {
+      type: "tool_started",
+      call_id: "t1",
+      name: "any_tool",
+      label: "Search the web",
+      arguments: '{"query":"cats"}',
+    });
+    const line = within(thread()).getByText("Search the web").closest("details")!;
+    expect(line).toHaveTextContent("working…");
+    expect(line).toHaveTextContent('{"query":"cats"}');
+    expect(line).not.toHaveAttribute("open");
+
+    await run.emit({
+      type: "tool_finished",
+      call_id: "t1",
+      ok: true,
+      sources: ["https://example.com/cats", "javascript:alert(1)"],
+    });
+    expect(line).toHaveTextContent("done");
+    const links = within(line).getAllByRole("link", { hidden: true });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", "https://example.com/cats");
+    expect(links[0]).toHaveAttribute("rel", expect.stringContaining("noreferrer"));
+    // What is not an http(s) address stays text.
+    expect(line).toHaveTextContent("javascript:alert(1)");
+
+    await run.emit({ type: "tool_started", call_id: "t2", name: "x", label: "Read a page", arguments: "{}" });
+    await run.emit({ type: "tool_finished", call_id: "t2", ok: false, sources: [] });
+    expect(within(thread()).getByText("Read a page").closest("details")).toHaveTextContent("failed");
+  });
+
+  it("keeps a javascript: link of an answer as text", async () => {
+    await renderPanel();
+    const run = await ask("Give me a link");
+    await run.emit(
+      started(run),
+      completed("a1", "[click me](javascript:alert(1)) and [docs](https://a.example/x)"),
+    );
+    const answer = within(thread()).getAllByRole("listitem").at(-1)!;
+    expect(answer).toHaveTextContent("[click me](javascript:alert(1))");
+    const [link, ...others] = within(answer).getAllByRole("link");
+    expect(others).toHaveLength(0);
+    // The address is shown beside a text that hides it, and is followed only on a click.
+    expect(link).toHaveAttribute("href", "https://a.example/x");
+    expect(answer).toHaveTextContent("docs (https://a.example/x)");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer nofollow");
+  });
+
+  it("shows the whole host beside a link's text, however long it is", async () => {
+    const host = `your-bank.example.${"a".repeat(130)}.attacker.example`;
+    await renderPanel();
+    const run = await ask("Where is my bank?");
+    await run.emit(
+      started(run),
+      completed("a1", `Sign in at [your bank](https://${host}/${"p".repeat(300)}).`),
+    );
+    const answer = within(thread()).getAllByRole("listitem").at(-1)!;
+    expect(answer).toHaveTextContent(`your bank (https://${host}/…)`);
+    // What a screen reader is told names the host too.
+    expect(announced()).toContain(`https://${host}/`);
+  });
+
+  it("shows a very long answer whole, and follows it only while the reader is at its end", async () => {
+    await renderPanel();
+    const run = await ask("Tell me everything");
+    const view = thread();
+    // jsdom has no layout: the box is 100 high and what is in it 1000.
+    let height = 1000;
+    Object.defineProperty(view, "scrollHeight", { configurable: true, get: () => height });
+    Object.defineProperty(view, "clientHeight", { configurable: true, value: 100 });
+
+    await run.emit(started(run), textEvent("First part. "));
+    await within(view).findByText(/First part/);
+    await waitFor(() => expect(view.scrollTop).toBe(1000));
+
+    // The reader goes up: the answer goes on, and the view stays where it is.
+    view.scrollTop = 200;
+    fireEvent.scroll(view);
+    height = 2000;
+    const long = "word ".repeat(60_000);
+    await run.emit(textEvent(long));
+    await waitFor(() => expect(view.textContent!.length).toBeGreaterThan(long.length));
+    expect(view.scrollTop).toBe(200);
+
+    // Back at the end, it follows again.
+    view.scrollTop = 1900;
+    fireEvent.scroll(view);
+    height = 3000;
+    await run.emit(textEvent(" The end."));
+    await within(view).findByText(/The end\./);
+    await waitFor(() => expect(view.scrollTop).toBe(3000));
+  });
+});
+
+describe("an answer that does not end well", () => {
+  it("stops before the first word, and asks what was kept", async () => {
+    const user = fakeTimers();
+    await renderPanel();
+    const run = await ask("Never mind", user);
+    api.listMessages.mockResolvedValue(
+      messages([
+        said("a1", "assistant", "", { status: "cancelled" }),
+        said(run.message.id, "user", "Never mind"),
+      ]),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(run.signal.aborted).toBe(true);
+    expect(within(thread()).getByText("Stopped.")).toBeInTheDocument();
+    expect(announced()).toBe("Stopped.");
+    expect(box()).toHaveFocus();
+
+    await poll();
+    await poll();
+    await poll();
+    // The API had kept the message: what it stored is shown, once, and it is asked no more.
+    expect(within(thread()).getAllByRole("listitem")).toHaveLength(2);
+    expect(api.listMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows an answer whose stream ends with nothing as interrupted", async () => {
+    await renderPanel();
+    const run = await ask("Hello");
+    await run.cut();
+    expect(within(thread()).getByText("The answer was interrupted.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("keeps what was said when a stop comes while it is written", async () => {
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("Count", user);
+    await run.emit(started(run), textEvent("One, two,"));
+    await within(thread()).findByText("One, two,");
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(within(thread()).getByText("One, two,")).toBeInTheDocument();
+    expect(within(thread()).getByText("Stopped. What was said is kept.")).toBeInTheDocument();
+  });
+
+  it("is asked again with a new ID and the same words", async () => {
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("Try this", user);
+    await run.emit(started(run), { type: "failed", code: "time_up", message: "It took too long." });
+    expect(within(thread()).getByText("It took too long.")).toBeInTheDocument();
+    expect(announced()).toBe("It took too long.");
+    api.listMessages.mockResolvedValue(
+      messages([
+        said("a1", "assistant", "", { status: "failed", error_code: "time_up" }),
+        said(run.message.id, "user", "Try this"),
+      ]),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(runs).toHaveLength(2));
+    expect(runs[1]!.message.text).toBe("Try this");
+    expect(runs[1]!.message.id).not.toBe(run.message.id);
+  });
+
+  it("is sent again with the same ID while the API may not have it", async () => {
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("Are you there", user);
+    await run.refuse(ApiError.network());
+    // Not stored: it leaves the thread, and the words are back in the box.
+    await waitFor(() => expect(box()).toHaveValue("Are you there"));
+    expect(within(thread()).queryByText("Are you there")).toBeNull();
+
+    await user.click(box());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(runs).toHaveLength(2));
+    expect(runs[1]!.message.id).toBe(run.message.id);
+  });
+
+  it("is not sent again when the connection was lost after the API kept the message", async () => {
+    await renderPanel();
+    const run = await ask("Keep this");
+    api.listMessages.mockResolvedValue(
+      messages([
+        said("a1", "assistant", "", { status: "running", completed_at: null }),
+        said(run.message.id, "user", "Keep this"),
+      ]),
+    );
+    await run.refuse(ApiError.network());
+    await waitFor(() => expect(api.listMessages).toHaveBeenCalled());
+    expect(box()).toHaveValue("");
+    expect(within(thread()).getByText(/An answer is being written/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("shows why the API refused a message, and keeps the words", async () => {
+    await renderPanel();
+    const run = await ask("Too soon");
+    await run.refuse(new ApiError(429, "RATE_LIMITED", "Too many messages. Wait a moment.", "req9"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/wait/i);
+    expect(box()).toHaveValue("Too soon");
+    expect(announced()).toBe("");
+  });
+
+  it("can be tried again from the message that says why, with what is in the box then", async () => {
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("First try", user);
+    await run.refuse(ApiError.network());
+    await screen.findByRole("alert");
+    await user.type(box(), ", edited");
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(runs).toHaveLength(2));
+    expect(runs[1]!.message.text).toBe("First try, edited");
+    // The conversation made for the first try is the one that is used.
+    expect(runs[1]!.conversationId).toBe("c1");
+    expect(api.createConversation).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("stops before the conversation exists: nothing is sent, and the next message uses it", async () => {
+    let made: (conversation: Schemas["Conversation"]) => void = () => undefined;
+    api.createConversation.mockReturnValueOnce(new Promise((resolve) => (made = resolve)));
+    const user = userEvent.setup();
+    await renderPanel();
+    await user.type(box(), "Too quick{Enter}");
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await act(async () => made(conversation("c1", "")));
+    expect(api.sendMessage).not.toHaveBeenCalled();
+    expect(box()).toHaveValue("Too quick");
+    expect(within(thread()).queryByText("Too quick")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(runs).toHaveLength(1));
+    expect(runs[0]!.conversationId).toBe("c1");
+    expect(api.createConversation).toHaveBeenCalledOnce();
+  });
+
+  it("in a conversation deleted elsewhere keeps the words, and starts a new one with them", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("gone", "Old one")]));
+    api.listMessages.mockResolvedValueOnce(messages([said("u0", "user", "Before")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    await screen.findByText("Before");
+
+    const run = await ask("Still here?", user);
+    api.listMessages.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found.", null));
+    await run.refuse(new ApiError(404, "NOT_FOUND", "Not found.", null));
+
+    expect(await screen.findByText(/This conversation was deleted/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Old one" })).toBeNull();
+    expect(box()).toHaveValue("Still here?");
+    api.createConversation.mockResolvedValue(conversation("c2", ""));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(runs).toHaveLength(2));
+    expect(runs[1]!.conversationId).toBe("c2");
+  });
+
+  it("stops when the page is left", async () => {
+    const view = await renderPanel();
+    const run = await ask("Long task");
+    view.unmount();
+    expect(run.signal.aborted).toBe(true);
+  });
+});
+
+describe("an answer written elsewhere: the page opened again, or another tab", () => {
+  const written = messages([
+    said("a1", "assistant", "", { status: "running", completed_at: null }),
+    said("u1", "user", "Still going?"),
+  ]);
+  const ended = messages([said("a1", "assistant", "Done now."), said("u1", "user", "Still going?")]);
+
+  beforeEach(() => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Still going?")]));
+  });
+
+  it("is waited for: the conversation is read again until the run has ended", async () => {
+    fakeTimers();
+    api.listMessages.mockResolvedValueOnce(written).mockResolvedValueOnce(written).mockResolvedValue(ended);
+    await renderPanel();
+    expect(await screen.findByText(/An answer is being written/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+
+    await poll();
+    expect(api.listMessages).toHaveBeenCalledTimes(2);
+    await poll();
+    expect(await within(thread()).findByText("Done now.")).toBeInTheDocument();
+    expect(announced()).toBe("The assistant answered: Done now.");
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    await poll();
+    await poll();
+    expect(api.listMessages).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops asking after a failure until Try again", async () => {
+    const user = fakeTimers();
+    api.listMessages
+      .mockResolvedValueOnce(written)
+      .mockRejectedValueOnce(ApiError.network())
+      .mockResolvedValue(ended);
+    await renderPanel();
+    await screen.findByText(/An answer is being written/);
+    await poll();
+    await poll();
+    await poll();
+    expect(api.listMessages).toHaveBeenCalledTimes(2);
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await poll();
+    expect(await within(thread()).findByText("Done now.")).toBeInTheDocument();
+  });
+
+  it("refuses a second message: the words stay, and the other answer is shown", async () => {
+    fakeTimers();
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    api.listMessages.mockResolvedValueOnce(messages([said("u0", "user", "Earlier")]));
+    await renderPanel();
+    await screen.findByText("Earlier");
+
+    const run = await ask("From this tab", user);
+    api.listMessages.mockResolvedValueOnce(written).mockResolvedValue(ended);
+    await run.refuse(new ApiError(409, "CONFLICT", "An answer is still being written.", null));
+    expect(await screen.findByRole("alert")).toHaveTextContent("still being written");
+    expect(box()).toHaveValue("From this tab");
+    expect(within(thread()).getByText(/An answer is being written/)).toBeInTheDocument();
+
+    await poll();
+    expect(await within(thread()).findByText("Done now.")).toBeInTheDocument();
+  });
+});
+
+describe("earlier messages", () => {
+  it("are loaded above the ones shown", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Long one")]));
+    api.listMessages
+      .mockResolvedValueOnce(messages([said("u2", "user", "Newer")], "c-older"))
+      .mockRejectedValueOnce(ApiError.network())
+      .mockResolvedValueOnce(messages([said("u1", "user", "Older")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Show earlier messages" }));
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Older")).toBeInTheDocument();
+    expect(api.listMessages).toHaveBeenLastCalledWith(null, "c1", "c-older");
+    const shown = within(thread())
+      .getAllByRole("listitem")
+      .map((item) => item.textContent);
+    expect(shown[0]).toContain("Older");
+    expect(shown[1]).toContain("Newer");
+    expect(screen.queryByRole("button", { name: "Show earlier messages" })).toBeNull();
+  });
+});
+
+/** A promise a test settles when it chooses. */
+function later<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((keep, refuse) => {
+    resolve = keep;
+    reject = refuse;
+  });
+  return { promise, resolve, reject };
+}
+
+const items = () => within(thread()).queryAllByRole("listitem");
+const sendButton = () => screen.getByRole("button", { name: "Send" });
+const tryAgain = () => screen.getByRole("button", { name: "Try again" });
+const refusal = () => new ApiError(429, "RATE_LIMITED", "Too many messages. Wait a moment.", null);
+
+describe("a message the API may or may not have", () => {
+  const open = () => api.listConversations.mockResolvedValue(conversations([conversation("c1", "Titled")]));
+
+  it("leaves the composer free when the conversation cannot be made after a Stop", async () => {
+    const made = later<Schemas["Conversation"]>();
+    api.createConversation.mockReturnValueOnce(made.promise);
+    const user = userEvent.setup();
+    await renderPanel();
+    await user.type(box(), "Hello{Enter}");
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await act(async () => made.reject(ApiError.timeout()));
+
+    expect(items()).toHaveLength(0);
+    expect(box()).toHaveValue("Hello");
+    expect(sendButton()).toBeEnabled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(announced()).toBe("Stopped.");
+  });
+
+  it("keeps the words and stops asking when a Stop comes while a refused message is looked up", async () => {
+    const user = fakeTimers();
+    open();
+    await renderPanel();
+    const run = await ask("Too many", user);
+    const look = later<Schemas["MessagePage"]>();
+    api.listMessages.mockReturnValueOnce(look.promise);
+    await run.refuse(refusal());
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await act(async () => look.resolve(messages([])));
+
+    expect(items()).toHaveLength(0);
+    expect(box()).toHaveValue("Too many");
+    expect(sendButton()).toBeEnabled();
+    const reads = api.listMessages.mock.calls.length;
+    await poll();
+    await poll();
+    await poll();
+    expect(api.listMessages).toHaveBeenCalledTimes(reads);
+  });
+
+  it("is sent anew once a read has shown that the API kept it", async () => {
+    const user = fakeTimers();
+    open();
+    await renderPanel();
+    const run = await ask("continue", user);
+    api.listMessages.mockResolvedValue(
+      messages([
+        said("a1", "assistant", "", { status: "cancelled" }),
+        said(run.message.id, "user", "continue"),
+      ]),
+    );
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await poll();
+    await poll();
+
+    const again = await ask("continue", user);
+    expect(again.message.id).not.toBe(run.message.id);
+    // The first stays where it was, with its answer; the second is below it.
+    expect(items().map((item) => item.textContent)).toEqual([
+      expect.stringContaining("continue"),
+      expect.stringContaining("Stopped."),
+      expect.stringContaining("continue"),
+      expect.stringContaining("Working…"),
+    ]);
+  });
+
+  it("gives the words back when the API says it has them already, and moves nothing", async () => {
+    const user = fakeTimers();
+    open();
+    await renderPanel();
+    const run = await ask("continue", user);
+    api.listMessages.mockResolvedValue(
+      messages([
+        said("a1", "assistant", "", { status: "cancelled" }),
+        said(run.message.id, "user", "continue"),
+      ]),
+    );
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+
+    // Before any read: nothing says yet that the API kept the first one, so the same ID goes.
+    const again = await ask("continue", user);
+    expect(again.message.id).toBe(run.message.id);
+    await again.refuse(new ApiError(409, "CONFLICT", "This message was already sent.", null));
+
+    expect(box()).toHaveValue("continue");
+    expect(screen.getByRole("alert")).toHaveTextContent("already sent");
+    expect(items().map((item) => item.textContent)).toEqual([
+      expect.stringContaining("continue"),
+      expect.stringContaining("Stopped."),
+    ]);
+    await user.click(box());
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(runs).toHaveLength(3));
+    const third = runs[2]!;
+    expect(third.message.id).not.toBe(run.message.id);
+    expect(third.message.text).toBe("continue");
+  });
+
+  it("keeps the words of a message asked again that the API never got", async () => {
+    open();
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("A long careful question", user);
+    await run.cut();
+    await user.click(tryAgain());
+    await waitFor(() => expect(runs).toHaveLength(2));
+    expect(runs[1]!.message.id).toBe(run.message.id);
+    await runs[1]!.refuse(ApiError.network());
+
+    await waitFor(() => expect(box()).toHaveValue("A long careful question"));
+    expect(items()).toHaveLength(0);
+  });
+
+  it("keeps the words of a message stopped before the API got it, when it is asked again and refused", async () => {
+    open();
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("Another long question", user);
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(run.signal.aborted).toBe(true);
+    await user.click(tryAgain());
+    await waitFor(() => expect(runs).toHaveLength(2));
+    await runs[1]!.refuse(new ApiError(503, "DEPENDENCY_UNAVAILABLE", "Down.", null));
+
+    await waitFor(() => expect(box()).toHaveValue("Another long question"));
+    expect(items()).toHaveLength(0);
+  });
+
+  it("keeps both when something was typed while a refused message was on its way", async () => {
+    open();
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("First", user);
+    await user.type(box(), "Second");
+    await run.refuse(refusal());
+
+    await waitFor(() => expect(box()).toHaveValue("First\n\nSecond"));
+  });
+
+  it("gives the words back when the conversation of a message asked again has been deleted", async () => {
+    open();
+    api.listMessages.mockResolvedValueOnce(
+      messages([said("a1", "assistant", "", { status: "failed" }), said("u1", "user", "Again please")]),
+    );
+    const user = userEvent.setup();
+    await renderPanel();
+    await screen.findByText("Again please");
+    api.listMessages.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found.", null));
+    await user.click(tryAgain());
+    await waitFor(() => expect(runs).toHaveLength(1));
+    await runs[0]!.refuse(new ApiError(404, "NOT_FOUND", "Not found.", null));
+
+    expect(await screen.findByText(/This conversation was deleted/)).toBeInTheDocument();
+    expect(box()).toHaveValue("Again please");
+  });
+
+  it("is not sent once the conversation has been left while the API was asked about it", async () => {
+    const user = fakeTimers();
+    api.listConversations.mockResolvedValue(
+      conversations([conversation("c1", "One"), conversation("c2", "Two")]),
+    );
+    await renderPanel();
+    await ask("Only once", user);
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    const look = later<Schemas["MessagePage"]>();
+    api.listMessages.mockReturnValueOnce(look.promise);
+    await user.click(tryAgain());
+    await user.click(screen.getByRole("button", { name: "Two" }));
+    await act(async () => look.resolve(messages([])));
+
+    expect(runs).toHaveLength(1);
+  });
+});
+
+describe("the name of a conversation", () => {
+  it("is read again after its first message, when it had none", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("Name me", user);
+    await run.emit(started(run));
+    expect(api.getConversation).toHaveBeenCalledWith(null, "c1", expect.anything());
+    expect(await screen.findByRole("button", { name: "Hello there" })).toBeInTheDocument();
+  });
+
+  it("is not read again when it has one", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "Titled")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    const run = await ask("More", user);
+    await run.emit(started(run));
+    expect(api.getConversation).not.toHaveBeenCalled();
+  });
+
+  it("is not that of the button that makes a new one", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "")]));
+    await renderPanel();
+    expect(screen.getByRole("button", { name: "Untitled conversation" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New conversation" })).toBeInTheDocument();
+  });
+});
+
+describe("where the keyboard is after a control has gone", () => {
+  const failed = () =>
+    messages([said("a1", "assistant", "", { status: "failed" }), said("u1", "user", "Q")], "older");
+
+  beforeEach(() => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "One")]));
+  });
+
+  it("goes to the first message that came after Show earlier messages", async () => {
+    api.listMessages
+      .mockResolvedValueOnce(messages([said("u2", "user", "Newer")], "older"))
+      .mockResolvedValueOnce(messages([said("u1", "user", "Older")], "older still"));
+    const user = userEvent.setup();
+    await renderPanel();
+    const earlier = await screen.findByRole("button", { name: "Show earlier messages" });
+    earlier.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByText("Older");
+
+    expect(items()[0]).toHaveTextContent("Older");
+    expect(items()[0]).toHaveFocus();
+  });
+
+  it("goes back to Show earlier messages when they cannot be read", async () => {
+    const page = later<Schemas["MessagePage"]>();
+    api.listMessages.mockResolvedValueOnce(failed()).mockReturnValueOnce(page.promise);
+    const user = userEvent.setup();
+    await renderPanel();
+    const earlier = await screen.findByRole("button", { name: "Show earlier messages" });
+    earlier.focus();
+    await user.keyboard("{Enter}");
+    // A browser takes the focus off a button that is disabled; jsdom does not, so this does.
+    act(() => {
+      const elsewhere = document.body.appendChild(document.createElement("button"));
+      elsewhere.focus();
+      elsewhere.remove();
+    });
+    expect(document.body).toHaveFocus();
+    await act(async () => page.reject(ApiError.network()));
+
+    expect(earlier).toHaveFocus();
+  });
+
+  it("goes to the message box after Try again of the earlier messages", async () => {
+    api.listMessages
+      .mockResolvedValueOnce(failed())
+      .mockRejectedValueOnce(ApiError.network())
+      .mockResolvedValueOnce(messages([said("u0", "user", "Old")]));
+    const user = userEvent.setup();
+    await renderPanel();
+    await user.click(await screen.findByRole("button", { name: "Show earlier messages" }));
+    const alert = await screen.findByRole("alert");
+    await user.click(within(alert).getByRole("button", { name: "Try again" }));
+    await screen.findByText("Old");
+
+    expect(box()).toHaveFocus();
+  });
+
+  it("goes to the message box after Try again under an answer", async () => {
+    api.listMessages.mockResolvedValueOnce(failed());
+    const user = userEvent.setup();
+    await renderPanel();
+    await screen.findByText("Q");
+    tryAgain().focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(runs).toHaveLength(1));
+
+    expect(box()).toHaveFocus();
+  });
+
+  it("goes to the message box after Try again of an answer written elsewhere", async () => {
+    const user = fakeTimers();
+    api.listMessages
+      .mockResolvedValueOnce(
+        messages([said("a1", "assistant", "", { status: "running" }), said("u1", "user", "Q")]),
+      )
+      .mockRejectedValueOnce(ApiError.network())
+      .mockResolvedValue(messages([said("a1", "assistant", "Done."), said("u1", "user", "Q")]));
+    await renderPanel();
+    await screen.findByText(/An answer is being written/);
+    await poll();
+    await user.click(tryAgain());
+
+    expect(box()).toHaveFocus();
+  });
+
+  it("goes to the message box once a conversation that did not load has loaded", async () => {
+    api.listMessages
+      .mockRejectedValueOnce(ApiError.network())
+      .mockResolvedValueOnce(messages([said("u1", "user", "Q")]));
+    const user = userEvent.setup();
+    render(<AssistantPanel />);
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    await screen.findByText("Q");
+
+    expect(box()).toHaveFocus();
+  });
+
+  it("goes to the new Try again when the conversation does not load again", async () => {
+    api.listMessages.mockRejectedValue(ApiError.network());
+    const user = userEvent.setup();
+    render(<AssistantPanel />);
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(api.listMessages).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(tryAgain()).toHaveFocus());
+  });
+});
+
+describe("what a screen reader is told", () => {
+  it("says that an answer is coming, once, and then the answer", async () => {
+    await renderPanel();
+    const run = await ask("Hello");
+    expect(announced()).toBe("The assistant is answering.");
+    await run.emit(started(run), textEvent("Hi"));
+    await within(thread()).findByText("Hi");
+    expect(announced()).toBe("The assistant is answering.");
+    await run.emit(completed("a1", "Hi there"));
+    expect(announced()).toBe("The assistant answered: Hi there");
+  });
+
+  it("does not go on saying so about a message that was refused", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("c1", "One")]));
+    await renderPanel();
+    const run = await ask("Hello");
+    await run.refuse(refusal());
+    await screen.findByRole("alert");
+    expect(announced()).toBe("");
+  });
+
+  it("says that a conversation was deleted in a region that was there before", async () => {
+    api.listConversations.mockResolvedValue(conversations([conversation("gone", "Old one")]));
+    api.listMessages.mockResolvedValueOnce(messages([said("u0", "user", "Before")]));
+    await renderPanel();
+    await screen.findByText("Before");
+    const before = screen.getAllByRole("status");
+    const run = await ask("Still here?");
+    api.listMessages.mockRejectedValue(new ApiError(404, "NOT_FOUND", "Not found.", null));
+    await run.refuse(new ApiError(404, "NOT_FOUND", "Not found.", null));
+
+    const note = (await screen.findByText(/This conversation was deleted/)).closest('[role="status"]');
+    expect(before).toContain(note);
+  });
+});
+
+describe("a code block", () => {
+  it("wraps, so that it never scrolls sideways and needs no tab stop", () => {
+    const css = readFileSync(path.join(import.meta.dirname, "assistant.module.css"), "utf8");
+    const rule = /\.code\s*\{([^}]*)\}/.exec(css)![1];
+    expect(rule).toMatch(/white-space:\s*pre-wrap;/);
+    expect(rule).toMatch(/overflow-wrap:\s*anywhere;/);
+  });
+});

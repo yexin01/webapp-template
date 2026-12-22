@@ -1,7 +1,9 @@
 import { configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { AssistantPanel } from "@/features/assistant"; // pack:assistant
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
+import { FilesPanel } from "@/features/files"; // pack:files
 import { IntegrationsPanel } from "@/features/integrations";
 import { LlmCheck, UsagePanel } from "@/features/llm"; // pack:llm
 import { NotificationBell, NotificationsPanel } from "@/features/notifications"; // pack:notifications
@@ -27,11 +29,28 @@ const api = vi.hoisted(() => ({
   deleteProject: vi.fn(),
   llmCheck: vi.fn(), // pack:llm
   llmUsage: vi.fn(), // pack:llm
+  // pack:assistant:start
+  listConversations: vi.fn(),
+  getConversation: vi.fn(),
+  createConversation: vi.fn(),
+  deleteConversation: vi.fn(),
+  listMessages: vi.fn(),
+  sendMessage: vi.fn(),
+  // pack:assistant:end
   webSearch: vi.fn(), // pack:websearch
   // pack:scrape:start
   scrapePage: vi.fn(),
   listSitePages: vi.fn(),
   // pack:scrape:end
+  // pack:files:start
+  listFiles: vi.fn(),
+  createFile: vi.fn(),
+  getFile: vi.fn(),
+  completeFile: vi.fn(),
+  downloadFile: vi.fn(),
+  fileText: vi.fn(),
+  deleteFile: vi.fn(),
+  // pack:files:end
   // pack:notifications:start
   listNotifications: vi.fn(),
   unreadNotifications: vi.fn(),
@@ -162,6 +181,62 @@ const spent = (used: number): Schemas["LLMUsage"] => ({
 });
 
 // pack:llm:end
+// pack:assistant:start
+const conversation = (id: string, title: string): Schemas["Conversation"] => ({
+  id,
+  title,
+  created_at: "2026-12-22T10:00:00Z",
+  updated_at: "2026-12-22T10:00:00Z",
+});
+const conversations = (
+  items: Schemas["Conversation"][],
+  next: string | null = null,
+  available = true,
+): Schemas["ConversationPage"] => ({ items, next_cursor: next, can: { use: true }, available });
+const message = (
+  id: string,
+  role: "user" | "assistant",
+  parts: Schemas["Message"]["parts"],
+  more: Partial<Schemas["Message"]> = {},
+): Schemas["Message"] => ({
+  id,
+  role,
+  parts,
+  status: "complete",
+  error_code: null,
+  usage: { input_tokens: 1, output_tokens: 1, cached_input_tokens: 0 },
+  created_at: "2026-12-22T10:00:00Z",
+  completed_at: "2026-12-22T10:00:00Z",
+  ...more,
+});
+const words = (text: string) => ({ type: "text" as const, text });
+const tool: Schemas["ToolPart"] = {
+  type: "tool",
+  call_id: "t1",
+  name: "search",
+  label: "Search the web",
+  arguments: '{"query":"trains"}',
+  ok: true,
+  sources: ["https://example.com/trains"],
+};
+/** Two questions, newest first: one answered with a tool, a list, code and a link, one that failed. */
+const exchange = () => [
+  message("a2", "assistant", [], { status: "failed", error_code: "time_up" }),
+  message("u2", "user", [words("And back?")]),
+  message("a1", "assistant", [
+    tool,
+    words(
+      "Two trains:\n\n- **early**, `07:10`\n- late, see [the table](https://example.com/table)\n\n```\nA1\n```",
+    ),
+  ]),
+  message("u1", "user", [words("When do trains go?")]),
+];
+const messages = (items: Schemas["Message"][], next: string | null = null): Schemas["MessagePage"] => ({
+  items,
+  next_cursor: next,
+  can: { use: true },
+});
+// pack:assistant:end
 // pack:scrape:start
 const webPage: Schemas["WebPage"] = {
   url: "https://example.com/",
@@ -183,6 +258,28 @@ const sitePages: Schemas["SitePageList"] = {
   truncated: false,
 };
 // pack:scrape:end
+// pack:files:start
+const stored = (id: string, name: string, patch: Partial<Schemas["FileOut"]> = {}): Schemas["FileOut"] => ({
+  id,
+  name,
+  media_type: "text/plain",
+  size_bytes: 1200,
+  status: "ready",
+  code: null,
+  detected_type: "text/plain",
+  characters: 5,
+  organization_scoped: false,
+  created_at: "2026-10-01T12:00:00Z",
+  can_delete: true,
+  ...patch,
+});
+const folder = (items: Schemas["FileOut"][], next: string | null = null): Schemas["FilePage"] => ({
+  items,
+  next_cursor: next,
+  can: { create: true, delete: true },
+});
+
+// pack:files:end
 // pack:notifications:start
 const notice = (id: string, patch: Partial<Schemas["Notification"]> = {}): Schemas["Notification"] => ({
   id,
@@ -267,11 +364,42 @@ beforeEach(() => {
   api.deleteProject.mockReset().mockResolvedValue(undefined);
   api.llmCheck.mockReset().mockResolvedValue(connected); // pack:llm
   api.llmUsage.mockReset().mockResolvedValue(spent(12_400)); // pack:llm
+  // pack:assistant:start
+  api.listConversations.mockReset().mockResolvedValue(conversations([conversation("c1", "Trip")], "c2"));
+  api.getConversation.mockReset().mockResolvedValue(conversation("c1", "Trip"));
+  api.createConversation.mockReset().mockResolvedValue(conversation("c1", ""));
+  api.deleteConversation.mockReset().mockResolvedValue(undefined);
+  api.listMessages.mockReset().mockResolvedValue(messages(exchange(), "m2"));
+  api.sendMessage.mockReset().mockReturnValue(never());
+  // pack:assistant:end
   api.webSearch.mockReset().mockResolvedValue(found); // pack:websearch
   // pack:scrape:start
   api.scrapePage.mockReset().mockResolvedValue(webPage);
   api.listSitePages.mockReset().mockResolvedValue(sitePages);
   // pack:scrape:end
+  // pack:files:start
+  api.listFiles
+    .mockReset()
+    .mockResolvedValue(
+      folder(
+        [
+          stored("f1", "notes.txt"),
+          stored("f2", "report.pdf", { status: "processing" }),
+          stored("f3", "half.txt", { status: "pending" }),
+          stored("f4", "scan.pdf", { status: "unsupported", code: "no_text", can_delete: false }),
+        ],
+        "c2",
+      ),
+    );
+  api.createFile.mockReset().mockReturnValue(new Promise(() => undefined));
+  api.getFile.mockReset().mockReturnValue(new Promise(() => undefined));
+  api.completeFile.mockReset();
+  api.downloadFile.mockReset();
+  api.deleteFile.mockReset().mockResolvedValue(undefined);
+  api.fileText
+    .mockReset()
+    .mockResolvedValue({ items: [{ position: 0, label: "Page 1", text: "hello" }], next_cursor: "c2" });
+  // pack:files:end
   // pack:notifications:start
   api.listNotifications.mockReset().mockResolvedValue(notices);
   api.unreadNotifications.mockReset().mockResolvedValue(notices);
@@ -580,6 +708,102 @@ describe("projects panel", () => {
   });
 });
 
+// pack:assistant:start
+describe("assistant", () => {
+  const opened = async () => {
+    const { container } = render(<AssistantPanel />);
+    await screen.findByRole("button", { name: "Send" });
+    await screen.findByText("And back?");
+    return container;
+  };
+  const empty = async () => {
+    api.listConversations.mockResolvedValue(conversations([]));
+    const { container } = render(<AssistantPanel />);
+    await screen.findByText("No messages yet");
+    return container;
+  };
+  /** A message sent, its answer not yet begun. */
+  const asked = async () => {
+    const container = await empty();
+    await user().type(screen.getByLabelText("Message"), "Hello{Enter}");
+    await screen.findByText("Working…");
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listConversations.mockReturnValue(never());
+        return render(<AssistantPanel />).container;
+      },
+    ],
+    ["no conversations yet", empty],
+    ["a conversation with tools, Markdown and a failed answer", opened],
+    [
+      "a tool line opened",
+      async () => {
+        const container = await opened();
+        await user().click(screen.getByText("Search the web"));
+        return container;
+      },
+    ],
+    ["an answer that is awaited", asked],
+    [
+      "an answer written elsewhere",
+      async () => {
+        api.listMessages.mockResolvedValue(
+          messages([
+            message("a1", "assistant", [], { status: "running" }),
+            message("u1", "user", [words("Hi")]),
+          ]),
+        );
+        const { container } = render(<AssistantPanel />);
+        await screen.findByText(/An answer is being written/);
+        return container;
+      },
+    ],
+    [
+      "a message refused",
+      async () => {
+        api.sendMessage.mockRejectedValue(unavailable);
+        const container = await empty();
+        await user().type(screen.getByLabelText("Message"), "Hello{Enter}");
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "an empty message",
+      async () => {
+        const container = await empty();
+        await user().click(screen.getByRole("button", { name: "Send" }));
+        await screen.findByText("Write a message first.");
+        return container;
+      },
+    ],
+    [
+      "no model configured",
+      async () => {
+        api.listConversations.mockResolvedValue(conversations([], null, false));
+        const { container } = render(<AssistantPanel />);
+        await screen.findByText(/No language model is configured/);
+        return container;
+      },
+    ],
+    [
+      "the list failed",
+      async () => {
+        api.listConversations.mockRejectedValue(unavailable);
+        const { container } = render(<AssistantPanel />);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+// pack:assistant:end
+
 // pack:websearch:start
 describe("web search", () => {
   const searched = async (query: string) => {
@@ -862,6 +1086,101 @@ describe("read a web page", () => {
 });
 
 // pack:scrape:end
+// pack:files:start
+describe("files panel", () => {
+  const shows = async () => {
+    const { container } = render(<FilesPanel />);
+    await screen.findByText("notes.txt");
+    return container;
+  };
+  const chosen = async () => {
+    const container = await shows();
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
+    await user().upload(input as HTMLInputElement, new File(["hello"], "new.txt", { type: "text/plain" }));
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listFiles.mockReturnValue(never());
+        const { container } = render(<FilesPanel />);
+        await screen.findByText("Loading files…");
+        return container;
+      },
+    ],
+    ["a list", shows],
+    [
+      "no files yet",
+      async () => {
+        api.listFiles.mockResolvedValue(folder([]));
+        const { container } = render(<FilesPanel />);
+        await screen.findByText("No files yet");
+        return container;
+      },
+    ],
+    [
+      "the list failed",
+      async () => {
+        api.listFiles.mockRejectedValue(unavailable);
+        const { container } = render(<FilesPanel />);
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+    [
+      "an upload under way",
+      async () => {
+        const container = await chosen();
+        await screen.findByRole("progressbar");
+        return container;
+      },
+    ],
+    [
+      "a refused upload",
+      async () => {
+        api.createFile.mockRejectedValue(new ApiError(409, "CONFLICT", "Not enough space.", null));
+        const container = await chosen();
+        await screen.findByText("Not enough space.");
+        return container;
+      },
+    ],
+    [
+      "a drop of a folder",
+      async () => {
+        const container = await shows();
+        const { fireEvent } = await import("@testing-library/react");
+        const item = { kind: "file", webkitGetAsEntry: () => ({ isDirectory: true }), getAsFile: () => null };
+        const dataTransfer = { items: [item], files: [], types: ["Files"] };
+        fireEvent.drop(screen.getByTestId("drop-zone"), { dataTransfer });
+        await screen.findByText(/A folder cannot be uploaded/);
+        return container;
+      },
+    ],
+    [
+      "a file's text",
+      async () => {
+        const container = await shows();
+        await user().click(screen.getByRole("button", { name: "Show text notes.txt" }));
+        await screen.findByText("hello");
+        return container;
+      },
+    ],
+    [
+      "a file's text that failed to load",
+      async () => {
+        api.fileText.mockRejectedValue(unavailable);
+        const container = await shows();
+        await user().click(screen.getByRole("button", { name: "Show text notes.txt" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:files:end
 // pack:notifications:start
 describe("notification bell", () => {
   const rang = async (name: string) => {

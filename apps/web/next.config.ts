@@ -82,6 +82,7 @@ function nextConfig(phase: string): NextConfig {
     clerkPublishableKey: env.clerkPublishableKey,
     posthogHost: env.analytics.enabled ? env.analytics.host : undefined, // pack:posthog
     sentryDsn: env.errorReporting.enabled ? env.errorReporting.dsn : undefined, // pack:sentry
+    filesOrigin: env.filesOrigin ?? undefined, // pack:files
     isDev,
   });
 
@@ -117,6 +118,11 @@ function nextConfig(phase: string): NextConfig {
       // Next.js serves /_next/mcp from `next dev` unless this is false. It asks for no credentials,
       // and `next dev` listens on every interface: off unless NEXT_DEV_MCP_ENABLED=true.
       mcpServer: env.devMcpServer,
+      // pack:files:start
+      // In mock the browser sends a file to the API through the rewrite below, and Next.js, which buffers every request
+      // body while there is a proxy.ts, cuts one at 10 MB without failing it. The most FILES_MAX_BYTES may be.
+      ...(env.filesThroughApp ? { proxyClientMaxBodySize: 100_000_000 } : {}),
+      // pack:files:end
     },
     // Expose only derived, non-secret flags to the browser bundle (read through src/lib/env.ts).
     env: {

@@ -143,7 +143,8 @@ class LanguageModelService:
     def generate_object[T: BaseModel](self, caller: Caller, request: ChatRequest, schema: type[T]) -> T:
         """An answer that is a ``schema``: validated here, and asked for once more, with what was wrong, when it does
         not fit. A refusal, or a second answer that does not fit, is a ``DependencyUnavailableError``. Both questions
-        share the request's ``timeout_seconds``."""
+        share the request's ``timeout_seconds``; without it each has the configured time of a call, so the two can take
+        twice that."""
         started = time.monotonic()
         asked = replace(request, output_schema=schema.model_json_schema())
         result = self.generate(caller, asked)

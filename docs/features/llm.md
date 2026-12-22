@@ -141,7 +141,7 @@ class DigestsService:
         return self._embeddings.embed_documents(Caller.of(ctx, "digests"), texts)
 ```
 
-- `generate` returns the whole answer. `stream(caller, request)` yields `TextDelta` events and last a `Completed` one with the whole answer. `generate_object(caller, request, Schema)` returns a validated Pydantic object, after one repair round if the first answer does not fit.
+- `generate` returns the whole answer. `stream(caller, request)` yields `TextDelta` events and last a `Completed` one with the whole answer. `generate_object(caller, request, Schema)` returns a validated Pydantic object, after one repair round if the first answer does not fit. With `timeout_seconds` on the request the two questions share it; without it each may take `LLM_ANSWER_TIMEOUT_SECONDS`, so a call that needs the repair can take twice that.
 - **Read a stream to its end, or close it** (`with contextlib.closing(model.stream(caller, request)) as events:`). Closing is what counts an answer you stop reading: a stream that is only dropped gives its place back when Python collects it, logs `llm_stream_dropped`, and is **not counted**, because a garbage collector can run on any thread, the event loop's included, and asks nothing of the database there.
 - `embed_query(caller, text)` embeds a question, `embed_documents` the texts that will be searched; some models treat them differently.
 - For a long list, take the vectors one request at a time: `for part in embeddings.embed_in_batches(caller, texts):`. The parts come in the order of the texts. Store each before asking for the next, and a later failure or a used-up budget loses nothing you paid for; stop asking and nothing more is sent. `embed_documents` is all of them or nothing.

@@ -9,6 +9,7 @@ What is verified, what is only assumed, what was deferred, and what the template
 | Unit, integration and security tests | Run locally with `pnpm verify`. Evidence is `mocked` (fakes and loopback stubs) or `local` (real software on one machine) |
 | AI agent access (MCP, off by default) | **Mocked only.** Tested with access tokens signed locally; no Clerk OAuth token and no MCP client has been seen (DEC-006) | <!-- pack:mcp -->
 | The external providers and hosted Supabase | **Mocked only.** No provider account has been contacted. The per-provider table, the tests behind it, and the command that upgrades each row: [integrations.md](integrations.md#status-of-each-integration) |
+| The assistant | **Mocked and local only:** scripted models and the mock against local PostgreSQL, and the page with its test tools. No provider's model has answered (`NOT RUN`) | <!-- pack:assistant -->
 | Vercel deployment | **Not deployed and not verified.** Packaging, routing and the function bundle are built with the pinned Vercel CLI and checked locally (`pnpm test:vercel-build`), which is not platform evidence |
 | Sandbox end-to-end tests (signed-in browser flows) | Written and not run: they need a Clerk development instance |
 | Stripe sandbox suite | Written and not run: it needs your sandbox key | <!-- pack:stripe -->
@@ -55,6 +56,7 @@ Each is true by design or by documentation and has not been observed. What would
 - **An LLM call can outlast `LLM_ANSWER_TIMEOUT_SECONDS`**, or a caller's shorter `timeout_seconds`. The time is checked after each read of an answer, of a refusal and of a model list, and before a request is sent again; no thread watches the call, so nothing cuts a wait short. Connecting, sending, and each read of the headers or of a body wait at most as long as was left when the request was sent, so a provider that falls silent can hold a call for one more such wait; and headers, or the line that gives a chunk's size in a chunked body, that arrive a few bytes at a time are not held to the time until they are complete (the HTTP library bounds their size). <!-- pack:llm -->
 - **Web search:** no adapter has met its provider; every request and answer in the tests is a stub's. Taken from the providers' documentation (read 2026-12-22) and not observed: the request fields and headers; the shape of each answer (Tavily's `published_date`, which it calls beta; Brave's `web.results` and its `page_age` without a zone; Exa's `highlights` and `publishedDate`); what each status and error code means (Tavily `432` and `433`; Brave `429 QUOTA_LIMITED` with `X-RateLimit-Reset`, and `402`; Exa `402` with its tags, and `403 PROHIBITED_CONTENT`); that Exa takes a list of domains to include and one to exclude in one request; how a provider takes a domain filter in its ASCII (punycode) form; and that each answers without compression when asked to. What Brave answers to more than 75 words is not documented; the adapter sends the first 75. Verify: with a key, run `pnpm check:setup`, then search on `/web-search` and, over HTTP, with each filter. <!-- pack:websearch -->
 - **Web search, the providers' terms** (read 2026-12-22; not legal advice): Brave's and Exa's do not allow storing results beyond showing them (Exa's: without written permission), Tavily's do. The search itself keeps none; an app that stores what a search returned, in a saved chat for one, needs Tavily, or the provider's permission. Links and wording: [the feature's guide](features/websearch.md#what-the-providers-terms-say-about-keeping-results). <!-- pack:websearch -->
+- **File store:** no store has been called. The S3 adapter has met a loopback stub that checks its signatures and AWS's published signing examples only. Not observed: a real upload from a browser and each provider's CORS behaviour (Supabase Storage documents no per-bucket CORS setting for its S3 endpoint, read 2026-12-22); whether each store keeps the `Content-Disposition: attachment` that a kept object carries, and whether R2 and Supabase Storage honour `response-content-disposition` and `response-content-type` in a signed address (their compatibility pages do not list them, read 2026-12-22; AWS documents both). The check on `/integrations` follows a download address and fails where the answer is not an attachment. MinIO's community repository was archived on 2026-04-25: it is for local tries only. <!-- pack:files -->
 - **A page opened in a browser with the placeholder Clerk pair:** no page of the web app was seen in a browser without a Clerk instance (command-line checks show the handshake redirect).
 
 <!-- template-only:start -->
@@ -122,6 +124,16 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - The ceiling on an access token's lifetime cannot be set above a day (`MCP_ACCESS_TOKEN_MAX_LIFETIME_SECONDS`, 60 to 86400). Clerk documents a lifetime of a day for its access tokens and no setting for it, so with Clerk the default is the only value that works, and it leaves no margin: should Clerk's tokens live a second longer than a day, every one is refused (NOT VERIFIED). Accepting longer tokens is a code change.
 
 <!-- pack:mcp:end -->
+<!-- pack:assistant:start -->
+**Assistant**
+
+- How a real model uses the tools and follows the instructions is not observed. Text a tool returns can still try to instruct the model (T-28); the model can only call tools that read what the person asking may read.
+- The address rule does not stop every leak: which of the addresses shown the model opens, a search query, and a page that encodes what it was sent into the addresses it shows can still carry a little ([features/assistant.md](features/assistant.md#which-addresses-a-tool-may-open)).
+- Leaving the page, or choosing another conversation, stops the answer being written. A run is not resumed after its server dies.
+- The places for runs at once are counted per API instance; the rate per user is counted in PostgreSQL, across instances.
+- On Vercel, that an answer arrives as it is written and may stay open for `ASSISTANT_RUN_SECONDS` is not observed.
+
+<!-- pack:assistant:end -->
 **Names**
 
 - A project name, and the name field of a module made with `pnpm new:module`, loses its surrounding whitespace. Through the API:

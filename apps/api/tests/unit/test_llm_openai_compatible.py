@@ -450,13 +450,29 @@ def test_a_generation_the_model_failed_is_not_a_setup_error(stream: bool, caplog
     assert "the-model's-own-words" not in caplog.text + str([record.__dict__ for record in caplog.records])
 
 
-def test_vllms_overflow_of_input_and_output_together_is_too_long() -> None:
-    """LLM-02: the usual overflow there, since a call always names its output limit; the limit is not dropped."""
+@pytest.mark.parametrize(
+    ("asked", "raised"),
+    [(8191, ContextTooLongError), (8192, ProviderRejectedError), (16384, ProviderRejectedError)],
+    ids=["below the context", "the whole context", "above the context"],
+)
+def test_vllms_overflow_is_the_users_text_only_where_a_shorter_one_would_fit(
+    asked: int, raised: type[Exception]
+) -> None:
+    """LLM-02: the usual overflow there, since a call always names its output limit; the limit is not dropped. An
+    output limit of the whole context or more leaves no room for any text: that is the operator's to set right."""
     said = (
-        "'max_tokens' or 'max_completion_tokens' is too large: 8192. This model's maximum context length is 8192 tokens"
-        " and your request has 5 input tokens (8192 > 8192 - 5)."
+        f"'max_tokens' or 'max_completion_tokens' is too large: {asked}. This model's maximum context length is 8192"
+        f" tokens and your request has 5000 input tokens ({asked} > 8192 - 5000)."
     )
     body = {"error": {"message": said, "type": "BadRequestError", "param": None, "code": 400}}
-    with provider_stub(Reply(status=400, body=body)) as stub, pytest.raises(ContextTooLongError):
-        COMPATIBLE.model(stub.url).complete(ChatRequest((Message.user("x"),), max_output_tokens=8192))
+    with provider_stub(Reply(status=400, body=body)) as stub, pytest.raises(raised):
+        COMPATIBLE.model(stub.url).complete(ChatRequest((Message.user("x"),), max_output_tokens=asked))
     assert len(stub.requests) == 1
+
+
+def test_a_list_of_allowed_values_is_no_range() -> None:
+    """LLM-02: a server that takes only some tool choices says so with a list, and is then asked in words."""
+    said = "tool_choice 'required' is not supported, it must be in ['auto', 'none']."
+    request = ChatRequest((Message.user("x"),), tools=TOOLS, tool_choice=ToolChoice.REQUIRED)
+    _result, sent = answered(request, refused(400, message=said), COMPATIBLE.reply(Answer(text="Hi."), stream=False))
+    assert [one.json()["tool_choice"] for one in sent] == ["required", "auto"]
