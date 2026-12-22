@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "mcp", "websearch", "assistant", "notifications"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "mcp", "websearch", "assistant", "notifications"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -76,6 +76,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["posthog", ["analytics"], "Product analytics", "PostHog"],
       ["resend", ["email"], "Transactional email", "Resend"],
       ["llm", [], "LLM connectivity check", "Anthropic or OpenAI"],
+      ["scrape", ["scraping", "web-scraping"], "Read a web page as Markdown", "The API's own fetcher, or Firecrawl"],
       ["mcp", ["agents"], "Read-only access for AI agents", "MCP with Clerk OAuth"],
       ["websearch", ["search", "web-search"], "Search the web", "Tavily, Brave or Exa"],
       ["assistant", ["ai-agent", "chat"], "An AI agent in a chat, with tools", "The llm pack's model"],
@@ -91,6 +92,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "NEXT_PUBLIC_POSTHOG_KEY, NEXT_PUBLIC_POSTHOG_HOST",
       "RESEND_API_KEY, EMAIL_FROM",
       "LLM_PROVIDER, LLM_API_KEY",
+      "SCRAPE_API_KEY (Firecrawl only)",
       "MCP_ENABLED (Clerk OAuth, no new account)",
       "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
       "None of its own (the llm pack's)",
@@ -291,6 +293,33 @@ test("websearch's identifiers match its module, settings, tool and providers, an
     "https://exa mple.com/",
   ]) {
     assert.doesNotMatch(miss, websearch, miss);
+  }
+});
+
+test("scrape's identifiers match its module, settings, names and provider, and never a word that only ends like it", () => {
+  const scrape = PACKS.find((p) => p.name === "scrape").identifiers;
+  for (const hit of [
+    "SCRAPE_MODE=mock",
+    "SCRAPE_API_KEY=",
+    "s.scrape_provider",
+    "from app.modules.scrape.module import ScrapeModule, build_scrape",
+    "apps/api/app/modules/scrape/adapters/firecrawl.py",
+    'import { ScrapePanel } from "@/features/scrape";',
+    '{ href: "/scrape", label: "Read a web page" }',
+    "api.scrapePage(orgId, url)",
+    "IntegrationKey.SCRAPE",
+    "POST /api/v1/scrape/pages",
+    "SCRAPE_RUN",
+    '"scrape_page_read"',
+    "ScrapeService",
+    "the scraping of web pages",
+    "FirecrawlReader",
+    "--selection no-scrape",
+  ]) {
+    assert.match(hit, scrape, hit);
+  }
+  for (const miss of ["a skyscraper", "scrap the file", "a scrapbook", "public_http", "read a web page", "def run(request)"]) {
+    assert.doesNotMatch(miss, scrape, miss);
   }
 });
 

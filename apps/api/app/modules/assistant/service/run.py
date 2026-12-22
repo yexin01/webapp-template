@@ -12,14 +12,21 @@ import secrets
 import threading
 from collections.abc import Callable, Generator, Iterator, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
 
 from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.application.tenant_writes import require_member
 from app.kernel.authorization import Access, Permission, authorize
-from app.kernel.errors import DomainError, ForbiddenError, InvalidRequestError, NotConfiguredError, NotFoundError
+from app.kernel.errors import (
+    DependencyUnavailableError,
+    DomainError,
+    ForbiddenError,
+    InvalidRequestError,
+    NotConfiguredError,
+    NotFoundError,
+)
 from app.kernel.model_tools import ModelTool
 from app.kernel.ports import Clock, Transactions, Tx
 from app.kernel.tenancy import ContextKind, TenantContext
@@ -58,7 +65,7 @@ from app.modules.assistant.domain import (
 )
 from app.modules.assistant.ports import ConversationRepository
 from app.modules.assistant.service.calls import Outcome, RunGoneError, ToolGate, offered_to
-from app.modules.assistant.service.history import addresses_from, build_history, shortened
+from app.modules.assistant.service.history import addresses_from, build_history, shortened, without_blank_text
 from app.modules.assistant.service.prompt import HeldResult, as_sent, system_prompt
 from app.modules.llm.api import (
     Caller,
@@ -287,7 +294,8 @@ class _Run:
             if step > 1:
                 self._still_mine()
             # The time before the stop: past it, the response has ended and set the stop, and this is why.
-            if self._out_of_time():
+            left = self._time_left()
+            if left <= 0:
                 yield from self._ending(MessageStatus.FAILED, ErrorCode.TIME_UP)
                 return
             if self.stop.is_set():
@@ -298,6 +306,7 @@ class _Run:
                 system=system,
                 tools=specs,
                 tool_choice=ToolChoice.NONE if last and specs else ToolChoice.AUTO,
+                timeout_seconds=left,
             )
             try:
                 result = yield from self._ask(request)
@@ -308,6 +317,12 @@ class _Run:
                 earlier = build_history(history, budget // 2)
                 turn = shortened(turn)
                 continue
+            except DependencyUnavailableError:
+                # What an adapter says when the time it was given is up, too.
+                if not (self.started and self._out_of_time()):
+                    raise
+                yield from self._ending(MessageStatus.FAILED, ErrorCode.TIME_UP)
+                return
             if result is None:  # out of time, or stopped
                 if self._out_of_time():
                     yield from self._ending(MessageStatus.FAILED, ErrorCode.TIME_UP)
@@ -415,8 +430,13 @@ class _Run:
         if running is None or running.id != self.run.message_id:
             raise RunGoneError
 
+    def _time_left(self) -> float:
+        """Seconds of the run's time still to go (AST-02); none at zero or less."""
+        spent = self.service.clock.now() - self.run.started_at
+        return self.service.limits.run_seconds - spent.total_seconds()
+
     def _out_of_time(self) -> bool:
-        return self.service.clock.now() - self.run.started_at >= timedelta(seconds=self.service.limits.run_seconds)
+        return self._time_left() <= 0
 
     def _keep_text(self) -> None:
         if self.pending_text:
@@ -481,8 +501,8 @@ def _stored(result: Result) -> Result:
 def _as_kept(message: Message, used: set[str]) -> tuple[Message, list[ToolCall]]:
     """The model's message and its calls as they are stored and sent back. Each call's ID is unique in the run: a
     provider may repeat an ID or give none. Arguments that cannot be kept (``storable``) are dropped, and their call
-    is marked as malformed, so that it is not run. A message that had to change is rebuilt without the content only its
-    provider reads, which holds what was changed."""
+    is marked as malformed, so that it is not run. A message that had to change, or that holds no content of its
+    provider's own, is rebuilt from its parts: without that content, which holds what was changed."""
     calls: list[ToolCall] = []
     changed = False
     for call in message.tool_calls:
@@ -495,10 +515,10 @@ def _as_kept(message: Message, used: set[str]) -> tuple[Message, list[ToolCall]]
         if not storable(call.arguments):
             call, changed = replace(call, arguments={}, malformed=True), True
         calls.append(replace(call, id=call_id))
-    if not changed:
-        return message, calls
+    if message.raw is not None and not changed:
+        return message, calls  # its provider gets its own content back, as it came
     ids = iter(calls)
-    parts = tuple(next(ids) if isinstance(part, ToolCall) else part for part in message.parts)
+    parts = tuple(next(ids) if isinstance(part, ToolCall) else part for part in without_blank_text(message.parts))
     return Message(message.role, parts), calls
 
 

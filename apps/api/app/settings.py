@@ -31,6 +31,7 @@ from app.modules.identity.settings import CLERK_KEY_SET_THREADS as CLERK_KEY_SET
 from app.modules.identity.settings import IdentitySettings, authorized_parties, identity_problems, identity_reservations
 from app.modules.llm.settings import LLMSettings, llm_problems, llm_reservations  # pack:llm
 from app.modules.mcp.settings import McpSettings, mcp_problems  # pack:mcp
+from app.modules.scrape.settings import ScrapeSettings, scrape_problems, scrape_reservations  # pack:scrape
 from app.modules.websearch.settings import (  # pack:websearch
     WebSearchSettings,  # pack:websearch
     websearch_problems,  # pack:websearch
@@ -50,6 +51,7 @@ class Settings(
     EmailSettings,  # pack:resend
     LLMSettings,  # pack:llm
     WebSearchSettings,  # pack:websearch
+    ScrapeSettings,  # pack:scrape
     AssistantSettings,  # pack:assistant
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
@@ -66,6 +68,7 @@ class Settings(
             *email_problems(self, self),  # pack:resend
             *llm_problems(self, self),  # pack:llm
             *websearch_problems(self, self),  # pack:websearch
+            *scrape_problems(self, self),  # pack:scrape
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
             *thread_budget_problems(self),
         ]
@@ -86,6 +89,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *identity_reservations(s),
         *email_reservations(s),  # pack:resend
         *websearch_reservations(s),  # pack:websearch
+        *scrape_reservations(s),  # pack:scrape
         *assistant_reservations(s),  # pack:assistant
     ]
 

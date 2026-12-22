@@ -392,6 +392,25 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
       return readAnswer(body, options);
     },
     // pack:assistant:end
+    // pack:scrape:start
+    /** The page at `url` as Markdown. The server waits for the page's site, so this may take long. */
+    scrapePage: (orgId: string | null, url: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/scrape", { params: org(orgId), body: { url }, ...viaProvider })
+          : client.POST("/api/v1/scrape", { body: { url }, ...viaProvider }),
+      ),
+    listSitePages: (orgId: string | null, url: string) =>
+      send(
+        orgId
+          ? client.POST("/api/v1/orgs/{org_id}/scrape/pages", {
+              params: org(orgId),
+              body: { url },
+              ...viaProvider,
+            })
+          : client.POST("/api/v1/scrape/pages", { body: { url }, ...viaProvider }),
+      ),
+    // pack:scrape:end
     // pack:notifications:start
     /** The signed-in user's notifications, newest first, with how many are unread. */
     listNotifications: (cursor?: string | null, readOptions?: ReadOptions) =>

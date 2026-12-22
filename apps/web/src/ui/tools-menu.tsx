@@ -19,6 +19,8 @@ export const TOOLS: readonly Tool[] = [
   // In the order the menu shows them.
   { href: "/assistant", label: "Assistant" }, // pack:assistant
   { href: "/web-search", label: "Web search" }, // pack:websearch
+  // In the order the menu shows them.
+  { href: "/scrape", label: "Read a web page" }, // pack:scrape
   { href: "/notifications", label: "Notifications" }, // pack:notifications
 ];
 

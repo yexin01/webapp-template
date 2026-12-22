@@ -37,7 +37,10 @@ logger = logging.getLogger(__name__)
 
 NOT_A_TOOL = "There is no tool of this name."
 NOT_JSON = "The arguments were not a JSON object."
-NOT_SHOWN = "Only an address that the user wrote, or that an earlier result contained, can be opened."
+NOT_SHOWN = (
+    "Only an address that the user wrote, or that an earlier result contained, can be opened; "
+    "one from long ago has to be written again."
+)
 TOO_MANY_OPENED = "No more addresses can be opened in this answer."
 TOOL_FAILED = "The tool failed."
 NO_MORE_TOOLS = "Not run: a call failed again and again, so no more tools run in this answer."

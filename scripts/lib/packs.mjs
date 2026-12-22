@@ -248,6 +248,28 @@ export const PACKS = [
       /(?<![a-z0-9])llm|anthropic|openai|gemini|mistral|(?:chat|embedding|language)[ _]?model|\bEmbeddingService\b|Context_?Too_?Long/i,
   }),
   pack({
+    name: "scrape",
+    aliases: ["scraping", "web-scraping"],
+    job: "Read a web page as Markdown",
+    provider: "The API's own fetcher, or Firecrawl",
+    keys: "SCRAPE_API_KEY (Firecrawl only)",
+    // The module and its adapters, the page /scrape, their tests and the feature's page. `public_http`, the one way to
+    // request an address somebody else named, and its tests are the kernel's: every app keeps them.
+    owns: [
+      "apps/api/app/modules/scrape/",
+      "apps/api/tests/unit/test_scrape_*.py",
+      "apps/api/tests/integration/test_scrape_routes.py",
+      "apps/web/src/features/scrape/",
+      "apps/web/src/app/scrape/",
+      "docs/features/scrape.md",
+    ],
+    // Every case runs with SCRAPE_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["SCRAPE_MODE"] }],
+    // Scraping by name, in any form of the word and in any name that starts with it (SCRAPE_MODE, ScrapeService,
+    // scrapePage), and the provider. Never a word that only ends like it (`skyscraper`) or plain `scrap`.
+    identifiers: /(?<![a-z])scrap(?:e|ing)|firecrawl/i,
+  }),
+  pack({
     name: "mcp",
     aliases: ["agents"],
     job: "Read-only access for AI agents",

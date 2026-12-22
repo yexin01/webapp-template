@@ -40,6 +40,7 @@ Each row has an ID. The step in the guide that does it carries a bold tag made o
 | S11 | Set `LLM_MODE=disabled`, or create a provider key with a spending limit | `LLM_*` | [LLM provider](#llm-provider) | <!-- pack:llm -->
 | S13 | Optional: create a Resend account, verify your sending domain, and create an API key | `RESEND_API_KEY`, `EMAIL_FROM`, `EMAIL_MODE=sandbox` | [Resend](#resend) | <!-- pack:resend -->
 | S14 | Optional: create a search provider key (Tavily, Brave or Exa) with a spending limit | `WEBSEARCH_API_KEY`, `WEBSEARCH_PROVIDER`, `WEBSEARCH_MODE=sandbox` | [Web search](#web-search) | <!-- pack:websearch -->
+| S15 | Optional: to read real web pages, set `SCRAPE_MODE=sandbox` (no account); for pages drawn by JavaScript, create a Firecrawl key with a spending limit | `SCRAPE_MODE`, `SCRAPE_PROVIDER`, `SCRAPE_API_KEY` | [Reading web pages](#reading-web-pages) | <!-- pack:scrape -->
 
 ### Needed to deploy
 
@@ -381,6 +382,15 @@ Optional: without it, `WEBSEARCH_MODE=mock` answers with made-up results.
 2. Check: `pnpm check:setup` searches for the word `example` once, which costs one search. Then search on `/web-search`. The provider receives every query ([features/websearch.md](features/websearch.md)).
 
 <!-- pack:websearch:end -->
+<!-- pack:scrape:start -->
+### Reading web pages
+
+Optional. In `mock` mode, the default, `/scrape` serves made-up pages and requests nothing ([features/scrape.md](features/scrape.md)).
+
+1. **[YOU S15]** To read real pages, set `SCRAPE_MODE=sandbox` in `.env`: the API fetches the page itself, with no account. Set `SCRAPE_USER_AGENT` to a name of your product (`MyProduct/1.0`): sites see it, and their `robots.txt` rules are matched by the part before `/`. For pages that draw themselves with JavaScript, create a key at [Firecrawl](https://docs.firecrawl.dev), **set a spending limit there**, and set `SCRAPE_PROVIDER=firecrawl` and `SCRAPE_API_KEY`. Firecrawl then receives every address read.
+2. Check: open `/scrape` and read a page. With Firecrawl, `pnpm check:setup` also asks for the account's credits, which costs nothing.
+
+<!-- pack:scrape:end -->
 ### You are done with Part 2 when
 
 **(A3)** this command

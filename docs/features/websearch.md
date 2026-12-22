@@ -200,12 +200,14 @@ Each search is one call to the provider, and a retry after a failure may be char
 
 As read on 2026-12-22. This is not legal advice: read the terms themselves, which set other limits too, before real users search.
 
-- **Brave** ([terms of service](https://api-dashboard.search.brave.com/documentation/resources/terms-of-service/index.html.md), last updated 2026-09-01): no storing, caching or database of search results beyond the transient storage that operating needs.
+- **Brave** ([terms of service](https://api-dashboard.search.brave.com/documentation/resources/terms-of-service/index.html.md), last updated 2026-09-01): no storing, caching or database of search results beyond the transient storage that operating needs. You must bind your own end users to the same limits.
 - **Exa** ([terms of service](https://exa.ai/assets/Exa_Labs_Terms_of_Service.pdf), §4.2(a)): no copying, storing or distributing of what the service gives, beyond a browser's temporary files for display, without written permission.
 - **Tavily** ([help article](https://help.tavily.com/articles/1612400809), [terms](https://www.tavily.com/terms)): results may be stored; what a page holds stays its publisher's.
 
-The pack's search keeps no result.
-The assistant keeps what its tools returned in the conversation, so an app that joins the two needs Tavily, or the provider's permission. <!-- pack:assistant -->
+Exa (§1.2(c) of its terms) and Tavily also take a perpetual licence to what you send them, the queries: say so in your app's privacy notice.
+
+The pack's search keeps no result. Code of your own that stores one needs Tavily, or the provider's permission.
+The assistant is such code: it keeps what its tools returned in the conversation. <!-- pack:assistant -->
 
 ## What it does not do
 
