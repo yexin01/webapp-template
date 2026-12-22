@@ -406,6 +406,41 @@ def test_without_an_embedding_model_it_says_what_to_set(make_harness: Callable[.
     assert "LLM_MODE" in add_text(h, "user_alice", "Handbook", HANDBOOK).json()["detail"]
 
 
+# -- An organization's routes refuse what the personal ones refuse ----------------------------------------------------
+
+
+def test_an_organizations_routes_refuse_what_the_personal_ones_refuse(make_harness: Callable[..., Harness]) -> None:
+    h = make_harness(settings_overrides={"rag_max_documents_per_owner": 1})
+    h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
+
+    assert add_text(h, "user_alice", "Blank", "\u200b", org=ACME).status_code == 400
+    assert search(h, "user_alice", "\u200b", org=ACME).status_code == 400
+    assert ask(h, "user_alice", "\u200b", org=ACME).status_code == 400
+    one = added(add_text(h, "user_alice", "First", "One.", org=ACME))
+    assert add_text(h, "user_alice", "Second", "Two.", org=ACME).status_code == 409
+    retry = h.client.post(f"{ORG_DOCUMENTS}/{one}/retry", headers=h.login("user_alice"))
+    assert retry.status_code == 409
+    # pack:scrape:start
+    assert add_page(h, "user_alice", "http://127.0.0.1/", org=ACME).status_code == 400
+    assert add_page(h, "user_alice", ARTICLE, org=ACME).status_code == 409
+    # pack:scrape:end
+
+
+def test_an_organizations_searches_and_pages_are_limited(make_harness: Callable[..., Harness]) -> None:
+    limits = {"rag_searches_per_user_per_minute": 1}
+    limits["scrape_pages_per_user_per_minute"] = 1  # pack:scrape
+    h = make_harness(settings_overrides=limits)
+    h.directory.set("user_alice", [ExternalMembership(ACME, Role.ADMIN)])
+
+    assert search(h, "user_alice", "anything", org=ACME).status_code == 200
+    assert search(h, "user_alice", "anything", org=ACME).status_code == 429
+    assert ask(h, "user_alice", "anything", org=ACME).status_code == 429
+    # pack:scrape:start
+    assert add_page(h, "user_alice", ARTICLE, org=ACME).status_code == 201
+    assert add_page(h, "user_alice", "https://example.org/other", org=ACME).status_code == 429
+    # pack:scrape:end
+
+
 # pack:scrape:start
 # -- A page, by its address -----------------------------------------------------------------------------------------
 
