@@ -156,10 +156,14 @@ def read_only_transactions(work: str) -> Iterator[None]:
         _READ_ONLY_WORK.reset(token)
 
 
-# How long a thread of the pass after a response waits for one of the worker connections the pass may use
-# (``Database.keeping_a_worker_connection_free``). It is no request thread, so it can wait far longer than the connect
-# timeout: the outcome of a handler that has run is then recorded, and the handler does not run again.
+# How long a thread of the pass after a response waits for a connection, in all: for one of the places the pass may
+# use (``Database.keeping_a_worker_connection_free``) and then in the pool. It is no request thread, so it can wait far
+# longer than the connect timeout: the outcome of a handler that has run is then recorded, and it does not run again.
 PASS_CONNECTION_WAIT_SECONDS = 60.0
+
+# The attribute that ``off_the_request_threads`` (``app.kernel.http.own_threads``, which this layer cannot import) sets
+# on a thread for work that no request thread is held for.
+_NO_REQUEST_THREAD = "takes_no_request_thread"
 
 
 class UnsafeLoginRoleError(DependencyUnavailableError):
@@ -200,9 +204,9 @@ class Database:
     """Lazily opened, concurrency-safe connection pools (one per process).
 
     **The thread budget.** A scoped request holds an ``app_api`` connection
-    across several threadpool hops, and needs a thread for each. Threads that
-    block outside a request scope must therefore never fill the threadpool,
-    or the holders they wait for cannot finish::
+    across several threadpool hops, and needs a thread for each. Request
+    threads that block outside a request scope must therefore never fill the
+    threadpool, or the holders they wait for cannot finish::
 
         scoped holders + connection waiters + bounded external work <= request_threads
 
@@ -212,12 +216,25 @@ class Database:
       answers, such as other providers' calls and Clerk membership reads and
       key-set lookups (``app.settings.reserved_request_threads``).
     - Connection waiters: at most
-      ``request_threads - api_pool_size - reserved_threads`` threads may wait
-      for a connection outside a request scope at once, for ``app_api`` and
-      ``app_worker`` connections together; past that, a call fails at once
-      with a 503, holding no thread. A scoped request that gave its place
-      back (``release()``) and waits for one again before its next block
-      counts as an ``app_api`` connection waiter while it waits.
+      ``request_threads - api_pool_size - reserved_threads`` request threads
+      may wait for a connection outside a request scope at once, for
+      ``app_api`` and ``app_worker`` connections together; past that, a call
+      fails at once with a 503, holding no thread. A scoped request that gave
+      its place back (``release()``) and waits for one again before its next
+      block counts as an ``app_api`` connection waiter while it waits.
+
+    A thread that is no request thread takes none of them away, so it takes
+    no waiter place and is never refused one: it waits in the pool's queue
+    with the others, in the order they came. What started it bounds how many
+    there are.
+
+    - The threads of the pass after a response
+      (``keeping_a_worker_connection_free``) wait for
+      ``PASS_CONNECTION_WAIT_SECONDS`` in all.
+    - A module's own threads (those of ``OwnThreads``, or one it starts
+      itself) and the readiness check, which say so
+      (``off_the_request_threads``), wait for the connect timeout, as a
+      request thread with a place does.
 
     Not counted:
 
@@ -323,7 +340,9 @@ class Database:
     def _configure(self, conn: BoundedConnection) -> None:
         conn.round_trip_timeout = self.round_trip_timeout
 
-    def begin(self, stack: ExitStack, role: str, query: sql.Composed, params: list[str]) -> psycopg.Connection:
+    def begin(
+        self, stack: ExitStack, role: str, query: sql.Composed, params: list[str], *, give_up: float | None = None
+    ) -> psycopg.Connection:
         """Check out a connection into ``stack``, open a transaction, and apply the setup statement.
 
         A connection that died while idle fails on its first round trip, before
@@ -331,13 +350,18 @@ class Database:
         is discarded, so this ends after at most one attempt per pooled
         connection plus one on a new connection. A connection that timed out is
         closed, not broken, and is never retried.
+
+        The pool's own wait is the connect timeout. With ``give_up`` (of
+        ``time.monotonic()``) each attempt waits for what is left until then,
+        so that replacing a dead connection gives no thread its wait anew.
         """
         pool = self._pool(role)
         for _ in range(pool.max_size + 1):
             attempt = ExitStack()
             conn: BoundedConnection | None = None
             try:
-                conn = attempt.enter_context(pool.connection())
+                wait = None if give_up is None else max(0.0, give_up - time.monotonic())
+                conn = attempt.enter_context(pool.connection(wait))
                 attempt.enter_context(conn.transaction())
                 if self._enforce_login_role:
                     self._require_safe_login_role(conn)
@@ -405,10 +429,11 @@ class Database:
         slow events leaves a connection to the others. With a pool of two there is only the one, and the others wait
         for it.
 
-        The mark is this thread's. A system transaction past a limit waits for a place, for at most
-        ``PASS_CONNECTION_WAIT_SECONDS``, then fails (``DependencyUnavailableError``, after the line
-        ``database_pass_connections_exhausted``). A transaction the thread opens inside another takes no place, so
-        that the thread cannot wait for itself: it takes a second connection, which no limit counts.
+        The mark is this thread's. A system transaction past a limit waits for a place, then for its connection in the
+        pool, ``PASS_CONNECTION_WAIT_SECONDS`` for both together, then fails (``DependencyUnavailableError``; past a
+        limit, after the line ``database_pass_connections_exhausted``). A transaction the thread opens inside another
+        takes no place, so that the thread cannot wait for itself: it takes a second connection, which no limit counts
+        and which it waits for no longer than the connect timeout, since it holds one meanwhile.
         """
         outer: bool | None = getattr(self._thread, "slow", None)  # None: not marked
         self._thread.slow = slow
@@ -418,25 +443,32 @@ class Database:
             self._thread.slow = outer
 
     @contextmanager
-    def _spared_place(self, role: str) -> Iterator[None]:
+    def _spared_place(self, role: str) -> Iterator[float | None]:
+        """On a thread of the pass: a place for a system transaction, and until when (``time.monotonic()``) the
+        transaction may wait for its connection. None where the pool's own wait holds: on every other thread, and
+        inside another transaction of this one."""
         thread = self._thread
         slow: bool | None = getattr(thread, "slow", None)
-        if role != WORKER_ROLE or slow is None or getattr(thread, "holds_place", False):
-            yield
+        if slow is None:
+            yield None
             return
-        # A slow thread takes a place of its kind first: waiting for it, it holds nothing that the others need.
-        limits = [(self._slow_places, self._slow_limit)] if slow else []
-        limits.append((self._pass_places, self._pass_limit))
         give_up = time.monotonic() + PASS_CONNECTION_WAIT_SECONDS
+        inside: bool = getattr(thread, "inside", False)
         with ExitStack() as held:
-            for places, limit in limits:
-                if not places.acquire(timeout=max(0.0, give_up - time.monotonic())):
-                    logger.warning("database_pass_connections_exhausted", extra={"slow": slow, "limit": limit})
-                    raise DependencyUnavailableError(DATABASE_UNAVAILABLE)
-                held.callback(places.release)
-            thread.holds_place = True
-            held.callback(setattr, thread, "holds_place", False)
-            yield
+            if role == WORKER_ROLE and not getattr(thread, "holds_place", False):
+                # A slow thread takes a place of its kind first: waiting for it, it holds nothing the others need.
+                limits = [(self._slow_places, self._slow_limit)] if slow else []
+                limits.append((self._pass_places, self._pass_limit))
+                for places, limit in limits:
+                    if not places.acquire(timeout=max(0.0, give_up - time.monotonic())):
+                        logger.warning("database_pass_connections_exhausted", extra={"slow": slow, "limit": limit})
+                        raise DependencyUnavailableError(DATABASE_UNAVAILABLE)
+                    held.callback(places.release)
+                thread.holds_place = True
+                held.callback(setattr, thread, "holds_place", False)
+            thread.inside = True
+            held.callback(setattr, thread, "inside", inside)
+            yield None if inside else give_up
 
     @contextmanager
     def transaction(self, role: str, context: Mapping[str, str]) -> Iterator[psycopg.Connection]:
@@ -452,8 +484,8 @@ class Database:
                 yield conn
             return
         try:
-            with self._spared_place(role), ExitStack() as stack:
-                conn = self._begin_outside_scope(stack, role, query, params)
+            with self._spared_place(role) as give_up, ExitStack() as stack:
+                conn = self._begin_outside_scope(stack, role, query, params, give_up)
                 yield conn
                 _require_committable(conn)
         except (PoolTimeout, *_SESSION_LOST) as exc:
@@ -466,15 +498,20 @@ class Database:
             ) from exc
 
     def _begin_outside_scope(
-        self, stack: ExitStack, role: str, query: sql.Composed, params: list[str]
+        self, stack: ExitStack, role: str, query: sql.Composed, params: list[str], give_up: float | None
     ) -> psycopg.Connection:
-        """``begin``, bounding the threads that wait for a connection (see the class docstring)."""
+        """``begin``, bounding the request threads that wait for a connection (see the class docstring)."""
         with self._waiter_place(role):
-            return self.begin(stack, role, query, params)
+            return self.begin(stack, role, query, params, give_up=give_up)
 
     @contextmanager
     def _waiter_place(self, role: str) -> Iterator[None]:
-        """Hold a place of the role's own and one of the shared budget, or fail at once, holding neither."""
+        """For a request thread: hold a place of the role's own and one of the shared budget, or fail at once, holding
+        neither. A thread of the pass, or one that says it is no request thread, takes none."""
+        of_the_pass = getattr(self._thread, "slow", None) is not None
+        if of_the_pass or getattr(threading.current_thread(), _NO_REQUEST_THREAD, False):
+            yield
+            return
         limits = ((self._role_waiters[role], self.role_waiters_limits[role]), (self._waiters, self.waiters_limit))
         with ExitStack() as places:
             for waiters, limit in limits:

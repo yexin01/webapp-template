@@ -42,6 +42,7 @@ pytestmark = pytest.mark.db
 
 # How long an event has been due, in seconds, before a pass takes it for one that its request left.
 LEFT_AFTER = 5
+CRON_SECRET = "cron-secret-test_only-0123456789abcdef0123"  # test-only value
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -259,3 +260,32 @@ def test_the_access_logs_duration_ends_with_the_response(
     assert watch.now == 1_090.0
     [line] = [record for record in caplog.records if record.getMessage() == "request"]
     assert (line.__dict__["status"], line.__dict__["duration_ms"]) == (201, 0)
+
+
+@pytest.mark.parametrize("spent", [False, True], ids=["within its time", "out of time"])
+def test_no_pass_follows_a_drain_over_http_for_what_its_handlers_recorded(
+    make_harness: Callable[..., Harness], stopwatch: Stopwatch, monkeypatch: pytest.MonkeyPatch, spent: bool
+) -> None:
+    """The drain claims what its handlers record itself, since it is due at once, and what it leaves when its time is up
+    waits like any other event. A pass after the job's response would have a budget of its own on top of the drain's,
+    and the two together could outlast the function."""
+    h = make_harness({"cron_secret": CRON_SECRET})
+    kernel = h.container.kernel
+    handled, passed = list[int](), list[str]()
+
+    def part(event: Delivered[StepDone]) -> None:
+        handled.append(event.event.step)
+        if spent:
+            stopwatch.now += 60
+        if event.event.step == 0:
+            record_step(h, 1)
+
+    kernel.handlers.subscribe(StepDone, "test.handler", part)
+    for name in ("dispatch", "dispatch_slow", "dispatch_left"):
+        monkeypatch.setattr(kernel.outbox, name, lambda *args, _name=name, **kwargs: passed.append(_name))
+    seeded_event(h, StepDone.event_type)
+    response = h.client.get("/api/v1/jobs/drain-outbox", headers={"Authorization": f"Bearer {CRON_SECRET}"})
+    assert response.status_code == 200, response.text
+    assert passed == []
+    assert handled == ([0] if spent else [0, 1])
+    assert sorted(rows(h).values()) == ([("pending", 0), ("processed", 1)] if spent else [("processed", 1)] * 2)

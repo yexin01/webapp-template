@@ -1,0 +1,212 @@
+"""Who waits for a database connection, and who is refused at once (``Database``, "The thread budget"; ARCH-07).
+
+The waiter places are what the request threads leave over, so they are for request threads alone. The threads of the
+pass after a response and those a module starts for itself take no request thread: they wait, the first for
+``PASS_CONNECTION_WAIT_SECONDS`` in all, the others for the connect timeout.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future
+from contextlib import contextmanager
+from typing import Any
+
+import pytest
+from anyio.from_thread import BlockingPortal, start_blocking_portal
+
+from app.kernel.errors import DependencyUnavailableError
+from app.kernel.http.own_threads import OwnThreads
+from app.kernel.infrastructure import db as db_module
+from app.kernel.infrastructure.db import WORKER_ROLE, Database
+from tests.conftest import Harness, superuser_query
+from tests.waiter_places import Crowd, select_one, waiting_for_a_connection
+from tests.waiting import wait_until
+
+pytestmark = pytest.mark.db
+
+WAIT_SECONDS = 10
+
+
+def one_waiter_place(url: str, *, connect_timeout: float = 30) -> Database:
+    """One connection of each kind, and one waiter place."""
+    database = Database(
+        url,
+        api_pool_size=1,
+        worker_pool_size=1,
+        connect_timeout=connect_timeout,
+        statement_timeout_ms=5000,
+        request_threads=2,
+    )
+    assert database.waiters_limit == 1
+    return database
+
+
+@contextmanager
+def portal() -> Iterator[BlockingPortal]:
+    with start_blocking_portal() as started:
+        yield started
+
+
+def on_a_thread_of_its_own(loop: BlockingPortal, work: Callable[[], Any]) -> Future[Any]:
+    return loop.start_task_soon(OwnThreads(1).run, work)
+
+
+class Thread(threading.Thread):
+    """A thread that keeps what its work returned or raised."""
+
+    def __init__(self, work: Callable[[], Any]) -> None:
+        super().__init__(daemon=True)
+        self._work = work
+        self.outcome: Future[Any] = Future()
+        self.start()
+
+    def run(self) -> None:
+        try:
+            self.outcome.set_result(self._work())
+        except BaseException as error:  # noqa: BLE001 - reported to the test
+            self.outcome.set_exception(error)
+
+
+def of_the_pass(database: Database, *, slow: bool = False) -> int:
+    with database.keeping_a_worker_connection_free(slow=slow):
+        return select_one(database)
+
+
+def test_a_thread_of_a_modules_own_waits_where_a_request_thread_is_refused(db: str) -> None:
+    database = one_waiter_place(db)
+    try:
+        with portal() as loop, Crowd(database) as crowd:
+            with pytest.raises(DependencyUnavailableError):
+                select_one(database)  # a request thread: no place, so refused at once
+            own = on_a_thread_of_its_own(loop, lambda: select_one(database))
+            with pytest.raises(TimeoutError):
+                own.result(0.5)  # it waits
+            crowd.disperse()
+            assert own.result(WAIT_SECONDS) == 1
+        assert crowd.refused == []
+    finally:
+        database.close()
+
+
+def test_a_request_thread_finds_the_waiter_places_free_with_own_threads_and_the_pass_waiting(db: str) -> None:
+    """Neither takes a place away: with both in the pool's queue, a request thread still gets the only one, and the
+    request thread after it is refused at once."""
+    database = one_waiter_place(db)
+    pool = database._pool(WORKER_ROLE)
+    held = pool.getconn()
+    try:
+        with portal() as loop:
+            own = on_a_thread_of_its_own(loop, lambda: select_one(database))
+            passing = Thread(lambda: of_the_pass(database))
+            wait_until(lambda: waiting_for_a_connection(database) == 2, "they did not both wait")
+            request = Thread(lambda: select_one(database))
+            wait_until(lambda: waiting_for_a_connection(database) == 3, "the request thread did not get the place")
+            with pytest.raises(DependencyUnavailableError):
+                select_one(database)
+            pool.putconn(held)
+            held = None
+            assert [own.result(WAIT_SECONDS), passing.outcome.result(WAIT_SECONDS)] == [1, 1]
+            assert request.outcome.result(WAIT_SECONDS) == 1
+    finally:
+        if held is not None:
+            pool.putconn(held)
+        database.close()
+
+
+def test_readiness_waits_for_a_connection_while_requests_take_every_waiter_place(harness: Harness) -> None:
+    """Its check runs on a thread of its own, so it says that the database is busy no sooner than a request with a
+    place does."""
+    with Crowd(harness.container.kernel.database) as crowd:
+        answer = Thread(lambda: harness.client.get("/api/v1/ready").status_code)
+        with pytest.raises(TimeoutError):
+            answer.outcome.result(0.5)
+        crowd.disperse()
+        assert answer.outcome.result(WAIT_SECONDS) == 200
+
+
+class Watch:
+    """In the place of the database's clock: it moves only when told to, and says who has asked it."""
+
+    def __init__(self) -> None:
+        self.now = 1_000.0
+        self.asked: set[str] = set()
+
+    def monotonic(self) -> float:
+        self.asked.add(threading.current_thread().name)
+        return self.now
+
+
+def test_a_thread_of_the_pass_waits_once_for_its_place_and_its_connection_together(
+    db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What it spent waiting for a place is gone when it comes to the pool: it does not wait the connect timeout there,
+    nor the whole time once more."""
+    watch = Watch()
+    monkeypatch.setattr(db_module, "time", watch)
+    database = Database(db, api_pool_size=1, worker_pool_size=2, connect_timeout=30, statement_timeout_ms=5000)
+    pool = database._pool(WORKER_ROLE)
+    holding, release, thief_release = threading.Event(), threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with database.keeping_a_worker_connection_free(), database.transaction(WORKER_ROLE, {}):
+            holding.set()
+            release.wait(WAIT_SECONDS)
+
+    def take_what_comes_back() -> None:
+        with database.transaction(WORKER_ROLE, {}):
+            thief_release.wait(WAIT_SECONDS)
+
+    other = pool.getconn()  # the second connection
+    try:
+        holder = Thread(hold)  # the only place of the pass, and the first connection
+        assert holding.wait(WAIT_SECONDS)
+        thief = Thread(take_what_comes_back)
+        wait_until(lambda: waiting_for_a_connection(database) == 1, "nothing waits for the holder's connection")
+        late = Thread(lambda: of_the_pass(database))  # waits for the place
+        wait_until(lambda: late.name in watch.asked, "the late thread did not start to wait")
+        watch.now += db_module.PASS_CONNECTION_WAIT_SECONDS - 2  # two seconds of its wait are left
+        started = time.monotonic()
+        release.set()  # it gets the place; the connection goes to the thread ahead of it
+        with pytest.raises(DependencyUnavailableError):
+            late.outcome.result(WAIT_SECONDS)  # not after the connect timeout of 30 s
+        assert time.monotonic() - started >= 1.5
+        thief_release.set()
+        for done in (holder, thief):
+            done.outcome.result(WAIT_SECONDS)
+    finally:
+        release.set()
+        thief_release.set()
+        pool.putconn(other)
+        database.close()
+
+
+def test_a_lost_connection_does_not_give_a_thread_of_the_pass_its_wait_anew(
+    db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A connection that died while idle is replaced, and the next one is waited for with what is left."""
+    watch = Watch()
+    monkeypatch.setattr(db_module, "time", watch)
+    database = one_waiter_place(db)
+    select_one(database)  # one idle connection in the pool
+    superuser_query(
+        db,
+        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = current_user "
+        "AND datname = current_database() AND pid <> pg_backend_pid() AND state = 'idle'",
+    )
+    pool = database._pool(WORKER_ROLE)
+    connection, asked = pool.connection, list[float | None]()
+
+    def noting(timeout: float | None = None) -> Any:
+        asked.append(timeout)
+        watch.now += 10  # as if this attempt had taken ten seconds
+        return connection(timeout)
+
+    monkeypatch.setattr(pool, "connection", noting)
+    try:
+        assert of_the_pass(database) == 1
+        assert asked == [db_module.PASS_CONNECTION_WAIT_SECONDS, db_module.PASS_CONNECTION_WAIT_SECONDS - 10]
+    finally:
+        database.close()
