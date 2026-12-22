@@ -77,7 +77,11 @@ class TestWhatEachProviderIsSent:
         [sent] = stub.requests
         assert (sent.method, sent.path) == ("POST", "/v1/embeddings")
         assert sent.headers["authorization"] == f"Bearer {KEY}"
-        assert sent.json() == {"model": "text-embedding-3-small", "input": ["one", "two"], "dimensions": 1024}
+        assert sent.json() == {
+            "model": "text-embedding-3-small",
+            "input": ["one", "two"],
+            "dimensions": EMBEDDING_DIMENSIONS,
+        }
 
     @pytest.mark.parametrize("purpose", [DOCUMENT, QUERY])
     def test_gemini_embedding_2_is_told_the_task_in_the_text(self, purpose: EmbeddingPurpose) -> None:
@@ -92,7 +96,7 @@ class TestWhatEachProviderIsSent:
                 {
                     "model": "models/gemini-embedding-2",
                     "content": {"parts": [{"text": said}]},
-                    "embedContentConfig": {"outputDimensionality": 1024, "autoTruncate": False},
+                    "embedContentConfig": {"outputDimensionality": EMBEDDING_DIMENSIONS, "autoTruncate": False},
                 }
             ]
         }
@@ -103,7 +107,8 @@ class TestWhatEachProviderIsSent:
             built(GeminiEmbeddings, stub.url, model="gemini-embedding-001").embed(["otters"], purpose)
         [request] = stub.requests[0].json()["requests"]
         assert request["content"] == {"parts": [{"text": "otters"}]}
-        assert request["embedContentConfig"] == {"outputDimensionality": 1024, "autoTruncate": False, "taskType": task}
+        config = {"outputDimensionality": EMBEDDING_DIMENSIONS, "autoTruncate": False, "taskType": task}
+        assert request["embedContentConfig"] == config
 
     def test_mistral_embed_is_not_asked_for_a_size_it_has_already(self) -> None:
         with provider_stub(Reply(body=openai_answer((1.0, 0.0)))) as stub:
@@ -114,7 +119,9 @@ class TestWhatEachProviderIsSent:
     def test_another_mistral_model_is_asked_for_1024(self) -> None:
         with provider_stub(Reply(body=openai_answer((1.0, 0.0)))) as stub:
             built(MistralEmbeddings, stub.url, model="codestral-embed-2505").embed(["one"], QUERY)
-        assert stub.bodies == [{"model": "codestral-embed-2505", "input": ["one"], "output_dimension": 1024}]
+        assert stub.bodies == [
+            {"model": "codestral-embed-2505", "input": ["one"], "output_dimension": EMBEDDING_DIMENSIONS}
+        ]
 
     def test_a_server_of_openais_format_is_asked_at_its_root(self) -> None:
         with provider_stub(Reply(body=openai_answer((1.0, 0.0)))) as stub:
@@ -122,7 +129,7 @@ class TestWhatEachProviderIsSent:
         [sent] = stub.requests
         assert sent.path == "/v1/embeddings"
         assert "authorization" not in sent.headers
-        assert sent.json() == {"model": "bge-m3", "input": ["one"], "dimensions": 1024}
+        assert sent.json() == {"model": "bge-m3", "input": ["one"], "dimensions": EMBEDDING_DIMENSIONS}
 
     @pytest.mark.parametrize("adapter", [OpenAIEmbeddings, GeminiEmbeddings, MistralEmbeddings, CompatibleEmbeddings])
     def test_the_key_is_in_a_header_and_never_in_the_address(self, adapter: type[HttpEmbeddings]) -> None:
@@ -321,19 +328,29 @@ class TestRefusals:
         assert ["dimensions" in body for body in stub.bodies] == [True, False, True]
 
 
+# How many texts each provider takes in one request, and how many characters.
+_PROVIDERS_LIMITS = {
+    OpenAIEmbeddings: (256, 150_000),
+    GeminiEmbeddings: (100, 1_000_000),
+    MistralEmbeddings: (64, 16_000),
+    CompatibleEmbeddings: (32, 500_000),
+}
+
+
 class TestBatchSizes:
-    def test_each_provider_says_how_much_goes_in_one_request(self) -> None:
-        sizes = {
-            adapter.name: (model.max_batch_texts, model.max_batch_characters)
-            for adapter in (OpenAIEmbeddings, GeminiEmbeddings, MistralEmbeddings, CompatibleEmbeddings)
-            for model in [built(adapter, "http://127.0.0.1:1")]
-        }
-        assert sizes == {
-            "openai": (256, 150_000),
-            "gemini": (100, 1_000_000),
-            "mistral": (64, 16_000),
-            "openai_compatible": (32, 500_000),
-        }
+    @pytest.mark.parametrize("adapter", _PROVIDERS_LIMITS)
+    def test_a_batch_is_the_providers_limit_unless_its_answer_could_not_be_read(
+        self, adapter: type[HttpEmbeddings]
+    ) -> None:
+        texts, characters = _PROVIDERS_LIMITS[adapter]
+        model = built(adapter, "http://127.0.0.1:1")
+        assert model.max_batch_characters == characters
+        gemini = adapter is GeminiEmbeddings
+        if len(written_wide(texts, gemini=gemini)) <= MAX_ANSWER_BYTES // 2:
+            assert model.max_batch_texts == texts
+        else:  # fewer, and not fewer than it has to be: a tenth more would no longer fit
+            assert model.max_batch_texts < texts
+            assert len(written_wide(model.max_batch_texts * 11 // 10, gemini=gemini)) > MAX_ANSWER_BYTES // 2
 
     @pytest.mark.parametrize("adapter", [OpenAIEmbeddings, GeminiEmbeddings, MistralEmbeddings, CompatibleEmbeddings])
     def test_the_answer_to_a_full_batch_can_be_read(self, adapter: type[HttpEmbeddings]) -> None:

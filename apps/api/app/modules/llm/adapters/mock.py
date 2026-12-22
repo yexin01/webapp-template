@@ -21,6 +21,7 @@ from typing import Any
 from app.kernel.errors import DependencyUnavailableError
 from app.modules.llm.adapters.errors import UNAVAILABLE_WORDS
 from app.modules.llm.domain import (
+    EMBEDDING_DIMENSIONS,
     ChatEvent,
     ChatRequest,
     ChatResult,
@@ -224,7 +225,7 @@ class MockEmbeddingModel:
     max_batch_texts = 256
     max_batch_characters = 1_000_000
 
-    def __init__(self, dimensions: int = 1024) -> None:
+    def __init__(self, dimensions: int = EMBEDDING_DIMENSIONS) -> None:
         self.dimensions = dimensions
 
     def embed(self, texts: Sequence[str], purpose: EmbeddingPurpose) -> Embeddings:
