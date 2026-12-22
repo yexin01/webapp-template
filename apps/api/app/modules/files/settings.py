@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, SecretStr
 
 from app.kernel.infrastructure.config import CoreSettings, Mode, mode_problems, secret
 from app.kernel.infrastructure.reservations import Reservation
+from app.modules.files.domain import LARGEST_FILE_BYTES
 
 _BUCKET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 _REGION = re.compile(r"[a-z0-9-]{1,40}")
@@ -25,7 +26,7 @@ class FilesSettings(BaseModel):
     files_s3_access_key_id: SecretStr | None = None
     files_s3_secret_access_key: SecretStr | None = None
     # The largest file. Extraction holds it in memory.
-    files_max_bytes: int = Field(default=20_000_000, ge=1_024, le=100_000_000)
+    files_max_bytes: int = Field(default=20_000_000, ge=1_024, le=LARGEST_FILE_BYTES)
     files_max_total_bytes_per_owner: int = Field(default=1_000_000_000, ge=1_024)
     files_uploads_per_user_per_minute: int = Field(default=20, ge=1, le=1_000)
     files_url_ttl_seconds: int = Field(default=600, ge=60, le=3_600)

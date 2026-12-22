@@ -419,6 +419,17 @@ def test_a_download_address_expires(h: Harness, alice: dict[str, str]) -> None:
     assert follow(h, link["url"]).status_code == 403
 
 
+def test_a_file_larger_than_todays_limit_is_still_downloaded_in_mock(new_harness: Callable[..., Harness]) -> None:
+    """FILE-07: a lower FILES_MAX_BYTES bounds new uploads, not what is already kept."""
+    content = b"x" * 4_000
+    before = new_harness()
+    file_id = put_file(before, before.login("user_alice"), content=content)["id"]
+    h = new_harness(settings_overrides={"files_max_bytes": 1_024})
+    link = h.client.post(f"{FILES}/{file_id}/download", headers=h.login("user_alice"))
+    assert link.status_code == 200
+    assert follow(h, link.json()["url"]).content == content
+
+
 def test_the_body_limit_is_raised_for_uploads_only(new_harness: Callable[..., Harness]) -> None:
     """FILE-05: the local route takes up to FILES_MAX_BYTES, past the 1 MB that every other request has."""
     h = new_harness(settings_overrides={"files_max_bytes": 2_000_000})

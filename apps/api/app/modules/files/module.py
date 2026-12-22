@@ -73,7 +73,7 @@ def build_files(
     ]
     upload_limits = {}
     if isinstance(store, LocalFileStore):  # mock only: no other mode has the route
-        routers.append(build_local_router(store, max_bytes=settings.files_max_bytes))
+        routers.append(build_local_router(store))
         upload_limits[LOCAL_STORE_PATH] = settings.files_max_bytes
     contribution = Contribution(
         routers=routers,

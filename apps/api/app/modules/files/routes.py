@@ -24,6 +24,7 @@ from app.modules.files.domain import (
     FILE_CREATE,
     FILE_DELETE,
     FILE_READ,
+    LARGEST_FILE_BYTES,
     File,
     FileCode,
     FileStatus,
@@ -335,7 +336,7 @@ def build_completion_router(files: FileService, auth: AuthDeps, threads: OwnThre
     return router
 
 
-def build_local_router(addresses: SignedAddresses, *, max_bytes: int) -> APIRouter:
+def build_local_router(addresses: SignedAddresses) -> APIRouter:
     """The local store's signed route: what a presigned address of a real store does. Outside the contract."""
     router = APIRouter()
 
@@ -361,7 +362,8 @@ def build_local_router(addresses: SignedAddresses, *, max_bytes: int) -> APIRout
         if grant is None:
             raise ForbiddenError("This download address is not valid or has expired.")
         try:
-            data = addresses.read(grant.key, limit=max_bytes)
+            # Not today's FILES_MAX_BYTES: a file kept before it was lowered is still its owner's to take.
+            data = addresses.read(grant.key, limit=LARGEST_FILE_BYTES)
         except ObjectMissingError:
             raise NotFoundError() from None
         return Response(data, media_type="application/octet-stream", headers={"Content-Disposition": grant.disposition})
