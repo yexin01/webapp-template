@@ -27,6 +27,7 @@ from app.kernel.infrastructure.public_http import PublicHttp
 from app.kernel.tenancy import Role, VerifiedIdentity
 from app.modules.identity.api import UserDeleted
 from app.modules.identity.domain import ExternalMembership
+from app.modules.outgoing_webhooks import domain as webhooks_domain
 from app.modules.outgoing_webhooks import module as webhooks_module
 from tests.conftest import Harness, superuser_query
 from tests.public_web import Authority, Names, Seen, client, reply, web_server
@@ -738,7 +739,7 @@ def test_an_endpoint_that_does_not_answer_is_left_alone_for_five_minutes(harness
     harness.clock.advance(minutes=4, seconds=59)
     make_project(harness, alice, "two")
     assert receiver.requests == []  # neither the second event nor the first one's retry, which is due
-    assert states(harness, alice, endpoint) == [("pending", "unreachable", 1), ("pending", "paused", 0)]
+    assert states(harness, alice, endpoint) == [("pending", "unreachable", 1), ("pending", None, 0)]
 
     harness.clock.advance(seconds=1)
     make_project(harness, alice, "three")
@@ -770,7 +771,7 @@ def test_a_retry_of_a_test_waits_as_any_delivery_does(harness: Harness, receiver
     answering(receiver)
     drain(harness, seconds=30)
     assert receiver.requests == []
-    assert states(harness, alice, endpoint) == [("pending", "paused", 1)]
+    assert states(harness, alice, endpoint) == [("pending", "unreachable", 1)]
 
 
 def test_a_redelivery_goes_out_during_a_pause(harness: Harness, receiver: Receiver) -> None:
@@ -792,27 +793,217 @@ def paused_until(harness: Harness, headers: dict[str, str]) -> str | None:
     return until
 
 
-def test_a_slow_answer_keeps_its_outcome_and_puts_the_endpoint_aside(harness: Harness, receiver: Receiver) -> None:
-    """An endpoint that answers just within the deadline, every time, would otherwise hold a worker for that long with
-    every delivery."""
+def rest_left(harness: Harness) -> float | None:
+    """How many seconds the only endpoint is still left alone; None when it never was."""
+    [(until,)] = superuser_query(harness.database_url, "SELECT paused_until FROM app.webhook_endpoints")
+    return None if until is None else (until - harness.clock.now()).total_seconds()
+
+
+@pytest.mark.parametrize(
+    ("answer", "first"), [(200, ("delivered", None, 1)), (500, ("pending", "status", 1))], ids=["took it", "did not"]
+)
+def test_an_endpoint_that_answers_slowly_rests_three_times_as_long(
+    harness: Harness, receiver: Receiver, answer: int, first: tuple[str, str | None, int]
+) -> None:
+    """Whatever it said: an endpoint that answers just within the deadline would otherwise hold a place for that long
+    with every delivery. It holds a quarter of the time at most, and a rest of some seconds is nobody's concern."""
     alice, _ = world(harness)
     endpoint = register(harness, alice, receiver.url)["id"]
-    assert paused_until(harness, alice) is None
-    receiver.takes = [6.0]
+    receiver.takes, receiver.statuses = [1.2], [answer]
+    make_project(harness, alice, "one")
+    rest = rest_left(harness)
+    assert rest is not None
+    assert 3.6 <= rest < 6
+    assert paused_until(harness, alice) is None  # not for the page: some seconds
+
+    harness.clock.advance(seconds=1)
+    make_project(harness, alice, "two")
+    assert len(receiver.requests) == 1
+    assert states(harness, alice, endpoint) == [first, ("pending", None, 0)]
+
+    drain(harness, seconds=40)  # past the rest, and past the retry of the one the endpoint did not take
+    assert len(receiver.requests) == (2 if answer == 200 else 3)
+    assert [status for status, _, _ in states(harness, alice, endpoint)] == ["delivered", "delivered"]
+
+
+def test_a_prompt_answer_takes_an_endpoint_back_from_its_rest(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    receiver.takes = [1.2]
+    make_project(harness, alice, "one")
+    assert rest_left(harness) is not None
+
+    assert harness.client.post(f"{PERSONAL}/{endpoint}/test", headers=alice).status_code == 200
+    assert rest_left(harness) is None
+    make_project(harness, alice, "two")
+    assert len(receiver.requests) == 3
+
+
+def arrivals(harness: Harness) -> dict[str, int]:
+    """How many deliveries have each status."""
+    sql = "SELECT status, count(*) FROM app.webhook_deliveries GROUP BY status"
+    return dict(superuser_query(harness.database_url, sql))
+
+
+@pytest.fixture
+def slow_receiver(receiver: Receiver, monkeypatch: pytest.MonkeyPatch) -> Receiver:
+    """Its every answer counts as slow, and is a 2xx: it works, and takes its time."""
+    monkeypatch.setattr(webhooks_domain, "SLOW_ANSWER_SECONDS", 0.05)
+    receiver.takes = [0.1] * 200
+    return receiver
+
+
+def test_a_slow_receiver_gets_every_one_of_thirty_deliveries_made_at_once(
+    harness: Harness, slow_receiver: Receiver
+) -> None:
+    """The drain runs every minute. A round that finds the endpoint resting is put off: it spends no attempt, so no
+    delivery is given up for waiting its turn."""
+    alice, _ = world(harness)
+    register(harness, alice, slow_receiver.url)
+    for number in range(30):
+        make_project(harness, alice, f"p{number}")
+    for _ in range(35):
+        drain(harness, minutes=1)
+    assert arrivals(harness) == {"delivered": 30}
+    assert len(slow_receiver.requests) == 30
+
+
+def test_a_slow_receiver_gets_every_one_of_an_hours_deliveries_at_one_a_minute(
+    harness: Harness, slow_receiver: Receiver
+) -> None:
+    alice, _ = world(harness)
+    register(harness, alice, slow_receiver.url)
+    for number in range(60):
+        make_project(harness, alice, f"p{number}")
+        drain(harness, minutes=1)
+    drain(harness, minutes=1)
+    assert arrivals(harness) == {"delivered": 60}
+
+
+def outbox_of_deliveries(harness: Harness) -> list[tuple[str, int]]:
+    """(status, attempts counted) of every event that sends a delivery, the oldest first."""
+    return superuser_query(
+        harness.database_url,
+        "SELECT status, attempts FROM app.outbox WHERE event_type = 'outgoing_webhooks.delivery_due'"
+        " ORDER BY occurred_at, id",
+    )
+
+
+def test_a_round_put_off_writes_nothing_and_spends_no_attempt(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    silent(receiver)
+    make_project(harness, alice, "one")
+    before = deliveries(harness, alice, endpoint)
+
+    harness.clock.advance(seconds=31)  # the retry is due, and the endpoint is left alone
+    report = harness.container.kernel.outbox.drain()
+
+    assert report.put_off == 1
+    assert deliveries(harness, alice, endpoint) == before
+    assert outbox_of_deliveries(harness) == [("pending", 1)]
+
+
+def test_ten_real_sends_however_many_rounds_were_put_off(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    silent(receiver)
+    for name in ("one", "two", "three"):
+        make_project(harness, alice, name)
+    put_off = 0
+    for _ in range(12 * 60):  # the drain every minute, for twelve hours
+        harness.clock.advance(minutes=1)
+        put_off += harness.container.kernel.outbox.drain().put_off
+
+    assert put_off > 10  # more rounds than a delivery has attempts
+    assert states(harness, alice, endpoint) == [("failed", "unreachable", 10)] * 3
+    assert outbox_of_deliveries(harness) == [("processed", 10)] * 3
+
+
+# ------------------------------------------------------------------------------- an end by age (GIVE_UP_AFTER)
+
+
+def left_alone_again(harness: Harness, headers: dict[str, str], endpoint: str, receiver: Receiver) -> None:
+    """A test by hand that gets no answer: the endpoint is left alone for the next five minutes."""
+    silent(receiver)
+    assert harness.client.post(f"{PERSONAL}/{endpoint}/test", headers=headers).status_code == 200
+
+
+def not_tests(harness: Harness, headers: dict[str, str], endpoint: str) -> list[tuple[str, str | None, int]]:
+    shown = deliveries(harness, headers, endpoint)
+    return [(d["status"], d["failure"], d["attempts"]) for d in reversed(shown) if d["event"] != "endpoint.test"]
+
+
+def test_a_delivery_that_has_not_arrived_in_three_days_is_given_up_without_being_sent(
+    harness: Harness, receiver: Receiver
+) -> None:
+    """Sent before, it fails with what that attempt met; never sent, as ``paused``. Both count against the endpoint."""
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    silent(receiver)
     make_project(harness, alice, "one")
     harness.clock.advance(seconds=1)
     make_project(harness, alice, "two")
 
-    assert len(receiver.requests) == 1
-    assert states(harness, alice, endpoint) == [("delivered", None, 1), ("pending", "paused", 0)]
-    assert paused_until(harness, alice) == "2026-06-01T12:05:00Z"
+    harness.clock.advance(hours=71, minutes=58)
+    left_alone_again(harness, alice, endpoint, receiver)
+    harness.container.kernel.outbox.drain()
+    assert not_tests(harness, alice, endpoint) == [("pending", "unreachable", 1), ("pending", None, 0)]
 
-    # Sent by hand it goes out, and a prompt answer takes the endpoint back.
-    assert harness.client.post(f"{PERSONAL}/{endpoint}/test", headers=alice).status_code == 200
-    assert paused_until(harness, alice) is None
-    harness.clock.advance(seconds=1)
-    make_project(harness, alice, "three")
-    assert len(receiver.requests) == 3
+    harness.clock.advance(minutes=6)  # both are past three days, and past the wait they were put off to
+    left_alone_again(harness, alice, endpoint, receiver)
+    harness.container.kernel.outbox.drain()
+
+    assert not_tests(harness, alice, endpoint) == [("failed", "unreachable", 1), ("failed", "paused", 0)]
+    assert superuser_query(harness.database_url, "SELECT consecutive_failures FROM app.webhook_endpoints") == [(2,)]
+
+
+def test_a_delivery_three_days_old_is_given_up_when_its_attempt_fails(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    receiver.statuses = [500, 503]
+    make_project(harness, alice, "one")
+    drain(harness, hours=72)
+    [shown] = deliveries(harness, alice, endpoint)
+    assert (shown["status"], shown["failure"], shown["response_status"], shown["attempts"]) == (
+        "failed",
+        "status",
+        503,
+        2,
+    )
+    assert outbox_of_deliveries(harness) == [("processed", 2)]
+
+
+def test_a_delivery_asked_for_again_has_three_days_more(harness: Harness, receiver: Receiver) -> None:
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    make_project(harness, alice, "one")
+    [first] = deliveries(harness, alice, endpoint)
+    harness.clock.advance(days=4)
+    receiver.statuses = [500]
+    again = f"{PERSONAL}/{endpoint}/deliveries/{first['id']}/redeliver"
+    assert harness.client.post(again, headers=alice).status_code == 200
+    assert states(harness, alice, endpoint) == [("pending", "status", 2)]
+
+
+def test_a_queue_given_up_by_age_turns_a_dead_endpoint_off(
+    harness: Harness, receiver: Receiver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(webhooks_domain, "TURN_OFF_AFTER_FAILURES", 3)
+    monkeypatch.setattr(webhooks_domain, "TURN_OFF_AFTER", timedelta(0))
+    alice, _ = world(harness)
+    endpoint = register(harness, alice, receiver.url)["id"]
+    silent(receiver)
+    for name in ("one", "two", "three"):
+        make_project(harness, alice, name)
+    assert enabled(harness, alice) == (True, None)
+
+    harness.clock.advance(hours=72)
+    left_alone_again(harness, alice, endpoint, receiver)
+    harness.container.kernel.outbox.drain()
+
+    assert enabled(harness, alice) == (False, "failing")
+    assert [status for status, _, _ in not_tests(harness, alice, endpoint)] == ["failed"] * 3
 
 
 @pytest.mark.parametrize(
@@ -835,22 +1026,6 @@ def test_another_address_or_turning_on_again_ends_the_pause(
         assert harness.client.post(one, json={"enabled": True}, headers=alice).status_code == 200
     make_project(harness, alice, "two")
     assert len(receiver.requests) == 1
-
-
-def test_a_delivery_whose_last_attempt_falls_in_a_pause_is_given_up_and_counted(
-    one_attempt: Harness, receiver: Receiver
-) -> None:
-    h = one_attempt
-    alice = h.login("user_alice")
-    endpoint = register(h, alice, receiver.url)["id"]
-    silent(receiver)
-    make_project(h, alice, "one")
-    answering(receiver)
-    h.clock.advance(seconds=1)  # so that the two are listed in this order
-    make_project(h, alice, "two")
-    assert states(h, alice, endpoint) == [("failed", "unreachable", 1), ("failed", "paused", 0)]
-    assert superuser_query(h.database_url, "SELECT consecutive_failures FROM app.webhook_endpoints") == [(2,)]
-    assert superuser_query(h.database_url, "SELECT count(*) FROM app.outbox WHERE status = 'dead'") == [(0,)]
 
 
 def test_a_hanging_endpoint_does_not_hold_up_another_owners_event(
@@ -891,9 +1066,9 @@ def test_a_hanging_endpoint_does_not_hold_up_another_owners_event(
 
     assert hung == ["/hang"]  # asked once
     assert states(harness, alice, hanging) == [
-        ("pending", "paused", 1),
-        ("pending", "paused", 0),
-        ("pending", "paused", 0),
+        ("pending", "timeout", 1),
+        ("pending", None, 0),
+        ("pending", None, 0),
     ]
 
 

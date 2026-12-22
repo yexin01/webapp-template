@@ -35,10 +35,17 @@ MAX_ENDPOINTS = 10
 DELIVERY_RETENTION = timedelta(days=30)
 # The whole of one attempt: looking the name up, connecting, TLS, sending, and waiting for the status.
 DELIVERY_TIMEOUT_SECONDS = 10.0
-# An endpoint that did not answer, or took longer than SLOW_ANSWER_SECONDS to, is not asked again at once: what the
-# server would send to it waits PAUSE. An answer within that time ends the wait, and so does another address.
+# An endpoint that did not answer is sent nothing of the server's own accord for PAUSE. One that answered, but took
+# longer than SLOW_ANSWER_SECONDS to, rests REST_PER_SECOND times as long as it took, whatever it said: it holds at
+# most a quarter of the time of the places it takes. A quicker answer ends either wait, and so does another address.
 PAUSE = timedelta(minutes=5)
-SLOW_ANSWER_SECONDS = 5.0
+SLOW_ANSWER_SECONDS = 1.0
+REST_PER_SECOND = 3
+# No rest after an answer is longer than this: no attempt takes longer than the time limit.
+LONGEST_REST = timedelta(seconds=REST_PER_SECOND * DELIVERY_TIMEOUT_SECONDS)
+# A delivery that has not arrived this long after it was made, or last asked for again, is given up at its next round,
+# so that one that waits for its turn behind an endpoint left alone does not wait for ever.
+GIVE_UP_AFTER = timedelta(hours=72)
 # Tests and redeliveries of one user in one minute: they are sent while an endpoint is left alone, and to one that
 # hangs, so a person cannot keep the server's workers on it.
 BY_HAND_PER_MINUTE = 10
@@ -81,7 +88,7 @@ class Failure(StrEnum):
     REDIRECT = "redirect"  # a 3xx status: redirects are not followed
     STATUS = "status"  # another status that is not 2xx
     GONE = "gone"  # 410: the endpoint asks to be sent nothing more
-    PAUSED = "paused"  # nothing was sent: the endpoint is left alone for a while (``PAUSE``)
+    PAUSED = "paused"  # given up without ever being sent: the endpoint was left alone until it was too old
     ENDPOINT_OFF = "endpoint_off"  # the endpoint was turned off before the delivery was sent
     SENDING_OFF = "sending_off"  # OUTGOING_WEBHOOKS_MODE=disabled
 
@@ -112,15 +119,18 @@ class Endpoint:
     created_at: datetime
     # One more at each change of the address or the events, so that a form filled before it cannot save over it.
     revision: int
-    # Until then nothing is sent to it but what a person asks for: it did not answer in time, or takes long to answer.
+    # Until then nothing is sent to it but what a person asks for: it did not answer in time, or it rests after an
+    # answer that took long.
     paused_until: datetime | None
 
     @property
     def enabled(self) -> bool:
         return self.disabled_reason is None
 
-    def left_alone(self, now: datetime) -> bool:
-        return self.paused_until is not None and now < self.paused_until
+    def left_alone_until(self, now: datetime) -> datetime | None:
+        """When the wait ends, if the endpoint is left alone now."""
+        until = self.paused_until
+        return until if until is not None and now < until else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,6 +260,16 @@ def failure_of(status: int) -> Failure | None:
     if 300 <= status < 400:
         return Failure.REDIRECT
     return Failure.STATUS
+
+
+def rest_after(status: int | None, took: float) -> timedelta | None:
+    """How long an endpoint is left alone after an attempt that took ``took`` seconds and got ``status`` (None when it
+    got no answer); None when it is not."""
+    if status is None:
+        return PAUSE
+    if took > SLOW_ANSWER_SECONDS:
+        return min(timedelta(seconds=REST_PER_SECOND * took), LONGEST_REST)
+    return None
 
 
 def turns_off(failures: int, failing_since: datetime, now: datetime) -> bool:

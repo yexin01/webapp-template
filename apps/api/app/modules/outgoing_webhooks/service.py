@@ -5,7 +5,8 @@ One domain event that a module offers (``app.kernel.public_events``) becomes one
 owner that subscribes, each with an event of its own that sends it. So each endpoint has its own retries, with the
 outbox's backoff. Sending is slow work (``module.py`` subscribes it with ``slow=True``): it runs on places of its own,
 so no event that is not slow waits for a customer's server. All owners share those places, so an endpoint that does not
-answer, or takes long to, is set aside for a while (``PAUSE``).
+answer, or takes long to, is set aside for a while (``rest_after``): what waits for it is put off, and spends no
+attempt.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from app.kernel.application.rate_limit import RateLimiter
 from app.kernel.application.tenant_writes import require_member
 from app.kernel.authorization import authorize, is_allowed
 from app.kernel.errors import ConflictError, DomainError, ForbiddenError, NotConfiguredError, NotFoundError
-from app.kernel.events import Delivered, DomainEvent, RetryLaterError
+from app.kernel.events import Delivered, DomainEvent, PutOffError, RetryLaterError
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
 from app.kernel.public_events import TEST_EVENT_NAME, PublicEvent
@@ -31,10 +32,10 @@ from app.modules.identity.api import UserDeleted
 from app.modules.outgoing_webhooks.domain import (
     BY_HAND_PER_MINUTE,
     DELIVERY_RETENTION,
+    GIVE_UP_AFTER,
+    LONGEST_REST,
     MAX_ENDPOINTS,
-    PAUSE,
     ROTATION_OVERLAP,
-    SLOW_ANSWER_SECONDS,
     WEBHOOK_MANAGE,
     Capabilities,
     Delivery,
@@ -51,6 +52,7 @@ from app.modules.outgoing_webhooks.domain import (
     endpoint_url,
     failure_of,
     message_body,
+    rest_after,
     secret_key,
     sent_by_hand,
     signed_headers,
@@ -224,8 +226,11 @@ class WebhookService:
         return until if until is not None and self._clock.now() < until else None
 
     def paused_until(self, endpoint: Endpoint) -> datetime | None:
-        """Until when the server sends the endpoint nothing of its own accord; None when it is not set aside."""
-        return endpoint.paused_until if endpoint.left_alone(self._clock.now()) else None
+        """Until when the server sends the endpoint nothing of its own accord, as the page says it: None when it is
+        not set aside, and for a rest of some seconds (``LONGEST_REST`` at most), which is nobody's concern."""
+        now = self._clock.now()
+        until = endpoint.left_alone_until(now)
+        return until if until is not None and until - now > LONGEST_REST else None
 
     # ------------------------------------------------------------------------------------------- outbox handlers
 
@@ -262,13 +267,20 @@ class WebhookService:
             self._close(delivery, DeliveryStatus.FAILED, None, Failure.ENDPOINT_OFF)
         elif self.sending is Sending.MOCK:
             self._close(delivery, DeliveryStatus.MOCKED, self._clock.now(), None)
-        elif due.endpoint.left_alone(self._clock.now()) and not (
-            # What a person just asked for goes out once all the same. Its retries are the server's, and wait.
-            delivered.attempts == 1 and sent_by_hand(delivery.event_name, delivery.redeliveries)
-        ):
-            self._wait(due, delivered.attempts)
         else:
-            self._attempt(due, delivered.attempts)
+            now = self._clock.now()
+            # The event was recorded when the delivery was made, or when a person last asked for it again.
+            too_old = now - delivered.occurred_at >= GIVE_UP_AFTER
+            until = due.endpoint.left_alone_until(now)
+            # What a person just asked for goes out once all the same. Its retries are the server's, and wait.
+            asked_now = delivered.attempts == 1 and sent_by_hand(delivery.event_name, delivery.redeliveries)
+            if until is None or asked_now:
+                self._attempt(due, last=too_old or delivered.attempts >= self._max_attempts)
+            elif too_old:
+                self._give_up(due)
+            else:
+                # Nothing is written: the row keeps what the last attempt met, and no attempt is counted (HOOK-04).
+                raise PutOffError("the endpoint is left alone", until=until)
 
     def forget_user(self, delivered: Delivered[UserDeleted]) -> None:
         """Outbox handler: a deleted user's own endpoints go, with their deliveries. An organization's stay."""
@@ -287,7 +299,7 @@ class WebhookService:
 
     # ------------------------------------------------------------------------------------------------- inside
 
-    def _attempt(self, due: DueDelivery, attempts: int) -> None:
+    def _attempt(self, due: DueDelivery, *, last: bool) -> None:
         delivery, endpoint, now = due.delivery, due.endpoint, self._clock.now()
         keys = [
             secret_key(endpoint_secret(self._key, endpoint.id, version))
@@ -300,7 +312,6 @@ class WebhookService:
         duration_ms = int(took * 1000)
         ended = self._clock.now()
         failure = sent.failure if sent.status is None else failure_of(sent.status)
-        last = attempts >= self._max_attempts
         if failure is None:
             status = DeliveryStatus.DELIVERED
         elif failure is Failure.GONE or last:
@@ -309,11 +320,10 @@ class WebhookService:
             status = DeliveryStatus.PENDING
         with self._tx.as_system() as t:
             t.repo.lock(endpoint.id)
-            # Whatever it answered: what takes long holds a worker just as long as what never answers.
-            if sent.status is None or took > SLOW_ANSWER_SECONDS:
-                t.repo.put_aside(endpoint.id, endpoint.url, ended + PAUSE)
-            else:
+            if (rest := rest_after(sent.status, took)) is None:
                 t.repo.heard(endpoint.id, endpoint.url)
+            else:
+                t.repo.put_aside(endpoint.id, endpoint.url, ended + rest)
             recorded = t.repo.finish(
                 delivery.id,
                 delivery.redeliveries,
@@ -329,23 +339,26 @@ class WebhookService:
         if recorded and status is DeliveryStatus.PENDING:
             raise RetryLaterError("the endpoint did not take the delivery")
 
-    def _wait(self, due: DueDelivery, attempts: int) -> None:
-        """Send nothing to an endpoint that is left alone, and leave the delivery for the outbox's next attempt. This
-        round was one of its attempts all the same: the last one gives it up."""
+    def _give_up(self, due: DueDelivery) -> None:
+        """End a delivery too old to wait any longer (``GIVE_UP_AFTER``) without sending it: it fails with what its
+        last attempt met, or as never sent, and counts against the endpoint like a last attempt (HOOK-06)."""
         delivery, now = due.delivery, self._clock.now()
-        last = attempts >= self._max_attempts
-        status = DeliveryStatus.FAILED if last else DeliveryStatus.PENDING
+        failure = delivery.failure or Failure.PAUSED
         with self._tx.as_system() as t:
             t.repo.lock(due.endpoint.id)
             recorded = t.repo.finish(
-                delivery.id, delivery.redeliveries, status=status, attempted_at=None, failure=Failure.PAUSED
+                delivery.id,
+                delivery.redeliveries,
+                status=DeliveryStatus.FAILED,
+                attempted_at=None,
+                response_status=delivery.response_status,
+                failure=failure,
+                duration_ms=delivery.duration_ms,
             )
-            if recorded and last:
-                self._judge(t.repo, due, Failure.PAUSED, last, now)
+            if recorded:
+                self._judge(t.repo, due, failure, True, now)
         if recorded:
-            self._log(delivery, Failure.PAUSED, 0)
-        if recorded and not last:
-            raise RetryLaterError("the endpoint is left alone: it did not answer in time, or takes long to")
+            self._log(delivery, failure, 0)
 
     def _judge(
         self, repo: WebhookRepository, due: DueDelivery, failure: Failure | None, last: bool, now: datetime

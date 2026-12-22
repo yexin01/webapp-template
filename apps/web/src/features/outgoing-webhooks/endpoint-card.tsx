@@ -254,8 +254,8 @@ export function EndpointCard({
       <p>{endpointState(endpoint)}</p>
       {waiting && (
         <p className="muted">
-          It did not answer in time, or takes long to answer: nothing more is sent to it until{" "}
-          {new Date(waitsUntil).toLocaleTimeString()}. A test or a redelivery is sent at once.
+          It did not answer: nothing more is sent to it until {new Date(waitsUntil).toLocaleTimeString()}. A
+          test or a redelivery is sent at once.
         </p>
       )}
       <p className="muted">

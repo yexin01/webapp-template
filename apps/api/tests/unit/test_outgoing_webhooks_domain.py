@@ -195,3 +195,19 @@ def test_only_an_administrator_manages_webhooks_in_an_organization() -> None:
     assert domain.WEBHOOK_MANAGE.name == "webhook:manage"
     assert domain.WEBHOOK_MANAGE.personal
     assert domain.WEBHOOK_MANAGE.org_roles == frozenset({Role.ADMIN})
+
+
+@pytest.mark.parametrize(
+    ("status", "took", "rest"),
+    [
+        (200, 0.2, None),
+        (500, 1.0, None),  # a second is not slow
+        (200, 1.5, timedelta(seconds=4.5)),
+        (503, 4.0, timedelta(seconds=12)),  # whatever it said
+        (200, 10.4, timedelta(seconds=30)),  # no longer than the longest an attempt may take, three times
+        (None, 0.0, timedelta(minutes=5)),  # no answer: however soon that was known
+        (None, 10.0, timedelta(minutes=5)),
+    ],
+)
+def test_how_long_an_endpoint_is_left_alone(status: int | None, took: float, rest: timedelta | None) -> None:
+    assert domain.rest_after(status, took) == rest

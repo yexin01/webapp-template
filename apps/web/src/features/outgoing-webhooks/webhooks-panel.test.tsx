@@ -141,10 +141,10 @@ describe("the list of endpoints", () => {
     await renderPanel();
     const [paused, other, off] = screen.getAllByRole("listitem");
     expect(paused).toHaveTextContent(
-      `It did not answer in time, or takes long to answer: nothing more is sent to it until ${new Date(until).toLocaleTimeString()}. A test or a redelivery is sent at once.`,
+      `It did not answer: nothing more is sent to it until ${new Date(until).toLocaleTimeString()}. A test or a redelivery is sent at once.`,
     );
-    expect(other).not.toHaveTextContent("did not answer in time");
-    expect(off).not.toHaveTextContent("did not answer in time");
+    expect(other).not.toHaveTextContent("did not answer");
+    expect(off).not.toHaveTextContent("did not answer");
   });
 
   it("says no more of a wait once its time has passed", async () => {
@@ -152,9 +152,9 @@ describe("the list of endpoints", () => {
     const until = new Date(Date.now() + 60_000).toISOString();
     api.listWebhookEndpoints.mockResolvedValue(listing([endpoint({ paused_until: until })]));
     await renderPanel();
-    expect(screen.getByRole("listitem")).toHaveTextContent("did not answer in time");
+    expect(screen.getByRole("listitem")).toHaveTextContent("did not answer");
     await act(() => vi.advanceTimersByTimeAsync(60_000));
-    expect(screen.getByRole("listitem")).not.toHaveTextContent("did not answer in time");
+    expect(screen.getByRole("listitem")).not.toHaveTextContent("did not answer");
     expect(api.listWebhookEndpoints).toHaveBeenCalledTimes(1);
   });
 
@@ -537,22 +537,17 @@ describe("deliveries", () => {
     expect(rows[3]).toHaveTextContent("Not sent (mock mode)");
   });
 
-  it("say when nothing was sent because the endpoint was set aside", async () => {
-    const paused = { response_status: null, failure: "paused" as const, attempts: 0 };
-    api.listWebhookDeliveries.mockResolvedValue(
-      page([delivery({ ...paused, status: "pending" }), delivery({ ...paused, id: "d2", status: "failed" })]),
-    );
+  it("say when one was given up without ever being sent", async () => {
+    const never = { response_status: null, failure: "paused" as const, attempts: 0 };
+    api.listWebhookDeliveries.mockResolvedValue(page([delivery({ ...never, status: "failed" })]));
     await renderPanel();
     await userEvent.click(button(`Deliveries ${URL_A}`));
-    const [waiting, given_up] = within(
+    const [given_up] = within(
       await screen.findByRole("list", { name: `Deliveries to ${URL_A}` }),
     ).getAllByRole("listitem");
-    expect(waiting).toHaveTextContent("Will be tried again");
-    expect(waiting).toHaveTextContent(
-      "The endpoint did not answer in time, or takes long to answer. It is tried again later.",
-    );
+    expect(given_up).toHaveTextContent("Failed");
     expect(given_up).toHaveTextContent(
-      "The endpoint did not answer in time, or takes long to answer, and no attempt is left.",
+      "It was never sent: the endpoint was slow or did not answer, and the delivery waited too long for its turn.",
     );
   });
 
@@ -655,10 +650,10 @@ describe("deliveries", () => {
     const [card] = screen.getAllByRole("listitem");
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(api.listWebhookEndpoints).toHaveBeenCalledTimes(2);
-    expect(card).toHaveTextContent("did not answer in time");
+    expect(card).toHaveTextContent("did not answer");
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(api.listWebhookEndpoints).toHaveBeenCalledTimes(3);
-    expect(card).not.toHaveTextContent("did not answer in time");
+    expect(card).not.toHaveTextContent("did not answer");
   });
 
   it("do not let a read asked for earlier undo what was changed since", async () => {
