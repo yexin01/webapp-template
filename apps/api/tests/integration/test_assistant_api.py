@@ -227,6 +227,7 @@ def test_an_answer_is_streamed_and_both_messages_are_stored(make_harness: Callab
         "list_files",  # pack:files
         "read_file",  # pack:files
         "list_projects",
+        "search_knowledge",  # pack:rag
         "web_search",  # pack:websearch
         "read_web_page",  # pack:scrape
         "current_time",
