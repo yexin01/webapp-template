@@ -266,6 +266,10 @@ class Database:
         }
         self._waiters = threading.BoundedSemaphore(self.waiters_limit)
         self._role_waiters = {role: threading.BoundedSemaphore(n) for role, n in self.role_waiters_limits.items()}
+        # See ``keeping_a_worker_connection_free``. The mark is the thread's and not a context variable: work run in a
+        # context of its own (``run_unattributed``) stays marked.
+        self._spare_one = threading.BoundedSemaphore(max(1, worker_pool_size - 1))
+        self._thread = threading.local()
         self._pools: dict[str, ConnectionPool[BoundedConnection]] = {}
         self._lock = threading.Lock()
         self._scope: contextvars.ContextVar[RequestScope | None] = contextvars.ContextVar(
@@ -386,6 +390,37 @@ class Database:
         return query, [item for pair in pairs for item in pair]
 
     @contextmanager
+    def keeping_a_worker_connection_free(self) -> Iterator[None]:
+        """For work after a response: however many threads run it, their system transactions together hold at most
+        ``DATABASE_WORKER_POOL_MAX_SIZE - 1`` worker connections, so one stays free for readiness and rate limits.
+
+        The mark is this thread's. A system transaction past that waits for a place, for at most the connect timeout,
+        then fails like any other (``DependencyUnavailableError``). A transaction the thread opens inside another takes
+        no second place, so it cannot wait for itself.
+        """
+        outer = getattr(self._thread, "spares_one", False)
+        self._thread.spares_one = True
+        try:
+            yield
+        finally:
+            self._thread.spares_one = outer
+
+    @contextmanager
+    def _spared_place(self, role: str) -> Iterator[None]:
+        thread = self._thread
+        if role != WORKER_ROLE or not getattr(thread, "spares_one", False) or getattr(thread, "holds_place", False):
+            yield
+            return
+        if not self._spare_one.acquire(timeout=self._connect_timeout):
+            raise DependencyUnavailableError(DATABASE_UNAVAILABLE)
+        thread.holds_place = True
+        try:
+            yield
+        finally:
+            thread.holds_place = False
+            self._spare_one.release()
+
+    @contextmanager
     def transaction(self, role: str, context: Mapping[str, str]) -> Iterator[psycopg.Connection]:
         read_only_work = _READ_ONLY_WORK.get()
         query, params = self.setup_statement(role, context, read_only=read_only_work is not None)
@@ -399,7 +434,7 @@ class Database:
                 yield conn
             return
         try:
-            with ExitStack() as stack:
+            with self._spared_place(role), ExitStack() as stack:
                 conn = self._begin_outside_scope(stack, role, query, params)
                 yield conn
                 _require_committable(conn)
@@ -716,7 +751,7 @@ class PgTx[R]:
         self,
         conn: psycopg.Connection,
         repo: R,
-        on_record: Callable[[UUID], None] | None,
+        on_record: Callable[[UUID, str], None] | None,
         clock: Clock | None,
         actor_external_id: str | None = None,
     ) -> None:
@@ -736,7 +771,7 @@ class PgTx[R]:
         now = self._clock.now() if self._clock is not None else None
         event_id = insert_outbox_event(self._conn, event, now)
         if self._on_record is not None:
-            self._on_record(event_id)
+            self._on_record(event_id, event.event_type)
 
     def audit(self, entry: AuditEntry) -> None:
         insert_audit_entry(self._conn, entry, self._actor_external_id)
@@ -752,7 +787,7 @@ class PgTransactions[R]:
         self,
         db: Database,
         factory: Callable[[psycopg.Connection], R],
-        on_record: Callable[[UUID], None] | None = None,
+        on_record: Callable[[UUID, str], None] | None = None,
         clock: Clock | None = None,
     ) -> None:
         self._db = db

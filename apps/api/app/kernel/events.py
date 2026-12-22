@@ -24,6 +24,14 @@ Renaming, removing or retyping a field does: raise ``version`` and override
 ``upgrade``, which turns the payload of any older version into the current
 shape. A reader refuses a version newer than its own, and the outbox retries
 that event later.
+
+A handler subscribed with ``slow=True`` waits for a system that is not ours or
+a user's (a provider, a customer's server), or works for seconds. The type of
+its event is **slow** as a whole, because an event is claimed as a whole, and
+the outbox gives slow events places of their own (``SLOW_PLACES``), so that
+they never hold back the events of another module. A slow handler holds no
+database connection while it waits: it reads what it needs, closes its
+transaction, waits, and records the outcome in another.
 """
 
 from __future__ import annotations
@@ -49,6 +57,9 @@ _HANDLER_NAME = re.compile(r"^[a-z][a-z0-9_.-]{1,80}$")
 _VERSION_KEY = "_v"
 # An annotation's text that declares a ClassVar: ClassVar, ClassVar[...] or <module>.ClassVar[...].
 _CLASS_VARIABLE = re.compile(r"\s*(?:\w+\s*\.\s*)?ClassVar\b")
+# How many passes after a response handle slow events at once, per API process (``AfterResponseDispatch``). They have
+# places of their own, so that a system that answers slowly, or never, holds only these.
+SLOW_PLACES = 4
 
 JsonValue = str | int | float | bool | None
 
@@ -347,9 +358,14 @@ class EventHandlers:
 
     def __init__(self) -> None:
         self._handlers: dict[str, list[tuple[str, EventHandler]]] = {}
+        self._slow: set[str] = set()
 
-    def subscribe[E: DomainEvent](self, event: type[E], name: str, handler: Callable[[Delivered[E]], None]) -> None:
+    def subscribe[E: DomainEvent](
+        self, event: type[E], name: str, handler: Callable[[Delivered[E]], None], *, slow: bool = False
+    ) -> None:
         """Run ``handler`` with a ``Delivered[E]`` for every stored ``event``; a ``StoredEvent`` handler fits too.
+
+        With ``slow`` the event's type is slow, for every handler of it (``is_slow``).
 
         Raises ``TypeError`` for a field of a type a payload cannot hold, and ``ValueError`` for a malformed event
         type or handler name, or a name already subscribed to that event.
@@ -376,6 +392,16 @@ class EventHandlers:
             )
 
         existing.append((name, deliver))
+        if slow:
+            self._slow.add(event.event_type)
+
+    def is_slow(self, event_type: str) -> bool:
+        """Whether a handler of ``event_type`` is slow. A type nobody subscribes to is not."""
+        return event_type in self._slow
+
+    def slow_types(self) -> list[str]:
+        """The types with a slow handler, sorted."""
+        return sorted(self._slow)
 
     def for_type(self, event_type: str) -> list[tuple[str, EventHandler]]:
         return list(self._handlers.get(event_type, ()))

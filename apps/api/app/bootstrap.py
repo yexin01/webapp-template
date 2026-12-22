@@ -415,7 +415,7 @@ def _compose(settings: Settings, overrides: Overrides, built: _Built) -> Contain
         for job in contribution.jobs:
             jobs.register(job)
         for subscription in contribution.subscriptions:
-            handlers.subscribe(subscription.event, subscription.name, subscription.handler)
+            handlers.subscribe(subscription.event, subscription.name, subscription.handler, slow=subscription.slow)
     # pack:assistant:start
     validate_model_tools([*container.model_tools(), *container.assistant.contribution.model_tools])
     # pack:assistant:end
