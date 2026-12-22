@@ -4,6 +4,8 @@
  * (to copy whole), what it has in files that others share, which is to merge (its marked regions, settings,
  * dependencies and JSON entries), and its entry in the manifest. It reads the files git tracks, as they are now, and
  * changes nothing. A large pack is too long to read in one go: `--summary` first, then one shared file at a time.
+ * Beside the dependencies a pack adds, it lists what its own files import that the core has already: they are not to
+ * merge here, and another codebase needs them as much.
  *
  *   pnpm --silent pack:show <name or alias>             everything, for a person
  *   pnpm --silent pack:show <name or alias> --summary   what to copy, and which lines of shared files to merge
@@ -160,6 +162,98 @@ function pythonDependencies(root, pack) {
   });
 }
 
+// ------------------------------------------------------------------- what the pack's files import and do not bring
+
+const PYTHON_LOCK = "apps/api/uv.lock";
+/** The import names that are not the names of their distributions. */
+const DISTRIBUTIONS = { _pytest: "pytest", fitz: "pymupdf", jwt: "pyjwt", multipart: "python-multipart", yaml: "pyyaml" };
+// Comments and strings, each matched where it starts, so that a quote in a comment and a `#` in a string stay what they are.
+const PYTHON_TEXT = /#[^\n]*|"{3}(?:\\[\s\S]|(?!"{3})[\s\S])*"{3}|'{3}(?:\\[\s\S]|(?!'{3})[\s\S])*'{3}|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g;
+const SCRIPT = /\.[cm]?[jt]sx?$/;
+const SCRIPT_TEXT = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\[\s\S]|[^`\\])*`/g;
+
+/** The top-level modules a Python source imports, at any depth; a relative import names none. */
+function pythonImports(text) {
+  const code = text.replace(PYTHON_TEXT, '""');
+  const statements = code.matchAll(/^[ \t]*(?:from[ \t]+([A-Za-z_][\w.]*)[ \t]+import\b|import[ \t]+([^\n;#]+))/gm);
+  return [...statements].flatMap(([, from, plain]) => (from ? [from] : plain.split(",")).map((each) => each.trim().split(/[\s.]/)[0]));
+}
+
+/** The packages that a TypeScript or JavaScript source names: what follows `from`, `import` or `require(`. */
+function scriptImports(text) {
+  const code = text.replace(SCRIPT_TEXT, (found) => (found.startsWith("/") ? "" : found));
+  const specifiers = code.matchAll(/(?:\bfrom|\bimport|\brequire)\s*\(?\s*["']([^"'\n]+)["']/g);
+  return [...specifiers].map(([, specifier]) => specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/"));
+}
+
+/** Each distribution that a pyproject.toml asks for, in `dependencies` or in a group, with its requirement. */
+function requirementsOf(text) {
+  const found = new Map();
+  let table = "";
+  let list = false;
+  for (const line of linesOf(text)) {
+    const opens = !list && ((table === "project" && /^dependencies\s*=\s*\[/.test(line)) || (table === "dependency-groups" && /^[\w-]+\s*=\s*\[/.test(line)));
+    if (!list && !opens) {
+      table = /^\[([^\]]+)\]/.exec(line)?.[1] ?? table;
+      continue;
+    }
+    for (const [, requirement] of line.replace(/#[^"]*$/, "").matchAll(/"([^"]+)"/g)) {
+      const [name] = /^[A-Za-z0-9._-]*/.exec(requirement);
+      found.set(distName(name), requirement);
+    }
+    list = !(opens ? /\]\s*(#.*)?$/ : /^\]/).test(line);
+  }
+  return found;
+}
+
+/** `{ pack }` for a dependency that another pack adds, so that it is not taken for the core's. */
+function adderOf(packs, pack, adds) {
+  const other = packs.find((p) => p.name !== pack.name && adds(p));
+  return other ? { pack: other.name } : {};
+}
+
+const unique = (items) => [...new Set(items)].sort();
+
+function corePython(root, pack, packs, sources) {
+  const imported = sources.filter((rel) => rel.endsWith(".py")).flatMap((rel) => pythonImports(readText(root, rel) ?? ""));
+  if (imported.length === 0) return [];
+  const textOf = (rel) => (existsSync(path.join(root, rel)) ? readFileSync(path.join(root, rel), "utf8") : "");
+  const declared = requirementsOf(textOf(PYTHON_MANIFEST));
+  // The lock names every distribution the project installs, and no module of the standard library or of the project.
+  const locked = [...textOf(PYTHON_LOCK).matchAll(/^name = "([^"]+)"\r?$/gm)].map((found) => distName(found[1]));
+  const installed = new Set([...locked, ...declared.keys()]);
+  const own = new Set(pack.python.map(distName));
+  return unique(imported.map((name) => DISTRIBUTIONS[name] ?? distName(name)))
+    .filter((name) => installed.has(name) && !own.has(name))
+    .map((name) => ({ file: PYTHON_MANIFEST, name, requirement: declared.get(name) ?? null, ...adderOf(packs, pack, (p) => p.python.map(distName).includes(name)) }));
+}
+
+/** The package.json files above `rel`, nearest first. */
+function manifestsAbove(root, rel) {
+  const dirs = rel.split("/").slice(0, -1);
+  const above = dirs.map((_, at) => dirs.slice(0, dirs.length - at).join("/"));
+  return [...above, "."].map(packageJsonOf).filter((file) => existsSync(path.join(root, file)));
+}
+
+function coreNpm(root, pack, packs, sources) {
+  const own = new Set(pack.npm.flatMap((each) => each.packages));
+  const found = new Map();
+  for (const rel of sources.filter((each) => SCRIPT.test(each))) {
+    for (const name of scriptImports(readText(root, rel) ?? "")) {
+      if (own.has(name)) continue;
+      // Only a name that a package.json lists counts: a relative path, an alias and a built-in are in none.
+      for (const file of manifestsAbove(root, rel)) {
+        const data = readJson(root, file);
+        const section = ["dependencies", "devDependencies"].find((each) => Object.hasOwn(data[each] ?? {}, name));
+        if (!section) continue;
+        found.set(`${file} ${name}`, { file, section, name, version: data[section][name], ...adderOf(packs, pack, (p) => p.npm.some((each) => each.packages.includes(name))) });
+        break;
+      }
+    }
+  }
+  return unique(found.keys()).map((key) => found.get(key));
+}
+
 /** The pack's JSON edits, each with the entries it names as the file holds them. */
 const jsonParts = (root, pack) => pack.edits.map((edit) => ({ ...edit, entries: jsonEntries(edit, readJson(root, edit.file)) }));
 
@@ -191,6 +285,8 @@ export function describePack(root, name, packs = PACKS) {
   const env = settings(root, pack, files, names);
   const npm = npmDependencies(root, pack);
   const python = pythonDependencies(root, pack);
+  const sources = owned.map((file) => file.path);
+  const core = { python: corePython(root, pack, packs, sources), npm: coreNpm(root, pack, packs, sources) };
   const json = jsonParts(root, pack);
   const merged = [...regions.map((region) => region.file), ...(env.length ? [ENV_FILE] : []), ...[...npm, ...python, ...json].map((part) => part.file)];
   return {
@@ -208,6 +304,7 @@ export function describePack(root, name, packs = PACKS) {
     env,
     npm,
     python,
+    core,
     json,
     migrations: owned.map((file) => file.path).filter((rel) => MIGRATION.test(rel)),
     docs: files.includes(page) && existsSync(path.join(root, page)) ? page : null,
@@ -239,7 +336,7 @@ function sharedEntry(info, file) {
 
 /** The short form of `describePack`'s result: no region's text, and the shared files by their lines. */
 export function summaryOf(info) {
-  const { name, aliases, job, provider, keys, requires, commit, uncommittedChanges, docs, files, migrations, npm, python } = info;
+  const { name, aliases, job, provider, keys, requires, commit, uncommittedChanges, docs, files, migrations, npm, python, core } = info;
   return {
     name,
     aliases,
@@ -255,6 +352,7 @@ export function summaryOf(info) {
     env: info.env.map((variable) => ({ name: variable.name, default: variable.default, commentedOut: variable.commentedOut })),
     npm,
     python,
+    core,
     manifest: { file: info.manifest.file, name, note: info.manifest.note },
     shared: info.merge.map((file) => sharedEntry(info, file)),
   };
@@ -320,6 +418,15 @@ const dependencyLines = (npm, python) => [
   ...python.map((dependency) => `  ${dependency.file}: ${dependency.requirement ?? dependency.name}`),
 ];
 
+/** What the pack's files import and the project has already, without the pack's doing. */
+const importedLines = (core) => {
+  const from = (dependency) => `  from ${dependency.pack ? `the pack ${dependency.pack}` : "the core"}:`;
+  return [
+    ...core.npm.map((dependency) => `${from(dependency)} ${dependency.name}@${dependency.version}`),
+    ...core.python.map((dependency) => `${from(dependency)} ${dependency.requirement ?? `${dependency.name} (no range of its own: it comes with another package)`}`),
+  ];
+};
+
 const jsonLines = (edits) => edits.map((edit) => `  ${edit.file}, at ${edit.at.join(".") || "the top"}:\n${indent(JSON.stringify(edit.entries, null, 2), "    ")}`);
 
 /** A manifest entry (`entryData`) as the source text that goes into the manifest's list. */
@@ -337,7 +444,7 @@ export function renderText(info) {
     `Merge: the pack's parts of files that others share (${listed(info.merge)})`,
     ...section(`Regions of shared files (${info.regions.length}), without their marker lines`, info.regions.flatMap(regionLines)),
     ...section(`Settings (${ENV_FILE}; a region above may hold them too)`, info.env.flatMap(withComment)),
-    ...section("Dependencies", dependencyLines(info.npm, info.python)),
+    ...section("Dependencies", [...dependencyLines(info.npm, info.python), ...importedLines(info.core)]),
     ...section("JSON entries", jsonLines(info.json)),
     ...section("Manifest entry", [`  ${info.manifest.note}`, indent(entryText(info.manifest.entry), "    ")]),
   ].join("\n");
@@ -351,7 +458,7 @@ export function renderSummary(info) {
     ...header(info),
     ...copied(info),
     ...section(`Settings (${ENV_FILE})`, short.env.map(settingLine)),
-    ...section("Dependencies", dependencyLines(info.npm, info.python)),
+    ...section("Dependencies", [...dependencyLines(info.npm, info.python), ...importedLines(info.core)]),
     "",
     `Manifest entry: "${info.name}" in ${info.manifest.file}`,
     `  ${info.manifest.note}`,
