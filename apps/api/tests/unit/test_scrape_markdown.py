@@ -249,7 +249,10 @@ PAGE_URL = "http://site.test/page"
         ("<p><code>[x](page)</code></p>", "`[x](page)`"),
         ("<pre>[x](page)\n[x](http://site.test/page)</pre>", "```\n[x](page)\n[x](http://site.test/page)\n```"),
         ("<p><a href='/page%28%29'>another page</a></p>", "[another page](http://site.test/page%28%29)"),
-        ("<p><a href='/page?q=1'>a query is another page</a></p>", "[a query is another page](http://site.test/page?q=1)"),
+        (
+            "<p><a href='/page?q=1'>a query is another page</a></p>",
+            "[a query is another page](http://site.test/page?q=1)",
+        ),
     ],
 )
 def test_a_link_to_the_page_itself_is_written_as_its_text(body: str, written: str) -> None:

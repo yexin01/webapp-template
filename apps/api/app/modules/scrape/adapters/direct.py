@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import re
 import time
+from urllib.parse import urlsplit
 
-from app.kernel.infrastructure.public_http import Page, PublicHttp
+from app.kernel.errors import InvalidRequestError
+from app.kernel.infrastructure.public_http import BeforeRequest, Page, PublicHttp
 from app.modules.scrape.adapters.markdown import Document, fenced_text, read_html
 from app.modules.scrape.adapters.robots import Robots, Rules
 from app.modules.scrape.domain import NoPageError, PageContent, SiteFailedError
@@ -65,21 +67,41 @@ class DirectReader:
     def check_url(self, url: str) -> str:
         return self._http.normalize_url(url)
 
-    def fetch(self, url: str, *, accept: str, deadline: float) -> Page:
-        """A successful answer for ``url``, within the site's rules, by ``deadline`` (``time.monotonic``)."""
+    def fetch(
+        self,
+        url: str,
+        *,
+        accept: str,
+        deadline: float,
+        host: str | None = None,
+        count: BeforeRequest | None = None,
+    ) -> Page:
+        """A successful answer for ``url``, within the site's rules, by ``deadline`` (``time.monotonic``).
+
+        Where ``host`` is given, a redirect to another one is not followed. ``count`` is called before every request
+        that is made, those for ``robots.txt`` included, and stops it by raising.
+        """
+
+        def before(address: str, seconds: float) -> None:
+            if host is not None and urlsplit(address).hostname != host:
+                raise InvalidRequestError("The address redirects to another host.")
+            self._robots.require_allowed(address, deadline_seconds=seconds, before_request=count)
+            if count is not None:
+                count(address, seconds)
+
         page = self._http.get(
             url,
             accept=accept,
             max_bytes=self.max_bytes,
             deadline_seconds=deadline - time.monotonic(),
-            before_request=lambda address, seconds: self._robots.require_allowed(address, deadline_seconds=seconds),
+            before_request=before,
         )
         require_success(page.status)
         return page
 
-    def rules(self, site: str, *, deadline: float) -> Rules:
+    def rules(self, site: str, *, deadline: float, count: BeforeRequest | None = None) -> Rules:
         """The ``robots.txt`` rules of ``site`` (scheme and host)."""
-        return self._robots.rules(site, deadline_seconds=deadline - time.monotonic())
+        return self._robots.rules(site, deadline_seconds=deadline - time.monotonic(), before_request=count)
 
     def read(self, url: str) -> PageContent:
         deadline = time.monotonic() + self.timeout_seconds  # over the fetch and the reading of what came

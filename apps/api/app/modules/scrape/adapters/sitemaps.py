@@ -1,6 +1,6 @@
 """The pages a site names (SCR-06): those of its sitemaps (the ones ``robots.txt`` names, else ``/sitemap.xml``),
 else those its start page links to. Always the same host, at most 200, and every request goes through the direct
-reader: a public address, within the site's rules, before one deadline.
+reader: a public address, within the site's rules, before one deadline, and one of at most 20 of the listing.
 """
 
 from __future__ import annotations
@@ -19,11 +19,30 @@ from app.modules.scrape.adapters.markdown import read_html
 from app.modules.scrape.domain import MAX_SITE_PAGES, PageSource, SitePages
 
 MAX_SITEMAPS = 10  # documents read for one listing, the index included
+# Of one listing, robots.txt and every hop of a redirect included: a site decides how many each of its addresses takes.
+MAX_REQUESTS = 20
+_TOO_MANY = "Listing the pages of this site takes too many requests."
 _SITEMAP_ACCEPT = "application/xml,text/xml,*/*;q=0.1"
 _NAMESPACE = "http://www.sitemaps.org/schemas/sitemap/0.9"
 _MAX_ADDRESS = 2_048
 _MAX_DEPTH = 10  # a sitemap is three elements deep, and extensions a few more
 _CHECKS_PER_LOOK = 256  # addresses checked between two looks at the clock
+
+
+class _NoRequestsLeftError(Exception):
+    """The listing has made as many requests as it may."""
+
+
+class _Requests:
+    """The requests one listing may still make: ``count`` of ``DirectReader``."""
+
+    def __init__(self) -> None:
+        self._left = MAX_REQUESTS
+
+    def __call__(self, _address: str, _seconds_left: float) -> None:
+        if self._left == 0:
+            raise _NoRequestsLeftError
+        self._left -= 1
 
 
 class SiteReader:
@@ -35,22 +54,29 @@ class SiteReader:
 
     def list_pages(self, url: str) -> SitePages:
         deadline = time.monotonic() + self._reader.timeout_seconds
-        start = self._reader.fetch(url, accept=ACCEPT, deadline=deadline)
+        count = _Requests()
+        try:
+            start = self._reader.fetch(url, accept=ACCEPT, deadline=deadline, count=count)
+        except _NoRequestsLeftError:
+            raise InvalidRequestError(_TOO_MANY) from None
         site = urlsplit(start.url)
         host = site.hostname
-        found, more = self._from_sitemaps(f"{site.scheme}://{site.netloc}", host, deadline)
+        found, more = self._from_sitemaps(f"{site.scheme}://{site.netloc}", host, deadline, count)
         source = PageSource.SITEMAP
         if not found:
             html = start.body.decode("utf-8", errors="replace")  # only the addresses are read from it
             document = read_html(html, start.url, deadline=deadline)
-            found, more = self._own((link.url for link in document.links), host, deadline)
-            more = more or document.truncated
+            found, left_out = self._own((link.url for link in document.links), host, deadline)
+            more = more or left_out or document.truncated
             source = PageSource.LINKS
         return SitePages(url, source, tuple(found), more)
 
-    def _from_sitemaps(self, site: str, host: str | None, deadline: float) -> tuple[list[str], bool]:
+    def _from_sitemaps(self, site: str, host: str | None, deadline: float, count: _Requests) -> tuple[list[str], bool]:
         """The pages the sitemaps of ``site`` name, and whether there are more than were listed or read."""
-        rules = self._reader.rules(site, deadline=deadline)
+        try:
+            rules = self._reader.rules(site, deadline=deadline, count=count)
+        except _NoRequestsLeftError:
+            return [], True
         waiting = deque(self._own(rules.sitemaps or (f"{site}/sitemap.xml",), host, deadline)[0])
         seen = set(waiting)
         pages: dict[str, None] = {}
@@ -60,9 +86,13 @@ class SiteReader:
                 return list(pages)[:MAX_SITE_PAGES], True
             read += 1
             try:
-                page = self._reader.fetch(waiting.popleft(), accept=_SITEMAP_ACCEPT, deadline=deadline)
+                address = waiting.popleft()
+                page = self._reader.fetch(address, accept=_SITEMAP_ACCEPT, deadline=deadline, host=host, count=count)
+            except _NoRequestsLeftError:
+                more = True
+                break
             except DomainError:
-                continue  # a sitemap that cannot be read names nothing
+                continue  # a sitemap that cannot be read, or that leads to another host, names nothing
             addresses, others = _locations(_unpacked(page.body, self._reader.max_bytes))
             own, more = self._own(addresses, host, deadline)
             pages.update(dict.fromkeys(own))
