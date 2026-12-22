@@ -16,6 +16,9 @@ _ACCESS_KEY = re.compile(r"[^\s/]{3,256}")  # it is one segment of a signature's
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
+LARGEST_FILE_BYTES = 100_000_000  # the most FILES_MAX_BYTES can be set to
+
+
 class FilesSettings(BaseModel):
     files_mode: Mode = Mode.MOCK
     # An S3-compatible store: its endpoint (a path is kept, as Supabase Storage's has one) and a private bucket.
@@ -25,9 +28,11 @@ class FilesSettings(BaseModel):
     files_s3_access_key_id: SecretStr | None = None
     files_s3_secret_access_key: SecretStr | None = None
     # The largest file. Extraction holds it in memory.
-    files_max_bytes: int = Field(default=20_000_000, ge=1_024, le=100_000_000)
+    files_max_bytes: int = Field(default=20_000_000, ge=1_024, le=LARGEST_FILE_BYTES)
     files_max_total_bytes_per_owner: int = Field(default=1_000_000_000, ge=1_024)
     files_uploads_per_user_per_minute: int = Field(default=20, ge=1, le=1_000)
+    # Every declaration gives an address that takes bytes, counted in the quota or not: this bounds them.
+    files_uploads_per_user_per_day: int = Field(default=500, ge=1, le=100_000)
     files_url_ttl_seconds: int = Field(default=600, ge=60, le=3_600)
     # The folder of mock mode; unset, one of this user's in the system's temporary folder.
     files_local_dir: str | None = None

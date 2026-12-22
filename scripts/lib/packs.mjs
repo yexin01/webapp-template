@@ -216,28 +216,67 @@ export const PACKS = [
   }),
   pack({
     name: "llm",
-    job: "LLM connectivity check",
-    provider: "Anthropic or OpenAI",
+    job: "Language models: text, tools, embeddings",
+    provider: "Anthropic, OpenAI, Gemini, Mistral, or an OpenAI-compatible server",
     keys: "LLM_PROVIDER, LLM_API_KEY",
     owns: [
       "apps/api/app/modules/llm/",
       "apps/api/tests/llm_fakes.py",
+      "apps/api/tests/llm_stubs.py",
+      "apps/api/tests/unit/test_chat_model_contract.py",
       "apps/api/tests/unit/test_language_model.py",
       "apps/api/tests/unit/test_llm_adapters.py",
+      "apps/api/tests/unit/test_llm_anthropic.py",
+      "apps/api/tests/unit/test_llm_embeddings.py",
+      "apps/api/tests/unit/test_llm_gemini.py",
+      "apps/api/tests/unit/test_llm_http.py",
+      "apps/api/tests/unit/test_llm_mistral.py",
+      "apps/api/tests/unit/test_llm_openai.py",
+      "apps/api/tests/unit/test_llm_openai_compatible.py",
       "apps/api/tests/unit/test_llm_service.py",
       "apps/api/tests/unit/test_llm_settings.py",
+      "apps/api/tests/unit/test_llm_usage_meter.py",
       "apps/api/tests/integration/test_llm_access.py",
       "apps/api/tests/integration/test_llm_disabled.py",
       "apps/api/tests/integration/test_llm_limits.py",
+      "apps/api/tests/integration/test_llm_usage.py",
       "apps/web/src/features/llm/",
+      "supabase/migrations/20261222000100_llm_usage.sql",
+      "docs/features/llm.md",
     ],
     // Every case runs with LLM_MODE set: a deployment must name each mode, and the API refuses one it lacks.
-    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["LLM_MODE"] }],
+    edits: [
+      { file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["LLM_MODE"] },
+      // The prune-llm-usage job's schedule: the root vercel.json lists the registered jobs.
+      { file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/prune-llm-usage" } },
+    ],
     // `llm` at the start of a word or after an underscore (`build_llm`, `INCLUDE_LLM`), never inside one
     // (`fullmatch`, `restoreAllMocks`), the providers by name, and what other modules use of it: the services and ports
     // for a chat, an embedding or a language model, and the error for a text that is too long for one.
     identifiers:
       /(?<![a-z0-9])llm|anthropic|openai|gemini|mistral|(?:chat|embedding|language)[ _]?model|\bEmbeddingService\b|Context_?Too_?Long/i,
+  }),
+  pack({
+    name: "scrape",
+    aliases: ["scraping", "web-scraping"],
+    job: "Read a web page as Markdown",
+    provider: "The API's own fetcher, or Firecrawl",
+    keys: "SCRAPE_API_KEY (Firecrawl only)",
+    // The module and its adapters, the page /scrape, their tests and the feature's page. `public_http`, the one way to
+    // request an address somebody else named, and its tests are the kernel's: every app keeps them.
+    owns: [
+      "apps/api/app/modules/scrape/",
+      "apps/api/tests/unit/test_scrape_*.py",
+      "apps/api/tests/integration/test_scrape_routes.py",
+      "apps/web/src/features/scrape/",
+      "apps/web/src/app/scrape/",
+      "docs/features/scrape.md",
+    ],
+    // Every case runs with SCRAPE_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["SCRAPE_MODE"] }],
+    // Scraping by name, in any form of the word and in any name that starts with it (SCRAPE_MODE, ScrapeService,
+    // scrapePage), and the provider. Never a word that only ends like it (`skyscraper`) or plain `scrap`.
+    identifiers: /(?<![a-z])scrap(?:e|ing)|firecrawl/i,
   }),
   pack({
     name: "files",
@@ -274,28 +313,6 @@ export const PACKS = [
     // key, its tables, its events and job, its routes, and the one library only it uses. Never "files" alone.
     identifiers:
       /(?<![A-Za-z0-9_])FILES_(?:MODE|S3_|MAX_|UPLOADS_|URL_TTL|LOCAL_DIR|EXTRACT)|modules[./]files\b|\b(?:FileService|FileStore|FileText|FileUploaded|FileReady|FileDeleted|FilesSettings|FilesModule|FilesProbe|LocalFileStore|S3FileStore|DisabledFileStore)\b|IntegrationKey\.FILES\b|\b(?:build|describe)_files\b|\bfiles_(?:mode|problems|reservations|local_dir|s3_|max_)|\bapp\.files\b|\b(?:file_parts|file_deletions|app_file_queue|upload_limits|pypdf)\b|\bfiles\.(?:uploaded|file_ready|file_deleted|extract|delete_objects)\b|\/(?:v1|\{org_id\})\/files\b|\bsweep-files\b|\bNEXT_PUBLIC_FILES_ORIGIN\b/i,
-  }),
-  pack({
-    name: "scrape",
-    aliases: ["scraping", "web-scraping"],
-    job: "Read a web page as Markdown",
-    provider: "The API's own fetcher, or Firecrawl",
-    keys: "SCRAPE_API_KEY (Firecrawl only)",
-    // The module and its adapters, the page /scrape, their tests and the feature's page. `public_http`, the one way to
-    // request an address somebody else named, and its tests are the kernel's: every app keeps them.
-    owns: [
-      "apps/api/app/modules/scrape/",
-      "apps/api/tests/unit/test_scrape_*.py",
-      "apps/api/tests/integration/test_scrape_routes.py",
-      "apps/web/src/features/scrape/",
-      "apps/web/src/app/scrape/",
-      "docs/features/scrape.md",
-    ],
-    // Every case runs with SCRAPE_MODE set: a deployment must name each mode, and the API refuses one it lacks.
-    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["SCRAPE_MODE"] }],
-    // Scraping by name, in any form of the word and in any name that starts with it (SCRAPE_MODE, ScrapeService,
-    // scrapePage), and the provider. Never a word that only ends like it (`skyscraper`) or plain `scrap`.
-    identifiers: /(?<![a-z])scrap(?:e|ing)|firecrawl/i,
   }),
   pack({
     name: "rag",
@@ -351,24 +368,76 @@ export const PACKS = [
       /(?<!web|dev_?|devtools-|_next\/|guides\/|claude |Next\.js's (?:own )?|its own |provider's |database )mcp(?!server|\.json| client configuration)|agent[_ ]?tool(?!ing)|agent[_ ]?(?:auth|identity|token|verifier)|(?<!coding )\bagent(?:'s|s')|clerk[_ ]?access[_ ]?token|\bbuild_tools\b|\blist\w*arguments\b|\bcanonical_resource\b|\bAI agents?\b|\bDEC-016\b/i,
   }),
   pack({
+    name: "websearch",
+    aliases: ["search", "web-search"],
+    job: "Search the web",
+    provider: "Tavily, Brave or Exa",
+    keys: "WEBSEARCH_PROVIDER, WEBSEARCH_API_KEY",
+    owns: [
+      "apps/api/app/modules/websearch/",
+      "apps/api/tests/*/test_websearch_*.py",
+      "apps/web/src/features/websearch/",
+      "apps/web/src/app/web-search/",
+      "docs/features/websearch.md",
+    ],
+    // Every case runs with WEBSEARCH_MODE set: a deployment must name each mode, and the API refuses one it lacks.
+    edits: [{ file: "packages/contracts/config-cases.json", op: "deleteKeys", at: ["base"], keys: ["WEBSEARCH_MODE"] }],
+    // The pack's own names, in any spelling, and its providers by name. Never "search" or "search the web" alone, which
+    // other features and the specification's prose use.
+    // "exa" but not the first half of a broken "exa mple", which tests of addresses write.
+    identifiers: /web[ _-]?search|tavily|\bbrave(?:search)?\b|\bexa(?:search)?\b(?![\s\\]t?mple)|\bMockSearch\b/i,
+  }),
+  pack({
     name: "assistant",
     aliases: ["ai-agent", "chat"],
     job: "An AI agent in a chat, with tools",
     provider: "The llm pack's model",
     keys: "None of its own (the llm pack's)",
     requires: ["llm"],
-    // The tools the modules offer to its model: their contract in the kernel, each module's tools.py, and their tests.
+    // The tools the modules offer to its model (their contract in the kernel, each module's tools.py and their tests,
+    // the generator's templates for them), and the module that talks to the model and runs them, with its tables.
     owns: [
       "apps/api/app/kernel/model_tools.py",
       "apps/api/app/modules/*/tools.py",
       "apps/api/tests/unit/test_model_tools.py",
       "apps/api/tests/*/test_*_model_tools.py",
+      "apps/api/tests/model_tool_rules.py",
+      "apps/api/app/modules/assistant/",
+      "apps/api/tests/*/test_assistant_*.py",
+      "supabase/migrations/20261222000300_assistant.sql",
+      "scripts/templates/module/api/tools.py.tmpl",
+      "scripts/templates/module/test_model_tools.py.tmpl",
     ],
     // `assistant` in any name (`ASSISTANT_MAX_STEPS`, `modules/assistant`, `/assistant`) and in prose, and the tools of
     // its model. Never the role a language model's own turn has, which the llm pack names: `Role.ASSISTANT`,
     // `Message.assistant(…)`, the quoted word alone, "an assistant message".
     identifiers:
       /(?<!\b(?:Role|Message)\.|\bdef (?=assistant\()|\ban (?=assistant message)|["'`](?=assistant["'`]))assistant(?! = "assistant")|model[ _-]?tools?\b/i,
+  }),
+  pack({
+    name: "notifications",
+    aliases: ["inbox"],
+    job: "Notifications inside the app: a bell, a list, preferences",
+    provider: "None: the app's own database",
+    keys: "None",
+    // The module (its table, routes, job and the adapter of the kernel's Notifier port), its migration and tests, the
+    // web feature with the bell, its page, and its guide. The port itself (app/kernel/notices.py), the adapter that
+    // tells nobody and the notices the modules send stay in every app.
+    owns: [
+      "apps/api/app/modules/notifications/",
+      "apps/api/tests/integration/test_notifications.py",
+      "apps/api/tests/integration/test_notifications_rls.py",
+      "supabase/migrations/20261222000500_notifications.sql",
+      "apps/web/src/features/notifications/",
+      "apps/web/src/app/notifications/",
+      "docs/features/notifications.md",
+    ],
+    edits: [{ file: "vercel.json", op: "deleteWhere", at: ["crons"], match: { path: "/api/v1/jobs/prune-notifications" } }],
+    // The module, the feature and its guide, the page's and the API's paths, the tables, the job, the names the web app
+    // calls and reads, and the pack by name. Never the port that every app keeps (`Notifier`, `Notice`, `notify`,
+    // `notice_kinds`), nor the word alone: MCP, Stripe and browsers have notifications of their own.
+    identifiers:
+      /modules[./]notifications\b|features\/notifications\b|(?<![\w.-])\/notifications\b|\bapp\.notification(?:s|_preferences)\b|\btest_notifications|\bprune[-_]notifications\b|\bbuild_notifications\b|\bNotifications(?:Module|Panel)\b|\bNotification(?:Bell|Page|Service|Preferences?|Repository)\b|\b(?:list|unread)Notifications\b|\bmark(?:All)?Notifications?Read\b|\b(?:set)?[nN]otificationPreferences?\b|\bno-notifications\b|`notifications`/i,
   }),
   pack({
     name: TEMPLATE,

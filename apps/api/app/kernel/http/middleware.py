@@ -211,7 +211,7 @@ class BodySizeLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
-        max_bytes = self.max_bytes
+        max_bytes = self.max_bytes  # the limit of this request's body
         # pack:files:start
         if scope["method"] == "PUT":  # exactly the upload route's path: every other request keeps the small limit
             max_bytes = max(max_bytes, self.uploads.get(scope["path"], 0))

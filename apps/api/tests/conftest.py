@@ -38,6 +38,7 @@ from app.modules.billing.adapters.stripe import StripeWebhookVerifier  # pack:st
 from app.modules.email.adapters import MockEmailSender  # pack:resend
 from app.modules.identity.adapters.fakes import StaticMembershipDirectory
 from app.modules.llm.adapters import MockLLMProvider  # pack:llm
+from app.modules.websearch.adapters import MockSearch  # pack:websearch
 from app.settings import Settings, load_settings
 from tests.openapi_contract import RECORDS, STATUS_EXEMPTIONS, Contract, Pair, Recorder
 
@@ -55,6 +56,8 @@ _ENV_PREFIXES = (
     "STRIPE_",  # pack:stripe
     "BILLING_",  # pack:stripe
     "LLM_",  # pack:llm
+    "WEBSEARCH_",  # pack:websearch
+    "ASSISTANT_",  # pack:assistant
     "ANALYTICS_",  # pack:posthog
     "POSTHOG_",  # pack:posthog
     "ERROR_REPORTING_",  # pack:sentry
@@ -690,6 +693,7 @@ def make_settings(**overrides: Any) -> Settings:
         "stripe_product_pro": PRODUCT_PRO,  # pack:stripe
         "stripe_webhook_secret": TEST_STRIPE_WEBHOOK_SECRET,  # pack:stripe
         "llm_mode": "mock",  # pack:llm
+        "websearch_mode": "mock",  # pack:websearch
         "scrape_mode": "mock",  # pack:scrape
         "email_mode": "mock",  # pack:resend
         "files_mode": "mock",  # pack:files
@@ -741,6 +745,7 @@ def make_harness(db: str) -> Iterator[Callable[..., Harness]]:
             "clock": clock,
             "analytics": analytics,
             "llm_provider": MockLLMProvider(),  # pack:llm
+            "search_engine": MockSearch(),  # pack:websearch
             "email_sender": MockEmailSender(),  # pack:resend
         }
         overrides.update(container_overrides)

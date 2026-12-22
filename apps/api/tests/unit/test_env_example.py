@@ -42,6 +42,7 @@ PACKS = (
     "resend",  # pack:resend
     "llm",  # pack:llm
     "files",  # pack:files
+    "websearch",  # pack:websearch
     "scrape",  # pack:scrape
     "rag",  # pack:rag
     "mcp",  # pack:mcp

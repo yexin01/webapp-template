@@ -151,6 +151,11 @@ def parse_xml(chunks: Iterator[bytes]) -> Element:
 # -- ZIP ---------------------------------------------------------------------------------------------------------------
 
 
+# The two methods an Office document uses. Python inflates the others (bzip2, LZMA) without a limit of its own, so a
+# few hundred bytes could take gigabytes before the running total is looked at.
+_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+
+
 class Archive:
     """A ZIP file whose entries are counted and whose decompressed bytes are counted as they are read, whatever their
     headers declare. Nothing is ever written to disk."""
@@ -171,6 +176,8 @@ class Archive:
         info = self._zip.getinfo(name)
         if info.flag_bits & 0x1:
             raise UnreadableError(FileCode.ENCRYPTED)
+        if info.compress_type not in _METHODS:  # before it is opened: opening is what picks the decompressor
+            raise UnreadableError(FileCode.UNSUPPORTED_TYPE)
         try:
             with self._zip.open(info) as entry:
                 while chunk := entry.read(65_536):

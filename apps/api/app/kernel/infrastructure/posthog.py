@@ -24,6 +24,7 @@ from posthog import Posthog
 from pydantic import AliasChoices, BaseModel, Field
 
 from app.kernel.diagnostics import IntegrationInfo, IntegrationKey, IntegrationMode, Outcome, Verdict
+from app.kernel.events import SLOW_PLACES
 from app.kernel.infrastructure.config import CoreSettings, Mode, mode_problems
 from app.kernel.infrastructure.observability import AnalyticsEvents, _filter
 from app.kernel.ports import Analytics
@@ -123,8 +124,9 @@ class AnalyticsProbe:
 # The adapter
 # ---------------------------------------------------------------------------
 
-# Per process, at most 9 after-response dispatches (DATABASE_WORKER_POOL_MAX_SIZE - 1) and a drain send at once.
-_SENDING_THREADS = 10
+# Per process, after a response at most 9 dispatches of events that are not slow (DATABASE_WORKER_POOL_MAX_SIZE - 1,
+# of at most 10) and SLOW_PLACES of slow ones, whose chains go on there, and a drain, send at once.
+_SENDING_THREADS = 9 + SLOW_PLACES + 1
 
 
 @dataclass(frozen=True, slots=True)

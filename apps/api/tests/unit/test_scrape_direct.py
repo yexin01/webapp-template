@@ -9,7 +9,7 @@ import time
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
-from app.modules.scrape.adapters import markdown as converter
+from app.modules.scrape.adapters import page_tree
 from app.modules.scrape.adapters.direct import DirectReader
 from app.modules.scrape.adapters.robots import Robots
 from tests.public_web import Names, client, drip, redirect, reply, web_server
@@ -115,12 +115,13 @@ def test_html_is_read_as_html_whether_or_not_the_site_says_it_is(content_type: s
 
 
 @pytest.mark.parametrize("content_type", ["text/plain; charset=utf-8", "text/markdown", None])
-def test_text_is_answered_as_it_is(content_type: str | None) -> None:
+def test_text_that_is_not_html_is_answered_as_one_block_of_code(content_type: str | None) -> None:
+    """SCR-07: a text file writes no markup of its own."""
     body = b"Plain words.\r\n\r\n<h1>not a heading</h1>" if content_type else b"Plain words.\n\n<h1>not a heading</h1>"
 
     page = read(reply(body=body, content_type=content_type))
 
-    assert page.markdown == "Plain words.\n\n<h1>not a heading</h1>"
+    assert page.markdown == "```\nPlain words.\n\n<h1>not a heading</h1>\n```"
     assert (page.links, page.title) == ((), "")
 
 
@@ -230,7 +231,7 @@ def test_a_page_that_drips_is_cut_off_by_the_deadline() -> None:
 
 def test_the_deadline_of_a_read_holds_for_the_reading_of_what_came_too(monkeypatch: pytest.MonkeyPatch) -> None:
     """SCR-02: the converter is given the deadline of the request."""
-    monkeypatch.setattr(converter, "monotonic", lambda: float("inf"))  # past every deadline
+    monkeypatch.setattr(page_tree, "monotonic", lambda: float("inf"))  # past every deadline
 
     page = read(reply(body=b"<p>Words.</p>"))
 

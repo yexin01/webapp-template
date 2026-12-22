@@ -1,0 +1,144 @@
+"""Telling a user that something happened (NTF-02 to NTF-04): what a module says, and the port it says it through.
+
+A module calls ``kernel.notifier.notify(Notice(...))`` from an outbox handler or a job, never from a request, and
+declares the kinds of its notices in ``Contribution.notice_kinds``, so that a user can turn each off. The port is in
+every app: where nothing stores notices, ``NoopNotifier`` is behind it and a module needs no ``if``. What a module is
+handed is a ``NotifierOutlet``, to which a module that stores notices connects.
+
+The rules of a notice are here, not in what stores it, so that a module that breaks one fails in every app.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Protocol
+from uuid import UUID
+
+from app.kernel.text import one_line
+
+MAX_TITLE_LENGTH = 120
+MAX_BODY_LENGTH = 500
+MAX_LINK_LENGTH = 500
+MAX_LABEL_LENGTH = 80
+_KIND = re.compile(r"[a-z][a-z0-9_]{0,39}\.[a-z][a-z0-9_]{0,39}")
+# Visible ASCII: no space, no control character, nothing a URL parser would drop or rewrite before reading it.
+_KEY = re.compile(r"[!-~]{1,200}")
+# A path of this application: one "/" first, never two (that names another host), and visible ASCII without "\",
+# which browsers read as "/".
+_PATH = re.compile(r"/(?!/)[!-\[\]-~]*")
+
+
+def _check_kind(name: str) -> None:
+    if not _KIND.fullmatch(name):
+        raise ValueError(f"notice kind {name!r} is not of the form <module>.<fact>")
+
+
+def _is_path(link: str) -> bool:
+    if len(link) > MAX_LINK_LENGTH or not _PATH.fullmatch(link):
+        return False
+    # No empty and no "." or ".." segment, encoded ones included: normalizing "/.//host" leaves "//host".
+    segments = link.split("?")[0].split("#")[0].lower().replace("%2e", ".").split("/")[1:]
+    return all(segment not in ("", ".", "..") for segment in segments[:-1]) and segments[-1] not in (".", "..")
+
+
+@dataclass(frozen=True, slots=True)
+class NoticeKind:
+    """A sort of notice a module sends: ``name`` is ``<module>.<fact>``, and ``label`` says it to a user."""
+
+    name: str
+    label: str
+
+    def __post_init__(self) -> None:
+        _check_kind(self.name)
+        if not self.label or one_line(self.label, MAX_LABEL_LENGTH) != self.label:
+            raise ValueError(f"the label of {self.name!r} is not 1 to {MAX_LABEL_LENGTH} characters on one line")
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Notice:
+    """One thing to tell one user.
+
+    ``key`` makes it one notice: the same key for the same user is stored once, so a handler that runs twice, as
+    outbox handlers may, tells them once. Build it from what happened, such as the event's id.
+
+    ``title`` and ``body`` are plain text: each becomes one line, and what is too long is cut. ``link`` is a path of
+    this application. ``org_id`` names the organization the notice is about; its user sees it only while a member.
+    """
+
+    user_id: UUID
+    kind: str
+    title: str
+    key: str
+    body: str = ""
+    link: str | None = None
+    org_id: UUID | None = None
+
+    def __post_init__(self) -> None:
+        _check_kind(self.kind)
+        object.__setattr__(self, "title", one_line(self.title, MAX_TITLE_LENGTH))
+        object.__setattr__(self, "body", one_line(self.body, MAX_BODY_LENGTH))
+        if not self.title:
+            raise ValueError(f"a notice of {self.kind!r} needs a title")
+        if not _KEY.fullmatch(self.key):
+            raise ValueError(f"the key of a notice of {self.kind!r} is not 1 to 200 visible ASCII characters")
+        if self.link is not None and not _is_path(self.link):
+            raise ValueError(f"the link of a notice of {self.kind!r} is not a path of this application")
+
+
+class NoticeKinds:
+    """The kinds the modules declare (``Contribution.notice_kinds``), in the order they declare them."""
+
+    def __init__(self) -> None:
+        self._kinds: dict[str, NoticeKind] = {}
+
+    def register(self, kinds: Iterable[NoticeKind]) -> None:
+        for kind in kinds:
+            if kind.name in self._kinds:
+                raise ValueError(f"notice kind {kind.name!r} is declared twice")
+            self._kinds[kind.name] = kind
+
+    def all(self) -> list[NoticeKind]:
+        return list(self._kinds.values())
+
+    def require(self, name: str) -> NoticeKind:
+        """The kind of that name. A notice of a kind nobody declared is a mistake in the module that sends it."""
+        if (kind := self._kinds.get(name)) is None:
+            raise ValueError(f"no module declared the notice kind {name!r}")
+        return kind
+
+
+class Notifier(Protocol):
+    def notify(self, notice: Notice) -> None:
+        """Tell ``notice.user_id``, once for each ``notice.key``. ``ValueError`` for a kind nobody declared.
+
+        It commits on its own, so call it from an outbox handler or a job: a request whose transaction rolls back
+        would have told the user about something that did not happen.
+        """
+        ...
+
+
+class NoopNotifier:
+    """The port where nothing stores notices: it keeps the rules and tells nobody."""
+
+    def __init__(self, kinds: NoticeKinds) -> None:
+        self._kinds = kinds
+
+    def notify(self, notice: Notice) -> None:
+        self._kinds.require(notice.kind)
+
+
+class NotifierOutlet:
+    """The ``Notifier`` the modules are handed: it passes each notice to what is connected to it, which tells nobody
+    until a module that stores notices connects. A module keeps the outlet when it is built, so the order in which the
+    modules are built does not decide which of them reach a user."""
+
+    def __init__(self, kinds: NoticeKinds) -> None:
+        self.target: Notifier = NoopNotifier(kinds)
+
+    def connect(self, notifier: Notifier) -> None:
+        self.target = notifier
+
+    def notify(self, notice: Notice) -> None:
+        self.target.notify(notice)

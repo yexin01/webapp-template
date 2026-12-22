@@ -21,6 +21,7 @@ from app.kernel.errors import (
     NotConfiguredError,
     RateLimitedError,
 )
+from app.kernel.infrastructure.public_http import PublicHttp
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.scrape import service as scrape_service
 from app.modules.scrape.domain import (
@@ -114,6 +115,21 @@ def service(reader: _Reader | None, tx: _Transactions, **limits: int) -> ScrapeS
         pages_global_per_day=limits.get("overall", 100),
         max_concurrent_pages=limits.get("concurrent", 2),
     )
+
+
+def test_the_address_of_a_page_is_answered_in_its_one_form() -> None:
+    """An address from outside is shown and stored as ``web_address`` writes it, never as it was typed."""
+
+    class _Normalizing(_Reader):
+        def check_url(self, url: str) -> str:
+            return PublicHttp("TestReader").normalize_url(url)
+
+    reader = _Normalizing()
+
+    page = service(reader, _Transactions()).read(ADA, " HTTPS://Secret-Host.example.com:443/a/../b\u00fc#part")
+
+    assert page.url == "https://secret-host.example.com/b%C3%BC"
+    assert reader.reads == [page.url]
 
 
 def test_a_page_is_answered_with_the_address_asked_for_and_the_time_it_was_read() -> None:

@@ -3,13 +3,16 @@ every store and a custom endpoint work (an endpoint may have a path, as Supabase
 
 The browser gets presigned addresses: an upload signs ``content-length`` and ``content-type``, so it takes exactly the
 declared bytes of the declared type (FILE-02); a download answers ``Content-Disposition: attachment`` and
-``application/octet-stream``, whatever was uploaded (FILE-07). The server's own requests carry the signature in the
-``Authorization`` header, never in the address.
+``application/octet-stream``, whatever was uploaded (FILE-07). Not every store follows the address in that (R2 does
+not document ``response-content-disposition``), so the copy that is kept is stored with ``attachment`` too, without a
+name. The server's own requests carry the signature in the ``Authorization`` header, never in the address.
 
 A copy is conditional on the source's ETag (``x-amz-copy-source-if-match``), and can fail inside a ``200`` answer
-(Amazon S3 API reference, CopyObject, read 2026-12-22). Every operation is free to repeat, so a lost connection, a
-timeout, a 429 or a 5xx is retried, at most twice, within one deadline. Logs and errors carry the operation, the HTTP
-status and the store's error code, never a key, an address or content (FILE-09).
+(Amazon S3 API reference, CopyObject, read 2026-12-22), so it counts only when the answer says ``CopyObjectResult``.
+Every operation is free to repeat, so a lost connection, a timeout, a 429 or a 5xx is retried, at most twice, within
+one deadline. Of an answer's body no more than ``_ANSWER_BYTES`` are read, as they arrived: nothing is unpacked, and
+a body that trickles ends with the deadline. Logs and errors carry the operation, the HTTP status and the store's
+error code, never a key, an address or content (FILE-09).
 """
 
 from __future__ import annotations
@@ -27,16 +30,29 @@ import httpx
 from app.kernel.errors import DependencyUnavailableError, ProviderRejectedError
 from app.kernel.ports import Clock
 from app.modules.files.adapters import sigv4
-from app.modules.files.domain import ObjectInfo, SignedRequest
+from app.modules.files.domain import DOWNLOAD_TYPE, ObjectInfo, SignedRequest
 from app.modules.files.ports import ObjectChangedError, ObjectMissingError, ObjectTooLargeError
 
 logger = logging.getLogger(__name__)
 
 _ATTEMPTS = 3
+_ANSWER_BYTES = 64 * 1024  # an error, or a copy's answer, is a few hundred
 _ERROR_CODE = re.compile(rb"<Code>([A-Za-z0-9]{1,64})</Code>")
 _RETRIED_CODES = frozenset({"InternalError", "SlowDown", "ServiceUnavailable", "RequestTimeout"})
 _UNAVAILABLE = "The file store is temporarily unavailable."
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _answer(response: httpx.Response, deadline: float) -> bytes:
+    """The start of the body of a short answer of the store, as it arrived, within the call's deadline."""
+    taken = bytearray()
+    for chunk in response.iter_raw():  # never content-decoded: a Content-Encoding makes nothing larger here
+        taken += chunk
+        if len(taken) >= _ANSWER_BYTES:
+            break
+        if time.monotonic() > deadline:
+            raise httpx.ReadTimeout("the store's answer took too long to arrive")
+    return bytes(taken[:_ANSWER_BYTES])
 
 
 def _error_code(body: bytes) -> str | None:
@@ -63,6 +79,8 @@ def _failure(status: int, code: str | None) -> tuple[Exception, bool]:
             f"The file store refused the request ({code or status}): check FILES_S3_ACCESS_KEY_ID, "
             "FILES_S3_SECRET_ACCESS_KEY, FILES_S3_REGION and the key's permissions on the bucket."
         )
+        if status == 403:  # not taken for "gone": it cannot be told from a key that is refused
+            message += " On AWS, a key without s3:ListBucket on the bucket gets this for a missing object too."
     return ProviderRejectedError(message), False
 
 
@@ -111,7 +129,7 @@ class S3FileStore:
         )
 
     def download_url(self, key: str, *, disposition: str, expires_in: int) -> SignedRequest:
-        params = {"response-content-disposition": disposition, "response-content-type": "application/octet-stream"}
+        params = {"response-content-disposition": disposition, "response-content-type": DOWNLOAD_TYPE}
         return self._presigned("GET", key, params=params, headers={}, expires_in=expires_in, sent=())
 
     def _presigned(
@@ -142,10 +160,29 @@ class S3FileStore:
     def _path(self, key: str) -> str:
         return f"{self._root}/{sigv4.uri_encode(key, encode_slash=False)}"
 
+    def served_disposition(self, address: SignedRequest) -> str | None:
+        deadline = time.monotonic() + self._timeout
+        failure: Exception
+        try:
+            # As a browser follows it: the address alone, with no header of the server's.
+            with self._client.stream("GET", address.url) as response:
+                if response.is_success:
+                    disposition: str | None = response.headers.get("content-disposition")
+                    return disposition
+                status, code = response.status_code, _error_code(_answer(response, deadline))
+            failure, _ = _failure(status, code)
+            logger.warning(
+                "files_store_request_failed", extra={"action": "download", "http_status": status, "error_code": code}
+            )
+        except httpx.TransportError as exc:
+            failure = DependencyUnavailableError(_UNAVAILABLE)
+            logger.warning("files_store_request_failed", extra={"action": "download", "error_type": type(exc).__name__})
+        raise failure  # raised outside every except block: the address does not travel with it
+
     # -- The server's requests -----------------------------------------------------------------------------------
 
     def stat(self, key: str) -> ObjectInfo | None:
-        def info(response: httpx.Response) -> ObjectInfo:
+        def info(response: httpx.Response, deadline: float) -> ObjectInfo:
             size, etag = response.headers.get("content-length", ""), response.headers.get("etag", "")
             if not size.isdigit() or not etag:
                 raise DependencyUnavailableError(_UNAVAILABLE)
@@ -163,19 +200,21 @@ class S3FileStore:
             # The source's metadata stays behind (a Content-Encoding sent with the upload, say): the file's is ours.
             "x-amz-metadata-directive": "REPLACE",
             "content-type": media_type,
+            "content-disposition": "attachment",
         }
 
-        def copied(response: httpx.Response) -> None:
-            body = response.read()
+        def copied(response: httpx.Response, deadline: float) -> None:
+            body = _answer(response, deadline)
             if b"<Error>" in body:  # a copy can fail after it answered 200
                 raise _RefusedError(*_failure(response.status_code, _error_code(body) or "InternalError"))
+            if b"<CopyObjectResult" not in body:
+                raise _RefusedError(DependencyUnavailableError(_UNAVAILABLE), True)
 
-        self._request("copy", "PUT", target, copied, headers=headers)
+        # The store does as much work for a copy as for a read.
+        self._request("copy", "PUT", target, copied, headers=headers, timeout=self._read_timeout)
 
     def read(self, key: str, *, limit: int) -> bytes:
-        deadline = time.monotonic() + self._read_timeout
-
-        def take(response: httpx.Response) -> bytes:
+        def take(response: httpx.Response, deadline: float) -> bytes:
             declared = response.headers.get("content-length", "")
             if declared.isdigit() and int(declared) > limit:
                 raise ObjectTooLargeError()
@@ -194,11 +233,11 @@ class S3FileStore:
         return self._request("read", "GET", key, take, timeout=self._read_timeout)
 
     def write(self, key: str, data: bytes, *, media_type: str) -> None:
-        self._request("write", "PUT", key, lambda response: None, headers={"content-type": media_type}, content=data)
+        self._request("write", "PUT", key, _nothing, headers={"content-type": media_type}, content=data)
 
     def delete(self, key: str) -> None:
         try:
-            self._request("delete", "DELETE", key, lambda response: None)
+            self._request("delete", "DELETE", key, _nothing)
         except ObjectMissingError:
             return
 
@@ -207,7 +246,7 @@ class S3FileStore:
         action: str,
         method: str,
         key: str,
-        answered: Callable[[httpx.Response], T],
+        answered: Callable[[httpx.Response, float], T],  # given the response and the call's deadline
         *,
         headers: Mapping[str, str] | None = None,
         content: bytes = b"",
@@ -239,8 +278,8 @@ class S3FileStore:
                 response = self._client.send(request, stream=True)
                 try:
                     if response.is_success:
-                        return answered(response)
-                    status, code = response.status_code, _error_code(response.read())
+                        return answered(response, deadline)
+                    status, code = response.status_code, _error_code(_answer(response, deadline))
                 finally:
                     response.close()
                 failure, again = _failure(status, code)
@@ -261,6 +300,10 @@ class S3FileStore:
                 raise failure  # raised outside every except block: no address travels with it
             self._sleep(wait)
         raise DependencyUnavailableError(_UNAVAILABLE)  # pragma: no cover - the loop returns or raises
+
+
+def _nothing(response: httpx.Response, deadline: float) -> None:
+    """A success that has nothing to say."""
 
 
 class _RefusedError(Exception):

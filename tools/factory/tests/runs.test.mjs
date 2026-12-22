@@ -431,7 +431,7 @@ test("an approval is of the commit the worktree is at, on the feature's branch: 
   fx.inWorktree("checkout", "--quiet", "--detach", checked);
   const before = fx.load();
   // what would be approved is not what the branch holds: the next stage would build on the branch's tip
-  await assert.rejects(fx.result(resultOf(build.record)), { name: "FactoryError", message: /is on no branch, not on the feature's branch/, hint: /checkout -B / });
+  await assert.rejects(fx.result(resultOf(build.record)), { name: "FactoryError", message: /is on no branch, not on the feature's branch/, hint: /: factory exec \S+ -- git checkout -B / });
   assert.deepEqual(fx.load(), before, "a refused result changes nothing in the record");
   assert.equal(fx.inWorktree("rev-parse", `refs/heads/${before.branch}`), tip, "nor in the branch");
   // what the hint says to do: the branch is at the commit that was checked, and that one is approved

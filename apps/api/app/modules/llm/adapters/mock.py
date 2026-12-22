@@ -15,6 +15,8 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
+from app.kernel.errors import DependencyUnavailableError
+from app.modules.llm.adapters.errors import UNAVAILABLE_WORDS
 from app.modules.llm.domain import (
     ChatEvent,
     ChatRequest,
@@ -64,6 +66,8 @@ class MockChatModel:
     model = "mock-model"
 
     def complete(self, request: ChatRequest) -> ChatResult:
+        if request.timeout_seconds is not None and request.timeout_seconds <= 0:  # as of every model: no time, no call
+            raise DependencyUnavailableError(UNAVAILABLE_WORDS)
         message = self._answer(request)
         calls = bool(message.tool_calls)
         read = [request.system or "", *(_text_of(part) for sent in request.messages for part in sent.parts)]
@@ -77,7 +81,9 @@ class MockChatModel:
         )
 
     def stream(self, request: ChatRequest) -> Iterator[ChatEvent]:
-        result = self.complete(request)
+        return self._pieces(self.complete(request))  # what refuses the call is raised before the first event
+
+    def _pieces(self, result: ChatResult) -> Iterator[ChatEvent]:
         text = result.text
         for start in range(0, len(text), _CHUNK):
             yield TextDelta(text[start : start + _CHUNK])
@@ -206,6 +212,8 @@ class MockEmbeddingModel:
 
     provider = "mock"
     model = "mock-embedding"
+    max_batch_texts = 256
+    max_batch_characters = 1_000_000
 
     def __init__(self, dimensions: int = 1024) -> None:
         self.dimensions = dimensions

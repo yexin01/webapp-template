@@ -3,7 +3,7 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 
 import type { Schemas } from "@/lib/api/client";
-import type { FormErrors } from "@/lib/api/errors";
+import { ApiError, type FormErrors } from "@/lib/api/errors";
 import { useApi } from "@/lib/api/use-api";
 import { PanelBoundary } from "@/ui/panel-boundary";
 import { ErrorState } from "@/ui/state-views";
@@ -20,6 +20,7 @@ const NO_ERRORS: FormErrors<"url"> = { fields: {}, form: null };
 
 type Kind = "page" | "pages";
 type Outcome = { kind: "page"; page: Schemas["WebPage"] } | { kind: "pages"; found: Schemas["SitePageList"] };
+const RUNNING: Record<Kind, string> = { page: "Reading…", pages: "Listing…" };
 
 /**
  * Reads the web page a user names, as text, or lists the pages of its site. Mounts anew per signed-in user and tenant,
@@ -47,7 +48,7 @@ function Reader({ orgId }: { orgId: string | null }) {
   const [address, setAddress] = useState("");
   const [errors, setErrors] = useState(NO_ERRORS);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
-  const [failure, setFailure] = useState<{ error: unknown; kind: Kind } | null>(null);
+  const [failure, setFailure] = useState<{ error: unknown; kind: Kind; url: string } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const readButton = useRef<HTMLButtonElement>(null);
   const listButton = useRef<HTMLButtonElement>(null);
@@ -56,15 +57,14 @@ function Reader({ orgId }: { orgId: string | null }) {
     setErrors(NO_ERRORS);
     setOutcome(null);
     setFailure(null);
-    setAnnouncement("");
+    setAnnouncement(RUNNING[kind]);
     return kind === "page"
       ? { kind, page: await api.scrapePage(orgId, url) }
       : { kind, found: await api.listSitePages(orgId, url) };
   });
   const [running, setRunning] = useState<Kind>("page");
 
-  async function start(kind: Kind) {
-    const url = address.trim();
+  async function start(kind: Kind, url = address.trim()) {
     if (!url) {
       setErrors({ fields: { url: "Enter a web address." }, form: null });
       return;
@@ -75,17 +75,16 @@ function Reader({ orgId }: { orgId: string | null }) {
     if (result.ok) {
       setOutcome(result.value);
       setAnnouncement(
-        result.value.kind === "page"
-          ? `Read ${result.value.page.words} words.`
-          : `Found ${count(result.value.found.pages.length, "page")}.`,
+        result.value.kind === "page" ? pageSummary(result.value.page) : listSummary(result.value.found),
       );
       return;
     }
+    setAnnouncement("");
     // What the server said about the address goes next to it; any other failure to the shared error view. The
     // address stays in the field, so nothing is lost if the session expired (FE-04).
     const placed = inputErrors(result.error, ["url"], "url");
     if (placed) setErrors(placed);
-    else setFailure({ error: result.error, kind });
+    else setFailure({ error: result.error, kind, url });
   }
 
   function submit(event: FormEvent) {
@@ -94,6 +93,7 @@ function Reader({ orgId }: { orgId: string | null }) {
   }
 
   const busy = (kind: Kind) => request.pending && running === kind;
+  const notSetUp = failure?.error instanceof ApiError && failure.error.code === "NOT_CONFIGURED";
 
   return (
     // The boundary's own element is one child of the page's stack, so the cards in here get their own.
@@ -140,13 +140,19 @@ function Reader({ orgId }: { orgId: string | null }) {
       <p className="visually-hidden" role="status" aria-live="polite">
         {announcement}
       </p>
-      {failure && (
+      {notSetUp && (
+        <p className="notice notice-warning" role="alert">
+          Reading web pages is not set up in this deployment: it is turned off (SCRAPE_MODE=disabled), or the
+          provider refused the server&apos;s key or request.
+        </p>
+      )}
+      {failure && !notSetUp && (
         <ErrorState
           error={failure.error}
           onRetry={() => {
             // Try again goes away with its error (FE-09): focus moves to the button that started the request.
             (failure.kind === "page" ? readButton : listButton).current?.focus();
-            void start(failure.kind);
+            void start(failure.kind, failure.url);
           }}
         />
       )}
@@ -157,6 +163,25 @@ function Reader({ orgId }: { orgId: string | null }) {
 }
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+/** What a screen reader is told of a page that was read: the state that applies, not only a number. */
+function pageSummary(page: Schemas["WebPage"]): string {
+  if (page.needs_javascript) return "This page needs JavaScript, so no text was read.";
+  if (!page.markdown) return "The page has no text.";
+  return `Read ${count(page.words, "word")}${page.truncated ? ", the first part only" : ""}.`;
+}
+
+function listSummary({ pages, source, truncated }: Schemas["SitePageList"]): string {
+  if (truncated && pages.length > 0) {
+    return `Listed the first ${count(pages.length, source === "links" ? "link" : "page")} only.`;
+  }
+  return `Found ${count(pages.length, "page")}.`;
+}
+
+/** Where a link leads, to stand beside what the site calls it: a page may name a link after another site. */
+function hostOf(url: string): string | null {
+  return /^https?:\/\//.test(url) && URL.canParse(url) ? new URL(url).host : null;
+}
 
 /**
  * A link to an address a site gave. It is followed only when it is a web address, sends no referrer and vouches for
@@ -230,11 +255,15 @@ function PageRead({ page }: { page: Schemas["WebPage"] }) {
         <details>
           <summary>Links ({page.links.length})</summary>
           <ul className={styles.links}>
-            {page.links.map((link) => (
-              <li key={link.url}>
-                <ExternalLink url={link.url} text={link.text} />
-              </li>
-            ))}
+            {page.links.map((link) => {
+              const host = link.text ? hostOf(link.url) : null;
+              return (
+                <li key={link.url}>
+                  <ExternalLink url={link.url} text={link.text} />
+                  {host && <span className="muted"> ({host})</span>}
+                </li>
+              );
+            })}
           </ul>
         </details>
       )}

@@ -98,6 +98,53 @@ def test_what_is_not_the_text_of_the_page_is_left_out(dropped: str) -> None:
     assert markdown(f"<p>{kept}</p>{dropped}") == kept
 
 
+@pytest.mark.parametrize(
+    ("body", "written"),
+    [
+        ('<p style="display:none" style="">Secret.</p><p>Kept.</p>', "Kept."),
+        ('<p aria-hidden="true" aria-hidden="false">Secret.</p><p>Kept.</p>', "Kept."),
+        ('<p style="" style="display:none">Kept.</p>', "Kept."),
+        ('<p><a href="/first" href="https://second.test/">x</a></p>', "[x](https://site.test/first)"),
+        ('<p><img alt="seen" alt="unseen" src="x.png"></p>', "seen"),
+        ('<ol start="3" start="9"><li>x</li></ol>', "3. x"),
+    ],
+    ids=["style", "aria-hidden", "a later style", "href", "alt", "start"],
+)
+def test_of_a_repeated_attribute_the_first_counts_as_in_a_browser(body: str, written: str) -> None:
+    """SCR-04: what a reader does not see is not read, whatever a tag says a second time."""
+    assert markdown(body) == written
+
+
+def test_a_repeated_type_does_not_make_a_script_data() -> None:
+    page = "<body><div id=app></div><script type='module' type='application/json'>boot()</script></body>"
+
+    assert read_html(page, URL).needs_javascript is True
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "<body><div hidden><body><p>Secret.</p></div><p>Kept.</p></body>",
+        "<body style='display:none'></body><body><p>Secret.</p>",
+        "<head></head><div hidden><body><p>Secret.</p></body></div><p>Kept.</p>",
+        "<html hidden><body><p>Secret.</p></body></html>",
+        "<head><div hidden><body><p>Secret.</p></body>",
+        "<body hidden></body><p>Secret.</p>",
+        "<body><div hidden></body></html><p>Secret.</p>",
+    ],
+    ids=["in a div", "a second body", "before the body", "a hidden page", "in the head", "after it", "still open"],
+)
+def test_a_body_inside_something_hidden_does_not_show_what_follows(page: str) -> None:
+    """SCR-04: a browser opens one body, and keeps what follows its end in it."""
+    assert "Secret" not in read_html(page, URL).markdown
+
+
+def test_a_head_that_was_never_closed_ends_where_the_body_begins() -> None:
+    page = "<html><head><title>T</title><body><p>Kept.</p></body></html>"
+
+    assert read_html(page, URL).markdown == "Kept."
+
+
 def test_a_form_that_holds_the_page_is_not_a_form() -> None:
     """Some sites wrap the whole page in one form."""
     assert markdown(f"<form id='all'><main><p>{FILLER.strip()}</p></main></form>") == FILLER.strip()
@@ -131,6 +178,45 @@ def test_lists_keep_their_order_and_nesting() -> None:
     body = "<ul><li>One</li><li>Two<ul><li>Inner</li></ul></li></ul><ol start='3'><li>C</li><li>D</li></ol>"
 
     assert markdown(body) == "- One\n- Two\n  - Inner\n\n3. C\n4. D"
+
+
+@pytest.mark.parametrize(
+    "start",
+    ["\u00b2", "\u0663", "1" * 5_000, "12345678", "-2", "2.5"],
+    ids=["a superscript", "a digit of another script", "5000 digits", "8 digits", "negative", "a fraction"],
+)
+def test_a_list_start_that_is_no_small_number_counts_as_none(start: str) -> None:
+    """SCR-02: a site writes the attribute, and `int` refuses some of what `isdigit` accepts."""
+    assert markdown(f"<ol start='{start}'><li>a</li><li>b</li></ol>") == "1. a\n2. b"
+
+
+def test_a_list_start_of_seven_digits_counts() -> None:
+    assert markdown("<ol start=' 1234567 '><li>a</li></ol>") == "1234567. a"
+
+
+@pytest.mark.parametrize(
+    ("body", "written"),
+    [
+        ("<ul><li>Title<hr></li></ul>", "- Title\n\n  ---"),
+        ("<ul><li><blockquote>Said.</blockquote>Then.</li></ul>", "- > Said.\n\n  Then."),
+        ("<ul><li>a<ul><li>b</li></ul>after</li></ul>", "- a\n  - b\n\n  after"),
+        ("<ul><li>a<ol start='3'><li>c</li></ol></li></ul>", "- a\n\n  3. c"),
+        ("<ul><li>a</li><ol start='3'><li>c</li></ol></ul>", "- a\n\n  3. c"),
+        ("<ul><li>a<ol><li>c</li></ol></li></ul>", "- a\n  1. c"),
+        ("<ul><li>a</li>stray<li>b</li></ul>", "- a\n\nstray\n\n- b"),
+        ("<ul><li><h2>Head</h2><p>One.</p><p>Two.</p></li></ul>", "- ## Head\n\n  One.\n\n  Two."),
+    ],
+    ids=["a rule", "a quote", "a list", "a list from 3", "a list in a list", "a list from 1", "stray text", "blocks"],
+)
+def test_the_blocks_of_a_list_item_are_kept_apart(body: str, written: str) -> None:
+    """A rule under a line of text makes a heading of it, and text after a quote or a list is read as part of it."""
+    assert markdown(body) == written
+
+
+def test_past_the_levels_of_marks_written_blocks_are_kept_apart_too() -> None:
+    body = "<ul><li>" * 7 + "<p>deep</p><hr>" + "</li></ul>" * 7
+
+    assert "deep\n\n" + "  " * 6 + "---" in markdown(body)
 
 
 def test_unclosed_list_items_and_paragraphs_do_not_nest() -> None:
@@ -206,6 +292,83 @@ def test_a_base_that_is_not_a_web_address_is_ignored() -> None:
     page = "<head><base href='javascript:alert(1)//'></head><body><p><a href='x'>X</a></p></body>"
 
     assert read_html(page, URL).markdown == "[X](https://site.test/docs/x)"
+
+
+PAGE_URL = "http://site.test/page"
+
+
+@pytest.mark.parametrize(
+    ("body", "written"),
+    [
+        (
+            "<p><a href='http://site.test/page#top'>Top</a> and <a href='/more'>more</a></p>",
+            "Top and [more](http://site.test/more)",
+        ),
+        (
+            "<p><a href='http://SITE.test:80/page'>here</a> <a href='page'>again</a> <a href='#end'>end</a></p>",
+            "here again end",
+        ),
+        ("<p>See <a href='/page'>http://site.test/page#x</a>.</p>", "See ."),
+        ("<p><code>a</code><a href='/page'><code>b</code></a><code>c</code></p>", "`a` `b` `c`"),
+        ("<p><code>a</code><a href='/page'>http://SITE.test/page</a><code>c</code></p>", "`a` `c`"),
+        ("<p><a href='/page' title='The page'>titled</a></p>", "titled"),
+        ("<p><a href='/page'><img src='/logo.png' alt='Logo'></a> <a href='/page'><img src='/x'></a></p>", "Logo"),
+        ("<p><a href='/page'>a [b] c</a></p>", "a \\[b\\] c"),
+        ("<p><a href='/page'># no heading</a></p>", "\\# no heading"),
+        ("<p><a href='/page'>![i](u)</a></p>", "!\\[i\\](u)"),
+        ("<h2><a href='/page'>Head</a></h2>", "## Head"),
+        ("<table><tr><td><a href='/page'>a|b</a></td><td>c</td></tr></table>", "| a\\|b | c |\n| --- | --- |"),
+        ("<p><code>[x](page)</code></p>", "`[x](page)`"),
+        ("<pre>[x](page)\n[x](http://site.test/page)</pre>", "```\n[x](page)\n[x](http://site.test/page)\n```"),
+        ("<p><a href='/page%28%29'>another page</a></p>", "[another page](http://site.test/page%28%29)"),
+        (
+            "<p><a href='/page?q=1'>a query is another page</a></p>",
+            "[a query is another page](http://site.test/page?q=1)",
+        ),
+    ],
+)
+def test_a_link_to_the_page_itself_is_written_as_its_text(body: str, written: str) -> None:
+    """SCR-04: a page's links to itself say nothing to whoever reads its Markdown, and its address was asked for."""
+    assert read_html(body, PAGE_URL).markdown == written
+
+
+@pytest.mark.parametrize(
+    ("address", "href"),
+    [
+        ("http://site.test/p%28x%29", "/p(x)"),
+        ("http://site.test/p(x)", "/p%28x%29"),
+        ("http://site.test/p%28x%29#part", "/p(x)#other"),
+        ("http://site.test/p(x)#part", "http://SITE.test/p%28x%29"),
+    ],
+    ids=["escaped in the address", "escaped in the link", "a fragment, escaped", "a fragment, plain"],
+)
+def test_the_page_is_recognized_however_its_parentheses_are_written(address: str, href: str) -> None:
+    """A link writes a parenthesis as an escape, so that is the form in which it is compared: asked for or final."""
+    body = f"<p><a href='{href}'>self</a> and <a href='/q(y)'>other</a></p>"
+    written = "self and [other](http://site.test/q%28y%29)"
+
+    assert read_html(body, address).markdown == written
+    assert read_html(body, "http://site.test/end", asked=address).markdown == written  # asked for, then moved
+    assert read_html(body, address, asked="http://site.test/start").markdown == written  # where it ended up
+
+
+def test_a_link_text_that_is_the_address_in_another_spelling_is_left_out_too() -> None:
+    body = "<p>See <a href='/p(x)'>http://site.test/p%28x%29#here</a>.</p>"
+
+    assert read_html(body, "http://site.test/p(x)").markdown == "See ."
+
+
+def test_after_a_redirect_neither_address_is_linked_to() -> None:
+    body = "<p><a href='/old'>old</a> <a href='/new#a'>new</a> <a href='/x'>other</a></p>"
+
+    document = read_html(body, "http://site.test/new", asked="http://SITE.test:80/old")
+
+    assert document.markdown == "old new [other](http://site.test/x)"
+    assert [link.url for link in document.links] == [  # the page's links are listed as they are
+        "http://site.test/old",
+        "http://site.test/new",
+        "http://site.test/x",
+    ]
 
 
 def test_an_image_is_its_alternative_text() -> None:
@@ -418,6 +581,17 @@ def test_a_page_of_too_many_elements_is_cut_and_says_so() -> None:
 
     assert document.truncated is True
     assert len(document.markdown) <= MAX_MARKDOWN
+
+
+@pytest.mark.parametrize("piece", ["<html lang=en>", "<title></title>", "<base href=/x>", "<meta name=a content=b>"])
+def test_the_elements_that_say_things_about_the_page_count_like_any_other(piece: str) -> None:
+    """SCR-02: they are kept wherever they stand, past the depth limit too, so they use the same nodes."""
+    page = "<div>" * 150 + piece * 150_000 + "</div>" * 150 + "<p>after</p>"
+
+    document = read_html(page, URL)
+
+    assert document.truncated is True
+    assert "after" not in document.markdown
 
 
 @pytest.mark.parametrize("tag", ["<a " * 700_000, "<div " + "a=1 " * 500_000], ids=["never ends", "attributes"])
