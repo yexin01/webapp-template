@@ -75,6 +75,8 @@ def test_a_text_is_added_processed_found_and_cited(make_harness: Callable[..., H
 def test_a_file_is_added_with_the_label_of_each_place(harness: Harness) -> None:
     content = b"# Refunds\nPaid within fourteen days.\n\n# Holidays\nBooked in the calendar."
     file_id = upload(harness, "user_alice", "handbook.md", content, media_type="text/markdown")
+    # An upload alone adds nothing to the knowledge base (RAG-02): a person adds it.
+    assert superuser_query(harness.database_url, "SELECT count(*) FROM app.rag_documents") == [(0,)]
 
     document_id = added(add_file(harness, "user_alice", file_id))
 
