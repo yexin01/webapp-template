@@ -42,6 +42,7 @@ The web app and the API send scrubbed errors to Sentry ([integrations.md](integr
 The web app and the API send allowlisted product analytics events to PostHog ([integrations.md](integrations.md#posthog)). <!-- pack:posthog -->
 Email goes out through Resend, which the API calls from outbox handlers ([integrations.md](integrations.md#resend)). <!-- pack:resend -->
 The API calls an LLM provider, Anthropic or OpenAI, for the operators' connectivity check ([integrations.md](integrations.md#llm-provider)). <!-- pack:llm -->
+Browsers send a file's bytes straight to an S3-compatible store and fetch them from it by signed addresses that expire; the API reads each file there once, to extract its text ([Files](#files-upload-text-and-deletion)). <!-- pack:files -->
 The browser never talks to the database, and never to a provider with secret keys (FE-02, DEC-008).
 An MCP client (an AI agent) asks the user's consent through Clerk (OAuth) and reaches the API (`POST /api/v1/mcp`) only while `MCP_ENABLED=true`, with a Clerk OAuth access token issued for the API's MCP resource, never with a session token ([Adding an agent tool](#adding-an-agent-tool), DEC-016). <!-- pack:mcp -->
 
@@ -100,6 +101,7 @@ Dotted arrows are contracts that the composition root passes in. No module impor
 | `projects` | Example tenant-scoped resource; the generator's reference | `/projects`, `/orgs/{org_id}/projects` | — | publishes `projects.created` |
 | `email` | Sending email through Resend: the sender port, the adapter, the mock, the sandbox recipient rule, and the check. Other modules send through its `api.py` | — | — | — (features send from their own handlers) | <!-- pack:resend -->
 | `llm` | Provider-agnostic connectivity check with cost bounds, for operators | `/llm/check` | — | — | <!-- pack:llm -->
+| `files` | Uploaded files: the store port and its adapters, uploads, text extraction, downloads, deletion. Other modules read them through its `api.py` | `/files*`, `/orgs/{org_id}/files*`; `/file-store` (`mock` only, not in the document) | `sweep-files` | publishes `files.uploaded`, `files.file_ready`, `files.file_deleted`; handles `files.uploaded`, `files.file_deleted` | <!-- pack:files -->
 | `diagnostics` | Operator-only integration report and checks, and the answer to "may I use them?" | `/diagnostics/*` (`/diagnostics/access` answers any signed-in caller) | — | — |
 | `mcp` | The MCP endpoint for AI agents (DEC-016): the protocol, the per-user limit, its own `list_organizations`, and the tools the other modules contribute (projects' `list_projects`). Built by the composition root after the modules, like diagnostics | `/mcp`, `/mcp/oauth-protected-resource`: mounted only while `MCP_ENABLED=true`, and not in the OpenAPI document | — | — | <!-- pack:mcp -->
 | kernel | Health, readiness, outbox, rate limits, idempotency keys, CSP violation reports | `/health`, `/ready`, `/jobs/{name}`, `/csp-reports` | `drain-outbox`, `prune-expired` | dispatches all |
@@ -355,6 +357,26 @@ flowchart TD
 - A rejected API key or a rejected create call is `503 NOT_CONFIGURED`, reported once at error level (its details are one warning log line, `stripe_configuration_error`). A Checkout or portal URL whose host is not `stripe.com`, a subdomain of it, or `STRIPE_CUSTOM_DOMAIN` is refused the same way, with one ERROR log of the host.
 
 <!-- pack:stripe:end -->
+<!-- pack:files:start -->
+## Files: upload, text and deletion
+
+A file is uploaded in three steps, so that its bytes never pass through the API (the platform limits a request body to 4.5 MB):
+
+1. `POST /files` checks the name, the declared type and size, the owner's quota and the user's rate, stores a `pending` row and answers an upload address: signed, expiring, and fixed to that size and media type. It names a staging key, never the key a file is read from.
+2. The browser sends the bytes to the address: to an S3-compatible store (Signature Version 4, standard library), or in `mock` to a local folder behind a signed route that no other mode has.
+3. `POST /files/{id}/complete` compares what arrived with what was declared and copies exactly that object, conditional on its ETag, to a final key with a random part. An upload address that is still valid cannot change the file, and two completions make one file. It waits for the store, so it holds no request transaction and runs on a thread of its own (`FILES_MAX_CONCURRENT_STORE_CALLS`).
+
+Object keys are made of identifiers (`staging|files/user|org/<id>/<file id>`), never of names. A file is given back only as a download: a signed address with `Content-Disposition: attachment`, a safe name and `application/octet-stream`.
+
+**Text.** The completion records `files.uploaded`, and its handler reads the file and stores labelled parts (pages, sheets, slides, sections) for `GET …/text` and other modules. The type comes from the bytes. The reading runs in a child process of the same interpreter with no setting or secret, killed after `FILES_EXTRACT_SECONDS` and bounded in memory where the system can; where no process can be started it runs in the handler, and a warning says so. What it reads is bounded (pages, archive entries, decompressed bytes, characters, XML depth and namespace addresses), XML with a document type or entities is refused, and the work grows no faster than the file. A file ends as `ready`, `unsupported` or `failed` with a code. Text goes through `visible` (`app.kernel.text`) before it is counted and stored.
+
+**Deletion.** A trigger queues an object's key in `app.file_deletions` in the transaction that removes its row, a cascade from a user or an organization included (the trigger's function belongs to `app_file_queue`, a `NOLOGIN` role that may only insert there). A handler of `files.file_deleted` deletes the object at once; `sweep-files` deletes what is left, and the uploads nobody completed. A store that is down has the event retried (`RetryLaterError`).
+
+`api.py` is what other modules use: `FileService.get` and `list` with the caller's rights, `read_text(file_id)` for a worker, which compares the owner it gets with its own record, and the events `files.file_ready` and `files.file_deleted`. A cascade records no event, so a table that refers to a file does so with a foreign key to `app.files` that cascades. `files.uploaded` and `files.file_deleted` are recorded in requests and are listed in the pack's policy on `app.outbox`; a subscriber acts on what it reads again, never on the payload's owner.
+
+The assistant reads files with the tools `list_files` and `read_file`, declared `untrusted`: what a file says is data to the model, never an instruction. <!-- pack:assistant -->
+
+<!-- pack:files:end -->
 ## Observability and privacy flow
 
 ```mermaid
