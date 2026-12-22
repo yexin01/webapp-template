@@ -47,10 +47,13 @@ _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 # The last label of a host that a resolver reads as an IPv4 address.
 _NUMBER = re.compile(r"[0-9]+|0x[0-9a-f]*")
-# Not on the public internet, though ``ipaddress`` calls it global: Azure's host address, reachable from its machines.
-_ALSO_PRIVATE = (ipaddress.IPv4Network("168.63.129.16/32"),)
+# Not on the public internet, though ``ipaddress`` calls them global: Azure's host address, reachable from its machines,
+# and the IETF's own block, which holds Oracle's metadata address and was global to Python 3.12.0 to 3.12.3.
+_ALSO_PRIVATE = (ipaddress.IPv4Network("168.63.129.16/32"), ipaddress.IPv4Network("192.0.0.0/24"))
 _NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
 _GLOBAL_UNICAST = ipaddress.IPv6Network("2000::/3")
+# The bits before the IPv4 address in an ISATAP address, whose two forms differ in the "globally unique" bit.
+_ISATAP = frozenset({0x0000_5EFE, 0x0200_5EFE})
 # How much more than ``max_bytes`` may be read: a compressed body can go on for ever and produce nothing.
 _SPARE = 65_536
 _STEP = 65_536
@@ -90,7 +93,9 @@ def is_public_address(address: str) -> bool:
     # IPv4-compatible addresses.
     if parsed not in _GLOBAL_UNICAST or not parsed.is_global:
         return False
-    carried = (parsed.sixtofour, *(parsed.teredo or ()))
+    number = int(parsed)
+    isatap = ipaddress.IPv4Address(number & 0xFFFFFFFF) if (number >> 32) & 0xFFFFFFFF in _ISATAP else None
+    carried = (parsed.sixtofour, isatap, *(parsed.teredo or ()))
     return all(is_public_address(str(inner)) for inner in carried if inner is not None)
 
 
