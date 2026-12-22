@@ -247,7 +247,8 @@ class Database:
       then waits for the fetch, so no new scoped request is admitted before it
       ends;
     - cron job runs over HTTP: each job runs once at a time (``JobGuard``), so
-      they hold at most one thread per registered job.
+      they hold at most one thread per registered job. They take no waiter
+      place either (``off_the_request_threads``).
 
     Within the connection waiters' budget, each pool's waiters may take
     every place except those kept for the other pool: as many as the other

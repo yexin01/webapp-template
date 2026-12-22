@@ -12,22 +12,31 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, ClassVar
 
 import pytest
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 
 from app.kernel.errors import DependencyUnavailableError
+from app.kernel.events import Delivered, DomainEvent
 from app.kernel.http.own_threads import OwnThreads
 from app.kernel.infrastructure import db as db_module
 from app.kernel.infrastructure.db import WORKER_ROLE, Database
 from tests.conftest import Harness, superuser_query
+from tests.outbox_harness import rows, seeded_event
 from tests.waiter_places import Crowd, select_one, waiting_for_a_connection
 from tests.waiting import wait_until
 
 pytestmark = pytest.mark.db
 
 WAIT_SECONDS = 10
+CRON_SECRET = "cron-secret-test_only-0123456789abcdef0123"  # test-only value
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Noted(DomainEvent):
+    event_type: ClassVar[str] = "budget.noted"
 
 
 def one_waiter_place(url: str, *, connect_timeout: float = 30) -> Database:
@@ -125,6 +134,37 @@ def test_readiness_waits_for_a_connection_while_requests_take_every_waiter_place
             answer.outcome.result(0.5)
         crowd.disperse()
         assert answer.outcome.result(WAIT_SECONDS) == 200
+
+
+def test_a_job_over_http_is_not_refused_while_requests_take_every_waiter_place(
+    make_harness: Callable[..., Harness],
+) -> None:
+    """A job runs once at a time, so the budget leaves its thread out: what it writes, and the release of its claim,
+    wait for a connection. Refused, a handler that had run would run again and the job would stay claimed."""
+    h = make_harness({"cron_secret": CRON_SECRET, "job_min_spacing_seconds": 0})
+    crowd, gathered = Crowd(h.container.kernel.database), threading.Event()
+
+    def while_the_crowd_gathers(event: Delivered[Noted]) -> None:
+        crowd.gather()
+        gathered.set()
+
+    h.container.kernel.handlers.subscribe(Noted, "test.noted", while_the_crowd_gathers)
+    event_id = seeded_event(h, Noted.event_type)
+
+    def drain() -> int:
+        headers = {"Authorization": f"Bearer {CRON_SECRET}"}
+        return h.client.get("/api/v1/jobs/drain-outbox", headers=headers).status_code
+
+    answer = Thread(drain)
+    try:
+        assert gathered.wait(WAIT_SECONDS)
+        with pytest.raises(TimeoutError):
+            answer.outcome.result(0.5)  # it waits
+    finally:
+        crowd.disperse()
+    assert answer.outcome.result(WAIT_SECONDS) == 200
+    assert rows(h) == {event_id: ("processed", 1)}
+    assert drain() == 200  # the job's claim was released
 
 
 class Watch:
