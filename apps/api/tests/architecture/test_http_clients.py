@@ -1,0 +1,175 @@
+"""Only ``PublicHttp`` requests an address that a user, a model or a document named (SEC-01, SCR-01, T-30).
+
+Every place in ``app/`` that builds an HTTP client is listed here with the host that client talks to. A new one fails
+this test until its line says which host that is. An address that somebody else gave has no line to write: it goes to
+``app.kernel.infrastructure.public_http.PublicHttp``, which checks it.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+import app
+
+APP = Path(app.__file__).parent
+
+# A file below app/ that builds a client, and the fixed host it talks to. One line each.
+CLIENTS: dict[str, str] = {
+    "kernel/infrastructure/public_http.py": "any public address, each one checked: the only client that takes one",
+    "modules/email/adapters.py": "api.resend.com, written in the code",  # pack:resend
+    "modules/identity/adapters/clerk.py": "the Clerk addresses of the configuration, never one from a request",
+    "modules/llm/adapters/check.py": "api.anthropic.com or api.openai.com, written in the code",  # pack:llm
+}
+
+# What opens a connection, or is a connection waiting to be opened.
+BUILDERS = frozenset(
+    {
+        "Client",
+        "AsyncClient",
+        "HTTPTransport",
+        "AsyncHTTPTransport",
+        "get",
+        "post",
+        "put",
+        "patch",
+        "delete",
+        "head",
+        "options",
+        "request",
+        "stream",
+        "HTTPConnection",
+        "AsyncHTTPConnection",
+        "HTTP11Connection",
+        "HTTP2Connection",
+        "ConnectionPool",
+        "AsyncConnectionPool",
+        "HTTPProxy",
+        "AsyncHTTPProxy",
+        "SOCKSProxy",
+        "AsyncSOCKSProxy",
+        "SyncBackend",
+        "AnyIOBackend",
+    }
+)
+LIBRARIES = frozenset({"httpx", "httpcore"})
+# Other ways to fetch a URL, none of which the API has a use for.
+OTHER_CLIENTS = ("urllib.request", "http.client", "requests", "aiohttp", "urllib3", "httplib2", "pycurl")
+
+
+def _is_other_client(module: str) -> bool:
+    return any(module == other or module.startswith(f"{other}.") for other in OTHER_CLIENTS)
+
+
+def client_uses(source: str) -> list[str]:
+    """What in a source file builds an HTTP client. A type annotation builds nothing."""
+    tree = ast.parse(source)
+    annotated: set[int] = set()
+    for node in ast.walk(tree):
+        for name in ("annotation", "returns"):
+            value = getattr(node, name, None)
+            if isinstance(value, ast.AST):
+                annotated.update(id(inner) for inner in ast.walk(value))
+
+    modules: dict[str, str] = {}  # the name a file knows a library by
+    names: dict[str, str] = {}  # the name a file knows one of its builders by
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if _is_other_client(alias.name):
+                    found.append(alias.name)
+                elif alias.name.split(".")[0] in LIBRARIES:
+                    modules[alias.asname or alias.name.split(".")[0]] = alias.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            for alias in node.names:
+                if _is_other_client(node.module) or _is_other_client(f"{node.module}.{alias.name}"):
+                    found.append(f"{node.module}.{alias.name}")
+                elif node.module.split(".")[0] in LIBRARIES and (alias.name in BUILDERS or alias.name == "*"):
+                    names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+                    if alias.name == "*":
+                        found.append(f"{node.module}.*")
+
+    for node in ast.walk(tree):
+        if id(node) in annotated:
+            continue
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.attr in BUILDERS:
+            if node.value.id in modules:
+                found.append(f"{modules[node.value.id]}.{node.attr}")
+        elif isinstance(node, ast.Name) and node.id in names:
+            found.append(names[node.id])
+    return found
+
+
+def sources() -> dict[str, str]:
+    return {path.relative_to(APP).as_posix(): path.read_text() for path in sorted(APP.rglob("*.py"))}
+
+
+def test_every_file_that_builds_an_http_client_says_which_host_it_talks_to() -> None:
+    """SEC-01: a client for an address from a user cannot be added without this test failing."""
+    unlisted = {path: uses for path, text in sources().items() if path not in CLIENTS and (uses := client_uses(text))}
+
+    assert unlisted == {}, (
+        "A new HTTP client. If it talks to a host that the code or the configuration fixes, add a line to CLIENTS with "
+        "that host. If the address comes from a user, a model or a document, use PublicHttp instead (SEC-01)."
+    )
+
+
+def test_no_line_of_the_list_is_left_over() -> None:
+    files = sources()
+
+    assert {path for path in CLIENTS if path not in files or not client_uses(files[path])} == set()
+
+
+def test_the_product_builds_the_public_client_with_nothing_but_its_user_agent() -> None:
+    """SCR-01: its check, resolver, ports and certificates are parameters for tests only."""
+    built = []
+    for path, text in sources().items():
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "PublicHttp":
+                keywords = [keyword.arg for keyword in node.keywords]
+                built.append(path)
+                assert len(node.args) + len(keywords) == 1, f"{path}: PublicHttp takes only the user agent here"
+                assert keywords in ([], ["user_agent"]), f"{path}: {keywords} is for tests"
+                assert not any(isinstance(argument, ast.Starred) for argument in node.args), path
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import httpx\nhttpx.Client()",
+        "import httpx as web\nweb.get(url)",
+        "import httpx\nfactory = httpx.AsyncClient",
+        "from httpx import Client\nClient(base_url=url)",
+        "from httpx import stream as fetch\nfetch('GET', url)",
+        "from httpx import *",
+        "import httpcore\nhttpcore.ConnectionPool()",
+        "from httpcore import HTTPProxy\nHTTPProxy(url)",
+        "import urllib.request",
+        "from urllib.request import urlopen",
+        "from urllib import request",
+        "import http.client",
+        "from http import client",
+        "import requests",
+        "def fetch():\n    import requests\n",
+    ],
+)
+def test_the_scan_sees_a_client(source: str) -> None:
+    assert client_uses(source) != []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import httpx\ndef send(client: httpx.Client) -> httpx.Response: ...",
+        "import httpx\ntry:\n    pass\nexcept httpx.TimeoutException:\n    pass",
+        "import httpx\nlimits = httpx.Timeout(5)",
+        "from httpx import HTTPError, Response",
+        "from urllib.parse import urlsplit",
+        "from app.modules.projects.adapters import get\nget()",
+    ],
+)
+def test_the_scan_leaves_other_code_alone(source: str) -> None:
+    assert client_uses(source) == []

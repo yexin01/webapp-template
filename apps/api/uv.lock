@@ -45,7 +45,9 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "httpcore" },
     { name = "httpx" },
+    { name = "idna" },
     { name = "posthog" },
     { name = "psycopg", extra = ["binary"] },
     { name = "psycopg-pool" },
@@ -74,7 +76,9 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.162,<0.163" },
+    { name = "httpcore", specifier = ">=1.0.9,<2" },
     { name = "httpx", specifier = ">=0.28,<0.29" },
+    { name = "idna", specifier = ">=3.15,<4" },
     { name = "posthog", specifier = ">=7.68,<8" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3,<3.4" },
     { name = "psycopg-pool", specifier = ">=3.3,<3.4" },
