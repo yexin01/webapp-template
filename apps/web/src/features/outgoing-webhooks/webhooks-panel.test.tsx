@@ -122,14 +122,26 @@ describe("the list of endpoints", () => {
   it("says why an endpoint is set aside, and until when", async () => {
     const until = "2026-12-22T10:05:00Z";
     api.listWebhookEndpoints.mockResolvedValue(
-      listing([endpoint({ paused_until: until }), endpoint({ id: "e2", url: "https://example.org/b" })]),
+      listing([
+        endpoint({ paused_until: until }),
+        endpoint({ id: "e2", url: "https://example.org/b" }),
+        // Off: nothing is sent to it after the wait either, so the wait is not spoken of.
+        endpoint({
+          id: "e3",
+          url: "https://example.net/c",
+          enabled: false,
+          disabled_reason: "gone",
+          paused_until: until,
+        }),
+      ]),
     );
     await renderPanel();
-    const [paused, other] = screen.getAllByRole("listitem");
+    const [paused, other, off] = screen.getAllByRole("listitem");
     expect(paused).toHaveTextContent(
       `It did not answer in time, or takes long to answer: nothing more is sent to it until ${new Date(until).toLocaleTimeString()}. A test or a redelivery is sent at once.`,
     );
     expect(other).not.toHaveTextContent("did not answer in time");
+    expect(off).not.toHaveTextContent("did not answer in time");
   });
 
   it("is only for administrators of an organization, and says so", async () => {
