@@ -485,6 +485,30 @@ def test_embedding_a_ready_document_again_for_another_model_tells_nobody(
     assert told.kinds() == ["rag.document_ready"]
 
 
+def test_a_reindex_that_stops_after_its_run_time_still_tells_nobody(
+    new_harness: Callable[..., Harness], told: Told
+) -> None:
+    """A large document with a slow provider goes this way: a run takes its time, and the next event goes on."""
+    h = new_harness()
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    drain(h)
+    assert told.kinds() == ["rag.document_ready"]
+    events_before = len(recorded(h, "rag.passages_stored"))
+
+    new = Embedder("mock-embedding-2")
+    h = new_harness(new)
+    new.during = lambda _: h.clock.advance(seconds=41)  # past _RUN_TIME: each run stops after one request
+    assert run_job(h) == {"reindexed": 1, "failed": 0}
+    drain(h)
+    drain(h)
+
+    # Every request's run handed on: one event a request, where a run that keeps its time takes two requests.
+    assert len(recorded(h, "rag.passages_stored")) - events_before == len(new.batches) > 2
+    assert document(h, "user_alice", document_id)["status"] == "ready"
+    assert told.kinds() == ["rag.document_ready"]
+    assert recorded(h, "rag.document_ready") == [("processed", 1)]  # the first run's: no public event either
+
+
 def test_a_new_model_halfway_through_the_jobs_own_work_tells_nobody_either(
     new_harness: Callable[..., Harness], told: Told
 ) -> None:
