@@ -20,7 +20,9 @@ from app.kernel.errors import (
 )
 from app.modules.files.adapters.extractor import ChildProcessExtractor
 from app.modules.files.domain import Extraction, FileStatus
-from app.modules.rag.domain import DocumentAdded, PassagesStored
+from app.modules.files.service import FileService
+from app.modules.rag.adapters.repository import PgKnowledgeRepository
+from app.modules.rag.domain import DocumentAdded, DocumentCode, PassagesStored
 from app.modules.rag.service import ingestion
 from tests.conftest import Harness, superuser_query
 from tests.rag_helpers import (
@@ -131,6 +133,27 @@ def test_a_run_asks_for_nothing_more_after_forty_seconds(
     # The third request ends 45 seconds after the run began: its vectors are kept, and the rest is the next event's.
     assert sorted(Counter(steps).values(), reverse=True)[:-1] == [3] * (-(-total // 3) - 1)
     assert len(events(h, "rag.passages_stored")) == -(-total // 3)
+
+
+def test_no_free_place_only_makes_the_document_wait(make_harness: Callable[..., Harness]) -> None:
+    embedder = Embedder()
+    # The second to fifth requests find no place free: more refusals than one event is tried.
+    embedder.failures = {call: RateLimitedError(retry_after_seconds=1) for call in (2, 3, 4, 5)}
+    h = make_harness(embedding_model=embedder, settings_overrides={"outbox_max_attempts": 2})
+
+    document_id = added(add_text(h, "user_alice", "Long", TEXT))
+    total = document(h, "user_alice", document_id)["passage_count"]
+    drain(h)  # the last attempt of the first event
+
+    waiting = document(h, "user_alice", document_id)
+    assert (waiting["status"], waiting["code"]) == ("processing", None)
+    assert vectors(h, document_id) == (2, total)  # what was paid for stays
+
+    for _ in range(3):
+        drain(h)
+    assert document(h, "user_alice", document_id)["status"] == "ready"
+    assert len(set(embedder.embedded_passages())) == total
+    assert {status for status, _ in events(h, "rag.passages_stored")} == {"processed"}
 
 
 def test_an_event_delivered_again_changes_nothing(make_harness: Callable[..., Harness]) -> None:
@@ -345,14 +368,14 @@ def test_another_model_searches_its_own_documents_and_the_job_makes_the_others_a
 
     r = search(h, "user_alice", "refunds")
     assert (r.json()["passages"], r.json()["waiting_for_reindex"]) == ([], 1)
-    assert run_job(h) == {"reindexed": 1, "failed": 0}
+    assert run_job(h) == {"reindexed": 1, "retried": 0, "failed": 0}
     r = search(h, "user_alice", "refunds")
     assert (len(r.json()["passages"]), r.json()["waiting_for_reindex"]) == (1, 0)
     assert superuser_query(h.database_url, "SELECT embedding_model FROM app.rag_documents") == [
         ("mock/mock-embedding-2",)
     ]
     assert document(h, "user_alice", document_id)["status"] == "ready"
-    assert run_job(h) == {"reindexed": 0, "failed": 0}
+    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 0}
     assert len(new.embedded_passages()) == 1
 
 
@@ -365,15 +388,101 @@ def test_a_document_nothing_has_moved_for_days_is_failed_so_that_it_can_be_tried
         settings_overrides={"cron_secret": CRON_SECRET, "job_min_spacing_seconds": 0}, embedding_model=embedder
     )
     document_id = added(add_text(h, "user_alice", "Handbook", "Refunds are paid."))
-    assert run_job(h) == {"reindexed": 0, "failed": 0}  # it has not waited long
+    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 0}  # it has not waited long
 
     superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
-    assert run_job(h) == {"reindexed": 0, "failed": 1}
+    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 1}
 
     failed = document(h, "user_alice", document_id)
     assert (failed["status"], failed["code"]) == ("failed", "processing_failed")
     drain(h)  # the event still on its way is left alone
     assert document(h, "user_alice", document_id)["status"] == "failed"
+
+
+JOBS = {"cron_secret": CRON_SECRET, "job_min_spacing_seconds": 0}
+
+
+def test_the_job_tries_again_what_a_used_up_budget_stopped_oldest_first(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ingestion, "_PER_RUN", 1)
+    embedder = Embedder()
+    embedder.failures = {1: BudgetExceededError(3600), 2: BudgetExceededError(3600)}
+    h = make_harness(settings_overrides={**JOBS, "outbox_max_attempts": 1}, embedding_model=embedder)
+    older = added(add_text(h, "user_alice", "Older", "Alpha is the first letter."))
+    newer = added(add_text(h, "user_alice", "Newer", "Omega is the last one."))
+    superuser_query(
+        h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '1 day' WHERE id = %s", (older,)
+    )
+
+    assert run_job(h) == {"reindexed": 0, "retried": 1, "failed": 0}
+    states = [document(h, "user_alice", document_id)["status"] for document_id in (older, newer)]
+    assert states == ["ready", "failed"]
+    assert run_job(h) == {"reindexed": 0, "retried": 1, "failed": 0}
+    assert document(h, "user_alice", newer)["status"] == "ready"
+
+
+def test_the_job_leaves_what_nobody_can_be_charged_for(make_harness: Callable[..., Harness]) -> None:
+    old = Embedder()
+    h = make_harness(settings_overrides=JOBS, embedding_model=old)
+    document_id = added(add_text(h, "user_alice", "Handbook", "Refunds are paid within fourteen days."))
+    superuser_query(h.database_url, "UPDATE app.rag_documents SET created_by = NULL, requested_by = NULL")
+
+    new = Embedder("mock-embedding-2")
+    h = make_harness(settings_overrides=JOBS, embedding_model=new)
+
+    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 0}
+    assert vectors(h, document_id) == (1, 1)  # the old vectors stay: whoever asks again can pay for new ones
+    assert new.embedded_passages() == []
+
+
+def stalled_waiting_file(h: Harness) -> str:
+    """A document that waited for days for a file that has since been read: the event that should have cut it went
+    missing."""
+    document_id = added(add_file(h, "user_alice", upload(h, "user_alice", "a.txt", b"Alpha words here.")))
+    superuser_query(h.database_url, "DELETE FROM app.rag_chunks")
+    superuser_query(
+        h.database_url,
+        "UPDATE app.rag_documents SET status = 'waiting', chunk_count = NULL, embedded_count = 0, "
+        "content_hash = NULL, ready_at = NULL, updated_at = now() - interval '73 hours'",
+    )
+    return document_id
+
+
+def test_a_waiting_document_whose_file_was_read_is_not_said_to_be_unreadable(
+    make_harness: Callable[..., Harness],
+) -> None:
+    h = make_harness(settings_overrides=JOBS)
+    document_id = stalled_waiting_file(h)
+
+    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 1}
+
+    assert document(h, "user_alice", document_id)["code"] == "processing_failed"
+
+
+def test_the_job_leaves_a_document_that_moved_while_it_looked(
+    make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = make_harness(settings_overrides=JOBS)
+    document_id = stalled_waiting_file(h)
+
+    def moved(_self: FileService, _file_id: UUID) -> None:
+        superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now()")
+
+    monkeypatch.setattr(FileService, "read_text", moved)
+
+    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 0}
+    assert document(h, "user_alice", document_id)["status"] == "waiting"
+
+
+def test_failing_touches_only_a_document_still_being_processed(harness: Harness) -> None:
+    document_id = added(add_text(harness, "user_alice", "Handbook", "Refunds are paid."))
+    tx = harness.container.kernel.transactions(PgKnowledgeRepository)
+
+    with tx.as_system() as t:
+        t.repo.fail(UUID(document_id), DocumentCode.PROCESSING_FAILED)
+
+    assert document(harness, "user_alice", document_id)["status"] == "ready"
 
 
 # -- A file whose text is still being read --------------------------------------------------------------------------
@@ -439,7 +548,7 @@ def test_a_document_whose_file_could_not_be_read_says_so(make_harness: Callable[
     listed = h.client.get(DOCUMENTS, headers=h.login("user_alice")).json()["items"]
     assert [(d["status"], d["code"]) for d in listed] == [("failed", "file_unreadable")]
     superuser_query(h.database_url, "UPDATE app.rag_documents SET updated_at = now() - interval '73 hours'")
-    assert run_job(h) == {"reindexed": 0, "failed": 1}
+    assert run_job(h) == {"reindexed": 0, "retried": 0, "failed": 1}
     r = h.client.post(f"{DOCUMENTS}/{document_id}/retry", headers=h.login("user_alice"))
     assert r.status_code == 409, r.text
 

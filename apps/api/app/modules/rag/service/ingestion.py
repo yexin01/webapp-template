@@ -194,9 +194,10 @@ class Ingestion:
     # -- The job -------------------------------------------------------------------------------------------------
 
     def reindex(self) -> dict[str, int]:
-        """Embed again the documents whose vectors another model made, and fail those that have waited or been
-        processed for days without a change, so that they can be tried again."""
-        counts = {"reindexed": 0, "failed": 0}
+        """Embed again the documents whose vectors another model made, go on with those a used-up budget stopped, and
+        fail those that have waited or been processed for days without a change, so that they can be tried again. Both
+        kinds of restart share the run's bound; a document whose cost nobody can be charged is left as it is."""
+        counts = {"reindexed": 0, "retried": 0, "failed": 0}
         if (model := self._embeddings.model) is not None:
             with self._tx.as_system() as t:
                 stale = t.repo.of_other_models(model, _PER_RUN)
@@ -211,12 +212,32 @@ class Ingestion:
                         continue
                     t.record(PassagesStored(document_id=document_id, step=t.repo.restart_vectors(document_id, model)))
                     counts["reindexed"] += 1
-        with self._tx.as_system() as t:
-            for document in t.repo.unchanged_for(_GIVE_UP_AFTER_HOURS, _PER_RUN):
-                waiting = document.status is DocumentStatus.WAITING
-                t.repo.fail(document.id, DocumentCode.FILE_UNREADABLE if waiting else DocumentCode.PROCESSING_FAILED)
-                counts["failed"] += 1
+            with self._tx.as_system() as t:  # a new day has a new budget: what one stopped goes on by itself
+                for document_id in t.repo.stopped_by_budget(_PER_RUN - counts["reindexed"]):
+                    t.record(DocumentAdded(document_id=document_id, step=t.repo.restart(document_id)))
+                    counts["retried"] += 1
+        counts["failed"] = self._give_up()
         return counts
+
+    def _give_up(self) -> int:
+        with self._tx.as_system() as t:
+            stalled = t.repo.unchanged_for(_GIVE_UP_AFTER_HOURS, _PER_RUN)
+        failed = 0
+        for document in stalled:
+            code = DocumentCode.PROCESSING_FAILED
+            if (
+                document.status is DocumentStatus.WAITING
+                and document.file_id is not None
+                and self._files.read_text(document.file_id) is None  # outside our transaction
+            ):
+                code = DocumentCode.FILE_UNREADABLE
+            with self._tx.as_system() as t:
+                found = t.repo.load(document.id)  # locked
+                if found is None or found[0].updated_at != document.updated_at:
+                    continue  # it moved, or went, while this looked
+                t.repo.fail(document.id, code)
+                failed += 1
+        return failed
 
     # -- When a step does not succeed ----------------------------------------------------------------------------
 
@@ -229,10 +250,11 @@ class Ingestion:
         *,
         broken: DocumentCode,
     ) -> None:
-        """Run one step of the chain. What another system did not do (the provider is down or limits its rate, a
-        budget is used up) is retried with the outbox's backoff and reported as a warning; a missing model or a
-        refused key ends the chain at once, and any other failure is an error that the outbox retries. The last
-        attempt ends the chain, and the document says why and can be tried again."""
+        """Run one step of the chain. What another system did not do (the provider is down, a budget is used up) is
+        retried with the outbox's backoff and reported as a warning; a missing model or a refused key ends the chain at
+        once, and any other failure is an error that the outbox retries. The last attempt ends the chain, and the
+        document says why and can be tried again. A provider with no place free, or one that limits its rate, only
+        makes the document wait: after the last attempt the chain goes on in a new event."""
         last = delivered.attempts >= self._max_attempts
         try:
             work()
@@ -242,7 +264,12 @@ class Ingestion:
                 return
             self._note(document_id, step, DocumentCode.BUDGET_EXCEEDED)  # it says what it waits for
             raise RetryLaterError("a budget of the day is used up") from error
-        except (RateLimitedError, DependencyUnavailableError) as error:
+        except RateLimitedError as error:
+            if last:
+                self._go_on(delivered.event)
+                return
+            raise RetryLaterError("the embedding provider is busy") from error
+        except DependencyUnavailableError as error:
             if last:
                 self._fail(document_id, step, DocumentCode.EMBEDDING_FAILED)
                 return
@@ -260,6 +287,13 @@ class Ingestion:
                 "rag_ingestion_gave_up", extra={"document_id": str(document_id), "error_type": type(error).__name__}
             )
             self._fail(document_id, step, broken)
+
+    def _go_on(self, event: DocumentAdded | PassagesStored) -> None:
+        """The same step in an event with attempts of its own. A document that gets nowhere for days is still given
+        up by the job: the new step does not count as a change of it."""
+        with self._tx.as_system() as t:
+            if self._current(t, event.document_id, event.step, _CUTTABLE) is not None:
+                t.record(type(event)(document_id=event.document_id, step=t.repo.requeue(event.document_id)))
 
     def _current(
         self, t: Tx[KnowledgeRepository], document_id: UUID, step: int, statuses: frozenset[DocumentStatus]

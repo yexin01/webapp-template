@@ -103,7 +103,7 @@ def _by_code(text: str) -> Iterator[tuple[str, bool]]:
     """``text`` cut into what is code and what is not, in order: blocks between fences of backticks or tildes (closed
     by a fence of the same character at least as long, or by the end), and spans between two runs of backticks of the
     same length in one paragraph. Each line is read once."""
-    fence, block, prose = "", [], []
+    fence, block, prose = "", list[str](), list[str]()
     for line in text.splitlines(keepends=True):
         if fence:
             block.append(line)

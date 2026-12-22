@@ -167,6 +167,8 @@ class KnowledgeService:
         self._require_embeddings()
         if self._scrape is None:
             raise NotConfiguredError("Reading web pages is not available in this application.")
+        with self._tx.as_tenant(ctx) as t:  # reading is paid for: a full knowledge base reads nothing
+            self._require_room(t, ctx)
         page = self._scrape.read(ctx, url)  # no transaction of ours is open while it waits
         text = visible(page.markdown).strip()
         if page.needs_javascript:
@@ -298,9 +300,7 @@ class KnowledgeService:
             t.repo.lock_documents(ctx)  # requests to one knowledge base take turns, so the count holds
             if existing := self._held(t, ctx, new):
                 return existing, True
-            most = self._limits.max_documents_per_owner
-            if t.repo.count(ctx) >= most:
-                raise ConflictError(f"This knowledge base holds {most} documents, the most it may. Delete one first.")
+            self._require_room(t, ctx)
             document = t.repo.insert(ctx, new)
             if document is None:  # ingestion gave its content to another document meanwhile
                 if existing := self._held(t, ctx, new):
@@ -310,6 +310,11 @@ class KnowledgeService:
                 raise ConflictError("The document could not be added. Try again.")
             t.record(DocumentAdded(document_id=document.id, step=document.step))
         return document, False
+
+    def _require_room(self, t: Tx[KnowledgeRepository], ctx: TenantContext) -> None:
+        most = self._limits.max_documents_per_owner
+        if t.repo.count(ctx) >= most:
+            raise ConflictError(f"This knowledge base holds {most} documents, the most it may. Delete one first.")
 
     def _held(self, t: Tx[KnowledgeRepository], ctx: TenantContext, new: NewDocument) -> Document | None:
         if new.content_hash is not None:
