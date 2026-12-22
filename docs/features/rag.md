@@ -366,7 +366,7 @@ What your store must promise about tenants:
 - No reranker, no folders or tags, and no permission finer than the workspace.
 - Each question stands alone: no conversation and no streaming.
 - A document's words can still mislead the model: what a passage says goes into the answer, true or not, and a passage written to steer the model may do so, marks and all. Show the sources, as the page does; give an answer no rights; let no tool act on one.
-- After a change of the embedding model, reindexing spends everyone's day (`LLM_TOKENS_GLOBAL_PER_DAY`): a large knowledge base can use it up, and until 00:00 UTC no other call of the models is then made.
+- After a change of the embedding model, reindexing spends everyone's day (`LLM_TOKENS_GLOBAL_PER_DAY`): a large knowledge base can use it up, and until 00:00 UTC no other call of the models is then made. With more documents than one day's budget can embed, this repeats on the following days until all are done: raise `LLM_TOKENS_GLOBAL_PER_DAY` for the change.
 - On plain PostgreSQL (not Supabase), `CREATE EXTENSION vector` in the migration needs a superuser, once.
 
 For a conversation about the documents, with answers that stream, use the assistant, which searches them with `search_knowledge`. <!-- pack:assistant -->
