@@ -329,9 +329,7 @@ It does not keep order, sign with an asymmetric key (`v1a`), let customers set h
 `mocked` and `local`: the delivery against real HTTPS servers on the loopback address, with a certificate authority made for the run; the rules, the tables and their row-level security against local PostgreSQL; the receivers of this page against the signer; the page with its test tools and axe. **No request has gone to anybody's endpoint** (`NOT RUN`), and no receiver library of the specification has been run against it (`NOT RUN`); what is taken from the specification (read on 2026-12-22) is in `domain.py` and [limitations](../limitations.md).
 
 ```bash
-cd apps/api && uv run pytest --require-db -q tests/unit/test_outgoing_webhooks_domain.py \
-  tests/unit/test_outgoing_webhooks_settings.py tests/unit/test_outgoing_webhooks_sender.py \
-  tests/unit/test_outgoing_webhooks_guide.py tests/unit/test_public_events.py tests/unit/test_public_http_send.py \
-  tests/integration/test_outgoing_webhooks.py tests/integration/test_outgoing_webhooks_rls.py
+cd apps/api && uv run pytest --require-db -q tests/unit/test_outgoing_webhooks_*.py \
+  tests/integration/test_outgoing_webhooks*.py tests/unit/test_public_events.py tests/unit/test_public_http_send.py
 cd ../.. && pnpm --filter web exec vitest run src/features/outgoing-webhooks
 ```
