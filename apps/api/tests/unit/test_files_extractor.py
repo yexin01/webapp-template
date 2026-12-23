@@ -5,10 +5,12 @@ again."""
 from __future__ import annotations
 
 import errno
+import json
 import logging
 import signal
 import subprocess
 import sys
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -18,7 +20,7 @@ from app.modules.files.adapters.extraction import extract
 from app.modules.files.adapters.extractor import ChildProcessExtractor
 from app.modules.files.domain import DOCX, FileCode, FileStatus
 from app.modules.files.ports import ExtractionError, ExtractionPostponedError
-from tests.files_documents import docx, paragraph, raw_pdf
+from tests.files_documents import docx, paragraph, pdf, raw_pdf
 
 DOCUMENT = docx(paragraph("From a child", "Heading1") + paragraph("Grüße — ✓"))
 
@@ -35,14 +37,98 @@ def test_a_child_that_takes_too_long_is_killed() -> None:
     assert (result.status, result.code, result.parts) == (FileStatus.FAILED, FileCode.TOO_SLOW, ())
 
 
+def arrays_on_the_second_page() -> bytes:
+    """8 MB of three pages: the second one's dictionary holds four million empty arrays in arrays, which no bound of
+    pypdf counts together."""
+    inner = b"[" + b"[]" * 100_000 + b"]"
+    return pdf(["first", "second", "third"], second_page=b"/Big [" + inner * 40 + b"]")
+
+
+def map_cut_before_it_is_counted() -> bytes:
+    """A few kilobytes: a character map that pypdf 7.3.0 cuts at every ``<`` before it counts anything."""
+    return raw_pdf(b"BT /F1 12 Tf (a) Tj ET", to_unicode=b"<00>" * 6_000_000)
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="only Linux bounds the child's memory")
-def test_a_file_that_takes_more_memory_than_the_child_may_use_is_too_large() -> None:
-    """FILE-06, T-31: a library's own bound can come too late. pypdf 7.3.0 cuts a character map at every ``<`` before
-    it counts anything, so these few kilobytes of a PDF ask for more than 700 MB: the child's limit stops them."""
-    data = raw_pdf(b"BT /F1 12 Tf (a) Tj ET", to_unicode=b"beginbfchar\n" + b"<00>" * 6_000_000 + b"\nendbfchar")
-    assert len(data) < 30_000
+@pytest.mark.parametrize(
+    ("build", "parts"),
+    [(arrays_on_the_second_page, 3), (map_cut_before_it_is_counted, 1)],
+    ids=["arrays in a page's dictionary", "a character map"],
+)
+def test_a_file_that_takes_more_memory_than_the_child_may_use_is_too_large(
+    build: Callable[[], bytes], parts: int
+) -> None:
+    """FILE-06, T-31: with room the file is read whole, so it is the child's limit and nothing else that ends it. It
+    ends as too large, never as read with a page missing."""
+    data = build()
+    roomy = ChildProcessExtractor(timeout_seconds=120, memory_bytes=4 * 1024**3).extract(data, "application/pdf")
+    assert (roomy.status, len(roomy.parts)) == (FileStatus.READY, parts), roomy.code
     result = ChildProcessExtractor(timeout_seconds=60).extract(data, "application/pdf")
-    assert (result.status, result.code) == (FileStatus.FAILED, FileCode.TOO_LARGE)
+    assert (result.status, result.code, result.parts) == (FileStatus.FAILED, FileCode.TOO_LARGE, ())
+
+
+@pytest.mark.parametrize(
+    "holding",
+    [b"/X [ /Boom ]", b"/X << /Y << /Z /Boom >> >>", b"/X /Boom"],
+    ids=["an array in a page's dictionary", "a dictionary in a dictionary", "the page's dictionary"],
+)
+def test_memory_that_runs_out_and_is_caught_is_still_too_large(holding: bytes) -> None:
+    """FILE-06, T-31: pypdf catches a ``MemoryError`` inside an object and goes on with what it had read, so that a
+    page can be missing. The reading process notices it was raised, wherever it was caught."""
+    program = (  # the child, in which reading the name /Boom runs out of memory
+        "from pypdf.generic import NameObject\n"
+        "from app.modules.files.adapters.child import main\n"
+        "read = NameObject.read_from_stream\n"
+        "def run_out(stream, pdf):\n"
+        "    name = read(stream, pdf)\n"
+        "    if name == '/Boom':\n"
+        "        raise MemoryError\n"
+        "    return name\n"
+        "NameObject.read_from_stream = run_out\n"
+        f"main(['application/pdf', '{runner.MEMORY_BYTES}'])\n"
+    )
+    reader = ChildProcessExtractor(timeout_seconds=60)
+    done = subprocess.run(  # noqa: S603 - the test's own interpreter
+        [reader.command[0], "-P", "-c", program],
+        input=pdf(["first", "second", "third"], second_page=holding),
+        env=reader.environment(),
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    answer = json.loads(done.stdout)
+    assert (answer["status"], answer["code"], answer["parts"]) == ("failed", "too_large", [])
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux bounds the child's memory")
+def test_a_reading_that_came_to_the_memory_limit_is_too_large_though_nothing_was_raised() -> None:
+    """FILE-06, T-31: with no memory left the watch cannot run, and a library may go on without saying anything. How
+    far the process came still tells."""
+    program = (  # the child, in which reading the name /Boom takes all but a mebibyte of what is left, and gives it back
+        "import mmap\n"
+        "from pypdf.generic import NameObject\n"
+        "from app.modules.files.adapters.child import main\n"
+        "read = NameObject.read_from_stream\n"
+        "def take_it_all(stream, pdf):\n"
+        "    name = read(stream, pdf)\n"
+        "    if name == '/Boom':\n"
+        "        used = next(int(line.split()[1]) for line in open('/proc/self/status') if line.startswith('VmSize'))\n"
+        f"        mmap.mmap(-1, {runner.MEMORY_BYTES} - used * 1024 - 1024**2).close()\n"
+        "    return name\n"
+        "NameObject.read_from_stream = take_it_all\n"
+        f"main(['application/pdf', '{runner.MEMORY_BYTES}'])\n"
+    )
+    reader = ChildProcessExtractor(timeout_seconds=60)
+    done = subprocess.run(  # noqa: S603 - the test's own interpreter
+        [reader.command[0], "-P", "-c", program],
+        input=pdf(["first", "second", "third"], second_page=b"/X /Boom"),
+        env=reader.environment(),
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    answer = json.loads(done.stdout)
+    assert (answer["status"], answer["code"], answer["parts"]) == ("failed", "too_large", [])
 
 
 def fake_run(returncode: int, stdout: bytes = b"") -> Any:

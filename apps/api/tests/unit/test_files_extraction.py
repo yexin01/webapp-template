@@ -9,12 +9,10 @@ import tracemalloc
 import zipfile
 from collections.abc import Callable
 from decimal import Decimal
-from typing import Any
 
 import cryptography  # noqa: F401  # pypdf opens an AES file only with it; this project has it through pyjwt[crypto]
 import pytest
 from pypdf import PdfWriter
-from pypdf.generic import NameObject
 
 from app.modules.files.adapters.extraction import common, extract, office
 from app.modules.files.adapters.extraction.common import Parts, UnreadableError, feed, xml_parser
@@ -89,11 +87,21 @@ def test_a_pdf_past_the_page_bound_fails_before_its_pages_are_read() -> None:
 
 def test_a_pdf_without_its_table_is_repaired_only_up_to_75_mb() -> None:
     """FILE-06, T-31: to repair a broken cross-reference table pypdf reads the whole file once more, which since 7 it
-    does for a file of up to 75 MB only. A larger one is damaged; only ``FILES_MAX_BYTES`` above that lets it in."""
+    does for a file of up to 75 MB only. A larger one is damaged or too large, by how its table is broken; only
+    ``FILES_MAX_BYTES`` above that lets it in."""
     body = pdf(["kept text"]).partition(b"xref\n0 ")[0]
-    end = b"\ntrailer\n<< /Root 1 0 R >>\nstartxref\n999999999\n%%EOF\n"
-    assert ready(extract(body + end, "application/pdf")) == {"Page 1": "kept text"}
-    refused(extract(body + b"%" + b"a" * 75_000_000 + end, "application/pdf"), FileCode.DAMAGED)
+    trailer = b"\ntrailer\n<< /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n"
+
+    def no_table(padding: bytes) -> bytes:
+        return body + padding + trailer % 999_999_999
+
+    def broken_line(padding: bytes) -> bytes:  # where a subsection of the table should name its first object
+        return body + padding + b"xref\n/X" + trailer % len(body + padding)
+
+    large = b"%" + b"a" * 75_000_000 + b"\n"
+    for damaged, code in ((no_table, FileCode.DAMAGED), (broken_line, FileCode.TOO_LARGE)):
+        assert ready(extract(damaged(b""), "application/pdf")) == {"Page 1": "kept text"}
+        refused(extract(damaged(large), "application/pdf"), code)
 
 
 @pytest.mark.parametrize(
@@ -117,29 +125,6 @@ def test_a_line_of_millions_in_a_character_map_is_not_split_whole(cmap: bytes, c
         tracemalloc.stop()
     assert result.code is code, result.code
     assert peak < 60_000_000
-
-
-@pytest.mark.parametrize(
-    "data",
-    [
-        pdf(["x"]).replace(b"/MediaBox [0 0 612 792]", b"/X /Boom".ljust(23)),
-        raw_pdf(b"BT /F1 12 Tf [/Boom] TJ ET"),
-    ],
-    ids=["in a page's dictionary", "in an array of its content"],
-)
-def test_memory_that_runs_out_inside_an_object_is_too_large(data: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
-    """FILE-06: pypdf hands on a ``MemoryError`` inside a dictionary or an array as a read error of its own. A file
-    that needs more memory than the child may use is ``too_large`` wherever it ran out, not ``damaged``."""
-    read = NameObject.read_from_stream
-
-    def run_out(stream: Any, pdf: Any) -> NameObject:
-        name = read(stream, pdf)
-        if name == "/Boom":
-            raise MemoryError
-        return name
-
-    monkeypatch.setattr(NameObject, "read_from_stream", run_out)
-    refused(extract(data, "application/pdf"), FileCode.TOO_LARGE)
 
 
 # -- Word ------------------------------------------------------------------------------------------------------------

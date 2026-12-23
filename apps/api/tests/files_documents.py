@@ -197,8 +197,9 @@ def raw_pdf(content: bytes, *, encoding: str = "", to_unicode: bytes | None = No
     )
 
 
-def pdf(pages: Sequence[str]) -> bytes:
-    """A PDF with one line of text on each page; an empty string makes a page without a text layer."""
+def pdf(pages: Sequence[str], *, second_page: bytes = b"") -> bytes:
+    """A PDF with one line of text on each page; an empty string makes a page without a text layer. ``second_page`` is
+    what the second page's dictionary holds besides."""
     count = len(pages)
     kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(count))
     objects = [
@@ -209,9 +210,11 @@ def pdf(pages: Sequence[str]) -> bytes:
     for i, text in enumerate(pages):
         literal = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
         stream = f"BT /F1 12 Tf 72 712 Td ({literal}) Tj ET".encode("latin-1") if text else b""
+        besides = second_page if i == 1 else b""
         objects.append(
-            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> "
-            f"/Contents {5 + 2 * i} 0 R >>".encode()
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            + besides
+            + f" /Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * i} 0 R >>".encode()
         )
         objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream")
 
