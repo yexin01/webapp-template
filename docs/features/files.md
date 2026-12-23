@@ -253,7 +253,7 @@ packages:
   httpx>=0.28,<0.29
   psycopg[binary]>=3.3,<3.4
   pydantic>=2.14,<3
-  pypdf>=6.21,<7
+  pypdf>=7.2,<8
   pytest>=9.1,<10
 web files:
   apps/web/src/features/files/use-leave-warning.ts
@@ -358,6 +358,8 @@ API tests are under `apps/api/tests/`. A web test is a name in `apps/web/src/fea
 | The object replaced between the check and the copy | Not taken | `integration/test_files_api.py`: `test_an_object_replaced_between_the_check_and_the_copy_is_not_taken` |
 | Completing twice | One completion | `integration/test_files_api.py`: `test_completing_twice_is_one_completion` |
 | A hostile document: a bomb, entity expansion, a macro | `unsupported` or `failed` with a code, within the bounds | `unit/test_files_extraction.py`: `test_a_zip_bomb_stops_at_the_decompression_bound`, `test_xml_with_a_document_type_or_entities_is_refused`, `test_a_macro_document_is_unsupported` |
+| A PDF whose character map is built to take memory | `too_large`. pypdf 7.2 counts the entries of a line before it splits it; what pypdf still splits before it counts (before 7.3.1, the whole map at every `<`) is stopped by the reading process's memory limit, on Linux only | `unit/test_files_extraction.py`: `test_a_line_of_millions_in_a_character_map_is_not_split_whole`; `unit/test_files_extractor.py`: `test_a_file_that_takes_more_memory_than_the_child_may_use_is_too_large` (Linux) |
+| A PDF over 75 MB with a broken cross-reference table | `failed` as damaged: pypdf repairs a table only up to 75 MB. Only `FILES_MAX_BYTES` above 75,000,000 lets such a file in | `unit/test_files_extraction.py`: `test_a_pdf_without_its_table_is_repaired_only_up_to_75_mb` |
 | No process can read a file | Retried, then `processing_failed`; the file stays | `integration/test_files_api.py`: `test_where_no_child_can_be_started_the_file_waits_and_is_then_marked_failed` |
 | The store is down | A completion answers `503`; reading and deleting are retried | `integration/test_files_api.py`: `test_a_store_that_fails_leaves_the_upload_to_be_completed_again`, `test_a_deletion_while_the_store_is_down_is_retried_soon` |
 | Another user's or organization's file | `404`, and no row is visible to the database role | `integration/test_files_api.py`: `test_one_owners_files_are_not_found_by_another`; `integration/test_files_rls.py`: `test_a_request_reads_its_own_owners_files_and_text_only` |

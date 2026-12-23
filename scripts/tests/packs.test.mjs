@@ -382,7 +382,7 @@ test("files' identifiers match its module, settings, tables, events and routes, 
     "upload_limits=upload_limits,",
     "/api/v1/jobs/sweep-files",
     'const origin = process.env.NEXT_PUBLIC_FILES_ORIGIN;',
-    '"pypdf>=6.21,<7",',
+    '"pypdf>=7.2,<8",',
   ]) {
     assert.match(hit, files, hit);
   }

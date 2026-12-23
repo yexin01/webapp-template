@@ -9,10 +9,12 @@ import tracemalloc
 import zipfile
 from collections.abc import Callable
 from decimal import Decimal
+from typing import Any
 
 import cryptography  # noqa: F401  # pypdf opens an AES file only with it; this project has it through pyjwt[crypto]
 import pytest
 from pypdf import PdfWriter
+from pypdf.generic import NameObject
 
 from app.modules.files.adapters.extraction import common, extract, office
 from app.modules.files.adapters.extraction.common import Parts, UnreadableError, feed, xml_parser
@@ -83,6 +85,61 @@ def test_a_damaged_pdf_fails() -> None:
 
 def test_a_pdf_past_the_page_bound_fails_before_its_pages_are_read() -> None:
     refused(extract(pdf(["x"] * 2_001), "application/pdf"), FileCode.TOO_LARGE)
+
+
+def test_a_pdf_without_its_table_is_repaired_only_up_to_75_mb() -> None:
+    """FILE-06, T-31: to repair a broken cross-reference table pypdf reads the whole file once more, which since 7 it
+    does for a file of up to 75 MB only. A larger one is damaged; only ``FILES_MAX_BYTES`` above that lets it in."""
+    body = pdf(["kept text"]).partition(b"xref\n0 ")[0]
+    end = b"\ntrailer\n<< /Root 1 0 R >>\nstartxref\n999999999\n%%EOF\n"
+    assert ready(extract(body + end, "application/pdf")) == {"Page 1": "kept text"}
+    refused(extract(body + b"%" + b"a" * 75_000_000 + end, "application/pdf"), FileCode.DAMAGED)
+
+
+@pytest.mark.parametrize(
+    ("cmap", "code"),
+    [
+        (b"beginbfchar\n" + b"00 " * 2_000_000 + b"\nendbfchar", FileCode.TOO_LARGE),
+        (b"beginbfrange\n00 ff " + b"00 " * 2_000_000 + b"\nendbfrange", None),
+    ],
+    ids=["a line of characters", "a line of a range"],
+)
+def test_a_line_of_millions_in_a_character_map_is_not_split_whole(cmap: bytes, code: FileCode | None) -> None:
+    """FILE-06, T-31, CVE-2026-150312: a few kilobytes of a PDF. pypdf before 7.2 split the whole line into its words
+    before it looked at how many there were, and took well over 100 MB."""
+    data = raw_pdf(b"BT /F1 12 Tf (a) Tj ET", to_unicode=cmap)
+    assert len(data) < 20_000
+    tracemalloc.start()
+    try:
+        result = extract(data, "application/pdf")
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert result.code is code, result.code
+    assert peak < 60_000_000
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pdf(["x"]).replace(b"/MediaBox [0 0 612 792]", b"/X /Boom".ljust(23)),
+        raw_pdf(b"BT /F1 12 Tf [/Boom] TJ ET"),
+    ],
+    ids=["in a page's dictionary", "in an array of its content"],
+)
+def test_memory_that_runs_out_inside_an_object_is_too_large(data: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
+    """FILE-06: pypdf hands on a ``MemoryError`` inside a dictionary or an array as a read error of its own. A file
+    that needs more memory than the child may use is ``too_large`` wherever it ran out, not ``damaged``."""
+    read = NameObject.read_from_stream
+
+    def run_out(stream: Any, pdf: Any) -> NameObject:
+        name = read(stream, pdf)
+        if name == "/Boom":
+            raise MemoryError
+        return name
+
+    monkeypatch.setattr(NameObject, "read_from_stream", run_out)
+    refused(extract(data, "application/pdf"), FileCode.TOO_LARGE)
 
 
 # -- Word ------------------------------------------------------------------------------------------------------------
@@ -710,7 +767,9 @@ LARGEST: list[tuple[str, Callable[[], bytes], str, FileCode | None]] = [
     ),
     ("excel, combining marks", lambda: _xlsx_of("a" + ACUTE * 4_900_000), XLSX, None),
     ("pdf, one character", lambda: raw_pdf(b"BT /F1 12 Tf (" + b"a" * 1_000_000 + b") Tj ET"), PDF, None),
-    ("pdf, strings that never end", lambda: raw_pdf(b"BT " + b"(" * 1_000_000), PDF, FileCode.DAMAGED),
+    ("pdf, strings that never end", lambda: raw_pdf(b"BT (x) Tj " + b"(" * 1_000_000), PDF, FileCode.DAMAGED),
+    # pypdf does not read a page's content that has no operator that could show text.
+    ("pdf, strings and nothing that shows them", lambda: raw_pdf(b"BT " + b"(" * 1_000_000), PDF, FileCode.NO_TEXT),
     (
         "pdf, combining marks",
         lambda: raw_pdf(

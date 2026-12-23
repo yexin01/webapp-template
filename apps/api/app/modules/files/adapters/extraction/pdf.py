@@ -7,7 +7,7 @@ import io
 import logging
 
 from pypdf import PdfReader, apply_configuration
-from pypdf.errors import DependencyError, LimitReachedError
+from pypdf.errors import DependencyError, LimitReachedError, PdfReadError
 
 from app.modules.files.adapters.extraction.common import MAX_PAGES, Parts, UnreadableError
 from app.modules.files.domain import FileCode
@@ -34,3 +34,8 @@ def read_pdf(data: bytes, parts: Parts) -> None:
                 parts.add(f"Page {number}", page.extract_text() or "")
     except LimitReachedError as error:
         raise UnreadableError(FileCode.TOO_LARGE) from error
+    except PdfReadError as error:
+        # pypdf hands on running out of memory inside a dictionary or an array as a read error of its own.
+        if isinstance(error.__cause__, MemoryError):
+            raise UnreadableError(FileCode.TOO_LARGE) from error
+        raise

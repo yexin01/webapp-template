@@ -174,10 +174,16 @@ def _pdf_file(objects: Sequence[bytes]) -> bytes:
     return out.getvalue()
 
 
-def raw_pdf(content: bytes, *, encoding: str = "") -> bytes:
-    """A one-page PDF with exactly this content stream, compressed. ``encoding`` is the font's, as PDF writes it."""
-    body = zlib.compress(content)
-    font = f"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica {encoding}>>".encode()
+def _compressed_stream(data: bytes) -> bytes:
+    body = zlib.compress(data)
+    return f"<< /Length {len(body)} /Filter /FlateDecode >>\nstream\n".encode() + body + b"\nendstream"
+
+
+def raw_pdf(content: bytes, *, encoding: str = "", to_unicode: bytes | None = None) -> bytes:
+    """A one-page PDF with exactly this content stream, compressed. ``encoding`` is the font's, as PDF writes it, and
+    ``to_unicode`` the font's character map, compressed too."""
+    mapped = "" if to_unicode is None else "/ToUnicode 6 0 R "
+    font = f"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica {mapped}{encoding}>>".encode()
     return _pdf_file(
         [
             b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -185,7 +191,8 @@ def raw_pdf(content: bytes, *, encoding: str = "") -> bytes:
             font,
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> "
             b"/Contents 5 0 R >>",
-            f"<< /Length {len(body)} /Filter /FlateDecode >>\nstream\n".encode() + body + b"\nendstream",
+            _compressed_stream(content),
+            *([] if to_unicode is None else [_compressed_stream(to_unicode)]),
         ]
     )
 
