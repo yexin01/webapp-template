@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from app.modules.files.adapters import child
 from app.modules.files.adapters import extractor as runner
 from app.modules.files.adapters.extraction import extract
 from app.modules.files.adapters.extractor import ChildProcessExtractor
@@ -129,6 +130,28 @@ def test_a_reading_that_came_to_the_memory_limit_is_too_large_though_nothing_was
     )
     answer = json.loads(done.stdout)
     assert (answer["status"], answer["code"], answer["parts"]) == ("failed", "too_large", [])
+
+
+@pytest.mark.parametrize(
+    ("error", "came"),
+    [
+        (MemoryError(), True),
+        (OSError(errno.ENOMEM, "Cannot allocate memory"), True),
+        (FileNotFoundError(errno.ENOENT, "No such file or directory"), False),
+    ],
+    ids=["no memory to ask with", "the system does not say", "not Linux"],
+)
+def test_a_reading_of_which_the_peak_cannot_be_read_came_to_the_limit(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, came: bool
+) -> None:
+    """FILE-06, T-31: the look at the peak needs a little memory too. Without any, the child must still answer, and
+    not that the file was read."""
+
+    def refuse(*_arguments: Any, **_options: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(child, "open", refuse, raising=False)
+    assert child.came_to_the_limit() is came
 
 
 def fake_run(returncode: int, stdout: bytes = b"") -> Any:

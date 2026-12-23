@@ -28,7 +28,7 @@ Compared on the same inputs with both versions.
 |---|---|---|
 | A page whose content is damaged and has no operator that could show text | `damaged` | not read: `no_text` when no page has text |
 | RC4 encryption with a key length `cryptography` does not take, such as 104 bits | `damaged` | opened by pypdf's own RC4 |
-| A PDF over 75 MB with a broken cross-reference table (needs `FILES_MAX_BYTES` above the default) | read | `damaged` |
+| A PDF over 75 MB with a broken cross-reference table (needs `FILES_MAX_BYTES` above the default) | read; `damaged` when a subsection line is broken | `damaged`; `too_large` when a subsection line is broken |
 | Memory that runs out in an array in a page's dictionary | `failed` | `ready` without that page (found in review: 8 MB, three pages, 320 MiB) |
 | Memory that runs out in a dictionary inside another one | `ready` without that page | `ready` without that page |
 
@@ -36,7 +36,7 @@ Compared on the same inputs with both versions.
 
 pypdf turns a `MemoryError` inside an object into its own `PdfReadError`, and the dictionary around it goes on with what it had read, so `read_pdf` never heard of it. The reading child now notes every `MemoryError` raised while it reads, caught or not (`sys.monitoring`), and answers `too_large`.
 
-The watch is code, which needs memory to run. With 6.21.4 it did not run at the very end of it: the child ended with an uncaught `MemoryError` on the 8 MB file instead of answering. So on Linux the child also answers `too_large` when its address space came within 4 MiB of the limit (`VmPeak`).
+The watch is code, which needs memory to run. With 6.21.4 it did not run at the very end of it: the child ended with an uncaught `MemoryError` on the 8 MB file instead of answering. So on Linux the child also answers `too_large` when its address space came within 4 MiB of the limit (`VmPeak`), or when it cannot read that figure for any reason but there being no such file.
 
 | The inputs of the memory tests, 7.3.0 | 320 MiB | 4 GiB |
 |---|---|---|
@@ -57,6 +57,7 @@ The spacing of words in extracted text also follows the font's space width in 7;
 | The same with the child as before the fix | 4 fail, each `ready` with a page missing |
 | The same with the child's address-space limit removed | 4 fail: the two files that take real memory (`ready`), the reading that came to its limit, and the test that the child limits itself |
 | The same without the look at the peak | 1 fails, the reading that came to its limit |
+| The two reader test files after the second review (the peak is read as bytes) | 177 passed, 3 skipped; in the Linux container 179 passed and 1 failed there only for want of `cryptography`'s Linux build (AES). 2 of the 3 new tests fail against the child before it |
 | `ruff check`, `ruff format --check`, `uv run --locked mypy`, after the review's fix | All pass |
 | `pnpm test:api`, before the review's fix | 9,733 passed, 10 skipped (9 of the Stripe sandbox suite, the Linux memory test); 651 (operation, status) pairs answered |
 | `sh scripts/pip-audit-locked.sh` | No known vulnerabilities found |

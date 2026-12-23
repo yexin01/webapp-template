@@ -52,10 +52,12 @@ def came_to_the_limit() -> bool:
         import resource
 
         limit = resource.getrlimit(resource.RLIMIT_AS)[0]
-        with open("/proc/self/status", encoding="ascii") as status:
-            peak = next(int(line.split()[1]) * 1024 for line in status if line.startswith("VmPeak:"))
-    except (ImportError, OSError, StopIteration):  # not Linux, the one system that bounds the memory
+        with open("/proc/self/status", "rb") as status:  # as bytes: a codec would have to be imported
+            peak = next(int(line.split()[1]) * 1024 for line in status if line.startswith(b"VmPeak:"))
+    except (ImportError, FileNotFoundError, StopIteration):  # not Linux, the one system that bounds the memory
         return False
+    except (MemoryError, OSError):  # no room even to ask, or no answer: a file is not read with that in doubt
+        return True
     return limit != resource.RLIM_INFINITY and peak > limit - _LAST_ROOM
 
 
