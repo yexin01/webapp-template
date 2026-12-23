@@ -34,7 +34,7 @@ Rules for reading this record:
 1. Eight packs: `llm` (extended), `websearch`, `scrape`, `files`, `rag` and `assistant`, which the owner named; `notifications` and `outgoing-webhooks`, chosen under "or anything else needed" because most products need them and the other features can use them. Each is one feature with an API module, a page, tests, settings and one documentation page. An app without a pack has no trace of it (REPO-14).
 2. Aliases are the words people use: `search` and `web-search`; `scraping` and `web-scraping`; `uploads` and `documents`; `knowledge` and `knowledge-base`; `ai-agent` and `chat`; `inbox`; `webhooks`.
 3. The agent inside the app is called the *assistant*, in names and in text. `agents` stays the alias of `mcp`, which lets agents outside the app read it, and the footprint check keeps the two apart.
-4. Every feature works on the first run without an account: `mock` is its default mode, and the mock's answers are deterministic and useful enough to build a page against.
+4. Every feature that calls a provider works on the first run without that provider's account: `mock` is its default mode, and the mock's answers are deterministic and useful enough to build a page against. Error reporting and analytics have no mock and are off, and signing in needs a free Clerk development instance.
 5. `rag` and `assistant` have no mode of their own. They work when the models of the `llm` pack do, and say what to set when those are off.
 
 ## F2 — Packs that need others, and `pack:show`
@@ -106,6 +106,7 @@ Rules for reading this record:
 3. A search the provider refused counts against the limits: the request was made, and whether the provider bills it is not for the API to guess.
 4. A filter one provider lacks is applied to its results afterwards, so an answer may hold fewer results than asked.
 5. Whether results may be stored differs. As read on 2026-12-22, the terms of Brave and Exa do not allow it, and a conversation of the assistant keeps what its tools returned. The guide says so and names Tavily for an app that has both packs; the code does not enforce it.
+6. The integration check asks the provider for one word, because no provider has a request that only proves a key. So `pnpm check:setup` spends a search when `WEBSEARCH_MODE=sandbox`, as it writes and deletes one small object when `FILES_MODE=sandbox` ([F10](#f10--files), item 6): with either, it needs the owner's go-ahead ([question 6](#open-for-the-owner)).
 
 ## F9 — Reading pages, and requests to addresses people give
 
@@ -132,7 +133,7 @@ Rules for reading this record:
 2. What a tool returns is wrapped as data, with a boundary drawn at random for each run. This lowers the risk of prompt injection and does not remove it; the rules in items 1 and 3 hold whatever the model does.
 3. A tool that opens an address opens only one the user wrote or an earlier result contained. Otherwise a page could ask the model to send data away in an address it composes.
 4. A conversation is visible only to the user who started it, in an organization too, and to no administrator.
-5. The client chooses the ID of a message, so a request sent twice starts one run. One run at a time per conversation; a run whose server died is shown as interrupted after twice its time and a minute (its time alone is shorter than one slow call of the model).
+5. The client chooses the ID of a message, so a request sent twice starts one run. One run at a time per conversation; a run whose server died is shown as interrupted after twice its time and a minute (its time alone is shorter than one slow call of the model). Until then a new message in that conversation answers `409`.
 6. The answer streams as server-sent events, from a thread of the run's own, with a comment every 15 seconds to keep the connection open. The events are declared in the OpenAPI document, so the web client is typed.
 7. An answer is rendered with a small Markdown subset of our own: no HTML, no images, no new dependency.
 8. A last step without tools makes a run end in an answer rather than in an error.
@@ -176,4 +177,5 @@ Tools of the assistant that change something; a choice of model for the end user
    3. **Tools that change something.** May the assistant get them, each confirmed by the person before it runs? Every tool only reads.
    4. **Malware.** Should a file be scanned before it can be downloaded again? It is not.
    5. **Sandbox keys.** For which providers first (DEC-006)? None was called.
+   6. **Checks that spend or write.** Should the checks of web search and files wait for `--send-test-events`, as a test email does? They run with the plain `pnpm check:setup`, and the documents say so.
 3. **CI's `compose` job.** Each pack adds one selection to its matrix, a full set of gates on its own copy. ADR-0007's question 2.5 (required, on a schedule, or as it is) covers these too.
