@@ -332,7 +332,7 @@ class _Writer:
             elif child.tag in BLOCKS:
                 end_line()
                 written.extend(self._block(child, marks, within_content))
-            elif child.tag != "a" and child.holds_block:
+            elif child.holds_block and (child.tag != "a" or self._target(child)[1]):
                 end_line()
                 written.extend(self._blocks(child, marks, within_content))
             else:
@@ -486,13 +486,17 @@ class _Writer:
         pad = " " if "`" in code else ""
         return f"{_CODE_EDGE}{fence}{pad}{code}{pad}{fence}{_CODE_EDGE}"
 
+    def _target(self, node: Node) -> tuple[str | None, bool]:
+        """The web address an ``a`` names, and whether it is only a wrapper: it names none, or the page itself."""
+        href = node.attrs.get("href")
+        url = None if href is None else web_address(href, self._base)
+        return url, url is None or destination(url.partition("#")[0]) in self._itself
+
     def _link(self, node: Node) -> str:
         # A link holds no link: the inner one of two is its text.
-        href = None if self._linking else node.attrs.get("href")
-        url = None if href is None else web_address(href, self._base)
+        url, itself = (None, True) if self._linking else self._target(node)
         if url is None:
             return self._children_inline(node)
-        itself = destination(url.partition("#")[0]) in self._itself
         # Where the text is the page's own address too, neither is written: a result never tells it back.
         if itself and page_form(_one_line(_plain(node))) in self._itself:
             return ""

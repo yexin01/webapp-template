@@ -320,6 +320,30 @@ def test_links_are_resolved_and_only_web_addresses_are_links() -> None:
         assert markdown(f"<p>Go <a href='{href}'>here</a>.</p>") == "Go here.", href
 
 
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "<a name='top'>",
+        "<a id='top'>",
+        "<a href='javascript:void(0)'>",
+        "<a href='mailto:a@b.test'>",
+        "<a href='#top'>",
+        "<a href='/docs/page'>",
+    ],
+)
+@pytest.mark.parametrize("closing", ["</a>", ""], ids=["closed", "never closed"])
+def test_an_anchor_that_links_nowhere_else_keeps_the_blocks_within_it(opening: str, closing: str) -> None:
+    body = f"{opening}<h1>Title</h1><p>One.</p><ul><li>a</li><li>b</li></ul>{closing}<p>Two.</p>"
+
+    assert markdown(body) == "# Title\n\nOne.\n\n- a\n- b\n\nTwo."
+
+
+def test_a_link_around_blocks_to_another_page_is_one_link() -> None:
+    body = "<a href='/more'><h3>Card</h3><p>Its text.</p></a>"
+
+    assert markdown(body) == "[Card Its text.](https://site.test/more)"
+
+
 def test_a_base_element_says_what_links_are_relative_to() -> None:
     page = "<head><base href='https://cdn.test/root/'></head><body><p><a href='x'>X</a></p></body>"
 
