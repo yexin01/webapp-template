@@ -42,7 +42,7 @@ _LOOK_BACK = 32
 _BLANK_LINES = re.compile(r"\n(?:[^\S\n]*+\n)++")
 # A longer run of spaces says nothing that one does not.
 _LONG_GAP = re.compile(r"(?<![^\S\n])[^\S\n]{200,}+")
-_HEADING = re.compile(rf"#{{1,6}}[ \t]+([^\n]{{1,{_MAX_HEADING}}})")
+_HEADING = re.compile(r"#{1,6}[ \t]+[^\n]+")
 # Where a sentence ends: a Latin stop with the quotes and brackets after it, before a space; the Chinese or Japanese
 # full stop, exclamation or question mark (U+3002, U+FF01, U+FF1F) with what closes after it; a newline.
 _SENTENCE_END = re.compile(
@@ -192,7 +192,8 @@ def _segments(block: str) -> Iterator[tuple[str, str, bool]]:
     lines: list[str] = []
     before = "\n\n"
     for line in block.split("\n"):
-        if _HEADING.fullmatch(line):
+        # A heading is one piece: a line too long to be one is text.
+        if len(line) <= _PIECE and _HEADING.fullmatch(line):
             if lines:
                 yield "\n".join(lines), before, False
                 lines, before = [], "\n"

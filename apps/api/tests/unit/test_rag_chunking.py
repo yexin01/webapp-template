@@ -10,6 +10,7 @@ from itertools import pairwise
 
 import pytest
 
+from app.kernel.text import one_line
 from app.modules.rag.domain import (
     CHUNK_CHARACTERS,
     MAX_CHUNKS,
@@ -135,6 +136,14 @@ def test_a_heading_that_leaves_no_room_stays_behind_rather_than_overfill_a_passa
     text = "\n\n".join(["Intro. " * 100, heading, ("word " * 319).strip()])
     chunks = checked(cut(text))
     assert rebuilt(chunks) == text
+
+
+def test_a_heading_longer_than_a_label_still_begins_its_section() -> None:
+    long = "## How refunds are handled when " + "the goods come back late and " * 4 + "the box is gone"
+    text = "\n\n".join(["## Shipping", sentences(40, "ship"), long, sentences(40, "refund")])
+    chunks = checked(cut(text))
+    assert rebuilt(chunks) == text
+    assert chunks[-1].label == one_line(long.removeprefix("## "), 100)  # cut, with an ellipsis
 
 
 def test_the_label_of_a_part_wins_over_a_heading_in_it() -> None:
