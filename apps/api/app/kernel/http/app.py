@@ -21,6 +21,7 @@ from app.kernel.http.problem import VALIDATION_FAILED, error_codes, install_erro
 from app.kernel.http.schemas import MAX_VALIDATION_ERRORS, ValidationProblem
 from app.kernel.infrastructure.config import AppEnv, CoreSettings
 from app.kernel.pagination import MAX_PAGE_SIZE
+from app.kernel.strict_input import MAX_INPUT_ITEMS
 
 API_PREFIX = "/api/v1"
 # The contract's version (info.version). A change that breaks a client of the previous document raises its leading
@@ -60,7 +61,9 @@ not know by the status.
 the next page, until it is null. `limit` is 1 to {MAX_PAGE_SIZE}.
 
 **Limits.** A 429 carries `Retry-After`, in seconds. Any operation may answer 413 for a body larger than the \
-configured limit ({_BODY_LIMIT:,} bytes by default) and 500 for an unexpected failure, both as problems.
+configured limit ({_BODY_LIMIT:,} bytes by default) and 500 for an unexpected failure, both as problems. A body \
+holds at most {MAX_INPUT_ITEMS:,} list items and object members in all, unless its operation says more: past that \
+the answer is one 422.
 
 **Versioning.** `info.version` raises its leading non-zero component when a change breaks a client of the previous \
 version. Operations, optional inputs, and response fields may be added within `/api/v1`."""
