@@ -1025,6 +1025,20 @@ describe("api client", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
+    // The lookup has already started when the abort is seen, so its failure still needs a handler: vitest fails
+    // this file on a rejection nothing handled, as a browser would report it to the error reporting.
+    it("leaves no unhandled rejection when the token lookup fails and the signal is aborted already", async () => {
+      const controller = new AbortController();
+      controller.abort();
+      const failing = () => Promise.reject(new Error("clerk-js failed"));
+      expectAbort(
+        await createApiClient(failing)
+          .me({ signal: controller.signal })
+          .catch((e: unknown) => e),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
     it("stops a read that waits for a fresh token after a 401", async () => {
       const unauthenticated = new Response(
         JSON.stringify({

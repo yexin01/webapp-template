@@ -65,7 +65,11 @@ export function withDeadline(signal: AbortSignal, ms: number): { signal: AbortSi
 
 /** Settles like `pending`, or rejects with the signal's reason once it aborts. */
 function untilAborted<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason as unknown);
+  if (signal.aborted) {
+    // The work has started and nobody will wait for it: its own failure must not be left unhandled.
+    pending.catch(() => undefined);
+    return Promise.reject(signal.reason as unknown);
+  }
   return new Promise<T>((resolve, reject) => {
     const abort = () => reject(signal.reason as unknown);
     signal.addEventListener("abort", abort, { once: true });
