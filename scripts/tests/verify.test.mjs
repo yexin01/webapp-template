@@ -318,6 +318,9 @@ const sink = () => {
   return { lines, fn: (line) => void lines.push(String(line)) };
 };
 
+/** What a test runner that passed prints, whichever it is: a test step passes only with such a line. */
+const PASSING = ["1 passed in 0.10s", "      Tests  1 passed (1)", "  1 passed (1.0s)", "ℹ tests 1", "ℹ pass 1", "ℹ fail 0"];
+
 /** A run function that answers per step id from a table of exit codes. */
 function recorder(codes = {}) {
   const calls = [];
@@ -327,7 +330,7 @@ function recorder(codes = {}) {
       calls.push({ command, args, cwd, env });
       const id = [...Object.keys(codes)].find((name) => args.join(" ").includes(codes[name].match ?? name));
       const code = id === undefined ? 0 : codes[id].code;
-      return { code, tail: id && codes[id].tail ? codes[id].tail : [] };
+      return { code, tail: id && codes[id].tail ? codes[id].tail : code === 0 ? PASSING : [] };
     },
   };
 }
@@ -567,6 +570,32 @@ test("a run page that cannot be written is reported, and the exit status stays t
   const failing = await runMain(t, ["--only", "api-types"], { env, appendFile: unwritable, codes: { mypy: { match: "mypy", code: 1 } } });
   assert.equal(failing.status, 1);
   assert.match(failing.out, /verify: FAIL - 1 failed \(api-types\)/);
+});
+
+test("a test step passes only when its runner says a test passed: exit 0 with no test, or only skips, is a FAIL", async (t) => {
+  const run = async (only, tail) => runMain(t, ["--only", only], { codes: { step: { match: "", code: 0, tail } } });
+  // node --test whose pattern matches no file, as Node 24 and 25 print it: exit 0.
+  const empty = await run("scripts-tests", ["ℹ tests 0", "ℹ suites 0", "ℹ pass 0", "ℹ fail 0"]);
+  assert.equal(empty.status, 1, empty.out);
+  assert.match(empty.out, /scripts-tests\s+web\s+FAIL\s+\S+\s+it exited 0 and no test passed \(0 tests, 0 pass, 0 fail\)/);
+  for (const [only, tail] of [
+    ["api-tests", ["=========== 9 skipped in 1.20s ==========="]],
+    ["web-tests", ["      Tests  19 skipped (19)"]],
+    ["e2e", ["  20 skipped"]],
+    ["scripts-tests", []],
+  ]) {
+    const nothing = await run(only, tail);
+    assert.equal(nothing.status, 1, `${only}: ${nothing.out}`);
+    assert.match(nothing.out, /it exited 0 and (no test passed|printed no result line)/, only);
+  }
+  for (const [only, tail] of [
+    ["api-tests", ["=========== 9 passed, 1 skipped in 1.20s ==========="]],
+    ["web-tests", ["      Tests  19 passed (19)"]],
+    ["e2e", ["  20 skipped", "  40 passed (52.3s)"]],
+    ["scripts-tests", ["# tests 3", "# pass 3", "# fail 0"]],
+  ]) {
+    assert.equal((await run(only, tail)).status, 0, only);
+  }
 });
 
 function gitScratch(t) {

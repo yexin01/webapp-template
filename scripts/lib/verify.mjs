@@ -18,7 +18,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { findScanner } from "../check-secret-scan.mjs";
-import { FAIL, NOT_RUN, PASS, SKIPPED, formatDuration, renderTable, runCommand, runSteps, summarizeOutput } from "./steps.mjs";
+import { FAIL, NOT_RUN, PASS, SKIPPED, formatDuration, ranNothing, renderTable, runCommand, runSteps, summarizeOutput } from "./steps.mjs";
 import { gitRepositoryProblem, untrackedFilesProblem } from "./tracked-copy.mjs";
 
 export const JOBS = ["api", "web", "secrets", "supabase"];
@@ -27,6 +27,9 @@ const DEFAULT_JOBS = ["api", "web", "secrets"];
 
 export class UsageError extends Error {}
 
+/** The kinds of summary that count tests: such a step passes only when its runner says that a test passed. */
+const TEST_RUNNERS = new Set(["pytest", "vitest", "playwright", "node-test"]);
+
 export const USAGE = `Usage: pnpm verify [options]
 
 Runs the checks of CI's api, web and secrets jobs, in CI's order, and ends with a PASS/FAIL table. The other
@@ -34,7 +37,8 @@ CI jobs are separate commands: the Supabase image (--job supabase, or pnpm test:
 configuration (pnpm test:vercel-build).
 
 Exit status: 0 when no step failed and at least one passed; 1 when a step failed; 2 when nothing ran (a usage
-error, a failed preflight check, or every selected step skipped: that is NOTHING RAN, never PASS).
+error, a failed preflight check, or every selected step skipped: that is NOTHING RAN, never PASS). A test step
+fails when its runner reports no passed test, even with exit status 0.
 Where GITHUB_STEP_SUMMARY names a file (GitHub Actions does), the table is also appended to it as Markdown.
 
   --job <name>   run one CI job: api, web, secrets, or supabase (repeatable; default: api, web, secrets)
@@ -623,6 +627,7 @@ export async function main(
       label: step.label,
       skip: step.skip,
       summarize: step.summary ? (tail) => summarizeOutput(step.summary, tail) : undefined,
+      check: TEST_RUNNERS.has(step.summary) ? (tail) => ranNothing(step.summary, tail) : undefined,
       run: () =>
         run({
           command: step.command,

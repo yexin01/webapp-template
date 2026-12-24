@@ -121,6 +121,24 @@ export function resultCounts(kind, lines) {
   return Object.fromEntries([...summary.matchAll(outcome)].map(([, count, word]) => [word, Number(count)]));
 }
 
+/** How many tests a runner's result line says passed, or null when the output has no result line. */
+export function passedCount(kind, output) {
+  const summary = summarizeOutput(kind, output);
+  if (summary === null) return null;
+  const found = (kind === "node-test" ? /(\d+) pass\b/ : /(\d+) passed\b/).exec(summary);
+  return found ? Number(found[1]) : 0;
+}
+
+/**
+ * Why a test runner that exited 0 proves nothing, or null. A runner can exit 0 without having run anything: node
+ * --test whose pattern matches no file, or a run whose every test is skipped.
+ */
+export function ranNothing(kind, output) {
+  const passed = passedCount(kind, output);
+  if (passed === null) return "it exited 0 and printed no result line";
+  return passed > 0 ? null : `it exited 0 and no test passed (${summarizeOutput(kind, output)})`;
+}
+
 /** A table of rows of strings, left aligned, columns as wide as their widest cell. */
 export function renderTable(header, rows) {
   const widths = header.map((cell, index) => Math.max(cell.length, ...rows.map((row) => String(row[index] ?? "").length)));
@@ -137,8 +155,9 @@ export const annotations = {
 
 /**
  * Runs steps in order. A step carries `skip` (a reason it does not run; it is reported SKIPPED) or runs `run()`.
- * Without `keepGoing`, the first failure ends the run and the rest are reported NOT RUN.
- * @param {Array<{id: string, label: string, skip?: string, run: () => Promise<{code: number | null, signal?: string | null, missing?: boolean, tail?: string[]}>, summarize?: (tail: string[]) => string | null}>} steps
+ * Without `keepGoing`, the first failure ends the run and the rest are reported NOT RUN. `check` sees the output of a
+ * command that exited 0 and returns why it still failed, or null.
+ * @param {Array<{id: string, label: string, skip?: string, run: () => Promise<{code: number | null, signal?: string | null, missing?: boolean, tail?: string[]}>, summarize?: (tail: string[]) => string | null, check?: (tail: string[]) => string | null}>} steps
  * @returns {Promise<Array<{id: string, label: string, status: string, ms: number, detail: string}>>}
  */
 export async function runSteps(steps, { keepGoing = false, now = Date.now, log = console.log, ci = false } = {}) {
@@ -158,8 +177,11 @@ export async function runSteps(steps, { keepGoing = false, now = Date.now, log =
     const start = now();
     const outcome = await step.run();
     const ms = now() - start;
-    const ok = outcome.code === 0;
-    const detail = ok
+    const unproven = outcome.code === 0 ? (step.check?.(outcome.tail ?? []) ?? null) : null;
+    const ok = outcome.code === 0 && !unproven;
+    const detail = unproven
+      ? unproven
+      : ok
       ? (step.summarize?.(outcome.tail ?? []) ?? "")
       : outcome.missing
         ? "command not found"
