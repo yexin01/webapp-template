@@ -10,6 +10,7 @@
 import { lookup } from "node:dns";
 import { createServer } from "node:http";
 import { BlockList, connect } from "node:net";
+import { networkInterfaces } from "node:os";
 
 const HTTPS_PORT = 443;
 /** How long a host may take to answer before the command is told that it does not. */
@@ -26,17 +27,26 @@ const LOCAL = new BlockList();
 for (const [address, prefix] of [["127.0.0.0", 8], ["0.0.0.0", 8], ["169.254.0.0", 16]]) LOCAL.addSubnet(address, prefix, "ipv4");
 for (const [address, prefix] of [["::1", 128], ["::", 128], ["fe80::", 10]]) LOCAL.addSubnet(address, prefix, "ipv6");
 
-/** Whether `address` (IPv4, or IPv6, one that holds an IPv4 address included) is of this machine or its link. */
-export function isLocalAddress(address) {
-  return LOCAL.check(address, address.includes(":") ? "ipv6" : "ipv4");
+const family = (address) => (address.includes(":") ? "ipv6" : "ipv4");
+
+/**
+ * Whether `address` (IPv4, or IPv6, one that holds an IPv4 address included) is of this machine or its link: one of
+ * those above, or one that an interface of this machine has now (`interfaces` stands in for os.networkInterfaces in a
+ * test), by which a service that listens on every address is reached too.
+ */
+export function isLocalAddress(address, interfaces = networkInterfaces) {
+  if (LOCAL.check(address, family(address))) return true;
+  const own = new BlockList();
+  for (const entry of Object.values(interfaces()).flat()) own.addAddress(entry.address, family(entry.address));
+  return own.check(address, family(address));
 }
 
-/** `lookup`, for a connection to an allowed host: a name with an address of this machine is an error. `resolve` stands in for dns.lookup in a test. */
-export const lookupElsewhere = (resolve = lookup) => (host, options, done) =>
+/** `lookup`, for a connection to an allowed host: a name with an address of this machine is an error. `resolve` stands in for dns.lookup in a test, `interfaces` as for isLocalAddress. */
+export const lookupElsewhere = (resolve = lookup, interfaces = networkInterfaces) => (host, options, done) =>
   resolve(host, options, (error, found, family) => {
     if (error) return done(error);
     const addresses = Array.isArray(found) ? found.map((entry) => entry.address) : [found];
-    if (addresses.some(isLocalAddress)) return done(new Error(`${host} leads to this machine`));
+    if (addresses.some((address) => isLocalAddress(address, interfaces))) return done(new Error(`${host} leads to this machine`));
     done(null, found, family);
   });
 
