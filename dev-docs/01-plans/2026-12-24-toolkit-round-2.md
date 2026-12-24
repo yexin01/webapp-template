@@ -1,0 +1,203 @@
+# Toolkit Features, Round 2: Plan
+
+- **Date:** 2026-12-24
+- **Spec:** [the design](../00-brainstorming/2026-12-24-toolkit-round-2-design.md) (binding), [ADR-0010](../adr/0010-toolkit-round-2.md), the specification §10.10 to §10.13
+- **How it is built:** one branch and worktree per lane, in parallel, merged into `r2` by the orchestrator after a review by an agent that did not write the code. A lane never merges into `r2`. `main` is not moved.
+
+| Lane | Task | Starts |
+|---|---|---|
+| `scholar` | 1 | at once |
+| `rerank` | 2 | at once |
+| `nlp` | 3 | at once |
+| `app-search` | 4 | at once |
+| later packs | added below when their wave is designed | after the review round is merged, or when a place is free |
+
+## Global Constraints
+
+### Rules of the repository (AGENTS.md; they bind every task)
+
+1. Never push, publish, release, deploy, or change remote state. Local commits on your lane's branch only.
+2. Never expose, commit, print, log or send secrets, credentials or personal data. Requests to outside services (a documentation page, a search) carry nothing about the owner or the project.
+3. Never resolve an open decision on the owner's behalf. The choices of this program are adopted by delegation in ADR-0010; if you must choose something it does not cover, take the most conservative option and list it in your report under "Decisions".
+4. Never fabricate a result. Evidence is `mocked` or `local` here; write `NOT RUN` for a check that exists and was not run. **No task calls a provider.** What you take from a provider's documentation, say so, with the date read (the design's R10).
+5. Never weaken, skip or delete a test, and never bypass a hook (`--no-verify`).
+6. Preserve unrelated work. Ask before anything destructive.
+7. Never edit ESLint, Prettier or Ruff configuration.
+8. Documentation and the §21 matrix change in the same lane as the code.
+
+Also: read web pages with the gstack `/browse` skill (find them with WebSearch); never use the `mcp__claude-in-chrome__*` tools. Never start another agent. Refer to people as they/them.
+
+### Where you work
+
+- Your worktree is `<worktrees>/r2-<lane>`, branch `r2-<lane>`, made from `r2`. Dependencies are installed. Your shell does not keep its directory: start every command with `cd <worktrees>/r2-<lane> &&`, and read and edit files by absolute path under your worktree.
+- Touch nothing outside it, except your scratch folder (`<worktrees>/_r2/scratch/<lane>/`) and your report file. Never read-modify `<repo>` (the owner's checkout, in a synced folder), `<worktrees>/r2` (the orchestrator's), another lane's worktree, or any `adv*` worktree (another program's).
+- PostgreSQL 17 with pgvector runs for everyone at `127.0.0.1:54329`; each test session creates and drops a database of its own. Never run `pnpm db:up`, `db:down`, `db:reset`, `db:migrate`, `db:seed` or `docker compose`, and never stop, restart or reconfigure a container. To run the app, create a database of your own (`docker exec webapp-template-postgres-1 psql -U postgres -c 'create database lane_<lane>'`) and drop it when done.
+- **This machine is shared with another program of about twenty agents and is short of memory.** Two limiters, each with two places for the whole machine:
+  - `<worktrees>/_r2/bin/medium <command>` for one memory-hungry command: `tsc` or `pnpm --filter web typecheck`, `mypy`, a whole-project `eslint`;
+  - `<worktrees>/_r2/bin/heavy <command>` for a whole suite: `pnpm verify:quick`, `pnpm test:api`, `pnpm test:web`, `next build`, `pnpm test:compose`, `pnpm test:new-module`.
+
+  Use `run_in_background` for both: the wait for a place can exceed your tool's time limit (waits of ten minutes and more are normal). Give pytest at most 2 workers (`PYTEST_XDIST_AUTO_NUM_WORKERS=2`). Stop only processes you started.
+- While iterating, run only the tests of what you change: `cd apps/api && uv run pytest --require-db -q tests/unit/test_x.py`, `pnpm --filter web exec vitest run src/features/x`. A script of your own that checks something should end within about a minute. No test may depend on the machine's load: no sleeping to wait, no real network.
+- The base (`main` at `61400d59`) has two API tests that fail on Linux in CI; the other program is fixing them. A failure you did not cause is not yours to chase: name it in your report.
+
+### Git
+
+- Commit in small steps with a conventional subject (`feat(scholar): …`), the body saying why; end each message with `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
+- Before each commit: `git add -A`, then `sh scripts/git-hooks/pre-commit` (the secret scan), then `git commit` in a call of its own, without any `-n` flag in the same call (a hook refuses it).
+- Files named `… 2.ext` are copies made by a sync tool: never commit one. Commit no `.env`, no key, no token, and no file that `.gitignore` names.
+- Last step of a task: `git merge r2` into your branch, resolve (both sides' lines of a list are kept), regenerate the generated files (`pnpm contracts`), and run your checks again.
+
+### Rules for the API
+
+- A module has files only from `module, settings, api, routes, tools, adapters(.py or /), probe, service, ports, domain` and an `__init__.py` with a docstring. `domain.py`, `service.py` and `module.py` (with `build_<name>()`) are required. A layer that outgrows one file becomes a package of the same name (`service/`), its public names exported by its `__init__.py`.
+- Imports are allowlisted (`tests/architecture/test_layer_imports.py`): domain = standard library and kernel core; ports, service and probe add pydantic; routes add anyio, fastapi, starlette, `app.kernel.http` and `app.kernel.request_context`; tools = pydantic, `app.kernel.model_tools`, `app.kernel.http.schemas`; adapters = any package, but of their module only ports and domain; settings = `app.kernel.infrastructure.config` and `.reservations`. Another module is reached only through its `api.py`, without cycles.
+- Permissions are defined in `domain.py` (`<resource>:<verb>`), event types are `<module>.<event>`. `<name>_problems` and `<name>_reservations` are called in `app/settings.py`; every `*_max_concurrent_*` setting has a `Reservation`.
+- A route has `requires(PERMISSION)`, `responses=errors(...)` with exactly the statuses it can answer, and a handler `<verb>_<noun>` (get, list, create, delete, start, open, sync, run, receive, complete) with a one-line docstring. Writes are counted with `kernel.limit_writes(auth)` or listed in `NOT_COUNTED` (`test_write_limit.py`) with the reason. Lists return `can`. Creates take `Idempotency-Key`. Personal routes and `/orgs/{org_id}` routes come in pairs where the resource belongs to a tenant.
+- A route that calls a provider is `async def`, awaits `OwnThreads.run(...)` and uses no request-scoped transaction (R2).
+- Every declared (operation, status) pair must be answered by a test: a full run fails otherwise.
+- Providers: raw `httpx`, no SDK. One client per adapter, closed by the module's `closers`, and named in the allowlist of `tests/architecture/test_http_clients.py` with its fixed host. Redirects are not followed. Timeouts share one deadline. A provider's key is sent in a header, never in a URL; where a provider takes it only in the URL, a test proves that no log line, error or trace holds that URL. Read at most a bounded number of bytes.
+- Retries: at most two, within the deadline, only when the request was surely not accepted (a connection that failed before the request was sent, `429`, `503`) or repeating it is free. Never after a read timeout of a call that is paid for.
+- Database: a migration file belongs to its pack alone; schema `app`; forced RLS; policies call `(SELECT app.ctx_*())`; foreign keys are indexed; no `timestamp` and no `json` columns; new outbox event types are named in a policy of the migration, and worker-only ones in `WORKER_EVENT_TYPES` (`app/doctor.py`). Migration versions of this round start at `20261225000100`, one hundred apart, given in your dispatch if your pack has a table.
+- Errors are the kernel's `DomainError` family; a new code also needs `API_PRESENTERS` in `apps/web/src/lib/api/errors.ts`. Never a provider's message in ours, or in a log line.
+- Text from outside (a title, a search result, an abstract, a file's name, what a model wrote) goes through `app/kernel/text.py` before it is stored, shown or given to a model: `one_line(text, limit)` for titles, extracts and names, `visible(text)` for longer text. No module has a table of invisible characters of its own.
+- An address from outside goes through `web_address(text, base=None)` of `app/kernel/web_address.py` before it is stored, compared, shown or requested, and a host alone through `canonical_host`: one ASCII form, or `None`. No module parses or cleans addresses by rules of its own.
+- Work on text from outside grows no faster than the text. A pattern begins a match only where a run begins or gives nothing back (possessive quantifiers, atomic groups); nothing joins or slices the whole again for each piece. A test runs each such function on its largest input made of one character repeated, of a mark that never ends, and of combining marks, and asserts its CPU time (`time.thread_time`).
+- A tool for the assistant only reads, is declared `untrusted` when it returns text somebody else wrote, and never repeats an argument in its result or its errors ("nothing found", never "nothing found for …"). A test of the tool proves it.
+- No key, query, prompt, address, text or content in a log line or an error. A test reads the log of the failure paths and proves it.
+- Style: comments say why, in full sentences, as the code around them does. Line length 120.
+
+### Rules for the web app
+
+- Read `apps/web/AGENTS.md` first. A feature is `apps/web/src/features/<name>/` with an `index.ts`; its page is `src/app/<route>/page.tsx`, a static Server Component with its `metadata`, that renders one client panel. No route handler, no server action, no request-time API. A page needs sign-in by existing.
+- Use what is there: `useApi`, `useResource`, `usePagedList`, `useListPanel`, `useAction`, `TenantScope`, `PanelBoundary`, `TextField`, the views of `state-views`. Client methods go above `// new:module:client` in `src/lib/api/client.ts`.
+- Loading, empty, error, disabled and success states are all designed, reachable by keyboard and announced (`role="status"`, `role="alert"`), and pass axe in a test (`src/a11y-states.test.tsx` lists every panel). Text a user, a provider or a model wrote is rendered as text (R5): no HTML, no remote image, links only `http(s)` with `rel="noopener noreferrer nofollow"`.
+- Styles only one pack uses go in a CSS module inside its feature. The design system is `globals.css`: its variables, its classes (`.button`, `.card`, …). Both colour schemes must pass the contrast test.
+- The page's line in the Tools menu: `src/ui/tools-menu.tsx`, with the pack's marker.
+- The Content Security Policy is pinned token by token (`csp.ts`, `csp.test.ts`): a pack of this round adds no origin.
+
+### Rules for packs
+
+- Everything of a feature belongs to its pack: files it owns (`owns` in `scripts/lib/packs.mjs`), or lines of shared files inside its markers. Removing it must leave correct, formatted code with nothing of it left.
+- **`pnpm --silent pack:show websearch --summary` lists every place a provider pack touches**, file by file with the lines; `pnpm --silent pack:show websearch <path>` shows the lines. Go through that list for your pack, place by place. For a pack with a kernel contract and a `Contribution` field of its own, `pack:show outgoing-webhooks --summary`; for one that needs another pack, `pack:show rag --summary`.
+- The places, for orientation: API (`app/bootstrap.py`, `app/settings.py`, `app/doctor.py`, `app/kernel/diagnostics.py`); API tests (`tests/conftest.py`, `tests/api_surface.py`, and the tests that list modules, modes, keys, permissions or routes); contracts (`packages/contracts/config-cases.json`, then `pnpm contracts`); web (`src/lib/api/client.ts` and its tests, `src/lib/packs.testing.ts`, `src/ui/tools-menu.tsx`, `src/a11y-states.test.tsx`, `playwright.config.ts`); configuration (`.env.example`: the mode table, a section with tag lines `pack=<name>`); scripts (`scripts/check-bundle-secrets.mjs`, `scripts/test-vercel-build.mjs`, `scripts/check_vercel_build.py`, `scripts/new-module.mjs`, `scripts/lib/verify-sandbox.mjs`, `perf/server.py`, `proofs/dec-001/proof.py`); CI (`no-<name>` in the matrix of the `compose` job); documents (`README.md`: the first screen's feature list, the catalogue row, the module list; `docs/architecture.md`, `docs/integrations.md`, `docs/setup.md`, `docs/operations.md`, `docs/data-inventory.md`, `docs/deployment.md`, `docs/limitations.md`, `docs/features/<pack>.md`, `docs/features/README.md`, `llms.txt`, `AGENTS.md` and `scripts/templates/adopter/AGENTS.md` where a command of yours needs the owner's authorization); the specification's §15.3 rows for your limits and §21 rows for your requirement IDs.
+- In `scripts/lib/packs.mjs` add one plain new entry to `PACKS`, after the last pack and before the template's own, and change nothing else there: another program is restructuring that file.
+- The in-app agent is called *assistant* in code and documents. "AI agent" and "agent tool" belong to the `mcp` pack, and the footprint check says so.
+- A pack that cannot work without another names it: `requires: ["llm"]` in its entry, and the Needs cell of its catalogue row. `pnpm --silent pack:show <pack> --summary` prints what an outside agent will read about your pack: read it before you report.
+- `pnpm check:packs` is clean, and `<worktrees>/_r2/bin/heavy pnpm test:compose --selection no-<pack>` passes, before you report.
+
+### The feature page, `docs/features/<pack>.md`
+
+Written for a coding agent that has never seen this repository, with these headings: **What it does**; **Use it** (settings, HTTP with a request and its answer, from another module, in the UI); **Take it elsewhere** (the files, what they expect from the kernel, what to put in its place in another codebase); **How it works**; **Edge cases handled** (each with its test); **Extend it** (another provider, another operation, another limit); **Limits and cost**; **What it does not do**; **Evidence**. Every name in it exists; every command in it was run. `docs/features/websearch.md` is the model, and `apps/api/tests/unit/test_feature_guides.py` (if present under that or a like name: `git grep -ln "Take it elsewhere" apps/api/tests scripts/tests`) holds the copy lists to the code.
+
+### How to work
+
+1. Read first what your task names, whole. Then write down, in your scratch folder, the list of what you will build and the test that proves each item, before any code.
+2. Test first: each requirement and each edge case has a test that fails before its code exists and passes after.
+3. Review your own diff as an adversary before you report: what does a hostile input do, what does a failing provider do, what is left behind when the pack is removed, what would a coding agent who copies this get wrong.
+
+### Report
+
+Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, each requirement and edge case with the test that proves it, the facts taken from each provider's documentation with the page and the date, the commands you ran with their last lines, decisions, deviations from the design, what is `NOT RUN`, and concerns. Then answer with only: status (`DONE`, `DONE_WITH_CONCERNS`, `BLOCKED`, `NEEDS_CONTEXT`), the commits, one line on tests, concerns, and the report's path.
+
+## Tasks
+
+### Task 1: `scholar`
+
+**Goal:** the pack of design §4: find scholarly works, look one up by its DOI, and write citations, from a page, from another module, and from the assistant.
+
+**Read first:** design §3 and §4; ADR-0010 G4; the `websearch` module whole (`apps/api/app/modules/websearch/`, its tests, `apps/web/src/features/websearch/`, `docs/features/websearch.md`): it is the closest pack, a search provider behind a port with a mock, limits, a page and a tool, and yours has its shape; `app/kernel/text.py`, `app/kernel/web_address.py`, `app/kernel/http/own_threads.py`, `app/kernel/model_tools.py`; WEB-01 to WEB-06 and SCH-01 to SCH-06 in the specification.
+
+**Build** the module `app/modules/scholar/`, the page `/scholar`, the tool, the pack and its documents as the design says. What it leaves open:
+
+- **A DOI** has one form: lower case, without `doi:` or a resolver's address, percent-decoded once, without trailing punctuation that a sentence adds (`.`, `,`, `;`, `)`); it matches `10.` then 4 to 9 digits, `/`, and a suffix without spaces or control characters; at most 300 characters. Anything else is refused with a message a person understands.
+- **The providers' facts** (R10): read each provider's current API reference and write in the adapter's docstring the pages and the date. As a start, to be checked against those pages: OpenAlex `GET /works` with `search`, `filter`, `sort`, `per-page`, `select`, and `/works/doi:<doi>`; Crossref `GET /works` with `query`, `filter`, `rows`, `sort`, `select`, and `/works/<doi>`; Semantic Scholar `GET /graph/v1/paper/search` with `query`, `fields`, `year`, `limit`, and `/graph/v1/paper/DOI:<doi>`. Which need a key in `sandbox` and `live`, which take one optionally, and how it is sent, is what their documentation says on the day you read it. The query stands in the address of all three: prove that no log line, error or trace holds it.
+- A filter or an order a provider lacks is applied to what it returned, and the guide says which.
+- Titles, names, venues and abstracts become plain text: markup (JATS, HTML) and entities removed in one pass, then `one_line` or `visible`, then the bound. OpenAlex's inverted index of an abstract is rebuilt in linear time and refused when its positions are not a sane sequence.
+- `type` maps each provider's own kinds to the seven of the design; what fits none is `other`.
+- **Citations** (`domain`): the functions of design §4 and ADR-0010 G4 item 3. BibTeX: `@article`, `@book`, `@incollection`, `@misc` for the rest; `author` as `Family, Given and …` where both are known, else the name in braces; every character BibTeX gives a meaning to is escaped; keys are ASCII and unique within one answer. RIS: `TY` to `ER`, one tag a line. CSL-JSON: the schema's own names (`container-title`, `issued.date-parts`, `author[].family`). APA 7: up to 20 authors, then the first 19, an ellipsis and the last; `(n.d.)` without a year. Test each against an example written by hand from the format's own description, named in the test.
+- The mock's works are about the query, deterministic, with DOIs under Crossref's test prefix `10.5555/`: one retracted, one without an abstract, one that can be read for free; a query that contains `nothing` finds nothing, and `10.5555/missing` is no work.
+- The tool `search_papers` takes `query`, `count` (1 to 10, default 5) and `year_from`; its results name title, authors (three, then how many more), year, venue, the DOI's address and at most 600 characters of abstract, and it names its sources as the `web_search` tool does.
+- The probe looks up one fixed DOI only when the operator runs the check, counts it, and says what it costs.
+- The page keeps the query in the form and moves the focus to the results' heading; an error keeps the last results; "Download all" builds the file in the browser from the citations route's answer.
+
+**Edge cases, each with a test:** design §4's list.
+
+**Requirement IDs:** SCH-01 to SCH-06 (§10.10).
+
+**Done when:** the module's tests, `ruff`, `mypy` (through `medium`), `lint-imports`, the web feature's tests, lint and types, `pnpm check:packs`, `pnpm contracts:check`, and `heavy pnpm test:compose --selection no-scholar` pass.
+
+### Task 2: `rerank`
+
+**Goal:** the pack of design §5: a reranker behind a port, a route and a page to try it, and the knowledge base's search in its order.
+
+**Read first:** design §3 and §5; ADR-0010 G3 and G5; the `websearch` module whole (the shape of a provider pack); `app/modules/llm/settings.py` (the rule of `LLM_BASE_URL`, which `RERANK_BASE_URL` follows) and `adapters/http.py`; `app/modules/rag/service/knowledge.py`, `domain/ranking.py`, `module.py`, and how `scrape` reaches `rag` (`git grep -n "pack:scrape" apps/api/app/modules/rag apps/api/app/bootstrap.py`): that is the pattern of your lines there; RAG-05 and RRK-01 to RRK-05.
+
+**Build** the module `app/modules/rerank/`, the page `/rerank`, the lines in `rag`, the pack and its documents. What the design leaves open:
+
+- **The providers' facts** (R10), from each one's current reference: the address, the fields of the request and of the answer, the model to use by default (the provider's current general, multilingual one), what it does with a document longer than the model reads, how a used-up plan answers. For `compatible`, read the documentation of at least two of Text Embeddings Inference, Infinity and vLLM, and build what they share; name in the guide which were read and which path and fields each expects.
+- **The order in, the order out.** Before a call: documents cut, empty ones set aside, equal ones sent once. After it: every index of the request appears exactly once in the full order (empty ones last, in their own order; equal ones side by side), and `top_n` cuts that. A property test over generated lists holds this.
+- An answer that names an index out of range or twice, lacks one, or has a score that is not a finite number, is the provider's failure (RRK-04).
+- A call the provider refused still counts against the day. A used-up plan is a budget error, not an outage.
+- The mock scores by the share of the query's words a document holds, lower case, ties in the order given.
+- **In `rag`** (marked `pack:rerank`; R9): `KnowledgeService` takes the service as an optional argument on a marked line; a search hands it the query and the texts of the first 40 fused candidates, outside any transaction, and builds its passages from the new order; a `DomainError` or any failure of the call leaves the fused order and writes one log line with a reason code and neither the query nor a text. `SearchResults` gains `reranked` on a marked line. The search's own tests pass unchanged without the pack and with it turned off.
+- The probe ranks two fixed short documents only when the operator runs the check, counts it, and says what it costs.
+
+**Edge cases, each with a test:** design §5's list.
+
+**Requirement IDs:** RRK-01 to RRK-05 (§10.11).
+
+**Done when:** as Task 1, with `heavy pnpm test:compose --selection no-rerank`, and the knowledge base's tests pass in an app without `rerank` (`--selection no-rerank`) and in one without `rag` (`--selection no-rag`).
+
+### Task 3: `nlp`
+
+**Goal:** the pack of design §6: five operations on a text, typed, bounded, on the `llm` pack's model.
+
+**Read first:** design §3 and §6; ADR-0010 G6; `app/modules/llm/api.py` and the services behind it (`generate`, `generate_object`, `Caller`, the limits and errors), `tests/llm_fakes.py`, `docs/features/llm.md`, "Calling a language model" in `docs/architecture.md`; how the knowledge base hands passages to a model as data (`app/modules/rag/domain/answering.py`) and how the assistant wraps what a tool returned (a random boundary per run): use what the kernel or the `llm` pack offers for that, and build none of your own if one exists; `pnpm --silent pack:show rag --summary` (a pack that needs `llm` and has no mode of its own); `apps/web/src/features/llm` (`UsagePanel`); TXT-01 to TXT-06.
+
+**Build** the module `app/modules/nlp/`, the page `/text-tools`, the pack (`requires: ["llm"]`) and its documents. What the design leaves open:
+
+- **Prompts are pure functions** of the domain, each tested for what it holds: the instructions, the block of data, the bound.
+- **Summarize:** parts of at most 12,000 characters along paragraphs (a longer paragraph along sentences, then characters); the parts one after the other; then the parts' summaries summarized, in one more round if they are still too long. `length` is a number of words told to the model (about 60, 150, 400) and a cap on the output tokens. A text shorter than 400 characters is its own summary, returned without a call and marked `unchanged`.
+- **Classify:** names of 1 to 60 characters, unique without regard to case, each cleaned with `one_line`; descriptions of at most 200. The schema's enumeration is the offered names. No confidence is asked for: a model's own number means little, and the guide says so.
+- **Extract:** field names match `^[a-z][a-z0-9_]{0,39}$` and are unique; a `choice` has 2 to 50 values; a `date` is `YYYY-MM-DD`. The schema is built from the fields. A value of the wrong type fails validation: one more round with the errors, then an error.
+- **Translate:** parts of at most 6,000 characters along paragraphs, joined as they were. The languages are a table of the domain (about forty: the most spoken and the European Union's official ones), each a BCP 47 tag and an English name; `GET /api/v1/nlp/languages` lists them for the page. A source equal to the target is returned unchanged, without a call.
+- **Redact** (`domain`, no model): in this order where matches overlap: payment card numbers (13 to 19 digits, single spaces or dashes between groups, Luhn), IBANs (two letters, two digits, up to 30 letters and digits, spaces allowed, ISO 7064 mod 97), email addresses, phone numbers (a `+` and 8 to 15 digits with separators; without a `+` only groups of digits with separators, 9 digits or more), IP addresses (IPv4 with parts up to 255 and not part of a longer dotted number; IPv6 as `ipaddress` accepts). Each match becomes `[email]`, `[phone]`, `[card]`, `[iban]`, `[ip]`. It does not find names or street addresses, and the guide and the page say so.
+- **Limits, in this order:** permission, the bounds of the input, a place (`NLP_MAX_CONCURRENT_RUNS`, a `Reservation` of 0), the user's minute (`nlp:calls:<user>`), then each model call under the `llm` service's own limits and budgets. One deadline, `NLP_RUN_SECONDS`, over a request.
+- An answer either is whole or is an error: when a part fails (a budget, a refusal, the deadline), nothing of the other parts is returned.
+- With the mock model the answers are the mock's. The page shows the model's name with every answer, and says when it is the mock.
+
+**Edge cases, each with a test:** design §6's list.
+
+**Requirement IDs:** TXT-01 to TXT-06 (§10.12).
+
+**Done when:** as Task 1, with `heavy pnpm test:compose --selection no-nlp` and `--selection no-llm` (the pack goes with what it needs).
+
+### Task 4: `app-search`
+
+**Goal:** the pack of design §7: one box that finds the app's own rows, each module saying how its own are found.
+
+**Read first:** design §3 and §7; ADR-0010 G3 and G7; how two packs own a kernel contract and a field of `Contribution` (`app/kernel/public_events.py` and `app/kernel/model_tools.py`, `app/kernel/wiring.py`, `pnpm --silent pack:show outgoing-webhooks --summary`); the `projects` module whole, `docs/architecture.md` "Request lifecycle", "Data access" and "Adding a feature"; `scripts/templates/module/`, `scripts/new-module.mjs` and `pnpm test:new-module` (how the assistant's `tools.py.tmpl` became part of every generated module); `apps/web/AGENTS.md`, `apps/web/src/ui/site-header.tsx` and `tools-menu.tsx`; the WAI-ARIA Authoring Practices for a modal dialog and for a combobox with a list popup; FIND-01 to FIND-06.
+
+**Build**
+
+1. **The contract** `app/kernel/search_sources.py` (the pack's file): `SearchHit`, `SearchSource`, the check at startup (a kind is a lower-case word, declared once; a label is plain text), and the one function every source uses to match titles: it takes the normalized query and a column, escapes `%`, `_` and the backslash, and gives the predicate (every word, `ILIKE`), the order (titles that begin with the query first, then the newest) and their parameters. No module escapes or orders by rules of its own. `Contribution.search_sources` on marked lines.
+2. **The module** `app/modules/app_search/`: the query's normalization (NFC, inner whitespace to one space, no control characters, then its length); the service asks each source the caller may read, each in a read of its own under the caller's context with a statement timeout of two seconds, so that a source which fails or is slow fails alone; groups in the order the modules were composed. Routes for a person and for an organization, permission `search:run`, held by every signed-in context. `APP_SEARCH_SEARCHES_PER_USER_PER_MINUTE` (120).
+3. **The sources,** each through its module's own service and repository, with the tenant predicates its list uses: `projects` by name (core's module, lines marked `pack:app-search`); and inside both packs' markers: `files` by name, the documents of `rag` by title, the conversations of `assistant` by title. A hit's `path` is the page that shows the row; where that page can open one row by its address, the hit names it. Each source has a test that a row of another owner, and of another organization of the same user, is not found.
+4. **The generator:** `scripts/templates/module/` gains the source of a generated module and its test, marked, and `pnpm test:new-module` passes with it.
+5. **The tool** `search_app` (`tools.py`, inside `pack:assistant`): `query` and `limit`; kinds, titles and paths; untrusted.
+6. **Web:** the feature `src/features/app-search`: the button in the header (a marked line of `site-header.tsx`) and its dialog; the page `/search`. The dialog: opens on the button and on `Ctrl+K` or `⌘K` (never while another dialog is open), holds the focus, gives it back to the button when it closes; the field is a combobox whose list is grouped by kind; arrows move through the hits across groups, Home and End jump, Enter opens the hit's path, Escape closes; "3 results" or "nothing found" is announced once per answer. It asks 200 ms after the last key, cancels the request it replaces, and never shows an answer to an older question. Nothing typed is kept after it closes.
+7. Everything the pack touches, and `docs/features/app-search.md` with: how a module of yours becomes searchable (the few lines), how to search a second column, and how to add a trigram index when a table grows (the migration, and the query plan before and after, measured).
+
+**Edge cases, each with a test:** design §7's list.
+
+**Requirement IDs:** FIND-01 to FIND-06 (§10.13).
+
+**Done when:** as Task 1, with `heavy pnpm test:compose --selection no-app-search`, and the footprint check clean for an app without `files`, without `rag` and without `assistant` each (`node scripts/check-packs.mjs` is part of each composition); `heavy pnpm test:new-module`.
+
+## Rulings made while the plan ran
+
+What the orchestrating session decided without asking the owner while the plan ran, in order, each with what it costs if it is wrong. The decisions about behaviour are also in [ADR-0010](../adr/0010-toolkit-round-2.md); the rest is how the work was run.
+
+1. The first four packs are the ones that add a module and change no earlier pack's meaning, started at once beside the adversarial review round; the packs that change `files`, `rag`, `scrape`, identity or billing wait for that round's merge. Why: they would be built on code about to be corrected. Cost if wrong: those packs come later.
+2. Lanes share the review round's two limiters instead of having their own. Why: the machine was at load 41 with its swap full when this round began. Cost if wrong: lanes wait longer for a place.
+3. `main` is not moved by this round. Why: the review round's integrator leaves that to the owner, and `r2` will hold its commits too. Cost if wrong: the owner fast-forwards one branch more.

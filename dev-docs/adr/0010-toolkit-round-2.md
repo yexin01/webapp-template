@@ -1,0 +1,98 @@
+# ADR-0010 — Toolkit Features, Round 2: What Other Products Have, as Packs
+
+- **Status:** The request is the owner's (2026-12-24). Which features, and how each is built, was handed over, so the choices below are **adopted by delegation** and `OPEN` until the owner confirms them (AGENTS.md rule 3; DEC-018 in the specification's register). [Open for the owner](#open-for-the-owner) lists what to confirm and the questions the work raised.
+- **Date:** 2026-12-24
+- **Decided by:** The owner asked for the round and named its subjects. Agents chose the packs and their details under the owner's delegation: for each, the most conservative option that still gives a feature that works on the first run.
+- **Relates to:**
+  - specification DEC-018 (§3), §10.10 to §10.13 (the requirements SCH, RRK, TXT and FIND), the threats T-28, T-32 and T-33 (§13.2), §15.3, REPO-14 and §21;
+  - the design, [`00-brainstorming/2026-12-24-toolkit-round-2-design.md`](../00-brainstorming/2026-12-24-toolkit-round-2-design.md), and its plan, [`01-plans/2026-12-24-toolkit-round-2.md`](../01-plans/2026-12-24-toolkit-round-2.md);
+  - [ADR-0009](0009-toolkit-features.md), whose rules these packs follow, and [ADR-0007](0007-composable-integrations.md), whose packs they are.
+- **Amends:** nothing. ADR-0009's F1 to F14 hold; where a pack of this round adds lines to a pack of the first, [G3](#g3--a-pack-that-makes-another-better) says how.
+
+## Context
+
+On 2026-12-24 the owner wrote (quoted as written):
+
+> "search online what other kind of premade features are useful for any general webapp softwares, mcp, etc. and build them for our repository as the best repository for templates and modular functions we want to integrate alltogether in 1 reference to coding ai agents. like security, auth, personal accounts, emails with resend, nlp, embeddings, scraping, websearch, ai agent, database retrieval and search, ranking, references search, document ingestions, pdf and other formats, etc. do all that we might be interested at all."
+
+Shown the list of what was found and a proposal of three waves, the owner answered:
+
+> "run autonoumsly till you finished. For the development you will be the orchestrator and use multiple subagents to parallel the work as much as possible, to make it more fast and modular. Then you review the work and send the fixes to the subagents if needed to fix. You can commit when the work is verified, reviewed and tested, make sure no duplicates, not to leak sensible information, api keys, or files that should be in the gitignore."
+
+So the owner asked for the round and for local commits, and did not pick among the proposed packs: the proposal stands as adopted by delegation, not as decided. Nothing was pushed.
+
+Rules for reading this record:
+
+- **Labels.** G1 onward name the choices; the items under each are numbered, so that each can be confirmed or reversed alone, as in "G5, item 2". The labels are not requirement IDs.
+- **Evidence.** All evidence is `mocked` or `local`. No provider was called, and nothing was pushed or deployed. What was taken from a provider's documentation and never observed is listed in [`docs/limitations.md`](../../docs/limitations.md). A confirmation records a decision, not a verification.
+- **What did not change.** The behavior of every earlier pack, the tenancy and authorization rules, and the owner's decisions of §3.
+
+## G1 — The packs, their names and their order
+
+1. What the owner listed was held against the repository, and against what six starters and two enterprise checklists name (the design, section 1, with the sources and the day they were read). A gap became a pack when the owner named its subject, or when most of those sources have it.
+2. Three waves (the design, section 2). The first is what the owner's own list lacks: `scholar` ("references search"), `rerank` ("ranking"), `nlp`, `app-search` ("database retrieval and search"), then text from scanned files and more formats ("document ingestions, pdf and other formats") and a whole site into the knowledge base. The second is what other products have for their customers and operators; the third what their public side has.
+3. A pack's name is a word nothing else in the repository uses, because the footprint check finds a pack by its identifiers (REPO-14). `references`, `search` and `text` are in every second file, so the packs are `scholar`, `app-search` and `nlp`, and the words people say are their aliases. Cost of reversal: a rename across a pack's files and markers.
+4. A wave is designed when it starts. A pack listed in the design without a section is a plan, not a promise: if its design shows that it does not fit (it needs a decision of the owner's, or a service the template cannot mock), it is recorded here as not built, with the reason.
+
+## G2 — What is left out
+
+Five things that other products have are not built, because the owner decided each before, and a round asked for in general terms does not reverse a decision made in particular:
+
+1. deleting an account and exporting its data: each adopter's (DEC-004, ADR-0002);
+2. tools of an MCP client that change something: deferred by the owner on 2026-12-12 and kept so on 2026-12-16 (DEC-016);
+3. tools of the assistant that change something: question 3 of DEC-017, unanswered;
+4. a plan for an organization, and so billing by seat: subscriptions belong to individuals (ADR-0002);
+5. email for notifications: DEC-015 blocks every product email.
+
+Each is a question in [Open for the owner](#open-for-the-owner).
+
+## G3 — A pack that makes another better
+
+1. A pack of this round may add lines to a pack of the first, inside its own markers, when it makes that pack better: a reranker for the knowledge base's search, a search source for files. The other pack works as before without it, and neither requires the other.
+2. Such lines add and never choose: a parameter with a default on a marked line, a block that reorders a list, an entry in a contribution. Removing the pack deletes them and leaves correct code (ADR-0007).
+3. A pack that changes what an earlier pack does (text from a scanned file where there was none) starts only after the adversarial review round of 2026-12-24 is merged, so that it is not built on code about to be corrected.
+
+## G4 — `scholar`
+
+1. Three indexes behind one port: OpenAlex (the default: the widest, free, no account needed to try), Crossref (the registry of DOIs itself) and Semantic Scholar. A setting picks one. Alternative: one provider only. Cost of reversal: delete two adapters.
+2. `SCHOLAR_CONTACT_EMAIL`, optional, is the operator's address that OpenAlex and Crossref ask a client to name. It is sent to the provider only, never logged, and listed in the data inventory. Without it the pack works, at the provider's slower service.
+3. Citations are written by the pack: BibTeX, RIS, CSL-JSON, and APA 7 as the one style a person reads. No citation processor is added: the thousands of other styles are its work, from the CSL-JSON. Alternative: a dependency on a citation processor.
+4. No full text is fetched: the pack gives the address of a free copy when the index names one, and reading it is the `scrape` or `files` pack's work, under their rules.
+5. A lookup counts as a search against the same limits.
+
+## G5 — `rerank`
+
+1. Cohere (the default), Voyage and Jina behind one port, and `compatible` for a server of one's own that takes the same request. Alternative considered: a chat model as the reranker; not built, since it is slower and costs more than a cross-encoder for a worse order, and the port takes one if an adopter wants it.
+2. Documents are cut to 4,000 characters and counted to at most 100 before a call, so that one call's cost has a ceiling whatever a caller sends.
+3. The knowledge base uses the reranker when the pack is there and on, for the first 40 candidates of a search: each search then costs one call. When the reranker is off, over a limit or down, the search answers in its fused order: a worse order is better than no answer. `RERANK_KNOWLEDGE=false` turns only this off. Alternative: fail the search; cost of reversal: one condition.
+4. A call that timed out while its answer was read is not sent again: it may have been billed.
+
+## G6 — `nlp`
+
+1. Five operations: summarize, classify, extract, translate, redact. Detecting a language, sentiment and entities are `classify` and `extract` with a recipe in the guide, not operations of their own.
+2. Redaction uses patterns with their checksums and no model, so that it can run before a text leaves for a provider (`redact: true` on the other four). It finds what has a form (addresses, numbers); it does not find names, and says so.
+3. `extract` takes a list of fields, not a JSON Schema: the pack builds the schema, so its size and depth are bounded, and no validator is added. Code passes a Pydantic model (`extract_as`).
+4. No mode and no budget of its own: the `llm` pack's model, limits and usage, under features of its own. One more limit, the calls per user per minute, since one request may be several model calls.
+
+## G7 — `app-search`
+
+1. A module says how its rows are found (`SearchSource`), and the pack asks each source when a person searches. Alternative: an index table kept in step by events; not built, since it can lag and drift, needs a backfill, and repeats row-level security in a second place. Cost of reversal: the sources stay, and an index becomes one more source.
+2. Matching is by the words of the title, any script, no stemming, with `ILIKE` and escaped wildcards: right for thousands of rows per owner. The guide says how to add a trigram index. Alternative: full-text search with a language configuration, which splits no Chinese or Thai and needs a language per row.
+3. A source that fails, or takes longer than two seconds, fails alone, and the answer says which.
+4. The search box is in the header of every signed-in page, because that is where people look for it.
+
+## G8 — How the round is run
+
+1. Lanes in parallel, one worktree and branch each (`r2-<lane>`), merged into `r2` by the orchestrator after a review by an agent that did not write the code. The implementers and reviewers run on the session's model.
+2. The machine is shared with the adversarial review round, so both use the same two limiters for commands that are heavy on the processor or the memory.
+3. `r2` is committed locally. `main` is not moved by this round: the review round's result (`adv`) comes first and is the owner's to accept.
+
+## Open for the owner
+
+1. Are the packs of the three waves the right ones, and is the first wave first (G1)?
+2. Of the five things left out (G2), which do you want? Each reverses or completes a decision of yours.
+3. `scholar`: OpenAlex as the default; do you want a contact address sent (G4, item 2)?
+4. `rerank`: Cohere as the default, and the knowledge base reranking whenever the pack is on, at one call per search (G5, item 3)?
+5. The budgets (§15.3): 500 scholarly searches and 2,000 reranker calls per user per day; 5,000 and 20,000 for everyone.
+6. Each pack adds a selection to CI's `compose` job, which ADR-0007 keeps whole on every pull request. With this round's packs it grows from 15 selections toward 30. Keep every selection on every pull request, or run a part of them per pull request and all of them nightly?
+7. Which providers do you give sandbox keys for first (DEC-006)?
