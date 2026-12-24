@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { Writable } from "node:stream";
 import test from "node:test";
 
 import { FactoryError } from "../lib/cli.mjs";
-import { superviseGroup } from "../lib/proc.mjs";
+import { runPassedThrough, superviseGroup } from "../lib/proc.mjs";
 import { groupExists, heartbeat, processes, until } from "./helpers/proc.mjs";
 import { tempDir } from "./helpers/tmp.mjs";
 
@@ -196,4 +197,21 @@ scenario("a process that left the group and keeps the output open cannot hold th
   } finally {
     if (existsSync(pidFile)) procs.watchGroup(Number(readFileSync(pidFile, "utf8")));
   }
+});
+
+scenario("what a command writes is passed on byte for byte, on both streams", async (_procs, dir) => {
+  const written = { stdout: [], stderr: [] };
+  const sink = (name) =>
+    new Writable({
+      write(chunk, _encoding, done) {
+        written[name].push(chunk);
+        done();
+      },
+    });
+  // neither is text: a byte that no UTF-8 text holds, and half of a character
+  const program = "process.stdout.write(Buffer.from([255, 0, 254, 10, 0xc3])); process.stderr.write(Buffer.from([0x80, 10]))";
+  const status = await runPassedThrough([process.execPath, "-e", program], { io: { stdout: sink("stdout"), stderr: sink("stderr") }, cwd: dir, env: process.env });
+  assert.equal(status, 0);
+  assert.deepEqual([...Buffer.concat(written.stdout)], [255, 0, 254, 10, 0xc3]);
+  assert.deepEqual([...Buffer.concat(written.stderr)], [0x80, 10]);
 });

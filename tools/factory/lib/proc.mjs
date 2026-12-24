@@ -159,14 +159,14 @@ export async function superviseGroup({ child, graceMs = KILL_GRACE_MS, timeoutMs
 
 /**
  * Runs `argv` (a program and its arguments; no shell) in `cwd` with `env`, its stdout and stderr passed through to
- * `io`'s streams and nothing given on its stdin, supervised (see `superviseGroup`, to which `onSpawn` is passed).
+ * `io`'s streams byte for byte, and nothing given on its stdin, supervised (see `superviseGroup`, to which `onSpawn` is passed).
  * Resolves to the exit status the way a shell reports it: the command's, or 128 plus the number of the signal that
  * ended it, or of the one that was passed on. A program that cannot be started is a FactoryError.
  */
 export async function runPassedThrough(argv, { io, cwd, env, onSpawn }) {
   const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-  child.stdout.setEncoding("utf8").on("data", (chunk) => io.stdout.write(chunk));
-  child.stderr.setEncoding("utf8").on("data", (chunk) => io.stderr.write(chunk));
+  child.stdout.on("data", (chunk) => io.stdout.write(chunk));
+  child.stderr.on("data", (chunk) => io.stderr.write(chunk));
   try {
     const { exitCode, signal, forwarded } = await superviseGroup({ child, onSpawn });
     const ended = forwarded ?? signal;
