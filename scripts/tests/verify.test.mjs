@@ -49,12 +49,28 @@ test("every step names a script, file and job that exist", () => {
     assert.ok(["api", "web", "secrets", "supabase"].includes(step.job), step.id);
     assert.ok(existsSync(path.join(repo, step.cwd)), `${step.id}: cwd ${step.cwd}`);
     if (step.command === "pnpm") {
-      const [first, workspace, script] = step.args;
+      const [first, workspace] = step.args;
+      const script = step.args.slice(2).find((arg) => !arg.startsWith("-"));
       if (first === "--filter") assert.ok(workspace === "web" && webScripts[script], `${step.id}: apps/${workspace} has no script ${script}`);
       else if (first !== "audit") assert.ok(rootScripts[first], `${step.id}: package.json has no script ${first}`);
     }
     if (step.command === "node" || step.command === "sh") assert.ok(existsSync(path.join(repo, step.args[0])), `${step.id}: ${step.args[0]}`);
   }
+});
+
+// `pnpm --filter <name> run <script>` exits 0 when no package has that name ("No projects matched the filters"), so a
+// web step would PASS without running anything once apps/web's package is renamed. --fail-if-no-match makes it exit 1.
+test("no step or check script filters to a package without failing when nothing matches", () => {
+  const filtered = catalog({ root: repo }).filter((step) => step.command === "pnpm" && step.args.includes("--filter"));
+  assert.ok(filtered.length >= 4, "a control: the web steps filter to the web package");
+  for (const step of filtered) assert.ok(step.args.includes("--fail-if-no-match"), step.id);
+  // The root scripts that check something or build what is checked; `dev:web` and `format` change or serve, and check nothing.
+  const scripts = JSON.parse(readFileSync(path.join(repo, "package.json"), "utf8")).scripts;
+  for (const name of ["build", "lint", "typecheck", "test:web", "test:coverage:web", "test:e2e", "contracts"]) {
+    for (const call of scripts[name].match(/pnpm --filter \S+(?: --\S+)*/g) ?? []) assert.match(call, /--fail-if-no-match/, name);
+    assert.match(scripts[name], /pnpm --filter web /, `${name} still filters to the web package`);
+  }
+  assert.match(readFileSync(path.join(repo, "scripts/build-check.mjs"), "utf8"), /\["--filter", "web", "--fail-if-no-match", "build"\]/);
 });
 
 // The factory is the template's own: a copy without tools/factory (init-template removed it) has no tests of it to run.
@@ -327,7 +343,7 @@ async function runMain(t, argv, { probe = healthy(), codes = {}, env = {}, appen
 }
 
 test("a passing run exits 0 and ends with the table and PASS", async (t) => {
-  const { status, out, calls } = await runMain(t, ["--quick"], { codes: { vitest: { match: "--filter web test", code: 0, tail: ["      Tests  514 passed | 1 skipped (515)"] } } });
+  const { status, out, calls } = await runMain(t, ["--quick"], { codes: { vitest: { match: "--filter web --fail-if-no-match test", code: 0, tail: ["      Tests  514 passed | 1 skipped (515)"] } } });
   assert.equal(status, 0);
   assert.equal(calls.length, QUICK.length);
   assert.match(out, /verify: summary for commit abc123def456 \(working tree clean\), Node 24\.1\.0, 2026-10-30/);
@@ -346,7 +362,7 @@ test("the first failing step ends the run: exit 1, the rest NOT RUN, and the com
 });
 
 test("--keep-going runs every step and lists each failure", async (t) => {
-  const { status, out, calls } = await runMain(t, ["--quick", "--keep-going"], { codes: { mypy: { match: "mypy", code: 1 }, eslint: { match: "--filter web lint", code: 2 } } });
+  const { status, out, calls } = await runMain(t, ["--quick", "--keep-going"], { codes: { mypy: { match: "mypy", code: 1 }, eslint: { match: "--filter web --fail-if-no-match lint", code: 2 } } });
   assert.equal(status, 1);
   assert.equal(calls.length, QUICK.length);
   assert.match(out, /verify: FAIL - 2 failed \(api-types, web-lint\)/);
@@ -457,7 +473,7 @@ test("--list, --help and a usage error run nothing", async (t) => {
 });
 
 test("on GitHub Actions the steps are grouped and a failure is annotated", async (t) => {
-  const { out } = await runMain(t, ["--only", "api-types", "--only", "web-lint"], { env: { GITHUB_ACTIONS: "true" }, codes: { eslint: { match: "--filter web lint", code: 1 } } });
+  const { out } = await runMain(t, ["--only", "api-types", "--only", "web-lint"], { env: { GITHUB_ACTIONS: "true" }, codes: { eslint: { match: "--filter web --fail-if-no-match lint", code: 1 } } });
   assert.match(out, /::group::API: mypy \(strict\)\n::endgroup::\n::group::Web: eslint\n::endgroup::\n::error title=Web  eslint::failed: exit 1/);
 });
 
@@ -467,7 +483,7 @@ function runPage(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return path.join(dir, "step-summary.md");
 }
-const web = { vitest: { match: "--filter web test", code: 0, tail: ["      Tests  514 passed | 1 skipped (515)"] } };
+const web = { vitest: { match: "--filter web --fail-if-no-match test", code: 0, tail: ["      Tests  514 passed | 1 skipped (515)"] } };
 
 test("on GitHub Actions the table and the verdict are also appended to the run page, as Markdown, after what is there", async (t) => {
   const file = runPage(t);

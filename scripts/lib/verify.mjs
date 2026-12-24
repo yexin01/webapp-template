@@ -145,10 +145,10 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
       env: API_TEST_ENV,
     }),
     { id: "api-audit", job: "api", label: "API: dependency audit (locked versions)", command: "sh", args: ["scripts/pip-audit-locked.sh"], cwd: ".", needs: ["uv"], network: true },
-    pnpm("web-format", "Web: prettier --check", ["--filter", "web", "format:check"], { quick: true }),
-    pnpm("web-lint", "Web: eslint", ["--filter", "web", "lint"], { quick: true }),
-    pnpm("web-types", "Web: tsc", ["--filter", "web", "typecheck"], { quick: true }),
-    pnpm("web-tests", "Web: vitest", ["--filter", "web", "test"], { quick: true, summary: "vitest" }),
+    pnpm("web-format", "Web: prettier --check", ["--filter", "web", "--fail-if-no-match", "format:check"], { quick: true }),
+    pnpm("web-lint", "Web: eslint", ["--filter", "web", "--fail-if-no-match", "lint"], { quick: true }),
+    pnpm("web-types", "Web: tsc", ["--filter", "web", "--fail-if-no-match", "typecheck"], { quick: true }),
+    pnpm("web-tests", "Web: vitest", ["--filter", "web", "--fail-if-no-match", "test"], { quick: true, summary: "vitest" }),
     // pack:template:start
     // Each integration pack's code and text only where the manifest (scripts/lib/packs.mjs) says. The template's own
     // tooling: an app made from the template has neither this step nor the script.
