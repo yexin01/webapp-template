@@ -409,7 +409,11 @@ def _within(deadline: float, look_up: Callable[[], list[str]]) -> list[str]:
         finally:
             _LOOKUPS.release()
 
-    threading.Thread(target=run, name="public-http-lookup", daemon=True).start()
+    try:
+        threading.Thread(target=run, name="public-http-lookup", daemon=True).start()
+    except BaseException:  # ``run`` never ran, so its place is given back here
+        _LOOKUPS.release()
+        raise
     try:
         return answer.result(timeout=_left(deadline))
     except TimeoutError:

@@ -15,10 +15,12 @@ import threading
 import time
 import tracemalloc
 import zlib
+from types import SimpleNamespace
 
 import pytest
 
 from app.kernel.errors import DependencyUnavailableError, InvalidRequestError
+from app.kernel.infrastructure import public_http
 from app.kernel.infrastructure.public_http import (
     MAX_REDIRECTS,
     MAX_URL_LENGTH,
@@ -528,6 +530,26 @@ def test_a_lookup_that_hangs_is_cut_by_the_deadline() -> None:
         get(PublicHttp(USER_AGENT, resolve=slow), "http://site.test/", deadline=0.2)
 
     assert time.monotonic() - started < 2
+
+
+def test_a_lookup_whose_thread_cannot_start_gives_its_place_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A place that is not given back is gone until the process ends: every later lookup would wait for it."""
+
+    class NoThread:
+        def __init__(self, **_options: object) -> None:
+            pass
+
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(public_http, "_LOOKUPS", threading.BoundedSemaphore(1))
+    http = PublicHttp(USER_AGENT, resolve=Names({"site.test": ["93.184.216.34"]}))
+    with monkeypatch.context() as crowded:
+        crowded.setattr(public_http, "threading", SimpleNamespace(Thread=NoThread))
+        with pytest.raises(RuntimeError, match="new thread"):
+            http.verify_public("http://site.test/", deadline_seconds=1)
+
+    assert http.verify_public("http://site.test/", deadline_seconds=1) == "http://site.test/"
 
 
 def test_the_address_can_be_checked_without_requesting_it() -> None:
