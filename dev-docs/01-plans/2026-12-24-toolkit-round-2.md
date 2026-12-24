@@ -33,10 +33,11 @@ Also: read web pages with the gstack `/browse` skill (find them with WebSearch);
 - Touch nothing outside it, except your scratch folder (`<worktrees>/_r2/scratch/<lane>/`) and your report file. Never read-modify `<repo>` (the owner's checkout, in a synced folder), `<worktrees>/r2` (the orchestrator's), another lane's worktree, or any `adv*` worktree (another program's).
 - PostgreSQL 17 with pgvector runs for everyone at `127.0.0.1:54329`; each test session creates and drops a database of its own. Never run `pnpm db:up`, `db:down`, `db:reset`, `db:migrate`, `db:seed` or `docker compose`, and never stop, restart or reconfigure a container. To run the app, create a database of your own (`docker exec webapp-template-postgres-1 psql -U postgres -c 'create database lane_<lane>'`) and drop it when done.
 - **This machine is shared with another program of about twenty agents and is short of memory.** Two limiters, each with two places for the whole machine:
-  - `<worktrees>/_r2/bin/medium <command>` for one memory-hungry command: `tsc` or `pnpm --filter web typecheck`, `mypy`, a whole-project `eslint`;
-  - `<worktrees>/_r2/bin/heavy <command>` for a whole suite: `pnpm verify:quick`, `pnpm test:api`, `pnpm test:web`, `next build`, `pnpm test:compose`, `pnpm test:new-module`.
+  - `<worktrees>/_r2/bin/medium <command>` for one memory-hungry command: `tsc` or `pnpm --filter web typecheck`, `mypy`, a whole-project `eslint`, the tests that hold the whole together, and the removal check below;
+  - `<worktrees>/_r2/bin/heavy <command>` for a whole suite: `pnpm verify`, `pnpm test:api`, `pnpm test:web`, `next build`, `pnpm test:compose`, `pnpm test:new-module`. **No lane runs a whole suite** (ruling 4): the orchestrator runs them on the merged branch.
 
-  Use `run_in_background` for both: the wait for a place can exceed your tool's time limit (waits of ten minutes and more are normal). Give pytest at most 2 workers (`PYTEST_XDIST_AUTO_NUM_WORKERS=2`). Stop only processes you started.
+  Use `run_in_background` for both: the wait for a place can exceed your tool's time limit (waits of ten minutes and more are normal). A lane's pytest runs are serial and name their files. Stop only processes you started.
+- **The removal check** of a lane: `medium node <worktrees>/_r2/bin/compose-quick.mjs <worktree> no-<pack>` makes the app without the pack exactly as `pnpm test:compose --selection no-<pack>` does (its own setup steps), and runs the gates that find what a removed pack leaves behind: lint, format, types, import boundaries, links, the footprint, and the tests that hold the whole together, with the generator's gates on request. It does not run the whole suites, and says so in its last line. The lanes' rules in full: `<worktrees>/_r2/briefs/COMMON.md`.
 - While iterating, run only the tests of what you change: `cd apps/api && uv run pytest --require-db -q tests/unit/test_x.py`, `pnpm --filter web exec vitest run src/features/x`. A script of your own that checks something should end within about a minute. No test may depend on the machine's load: no sleeping to wait, no real network.
 - The base (`main` at `61400d59`) has two API tests that fail on Linux in CI; the other program is fixing them. A failure you did not cause is not yours to chase: name it in your report.
 
@@ -83,7 +84,7 @@ Also: read web pages with the gstack `/browse` skill (find them with WebSearch);
 - In `scripts/lib/packs.mjs` add one plain new entry to `PACKS`, after the last pack and before the template's own, and change nothing else there: another program is restructuring that file.
 - The in-app agent is called *assistant* in code and documents. "AI agent" and "agent tool" belong to the `mcp` pack, and the footprint check says so.
 - A pack that cannot work without another names it: `requires: ["llm"]` in its entry, and the Needs cell of its catalogue row. `pnpm --silent pack:show <pack> --summary` prints what an outside agent will read about your pack: read it before you report.
-- `pnpm check:packs` is clean, and `<worktrees>/_r2/bin/heavy pnpm test:compose --selection no-<pack>` passes, before you report.
+- `pnpm check:packs` is clean, and the removal check of `no-<pack>` passes, before you report. The orchestrator runs `pnpm test:compose --selection no-<pack>` on the merged branch.
 
 ### The feature page, `docs/features/<pack>.md`
 
@@ -124,7 +125,7 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 
 **Requirement IDs:** SCH-01 to SCH-06 (§10.10).
 
-**Done when:** the module's tests, `ruff`, `mypy` (through `medium`), `lint-imports`, the web feature's tests, lint and types, `pnpm check:packs`, `pnpm contracts:check`, and `heavy pnpm test:compose --selection no-scholar` pass.
+**Done when:** the module's tests, the tests that hold the whole together, `ruff`, `mypy` (through `medium`), `lint-imports`, the web feature's tests, lint and types, `pnpm check:packs`, `pnpm contracts:check`, and the removal checks of `no-scholar` and `no-assistant` pass. After the merge, the orchestrator runs `pnpm test:compose --selection no-scholar`.
 
 ### Task 2: `rerank`
 
@@ -146,7 +147,7 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 
 **Requirement IDs:** RRK-01 to RRK-05 (§10.11).
 
-**Done when:** as Task 1, with `heavy pnpm test:compose --selection no-rerank`, and the knowledge base's tests pass in an app without `rerank` (`--selection no-rerank`) and in one without `rag` (`--selection no-rag`).
+**Done when:** as Task 1, with the removal checks of `no-rerank` (the knowledge base's tests among those run there) and of `no-rag` (the pack's own tests among them). After the merge, the orchestrator runs `pnpm test:compose` for both selections.
 
 ### Task 3: `nlp`
 
@@ -170,7 +171,7 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 
 **Requirement IDs:** TXT-01 to TXT-06 (§10.12).
 
-**Done when:** as Task 1, with `heavy pnpm test:compose --selection no-nlp` and `--selection no-llm` (the pack goes with what it needs).
+**Done when:** as Task 1, with the removal checks of `no-nlp` and `no-llm` (the pack goes with what it needs). After the merge, the orchestrator runs `pnpm test:compose` for both selections.
 
 ### Task 4: `app-search`
 
@@ -192,7 +193,7 @@ Write the full report to `<worktrees>/_r2/reports/<lane>.md`: what you built, ea
 
 **Requirement IDs:** FIND-01 to FIND-06 (§10.13).
 
-**Done when:** as Task 1, with `heavy pnpm test:compose --selection no-app-search`, and the footprint check clean for an app without `files`, without `rag` and without `assistant` each (`node scripts/check-packs.mjs` is part of each composition); `heavy pnpm test:new-module`.
+**Done when:** as Task 1, with the removal checks of `no-app-search` (with the generator's gates, and those gates on the complete app too), `no-files`, `no-rag` and `no-assistant`. After the merge, the orchestrator runs `pnpm test:compose` for those selections and `pnpm test:new-module`.
 
 ## Rulings made while the plan ran
 
@@ -201,3 +202,5 @@ What the orchestrating session decided without asking the owner while the plan r
 1. The first four packs are the ones that add a module and change no earlier pack's meaning, started at once beside the adversarial review round; the packs that change `files`, `rag`, `scrape`, identity or billing wait for that round's merge. Why: they would be built on code about to be corrected. Cost if wrong: those packs come later.
 2. Lanes share the review round's two limiters instead of having their own. Why: the machine was at load 41 with its swap full when this round began. Cost if wrong: lanes wait longer for a place.
 3. `main` is not moved by this round. Why: the review round's integrator leaves that to the owner, and `r2` will hold its commits too. Cost if wrong: the owner fast-forwards one branch more.
+4. No lane runs a whole suite or a full selection run; each runs its own tests, the tests that hold the whole together, and a removal check (`_r2/bin/compose-quick.mjs`: the selection run's own setup, then only the gates that find what a removed pack leaves behind). The orchestrator runs `pnpm verify`, `pnpm test:compose` for the new and the touched selections, and `pnpm test:new-module` on the merged branch. Why: at a load of 60 to 90 with the swap full, one selection run takes hours and there are two places for all of them. Cost if wrong: a defect that only a whole suite shows is found after the merge, and its lane fixes it then.
+5. A scratch folder of the browser tool (`.gstack/`) is ignored for every worktree through the repository's local `info/exclude`, not through `.gitignore`. Why: the owner's checkout holds an uncommitted line for it in `.gitignore`, and a committed twin would block the owner's next merge. Cost if wrong: one line for the owner to commit.
