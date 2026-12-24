@@ -152,7 +152,9 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
     pnpm("web-format", "Web: prettier --check", ["--filter", "web", "--fail-if-no-match", "format:check"], { quick: true }),
     pnpm("web-lint", "Web: eslint", ["--filter", "web", "--fail-if-no-match", "lint"], { quick: true }),
     pnpm("web-types", "Web: tsc", ["--filter", "web", "--fail-if-no-match", "typecheck"], { quick: true }),
-    pnpm("web-tests", "Web: vitest", ["--filter", "web", "--fail-if-no-match", "test"], { quick: true, summary: "vitest" }),
+    // A focused test (`it.only`, `test.only`) left in a file runs alone and passes, so the gate refuses it here and
+    // below, as CI does: both runners would allow it where CI is not set.
+    pnpm("web-tests", "Web: vitest", ["--filter", "web", "--fail-if-no-match", "test", "--allowOnly=false"], { quick: true, summary: "vitest" }),
     // pack:template:start
     // Each integration pack's code and text only where the manifest (scripts/lib/packs.mjs) says. The template's own
     // tooling: an app made from the template has neither this step nor the script.
@@ -175,7 +177,7 @@ export function catalog({ root, migrations = migrationFiles(root) }) {
     node("web-audit", "web", "Web: dependency audit (production; malware (CWE-506) anywhere)", ["scripts/npm-audit-bulk.mjs"], { network: true }),
     node("licenses-self-test", "web", "Licenses: scanner self-test", ["scripts/check-licenses.mjs", "--self-test"]),
     pnpm("licenses", "Licenses: allowlist", ["security:licenses"], { needs: ["pnpm", "uv"] }),
-    pnpm("e2e", "End-to-end (account-free)", ["test:e2e"], {
+    pnpm("e2e", "End-to-end (account-free)", ["test:e2e", "--forbid-only"], {
       needs: ["pnpm", "uv", "chromium"],
       summary: "playwright",
       // Whatever the shell exports, this is the account-free tier; `pnpm verify:sandbox` runs the other.

@@ -181,8 +181,9 @@ export async function planParts({ root, env, hasDotenv, options, probe }) {
   const e2e = {
     id: "e2e",
     name: "Sandbox end-to-end",
-    command: "E2E_SANDBOX=1 pnpm test:e2e",
-    args: ["test:e2e"],
+    command: "E2E_SANDBOX=1 pnpm test:e2e --forbid-only",
+    // A focused test would leave the rest out of a run that still says PASS.
+    args: ["test:e2e", "--forbid-only"],
     mode: `sandbox (${instance.join("; ")})`,
   };
   const target = endpointOf(env.DATABASE_URL ?? "");

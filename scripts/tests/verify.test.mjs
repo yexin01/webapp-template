@@ -103,6 +103,14 @@ test("the API steps are the ones CI runs from apps/api, with the migrations list
   assert.ok(steps.filter((step) => step.job === "api" && step.command === "uv").every((step) => step.cwd === "apps/api"));
 });
 
+test("a focused test left in a file fails the gate, on a developer's machine as on CI", () => {
+  const steps = catalog({ root: repo });
+  // Both runners refuse `.only` by default only where CI is set; the gate does not wait for it.
+  for (const step of steps.filter((candidate) => candidate.summary === "vitest")) assert.ok(step.args.includes("--allowOnly=false"), step.id);
+  for (const step of steps.filter((candidate) => candidate.summary === "playwright")) assert.ok(step.args.includes("--forbid-only"), step.id);
+  assert.ok(steps.some((step) => step.summary === "vitest") && steps.some((step) => step.summary === "playwright"));
+});
+
 test("the end-to-end step is always the account-free tier, and the API tests run no sandbox suite", () => {
   const steps = catalog({ root: repo });
   assert.equal(steps.find((step) => step.id === "e2e").env.E2E_SANDBOX, "");
