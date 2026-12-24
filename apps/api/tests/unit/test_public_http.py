@@ -6,6 +6,7 @@ that one address; ``test_the_default_check_refuses_the_loopback_server`` proves 
 
 from __future__ import annotations
 
+import errno
 import gzip
 import ipaddress
 import random
@@ -483,12 +484,37 @@ def test_a_name_that_does_not_exist_is_the_callers_mistake() -> None:
         get(client(Names({})), "http://nowhere.test/")
 
 
-def test_a_resolver_that_cannot_answer_is_a_failure_to_try_again() -> None:
+@pytest.mark.parametrize(
+    "failure",
+    [
+        socket.gaierror(socket.EAI_AGAIN, "try again"),
+        socket.gaierror(socket.EAI_FAIL, "the resolver failed"),
+        socket.gaierror(socket.EAI_MEMORY, "out of memory"),
+        OSError(errno.EMFILE, "Too many open files"),  # what ``getaddrinfo`` raises for EAI_SYSTEM
+    ],
+    ids=["again", "failed", "memory", "system"],
+)
+def test_a_resolver_that_cannot_answer_is_a_failure_to_try_again(failure: OSError) -> None:
+    """SCR-01: a failure on our side of the lookup is not the caller's mistake, and says nothing about the address."""
+
     def unwell(host: str, port: int) -> list[str]:
-        raise socket.gaierror(socket.EAI_AGAIN, "try again")
+        raise failure
 
     with pytest.raises(DependencyUnavailableError, match="looked up"):
         get(PublicHttp(USER_AGENT, resolve=unwell), "http://site.test/")
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [socket.gaierror(socket.EAI_NONAME, "no such name"), UnicodeError("label empty or too long")],
+    ids=["no such name", "a name that cannot be encoded"],
+)
+def test_a_name_that_leads_nowhere_is_the_callers_mistake(failure: Exception) -> None:
+    def refused(host: str, port: int) -> list[str]:
+        raise failure
+
+    with pytest.raises(InvalidRequestError, match="public"):
+        get(PublicHttp(USER_AGENT, resolve=refused), "http://site.test/")
 
 
 def test_a_lookup_that_hangs_is_cut_by_the_deadline() -> None:

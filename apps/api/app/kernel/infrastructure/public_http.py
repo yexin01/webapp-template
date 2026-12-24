@@ -43,6 +43,9 @@ _UNREACHABLE = "The site could not be reached."
 _UNREADABLE = "The site's answer cannot be read."
 _TOO_LONG = f"The address is too long (at most {MAX_URL_LENGTH:,} characters)."
 _BAD_CERTIFICATE = "The site's certificate does not prove that it is that site."
+_NOT_LOOKED_UP = "The host name could not be looked up just now."
+# The resolver's failures that are its own, or this machine's, and say nothing about the name it was asked for.
+_LOOKUP_FAILURES = frozenset({socket.EAI_AGAIN, socket.EAI_FAIL, socket.EAI_MEMORY})
 
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 # The headers ``PublicHttp`` writes on every request, which a caller of ``send`` may not add to.
@@ -305,11 +308,13 @@ class PublicHttp:
             try:
                 found = _within(deadline, lambda: self._resolve(host, port))
             except socket.gaierror as error:
-                if error.errno == socket.EAI_AGAIN:
-                    raise DependencyUnavailableError("The host name could not be looked up just now.") from None
+                if error.errno in _LOOKUP_FAILURES:
+                    raise DependencyUnavailableError(_NOT_LOOKED_UP) from None
                 raise InvalidRequestError(NOT_PUBLIC) from None
-            except (OSError, UnicodeError):
+            except UnicodeError:  # a name that cannot be encoded for the lookup
                 raise InvalidRequestError(NOT_PUBLIC) from None
+            except OSError:  # what ``getaddrinfo`` raises for EAI_SYSTEM: too many open files, for one
+                raise DependencyUnavailableError(_NOT_LOOKED_UP) from None
         if not found or not all(self._check(address) for address in found):
             raise InvalidRequestError(NOT_PUBLIC)
         return found
