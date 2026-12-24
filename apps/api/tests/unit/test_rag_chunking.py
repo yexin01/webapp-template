@@ -113,6 +113,30 @@ def test_a_heading_names_the_passages_under_it_and_is_never_left_at_the_end_of_o
     assert [c.label for c in starts_refunds] == ["Refunds"]
 
 
+def test_headings_that_stand_together_go_on_together() -> None:
+    text = "\n\n".join([sentences(40), "## Part Two", "### Refunds", sentences(40, "refund")])
+    chunks = checked(cut(text))
+    assert rebuilt(chunks) == text
+    for chunk in chunks:
+        assert not chunk.text.rstrip().splitlines()[-1].startswith("#")
+    section = next(chunk for chunk in chunks if "## Part Two" in chunk.text[chunk.overlap :])
+    assert section.text[section.overlap :].lstrip().startswith("## Part Two\n\n### Refunds\n\nSentence 0 ")
+
+
+def test_a_text_of_headings_only_is_not_cut_into_one_passage_each() -> None:
+    text = "\n".join(f"## Entry {n} of the contents" for n in range(400))
+    chunks = checked(cut(text))
+    assert rebuilt(chunks) == text
+    assert len(chunks) < 20
+
+
+def test_a_heading_that_leaves_no_room_stays_behind_rather_than_overfill_a_passage() -> None:
+    heading = "#" + " " * 199 + "t" * 100  # as long a line as a heading of 100 characters can be
+    text = "\n\n".join(["Intro. " * 100, heading, ("word " * 319).strip()])
+    chunks = checked(cut(text))
+    assert rebuilt(chunks) == text
+
+
 def test_the_label_of_a_part_wins_over_a_heading_in_it() -> None:
     assert cut("## Terms\n\nBe kind.", "Page 9") == [Chunk("Page 9", "## Terms\n\nBe kind.", 0, starts_run=True)]
 

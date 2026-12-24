@@ -121,7 +121,8 @@ def split_into_passages(parts: Iterable[tuple[str, str]]) -> list[Chunk]:
             filling.length(unit) > CHUNK_CHARACTERS or (unit.is_heading and filling.length() > CHUNK_CHARACTERS // 2)
         ):
             # A heading goes with what follows it, never at the end of a passage.
-            carried = [filling.take_last()] if filling.units[-1].is_heading and len(filling.units) > 1 else []
+            room = CHUNK_CHARACTERS - len(unit.joiner) - len(unit.text)
+            carried = [filling.take_last() for _ in range(_headings_to_carry(filling.units, room))][::-1]
             chunks.append(filling.chunk())
             rest = sum(len(u.joiner) + len(u.text) for u in [*carried, unit])
             filling = _Filling(_tail(chunks[-1].text, min(OVERLAP_CHARACTERS, CHUNK_CHARACTERS - rest)), follows=True)
@@ -133,6 +134,22 @@ def split_into_passages(parts: Iterable[tuple[str, str]]) -> list[Chunk]:
     if filling.units:
         chunks.append(filling.chunk())
     return chunks[: MAX_CHUNKS + 1]
+
+
+def _headings_to_carry(units: list[_Unit], room: int) -> int:
+    """How many headings at the end of ``units`` go on to the next passage, which has ``room`` left for them: all that
+    stand there together, as far as they fit. A passage of nothing but headings gives only its last one away, so that
+    a list of headings does not become one passage each."""
+    standing = next((count for count, unit in enumerate(reversed(units)) if not unit.is_heading), len(units))
+    if standing == len(units):
+        standing = min(1, len(units) - 1)
+    carried = 0
+    while carried < standing:
+        room -= len(units[-1 - carried].joiner) + len(units[-1 - carried].text)
+        if room < 0:
+            break
+        carried += 1
+    return carried
 
 
 def embedded_text(title: str, label: str, text: str) -> str:
