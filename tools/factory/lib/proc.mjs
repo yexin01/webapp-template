@@ -158,15 +158,25 @@ export async function superviseGroup({ child, graceMs = KILL_GRACE_MS, timeoutMs
 }
 
 /**
+ * Passes what the command writes on `from` to `to`, byte for byte. When `to` fails, as it does once its reader has
+ * gone (`head` took what it wanted), `from` is closed, so that the command is told what it would be told with nothing
+ * between the two.
+ */
+function passOn(from, to) {
+  from.on("data", (chunk) => to.write(chunk));
+  to.once?.("error", () => from.destroy());
+}
+
+/**
  * Runs `argv` (a program and its arguments; no shell) in `cwd` with `env`, its stdout and stderr passed through to
- * `io`'s streams byte for byte, and nothing given on its stdin, supervised (see `superviseGroup`, to which `onSpawn` is passed).
+ * `io`'s streams and nothing given on its stdin, supervised (see `superviseGroup`, to which `onSpawn` is passed).
  * Resolves to the exit status the way a shell reports it: the command's, or 128 plus the number of the signal that
  * ended it, or of the one that was passed on. A program that cannot be started is a FactoryError.
  */
 export async function runPassedThrough(argv, { io, cwd, env, onSpawn }) {
   const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-  child.stdout.on("data", (chunk) => io.stdout.write(chunk));
-  child.stderr.on("data", (chunk) => io.stderr.write(chunk));
+  passOn(child.stdout, io.stdout);
+  passOn(child.stderr, io.stderr);
   try {
     const { exitCode, signal, forwarded } = await superviseGroup({ child, onSpawn });
     const ended = forwarded ?? signal;

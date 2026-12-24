@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { Writable } from "node:stream";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { FactoryError } from "../lib/cli.mjs";
 import { runPassedThrough, superviseGroup } from "../lib/proc.mjs";
-import { groupExists, heartbeat, processes, until } from "./helpers/proc.mjs";
+import { gitEnv } from "./helpers/git.mjs";
+import { exited, groupExists, heartbeat, processes, until } from "./helpers/proc.mjs";
 import { tempDir } from "./helpers/tmp.mjs";
+
+const BIN = fileURLToPath(new URL("../bin/factory.mjs", import.meta.url));
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"];
 const handlerCounts = () => SIGNALS.map((signal) => process.listenerCount(signal));
@@ -214,4 +218,16 @@ scenario("what a command writes is passed on byte for byte, on both streams", as
   assert.equal(status, 0);
   assert.deepEqual([...Buffer.concat(written.stdout)], [255, 0, 254, 10, 0xc3]);
   assert.deepEqual([...Buffer.concat(written.stderr)], [0x80, 10]);
+});
+
+scenario("a command whose reader goes away is told so, as in a pipeline, and factory lock still gives its lock back", async (procs, dir) => {
+  const cli = procs.spawn(process.execPath, [BIN, "lock", "x", "--purpose", "p", "--", "yes"], { env: gitEnv({ FACTORY_HOME: dir }), stdio: ["ignore", "pipe", "pipe"] });
+  let stderr = "";
+  cli.stderr.setEncoding("utf8").on("data", (chunk) => (stderr += chunk));
+  const done = exited(cli);
+  cli.stdout.once("data", () => cli.stdout.destroy()); // the reader takes what it wants and goes, as `head` does
+  await until(() => cli.exitCode !== null || cli.signalCode !== null, 60_000); // only a hang takes this long
+  assert.deepEqual(await done, { code: 141, signal: null }, stderr); // 128 + SIGPIPE, which `yes` got
+  assert.equal(stderr, "");
+  assert.deepEqual(readdirSync(path.join(dir, "locks")), [], "the lock is given back");
 });
