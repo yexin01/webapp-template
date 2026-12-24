@@ -66,7 +66,7 @@ class Rules:
 
     def allows(self, target: str) -> bool:
         """Whether the path and query of an address may be read: the longest rule that matches decides."""
-        path = _one_form(target)
+        path = _as_text(_one_form(target))
         if path == "/robots.txt":
             return True
         # The longest wins, and ``True`` sorts after ``False``: of two equally long rules the one that allows wins.
@@ -122,8 +122,8 @@ def _rule(allow: bool, pattern: str) -> _Rule | None:
         return None  # an empty rule rules nothing out, and what is not a path matches none
     pattern = _one_form(pattern)
     anchored = pattern.endswith("$")
-    pieces = tuple(pattern.removesuffix("$").split("*"))
-    return _Rule(allow, pieces, anchored, len(pattern))
+    pieces = tuple(_as_text(piece) for piece in pattern.removesuffix("$").split("*"))
+    return _Rule(allow, pieces, anchored, len("*".join(pieces)) + anchored)
 
 
 def _one_form(text: str) -> str:
@@ -134,6 +134,14 @@ def _one_form(text: str) -> str:
         return character if character in _UNRESERVED else f"%{found[1].upper()}"
 
     return quote(_ESCAPE.sub(one, text), safe="!$%&'()*+,-./:;=?@_~")
+
+
+def _as_text(text: str) -> str:
+    """``*`` and ``$`` where they are the characters themselves, escaped, as a rule writes them (RFC 9309 §2.2.3).
+
+    In an address they always are; in a rule they are wherever they are no wildcard and do not end it.
+    """
+    return text.replace("*", "%2A").replace("$", "%24")
 
 
 class Robots:

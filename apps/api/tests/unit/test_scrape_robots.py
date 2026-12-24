@@ -112,6 +112,26 @@ def test_an_escaped_reserved_character_is_not_the_character() -> None:
     assert allows(rules("Disallow: /a%2Fb"), "/a/b")
 
 
+@pytest.mark.parametrize(
+    ("pattern", "target"),
+    [
+        ("/path/file-with-a-%2A.html", "/path/file-with-a-*.html"),  # RFC 9309, figure 6
+        ("/path/file-with-a-%2a.html", "/path/file-with-a-%2A.html"),
+        ("/path/foo-%24", "/path/foo-$"),  # RFC 9309, figure 6
+        ("/a$b", "/a$b"),  # a "$" that does not end a rule is the character
+        ("/a$b", "/a%24b"),
+        ("/a$*.html", "/a$b.html"),
+    ],
+)
+def test_a_star_or_dollar_of_an_address_is_matched_by_its_escape(pattern: str, target: str) -> None:
+    assert not allows(rules(f"Disallow: {pattern}"), target)
+
+
+def test_an_escaped_star_or_dollar_of_a_rule_is_no_wildcard_and_no_anchor() -> None:
+    assert allows(rules("Disallow: /a-%2A.html"), "/a-x.html")
+    assert allows(rules("Disallow: /a%24"), "/a")
+
+
 def test_robots_txt_itself_is_always_allowed() -> None:
     assert allows(rules("Disallow: /"), "/robots.txt")
 
