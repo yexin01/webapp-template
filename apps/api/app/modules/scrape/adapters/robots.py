@@ -79,7 +79,8 @@ class Rules:
 def parse_robots(content: bytes, product: str, *, truncated: bool = False) -> Rules:
     """The rules for ``product``: those of the groups that name it, else those of the groups for everyone."""
     if truncated:
-        content = content[: content.rfind(b"\n") + 1]  # the last line may be half of what the site wrote
+        # The last line may be half of what the site wrote.
+        content = content[: max(content.rfind(b"\n"), content.rfind(b"\r")) + 1]
     product = product.lower()
     ours: list[_Rule] = []
     everyones: list[_Rule] = []

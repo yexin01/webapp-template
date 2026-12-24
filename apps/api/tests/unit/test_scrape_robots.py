@@ -166,8 +166,9 @@ def test_a_pattern_of_many_stars_costs_no_more_than_its_length() -> None:
     assert time.perf_counter() - started < 2
 
 
-def test_a_file_cut_off_in_the_middle_of_a_line_leaves_that_line_out() -> None:
-    content = b"User-agent: *\nDisallow: /a\nAllow: /"  # the rest of the last rule never came
+@pytest.mark.parametrize("line_end", [b"\n", b"\r\n", b"\r"])
+def test_a_file_cut_off_in_the_middle_of_a_line_leaves_that_line_out(line_end: bytes) -> None:
+    content = line_end.join([b"User-agent: *", b"Disallow: /a", b"Allow: /"])  # the rest of the last rule never came
 
     assert not parse_robots(content, PRODUCT, truncated=True).allows("/a")
     assert parse_robots(content, PRODUCT, truncated=True).allows("/")
