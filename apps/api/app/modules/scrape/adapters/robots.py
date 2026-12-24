@@ -28,6 +28,8 @@ _NO_RULES = "The site did not give its rules (robots.txt), so the page was not r
 _PRODUCT = re.compile(r"[A-Za-z_-]*")
 _ESCAPE = re.compile(r"%([0-9A-Fa-f]{2})")
 _UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")
+# The line ends of RFC 9309. ``str.splitlines`` knows more of them, and would read the rest of a comment as a rule.
+_LINE_END = re.compile(r"\r\n?|\n")
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +87,7 @@ def parse_robots(content: bytes, product: str, *, truncated: bool = False) -> Ru
     named = False  # some group names the product, even if it has no rule
     # Whom the group being read is for: one look for each name, however many a group has.
     group_is_ours = group_is_everyones = in_rules = False
-    for line in content.decode("utf-8", errors="replace").removeprefix("\ufeff").splitlines():
+    for line in _LINE_END.split(content.decode("utf-8", errors="replace").removeprefix("\ufeff")):
         key, colon, value = line.split("#", 1)[0].partition(":")
         if not colon:
             continue

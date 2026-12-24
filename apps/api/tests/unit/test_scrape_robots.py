@@ -142,6 +142,13 @@ def test_byte_order_mark_comments_line_ends_and_spacing_are_read_past() -> None:
     assert not allows(text, "/x")
 
 
+@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\x85", "\x0c", "\x0b", "\x1c"])
+def test_only_carriage_returns_and_line_feeds_end_a_line(mark: str) -> None:
+    text = rules(f"Disallow: /x\n# a note{mark}Allow: /x\n")  # all of the second line is a comment
+
+    assert not allows(text, "/x")
+
+
 def test_the_sitemaps_a_file_names_are_kept_whatever_group_they_stand_in() -> None:
     text = "Sitemap: https://site.test/one.xml\nUser-agent: Other\nDisallow: /\nsitemap:https://site.test/two.xml\n"
 
