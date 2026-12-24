@@ -1,5 +1,20 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { filterProperties } from "./analytics";
 import { redactDeep, redactText, SENSITIVE_QUERY_PARAMETERS, stripQuery } from "./redact";
+
+/** The names in `_SENSITIVE_QUERY` of the API's redaction.py, without its pattern for Clerk's parameters. */
+const API_QUERY_PARAMETERS: string[] = (() => {
+  const source = readFileSync(
+    path.resolve(import.meta.dirname, "../../../api/app/kernel/infrastructure/redaction.py"),
+    "utf8",
+  );
+  const call = /_SENSITIVE_QUERY = re\.compile\(([\s\S]*?)\n\)/.exec(source)?.[1] ?? "";
+  const pattern = [...call.matchAll(/r"((?:[^"\\]|\\.)*)"/g)].map((match) => match[1]).join("");
+  const names = /\[\?&\]\(\?:([^()]*)\)=/.exec(pattern)?.[1]?.split("|") ?? [];
+  return names.filter((name) => !name.includes("["));
+})();
 
 describe("analytics allowlist", () => {
   it("drops properties that are not allowlisted for the event", () => {
@@ -15,6 +30,7 @@ describe("redaction", () => {
     "whsec_CANARY1234567890",
     "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl",
     "Bearer abcdefghijklmnop",
+    "sk-" + "proj-CANARY_1234567890",
     "person@example.com",
   ])("removes %s", (secret) => {
     expect(redactText(`value ${secret} end`)).not.toContain(secret);
@@ -32,12 +48,13 @@ describe("redaction", () => {
     },
   );
 
-  // apps/api/app/kernel/infrastructure/redaction.py
-  it.each([
-    ...["token", "access_token", "id_token", "code", "session_id", "key", "api_key", "secret", "signature"],
-    ...["ticket", "redirect_url", "__clerk_ticket"],
-  ])("removes the value of the %s query parameter, as the API does", (name) => {
+  // The API's own list, read from its source, so that a name added there and not here fails this test.
+  it.each(API_QUERY_PARAMETERS)("removes the value of the %s query parameter, as the API does", (name) => {
     expect(redactText(`/p?a=1&${name}=CANARY&b=2`)).toBe(`/p?a=1&${name}=[REDACTED]&b=2`);
+  });
+
+  it("reads the API's list of query parameters", () => {
+    expect(API_QUERY_PARAMETERS).toEqual(expect.arrayContaining(["token", "password", "signature"]));
   });
 
   it.each([

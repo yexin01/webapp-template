@@ -1,13 +1,14 @@
 /**
  * Client- and server-side redaction for telemetry (OBS-02): what an error monitor's scrubbers and analytics take
- * out of what they send. Mirrors the API's patterns.
+ * out of what they send. Mirrors the API's patterns (app/kernel/infrastructure/redaction.py), all but the one for a
+ * database URL's password: no web code holds such a URL.
  */
 
 /**
  * Query parameters whose values are credentials, one-time tokens, or session
  * IDs: Clerk's (tickets, invitations, handshakes, development sessions),
- * session IDs, redirect targets (which can embed either), and common token
- * names. Error reports redact them, along with any other Clerk
+ * session IDs, redirect targets (which can embed either), common token
+ * names, and Vercel's protection-bypass secret. Error reports redact them, along with any other Clerk
  * parameter; analytics masks them in the URLs it stores.
  */
 export const SENSITIVE_QUERY_PARAMETERS = [
@@ -33,6 +34,8 @@ export const SENSITIVE_QUERY_PARAMETERS = [
   "secret",
   "signature",
   "ticket",
+  "password",
+  "x-vercel-protection-bypass",
 ] as const;
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -53,6 +56,7 @@ const EMAIL = new RegExp(
 const PATTERNS: [RegExp, string][] = [
   [/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{6,}/g, "[REDACTED]"],
   [/\bwhsec_[A-Za-z0-9+/=]{6,}/g, "[REDACTED]"],
+  [/\bsk-[A-Za-z0-9_-]{10,}/g, "[REDACTED]"], // the sk- key shape several providers use
   // A JWT ([\w-] is [A-Za-z0-9_-]): tried once per run of token characters, from its first "eyJ".
   [
     /(?<![\w-])(?=[\w-]+\.[\w-]{5,}\.[\w-]{5,})([\w-]*?)\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]{5,}/g,
