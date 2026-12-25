@@ -27,7 +27,7 @@ pnpm test:factory                         # its tests; `pnpm verify` runs them a
 
 Every command takes `--json` (print the result as JSON) and `--help`. Exit status: 0 done; 1 a failure the user can act on, or a check that failed; 2 a wrong command line; 70 an unexpected error (set `FACTORY_DEBUG=1` to print its stack).
 
-`exec` and `lock` print no result of their own: they pass on what their command writes, byte for byte and at the pace it is read, and exit with its status; when their reader goes away, what the command writes next fails, as in a shell pipeline (a SIGPIPE on macOS; on Linux it may be a reset connection instead). A command that a signal ended, and a check or a stage start that a signal stopped, exit with 128 plus the signal's number.
+`exec` and `lock` print no result of their own: they pass on what their command writes, byte for byte and at the pace it is read, and exit with its status. Their command gets no input: what is piped into them is not passed on, so name a file in the command instead. When their reader goes away, what the command writes next fails, as in a shell pipeline (a SIGPIPE on macOS; on Linux it may be a reset connection instead). A command that a signal ended, and a check or a stage start that a signal stopped, exit with 128 plus the signal's number.
 
 ## How much runs at once
 
