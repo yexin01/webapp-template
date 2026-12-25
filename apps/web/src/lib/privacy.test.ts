@@ -1,5 +1,51 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { filterProperties } from "./analytics";
-import { redactDeep, redactText, SENSITIVE_QUERY_PARAMETERS, stripQuery } from "./redact";
+import {
+  KEY_SHAPES,
+  redactDeep,
+  redactText,
+  SENSITIVE_QUERY_PARAMETERS,
+  stripQuery,
+  stripUrlQueries,
+} from "./redact";
+
+/** The API's redaction, whose lists the web's mirror: the tests below read them, so the two are held together. */
+const API_REDACTION = readFileSync(
+  path.resolve(import.meta.dirname, "../../../api/app/kernel/infrastructure/redaction.py"),
+  "utf8",
+);
+
+/** A regex's alternatives with each group of choices written out: "a|x-(?:b|c)" is "a", "x-b" and "x-c". */
+function alternatives(pattern: string): string[] {
+  const choices = [""];
+  let depth = 0;
+  for (const character of pattern) {
+    if (character === "(") depth += 1;
+    else if (character === ")") depth -= 1;
+    if (character === "|" && depth === 0) choices.push("");
+    else choices[choices.length - 1] += character;
+  }
+  return choices.flatMap((choice) => {
+    const group = /\(\?:([^()]*)\)/.exec(choice);
+    if (!group) return [choice];
+    return (group[1] ?? "").split("|").flatMap((one) => alternatives(choice.replace(group[0], () => one)));
+  });
+}
+
+/** The names in `_SENSITIVE_QUERY` of the API's redaction.py, without its pattern for Clerk's parameters. */
+const API_QUERY_PARAMETERS: string[] = (() => {
+  const call = /_SENSITIVE_QUERY = re\.compile\(([\s\S]*?)\n\)/.exec(API_REDACTION)?.[1] ?? "";
+  const pattern = [...call.matchAll(/r"((?:[^"\\]|\\.)*)"/g)].map((match) => match[1]).join("");
+  const list = /\[\?&#\]\(\?:(.*)\)=\)/.exec(pattern)?.[1];
+  return list ? alternatives(list).filter((name) => !name.includes("[")) : [];
+})();
+
+/** The API's patterns for keys: those written as one line that replaces the whole match. */
+const API_KEY_SHAPES: string[] = [
+  ...API_REDACTION.matchAll(/\(re\.compile\(r"(\\b[^"]*)"\), REDACTED\)/g),
+].map((match) => match[1] ?? "");
 
 describe("analytics allowlist", () => {
   it("drops properties that are not allowlisted for the event", () => {
@@ -15,6 +61,16 @@ describe("redaction", () => {
     "whsec_CANARY1234567890",
     "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl",
     "Bearer abcdefghijklmnop",
+    "sk-" + "proj-CANARY_1234567890",
+    // Written in two halves, so that no scanner takes a synthetic value for a key.
+    "sb_secret_" + "CANARY0123456789abcdefgh",
+    "sbp_" + "0123456789abcdef0123456789abcdef01234567",
+    "re_" + "CANARY12_CANARY0123456789abcdefgh", // pack:resend
+    "phx_" + "CANARY0123456789abcdefghijklmnop", // pack:posthog
+    "phs_" + "CANARY0123456789abcdefghijklmnop", // pack:posthog
+    "AIza" + "SyCANARY0123456789abcdefghijklmnopq", // pack:llm
+    "tvly-" + "CANARY0123456789abcdefgh", // pack:websearch
+    "fc-" + "CANARY0123456789abcdefghijklmnop", // pack:scrape
     "person@example.com",
   ])("removes %s", (secret) => {
     expect(redactText(`value ${secret} end`)).not.toContain(secret);
@@ -25,19 +81,50 @@ describe("redaction", () => {
     expect(stripQuery("https://a.example/p?session_id=1#frag")).toBe("https://a.example/p");
   });
 
-  it.each([...SENSITIVE_QUERY_PARAMETERS, "__clerk_unknown_future_param"])(
-    "removes the value of the %s query parameter",
-    (name) => {
-      expect(redactText(`/p?a=1&${name}=CANARY&b=2`)).toBe(`/p?a=1&${name}=[REDACTED]&b=2`);
+  it.each(["re_export_of_every_module_name", "a re_read", "fc-layer"])(
+    "keeps %s, which is no key",
+    (text) => {
+      expect(redactText(`x ${text} y`)).toBe(`x ${text} y`);
     },
   );
 
-  // apps/api/app/kernel/infrastructure/redaction.py
-  it.each([
-    ...["token", "access_token", "id_token", "code", "session_id", "key", "api_key", "secret", "signature"],
-    ...["ticket", "redirect_url", "__clerk_ticket"],
-  ])("removes the value of the %s query parameter, as the API does", (name) => {
+  it("knows the shapes of keys the API knows, and no other", () => {
+    expect(API_KEY_SHAPES.length).toBeGreaterThan(2);
+    expect(KEY_SHAPES.map((shape) => shape.source).sort()).toEqual([...API_KEY_SHAPES].sort());
+  });
+
+  it.each([...SENSITIVE_QUERY_PARAMETERS, "__clerk_unknown_future_param"])(
+    "removes the value of the %s parameter, in a query or a fragment",
+    (name) => {
+      expect(redactText(`/p?a=1&${name}=CANARY&b=2`)).toBe(`/p?a=1&${name}=[REDACTED]&b=2`);
+      expect(redactText(`/p#${name}=CANARY&b=2`)).toBe(`/p#${name}=[REDACTED]&b=2`);
+    },
+  );
+
+  it("removes the credentials of a signed storage address", () => {
+    const signed =
+      "https://bucket.example/o?X-Amz-Algorithm=AWS4&X-Amz-Credential=CANARY1&X-Amz-Security-Token=CANARY2" +
+      "&X-Amz-Signature=CANARY3";
+    expect(redactText(`PUT ${signed} failed`)).toBe(
+      "PUT https://bucket.example/o?X-Amz-Algorithm=AWS4&X-Amz-Credential=[REDACTED]" +
+        "&X-Amz-Security-Token=[REDACTED]&X-Amz-Signature=[REDACTED] failed",
+    );
+  });
+
+  // The API's own list, read from its source, so that a name added there and not here fails this test.
+  it.each(API_QUERY_PARAMETERS)("removes the value of the %s query parameter, as the API does", (name) => {
     expect(redactText(`/p?a=1&${name}=CANARY&b=2`)).toBe(`/p?a=1&${name}=[REDACTED]&b=2`);
+  });
+
+  it("reads the API's list of query parameters", () => {
+    expect(API_QUERY_PARAMETERS).toEqual(
+      expect.arrayContaining(["token", "password", "signature", "x-amz-signature", "x-goog-credential"]),
+    );
+  });
+
+  it("lists no parameter that the API keeps", () => {
+    const own = SENSITIVE_QUERY_PARAMETERS.filter((name) => !name.startsWith("__clerk"));
+    expect(own.filter((name) => !API_QUERY_PARAMETERS.includes(name))).toEqual([]);
   });
 
   it.each([
@@ -143,6 +230,46 @@ describe("redaction", () => {
       const expected = text.replace(unbounded, "[REDACTED]").replace(/(?:\[REDACTED\])+/g, "[REDACTED]");
       expect(redactText(text), text).toBe(expected);
     }
+  });
+});
+
+// apps/api/tests/unit/test_redaction.py (TestQueriesAreCutFromText): the API cuts the same.
+describe("addresses quoted in text lose their query and fragment", () => {
+  it.each([
+    ["GET /search?q=private now", "GET /search now"],
+    ["for url 'https://api.example/s?q=private&n=5'", "for url 'https://api.example/s'"],
+    ['the "https://api.example/s#private" page.', 'the "https://api.example/s" page.'],
+    ["(see https://api.example/s?q=private).", "(see https://api.example/s)."],
+    ["url=https://api.example/s?q=private,", "url=https://api.example/s,"],
+    ["failed on '/s?q=private'", "failed on '/s'"],
+    ["<https://api.example/s?q=private>", "<https://api.example/s>"],
+    ["GET /sign-up?ticket=[REDACTED] 200", "GET /sign-up 200"],
+    ["GET /s?tags=[1,2] 200", "GET /s 200"],
+    ["(see /s?q=a(b)) now", "(see /s) now"],
+    ["(in /files/(draft)?v=2) now", "(in /files/(draft)) now"],
+    ["see?https://api.example/s?q=private", "see?https://api.example/s"],
+    ["#3:https://api.example/s?q=private", "#3:https://api.example/s"],
+    ["/redirect?to=https://api.example/s?q=private", "/redirect"],
+    ["https://api.example/s?next=/home", "https://api.example/s"],
+    ["path=/search?q=private", "path=/search"],
+    ['{"url":"/search?q=private"}', '{"url":"/search"}'],
+    ["either/or? and/or#1", "either/or? and/or#1"],
+    ["why? because #1", "why? because #1"],
+    ["https://api.example/s", "https://api.example/s"],
+  ])("cuts %s", (text, kept) => {
+    expect(stripUrlQueries(text)).toBe(kept);
+  });
+
+  it.each([
+    "a://".repeat(10_000),
+    `${"a".repeat(40_000)}?`,
+    `${"/".repeat(20_000)}${"?".repeat(20_000)}`,
+    "x?".repeat(20_000),
+    `/${"(".repeat(20_000)}?${")".repeat(20_000)}`,
+  ])("takes linear time on a long word", (text) => {
+    const started = performance.now();
+    stripUrlQueries(text);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 

@@ -78,6 +78,12 @@ const TABLE: [number, ApiErrorCode, ErrorPresentation][] = [
   [500, "INTERNAL_ERROR", GENERIC],
   [502, "HTTP_ERROR", GENERIC],
   [404, "HTTP_ERROR", GENERIC],
+  // Not the API's answer (the hosting platform's or a proxy's), and still a limit: waiting is what helps.
+  [
+    429,
+    "HTTP_ERROR",
+    { title: "Slow down", message: "Too many requests. Wait a moment and try again.", action: "retry" },
+  ],
   // No presentation of their own: presented by status, as a code a newer API adds is.
   [405, "METHOD_NOT_ALLOWED", REFUSED],
   [413, "PAYLOAD_TOO_LARGE", REFUSED],
@@ -566,6 +572,15 @@ describe("ApiError.fromResponse", () => {
       ["Mon, 99 Foo 2026 25:61:61 GMT"],
     ])("is null for %j, which is malformed", (value) => {
       expect(retryAfter(value)).toBeNull();
+    });
+
+    it("tells the wait of a 429 that is not the API's own, and never its text", () => {
+      const platform = ApiError.fromResponse(failed(429, { "Retry-After": "120" }), "Too Many Requests");
+      expect(presentError(platform)).toEqual({
+        title: "Slow down",
+        message: "Too many requests. Try again in about 2 minutes.",
+        action: "retry",
+      });
     });
 
     it("is read from a response that is not a problem too, and from any status", () => {

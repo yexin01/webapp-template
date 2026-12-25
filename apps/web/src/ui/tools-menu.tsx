@@ -44,8 +44,18 @@ export function ToolsMenu({ tools = TOOLS }: { tools?: readonly Tool[] }) {
       if (event.target instanceof Node && menu.current?.contains(event.target)) return;
       setOpen(false);
     };
+    // On the document, not the menu: Safari gives a clicked button no focus, so the keys that follow are the page's.
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    };
     document.addEventListener("pointerdown", closeOutside);
-    return () => document.removeEventListener("pointerdown", closeOutside);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
   }, [open]);
 
   if (tools.length === 0) return null;
@@ -53,11 +63,6 @@ export function ToolsMenu({ tools = TOOLS }: { tools?: readonly Tool[] }) {
     <li
       ref={menu}
       className="nav-menu"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !open) return;
-        setOpen(false);
-        button.current?.focus();
-      }}
       onBlur={(event) => {
         // relatedTarget is null when the window loses focus: the menu stays as it is.
         if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);

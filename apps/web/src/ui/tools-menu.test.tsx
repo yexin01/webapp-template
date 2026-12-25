@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { routes } from "@/lib/app-routes.testing";
@@ -56,6 +56,16 @@ describe("tools menu", () => {
     await userEvent.keyboard("{Enter}");
     await userEvent.tab();
     expect(screen.getByRole("link", { name: "First" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(isOpen()).toBe(false);
+    expect(button()).toHaveFocus();
+  });
+
+  // Safari gives a button that is clicked no focus: the keys that follow reach the page, not the menu.
+  it("closes on Escape when the click that opened it moved no focus", async () => {
+    show();
+    fireEvent.click(button());
+    expect([isOpen(), document.activeElement]).toEqual([true, document.body]);
     await userEvent.keyboard("{Escape}");
     expect(isOpen()).toBe(false);
     expect(button()).toHaveFocus();

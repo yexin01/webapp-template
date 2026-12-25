@@ -238,6 +238,14 @@ const tryAgainIn = (seconds: number) => `Try again in about ${waitText(seconds)}
 const isWait = (seconds: number | null): seconds is number =>
   seconds !== null && Number.isFinite(seconds) && seconds > 0;
 
+const rateLimited: Presenter = (error) => ({
+  title: "Slow down",
+  message: isWait(error.retryAfterSeconds)
+    ? `Too many requests. ${tryAgainIn(error.retryAfterSeconds)}`
+    : "Too many requests. Wait a moment and try again.",
+  action: "retry",
+});
+
 /**
  * How each code the API sends is presented. A code added to the contract fails to compile until it has a row
  * here (and a row removed from the contract, until it is gone): `byStatus` is the row for a code whose
@@ -267,13 +275,7 @@ const API_PRESENTERS: Record<ErrorCode, Presenter> = {
     message: "This item does not exist or you do not have access to it.",
     action: "none",
   }),
-  RATE_LIMITED: (error) => ({
-    title: "Slow down",
-    message: isWait(error.retryAfterSeconds)
-      ? `Too many requests. ${tryAgainIn(error.retryAfterSeconds)}`
-      : "Too many requests. Wait a moment and try again.",
-    action: "retry",
-  }),
+  RATE_LIMITED: rateLimited,
   // A day's budget, the user's own or everyone's, or a provider's quota: retrying soon cannot help.
   BUDGET_EXCEEDED: (error) => ({
     title: "Limit reached",
@@ -285,8 +287,9 @@ const API_PRESENTERS: Record<ErrorCode, Presenter> = {
   }),
   DEPENDENCY_UNAVAILABLE: unavailable,
   NOT_CONFIGURED: unavailable,
-  // A response outside the contract (a proxy's page): its text is never shown.
-  HTTP_ERROR: () => GENERIC,
+  // A response outside the contract (a proxy's or the hosting platform's page): its text is never shown. A 429 is
+  // still a limit, so it says so, with the wait if the response gave one.
+  HTTP_ERROR: (error) => (error.status === 429 ? rateLimited(error) : GENERIC),
   INTERNAL_ERROR: byStatus,
   METHOD_NOT_ALLOWED: byStatus,
   PAYLOAD_TOO_LARGE: byStatus,
