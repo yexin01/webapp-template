@@ -164,6 +164,7 @@ def cmd_env(args: argparse.Namespace) -> None:
         "SCRAPE_MODE": "mock",  # pack:scrape
         "FILES_MODE": "mock",  # pack:files
         "OUTGOING_WEBHOOKS_MODE": "mock",  # pack:outgoing-webhooks
+        "RERANK_MODE": "mock",  # pack:rerank
         "ANALYTICS_MODE": "disabled",  # pack:posthog
         "ERROR_REPORTING_MODE": "disabled",  # pack:sentry
         "CRON_SECRET": proof["cron_secret"],
@@ -329,6 +330,7 @@ def registered_jobs() -> dict[str, str]:
         websearch_mode="mock",  # pack:websearch
         email_mode="mock",  # pack:resend
         scrape_mode="mock",  # pack:scrape
+        rerank_mode="mock",  # pack:rerank
     )
     container = build_container(
         settings,

@@ -1,0 +1,37 @@
+/* Only reranking uses these: the design system's own classes are in app/globals.css. */
+
+.field {
+  margin-top: 0.75rem;
+}
+
+.textarea {
+  display: block;
+  width: 100%;
+  min-height: 9rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.textarea[aria-invalid="true"] {
+  border-color: var(--danger-text);
+}
+
+/* A question or a passage without spaces wraps instead of widening the page (WCAG 1.4.10). */
+.heading,
+.passage {
+  overflow-wrap: anywhere;
+}
+
+.passage p {
+  margin: 0;
+}
+
+.passage .details {
+  margin-top: 0.25rem;
+  font-size: 0.9rem;
+}

@@ -3,6 +3,7 @@
 Documents go in, a text or a file, and out come the passages nearest a query, or an answer that cites the passages it rests on, from a page or from your own code. Pack `rag` (aliases `knowledge`, `knowledge-base`), requirements RAG-01 to RAG-08 ([specification](../../dev-docs/engineering-implementation-plan.md)). It uses the models of the pack `llm` and the files of the pack `files`, which both come with it.
 
 **With a real embedding model, the text of every document, with its title (often the name of a file), and every query go to its provider. With a real language model, a question and the passages nearest it go to that one.** Tell your users so.
+With the pack `rerank` and a reranker set up, every query and the passages a search found first, each under its document's title and its label, go to the reranking provider too ([Reranking](rerank.md#in-the-knowledge-base)). <!-- pack:rerank -->
 
 ## What it does
 
@@ -15,6 +16,7 @@ Documents go in, a text or a file, and out come the passages nearest a query, or
 - The events `rag.document_ready` and `rag.document_failed` for your own modules.
 - The tool `search_knowledge`, which the assistant's model uses to look in the knowledge base of the workspace it is in, offered while an embedding model is configured. Under each such search the chat names the documents of the passages found (AST-10). <!-- pack:assistant -->
 - The daily job `reindex-knowledge`: embeds documents again after a change of embedding model, and fails a document that has not moved for three days, so that it can be tried again.
+- With a reranker set up (`RERANK_MODE` `sandbox` or `live`), a search's first 40 candidates come in its order, and its answer says so in `reranked` ([Reranking](rerank.md#in-the-knowledge-base)). `RERANK_KNOWLEDGE=false` turns that off. <!-- pack:rerank -->
 
 A knowledge base belongs to a person or to an organization, under forced row-level security. Every member may read and add; a member deletes what they added, an admin anything.
 
@@ -96,6 +98,7 @@ POST /api/v1/rag/search
 ```
 
 `label` is the passage's place: a page, a sheet or a heading, or empty. `score` orders the passages of one answer and means nothing across answers. `limit` is 1 to 20, 8 by default.
+With the pack `rerank` the answer also holds `reranked`: true when the passages are in the reranker's order. Each `score` is still the fusion's, so in that order the scores no longer fall from one passage to the next. <!-- pack:rerank -->
 
 `POST /api/v1/rag/answer` takes `{"question": "..."}` (at most 1,000 characters) and answers:
 
@@ -157,6 +160,7 @@ needs:
   llm.md
   files.md
   scrape.md <!-- pack:scrape -->
+  rerank.md <!-- pack:rerank -->
 files:
   apps/api/app/kernel/infrastructure/reservations.py
   apps/api/app/modules/rag/__init__.py
@@ -195,6 +199,10 @@ web packages:
 <!-- pack:scrape:start -->
 Reading a web page into the knowledge base needs the pack `scrape`, in the lines marked `pack:scrape` of `service/knowledge.py` and `settings.py`. Your route calls `service.add_page(ctx, url)`, on threads of its own too. To go without the pack, do not copy the list of `scrape.md`, and delete those lines. Do the same with the marked lines of `module.py`, `routes.py`, `add-document.tsx` and `client.ts`, where you take those, or the import of `app.modules.scrape.api` fails.
 <!-- pack:scrape:end -->
+
+<!-- pack:rerank:start -->
+A search asks the pack `rerank` for the order of its first candidates, in the lines marked `pack:rerank` of `service/knowledge.py` and `domain/model.py`: `KnowledgeService` takes the `RerankService` of that pack's list as `rerank`, or `None`, with which no search is reordered. Give it only where a reranker is set up, as `app/bootstrap.py` does (`RERANK_MODE` `sandbox` or `live`, and `RERANK_KNOWLEDGE` not `false`): the mock's order is by shared words, and worse than a search's own. To go without the pack, do not copy the list of `rerank.md`, and delete those lines, or the import of `app.modules.rerank.api` fails. Do the same with the marked lines of `module.py` and `routes.py`, where you take those.
+<!-- pack:rerank:end -->
 
 It needs PostgreSQL with `vector` 0.8 or later (the search turns on iterative index scans, which that release brought), installed in the schema `public` or `extensions`: the migration stops and says what to do when it is in another. The migration also needs what it refers to: `app.users`, `app.organizations`, `app.organization_memberships`, `app.files`, `app.outbox`, `app.ctx_user_id()`, `app.ctx_org_id()` and the roles `app_api` and `app_worker`.
 
@@ -249,6 +257,7 @@ Around the files, do what the index lists under [What the template does around e
 2. **Cutting.** The outbox handler cuts the text into passages of about 1,800 characters, each but the first of a run repeating 200 of the one before, at a heading, paragraph, sentence or word, never between a letter and its mark. A passage keeps the label of its page, slide, sheet or heading. A file read as one text (text, Markdown, HTML) and what stands before a Word document's first heading name no place: such a passage has the Markdown heading it stands under, if any, as pasted text has. The passages are stored without vectors and the source text is dropped. Each is found by what it is about, not only by what it says: its words column (`search`) holds the document's title, the label and the text, and the title is indexed a second time with `-`, `_`, `.`, `/` and brackets as spaces, so that the words of a file's name count. A word of a passage's text counts fifty times as much as one that stands only in its title or label, so a title makes a passage findable and does not outrank a text that says the words. A title cannot change (neither runtime role may update it): an app that adds renaming has to fill `search` again and embed the document again.
 3. **Embedding.** What the embedding model is sent for a passage is one line with the document's title and, where there is one, its label (at most 200 characters), a blank line, then the passage; the passage is stored, returned and given to the answering model as its own text, and a question is embedded as it is written. Later events embed up to 256 passages each, 64 at a time, and ask for nothing more 40 seconds after they began. The vectors of each request to the provider are written before the next is made, so a failed or repeated step pays for none of them again. A document is searched only when its last vector is written. Cutting and embedding are slow events: they have places of their own, and a step that finds no free place among the calls of the models, no budget, or a busy provider is put off and spends none of its attempts.
 4. **Searching.** The query is embedded outside any transaction. Inside one, two lists are read: the passages nearest by meaning (an HNSW index, read on until enough rows pass the owner's filter) and by words (PostgreSQL full text over title, label and text, `simple` configuration, so quotes, `or` and `-` work; at most 5,000 matches are ranked). They are fused by rank, and neighbouring passages of one document are joined (at most three).
+   With the pack `rerank` and a reranker set up, the first 40 fused candidates are then put in its order, once the transaction has ended and before neighbours are joined; where the reranker gives no order, the fused one stands ([Reranking](rerank.md#in-the-knowledge-base)). <!-- pack:rerank -->
 5. **Answering.** With no passage that holds the words or is near enough, the answer says so and no model is called. Otherwise the passages (at most 30,000 characters) go to the model, numbered and between marks with a boundary chosen at random for the request; a passage cannot close them or write a citation. The instructions ask for plain text with no Markdown, since `/knowledge` shows the answer as it is written (line breaks kept). The answer keeps only the citations of passages that were given, each as `[n]`, whichever way the model wrote it, except a full-width number that begins a line (`【1】`): it numbers a section and is left as written. What stands in code is left alone too. The request names no limit of output tokens of its own, so `LLM_MAX_OUTPUT_TOKENS` applies, a model's thinking included; the whole request, search and model together, has 80 seconds, and the model is given what the search left.
 6. **The page** asks for each document that is waiting or processing again after 2 seconds, then less and less often while nothing changes, never more than every 30, not while the tab is hidden, at most ten at a time and the rest in turn. A new document is asked about after 2 seconds whatever the wait had grown to, and what one look finished is announced in one sentence.
 
@@ -312,6 +321,7 @@ API tests are under `apps/api/tests/`: `integration/test_rag_api.py` unless anot
 
 - **Another source of documents:** a value of `DocumentSource`, its `CHECK` in a new migration, a method of `KnowledgeService` that ends in `_add`, and a route. What is stored is text: everything after it works unchanged.
 - **Another order of results** (a reranker): `domain/ranking.py` is the whole of it; `fused` takes the two lists and `passages_of` makes passages.
+  The pack `rerank` is one that asks a provider's model: it orders what `fused` gives, before `passages_of` ([Reranking](rerank.md#in-the-knowledge-base)). <!-- pack:rerank -->
 - **Another chunk size:** the constants of `domain/chunking.py`. Documents already cut keep their passages; delete and add them again.
 
 ### Recipe: vectors of another size
@@ -366,6 +376,7 @@ What your store must promise about tenants:
 - It does not tell a content filter from a refused key: a text that the embedding provider's filter refuses is `failed` with `not_configured` although nothing is set up wrong, and a retry is refused again; a question it refuses answers `503 NOT_CONFIGURED`.
 - No reading of a page again on a schedule, and no crawling.
 - No reranker, no folders or tags, and no permission finer than the workspace.
+  That is the knowledge base alone: with the pack `rerank`, which is here, and a reranker set up, a search's first candidates come in its order ([Reranking](rerank.md#in-the-knowledge-base)). <!-- pack:rerank -->
 - Each question stands alone: no conversation and no streaming.
 - A document's words can still mislead the model: what a passage says goes into the answer, true or not, and a passage written to steer the model may do so, marks and all. Show the sources, as the page does; give an answer no rights; let no tool act on one.
 - After a change of the embedding model, reindexing spends everyone's day (`LLM_TOKENS_GLOBAL_PER_DAY`): a large knowledge base can use it up, and until 00:00 UTC no other call of the models is then made. With more documents than one day's budget can embed, this repeats on the following days until all are done: raise `LLM_TOKENS_GLOBAL_PER_DAY` for the change.

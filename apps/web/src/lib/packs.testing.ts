@@ -18,4 +18,5 @@ export const PACKS: readonly string[] = [
   "assistant", // pack:assistant
   "notifications", // pack:notifications
   "outgoing-webhooks", // pack:outgoing-webhooks
+  "rerank", // pack:rerank
 ];

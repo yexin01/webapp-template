@@ -37,6 +37,7 @@ from app.modules.outgoing_webhooks.settings import (  # pack:outgoing-webhooks
     outgoing_webhooks_problems,  # pack:outgoing-webhooks
 )  # pack:outgoing-webhooks
 from app.modules.rag.settings import RagSettings, rag_reservations  # pack:rag
+from app.modules.rerank.settings import RerankSettings, rerank_problems, rerank_reservations  # pack:rerank
 from app.modules.scrape.settings import ScrapeSettings, scrape_problems, scrape_reservations  # pack:scrape
 from app.modules.websearch.settings import (  # pack:websearch
     WebSearchSettings,  # pack:websearch
@@ -64,6 +65,7 @@ class Settings(
     DiagnosticsSettings,
     McpSettings,  # pack:mcp
     OutgoingWebhooksSettings,  # pack:outgoing-webhooks
+    RerankSettings,  # pack:rerank
 ):
     @model_validator(mode="after")
     def _validate(self) -> Self:
@@ -81,6 +83,7 @@ class Settings(
             *scrape_problems(self, self),  # pack:scrape
             *mcp_problems(self, self, clerk_issuer=self.clerk_issuer, clerk_audience=self.clerk_audience),  # pack:mcp
             *outgoing_webhooks_problems(self, self),  # pack:outgoing-webhooks
+            *rerank_problems(self, self),  # pack:rerank
             *thread_budget_problems(self),
         ]
         if problems:
@@ -104,6 +107,7 @@ def request_thread_reservations(s: Settings) -> list[Reservation]:
         *websearch_reservations(s),  # pack:websearch
         *scrape_reservations(s),  # pack:scrape
         *assistant_reservations(s),  # pack:assistant
+        *rerank_reservations(s),  # pack:rerank
     ]
 
 

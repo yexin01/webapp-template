@@ -129,6 +129,7 @@ class Capabilities:
 class SearchResults:
     passages: tuple[Passage, ...]
     waiting_for_reindex: int  # documents whose vectors another embedding model made: not searched until reindexed
+    reranked: bool = False  # pack:rerank
 
 
 @dataclass(frozen=True, slots=True)

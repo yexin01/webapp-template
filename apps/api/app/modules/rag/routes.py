@@ -153,12 +153,19 @@ class PassageOut(BaseModel):
 class SearchOut(BaseModel):
     passages: list[PassageOut]
     waiting_for_reindex: int  # documents another embedding model made, searched once reindexed
+    # pack:rerank:start
+    # True: the passages are in a reranker's order. Each score is still the fusion's, so they no longer fall. False
+    # comes from a factory, so that the contract names no default: a generated client then does not ask for the
+    # field of every answer it builds.
+    reranked: bool = Field(default_factory=lambda: False)
+    # pack:rerank:end
 
     @classmethod
     def from_results(cls, results: SearchResults) -> Self:
         return cls(
             passages=[PassageOut.from_passage(passage) for passage in results.passages],
             waiting_for_reindex=results.waiting_for_reindex,
+            reranked=results.reranked,  # pack:rerank
         )
 
 
