@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Schemas } from "@/lib/api/client";
@@ -242,6 +242,23 @@ describe("import", () => {
     expect(await screen.findByText("Imported 2 rows.")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onImported).toHaveBeenCalledTimes(1);
+  });
+
+  it("still opens again after a second press that came before the button was disabled", async () => {
+    api.importRows.mockReturnValue(new Promise(() => undefined));
+    await chosen();
+    const press = await within(dialog()).findByRole("button", { name: "Import 2 rows" });
+
+    // Both in one tick: the second starts nothing, and the first is still writing.
+    await act(async () => {
+      fireEvent.click(press);
+      fireEvent.click(press);
+    });
+    const box = dialog() as HTMLDialogElement;
+    act(() => box.close());
+
+    expect(box.open).toBe(true);
+    expect(api.importRows).toHaveBeenCalledTimes(1);
   });
 
   it("closes after an import, says what it made, and has the list read again", async () => {

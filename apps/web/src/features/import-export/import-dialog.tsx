@@ -91,6 +91,8 @@ export function ImportDialog({
   }
 
   async function onImport(text: string) {
+    // A second press before the button is disabled starts nothing, and must not lower the first one's flag.
+    if (writing.current) return;
     setFailure(null);
     writing.current = true;
     const result = await importing.run(text);
