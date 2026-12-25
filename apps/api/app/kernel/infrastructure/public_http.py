@@ -192,8 +192,8 @@ class PublicHttp:
         self._ssl_context = ssl_context
 
     def _tls(self) -> ssl.SSLContext:
-        """What proves a site's name. Made at the first request, then shared by all: reading the trusted certificates
-        takes some 10 ms of processor, which httpcore's own pool pays once too."""
+        """What proves a site's name. Made at the first https request, then shared by all: reading the trusted
+        certificates takes some 10 ms of processor, which httpcore's own pool pays once too."""
         if self._ssl_context is None:
             self._ssl_context = httpcore.default_ssl_context()
         return self._ssl_context
