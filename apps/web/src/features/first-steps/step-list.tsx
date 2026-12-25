@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useId } from "react";
 
 import type { Schemas } from "@/lib/api/client";
+import { isAppPath } from "@/lib/app-path";
 
 import styles from "./first-steps.module.css";
-import { isAppPath } from "./paths";
 
 type Step = Schemas["FirstStepState"];
 

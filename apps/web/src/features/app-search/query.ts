@@ -3,8 +3,10 @@
  * (`app/modules/app_search/domain.py`), which says in plain words why it refuses one: only the shortest length is
  * known here too, so that a single letter asks nothing.
  *
- * This file imports nothing, so it can be taken into another app as it is.
+ * This file imports only `lib/app-path.ts`, so it can be taken into another app with it.
  */
+
+import { isAppPath } from "@/lib/app-path";
 
 /** A hit and the hits of one kind, as the API answers them (`AppSearchHit` and `AppSearchGroup` of its contract). */
 export type Hit = { id: string; title: string; snippet: string; path: string; updated_at: string };
@@ -33,18 +35,6 @@ export function normalize(typed: string): string {
 /** Whether `question` is long enough to ask: the API counts code points of the composed form (NFC), so this does. */
 export function isAskable(question: string): boolean {
   return [...question.normalize("NFC")].length >= MIN_QUERY;
-}
-
-/**
- * A path of this app, as the API gives one for each hit (FIND-01): one "/" first, never "//" or "/\", which a
- * browser reads as another host, and no character it would drop before reading. The API has checked it; this is
- * the browser's own check of what it offers to open (SEC-14).
- */
-const APP_PATH = /^\/(?![/\\])[!-[\]-~]*$/;
-
-export function isAppPath(path: string): boolean {
-  // What the browser makes of it counts too: "/.//host" becomes "//host", which names another host when read again.
-  return APP_PATH.test(path) && !new URL(path, "http://app.invalid").pathname.startsWith("//");
 }
 
 /** The answer without the hits that cannot be opened: a hit is a way to a page of this app, or it is not shown. */

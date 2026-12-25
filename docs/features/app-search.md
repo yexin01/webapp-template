@@ -243,17 +243,19 @@ packages:
   pytest>=9.1,<10
 web files:
   apps/web/src/features/app-search/query.ts
+  apps/web/src/lib/app-path.ts
   apps/web/src/ui/app-search-trigger.module.css
   apps/web/src/ui/app-search-trigger.module.css.d.ts
   apps/web/src/ui/app-search-trigger.tsx
 web tests:
   apps/web/src/features/app-search/query.test.ts
+  apps/web/src/lib/app-path.test.ts
 web packages:
   react@19.3.1
   vitest@5.0.5
 ```
 
-`pytest tests/unit` runs these tests with no database and no fixture of the template. `kernel/notices.py` comes for one test: a hit's path keeps the rule of a notice's link. `outbox.py`, `events.py` and `ports.py` come with the limiter that `service.py` asks. `ui/app-search-trigger.tsx` is the button, the key and whether the box is open, with React alone; it takes the class `button` of `app/globals.css`, so give it that rule or your own. `query.ts` imports nothing: what is asked for what was typed, whether a path is a path of the app, and the line that says what an answer holds.
+`pytest tests/unit` runs these tests with no database and no fixture of the template. `kernel/notices.py` holds the rule of a path of the app, which a hit's page keeps, as a notice's link does. `outbox.py`, `events.py` and `ports.py` come with the limiter that `service.py` asks. `ui/app-search-trigger.tsx` is the button, the key and whether the box is open, with React alone; it takes the class `button` of `app/globals.css`, so give it that rule or your own. `query.ts` imports only `lib/app-path.ts`, which says whether a path is a path of the app: it holds what is asked for what was typed, which hits can be opened, and the line that says what an answer holds.
 
 Write or adapt these:
 

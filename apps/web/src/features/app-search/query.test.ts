@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isAppPath, isAskable, normalize, openable, summary, type Group, type Hit } from "./query";
+import { isAskable, normalize, openable, summary, type Group, type Hit } from "./query";
 
 const hit = (id: string, path = "/dashboard"): Hit => ({
   id,
@@ -96,35 +96,7 @@ describe("what an answer says in a line", () => {
   });
 });
 
-describe("a path of this app (SEC-14)", () => {
-  it.each(["/", "/dashboard", "/notes", "/a/b-c_d.e~f", "/dashboard?tab=1", "/dashboard#top", "/a%20b"])(
-    "%j may be opened",
-    (path) => {
-      expect(isAppPath(path)).toBe(true);
-    },
-  );
-
-  it.each([
-    "",
-    "dashboard",
-    "//evil.example",
-    "//evil.example/path",
-    "/\\evil.example",
-    "https://evil.example",
-    "javascript:alert(1)",
-    "data:text/html,x",
-    "/a b",
-    "/a\tb",
-    "/a\nb",
-    "/a\\b",
-    "/é",
-    // What a browser makes of it names another host when it is read again.
-    "/.//evil.example",
-    "/x/..//evil.example",
-  ])("%j is not offered", (path) => {
-    expect(isAppPath(path)).toBe(false);
-  });
-
+describe("the hits of an answer (SEC-14)", () => {
   it("leaves out the hits that cannot be opened, and keeps the rest of the answer as it is", () => {
     const answered = [
       {

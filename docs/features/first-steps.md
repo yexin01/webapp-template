@@ -212,10 +212,10 @@ packages:
   psycopg[binary]>=3.3,<3.4
   pytest>=9.1,<10
 web files:
-  apps/web/src/features/first-steps/paths.ts
   apps/web/src/features/first-steps/signal.ts
+  apps/web/src/lib/app-path.ts
 web tests:
-  apps/web/src/features/first-steps/paths.test.ts
+  apps/web/src/lib/app-path.test.ts
 web packages:
   react@19.3.1
   vitest@5.0.5
@@ -234,7 +234,7 @@ Write or adapt these:
 
 | Web files, under `apps/web/src/` | Needs | In their place |
 |---|---|---|
-| `features/first-steps/` (but `paths.ts` and `signal.ts`), `app/first-steps/page.tsx` | React and Next.js (`next/link`, `next/error`); Clerk's `useAuth`; the typed API client (`firstSteps` and `setFirstStepsDismissed` in `lib/api/client.ts`); `useApi`, `useResource`, `useAction`, `useFocusAfterRender`, `useActiveTenant`, `TenantScope`, `PanelBoundary`, the state views and the classes of `globals.css` | Your own card and page. Keep what the tests name: nothing shown while loading or after a failure, the card gone once complete or hidden, where the keyboard goes, and a link only to a path of the app |
+| `features/first-steps/` (but `signal.ts`), `app/first-steps/page.tsx` | React and Next.js (`next/link`, `next/error`); Clerk's `useAuth`; the typed API client (`firstSteps` and `setFirstStepsDismissed` in `lib/api/client.ts`); `useApi`, `useResource`, `useAction`, `useFocusAfterRender`, `useActiveTenant`, `TenantScope`, `PanelBoundary`, the state views and the classes of `globals.css` | Your own card and page. Keep what the tests name: nothing shown while loading or after a failure, the card gone once complete or hidden, where the keyboard goes, and a link only to a path of the app |
 
 Tests that stay behind, and what to test in their place:
 

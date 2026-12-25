@@ -23,6 +23,7 @@ from datetime import datetime
 from uuid import UUID
 
 from app.kernel.authorization import Permission
+from app.kernel.notices import is_app_path
 from app.kernel.tenancy import TenantContext
 from app.kernel.text import one_line
 
@@ -33,35 +34,18 @@ MAX_TITLE_LENGTH = 200
 # The title of a hit whose own shows nothing: a hit is a link, and a link has a name.
 UNTITLED = "Untitled"
 MAX_SNIPPET_LENGTH = 300
-MAX_PATH_LENGTH = 500
 # The most different words of one query: each is one more pass over every title read.
 MAX_WORDS = 10
 # Where a page that opens one row takes the row's id: "/things/{id}".
 ID = "{id}"
 
 _KIND = re.compile(rf"[a-z][a-z0-9_]{{0,{MAX_KIND_LENGTH - 1}}}")
-# A path of this application: one "/" first, never two (that names another host), and visible ASCII without "\",
-# which browsers read as "/". The rule a notice's link keeps (``app.kernel.notices``).
-_PATH = re.compile(r"/(?!/)[!-\[\]-~]*")
 _UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 # A column, as a module's own code names it: "name", or "d.title".
 _IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)?")
 # The escape character is named, so that the pattern means the same whatever the server's default is. The literal
 # is one backslash to a server whose standard_conforming_strings is on, PostgreSQL's default since 9.1.
 _ILIKE = "ILIKE %s ESCAPE '\\'"
-
-
-def is_app_path(path: str) -> bool:
-    """Whether ``path`` is a path of this application, never another address (SEC-14).
-
-    It begins with one ``/``, holds only visible ASCII without a backslash (so no scheme, no host, no space and no
-    control character: anything else is written percent-encoded), is at most 500 characters, and has no empty,
-    ``.`` or ``..`` step, encoded ones included: a browser that normalizes ``/.//host`` is left with ``//host``.
-    """
-    if len(path) > MAX_PATH_LENGTH or not _PATH.fullmatch(path):
-        return False
-    steps = path.split("?")[0].split("#")[0].lower().replace("%2e", ".").split("/")[1:]
-    return all(step not in ("", ".", "..") for step in steps[:-1]) and steps[-1] not in (".", "..")
 
 
 def is_kind(kind: object) -> bool:

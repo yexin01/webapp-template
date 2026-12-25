@@ -10,8 +10,8 @@ from uuid import UUID
 
 import pytest
 
-from app.kernel import notices
 from app.kernel.authorization import ALL_ROLES, Permission
+from app.kernel.notices import is_app_path
 from app.kernel.search_sources import (
     MAX_LABEL_LENGTH,
     MAX_SNIPPET_LENGTH,
@@ -21,7 +21,6 @@ from app.kernel.search_sources import (
     SearchHit,
     SearchSource,
     SearchSources,
-    is_app_path,
     is_kind,
     title_match,
 )
@@ -154,12 +153,6 @@ def test_what_is_no_path_of_this_application(path: str, why: str) -> None:
 @pytest.mark.parametrize("path", PATHS, ids=repr)
 def test_what_is_a_path_of_this_application(path: str) -> None:
     assert is_app_path(path)
-
-
-def test_the_rule_is_the_one_a_notices_link_keeps() -> None:
-    """SEC-14 has one meaning in the application: what a notification may link to, a hit may open."""
-    for path in [*PATHS, *(path for path, _ in NO_PATHS)]:
-        assert is_app_path(path) == notices._is_path(path), repr(path)
 
 
 @pytest.mark.parametrize(
