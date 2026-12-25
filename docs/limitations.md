@@ -358,6 +358,18 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - The box and the page were checked with component tests in jsdom, with axe on every state. Not run: a browser signed in against Clerk, a screen reader, and the trigram index on Supabase (NOT RUN).
 
 <!-- pack:app-search:end -->
+<!-- pack:feature-flags:start -->
+**Feature flags**
+
+- Only the operator's command changes a rule: no page and no route does. The command connects as the API does and writes as the worker role, so whoever holds that connection's credentials can change every flag (T-35).
+- A flag is on or off. There are no variants, no rules by role, plan or another attribute of a user, no schedule, and nothing is counted, so a rollout measures nothing.
+- A share counts users, not organizations: two members of one organization can get different answers from it. A rule for the organization gives them the same answer, unless a member has a rule of their own.
+- A flag answers for a signed-in caller only: the port takes the caller's context and the web app asks nothing while signed out, so a public page cannot be gated by one.
+- A web page keeps the values it read until it is loaded again, or the signed-in user or the organization changes. A route closed by the flag follows a changed rule from the next request.
+- In a module's route, ask a flag before opening a transaction of your own: the first question of a request reads the rules in a transaction of its own, which fails inside another.
+- Not run: a browser signed in against Clerk, and a deployment. The page and the gate were checked with component tests in jsdom, with axe on the page's states.
+
+<!-- pack:feature-flags:end -->
 **Setup and tooling**
 
 - `pnpm dev` is macOS and Linux only (WSL on Windows). Its API health probe is fixed to `127.0.0.1:8000` with a 60 s limit (`API_START_TIMEOUT_MS` in `scripts/dev.mjs`).

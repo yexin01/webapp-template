@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import uuid
 from uuid import UUID
 
@@ -68,6 +69,42 @@ def test_the_most_specific_rule_that_is_the_callers_answers(
 ) -> None:
     assert resolve(flag, rules, user_id=ALICE, org_id=org_id) is expected
     assert resolve(flag, reversed(rules), user_id=ALICE, org_id=org_id) is expected  # no rule wins by its place
+
+
+@pytest.mark.parametrize("context", [None, ACME], ids=["own", "organization"])
+def test_every_combination_of_rules_is_answered_by_the_most_specific_one_that_is_the_callers(
+    context: UUID | None,
+) -> None:
+    """FLAG-02, said again for each combination of the default, the caller's rule, their organization's and
+    everyone's, among rules of other users, organizations and keys, which must not answer."""
+    # Alice's place for the key is 3697: a share of 37 percent admits them, one of 36 does not.
+    everyones = [None, (False, 100), (True, 0), (True, 36), (True, 37), (True, 100)]
+    seen = 0
+    for default, mine, ours, shared in itertools.product(
+        (False, True), (None, False, True), (None, False, True), everyones
+    ):
+        flag = FeatureFlag(KEY, "A flag made for a test.", default=default)
+        rules = [
+            user(BOB, not default),
+            org(GLOBEX, not default),
+            everyone(not default, key="projects.old"),
+            user(ALICE, not default, key="projects.old"),
+        ]
+        rules += [user(ALICE, mine)] if mine is not None else []
+        rules += [org(ACME, ours)] if ours is not None else []
+        rules += [everyone(shared[0], share=shared[1])] if shared is not None else []
+        if mine is not None:
+            expected = mine
+        elif ours is not None and context == ACME:
+            expected = ours
+        elif shared is not None:
+            expected = shared[0] and shared[1] >= 37
+        else:
+            expected = default
+        for order in (rules, rules[::-1]):
+            assert resolve(flag, order, user_id=ALICE, org_id=context) is expected, (default, mine, ours, shared)
+        seen += 1
+    assert seen == 108
 
 
 def test_a_user_in_two_organizations_gets_each_ones_rule_there_and_neither_in_their_own_context() -> None:
