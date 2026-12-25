@@ -480,7 +480,7 @@ After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=tru
 - the Firecrawl check on `/integrations`, with `SCRAPE_PROVIDER=firecrawl`: it asks for the account's credits and reads no page <!-- pack:scrape -->
 - the Reranking check on `/integrations`, with reranking on: one call about two sentences, which your plan counts <!-- pack:rerank -->
 - the Scholarly works check on `/integrations`, with scholarly works on: one lookup of a fixed DOI, which the index's allowance counts <!-- pack:scholar -->
-- `/robots.txt`, `/sitemap.xml` and `/opengraph-image/card.png`, fetched without signing in: the addresses in them are your domain's ([features/seo.md](features/seo.md)) <!-- pack:seo -->
+- `/robots.txt`, `/sitemap.xml` and `/opengraph-image/card.png`, fetched without signing in: the first two name your domain, the third is the card ([features/seo.md](features/seo.md)) <!-- pack:seo -->
 - the membership-removal procedure ([integrations.md](integrations.md#checking-an-integration))
 
 ## Rollback

@@ -126,7 +126,7 @@ web packages:
   vitest@5.0.5
 ```
 
-The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. The tests of the sitemap and of the structured data need a DOM, which `jsdom` gives them.
+The files import each other through `@/`, which stands for `src/`: give your TypeScript and test configuration that alias. The tests of the sitemap and of the structured data need a DOM: add `jsdom` (30.1.3 here) as a development dependency. The list leaves it out, because no file imports it.
 
 Write or adapt these:
 
