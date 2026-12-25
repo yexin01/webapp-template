@@ -172,6 +172,8 @@ def redact(value: Any, *, depth: int = 0, text: Callable[[str], str] = redact_te
 _WORD = re.compile(r"\S+")
 # What may stand before a path or URL in a sentence: "(/p?x)", "'https://h/p?x'", "url=https://h/p?x".
 _OPENERS = "\"'`([{<="
+# A path: a "/" that starts a word or follows an opener, as in 'path=/p?x' and '"url":"/p?x"'.
+_PATH_START = re.compile(rf"(?<![^{re.escape(_OPENERS)}])/")
 # What may stand after it: the marks that close an opener, and the sentence's punctuation.
 _CLOSES = {")": "(", "]": "[", "}": "{", ">": "<", '"': '"', "'": "'", "`": "`"}
 _PUNCTUATION = ",.;:"
@@ -202,15 +204,17 @@ def _closing(query: str) -> str:
 
 
 def _word_without_query(match: re.Match[str]) -> str:
-    """A word cut before its query or fragment when it holds a path or a URL; what closes it stays."""
+    """A word cut before its query or fragment when it holds a path or a URL; what closes it stays. The query is what
+    follows where the path or the URL starts, so a "?" before that ("see?https://...") is not taken for it."""
     word = match[0]
-    cut = min((at for at in (word.find("?"), word.find("#")) if at >= 0), default=-1)
+    path = _PATH_START.search(word)
+    start = min((at for at in (path.start() if path else -1, word.find("://")) if at >= 0), default=-1)
+    if start < 0:
+        return word
+    cut = min((at for at in (word.find("?", start), word.find("#", start)) if at >= 0), default=-1)
     if cut < 0:
         return word
-    head, rest = word[:cut], word[cut:]
-    if not (head.lstrip(_OPENERS).startswith("/") or "://" in head):
-        return word
-    return head + _closing(rest)
+    return word[:cut] + _closing(word[cut:])
 
 
 def strip_url_queries(text: str) -> str:
