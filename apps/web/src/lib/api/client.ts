@@ -811,6 +811,18 @@ export function createApiClient(getToken: TokenGetter, options: ApiClientOptions
           : client.POST("/api/v1/nlp/redact", { body }),
       ),
     // pack:nlp:end
+    // pack:feature-flags:start
+    /** The caller's value of each public feature flag, for what a page shows: never for what is allowed. */
+    featureFlags: (orgId: string | null, readOptions?: ReadOptions) =>
+      send(
+        orgId
+          ? client.GET("/api/v1/orgs/{org_id}/feature-flags", {
+              params: org(orgId),
+              ...readInit(readOptions),
+            })
+          : client.GET("/api/v1/feature-flags", readInit(readOptions)),
+      ),
+    // pack:feature-flags:end
     // new:module:client (pnpm new:module adds methods above this line)
   };
 }
