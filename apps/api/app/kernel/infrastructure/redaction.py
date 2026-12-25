@@ -169,8 +169,13 @@ def redact(value: Any, *, depth: int = 0, text: Callable[[str], str] = redact_te
     return value
 
 
-# The query and fragment of each path or URL that starts a word: "/p?x", "GET /p?x", "https://h/p#x".
-_URL_QUERY = re.compile(r"(?<!\S)((?:/|[a-z][a-z0-9+.-]*://)[^\s?#]*)[?#]\S*", re.IGNORECASE)
+_WORD = re.compile(r"\S+")
+# What may stand before a path or URL in a sentence: "(/p?x)", "'https://h/p?x'", "url=https://h/p?x".
+_OPENERS = "\"'`([{<="
+# What may stand after it: the marks that close an opener, and the sentence's punctuation.
+_CLOSES = {")": "(", "]": "[", "}": "{", ">": "<", '"': '"', "'": "'", "`": "`"}
+_PUNCTUATION = ",.;:"
+_CLOSERS = "".join(_CLOSES) + _PUNCTUATION
 
 
 def strip_query(url: str) -> str:
@@ -178,6 +183,37 @@ def strip_query(url: str) -> str:
     return url.partition("?")[0].partition("#")[0]
 
 
+def _closing(query: str) -> str:
+    """The marks at the end of a query or fragment that are not its own: the sentence's punctuation, and a bracket or
+    quote that closes nothing the query opened, as the ")" of "(see /p?q=1)" does and the "]" of "?key=[REDACTED]" does
+    not."""
+    spare = {
+        mark: query.count(mark) % 2 if opener == mark else query.count(mark) - query.count(opener)
+        for mark, opener in _CLOSES.items()
+    }
+    kept = []
+    for mark in reversed(query[len(query.rstrip(_CLOSERS)) :]):
+        if mark in _PUNCTUATION:
+            kept.append(mark)
+        elif spare[mark] > 0:
+            spare[mark] -= 1
+            kept.append(mark)
+    return "".join(reversed(kept))
+
+
+def _word_without_query(match: re.Match[str]) -> str:
+    """A word cut before its query or fragment when it holds a path or a URL; what closes it stays."""
+    word = match[0]
+    cut = min((at for at in (word.find("?"), word.find("#")) if at >= 0), default=-1)
+    if cut < 0:
+        return word
+    head, rest = word[:cut], word[cut:]
+    if not (head.lstrip(_OPENERS).startswith("/") or "://" in head):
+        return word
+    return head + _closing(rest)
+
+
 def strip_url_queries(text: str) -> str:
-    """``text`` with each path or URL that starts a word cut to its origin and path."""
-    return _URL_QUERY.sub(r"\1", text)
+    """``text`` with each path or URL in it cut to its origin and path: one that starts a word, or one written after a
+    quote, a bracket or a name. An exception's message names its URL in quotes."""
+    return _WORD.sub(_word_without_query, text)

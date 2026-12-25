@@ -72,6 +72,30 @@ def test_sentry_event_scrubbed() -> None:
         assert canary not in scrubbed
 
 
+def test_an_address_in_a_message_keeps_no_query_string_and_no_provider_id() -> None:
+    """OBS-02, OBS-04: an HTTP client's exception quotes the whole URL it failed on, whose query holds what a user typed
+    (a search) and whose path may hold a provider's ID."""
+    url = "https://api.example.com/v1/users/user_2abcdefghij123/search?q=CANARY+CONDITION#CANARYFRAGMENT"
+    message = f"Client error '429 Too Many Requests' for url '{url}'"
+    cleaned = "https://api.example.com/v1/users/{id}/search'"
+    event = scrub_event(
+        {
+            "exception": {"values": [{"type": "HTTPStatusError", "value": message}]},
+            "message": message,
+            "logentry": {"message": "%s", "formatted": message},
+            "extra": {"last_url": url},
+        },
+        None,
+    )
+    crumb = scrub_breadcrumb({"message": message}, None)
+    sent = json.dumps([event, crumb])
+    assert "CANARY" not in sent
+    assert "user_2abc" not in sent
+    assert event["exception"]["values"][0]["value"] == f"Client error '429 Too Many Requests' for url '{cleaned}"
+    assert event["message"] == event["logentry"]["formatted"] == crumb["message"]
+    assert event["extra"] == {"last_url": "https://api.example.com/v1/users/{id}/search"}
+
+
 def test_logged_error_reaches_sentry_scrubbed() -> None:
     """OBS-02: an ERROR log becomes an event whose filled-in message carries the log's arguments."""
     transport = _EventCapture()

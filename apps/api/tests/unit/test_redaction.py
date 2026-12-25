@@ -18,9 +18,11 @@ from app.kernel.infrastructure.redaction import (
     TRUNCATED,
     redact,
     redact_text,
+    strip_url_queries,
 )
 from app.kernel.infrastructure.sentry import scrub_breadcrumb, scrub_event  # pack:sentry
 from app.kernel.request_context import request_id_var
+from tests.cpu_budget import within
 
 JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJjYW5hcnkifQ.c2lnbmF0dXJlY2FuYXJ5"
 UNICODE_ADDRESSES = [
@@ -260,6 +262,47 @@ class TestSecretsInAddressesAndHeaders:
     )
     def test_a_header_that_carries_a_key_is_redacted_by_its_name(self, header: str) -> None:
         assert redact({"headers": {header: "CANARY"}}) == {"headers": {header: REDACTED}}
+
+
+class TestQueriesAreCutFromText:
+    """An address inside a sentence loses its query and fragment: they hold what a user typed."""
+
+    @pytest.mark.parametrize(
+        ("text", "kept"),
+        [
+            ("GET /search?q=private now", "GET /search now"),
+            ("for url 'https://api.example/s?q=private&n=5'", "for url 'https://api.example/s'"),
+            ('the "https://api.example/s#private" page.', 'the "https://api.example/s" page.'),
+            ("(see https://api.example/s?q=private).", "(see https://api.example/s)."),
+            ("url=https://api.example/s?q=private,", "url=https://api.example/s,"),
+            ("failed on '/s?q=private'", "failed on '/s'"),
+            ("<https://api.example/s?q=private>", "<https://api.example/s>"),
+            ("GET /sign-up?ticket=[REDACTED] 200", "GET /sign-up 200"),
+            ("GET /s?tags=[1,2] 200", "GET /s 200"),
+            ("(see /s?q=a(b)) now", "(see /s) now"),
+            ("(in /files/(draft)?v=2) now", "(in /files/(draft)) now"),
+            ("is it done?", "is it done?"),
+            ("why? because #1", "why? because #1"),
+            ("https://api.example/s", "https://api.example/s"),
+        ],
+    )
+    def test_queries_and_fragments_are_cut(self, text: str, kept: str) -> None:
+        assert strip_url_queries(text) == kept
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "a://" * 10_000,
+            "a" * 40_000 + "?",
+            "/" * 20_000 + "?" * 20_000,
+            "?" * 40_000,
+            "x?" * 20_000,
+            "/" + "(" * 20_000 + "?" + ")" * 20_000,
+        ],
+        ids=["many schemes", "a long word", "slashes then marks", "marks", "short words", "many brackets"],
+    )
+    def test_cutting_them_takes_linear_time(self, text: str) -> None:
+        within(0.05, lambda: strip_url_queries(text))
 
 
 def fuzz(fragments: list[str], *, seed: int, count: int = 20_000, pieces: int = 12) -> list[str]:
