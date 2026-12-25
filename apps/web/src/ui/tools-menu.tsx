@@ -28,6 +28,7 @@ export const TOOLS: readonly Tool[] = [
   { href: "/webhooks", label: "Webhooks" }, // pack:outgoing-webhooks
   { href: "/rerank", label: "Reranking" }, // pack:rerank
   { href: "/search", label: "Search" }, // pack:app-search
+  { href: "/feature-flags", label: "Feature flags" }, // pack:feature-flags
 ];
 
 /**

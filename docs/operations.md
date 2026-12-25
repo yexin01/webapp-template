@@ -50,12 +50,14 @@ An ERROR log line becomes a Sentry event. The same failure at one call site goes
 | Apply reconciliation | `pnpm billing:reconcile --apply` | When a dry run shows divergences you have reviewed | <!-- pack:stripe -->
 | Prune rate-limit counters, processed outbox events and expired idempotency keys | Job `prune-expired` ([Scheduled jobs](#scheduled-jobs)) | Daily |
 | Dependency audit | `pnpm security:audit` | Weekly and before releases |
+| Turn a flag on or off, or see the rules | In `apps/api`: `uv run python -m app.cli flags list`, `flags set <key> on` or `off`, `flags clear <key>` ([Feature flags](features/feature-flags.md#roll-it-out)). To turn a broken feature off for everyone: `flags set <key> off`, then clear the rules that say on for one user or organization, which `flags list` shows. A database that is not on this machine needs `--allow-remote`, which needs the owner's authorization | When needed | <!-- pack:feature-flags -->
 | Replay a missed Stripe delivery | Workbench > Webhooks > the endpoint > Event deliveries > **Resend** (up to 15 days after the event), or `stripe events resend <event_id> --webhook-endpoint=<endpoint_id>` (up to 30 days). Then `pnpm billing:reconcile` | After a failed delivery | <!-- pack:stripe -->
 
 Stripe retries a failed delivery automatically for up to three days with exponential back-off in live mode; events created in a sandbox are retried three times over a few hours ([Stripe: webhooks](https://docs.stripe.com/webhooks)). Sending an event again by hand does not stop the automatic retries. <!-- pack:stripe -->
 
 `job` reads the full API configuration from `.env` or the environment, the secrets of the integrations included.
 `pnpm billing:reconcile` does too, `STRIPE_WEBHOOK_SECRET` included. <!-- pack:stripe -->
+`python -m app.cli flags` does too. <!-- pack:feature-flags -->
 
 <!-- pack:stripe:start -->
 ### Reading a reconciliation report

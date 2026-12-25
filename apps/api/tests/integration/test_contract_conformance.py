@@ -252,6 +252,10 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
         for operation, more in text_operations.items():
             sweep("POST", f"{base}/{operation}", 200, json={"text": words, **more}, headers=a)
     # pack:nlp:end
+    # pack:feature-flags:start
+    sweep("GET", f"{api}/feature-flags", 200, headers=a)
+    sweep("GET", f"{api}/orgs/{ORG}/feature-flags", 200, headers=a)
+    # pack:feature-flags:end
     # `pnpm new:module` adds the requests of each module it generates above the marker below.
     # new:module:sweep
 
@@ -306,6 +310,7 @@ def test_every_operation_answers_as_the_document_says_when_signed_in(sweep: Swee
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/rerank", 404, json={"query": "x", "documents": ["x"]}, headers=a)
     # pack:rerank:end
     sweep("POST", f"{api}/orgs/{OTHER_ORG}/search", 404, json={"query": "one"}, headers=a)  # pack:app-search
+    sweep("GET", f"{api}/orgs/{OTHER_ORG}/feature-flags", 404, headers=a)  # pack:feature-flags
     # pack:nlp:start
     for operation, more in text_operations.items():
         sweep("POST", f"{api}/orgs/{OTHER_ORG}/nlp/{operation}", 404, json={"text": words, **more}, headers=a)
