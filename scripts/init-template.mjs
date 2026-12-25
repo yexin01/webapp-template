@@ -41,7 +41,8 @@
  * initializing is not touched again, so the adopter's later edits stay. A run
  * that would delete a folder holding what git could not give back (a file it
  * neither tracks nor ignores, a change not committed) stops before it changes
- * anything. A file git ignores goes with its folder.
+ * anything, as does one in a checkout git cannot read. A file git ignores goes
+ * with its folder.
  *
  * The optional integrations are the packs of scripts/lib/packs.mjs. They are
  * picked on the first run only (REPO-13): --with keeps the named ones, and what
@@ -478,6 +479,13 @@ const envCreated = !existsSync(envFile);
 const steps = firstRun && !dryRun && selection.remove.length ? CONSISTENCY_STEPS : [];
 
 if (!dryRun) {
+  // A checkout git will not read (git is missing, or the folder is another user's: "dubious ownership") cannot say what
+  // is the adopter's: the run stops instead of deleting what it cannot tell apart.
+  const unread = removals.length && existsSync(path.join(root, ".git")) ? gitRefusal() : null;
+  if (unread) {
+    console.error(`init-template: git cannot read this checkout, so your files cannot be told from the template's and nothing was changed:\n${unread}`);
+    process.exit(2);
+  }
   const unsaved = removals.length ? unsavedInRemovals() : [];
   if (unsaved.length) {
     const more = unsaved.length > 10 ? `\n  and ${unsaved.length - 10} more` : "";
@@ -644,6 +652,12 @@ function git(...args) {
   return result.status === 0 ? result.stdout : "";
 }
 
+/** Why git cannot read the repository the root holds, in git's words, or null when it can. */
+function gitRefusal() {
+  const result = spawnSync("git", ["rev-parse", "--git-dir"], { cwd: root, encoding: "utf8" });
+  return result.status === 0 ? null : (result.error?.message ?? result.stderr).trim();
+}
+
 /** Whether the root is a git checkout of its own, never a folder inside a repository around it. */
 function ownCheckout() {
   const real = (file) => {
@@ -660,8 +674,8 @@ function ownCheckout() {
 /**
  * What stands in a folder the run deletes and git could not give back: a file it neither tracks nor ignores, and a
  * change that is not committed (where there is no commit yet: not staged). An ignored file (a cache, mostly) goes with
- * its folder. Nothing is said where git cannot tell the adopter's files from the template's: without a checkout of the
- * project's own, or with one that tracks nothing yet.
+ * its folder. Nothing is said where there is nothing to tell the adopter's files from the template's by: without a
+ * checkout of the project's own, or with one that tracks nothing yet.
  */
 function unsavedInRemovals() {
   if (!ownCheckout() || !git("ls-files")) return [];

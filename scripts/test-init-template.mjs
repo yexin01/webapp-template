@@ -837,6 +837,12 @@ try {
       `files git could not give back were not named and kept (exit ${stopped.status}): ${stopped.stderr.trim()}`,
     );
     check(state() === untouched, "a run stopped for uncommitted files changed files");
+    // A checkout git will not read (here: taken for another user's folder) cannot say what is the adopter's.
+    const unread = init(unsaved, identity, { GIT_TEST_ASSUME_DIFFERENT_OWNER: "1", GIT_CONFIG_NOSYSTEM: "1" });
+    check(
+      unread.status === 2 && /git cannot read this checkout/.test(unread.stderr) && unread.stderr.includes("safe.directory") && state() === untouched,
+      `a run in a checkout git cannot read was not stopped with git's words (exit ${unread.status}): ${unread.stderr.trim()}`,
+    );
     // Staged is not kept yet: once the deletion is staged too, no tree holds them.
     unsavedGit("add", "-A");
     const added = init(unsaved, identity);
