@@ -1,6 +1,7 @@
 import { SignUpButton } from "@clerk/nextjs";
 import Link from "next/link";
 
+import { pageMetadata, siteStructuredData, StructuredData } from "@/features/seo"; // pack:seo
 import { OperatorOnly } from "@/ui/operator-only";
 import { SignedInOnly, SignedOutOnly } from "@/ui/signed-in-state";
 
@@ -10,6 +11,7 @@ const LEAD = [
   "Free and Pro billing,", // pack:stripe
   "and observability — with tenant isolation enforced on the server.",
 ].join(" ");
+export const metadata = pageMetadata({ description: LEAD, path: "/" }); // pack:seo
 
 export default function HomePage() {
   return (
@@ -35,6 +37,9 @@ export default function HomePage() {
           </SignUpButton>
         </SignedOutOnly>
       </div>
+      {/* pack:seo:start */}
+      <StructuredData data={siteStructuredData()} />
+      {/* pack:seo:end */}
     </section>
   );
 }

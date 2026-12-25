@@ -36,7 +36,7 @@ import {
 } from "../lib/packs.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "feature-flags"];
+const PUBLIC = ["stripe", "sentry", "posthog", "resend", "llm", "scrape", "files", "rag", "mcp", "websearch", "assistant", "notifications", "outgoing-webhooks", "rerank", "scholar", "app-search", "nlp", "seo", "feature-flags"];
 /** The public packs but these, in manifest order. */
 const allBut = (...names) => PUBLIC.filter((name) => !names.includes(name));
 const join = (lines, eol = "\n") => lines.join(eol);
@@ -88,6 +88,7 @@ test("the manifest holds the public packs in order, then the internal template p
       ["scholar", ["references", "papers", "citations"], "Find scholarly works, look one up by its DOI, write citations", "OpenAlex, Crossref or Semantic Scholar"],
       ["app-search", ["find", "command-palette"], "Search over the app's own rows, from a box on every page", "None: the app's own database"],
       ["nlp", ["text-tools", "text-operations"], "Summarize, classify, extract from, translate and redact a text", "The llm pack's model"],
+      ["seo", ["sitemap", "robots", "open-graph"], "Public pages for search engines and shared links: robots.txt, a sitemap, canonical addresses, cards, structured data", "None: the app itself"],
       ["feature-flags", ["flags", "toggles"], "Turn a feature on for one user, one organization or a share of users", "None: the app's own database"],
       ["template", [], "Template tooling", "none"],
     ],
@@ -112,6 +113,7 @@ test("the manifest holds the public packs in order, then the internal template p
       "SCHOLAR_PROVIDER, SCHOLAR_API_KEY (production, for OpenAlex and Semantic Scholar), SCHOLAR_CONTACT_EMAIL (Crossref)",
       "None",
       "None of its own (the llm pack's)",
+      "None (APP_BASE_URL)",
       "None",
       "",
     ],
@@ -697,6 +699,43 @@ test("nlp's identifiers match its module, settings, page and names, and never th
     "kernlp",
   ]) {
     assert.doesNotMatch(miss, nlp, miss);
+  }
+});
+
+test("seo's identifiers match its feature, settings and files, and never what the scrape pack or the kernel says", () => {
+  const seo = PACKS.find((p) => p.name === "seo").identifiers;
+  for (const hit of [
+    'import { pageMetadata, StructuredData } from "@/features/seo";',
+    "export const metadata = pageMetadata({ description: LEAD, path: \"/\" });",
+    "[the guide](docs/features/seo.md)",
+    "--selection no-seo",
+    "SEO-03: only production is indexed",
+    "apps/web/src/app/opengraph-image.tsx",
+    'openGraph: { type: "website", siteName }',
+    "a JSON-LD block, serializeJsonLd, a json_ld field",
+    "NEXT_PUBLIC_SITE_ORIGIN, NEXT_PUBLIC_SITE_NAME",
+    "siteOrigin: browserOrigin(value), siteName",
+    'return { robots: { index: false }, other: "noindex" };',
+    "apps/web/src/app/robots.ts and app/sitemap.ts",
+  ]) {
+    assert.match(hit, seo, hit);
+  }
+  for (const miss of [
+    // The scrape pack reads other sites' robots.txt and sitemaps.
+    "robots = RobotsRules.parse(await fetch_robots(origin))",
+    "apps/api/app/modules/scrape/adapters/robots.py",
+    "sitemap.xml names the pages of a site",
+    "test_scrape_sitemaps.py",
+    // The scrape pack reads the Open Graph tags of other sites' pages.
+    "def test_open_graph_stands_in_for_what_is_missing() -> None:",
+    // The kernel's canonical addresses, and words that hold the letters.
+    "the canonical address of a URL",
+    "const { organization } = useOrganization();",
+    "git check-ignore --no-index --stdin",
+    "website_name: str",
+    "a SiteHeader",
+  ]) {
+    assert.doesNotMatch(miss, seo, miss);
   }
 });
 

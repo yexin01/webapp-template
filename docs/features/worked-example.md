@@ -104,6 +104,8 @@ class PageWatchNews(DomainEvent):
 
 ## 3. Storage
 
+The lines marked `pack:app-search` below are what `new:module` writes for the search over the app's rows ([app-search.md](app-search.md)). Keep them in an app that keeps `app-search`, and leave them out of one that does not.
+
 Replace `apps/api/app/modules/page_watches/ports.py`:
 
 ```python
@@ -117,6 +119,7 @@ from typing import Protocol
 from uuid import UUID
 
 from app.kernel.pagination import PageCursor
+from app.kernel.search_sources import Found  # pack:app-search
 from app.kernel.tenancy import TenantContext
 from app.modules.page_watches.domain import DuePage, PageWatch
 
@@ -125,6 +128,7 @@ class PageWatchesRepository(Protocol):
     """Tenant-scoped storage. Row-level security enforces the tenant again in the database."""
 
     def list(self, ctx: TenantContext, limit: int, after: PageCursor | None) -> list[PageWatch]: ...
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]: ...  # pack:app-search
     def create(self, ctx: TenantContext, name: str, url: str) -> PageWatch: ...
     def delete(self, ctx: TenantContext, item_id: UUID) -> bool: ...
     def count_mine(self, ctx: TenantContext) -> int: ...
@@ -307,6 +311,7 @@ from app.kernel.jobs import TIME_BUDGET_SECONDS, JobSummary
 from app.kernel.notices import Notice, Notifier
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import Clock, Transactions, Tx
+from app.kernel.search_sources import Found, SearchSource  # pack:app-search
 from app.kernel.tenancy import ContextKind, TenantContext
 from app.modules.identity.api import UserDeleted
 from app.modules.page_watches.domain import (
@@ -348,6 +353,18 @@ class PageWatchesService:
         with self._tx.as_tenant(ctx) as t:
             return t.repo.list(ctx, bounded_limit(limit), after)
 
+    # pack:app-search:start
+    def search_titles(self, ctx: TenantContext, query: str, limit: int) -> tuple[Found, ...]:
+        """The context's watches whose name holds every word of ``query``: what ``list`` reads, narrowed by name."""
+        authorize(ctx, PAGE_WATCH_READ)
+        with self._tx.as_tenant(ctx) as t:
+            return t.repo.search_titles(ctx, query, bounded_limit(limit))
+
+    def search_source(self) -> SearchSource:
+        """How watches are found (FIND-01). A hit opens the page that lists them."""
+        return SearchSource("page_watches", "Page watches", PAGE_WATCH_READ, self.search_titles, "/page-watches")
+
+    # pack:app-search:end
     def capabilities(self, ctx: TenantContext) -> Capabilities:
         """The UI shows actions from this, never from a role. ``delete`` says whether anyone's watch may be deleted;
         each watch says whether it may (``may_delete``)."""
@@ -753,11 +770,12 @@ and add it to the list in `ui/tools-menu.tsx`:
 
 ## 9. The tests
 
-The generated tests create watches with a name only. Give them an address (run the first command before you create the job's test below, which it would change too):
+The generated tests create watches with a name only. Give them an address (run the first command before you create the job's test below, which it would change too). In an app that keeps `app-search`, the generated search tests also name the page a hit opens: the last command makes it the page of the watches, and does nothing elsewhere.
 
 ```bash
 perl -pi -e 's#json=\{"name":#json={"url": "https://example.com/article", "name":#g' apps/api/tests/integration/test_page_watches*.py
 perl -pi -e 's#json=\{"name":#json={"url": "https://example.com/article", "name":#g if /page-watches/' apps/api/tests/integration/test_contract_conformance.py
+perl -pi -e 's#page="/dashboard",#page="/page-watches",#' apps/api/tests/integration/test_page_watches.py
 ```
 
 In the generated `tests/integration/test_page_watches.py`, the tests still speak of one permission for deleting. Replace `PAGE_WATCH_DELETE` with `PAGE_WATCH_DELETE_ANY` everywhere in that file: what its tests grant or take away is the deleting of anyone's watch. Let the admin create the item of `test_the_role_recheck_applies_the_declared_permission`, so that the grant is what lets the member delete it, and the member that of `test_denial_by_the_role_recheck_is_audited`, so that the downgraded admin meets a watch that is not their own; the action that one expects in the audit log is then `page_watch:delete_any`. And replace `test_members_create_but_only_admins_delete` with:

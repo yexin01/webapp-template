@@ -326,6 +326,7 @@ If you trust the URL of step 1, you can create the endpoints first, set every va
 - **Stable URL.** Each branch has a stable URL, exposed as `VERCEL_BRANCH_URL` ([Vercel: system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables)); each deployment also has its own `VERCEL_URL`. On a Preview deployment of a preview application the API and the web proxy trust both for sign-in automatically. They are not used for anything else.
 - **`APP_BASE_URL`** is one value for the Preview scope. Set it to the stable URL of the branch you test on. The API's CORS origin uses it.
   So do Stripe's redirect URLs, so test billing on the deployment at that URL. <!-- pack:stripe -->
+  The canonical addresses of a preview name it too; a preview is never indexed ([features/seo.md](features/seo.md)). <!-- pack:seo -->
 - **Clerk keys.** Previews on `*.vercel.app` use the Clerk development instance, and live keys are refused outside production. Clerk's Vercel guide says "You will also need a domain that you own, as you cannot use a `*.vercel.app` domain for production" ([Clerk: deploy to Vercel](https://clerk.com/docs/guides/development/deployment/vercel)). The installed Clerk SDK (`@clerk/shared` 4.40.0, `proxy.mjs`; `@clerk/nextjs` 7.9.15) also contains an automatic proxy for production keys on a `*.vercel.app` production URL, which Clerk's pages do not describe and this template neither uses nor tests. Production needs your own domain (D13).
 - **[YOU D12]** Create the webhook endpoints of each deployed environment, starting with Preview: a Clerk endpoint (five events), pointing at that environment's own URL, with its own signing secret in `CLERK_WEBHOOK_SIGNING_SECRET` of that scope; then redeploy.
   With billing, a Stripe event destination too (payload **Snapshot**, 14 events), with its own signing secret in `STRIPE_WEBHOOK_SECRET`. <!-- pack:stripe -->
@@ -394,6 +395,7 @@ Go-live is a sequence of steps that need your accounts. Do them in this order; t
 **[YOU D13]** A production instance needs a domain you own ([Clerk: deploy to production](https://clerk.com/docs/guides/development/deployment/production), [Clerk: Vercel](https://clerk.com/docs/guides/development/deployment/vercel)).
 
 1. Add the domain to the Vercel project and set `APP_BASE_URL` (Production) to its `https` origin.
+   It is also the address that search engines and shared links are given ([features/seo.md](features/seo.md)). <!-- pack:seo -->
 2. In the Clerk Dashboard, create the production instance from the development instance's settings (Clerk copies most of them). Check afterwards that Organizations is enabled with **Membership optional** ([setup.md](setup.md#clerk)), and that **Allow users to delete their accounts** is set as you decided in S12 (settings are per instance, and what Clerk copies is not listed here). Clerk also documents a guided command, `npx clerk@latest deploy` (NOT VERIFIED here).
 3. Add exactly the DNS records the Domains page shows. Propagation can take up to 48 hours. On Cloudflare, set the record for the Frontend API subdomain to "DNS only" so it is not proxied. When every record verifies, a **Deploy certificates** button appears: select it. To check propagation from a terminal, query a record with `dig +short CNAME <name>` (the Frontend API record is usually `clerk.<your-domain>`; the Domains page shows the exact names).
 4. Re-enter what does not copy over: "SSO connections, Integrations, and Paths settings do not copy over". Set Paths so sign-in and sign-up live on your application domain at `/sign-in` and `/sign-up`. Create your own OAuth client ID and secret for each social provider you enable ("In production, these are not secure and you will need to provide your own").
@@ -478,6 +480,7 @@ After go-live, with the owner's authorization (A5): set `DIAGNOSTICS_ENABLED=tru
 - the Firecrawl check on `/integrations`, with `SCRAPE_PROVIDER=firecrawl`: it asks for the account's credits and reads no page <!-- pack:scrape -->
 - the Reranking check on `/integrations`, with reranking on: one call about two sentences, which your plan counts <!-- pack:rerank -->
 - the Scholarly works check on `/integrations`, with scholarly works on: one lookup of a fixed DOI, which the index's allowance counts <!-- pack:scholar -->
+- `/robots.txt`, `/sitemap.xml` and `/opengraph-image/card.png`, fetched without signing in: the first two name your domain, the third is the card ([features/seo.md](features/seo.md)) <!-- pack:seo -->
 - the membership-removal procedure ([integrations.md](integrations.md#checking-an-integration))
 
 ## Rollback
