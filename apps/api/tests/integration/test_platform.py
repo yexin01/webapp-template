@@ -778,8 +778,8 @@ def test_a_refresh_that_read_the_directory_before_the_deletion_cannot_bring_the_
 
 
 def test_a_membership_row_left_in_a_deleted_organization_grants_nothing(clerk_harness: Harness) -> None:
-    """A refresh that began before organization.deleted can commit its membership after the webhook removed the
-    others. The row is there and the organization is deleted: the lookup ignores it (TEN-05)."""
+    """Should a membership row ever be in a deleted organization (a refresh holds the organization, so one no longer
+    leaves it there: test_membership_guards.py), the lookup ignores it (TEN-05)."""
     h = clerk_harness
     headers = h.login("user_m")
     h.directory.set("user_m", [ExternalMembership("org_gone", Role.ADMIN)])

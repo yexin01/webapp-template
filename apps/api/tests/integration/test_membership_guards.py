@@ -103,6 +103,43 @@ def test_organization_deleted_removes_its_membership_rows(two_users: Harness) ->
     assert [row for row in superuser_query(h.database_url, MEMBERSHIPS) if row[1] == "org_x"] == []
 
 
+@pytest.mark.parametrize("first", ["the refresh", "the deletion"])
+def test_a_refresh_that_meets_the_organizations_deletion_leaves_no_membership_in_it(
+    two_users: Harness, first: str
+) -> None:
+    """A read of the provider taken before the deletion still lists the organization. Whichever of the two writes
+    first, the other one waits for it: a deletion that did not wait would not see the row a refresh had inserted and
+    not yet committed, and that row would stay in a deleted organization."""
+    h = two_users
+    h.container.identity.resolver.personal(VerifiedIdentity("user_c"))
+    uid = user_id(h, "user_c")
+    listed, stamp = [ExternalMembership("org_x", Role.MEMBER)], h.clock.now() + timedelta(seconds=1)
+    transactions = h.container.identity.resolver._tx
+    done = threading.Event()
+
+    def other() -> None:
+        with transactions.as_system() as t:
+            if first == "the refresh":
+                t.repo.mark_org_deleted("org_x")
+            else:
+                t.repo.replace_user_memberships(uid, listed, stamp)
+        done.set()
+
+    with psycopg.connect(h.database_url) as open_transaction:
+        repo = PgIdentityRepository(open_transaction)
+        if first == "the refresh":
+            assert repo.replace_user_memberships(uid, listed, stamp)
+        else:
+            repo.mark_org_deleted("org_x")
+        thread = threading.Thread(target=other)
+        thread.start()
+        wait_for_lock_wait(h.database_url, or_until=done)  # until the other one waits, or has finished
+        open_transaction.commit()
+        thread.join(15)
+    assert done.is_set()
+    assert [row for row in superuser_query(h.database_url, MEMBERSHIPS) if row[1] == "org_x"] == []
+
+
 # -- Role changes and removals are applied within the bound (TEN-07) ---------------------------
 
 
