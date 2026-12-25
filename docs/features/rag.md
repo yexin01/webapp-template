@@ -71,7 +71,7 @@ Idempotency-Key: 4f1c9a7e-release-plan
 }
 ```
 
-Instead of `title` and `text`, give `{"file_id": "..."}` for one of your files ([`GET /api/v1/files`](../../packages/contracts/openapi.json)): only a file whose text is stored can be added, and one still being read makes the document `waiting`. `already_added` is true, and `document` the existing one, when the knowledge base holds this content or this file already. `truncated` is true when a web page was too long to be read at once and only its first part was added.
+Instead of `title` and `text`, give `{"file_id": "..."}` for one of your files ([`GET /api/v1/files`](../../packages/contracts/openapi.json)): a file whose text is stored can be added, and one still being read too, which makes the document `waiting`. A file whose upload is not completed, or one no text can be read from, is refused. `already_added` is true, and `document` the existing one, when the knowledge base holds this content or this file already. `truncated` is true when a web page was too long to be read at once and only its first part was added.
 
 `GET /api/v1/rag/documents?limit=20` lists them newest first, with `next_cursor`, `can` (`add`, `delete`), `available` (false while no embedding model is configured) and `answers` (false while no language model is: a question can be searched, not answered). A moment later the document above answers `status: "ready"`, `passage_count: 1`.
 
@@ -114,7 +114,7 @@ POST /api/v1/rag/search
 | `401`, `403`, `404` | | Not signed in; not allowed; a file or document of another owner, or not a member of the organization |
 | `409` | `CONFLICT` | A file not yet uploaded, a full knowledge base, or a retry of a document that did not fail or whose file could not be read |
 | `422` | `VALIDATION_FAILED` | A field is missing, too long (a text over 200,000 characters) or of the wrong type |
-| `429` | `RATE_LIMITED`, `BUDGET_EXCEEDED` | The caller's searches a minute, no free place, or a budget of the day; `Retry-After` |
+| `429` | `RATE_LIMITED`, `BUDGET_EXCEEDED` | The caller's searches a minute (for adding a text or a file, retrying and deleting: the caller's writes a minute), no free place, or a budget of the day; `Retry-After` |
 | `503` | `NOT_CONFIGURED`, `DEPENDENCY_UNAVAILABLE` | No model, a refused key, or a provider that cannot be reached |
 
 No message of an error repeats the query or the text.
@@ -205,7 +205,7 @@ Write or adapt these:
 | File | What it takes from the template | What to give it |
 |---|---|---|
 | `modules/rag/module.py` (under `apps/api/app/`) | `Kernel`, `Contribution`, `Subscription`, `Job`, `AuthDeps`, `OwnThreads`, `CoreSettings` | `service = KnowledgeService(tx, files, embeddings, model, limiter, KnowledgeLimits(searches_per_user_per_minute=20, max_documents_per_owner=1000, answer_min_similarity=0.2), clock)` and `ingestion = Ingestion(tx, files, embeddings, clock=clock, outbox_max_attempts=10)`. `embeddings` and `model` are the two services of [llm.md](llm.md#take-it-elsewhere), with their meter and limits: without those, what is embedded and answered has no budget of a day. `notices = DocumentNotices(tx, NoopNotifier(kinds))` tells nobody how a document ended; `kinds = NoticeKinds()` with `kinds.register([DOCUMENT_READY_NOTICE, DOCUMENT_FAILED_NOTICE])`. Hand in your own `notify(Notice)` of `app/kernel/notices.py` to tell. Run `ingestion.reindex` once a day |
-| `modules/rag/routes.py` | `AuthDeps`, `requires`, `errors`, `StrictInput`, the idempotency dependencies, the page cursors, the request's ID, FastAPI | Your router: `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, then `service.add_text(ctx, title, text)`, `service.add_file(ctx, file_id)`, `service.list(ctx, limit, after)`, `service.retry(ctx, document_id)`, `service.delete(ctx, document_id, request_id)`, `service.search(ctx, query)` and `service.answer(ctx, question)`. Search and answer wait for a provider: run them on threads of their own, `OwnThreads(8)` and `OwnThreads(4)`, so that they do not take those of the other routes |
+| `modules/rag/routes.py` | `AuthDeps`, `requires`, `errors`, `StrictInput`, the idempotency dependencies, the page cursors, the request's ID, FastAPI | Your router: `ctx = TenantContext(user_id=…, external_user_id=…, kind=ContextKind.PERSONAL)`, then `service.add_text(ctx, title, text)`, `service.add_file(ctx, file_id)`, `service.list(ctx, limit, after)`, `service.get(ctx, document_id)`, `service.retry(ctx, document_id)`, `service.delete(ctx, document_id, request_id)`, `service.search(ctx, query)` and `service.answer(ctx, question)`. The list also answers `can` (`service.capabilities(ctx)`), `available` and `answers` (the service's properties of those names): the page of this pack offers what they say. Search and answer wait for a provider: run them on threads of their own, `OwnThreads(8)` and `OwnThreads(4)`, so that they do not take those of the other routes |
 | Your error answers | `kernel/http/problem.py` | Handlers for `DomainError` and for a body that does not fit, or every refusal is a `500` and a `422` repeats what was sent: [the index gives both](README.md#what-the-template-does-around-every-feature) |
 | The queue | `tx.record(event)` and `Subscription` | A queue that records in the same transaction, runs a handler again until it succeeds and can put one off to a given time (`PutOffError`). It calls `ingestion.cut(delivered)` for `DocumentAdded`, `ingestion.embed(delivered)` for `PassagesStored`, `ingestion.file_ready(delivered)` for the files' `FileReady`, `ingestion.file_failed(delivered)` for their `FileFailed` (without it a document waits days for a file nothing will read), `notices.tell_ready(delivered)` for `DocumentReady` and `notices.tell_failed(delivered)` for `DocumentFailed`. The first two take seconds or wait for a provider: give them workers of their own |
 | The transactions and `supabase/migrations/20261222000400_rag.sql` | `adapters/repository.py` asks a psycopg connection and the policies of the migration | `tx.as_tenant(ctx)` and `tx.as_system()`, each giving `repo = PgKnowledgeRepository(conn)` with `record(event)`, `audit(entry)` and `lock_my_role(org_id)`, the first under row-level security as the caller. Your tables under the same rule: the owner filters every query |
@@ -319,9 +319,9 @@ API tests are under `apps/api/tests/`: `integration/test_rag_api.py` unless anot
 
 ## Extend it
 
-- **Another source of documents:** a value of `DocumentSource`, its `CHECK` in a new migration, a method of `KnowledgeService` that ends in `_add`, and a route. What is stored is text: everything after it works unchanged.
-- **Another order of results** (a reranker): `domain/ranking.py` is the whole of it; `fused` takes the two lists and `passages_of` makes passages.
-- **Another chunk size:** the constants of `domain/chunking.py`. Documents already cut keep their passages; delete and add them again.
+- **Another source of documents:** a value of `DocumentSource`, its `CHECK` in a new migration, a method of `KnowledgeService` that ends in `_add`, and a route; then `pnpm contracts`, and a name for it in `SOURCES` of `features/knowledge/describe.ts`, without which the page does not type-check. What is stored is text: everything after it works unchanged. The table lets only a page keep a `url`, and only a file a `file_id`.
+- **Another order of results:** `domain/ranking.py` is the whole of it; `fused` takes the two lists and `passages_of` makes passages. A reranker that asks a model goes between those two calls in `KnowledgeService.search`, where no transaction is open: `domain/` calls nothing.
+- **Another chunk size:** the constants of `domain/chunking.py`. A passage is at most 4,000 characters, the table's `CHECK`: a longer one needs a new migration. Documents already cut keep their passages; delete and add them again.
 
 ### Recipe: vectors of another size
 
@@ -352,7 +352,7 @@ PostgreSQL's HNSW index holds at most 2,000 numbers of type `vector`. For more, 
 
 ### Recipe: another store than PostgreSQL
 
-**Not run.** The port is `KnowledgeRepository` (`ports.py`), and `module.py` builds it with `kernel.transactions(PgKnowledgeRepository)`: give it your factory instead. Keep the documents in PostgreSQL (their state, the hash that makes content unique, the events) and move only the passages: `by_meaning`, `by_words`, `store_passages`, `pending`, `write_vectors`, `restart_vectors`, and the counts that `advance`, `finish` and `fail` make. `by_words` looks in the document's title, the label and the text (the migration's trigger does that here), and `pending` gives each passage's label, which is embedded with it.
+**Not run.** The port is `KnowledgeRepository` (`ports.py`), and `module.py` builds it with `kernel.transactions(PgKnowledgeRepository)`: give it your factory instead. Keep the documents in PostgreSQL (their state, the hash that makes content unique, the events) and move only the passages: `by_meaning`, `by_words`, `store_passages`, `pending`, `write_vectors`, `restart_vectors`, the counts that `advance`, `finish` and `fail` make, and the passages that `embedded_within` looks for. `by_words` looks in the document's title, the label and the text (the migration's trigger does that here), and `pending` gives each passage's label, which is embedded with it.
 
 What your store must promise about tenants:
 
