@@ -239,6 +239,8 @@ Tests are under `apps/api/tests/`; without a file they are in `integration/test_
 | A route that comes to take keys | The list of routes fails until it is changed with it; a permission other than `…:read` cannot be declared | `architecture/test_api_keys_routes.py` |
 | A key in a query, a cookie, `X-Api-Key` or without `Bearer` | `401` | `test_a_key_comes_only_as_a_bearer_token` |
 | A session token that starts like a key | Has a `.`, so it is a session token | `test_a_token_with_the_prefix_and_a_dot_is_a_session_token` |
+| The page left while a new key is on it, or before its answer | The key goes from the page, or is never shown, and the page says to revoke it | `features/api-keys/api-keys-panel.test.tsx` |
+| The answer to a new key lost | The list is read again, and the page says that a new key in it can only be revoked | `features/api-keys/api-keys-panel.test.tsx` |
 | A browser on another origin | CORS is unchanged: it reads nothing | `test_a_browser_on_another_origin_gets_nothing_more_for_a_key` |
 | The MCP endpoint | Takes its own OAuth tokens only | `test_the_mcp_endpoint_never_takes_a_key` | <!-- pack:mcp -->
 | Keys off | Nothing is a key; none is made; old ones can be listed and revoked | `test_off_no_key_is_taken_and_none_is_made` |

@@ -702,6 +702,8 @@ export const PACKS = [
       "supabase/migrations/20261225000300_api_keys.sql",
       "supabase/migrations/20261225000310_api_keys_owner_sign_in.sql",
       "docs/features/api-keys.md",
+      "apps/web/src/features/api-keys/",
+      "apps/web/src/app/api-keys/",
     ],
     // The pack's own names: its module, table and page, what code names it by, its permissions, the route
     // declaration, the key's prefix and the requirement IDs. Never "API key" with a space, nor "apiKey" alone, which

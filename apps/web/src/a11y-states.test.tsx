@@ -5,6 +5,7 @@ import { configure, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToString } from "react-dom/server"; // pack:seo
 
+import { ApiKeysPanel } from "@/features/api-keys"; // pack:api-keys
 import { AppSearchDialog, AppSearchPanel } from "@/features/app-search"; // pack:app-search
 import { AssistantPanel } from "@/features/assistant"; // pack:assistant
 import { BillingPanel, CheckoutConfirmation, Paywall, PlanBadge, ProFeature } from "@/features/billing"; // pack:stripe
@@ -124,6 +125,11 @@ const api = vi.hoisted(() => ({
   firstSteps: vi.fn(),
   setFirstStepsDismissed: vi.fn(),
   // pack:first-steps:end
+  // pack:api-keys:start
+  listApiKeys: vi.fn(),
+  createApiKey: vi.fn(),
+  revokeApiKey: vi.fn(),
+  // pack:api-keys:end
 }));
 const sendTestError = vi.hoisted(() => vi.fn()); // pack:sentry
 /** What the mocks answer for Clerk, the diagnostics decision, and the page's query string. */
@@ -603,6 +609,30 @@ const stepsToTake: Schemas["FirstStepsChecklist"] = {
 };
 
 // pack:first-steps:end
+// pack:api-keys:start
+const apiKey = (over: Partial<Schemas["ApiKey"]> = {}): Schemas["ApiKey"] => ({
+  id: "k1",
+  name: "Nightly export",
+  hint: "a7Qk",
+  permissions: ["project:read"],
+  organization_scoped: false,
+  created_at: "2026-06-01T10:00:00Z",
+  expires_at: "2126-06-01T10:00:00Z",
+  last_used_at: "2026-06-02T10:00:00Z",
+  ...over,
+});
+const apiKeyList = (over: Partial<Schemas["ApiKeyList"]> = {}): Schemas["ApiKeyList"] => ({
+  items: [
+    apiKey(),
+    apiKey({ id: "k0", name: "Old", expires_at: "2026-01-01T10:00:00Z", last_used_at: null }),
+  ],
+  can: { create: true, revoke: true },
+  enabled: true,
+  permissions: ["project:read"],
+  ...over,
+});
+
+// pack:api-keys:end
 
 beforeEach(() => {
   world.clerk = { loaded: true, status: "ready" };
@@ -742,6 +772,13 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async (_orgId: string | null, dismissed: boolean) => ({ dismissed }));
   // pack:first-steps:end
+  // pack:api-keys:start
+  api.listApiKeys.mockReset().mockResolvedValue(apiKeyList());
+  api.createApiKey
+    .mockReset()
+    .mockResolvedValue({ ...apiKey({ id: "k2", name: "CI" }), key: `app_apikey_${"x".repeat(49)}` });
+  api.revokeApiKey.mockReset().mockResolvedValue(undefined);
+  // pack:api-keys:end
   sendTestError.mockReset().mockResolvedValue({ status: "sent", eventId: "evt_1", flushed: true }); // pack:sentry
   vi.spyOn(window, "confirm").mockReturnValue(true);
 });
@@ -2746,6 +2783,109 @@ describe("first steps", () => {
 });
 
 // pack:first-steps:end
+// pack:api-keys:start
+describe("API keys", () => {
+  const listed = async (name = "Nightly export") => {
+    const { container } = render(<ApiKeysPanel />);
+    await screen.findByRole("heading", { name });
+    return container;
+  };
+  const said = async (text: RegExp, over: Partial<Schemas["ApiKeyList"]>) => {
+    api.listApiKeys.mockResolvedValue(apiKeyList(over));
+    const container = await listed();
+    await screen.findByText(text);
+    return container;
+  };
+  const sent = async () => {
+    const container = await listed();
+    const person = user();
+    await person.type(screen.getByRole("textbox", { name: "Name" }), "CI");
+    await person.click(screen.getByRole("checkbox", { name: "project:read" }));
+    await person.click(screen.getByRole("button", { name: "Make key" }));
+    return container;
+  };
+
+  scanned([
+    [
+      "loading",
+      async () => {
+        api.listApiKeys.mockReturnValue(never());
+        const { container } = render(<ApiKeysPanel />);
+        await screen.findByText("Loading API keys…");
+        return container;
+      },
+    ],
+    ["a list", () => listed()],
+    [
+      "no key yet",
+      async () => {
+        api.listApiKeys.mockResolvedValue(apiKeyList({ items: [] }));
+        const { container } = render(<ApiKeysPanel />);
+        await screen.findByText("No keys yet");
+        return container;
+      },
+    ],
+    ["keys turned off", () => said(/turned off on this server/, { enabled: false })],
+    ["no key to make here", () => said(/cannot make keys here/, { can: { create: false, revoke: true } })],
+    ["nothing a key could read", () => said(/nothing a key of yours could read/, { permissions: [] })],
+    [
+      "the list failed",
+      async () => {
+        api.listApiKeys.mockRejectedValue(serverError);
+        const { container } = render(<ApiKeysPanel />);
+        await screen.findByText("Reference: req_500");
+        return container;
+      },
+    ],
+    [
+      "a form with nothing in it sent",
+      async () => {
+        const container = await listed();
+        await user().click(screen.getByRole("button", { name: "Make key" }));
+        await screen.findByText("Choose what the key may read.");
+        return container;
+      },
+    ],
+    [
+      "a new key shown",
+      async () => {
+        const container = await sent();
+        await screen.findByLabelText("Your new key");
+        return container;
+      },
+    ],
+    [
+      "a key being made",
+      async () => {
+        api.createApiKey.mockReturnValue(never());
+        const container = await sent();
+        await screen.findByRole("button", { name: "Making…" });
+        return container;
+      },
+    ],
+    [
+      "a lost answer",
+      async () => {
+        api.createApiKey.mockRejectedValue(serverError);
+        const container = await sent();
+        await screen.findByText(/its text is lost/);
+        return container;
+      },
+    ],
+    [
+      "a revocation that failed",
+      async () => {
+        api.revokeApiKey.mockRejectedValue(unavailable);
+        const container = await listed();
+        await user().click(screen.getByRole("button", { name: "Revoke Nightly export" }));
+        await screen.findByText("Reference: req_503");
+        return container;
+      },
+    ],
+  ]);
+});
+
+// pack:api-keys:end
 describe("integrations panel", () => {
   const loaded = async () => {
     const { container } = render(<IntegrationsPanel />);

@@ -391,6 +391,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - A route that takes keys and counts a limit of its own, or writes anything while it reads, answers a key with `500`.
 - An organization's administrators neither see nor revoke their members' keys.
 - Revoked and expired keys stay in the table until their user is deleted; nothing prunes them.
+- On the page, a new key stays on screen while its tab is hidden, unlike a webhook secret, which can be shown again: it goes when the page is left, at Done, or when it is revoked.
 - Not run: a deployed API, and a browser signed in against Clerk. The page was checked with component tests in jsdom, with axe on its states.
 
 <!-- pack:api-keys:end -->

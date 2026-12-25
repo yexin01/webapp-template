@@ -24,4 +24,5 @@ export const PACKS: readonly string[] = [
   "nlp", // pack:nlp
   "feature-flags", // pack:feature-flags
   "first-steps", // pack:first-steps
+  "api-keys", // pack:api-keys
 ];
