@@ -71,6 +71,9 @@ def test_quotes_and_operators_in_a_query_are_words(h: Harness, query: str) -> No
 def test_a_query_of_nothing_but_invisible_characters_is_refused(h: Harness) -> None:
     assert search(h, "user_alice", "\u200b\u2063").status_code == 400
     assert ask(h, "user_alice", "\u200b").status_code == 400
+    # What stays in a text and still shows nothing: the blank braille pattern, a combining mark with no letter.
+    assert search(h, "user_alice", "\u2800").status_code == 400
+    assert ask(h, "user_alice", " \u0301 ").status_code == 400
 
 
 def test_a_query_with_a_nul_character_is_refused(h: Harness) -> None:
