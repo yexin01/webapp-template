@@ -32,7 +32,6 @@ from app.modules.scrape.domain import (
 from app.modules.scrape.ports import PageReader, SiteLister
 
 _log = logging.getLogger(__name__)
-_DAY = 86_400
 _OFF = "Reading web pages is off in this environment (SCRAPE_MODE=disabled)."
 
 
