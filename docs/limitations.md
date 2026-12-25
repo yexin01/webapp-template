@@ -348,7 +348,7 @@ Nine findings from the architecture review were deferred, with the reason; the l
 - Of a longer PDF only the first `OCR_MAX_PAGES_PER_FILE` pages are read, and of a picture of several pages only the first. A scan whose first pages are all blank is `no_text`, whatever its later pages hold.
 - Words the model invents for a blank page are dropped only when other pages of the same answer have blocks: a one-page blank scan can give words that are not on it.
 - A file is read once. Turning reading on, or changing the model, reads nothing that was read before: upload the file again.
-- A worker stopped during a call, by the longest a function may run or by a crash, reads the file again on its retry, and the provider may bill both calls. The pages of the day bound it.
+- A worker stopped during a call, by the longest a function may run or by a crash, reads the file again on its retry, and a result that cannot be written to the database has it read again too; the provider may bill both calls. The pages of the day bound it.
 - A call can take minutes, and holds one of the four places for slow events of its instance meanwhile.
 - The provider's address is Mistral's own: no setting names another region or a gateway.
 

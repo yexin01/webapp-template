@@ -384,6 +384,30 @@ def test_a_call_that_may_have_been_billed_is_never_sent_again(scans: Callable[..
     assert outbox_of(h, "files.uploaded") == [{"status": "processed", "attempts": 1}]
 
 
+def test_an_answer_that_cannot_be_saved_has_the_file_read_again(
+    scans: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The exception OCR-03 names: nothing says the file was read, so it is read, and billed, once more."""
+    recognizer = Scripted(("read",))
+    h = scans(recognizer)
+    alice = h.login("user_alice")
+    service = h.container.files.service
+    finish, saves = service._finish, []
+
+    def fails_once(*arguments: Any) -> None:
+        saves.append(arguments)
+        if len(saves) == 1:
+            raise RuntimeError("the database went away")
+        finish(*arguments)
+
+    monkeypatch.setattr(service, "_finish", fails_once)
+    file = put_file(h, alice, name="photo.png", media_type="image/png", content=png())
+    assert status_of(h, alice, file["id"]) == ("processing", None)
+    drain_later(h)
+    assert status_of(h, alice, file["id"]) == ("ready", None)
+    assert (len(recognizer.calls), pages_counted(h)) == (2, 2)
+
+
 @pytest.mark.parametrize(
     ("refused", "code"),
     [

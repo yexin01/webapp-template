@@ -243,7 +243,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `integration/test
 
 ## Limits and cost
 
-The provider bills each page it processes, so set a spending limit there. By default one user reads 100 pages a day and everyone together 1,000, a file's first 50 pages at most, with 2 calls at once per API instance; past them a file ends `scan_limit` or waits. A call's pages are counted before it is made. A call can take up to `OCR_TIMEOUT_SECONDS`, after the reading (`FILES_EXTRACT_SECONDS`) and up to 20 seconds of waiting for a place: with the defaults that is 200 seconds, and the worker may start up to 60 seconds after the response, so keep the sum well under the longest a function may run. A worker stopped during a call, by that bound or a crash, reads the file again, and the provider may bill both calls; the pages of the day bound what that can cost.
+The provider bills each page it processes, so set a spending limit there. By default one user reads 100 pages a day and everyone together 1,000, a file's first 50 pages at most, with 2 calls at once per API instance; past them a file ends `scan_limit` or waits. A call's pages are counted before it is made. A call can take up to `OCR_TIMEOUT_SECONDS`, after the reading (`FILES_EXTRACT_SECONDS`) and up to 20 seconds of waiting for a place: with the defaults that is 200 seconds, and the worker may start up to 60 seconds after the response, so keep the sum well under the longest a function may run. A worker stopped during a call, by that bound or a crash, or a result that cannot be written to the database, has the file read again, and the provider may bill both calls; the pages of the day bound what that can cost.
 
 ## What it does not do
 
