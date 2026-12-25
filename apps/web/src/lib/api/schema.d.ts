@@ -2824,7 +2824,7 @@ export interface components {
             publisher: string;
             /**
              * Retracted
-             * @description Whether it was retracted; null where the index does not say
+             * @description Whether the index marks it as retracted, withdrawn or removed; null where it does not say
              */
             retracted: boolean | null;
             /**

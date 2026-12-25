@@ -476,7 +476,7 @@ describe("a work", () => {
     expect(within(second!).queryByRole("link", { name: /^Free copy/ })).toBeNull();
   });
 
-  it("marks a work that was retracted, and no other", async () => {
+  it("marks a work that was retracted or withdrawn, and no other", async () => {
     api.scholarSearch.mockResolvedValue(
       answer(
         work("w1", { retracted: true }),
@@ -488,9 +488,9 @@ describe("a work", () => {
     render(<ScholarPanel />);
     await search("tides");
     const [first, second, third] = screen.getAllByRole("listitem");
-    expect(within(first!).getByText("Retracted")).toBeInTheDocument();
-    expect(within(second!).queryByText("Retracted")).toBeNull();
-    expect(within(third!).queryByText("Retracted")).toBeNull();
+    expect(within(first!).getByText("Retracted or withdrawn")).toBeInTheDocument();
+    expect(within(second!).queryByText("Retracted or withdrawn")).toBeNull();
+    expect(within(third!).queryByText("Retracted or withdrawn")).toBeNull();
   });
 
   it("names five authors, and counts the others", async () => {

@@ -1332,7 +1332,7 @@ describe("scholarly works", () => {
       async () => {
         const container = await asked("tides");
         await screen.findByRole("link", { name: "Free copy of Tides: an overview, opens in a new tab" });
-        await screen.findByText("Retracted");
+        await screen.findByText("Retracted or withdrawn");
         await user().click(screen.getByText("Abstract"));
         return container;
       },

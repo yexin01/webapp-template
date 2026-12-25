@@ -522,7 +522,7 @@ function WorkRow({ orgId, work, style }: { orgId: string | null; work: Work; sty
         <h3 dir="auto">{isWeb(work.url) ? <OutsideLink href={work.url}>{name}</OutsideLink> : name}</h3>
         {work.retracted && (
           <p>
-            <span className={`badge ${styles.retracted}`}>Retracted</span>
+            <span className={`badge ${styles.retracted}`}>Retracted or withdrawn</span>
           </p>
         )}
         {authors && <p dir="auto">{authors}</p>}

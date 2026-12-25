@@ -171,7 +171,9 @@ class ScholarWork(BaseModel):
     url: str | None = Field(description="Where the work is: the address of its DOI when it has one")
     open_access_url: str | None = Field(description="Where the work can be read for free, if the index names a place")
     cited_by: int | None = Field(description="How many works cite it, by the index's count")
-    retracted: bool | None = Field(description="Whether it was retracted; null where the index does not say")
+    retracted: bool | None = Field(
+        description="Whether the index marks it as retracted, withdrawn or removed; null where it does not say"
+    )
     volume: str
     issue: str
     pages: str

@@ -30,8 +30,10 @@ A work: ``DOI``, ``title`` and ``subtitle`` (lists), ``author[]`` (``given``, ``
 an organization, ``ORCID``), ``issued`` (``{"date-parts": [[year, month, day]]}``, of which the year alone is
 required), ``container-title`` (a list), ``type``, ``abstract`` (JATS as text), ``URL``, ``is-referenced-by-count``,
 ``page``, ``article-number``, ``volume``, ``issue``, ``publisher``, ``updated-by[]`` (the notices about it: one of
-``type`` ``retraction`` says that it was retracted) and ``license[]`` (``URL``, ``content-version``,
-``delay-in-days``). Many abstracts begin with a heading, ``<jats:title>Abstract</jats:title>``, which is left out.
+``type`` ``retraction``, ``withdrawal`` or ``removal`` says that the work was taken back; the types are listed at
+https://www.crossref.org/documentation/crossmark/participating-in-crossmark/) and ``license[]`` (``URL``,
+``content-version``, ``delay-in-days``). Many abstracts begin with a heading, ``<jats:title>Abstract</jats:title>``,
+which is left out.
 
 Not said there, and chosen (``docs/limitations.md``): the members of a list's ``message`` (``items``, from the
 older description at https://github.com/CrossRef/rest-api-doc, which calls itself out of date); the ids of the types,
@@ -91,6 +93,8 @@ _TYPES = {
 # Crossref's filter keeps the works with any licence. Fewer of them are free to read by the rule below, so more are
 # asked for than are wanted.
 _ROWS_PER_FREE_WORK = 3
+# The types of a notice by which a work was taken back. A partial retraction, a correction or a concern leaves it.
+_TAKEN_BACK = frozenset({"retraction", "withdrawal", "removal"})
 # How many of a record's licences are read. Records carry a few (one for each version and its use), each one's
 # address is read, and a list has no end of its own: past these, a work is not said to be free to read.
 _MOST_LICENCES = 50
@@ -170,7 +174,7 @@ def _work(item: dict[str, Any]) -> Work | None:
         url=item.get("URL"),
         open_access_url=doi_address(doi) if doi and _free_to_read(item) else None,
         cited_by=item.get("is-referenced-by-count"),
-        retracted=any(notice.get("type") == "retraction" for notice in notices),
+        retracted=any(a_word(notice.get("type")) in _TAKEN_BACK for notice in notices),
         volume=item.get("volume"),
         issue=item.get("issue"),
         pages=a_word(item.get("page")) or item.get("article-number"),

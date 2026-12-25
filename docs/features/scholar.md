@@ -91,7 +91,7 @@ The mock answers:
 }
 ```
 
-A search may return fewer works than asked for: the index found fewer, or some were left out or filtered out. What an index does not say is `null` or `""`, never a guess: `retracted` is `null` at Semantic Scholar, which does not say. `published` is as exact as the index is (`2024`, `2024-03` or `2024-03-15`). A work names at most 50 authors: `authors_left_out` counts the others, and `last_author` is the work's last one where the index names every author. `type` is `article`, `preprint`, `book`, `chapter`, `dataset`, `thesis` or `other`.
+A search may return fewer works than asked for: the index found fewer, or some were left out or filtered out. What an index does not say is `null` or `""`, never a guess: `retracted` is `true` where the index marks the work as retracted, withdrawn or removed, and `null` where it does not say, as Semantic Scholar never does. `published` is as exact as the index is (`2024`, `2024-03` or `2024-03-15`). A work names at most 50 authors: `authors_left_out` counts the others, and `last_author` is the work's last one where the index names every author. `type` is `article`, `preprint`, `book`, `chapter`, `dataset`, `thesis` or `other`.
 
 A lookup:
 
@@ -298,7 +298,7 @@ Around the files, do what the index lists under [What the template does around e
 | The years | its own (`filter`) | its own (`filter`) | its own (`year`) |
 | Only works free to read | its own (`open_access.is_oa`) | **decided here**: it is asked for three times as many works that have a licence, and a work counts when a Creative Commons licence covers its published version from the first day | its own (`openAccessPdf`) |
 | Newest, most cited | its own (`sort`) | **made here**, of its 100 most relevant works: its `sort` would replace the order by relevance | **made here**, of its 100 most relevant works |
-| Retracted | says so; its searches leave such works out, a lookup returns them | read from a notice of retraction in the record | does not say: `null` |
+| Retracted, withdrawn or removed (`retracted`) | `is_retracted` or `is_pulled`; its searches leave pulled works out, a lookup returns them | a notice of `retraction`, `withdrawal` or `removal` in the record | does not say: `null` |
 | An abstract | rebuilt from its inverted index | JATS markup, made plain | plain text |
 | A used-up allowance | `429` with `daily_budget`, or one that asks for more than a minute's wait; `402` | `402` | `402` |
 | Calls at once | as set | 1 without an address, 3 with one, as set with a Plus key | as set |
@@ -330,7 +330,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_schola
 | A date known by its year or its month only | As exact as the index is, in every style | `test_a_date_is_as_exact_as_its_parts`, `test_a_date_is_as_exact_as_the_work_is`, `test_a_date_has_every_slash_and_the_year_alone_is_the_year` |
 | An address that is not `http(s)`, or has credentials or no host | Left out; the page links only what is left, and shows every text as text | `test_an_address_is_kept_only_as_http_with_a_host_and_no_credentials`; `integration/test_scholar_routes.py`: `test_what_an_index_wrote_reaches_the_caller_as_plain_text_and_as_addresses_a_page_may_link`; panel: "shows what an index's record says as text, never as markup" |
 | The same work twice in one answer | Returned once | `test_the_same_work_twice_is_one` |
-| A retracted work | Marked on the page; `null` where the index does not say | `test_retracted_is_what_the_index_says_or_not_known`, `test_a_notice_of_retraction_says_that_the_work_was_retracted`; panel: "marks a work that was retracted, and no other" |
+| A retracted, withdrawn or removed work | Marked on the page; `null` where the index does not say | `test_retracted_is_what_the_index_says_or_not_known`, `test_a_work_that_was_retracted_withdrawn_or_removed_is_marked`, `test_a_notice_of_retraction_says_that_the_work_was_retracted`; panel: "marks a work that was retracted or withdrawn, and no other" |
 | A filter or an order an index lacks | Applied here to what it returned: Crossref's free works and its orders, Semantic Scholar's orders; and every filter is applied again for every caller | `test_a_work_is_free_to_read_under_a_creative_commons_licence_from_its_first_day`, `test_no_order_is_sent_and_it_is_made_here_of_the_hundred_most_relevant`, `test_an_order_it_lacks_is_made_here_of_its_hundred_most_relevant`; `unit/test_scholar_service.py`: `test_what_the_index_found_is_filtered_for_every_caller` |
 | A hyphen in a query, with which Semantic Scholar finds nothing | Sent as a space | `test_a_hyphen_is_sent_as_a_space`, `test_a_query_of_hyphens_finds_nothing_and_calls_nothing` |
 | One record of an index that cannot be made a work | Left out, counted and logged by the part that did not fit, never by its text; the search answers with the others | `TestARecordThatDoesNotFit` |
@@ -363,7 +363,7 @@ Tests are under `apps/api/tests/`: a name without a file is in `unit/test_schola
 | Words written right to left | Each has its own direction | panel: "have their own direction: the search words, a title, the authors, a venue and an abstract" |
 | A model writes an address into its query | The tool gives nothing of the query back | `integration/test_scholar_model_tools.py`: `test_the_tool_gives_back_nothing_of_the_query` | <!-- pack:assistant -->
 | A work with many authors or a long abstract, for a model | Three authors and how many more; the first 600 characters of the abstract, which say that they were cut | `integration/test_scholar_model_tools.py`: `test_three_authors_are_named_and_the_rest_are_counted`, `test_the_start_of_an_abstract_is_returned_and_says_that_it_was_cut` | <!-- pack:assistant -->
-| Whether a work was retracted, for a model | As the index says it: true, false, or null where it does not say | `integration/test_scholar_model_tools.py`: `test_whether_a_work_was_retracted_is_said_as_the_index_says_it` | <!-- pack:assistant -->
+| Whether a work was retracted or withdrawn, for a model | As the index says it: true, false, or null where it does not say | `integration/test_scholar_model_tools.py`: `test_whether_a_work_was_retracted_is_said_as_the_index_says_it` | <!-- pack:assistant -->
 | Results longer than one result of the assistant's tool | The first ones that fit 18,000 characters as JSON are given, none of them cut, and `left_out` counts the others | `integration/test_scholar_model_tools.py`: `test_what_the_tool_returns_is_never_more_than_the_assistant_keeps` | <!-- pack:assistant -->
 
 ## Extend it

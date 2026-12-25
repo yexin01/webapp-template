@@ -169,6 +169,7 @@ OPENALEX_WORK = {
     "open_access": {"is_oa": True, "oa_url": "https://example.org/a.pdf"},
     "cited_by_count": 42,
     "is_retracted": False,
+    "is_pulled": False,
 }
 CROSSREF_WORK = {
     "DOI": "10.5555/ABC.1",
@@ -326,7 +327,7 @@ class TestOpenAlex:
             "per_page": "3",
             "select": (
                 "id,doi,display_name,type,publication_date,publication_date_precision,publication_year,biblio,"
-                "abstract_inverted_index,authorships,primary_location,open_access,cited_by_count,is_retracted,"
+                "abstract_inverted_index,authorships,primary_location,open_access,cited_by_count,is_retracted,is_pulled,"
                 "is_authors_truncated"
             ),
         }
@@ -541,11 +542,27 @@ class TestOpenAlex:
         work = found("openalex", OPENALEX_WORK | {"abstract_inverted_index": {"a": [0], "b": [0]}})
         assert (work.abstract, work.title) == ("", "A first work & more")
 
-    def test_a_retracted_work_says_so(self) -> None:
-        """SCH-04: a lookup shows a work that searches leave out."""
-        record = OPENALEX_WORK | {"is_retracted": True}
-        looked_up = answering("openalex", lambda _r: httpx.Response(200, json=record)).lookup("10.5555/abc.1")
-        assert looked_up.retracted is True
+    @pytest.mark.parametrize(
+        ("marks", "retracted"),
+        [
+            ({"is_retracted": True, "is_pulled": True}, True),
+            ({"is_retracted": False, "is_pulled": True}, True),  # withdrawn or removed
+            ({"is_retracted": True, "is_pulled": False}, True),  # replaced by a corrected version
+            ({"is_retracted": False, "is_pulled": False}, False),
+            ({"is_retracted": False}, None),
+            ({"is_pulled": False}, None),
+            ({}, None),
+            ({"is_retracted": "false", "is_pulled": 0}, None),
+        ],
+    )
+    def test_a_work_that_was_retracted_withdrawn_or_removed_is_marked(
+        self, marks: dict[str, Any], retracted: bool | None
+    ) -> None:
+        """SCH-04: a lookup shows a work that searches leave out, and ``is_pulled`` is also true of a work its
+        publisher, host or authors withdrew or removed."""
+        record = {name: value for name, value in OPENALEX_WORK.items() if name not in ("is_retracted", "is_pulled")}
+        built = answering("openalex", lambda _r: httpx.Response(200, json=record | marks))
+        assert built.lookup("10.5555/abc.1").retracted is retracted
 
 
 # What Crossref's Swagger document (version 4.11.3, read on 2026-12-25) lists as the fields ``select`` takes.
@@ -855,6 +872,9 @@ class TestCrossref:
         [
             ([{"type": "retraction", "DOI": "10.5555/notice", "source": "publisher"}], True),
             ([{"type": "correction"}, {"type": "retraction", "source": "retraction-watch"}], True),
+            ([{"type": "withdrawal", "source": "publisher"}], True),
+            ([{"type": "removal", "source": "publisher"}], True),
+            ([{"type": "expression_of_concern"}], False),
             ([{"type": "correction"}, {"type": "erratum"}], False),
             ([{"type": "partial_retraction"}], False),
             ([{"type": ["retraction"]}], False),
@@ -864,7 +884,7 @@ class TestCrossref:
         ],
     )
     def test_a_notice_of_retraction_says_that_the_work_was_retracted(self, notices: object, retracted: bool) -> None:
-        """SCH-04."""
+        """SCH-04: a retraction, a withdrawal or a removal marks the work; a correction or a concern does not."""
         assert found("crossref", {"DOI": "10.5555/x", "updated-by": notices}).retracted is retracted
 
     @pytest.mark.parametrize(

@@ -312,9 +312,10 @@ class Work:
 
     ``authors`` holds at most ``MAX_AUTHORS``, ``authors_left_out`` says how many more the work has, and
     ``last_author`` is the last of those where the index names it. ``published`` is ``YYYY``, ``YYYY-MM`` or
-    ``YYYY-MM-DD``, as exact as the index is, and ``year`` its year. ``retracted`` is ``None`` where the index does
-    not say. ``url`` is where the work is: its DOI's address when it has one. ``open_access_url`` is where it can be
-    read for free, when the index names such a place.
+    ``YYYY-MM-DD``, as exact as the index is, and ``year`` its year. ``retracted`` is ``True`` where the index marks
+    the work as retracted, withdrawn or removed, and ``None`` where it does not say. ``url`` is where the work is: its
+    DOI's address when it has one. ``open_access_url`` is where it can be read for free, when the index names such a
+    place.
     """
 
     id: str

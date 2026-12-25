@@ -2575,7 +2575,7 @@
                 "type": "null"
               }
             ],
-            "description": "Whether it was retracted; null where the index does not say",
+            "description": "Whether the index marks it as retracted, withdrawn or removed; null where it does not say",
             "title": "Retracted"
           },
           "title": {

@@ -3,7 +3,8 @@
 Facts this relies on, read on 2026-12-25 at https://help.openalex.org/ (the pages ``api/authentication``,
 ``api/errors``, ``api/searching``, ``api/filtering``, ``api/sorting``, ``api/selecting-fields``,
 ``api/get-single-entities``, ``data/works/attributes``, ``data/work-types``, ``data/works/dates``,
-``data/works/open-access``, ``data/works/pulled``, ``data/authorships`` and ``data/locations``):
+``data/works/open-access``, ``data/works/pulled``, ``data/authorships`` and ``data/locations``), and the fields its
+server gives and takes in ``select`` (https://github.com/ourresearch/openalex-elastic-api, ``works/schemas.py``):
 
 ``GET https://api.openalex.org/works`` with ``search`` (at most 1,500 characters; ``AND``, ``OR`` and ``NOT`` in
 capitals, quotation marks, ``*``, ``?`` and ``~`` are its operators, and the query is sent as it was typed),
@@ -11,9 +12,10 @@ capitals, quotation marks, ``*``, ``?`` and ``~`` are its operators, and the que
 ``cited_by_count:desc``; relevance without it) and ``filter`` (joined by commas:
 ``from_publication_date:YYYY-MM-DD``, ``to_publication_date:YYYY-MM-DD``, ``open_access.is_oa:true``). The answer is
 ``{"meta": ..., "results": [...]}``;
-``meta.timed_out`` marks a search that stopped early. A search leaves out retracted and withdrawn works unless asked
-otherwise, which this adapter does not ask. ``GET /works/doi:<DOI>`` is one work, retracted or not, or a 404; a work
-that was merged into another is followed by OpenAlex itself.
+``meta.timed_out`` marks a search that stopped early. A search leaves out pulled works (``is_pulled``: retracted,
+withdrawn or removed) unless asked otherwise, which this adapter does not ask; a retract-and-replace, retracted and not
+pulled, is found. ``GET /works/doi:<DOI>`` is one work, pulled or not, or a 404; a work that was merged into another is
+followed by OpenAlex itself.
 
 A key is optional: ``Authorization: Bearer <key>``. Without one a network's callers share ten cents a day, about a
 hundred searches; a free key has a dollar a day. A contact address is not sent: since February 2026 it raises no
@@ -29,7 +31,7 @@ A work: ``id``, ``doi`` (its resolver's address), ``display_name``, ``type``, ``
 date) with ``publication_date_precision`` (``day``, ``month``, ``year`` or null), ``publication_year``, ``biblio``,
 ``abstract_inverted_index`` (no abstract as text), ``authorships[]`` (the first hundred in a list, where
 ``is_authors_truncated`` says that there are more; all of them on one work), ``primary_location``, ``open_access``
-(``is_oa``, ``oa_url``), ``cited_by_count`` and ``is_retracted``.
+(``is_oa``, ``oa_url``), ``cited_by_count``, ``is_retracted`` and ``is_pulled``.
 
 Not said there, and chosen (``docs/limitations.md``): how a DOI's characters are written in the path (every byte but a
 letter, a digit, ``-._~`` and ``/`` as an escape), and what an inverted index never holds (``domain.text``).
@@ -66,7 +68,7 @@ BASE_URL = "https://api.openalex.org"
 # What is read of a work, and so what is asked for: a record has a hundred fields more.
 _FIELDS = (
     "id,doi,display_name,type,publication_date,publication_date_precision,publication_year,biblio,"
-    "abstract_inverted_index,authorships,primary_location,open_access,cited_by_count,is_retracted"
+    "abstract_inverted_index,authorships,primary_location,open_access,cited_by_count,is_retracted,is_pulled"
 )
 # A list says whether it cut a work's authors; one work is given with all of them, and without the field.
 _LIST_FIELDS = f"{_FIELDS},is_authors_truncated"
@@ -89,6 +91,9 @@ _TYPES = {
 }
 # How much of ``publication_date`` the work's record vouches for. Without a word about it, the year.
 _PRECISION = {"day": 10, "month": 7}
+# The marks of a work that was taken back: ``is_retracted``, and ``is_pulled``, which is also true of one that was
+# withdrawn or removed. A retract-and-replace is retracted and not pulled.
+_TAKEN_BACK = ("is_retracted", "is_pulled")
 # A wait that OpenAlex asks for and that is longer than this is no pace to keep: an allowance is spent.
 _LONGEST_PACE_SECONDS = 60
 
@@ -98,6 +103,14 @@ def _date(record: dict[str, Any]) -> str | None:
     if not isinstance(date, str):
         return None
     return date[: _PRECISION.get(a_word(record.get("publication_date_precision")), 4)]
+
+
+def _taken_back(record: dict[str, Any]) -> bool | None:
+    """Whether OpenAlex marks the work as retracted, withdrawn or removed; ``None`` where it does not say."""
+    marks = [record.get(name) for name in _TAKEN_BACK]
+    if any(mark is True for mark in marks):
+        return True
+    return False if all(mark is False for mark in marks) else None
 
 
 def _author(entry: object) -> Author | None:
@@ -127,7 +140,7 @@ def _work(record: dict[str, Any]) -> Work | None:
         url=location.get("landing_page_url"),
         open_access_url=access.get("oa_url") if access.get("is_oa") is True else None,
         cited_by=record.get("cited_by_count"),
-        retracted=record.get("is_retracted"),
+        retracted=_taken_back(record),
         volume=biblio.get("volume"),
         issue=biblio.get("issue"),
         pages=biblio.get("first_page"),
