@@ -11,7 +11,7 @@ import threading
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 import pytest
@@ -19,6 +19,8 @@ import pytest
 from app.kernel.notices import Notice, NoticeKind
 from app.kernel.tenancy import Role
 from app.modules.identity.domain import ExternalMembership
+from app.modules.notifications.adapters import PgNotificationRepository
+from app.modules.notifications.domain import KEEP, KEEP_READ
 from tests.conftest import Harness, superuser_query
 from tests.waiting import wait_until
 
@@ -357,6 +359,80 @@ def test_read_ones_are_deleted_after_90_days_and_all_after_a_year(app: Harness) 
     assert job.run() == {"notifications": 3}
     assert sorted(titles(app)) == ["read, 89 days", "unread, 364 days", "unread, 91 days"]
     assert job.run() == {"notifications": 0}
+
+
+def test_one_prune_deletes_both_kinds_over_several_batches(app: Harness) -> None:
+    """NTF-06: those over a year old and the read ones past 90 days, more of each than a batch holds together."""
+    reader = user_id(app)
+    now = app.clock.now()
+    for name, days, read, count in (
+        ("over a year, unread", 400, False, 1200),
+        ("read, past 90 days", 100, True, 1200),
+        ("unread, past 90 days", 200, False, 100),
+    ):
+        superuser_query(
+            app.database_url,
+            "INSERT INTO app.notifications (user_id, kind, title, key, created_at, read_at) "
+            "SELECT %s, 'tests.happened', %s, %s || n, %s, %s FROM generate_series(1, %s::int) AS n",
+            (reader, name, name, now - timedelta(days=days), now if read else None, count),
+        )
+    job = app.container.kernel.jobs.get("prune-notifications")
+    assert job is not None
+
+    assert job.run() == {"notifications": 2400}
+    left = superuser_query(app.database_url, "SELECT title, count(*) FROM app.notifications GROUP BY title")
+    assert left == [("unread, past 90 days", 100)]
+
+
+class _Statements:
+    """Stands in for the adapter's connection: it keeps what would be sent, and answers that no row was deleted."""
+
+    rowcount = 0
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, Any]] = []
+
+    def execute(self, query: str, params: Any) -> _Statements:
+        self.sent.append((query, params))
+        return self
+
+
+def rows_read_past(plan: dict[str, Any]) -> int:
+    return plan.get("Rows Removed by Filter", 0) + sum(rows_read_past(node) for node in plan.get("Plans", []))
+
+
+def test_the_prune_reads_no_notification_that_it_keeps(app: Harness) -> None:
+    """NTF-06: what is unread stays a year, so many old ones are unread. The read ones past 90 days are found without
+    reading through them: otherwise each batch costs as much as that backlog, and with enough of it outlasts its
+    statement timeout, after which nothing is deleted again."""
+    reader = user_id(app)
+    now = app.clock.now()
+    superuser_query(
+        app.database_url,
+        "INSERT INTO app.notifications (user_id, kind, title, key, created_at) "
+        "SELECT %s, 'tests.happened', 't', 'unread:' || n, %s - n * interval '1 hour' "
+        "FROM generate_series(2200, 3000) AS n",
+        (reader, now),
+    )
+    superuser_query(
+        app.database_url,
+        "INSERT INTO app.notifications (user_id, kind, title, key, created_at, read_at) "
+        "SELECT %s, 'tests.happened', 't', 'read:' || n, %s, %s FROM generate_series(1, 5) AS n",
+        (reader, now - timedelta(days=91), now),
+    )
+    superuser_query(app.database_url, "ANALYZE app.notifications")
+    statements = _Statements()
+    PgNotificationRepository(cast(psycopg.Connection, statements)).prune(now - KEEP_READ, now - KEEP, 1000)
+
+    with psycopg.connect(app.database_url) as conn, conn.transaction(force_rollback=True):
+        conn.execute("SET LOCAL ROLE app_worker")
+        # An index walk, oldest first, is what a batch of a large table takes, and what a table this small would not:
+        # with whole-table and bitmap scans off, each statement must have an index that holds only what it deletes.
+        conn.execute("SET LOCAL enable_seqscan = off")
+        conn.execute("SET LOCAL enable_bitmapscan = off")
+        for query, params in statements.sent:
+            [(explained,)] = conn.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + query, params).fetchall()  # type: ignore[arg-type]
+            assert rows_read_past(explained[0]["Plan"]) == 0, query
 
 
 def test_the_prune_works_through_more_than_one_batch(make_harness: Callable[..., Harness]) -> None:
