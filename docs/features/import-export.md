@@ -201,7 +201,7 @@ The browser refuses, before anything is sent: a file that is not UTF-8 (a wrong 
 - **Letters.** The file is UTF-8 with a byte order mark, which tells a spreadsheet so.
 - **Separators.** The file uses commas. A spreadsheet set to a locale that writes decimals with a comma may show each row in one cell: open it through the spreadsheet's text import and choose the comma. Saved from such a spreadsheet, the file may use semicolons: an import takes commas, semicolons and tabs.
 - **Numbers and dates.** A spreadsheet may rewrite what it saves in its own locale (`1,5`, `31.12.2026`) or a long number in scientific notation. The check names each such cell. Importing the file into the spreadsheet with those columns as text keeps them as written.
-- **The apostrophe.** A cell that starts with `=`, `+`, `-`, `@`, a tab or a line break, or with their full-width forms (`＝`, `＋`, `－`, `＠`), could be run as a formula, which can send a sheet's data elsewhere or run a command ([OWASP, CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection), read on 2026-12-25). Such a text is written with an apostrophe in front, which shows: `'-5 degrees`, `'+49 30 1234567`. The same is done after a `;`, a tab or a line break inside a text, where a spreadsheet set to another separator starts a cell. An import takes exactly those apostrophes away. **Excel may remove the protection when a file is saved and opened again** (OWASP's warning): do not save and reopen in Excel a file that holds other people's text.
+- **The apostrophe.** A cell that starts with `=`, `+`, `-`, `@`, a tab or a line break, or with their full-width forms (`＝`, `＋`, `－`, `＠`), could be run as a formula, which can send a sheet's data elsewhere or run a command ([OWASP, CSV Injection](https://owasp.org/www-community/attacks/CSV_Injection), read on 2026-12-25). Such a text is written with an apostrophe in front, which shows: `'-5 degrees`, `'+49 30 1234567`. Spaces, characters that show nothing and apostrophes before such a character do not hide it. The same is done after a `;`, a tab or a line break inside a text, where a spreadsheet set to another separator starts a cell, and there a quote does not hide it either. An import takes exactly those apostrophes away. **Excel may remove the protection when a file is saved and opened again** (OWASP's warning): do not save and reopen in Excel a file that holds other people's text.
 
 With LibreOffice 26.8 (2026-12-25, formula evaluation on, comma, semicolon and tab as the separator), no cell of an export was taken for a formula; the same texts without the apostrophes gave formulas. Saved again by LibreOffice and imported, every value came back, except that a carriage return inside a text came back as a line feed. Excel and Numbers were not run.
 
@@ -236,6 +236,7 @@ files:
   apps/api/app/modules/import_export/service.py
 tests:
   apps/api/tests/__init__.py
+  apps/api/tests/cpu_budget.py
   apps/api/tests/unit/__init__.py
   apps/api/tests/unit/test_import_export_domain.py
   apps/api/tests/unit/test_import_export_row_formats.py

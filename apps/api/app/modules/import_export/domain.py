@@ -6,8 +6,8 @@ or a line break for a formula, and in some locales their full-width forms too (O
 https://owasp.org/www-community/attacks/CSV_Injection, read on 2026-12-25). So a text value that could begin a formula
 is written with an apostrophe in front of it, and an import takes away exactly that apostrophe. A cell can begin inside
 a value as well: after a semicolon or a tab, where a spreadsheet set to another separator splits the line, and after a
-line break, where it starts a row. Spaces, characters that show nothing, apostrophes and, inside a value, quotes in
-front of the formula character do not hide it (``escaped``, ``unescaped``).
+line break, where it starts a row. Spaces, characters that show nothing (``app.kernel.text.shows_something``),
+apostrophes and, inside a value, quotes in front of the formula character do not hide it (``escaped``, ``unescaped``).
 
 The file is RFC 4180 with a byte order mark, so that a spreadsheet reads it as UTF-8: a header of column names, CRLF,
 text in quotes, numbers with a point and no separators, ``true``/``false``, ISO 8601 dates and times (in UTC), and an
@@ -30,7 +30,7 @@ from typing import Any
 from app.kernel.authorization import ALL_ROLES, Permission
 from app.kernel.errors import DomainError
 from app.kernel.row_formats import MAX_COLUMNS, Cell, Column
-from app.kernel.text import HIDING, one_line, visible
+from app.kernel.text import HIDING, one_line, shows_something, visible
 
 # Who may export and import a context's rows. The module of the rows asks its own permission besides: an export needs
 # what its list asks for, an import what its create asks for. ``org_roles=ADMIN_ONLY`` on ROWS_EXPORT, say, keeps an
@@ -59,7 +59,7 @@ _FORMULA = frozenset("=+-@\uff1d\uff0b\uff0d\uff20")
 _SEPARATORS = re.compile(r"[;\t\r\n]")
 # What may stand in front of a formula character without hiding it: apostrophes, spaces and characters that show
 # nothing (not a tab or a line break, which begin a cell of their own), and inside a value a quote, which a
-# spreadsheet may drop.
+# spreadsheet may drop. These patterns skip the common ones; ``_begins_a_formula`` skips the rest.
 _HIDDEN = "".join(re.escape(chr(point)) for point in HIDING if chr(point) not in "\t\r\n")
 _PAST_THE_START = re.compile(rf"(?:[^\S\t\r\n]|['{_HIDDEN}])*")
 _PAST_INSIDE = re.compile(rf"(?:[^\S\t\r\n]|['\"{_HIDDEN}])*")
@@ -73,8 +73,16 @@ def _cell_starts(text: str) -> Iterator[int]:
 def _begins_a_formula(text: str, start: int, after: int) -> bool:
     """Whether the cell that begins at ``start`` begins a formula, read from ``after`` on. A tab or a line break does
     so only as the first character of the value."""
-    past = (_PAST_INSIDE if start else _PAST_THE_START).match(text, after)
-    at = after if past is None else past.end()  # a * pattern always matches
+    pattern = _PAST_INSIDE if start else _PAST_THE_START
+    at = after
+    while True:
+        if (past := pattern.match(text, at)) is not None:  # a * pattern always matches
+            at = past.end()
+        # The rest of what shows nothing, such as a Hangul filler or a mark of direction; a tab and a line break begin
+        # a cell of their own, and are not skipped. A formula character is asked about first, at no cost.
+        if at == len(text) or text[at] in _FORMULA or text[at] in "\t\r\n" or shows_something(text[at]):
+            break
+        at += 1
     if at == len(text):
         return False
     return text[at] in _FORMULA or (start == 0 and text[at] in "\t\r\n")
@@ -242,7 +250,7 @@ def _header(number: int, record: Sequence[str], columns: Sequence[Column], probl
     header = _Header(len(record), read, [], set())
     for place, cell in enumerate(record):
         name = _name(cell)
-        if not name:
+        if not shows_something(name):  # a name of which nothing is seen is no name
             header.unnamed.add(place)
         elif (column := importable.get(name)) is None:
             header.ignored.append(one_line(name, MAX_NAME_SHOWN))

@@ -4,6 +4,7 @@ caller removed meanwhile gets nothing, one Idempotency-Key makes one import, and
 from __future__ import annotations
 
 import dataclasses
+import json
 import threading
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -12,9 +13,10 @@ import pytest
 
 from app.kernel.errors import ConflictError, InvalidRequestError
 from app.kernel.http.idempotency import HEADER, REPLAYED_HEADER
+from app.kernel.row_formats import MAX_COLUMNS
 from app.kernel.tenancy import Role, TenantContext
 from app.modules.identity.domain import ExternalMembership
-from app.modules.projects.domain import PROJECT_DELETE, clean_name
+from app.modules.projects.domain import MAX_NAME_LENGTH, PROJECT_DELETE, clean_name
 from tests import row_format_rules as rules
 from tests.conftest import Harness, superuser_query
 from tests.idempotency import key_in_flight, key_scope
@@ -116,6 +118,33 @@ def test_a_file_over_the_request_s_bytes_is_refused(harness: Harness) -> None:
     for path in ("/imports/projects/check", "/imports/projects"):
         assert send(harness, path, "name\r\n" + "x" * 1_000_000).status_code == 413
     assert projects(harness) == 0
+
+
+def test_the_largest_file_an_import_takes_is_checked_and_imported(harness: Harness) -> None:
+    """SEC-09: the most rows, the most columns and names at their bound, in a body of exactly the most bytes."""
+    others = [f"c{place}" for place in range(1, MAX_COLUMNS)]
+    names = [f"{number:04d}".ljust(MAX_NAME_LENGTH, "x") for number in range(1_000)]
+
+    def body(filler: list[int]) -> bytes:
+        rows = [[name, "y" * size, *[""] * (MAX_COLUMNS - 2)] for name, size in zip(names, filler, strict=True)]
+        text = "".join(",".join(row) + "\r\n" for row in [["name", *others], *rows])
+        return json.dumps({"text": text}).encode()
+
+    # The first column that is not read holds what is left of the bytes: each letter of it is one byte of the body.
+    limit = harness.container.settings.max_request_body_bytes
+    spare = limit - len(body([0] * len(names)))
+    largest = body([spare // len(names) + (number < spare % len(names)) for number in range(len(names))])
+    assert len(largest) == limit
+
+    headers = {**harness.login(ALICE), "Content-Type": "application/json"}
+    checked = harness.client.post(f"{rules.base(None)}/imports/projects/check", content=largest, headers=headers)
+    assert checked.status_code == 200, checked.text
+    assert (checked.json()["rows"], checked.json()["error_count"]) == (1_000, 0)
+    assert checked.json()["columns_ignored"] == others
+    made = harness.client.post(f"{rules.base(None)}/imports/projects", content=largest, headers=headers)
+    assert made.status_code == 201, made.text
+    assert made.json() == {"kind": "projects", "created": 1_000}
+    assert (projects(harness), events(harness)) == (1_000, 1_000)
 
 
 # ------------------------------------------------------------------------------------------------------------ import

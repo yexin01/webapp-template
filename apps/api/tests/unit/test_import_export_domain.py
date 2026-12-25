@@ -6,7 +6,6 @@ from __future__ import annotations
 import csv
 import io
 import random
-import time
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -26,6 +25,7 @@ from app.modules.import_export.domain import (
     read,
     unescaped,
 )
+from tests.cpu_budget import within
 
 # A column of every type, and one that is only written.
 COLUMNS = (
@@ -191,6 +191,10 @@ def test_the_file_stops_before_the_byte_limit_but_always_holds_a_first_row() -> 
         ("\u00a0\u3000=1", "'\u00a0\u3000=1"),
         ("\u200b=1", "'\u200b=1"),
         ("\x0b=1", "'\x0b=1"),
+        ("\u3164=1", "'\u3164=1"),  # a Hangul filler
+        ("\u200e=1", "'\u200e=1"),  # a mark of direction
+        ("\u0301=1", "'\u0301=1"),  # an accent with no letter before it
+        ("a;\u3164=1", "a;'\u3164=1"),
         # An apostrophe that was there keeps the value apart from the escaped form of another.
         ("'=1", "''=1"),
         ("''=1", "'''=1"),
@@ -256,8 +260,10 @@ ALPHABET = (
     "\ufeff",
     "\u00a0",
     "\u3000",
+    "\u200e",
+    "\u3164",
 )
-HIDDEN = ("\u200b", "\ufeff")
+HIDDEN = ("\u200b", "\ufeff", "\u200e", "\u3164")
 
 
 def random_values(seed: int, count: int, alphabet: tuple[str, ...] = ALPHABET) -> list[str]:
@@ -284,7 +290,7 @@ def as_a_spreadsheet_might_read_it(text: str) -> list[str]:
 
 def starts_a_formula(cell: str) -> bool:
     """Whether a spreadsheet may take the cell for a formula, past what it may trim from its front."""
-    return cell.lstrip(" \t\r\n\u00a0\u3000\u200b\ufeff").startswith(FORMULA_STARTS)
+    return cell.lstrip(" \t\r\n\u00a0\u3000\u200b\ufeff\u200e\u3164").startswith(FORMULA_STARTS)
 
 
 def test_no_cell_a_spreadsheet_reads_starts_a_formula() -> None:
@@ -377,6 +383,12 @@ def test_an_unknown_column_and_an_exported_only_one_are_ignored_and_named() -> N
 def test_a_column_without_a_name_that_holds_data_is_named_by_its_place() -> None:
     assert reading("name,,count\nx,y,1\n", TWO_TYPES).ignored == ("column 2 (no name)",)
     assert reading("name,,count\nx,,1\n", TWO_TYPES).ignored == ()
+
+
+@pytest.mark.parametrize("name", ["\u200d", "\u0301", "\u3164", "\u200e \u200d"], ids=repr)
+def test_a_name_of_which_nothing_is_seen_is_no_name(name: str) -> None:
+    assert reading(f"name,{name},count\nx,y,1\n", TWO_TYPES).ignored == ("column 2 (no name)",)
+    assert reading(f"name,{name},count\nx,,1\n", TWO_TYPES).ignored == ()
 
 
 def test_a_long_name_of_an_ignored_column_is_cut() -> None:
@@ -633,20 +645,16 @@ def test_the_first_hundred_errors_are_named_and_all_are_counted() -> None:
     ids=lambda text: f"{text[:8]!r}x{len(text)}",
 )
 def test_the_largest_file_of_any_shape_is_read_in_linear_time(text: str) -> None:
-    started = time.thread_time()
-
-    reading(text, TWO)
-
-    assert time.thread_time() - started < 3.0
+    within(2.0, lambda: reading(text, TWO))
 
 
 def test_the_largest_export_is_written_in_linear_time() -> None:
     columns = (Column("name", "string"),)
-    started = time.thread_time()
 
-    writer = FileWriter(columns, 4_000_000)
-    for _ in range(10_000):
-        writer.add({"name": "=;\n" * 100})
-    writer.content()
+    def export() -> None:
+        writer = FileWriter(columns, 4_000_000)
+        for _ in range(10_000):
+            writer.add({"name": "=;\n" * 100})
+        writer.content()
 
-    assert time.thread_time() - started < 3.0
+    within(3.0, export)
