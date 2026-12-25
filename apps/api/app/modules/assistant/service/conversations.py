@@ -9,6 +9,7 @@ from uuid import UUID
 from app.kernel.application.tenant_writes import require_member
 from app.kernel.authorization import authorize, is_allowed
 from app.kernel.errors import NotFoundError
+from app.kernel.first_steps import FirstStep  # pack:first-steps
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import Clock, Transactions
 from app.kernel.search_sources import Found, SearchSource  # pack:app-search
@@ -46,6 +47,19 @@ class ConversationService:
         return SearchSource("conversations", "Conversations", ASSISTANT_USE, self.search_titles, "/assistant")
 
     # pack:app-search:end
+    # pack:first-steps:start
+    def first_step(self) -> FirstStep:
+        """A first conversation (STEP-01): done while ``list`` reads one of the caller's in this context (STEP-02)."""
+        return FirstStep(
+            key="assistant.ask",
+            title="Start a conversation",
+            description="Ask the assistant a first question.",
+            path="/assistant",
+            permission=ASSISTANT_USE,
+            done=lambda ctx: bool(self.list(ctx, 1, None)),
+        )
+
+    # pack:first-steps:end
     def create(self, ctx: TenantContext) -> Conversation:
         authorize(ctx, ASSISTANT_USE)
         with self.tx.as_tenant(ctx) as t:

@@ -24,6 +24,7 @@ from app.kernel.authorization import (
 from app.kernel.errors import ForbiddenError, NotFoundError
 from app.kernel.tenancy import ContextKind, Role, TenantContext
 from app.modules.billing.domain import BILLING_MANAGE, PRO_FEATURE_USE  # pack:stripe
+from app.modules.first_steps.domain import FIRST_STEPS_USE  # pack:first-steps
 from app.modules.identity.domain import is_valid_external_org_id, role_from_external
 from app.modules.llm.domain import LLM_CHECK  # pack:llm
 from app.modules.nlp.domain import NLP_RUN  # pack:nlp
@@ -49,6 +50,7 @@ ALL = (
     WEBHOOK_MANAGE,  # pack:outgoing-webhooks
     RERANK_RUN,  # pack:rerank
     NLP_RUN,  # pack:nlp
+    FIRST_STEPS_USE,  # pack:first-steps
 )
 
 

@@ -24,6 +24,7 @@ from app.kernel.errors import (
     NotConfiguredError,
     NotFoundError,
 )
+from app.kernel.first_steps import FirstStep  # pack:first-steps
 from app.kernel.pagination import PageCursor, bounded_limit
 from app.kernel.ports import AuditEntry, Clock, Transactions, Tx
 from app.kernel.search_sources import Found, SearchSource  # pack:app-search
@@ -165,6 +166,19 @@ class KnowledgeService:
         return SearchSource("documents", "Knowledge base", KNOWLEDGE_READ, self.search_titles, "/knowledge")
 
     # pack:app-search:end
+    # pack:first-steps:start
+    def first_step(self) -> FirstStep:
+        """A first document (STEP-01): done while ``list`` reads one in the caller's context (STEP-02)."""
+        return FirstStep(
+            key="rag.add_document",
+            title="Add to the knowledge base",
+            description="Add a first document, so that it can be searched.",
+            path="/knowledge",
+            permission=KNOWLEDGE_ADD,
+            done=lambda ctx: bool(self.list(ctx, 1, None)),
+        )
+
+    # pack:first-steps:end
     def get(self, ctx: TenantContext, document_id: UUID) -> Document:
         """``NotFoundError`` for a document of another user or organization."""
         authorize(ctx, KNOWLEDGE_READ)
